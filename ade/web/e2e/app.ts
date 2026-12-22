@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -71,13 +72,16 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
       await use(newHome());
       if (process.platform !== "darwin") return;
       // On macOS CEF can recreate chrome_debug.log after its parent exits. Check once per worker,
-      // including suites that only open their own homes through launch.
+      // including suites that only open their own homes through launch. Removing all profiles
+      // can itself take longer than the assertion timeout on a busy machine. Only time retries.
+      removeHomes();
       await expect
         .poll(
           async () => {
-            removeHomes();
             await delay(100);
-            return [...homes].filter(existsSync);
+            const remaining = [...homes].filter(existsSync);
+            if (remaining.length) removeHomes();
+            return remaining;
           },
           { message: "CEF released this worker's test profiles" },
         )
@@ -100,17 +104,53 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
 const homes = new Set<string>();
 
 function removeHomes() {
-  for (const path of homes) rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+  for (const path of homes) removeHome(path);
+}
+
+/** Removes a home once its test ended. Windows holds the folder while a helper still runs: the worker's exit tries again. */
+export function removeHome(home: string) {
+  try {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    if (process.platform !== "win32") throw error;
+  }
 }
 
 /** A home for one app: its store lands in `.agents/app` there. */
 export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-") {
   const root = process.platform !== "win32" && Buffer.byteLength(tmpdir()) > 52 ? "/tmp" : tmpdir();
   // macOS aliases /tmp to /private/tmp. CEF, the CLI and the cleanup registry need one identity.
-  const home = realpathSync(mkdtempSync(join(root, prefix)));
+  // Windows gives the 8.3 name of the temporary folder, which only the native call spells out.
+  const home = realpathSync.native(mkdtempSync(join(root, prefix)));
   if (!homes.size) process.once("exit", removeHomes);
   homes.add(home);
   return home;
+}
+
+// Tools of the user's accounts, which a GitHub runner has in /usr/bin and a test that names only system folders does not expect.
+const ACCOUNT_TOOLS = new Set(["gh", "glab", "az", "fj", "gt", "cafe"]);
+let system: string | undefined;
+
+/** `path` with Linux's system folders replaced by links to the same programs, less the account tools. */
+function systemPath(path: string) {
+  if (process.platform !== "linux" || ![...ACCOUNT_TOOLS].some((tool) => existsSync(join("/usr/bin", tool))))
+    return path;
+  if (!system) {
+    const folder = mkdtempSync(join(tmpdir(), "ade-t3-system-"));
+    process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+    for (const from of ["/usr/bin", "/bin"])
+      for (const name of readdirSync(from))
+        if (!ACCOUNT_TOOLS.has(name) && !existsSync(join(folder, name))) {
+          rmSync(join(folder, name), { force: true });
+          symlinkSync(join(from, name), join(folder, name));
+        }
+    system = folder;
+  }
+  const folder = system;
+  return path
+    .split(delimiter)
+    .map((dir) => (dir === "/usr/bin" || dir === "/bin" ? folder : dir))
+    .join(delimiter);
 }
 
 type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number; args?: string[] };
@@ -159,6 +199,7 @@ function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchO
     // onboarding explicitly. Agent reads this override only in a CDP run.
     ADE_ONBOARDING: "off",
     ...env,
+    ...(env.PATH ? { PATH: systemPath(env.PATH) } : {}),
   };
 }
 
@@ -239,7 +280,12 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     async quit() {
       await invoke(page, "quit").catch(() => {});
       await browser.close();
+      const stuck = setTimeout(() => {
+        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit`);
+        child.kill("SIGKILL");
+      }, 30_000);
       const code = await exited;
+      clearTimeout(stuck);
       if (watchdog || code !== 0)
         throw new Error(
           `ADE ${child.pid} shutdown failed (${watchdog ? "teardown watchdog" : (child.signalCode ?? code)})`,
@@ -284,6 +330,17 @@ export function seedIndex(home: string, records: unknown[]) {
 }
 
 /** Writes `records` as the log of session `id` in the store under `home`. */
+/**
+ * Off macOS the window's own shortcuts are on Ctrl, as in T3 Code, and come before the CLI's Ctrl keys. Takes those of
+ * `commands` away, as a user can in keybindings.json, so the CLI's key on the same press reaches the thread.
+ */
+export function freeCliKeys(home: string, ...commands: string[]) {
+  if (process.platform === "darwin") return;
+  const app = join(home, ".agents", "app");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "keybindings.json"), JSON.stringify(Object.fromEntries(commands.map((id) => [id, null]))));
+}
+
 export function seedSession(home: string, id: string, records: unknown[]) {
   writeLog(join(home, ".agents", "app", "sessions"), `${id}.log`, records);
 }
@@ -310,8 +367,20 @@ export function readSession(home: string, id: string) {
   return readLog(join(home, ".agents", "app", "sessions", `${id}.log`));
 }
 
+/** Reads a file the app may hold: a lock on Windows, unlike one elsewhere, also refuses other readers for its moment. */
+function readShared(path: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return readFileSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt === 40) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 function readLog(path: string): Record<string, unknown>[] {
-  const bytes = readFileSync(path);
+  const bytes = readShared(path);
   const records = [];
   for (let at = 0; at + 8 <= bytes.length;) {
     const length = bytes.readUInt32LE(at);

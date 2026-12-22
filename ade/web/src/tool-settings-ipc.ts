@@ -118,6 +118,10 @@ export function setCodeMode(on: boolean): Promise<void> {
   return invoke("tool_settings_set_code_mode", { on });
 }
 
+export function setNativeWebSearch(on: boolean): Promise<void> {
+  return invoke("tool_settings_set_native_web_search", { on });
+}
+
 export function setProjectTrust(project: string, trusted: boolean): Promise<void> {
   return invoke("tool_settings_set_trust", { project, trusted });
 }

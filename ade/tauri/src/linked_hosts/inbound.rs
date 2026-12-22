@@ -345,7 +345,7 @@ impl Links {
             return Response::error(400, "invalid", "A challenge is 16 to 128 letters and digits.");
         }
         match self.hosts.inbound_by_id(&request.link) {
-            Some(inbound) => Response::result(&json!({"environment": self.hosts.environment(), "proof": secret::proof(&inbound.token_sha256, &request.nonce)})),
+            Some(inbound) => Response::result(&json!({"environment": self.hosts.environment(), "name": self.hosts.name(), "proof": secret::proof(&inbound.token_sha256, &request.nonce)})),
             None => match self.hosts.ended_reason(&request.link) {
                 Some(reason) => unauthorized(&reason),
                 None => Response::error(404, "not_found", "This computer has no such link."),
@@ -371,12 +371,23 @@ impl Links {
         };
         self.hosts.touch_inbound(&inbound.id, None);
         match name {
-            "me" | "load" => answer(Response::result(&self.me(&inbound, gate.now()))),
-            "sessions" => result(
-                read::<Map<String, Value>>(head, body, MAX_SMALL)
-                    .and_then(|_| replied(gate.call(&client, "sessions", json!({}))))
-                    .map(|sessions| json!({"sessions": sessions, "started": inbound.started})),
-            ),
+            "me" | "load" => {
+                let mut status = self.me(&inbound, gate.now());
+                if name == "load"
+                    && let Ok(app) = self.hosts.app()
+                {
+                    status["pressure"] = app.pressure();
+                }
+                answer(Response::result(&status))
+            }
+            "sessions" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| replied(gate.call(&client, "sessions", json!({})))).map(|mut sessions| {
+                if inbound.pr == Pr::Off {
+                    for session in sessions.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+                        session.remove("pull_requests");
+                    }
+                }
+                json!({"sessions": sessions, "started": inbound.started})
+            })),
             "projects" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| replied(gate.call(&client, "projects", json!({}))))),
             "records" => result(read::<Records>(head, body, MAX_SMALL).and_then(|records| replied(gate.call(&client, "session_records", json!({"id": records.id, "after": records.after}))))),
             "start" => result(read::<Start>(head, body, MAX_BODY).and_then(|start| self.start(gate, &client, &inbound, start))),

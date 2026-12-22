@@ -2,15 +2,20 @@
 import hashlib
 import io
 import json
+import os
 import re
 import tarfile
 import tomllib
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 def fetch(url):
-    with urlopen(url, timeout=60) as response:
+    request = Request(url)
+    # Without the job's token, GitHub counts the call against the runner address other jobs share.
+    if url.startswith("https://api.github.com/") and (token := os.environ.get("GH_TOKEN")):
+        request.add_header("Authorization", f"Bearer {token}")
+    with urlopen(request, timeout=60) as response:
         return response.read()
 
 

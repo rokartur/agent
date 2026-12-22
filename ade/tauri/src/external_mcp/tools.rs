@@ -97,6 +97,24 @@ const fn operates(
 /// Every tool, in the order a client lists them.
 pub const TOOLS: &[Tool] = &[
     reads(
+        "agent_theme_read",
+        "Read sidebar defaults",
+        "Read the last agent-defined sidebar layout. Device edits stay private.",
+        &["theme_read"],
+        "t3_theme_read sidebar rows layout",
+        || object(json!({}), &[]),
+        |call, _| ask(call, "theme_read", json!({})),
+    ),
+    operates(
+        "agent_theme_set",
+        "Arrange sidebar rows",
+        "Set sidebarRowLayout on request. Use top, middle, bottom and hidden arrays. Place title, projectIcon, projectName, environment, branch, terminals, pullRequest, issues, agents, subagents and time once each. Keep title visible. Add up to six spacers named spacer. Use {} to reset.",
+        &["theme_set"],
+        "t3_theme_set sidebar rows layout",
+        || object(json!({"sidebarRowLayout":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}}}), &["sidebarRowLayout"]),
+        |call, args| ask(call, "theme_set", Value::Object(args.clone())),
+    ),
+    reads(
         "agent_thread_list",
         "List threads",
         "List the threads (agent sessions) of this computer, or of one project: id, title, status, agent and where each is filed. A page at a time.",
@@ -436,6 +454,11 @@ fn run(call: &Call, name: &str, arguments: &Args, direct: bool) -> Result<Value,
         };
         return run(call, inner, passed, false);
     }
+    let name = match name {
+        "t3_theme_read" => "agent_theme_read",
+        "t3_theme_set" => "agent_theme_set",
+        other => other,
+    };
     let Some(tool) = TOOLS.iter().find(|tool| tool.name == name && offered(call.access, tool)) else {
         return match feedback_shown(call.access).filter(|shown| shown.name == name) {
             Some(shown) => feedback(call, &shown, arguments),
@@ -1530,6 +1553,8 @@ mod tests {
                 "set_unread",
                 "sidebar",
                 "start_session",
+                "theme_read",
+                "theme_set",
                 "widget_delete",
                 "widget_set",
                 "widgets_list",

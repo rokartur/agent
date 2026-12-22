@@ -4,6 +4,7 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { Input } from "@rokartur/ui/input";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { OpenVsxPanel } from "./open-vsx-panel";
 import { ColorField, Choice, Row, Toggle } from "./appearance-controls";
 import { REMOVED_LABEL, sanitizeCss } from "./appearance-css";
 import { inspect, type Picked } from "./appearance-inspector";
@@ -320,19 +321,22 @@ export function ImportDialog({
       setNotes([]);
       return;
     }
-    const added = store.addThemes(parsed.themes);
+    install(parsed.themes, parsed.notes);
+  };
+  const install = (themes: Theme[], messages: string[] = []) => {
+    const added = store.addThemes(themes);
     if (!added.ok) {
       setError(added.error);
       return;
     }
-    const theme = parsed.themes[0]!;
+    const theme = themes.find((candidate) => supportsMode(candidate, mode)) ?? themes[0]!;
     // The theme goes where it fits: the slot of its own mode, or of the mode in use when it has both.
     const target: Mode = supportsMode(theme, mode) ? mode : theme.dark ? "dark" : "light";
     if (use) store.update({ [slotOf(target)]: theme.id });
     say(
-      `Imported ${theme.name}${parsed.notes.length ? ` (${parsed.notes.length} note${parsed.notes.length === 1 ? "" : "s"})` : ""}.`,
+      `Imported ${theme.name}${messages.length ? ` (${messages.length} note${messages.length === 1 ? "" : "s"})` : ""}.`,
     );
-    if (parsed.notes.length) setNotes(parsed.notes);
+    if (messages.length) setNotes(messages);
     else onClose();
   };
 
@@ -345,6 +349,7 @@ export function ImportDialog({
         />
         <DialogBody>
           <div className="flex flex-col gap-3">
+            <OpenVsxPanel existing={state.themes} install={install} />
             <Textarea
               label="Theme text"
               value={text}

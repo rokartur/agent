@@ -12,6 +12,32 @@ export type SidebarCommand =
   | "thread.next"
   | "thread.previous";
 
+// Sending changes the activity sort order. Capture the next visible row before the prompt is accepted.
+let jump: ((index: number) => void) | undefined;
+export function registerThreadJump(handler: (index: number) => void) {
+  jump = handler;
+  return () => {
+    if (jump === handler) jump = undefined;
+  };
+}
+export function jumpThread(index: number) {
+  jump?.(index);
+}
+
+let readOrder: (() => readonly string[]) | undefined;
+export function registerThreadOrder(read: () => readonly string[]) {
+  readOrder = read;
+  return () => {
+    if (readOrder === read) readOrder = undefined;
+  };
+}
+
+export function nextThreadAfter(id: string) {
+  const order = readOrder?.();
+  const index = order?.indexOf(id) ?? -1;
+  return index < 0 ? undefined : order?.[index + 1];
+}
+
 const handlers = new Map<SidebarCommand, () => boolean>();
 
 /** Answers `command` while mounted; returns the unregister. */

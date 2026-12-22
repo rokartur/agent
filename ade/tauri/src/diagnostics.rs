@@ -15,10 +15,11 @@ mod files;
 mod http;
 mod logs;
 mod otlp;
-mod process;
+pub(crate) mod pressure;
+pub(crate) mod process;
 mod scrub;
 mod telemetry;
-mod time;
+pub(crate) mod time;
 mod trace;
 mod triage;
 
@@ -68,6 +69,7 @@ struct Inner {
     /// This program's path, for the terminal commands the pages show.
     exe: String,
     tracer: Tracer,
+    pressure: Mutex<pressure::Monitor>,
     monitor: Monitor,
     feedback: Feedback,
     /// The OTLP configuration read at start: what runs until a restart.
@@ -128,6 +130,7 @@ impl Diagnostics {
         Diagnostics(Arc::new(Inner {
             exe: std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default(),
             feedback: Feedback::new(&env.root),
+            pressure: Mutex::default(),
             monitor: Monitor::new(probe, env.pid),
             env,
             tracer,

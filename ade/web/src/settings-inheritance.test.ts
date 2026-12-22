@@ -37,6 +37,20 @@ describe("the marker Rust writes for a key", () => {
 });
 
 describe("where a setting's value comes from", () => {
+  test("the repository layer identifies the planner's t3.json values", () => {
+    for (const [path, value] of [
+      [["defaultThreadEnvMode"], "worktree"],
+      [["worktree", "submodules"], "init"],
+      [["defaultProjectScripts"], "[]"],
+    ] as const) {
+      const result = fieldInheritance({
+        scope: "project",
+        field: field({ path: [...path], value, marker: "From t3.json" }),
+      });
+      expect(result.layers.find((layer) => layer.effective)).toMatchObject({ label: "t3.json", value });
+    }
+  });
+
   test("at project scope a key the project sets is an override, over the device's value", () => {
     const found = fieldInheritance({
       scope: "project",

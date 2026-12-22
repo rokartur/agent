@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   certificateSteps,
   codeOf,
+  computerOrigin,
   deviceLabel,
   httpsOriginFor,
   parsePairingInput,
@@ -15,6 +16,22 @@ import {
 } from "./mobile-pairing";
 
 describe("pairing", () => {
+  it("keeps only another computer's origin for the shortcut", () => {
+    const current = "https://first.test";
+    expect(computerOrigin("https://second.test:443/mobile.html", current)).toBe("https://second.test");
+    expect(computerOrigin("http://100.64.1.2:3434/", current)).toBe("http://100.64.1.2:3434");
+    for (const invalid of [
+      current,
+      "file:///tmp",
+      "https://user@second.test",
+      "https://second.test/#token=abc",
+      "https://second.test?token=abc",
+      "https://second.test/session/1",
+    ]) {
+      expect(computerOrigin(invalid, current)).toBeNull();
+    }
+  });
+
   it("reads the code from T3's #token= or ?token=", () => {
     expect(codeOf(new URL("https://computer.test/mobile.html#token=abc123"))).toBe("abc123");
     expect(codeOf(new URL("https://computer.test/mobile.html?token=xyz789"))).toBe("xyz789");

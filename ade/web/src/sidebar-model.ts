@@ -86,7 +86,11 @@ export const DEFAULT_SNOOZE_PRESETS: SnoozePresetSetting[] = [
   { kind: "at", day: "monday", time: "09:00" },
 ];
 
+/** A named set of projects the sidebar can be narrowed to in one click. */
+export type Space = { name: string; projects: string[] };
+
 export type SidebarPrefs = {
+  pullRequestCards: boolean;
   workingShelf: boolean;
   boring: boolean;
   multiline: boolean;
@@ -103,13 +107,14 @@ export type SidebarPrefs = {
   threadSort: ThreadSort;
   grouping: GroupingMode;
   groupingOverrides: Record<string, GroupingMode>;
-  rowLayout: Record<string, string>;
+  rowLayout: import("./sidebar-layout").StoredLayout;
   rowLayoutSetAt: string;
   hiddenTags: string[];
   hideTagged: boolean;
   hiddenNavigation: NavEntry[];
   projectScope: string[];
   rememberedScope: string[];
+  spaces: Space[];
   hiddenEnvironments: string[];
   shelves: Shelves;
   collapsedFolders: string[];
@@ -178,8 +183,20 @@ const groups: Parse<ThreadGroup[]> = (value) =>
       })
     : undefined;
 
+const spaces: Parse<Space[]> = (value) =>
+  Array.isArray(value)
+    ? value.flatMap((item) => {
+        const space = item as Record<string, unknown> | null;
+        const projects = strings(space?.projects);
+        return typeof space?.name === "string" && space.name.trim() && projects?.length
+          ? [{ name: space.name, projects }]
+          : [];
+      })
+    : undefined;
+
 /** Each preference: its key under `sidebar` in `settings.json` (T3's setting name where T3 has one), parser, default. */
 const SPEC: { [K in Field]: [string, Parse<SidebarPrefs[K]>, SidebarPrefs[K]] } = {
+  pullRequestCards: ["pullRequestCards", bool, false],
   workingShelf: ["sidebarWorkingShelfEnabled", bool, true],
   boring: ["boringSidebarEnabled", bool, false],
   multiline: ["boringSidebarMultilineRows", bool, false],
@@ -204,7 +221,7 @@ const SPEC: { [K in Field]: [string, Parse<SidebarPrefs[K]>, SidebarPrefs[K]] } 
     record(oneOf<GroupingMode>("repository", "repository_path", "separate")),
     {},
   ],
-  rowLayout: ["sidebarRowLayout", record(string), {}],
+  rowLayout: ["sidebarRowLayout", record<string | string[]>((value) => string(value) ?? strings(value)), {}],
   rowLayoutSetAt: ["sidebarRowLayoutSetAt", string, ""],
   hiddenTags: ["hiddenThreadTags", strings, []],
   hideTagged: ["hideTaggedThreads", bool, false],
@@ -215,6 +232,7 @@ const SPEC: { [K in Field]: [string, Parse<SidebarPrefs[K]>, SidebarPrefs[K]] } 
   ],
   projectScope: ["projectScope", strings, []],
   rememberedScope: ["rememberedProjectScope", strings, []],
+  spaces: ["projectSpaces", spaces, []],
   hiddenEnvironments: ["hiddenEnvironments", strings, []],
   shelves: ["shelvesExpanded", shelves, { working: false, snoozed: false, settled: false }],
   collapsedFolders: ["collapsedProjectFolders", strings, []],
@@ -501,10 +519,12 @@ function snoozeState(row: ThreadRow, now: number): "snoozed" | "woke" | "none" {
   if (until === null || until <= now) return "woke";
   // T3's raised hand: a new request or failure since the snooze wakes it; one from before means "ask me later".
   const at = time(sidebar.snoozedAt);
-  const fresh = at === null || (row.info?.updated ?? 0) > at;
-  // Done means unread. A legacy snooze without a timestamp cannot tell a new reply from an old one.
-  const reply = row.status === "done" && at !== null;
-  return (reply || row.status === "needs_you" || row.status === "failed") && fresh ? "woke" : "snoozed";
+  // Without a timestamp nothing tells new from old: a legacy snooze, or a row that Agent just snoozed and whose
+  // `info`, read apart from it, is still from before.
+  const fresh = at !== null && (row.info?.updated ?? 0) > at;
+  // Done means unread.
+  const asks = row.status === "done" || row.status === "needs_you" || row.status === "failed";
+  return asks && fresh ? "woke" : "snoozed";
 }
 
 /** A turn sent after the settle reopens it, as T3's server does when a message reaches a settled thread. */
@@ -712,6 +732,62 @@ export type Item =
   | { kind: "spacer"; key: string }
   | { kind: "shelf"; key: string; shelf: ShelfKey; label: string; count: number; expanded: boolean };
 
+/** Display aliases only. Each row keeps its actual project for commands, scope and handoff. */
+export function repositoryFolders(
+  groups: SidebarGroup[],
+  infos: SessionView[],
+  hints: ReadonlyMap<string, { key: string; relative: string }> | undefined,
+  prefs: SidebarPrefs,
+) {
+  const aliases = new Map<string, string>();
+  if (!hints?.size) return aliases;
+  const hosts = new Map(infos.map((info) => [info.id, info.host]));
+  const members = new Map<string, Row[]>();
+  for (const group of groups) {
+    if (group.kind.kind !== "project" || group.kind.hidden) continue;
+    for (const row of group.rows) {
+      if (row.nested) continue;
+      const hint = hints.get(row.id);
+      if (!hint) continue;
+      const mode = prefs.groupingOverrides[hint.key] ?? prefs.grouping;
+      if (mode === "separate") continue;
+      const key = JSON.stringify([hint.key, mode === "repository_path" ? hint.relative : ""]);
+      const list = members.get(key) ?? [];
+      list.push(row);
+      members.set(key, list);
+    }
+  }
+  for (const rows of members.values()) {
+    const first = rows.find((row) => !hosts.get(row.id)) ?? rows[0];
+    if (!first) continue;
+    for (const row of rows) if (row.project !== first.project) aliases.set(row.id, first.project);
+  }
+  return aliases;
+}
+
+function groupedProjects(groups: SidebarGroup[], aliases: ReadonlyMap<string, string> | undefined) {
+  if (!aliases?.size) return groups;
+  const moved = new Map<string, Row[]>();
+  const kept = groups.map((group) => {
+    if (group.kind.kind !== "project" || group.kind.hidden) return group;
+    let target: string | undefined;
+    const rows = group.rows.filter((row) => {
+      if (!row.nested) target = aliases.get(row.id);
+      if (!target) return true;
+      const list = moved.get(target) ?? [];
+      list.push(row);
+      moved.set(target, list);
+      return false;
+    });
+    return { ...group, rows };
+  });
+  return kept.flatMap((group, i) => {
+    if (group.kind.kind !== "project") return [group];
+    const rows = [...group.rows, ...(moved.get(group.title) ?? [])];
+    return rows.length || !groups[i]?.rows.length ? [{ ...group, rows }] : [];
+  });
+}
+
 export type FolderInfo = { project: string; label: string; monogram: string | null; pinned: boolean };
 
 export type BuildOptions = PartitionOptions & {
@@ -724,6 +800,7 @@ export type BuildOptions = PartitionOptions & {
   showArchived?: boolean;
   /** Projects core lists, empty ones too, for the boring sidebar's folders. */
   folders?: FolderInfo[];
+  aliases?: ReadonlyMap<string, string>;
   /** Folders listing all their rows instead of the first six. */
   showAllFolders?: string[];
 };
@@ -915,17 +992,18 @@ function foldersOf(active: ThreadRow[], options: BuildOptions) {
       byProject.set(folder.project, { ...folder, rows: [] });
   }
   for (const row of active) {
-    let folder = byProject.get(row.project);
+    const project = options.aliases?.get(row.id) ?? row.project;
+    let folder = byProject.get(project);
     if (!folder) {
-      const known = options.folders?.find((each) => each.project === row.project);
+      const known = options.folders?.find((each) => each.project === project);
       folder = {
-        project: row.project,
+        project: project,
         label: known?.label ?? row.project_label,
         monogram: known?.monogram ?? row.monogram,
         pinned: known?.pinned ?? false,
         rows: [],
       };
-      byProject.set(row.project, folder);
+      byProject.set(project, folder);
     }
     folder.rows.push(row);
   }
@@ -958,6 +1036,7 @@ export function buildProjectItems(
     prefs: SidebarPrefs;
     current: string | undefined;
     now: number;
+    aliases?: ReadonlyMap<string, string>;
     bots?: ReadonlyMap<string, readonly { id: string }[]>;
   },
 ): Item[] {
@@ -994,7 +1073,7 @@ export function buildProjectItems(
   };
   const sectionFor = (row: ThreadRow): ListSection =>
     row.archived ? "archived" : sectionOf(row, now, false, () => true);
-  for (const group of groups) {
+  for (const group of groupedProjects(groups, options.aliases)) {
     const rows = threadRows([group], infos);
     const kind = group.kind;
     if (kind.kind === "drafts") {
@@ -1160,6 +1239,7 @@ export type DropIntent =
   | { kind: "reorder"; target: string; section: "pinned" | "active"; ungroup?: true }
   | { kind: "file"; section: "pinned" | "active" | "settled" }
   | { kind: "move"; project: string }
+  | { kind: "move-folder"; order: string[] }
   | { kind: "group"; group: string }
   /** A group's heading dragged: `members`, in their order, above `target`; in Pinned only its pinned members move. */
   | { kind: "move-group"; group: string; target: string; section: "pinned" | "active"; members: string[] };
@@ -1172,6 +1252,18 @@ export function dropIntent(items: Item[], dragged: string, target: string): Drop
   const source = items.find((item) => item.kind === "row" && item.row.id === dragged);
   const landing = items.find((item) => item.key === target || item.key === `row:${target}`);
   if (!landing) return null;
+  if (dragged.startsWith("folder:")) {
+    const folders = items.filter(
+      (item): item is Extract<Item, { kind: "folder" }> => item.kind === "folder" && !item.hidden,
+    );
+    const start = folders.findIndex((item) => item.key === dragged);
+    const end = folders.findIndex((item) => item.key === target);
+    if (start < 0 || end < 0 || start === end) return null;
+    const order = folders.map((item) => item.project);
+    if (landing.kind !== "folder" || folders[start].pinned !== landing.pinned) return null;
+    order.splice(end, 0, ...order.splice(start, 1));
+    return { kind: "move-folder", order };
+  }
   if (dragged.startsWith("group:")) return groupDrop(items, dragged, landing);
   const from = source?.kind === "row" ? source : undefined;
   switch (landing.kind) {
@@ -1270,6 +1362,7 @@ export type MenuNode = {
 };
 
 export type ThreadMenuState = {
+  hasProject?: boolean;
   canOperate: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   canTriage?: boolean;
@@ -1278,7 +1371,9 @@ export type ThreadMenuState = {
   isSnoozed: boolean;
   canSnoozeNow: boolean;
   isRunning: boolean;
-  hasCompletedRun: boolean;
+  canForceStop?: boolean;
+  /** Known false hides the action immediately. Otherwise the open menu verifies the latest run. */
+  hasCompletedRun?: boolean;
   isUnread: boolean;
   isArchived: boolean;
   branch: string | null;
@@ -1331,6 +1426,12 @@ const NEEDS_NO_OPERATE = new Set([
 const TRIAGE = (id: string) =>
   id === "settle" || id === "unsettle" || id === "snooze" || id === "unsnooze" || id.startsWith("snooze:");
 
+function readAction(state: ThreadMenuState | HeaderMenuState): MenuNode[] {
+  if (state.isRunning) return [];
+  if (state.isUnread) return [{ id: "mark-read", label: "Mark read" }];
+  return state.hasCompletedRun === false ? [] : [{ id: "mark-unread", label: "Mark unread" }];
+}
+
 export function joinMenuGroups(groups: MenuNode[][]): MenuNode[] {
   return groups
     .filter((group) => group.length > 0)
@@ -1371,9 +1472,15 @@ export function snoozeChildren(presets: ResolvedSnoozePreset[], prefix = "snooze
 function copyChildren(branch: string | null): MenuNode[] {
   return [
     { id: "copy-thread-id", label: "Thread ID" },
-    ...(branch ? [{ id: "copy-branch", label: "Branch", separatorBefore: true }] : []),
-    { id: "copy-path", label: "Path", separatorBefore: !branch },
+    { id: "copy-branch", label: "Branch", separatorBefore: true, disabled: !branch },
+    { id: "copy-path", label: "Path" },
   ];
+}
+
+function forceStopAction(state: ThreadMenuState | HeaderMenuState): MenuNode[] {
+  return state.canOperate && state.canForceStop && state.isRunning && !state.isArchived
+    ? [{ id: "force-stop", label: "Force stop agent…", destructive: true }]
+    : [];
 }
 
 /** The row menu: T3's four groups (status, edit and organize, transfer and copy, remove), with ADE's lane. */
@@ -1395,11 +1502,8 @@ export function threadMenu(state: ThreadMenuState): MenuNode[] {
       ? { id: "unsnooze", label: "Wake" }
       : { id: "snooze", label: "Snooze", disabled: !state.canSnoozeNow, children: snoozeChildren(state.presets) },
     state.isSettled ? { id: "unsettle", label: "Un-settle" } : { id: "settle", label: "Settle" },
-    ...(state.isUnread
-      ? [{ id: "mark-read", label: "Mark read" }]
-      : state.hasCompletedRun && !state.isRunning
-        ? [{ id: "mark-unread", label: "Mark unread" }]
-        : []),
+    ...readAction(state),
+    ...forceStopAction(state),
   ];
   const organize: MenuNode[] = [
     ...(state.grouped !== undefined
@@ -1414,7 +1518,7 @@ export function threadMenu(state: ThreadMenuState): MenuNode[] {
       : []),
   ];
   const handOff: MenuNode[] = state.canContinueElsewhere
-    ? [{ id: "continue-elsewhere", label: "Continue on another machine…", disabled: state.isRunning }]
+    ? [{ id: "continue-elsewhere", label: "Continue on another machine…" }]
     : [];
   const items = joinMenuGroups([
     status,
@@ -1430,6 +1534,7 @@ export function threadMenu(state: ThreadMenuState): MenuNode[] {
           ]
         : []),
       ...submenuOrSingle({ id: "organize", label: "Organize" }, organize),
+      ...(state.hasProject ? [{ id: "project-settings", label: "Project settings" }] : []),
     ],
     [
       ...(state.canPopout
@@ -1471,6 +1576,7 @@ export type HeaderMenuState = {
   groups: { id: string; name: string }[] | undefined;
   grouped: boolean;
   branch: string | null;
+  worktree?: boolean;
   isPinned: boolean;
   isSettled: boolean;
   /** The thread follows the auto-settle setting; false once its menu said Never. */
@@ -1478,7 +1584,10 @@ export type HeaderMenuState = {
   isSnoozed: boolean;
   canSnoozeNow: boolean;
   isRunning: boolean;
-  hasCompletedRun: boolean;
+  canForceStop?: boolean;
+  /** Known false hides the action immediately. Otherwise the open menu verifies the latest run. */
+  hasCompletedRun?: boolean;
+  isUnread: boolean;
   isArchived: boolean;
   supportsTitleRegeneration: boolean;
   isRegeneratingTitle: boolean;
@@ -1521,7 +1630,14 @@ export function headerMenu(state: HeaderMenuState): MenuNode[] {
     ...(state.canPopout && state.isPoppedOut ? [{ id: "popout", label: "Return to main window" }] : []),
     ...(state.canFind ? [{ id: "find", label: "Find in thread" }] : []),
     ...(state.canPopout && !state.isPoppedOut ? [{ id: "popout", label: "Pop out into window" }] : []),
-    ...(state.branch ? [{ id: "new-thread-on-branch", label: `New thread on ${state.branch}` }] : []),
+    ...(state.branch || state.worktree
+      ? [
+          {
+            id: "new-thread-on-branch",
+            label: state.branch ? `New thread on ${state.branch}` : "New thread in this worktree",
+          },
+        ]
+      : []),
     state.isPinned ? { id: "unpin", label: "Unpin thread" } : { id: "pin", label: "Pin thread" },
     state.isSettled ? { id: "unsettle", label: "Un-settle thread" } : { id: "settle", label: "Settle thread" },
     state.isSnoozed
@@ -1543,11 +1659,10 @@ export function headerMenu(state: HeaderMenuState): MenuNode[] {
           },
         ]
       : []),
-    ...(state.hasCompletedRun && !state.isRunning ? [{ id: "mark-unread", label: "Mark unread" }] : []),
+    ...readAction(state),
+    ...forceStopAction(state),
     ...(state.canMoveWorkspace ? [{ id: "move-workspace", label: "Move to project…", disabled: state.isRunning }] : []),
-    ...(state.canContinueElsewhere
-      ? [{ id: "continue-elsewhere", label: "Continue on another machine…", disabled: state.isRunning }]
-      : []),
+    ...(state.canContinueElsewhere ? [{ id: "continue-elsewhere", label: "Continue on another machine…" }] : []),
     ...(state.canGiveToBot ? [{ id: "give-to-bot", label: "Give to a bot…" }] : []),
     ...(state.canTurnIntoProject
       ? [{ id: "turn-into-project", label: "Turn into project", disabled: state.isRunning }]
@@ -1586,6 +1701,7 @@ export type ThreadActions = {
   markRead: (ids: string[], unread: boolean) => void;
   rename: (row: ThreadRow) => void;
   regenerateTitle: (row: ThreadRow) => void;
+  forceStop?: (row: ThreadRow, shownTurn?: string) => void;
   /** Title menu only. */
   find?: (row: ThreadRow) => void;
   /** Title menu only. */
@@ -1634,6 +1750,8 @@ export function runThreadAction(choice: string, ids: string[], row: ThreadRow, o
       return on.markRead(ids, true);
     case "rename":
       return on.rename(row);
+    case "force-stop":
+      return on.forceStop?.(row);
     case "regenerate-title":
       return on.regenerateTitle(row);
     case "find":
@@ -1715,6 +1833,7 @@ export function projectMenu(options: {
     { id: "copy-path", label: "Copy path" },
     options.pinned ? { id: "unpin-project", label: "Unpin project" } : { id: "pin-project", label: "Pin project" },
     ...(options.hasSettings ? [{ id: "project-settings", label: "Project settings" }] : []),
+    { id: "sleep-project", label: "Sleep project" },
     options.hidden ? { id: "show-project", label: "Show project" } : { id: "hide-project", label: "Hide project" },
   ];
 }
@@ -1773,13 +1892,9 @@ export const NAV_LABELS: Record<NavEntry | "settings", string> = {
   usage: "Usage",
 };
 
-/**
- * What New thread does (WIN-27): beside the open thread, in its project; with no thread open, the projects menu first
- * (`onboarding-new-session.tsx`). With neither a thread nor a project it is off: the welcome page starts one.
- */
-export function newThreadIntent(current: string | undefined, projects: number): "here" | "choose" | "none" {
-  if (current) return "here";
-  return projects > 0 ? "choose" : "none";
+/** Shift-click reuses the current project. With no projects, New thread starts in Scratch. */
+export function newThreadIntent(current: string | undefined, projects: number, here = false): "here" | "choose" {
+  return projects > 0 && (!current || (projects > 1 && !here)) ? "choose" : "here";
 }
 
 /** The footer's entries: Settings always, then the optional ones the device keeps. */
@@ -1830,6 +1945,21 @@ export function scopeRows(rows: ThreadRow[], prefs: SidebarPrefs) {
   );
 }
 
+/** The space whose projects are exactly the scope, in any order. */
+export function activeSpace(spaces: Space[], scope: string[]) {
+  return spaces.find(
+    ({ projects }) => projects.length === scope.length && projects.every((project) => scope.includes(project)),
+  );
+}
+
+/** Saves the scope under `name`. A name in use, in any case, keeps its place and takes the new projects. */
+export function saveSpace(spaces: Space[], name: string, projects: string[]): Space[] {
+  const space = { name: name.trim(), projects };
+  if (!space.name || !projects.length) return spaces;
+  const same = (each: Space) => each.name.toLowerCase() === space.name.toLowerCase();
+  return spaces.some(same) ? spaces.map((each) => (same(each) ? space : each)) : [...spaces, space];
+}
+
 /**
  * Shows or hides machine `environment`. Hiding the last shown machine of every scoped project switches to All projects
  * and remembers the scope; showing one of its machines again brings the scope back.
@@ -1855,33 +1985,69 @@ export function toggleEnvironment(
 // ---------------------------------------------------------------------------------------------------------------
 // Auto-settle, undo and project identity.
 
-/**
- * The threads auto-settle would settle now: idle for the set days, not pinned, snoozed or settled, no turn, request or
- * pull request watch running, and not opted out. With "Keep threads with pull requests", a linked PR keeps it.
- * `since`, when the device first ran auto-settle, counts older idleness from then: an upgrade does not settle the
- * whole history at once (ADE; T3 settles on its server from the start).
- */
-export function autoSettleCandidates(rows: ThreadRow[], prefs: SidebarPrefs, now: number, since = 0) {
-  if (prefs.autoSettleAfterDays === null) return [];
-  const cutoff = now - prefs.autoSettleAfterDays * DAY_MS;
+/** Both automatic rules leave the same threads alone, including those waiting for input. */
+export function mayAutoSettle(row: ThreadRow) {
+  return (
+    !row.archived &&
+    !row.draft &&
+    row.section === "active" &&
+    !isRunning(row.status) &&
+    row.status !== "waiting" &&
+    row.info !== undefined &&
+    row.info.sidebar.autoSettle !== "never"
+  );
+}
+
+/** A missing or unreadable pull request is not evidence that the thread is finished. */
+export function allPullRequestsClosed(
+  numbers: number[],
+  links: { kind: string; number: number; state: string; error: string }[],
+) {
+  const prs = links.filter((link) => link.kind === "pr");
+  return (
+    numbers.length > 0 &&
+    prs.length === numbers.length &&
+    numbers.every((number) =>
+      prs.some(
+        (link) => link.number === number && !link.error && ["CLOSED", "MERGED"].includes(link.state.toUpperCase()),
+      ),
+    )
+  );
+}
+
+/** Count inactivity from the first run on this device so an upgrade does not settle old threads immediately.
+ * The merge rule runs independently of the inactivity timer. */
+export function autoSettleCandidates(
+  rows: ThreadRow[],
+  prefs: SidebarPrefs,
+  now: number,
+  since = 0,
+  closed: readonly string[] = [],
+) {
+  const cutoff = prefs.autoSettleAfterDays === null ? 0 : now - prefs.autoSettleAfterDays * DAY_MS;
   return rows
-    .filter(
-      (row) =>
-        !row.archived &&
-        !row.draft &&
-        row.section === "active" &&
-        !isRunning(row.status) &&
-        row.status !== "waiting" &&
-        row.info !== undefined &&
-        row.info.sidebar.autoSettle !== "never" &&
+    .filter((row) => {
+      if (!mayAutoSettle(row) || !row.info) return false;
+      const linked = row.info.links.some(([kind]) => kind === "pr");
+      if (linked && prefs.autoSettleOnMerge && closed.includes(row.id)) return true;
+      return (
         row.info.updated > 0 &&
         Math.max(row.info.updated, since) < cutoff &&
-        !(prefs.autoSettleKeepPullRequests && row.info.links.some(([kind]) => kind === "pr")),
-    )
+        !(prefs.autoSettleKeepPullRequests && linked)
+      );
+    })
     .map((row) => row.id);
 }
 
-export type UndoAction = "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Unarchived" | "Discarded";
+export type UndoAction =
+  | "Pinned"
+  | "Marked read"
+  | "Settled"
+  | "Snoozed"
+  | "Unpinned"
+  | "Archived"
+  | "Unarchived"
+  | "Discarded";
 
 /** The undo notice's short text: "Settled," or "Settled 3,", beside the Undo button. */
 export function undoSummary(action: UndoAction, count: number) {

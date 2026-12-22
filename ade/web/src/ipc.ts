@@ -1,3 +1,6 @@
+import type { UploadOptions } from "@rokartur/ui/prompt-input";
+import { platformContext } from "./keys-context";
+import { ATTACHMENT_LIMITS, MIB } from "./media";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   ActivityEntry,
@@ -115,6 +118,7 @@ export const openCliSession = (host: string | null, session: string, freshFrom: 
 /** Makes a new session; its agent starts with the first prompt. */
 export const startSessionOnBranch = (source: string, branch: string) =>
   invoke<string>("start_session_on_branch", { source, branch });
+export const startCoordinator = (source: string) => invoke<string>("start_coordinator", { source });
 export const startSession = (command: string[], cwd: string) => invoke<string>("start_session", { command, cwd });
 
 /** Starts or resumes session `id`'s agent and resolves with ACP's stop reason when the turn ends. */
@@ -125,6 +129,7 @@ export const sendPrompt = (id: string, text: string, attachments: string[] = [])
 export const agentsOnPath = () => invoke<AgentChoice[]>("agents_on_path");
 
 /** Runs session `id` on `command` from its next start; after a prompt the next one carries the history. */
+export const restartProvider = (id: string) => invoke("restart_provider", { id });
 export const switchAgent = (id: string, command: string[]) => invoke("switch_agent", { id, command });
 
 /** An image attachment of the store as a data URL; null for any other file. */
@@ -134,14 +139,55 @@ export const attachmentPreview = (path: string) => invoke<string | null>("attach
 export const sessionFiles = (id: string) => invoke<string[]>("session_files", { id });
 
 /** A private session gets a memory handle. Other sessions get a path in the attachment store. */
-export async function saveAttachment(id: string, file: File) {
+export async function saveAttachment(id: string, file: File, options?: UploadOptions) {
+  const signal = options?.signal;
   const name = new TextEncoder().encode(file.name).toBase64();
-  return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), {
-    headers: { "name-base64": name, "agent-session": id },
+  const headers = { "name-base64": name, "agent-session": id };
+  signal?.throwIfAborted();
+  if (file.size <= ATTACHMENT_LIMITS.other)
+    return invoke<string>("save_attachment", new Uint8Array(await file.arrayBuffer()), { headers });
+  // The paired browser's IPC adapter takes the original Blob and handles resumable transfers.
+  if (!platformContext().isDesktop) return invoke<string>("save_attachment", { file }, { headers });
+  let token = "";
+  let offset = 0;
+  const chunkHeaders = () => ({
+    ...headers,
+    "upload-size": String(file.size),
+    "upload-offset": String(offset),
+    ...(token ? { "upload-id": token } : {}),
   });
+  try {
+    while (offset < file.size) {
+      signal?.throwIfAborted();
+      const chunk = await file.slice(offset, offset + 4 * MIB).arrayBuffer();
+      signal?.throwIfAborted();
+      token = await invoke<string>("save_attachment", new Uint8Array(chunk), { headers: chunkHeaders() });
+      offset += chunk.byteLength;
+      options?.onProgress((offset / file.size) * 100);
+    }
+    return token;
+  } catch (error) {
+    if (token)
+      await invoke("save_attachment", new Uint8Array(), { headers: { ...chunkHeaders(), "upload-cancel": "1" } }).catch(
+        () => {},
+      );
+    throw error;
+  }
 }
 
-export const draftAttachment = (id: string, path: string) => invoke<ArrayBuffer>("draft_attachment", { id, path });
+/** Stream draft files to a Blob so the renderer never needs a multi-gigabyte array buffer. */
+export function draftAttachment(id: string, path: string) {
+  let offset = 0;
+  const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    async pull(controller) {
+      const bytes = await invoke<ArrayBuffer>("draft_attachment", { id, path, offset });
+      if (bytes.byteLength) controller.enqueue(new Uint8Array(bytes));
+      offset += bytes.byteLength;
+      if (bytes.byteLength !== 4 * MIB) controller.close();
+    },
+  });
+  return new Response(stream).blob();
+}
 
 export const snapshotWindows = () => invoke<[number, string][]>("snapshot_windows");
 export async function snapshotWindow(id: number) {
@@ -154,6 +200,9 @@ export async function snapshotWindow(id: number) {
   );
 }
 
+/** First call returns the identity of the running turn. Only that turn may be stopped after confirmation. */
+export const forceStopTurn = (id: string, expected: string | null = null) =>
+  invoke<string>("force_stop_turn", { id, expected });
 export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
 
 export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });
@@ -161,17 +210,20 @@ export const answer = (id: string, request: unknown, answer: unknown) => invoke(
 /** Tells whether a window shows session `id`: a turn that ends there is seen rather than unread. */
 export const showThread = (id: string, shown: boolean, view?: string) => invoke("show_thread", { id, shown, view });
 
-export const closeSession = (id: string, detachView?: string) => invoke("close_session", { id, detachView });
+export const closeSession = (id: string, detachView?: string, stopIfAlone?: boolean) =>
+  invoke("close_session", { id, detachView, stopIfAlone });
 
 /** The setup script of `project`'s repository when the user has not approved it in this text. */
 export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to_ask", { project });
 
 /** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
 export const continueAfterSetup = (id: string) => invoke("continue_after_setup", { id });
-export const startInWorktree = (project: string, consent: string | null) =>
-  invoke<string>("start_in_worktree", { project, consent });
+export const startInWorktree = (project: string, consent: string | null, prHead?: string) =>
+  invoke<string>("start_in_worktree", { project, consent, prHead });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
+export const restartTerminalAgent = (id: string, terminal: "restart" | "chat") =>
+  invoke("restart_provider", { id, terminal });
 export const warmSession = (id: string) => invoke("warm_session", { id });
 
 export const setOption = (id: string, option: ConfigOption, value: string, confirmed = false) =>
@@ -187,15 +239,20 @@ export const saveDraft = (
 ) => invoke("save_draft", { id, draft, attachments, previous, previousAttachments, fresh });
 export const saveMemory = (id: string, ticket: number, text: string) =>
   invoke<string>("session_save_memory", { id, ticket, text });
+export const previewShell = (id: string, text: string) =>
+  invoke<{ ticket: number; cwd: string; command: string; keep: boolean }>("session_shell", { id, text });
+export const runShell = (id: string, ticket: number) => invoke<{ started: boolean }>("session_shell", { id, ticket });
 export const sessionAction = (id: string, action: SessionAction, text: string) =>
   invoke<SessionReply>("session_action", { id, action, text });
 export const sessionPluginStatus = (id: string) =>
   invoke<import("./bindings").PluginStatus_Serialize[]>("session_plugin_status", { id });
-export const sessionHandoffStatus = (id: string) => invoke<boolean>("session_handoff_status", { id });
+export const sessionHandoffStatus = (id: string, waitForIdle: boolean) =>
+  invoke<boolean | null>("session_handoff_status", { id, waitForIdle });
 export const sessionHandoff = (id: string, text: string, handoff?: import("./bindings").HandoffOptions) =>
   invoke<SessionReply>("session_handoff", { id, text, handoff });
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
+export const composerSkill = (id: string, name: string) => invoke<string>("composer_skill", { id, name });
 export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
 export const previousHistory = (id: string) => invoke<PreviousHistory>("previous_history", { id });
 
@@ -207,14 +264,20 @@ export const markSeen = (id: string, seq: number) => invoke("mark_seen", { id, s
 const titleWrites = new Map<string, "manual" | "generate">();
 export const regeneratingTitle = (id: string) => titleWrites.get(id) === "generate";
 
-async function writeTitle(id: string, title: string | null) {
+async function writeTitle(id: string, title: string | null, remote = false, localGenerator = false) {
   if (titleWrites.has(id)) throw new Error("A title change is already in progress. Try again when it finishes.");
   titleWrites.set(id, title === null ? "generate" : "manual");
   try {
-    if (title === null) {
+    if (title === null && localGenerator) {
+      await invoke("text_generation", { request: { action: "title", id } });
+    } else if (title === null) {
       // The CLI commits the name and publishes session_info_update. Never
       // parse the human-readable reply or send a slash command as a prompt.
       await sessionAction(id, "command", "/rename-title-ai");
+    } else if (remote) {
+      // The remote CLI owns the journal. A local alias would disappear on reattach.
+      if (!title.trim() || /[\r\n]/.test(title)) throw new Error("Enter a title on one line.");
+      await sessionAction(id, "command", "/rename-title " + title.trim());
     } else {
       await invoke("rename_session", { id, title });
     }
@@ -222,8 +285,9 @@ async function writeTitle(id: string, title: string | null) {
     titleWrites.delete(id);
   }
 }
-export const renameSession = (id: string, title: string) => writeTitle(id, title);
-export const regenerateTitle = (id: string) => writeTitle(id, null);
+export const renameSession = (id: string, title: string, session?: SessionInfo) =>
+  writeTitle(id, title, !!session?.remote_host && session.command[1] === "serve" && platformContext().isDesktop);
+export const regenerateTitle = (id: string, localGenerator = false) => writeTitle(id, null, false, localGenerator);
 
 /** Retires the `nth` prompt the thread shows and all after it, and puts that prompt back in the session's draft. */
 export const rewindSession = (id: string, nth: number, files: boolean, expected: string) =>
@@ -242,18 +306,22 @@ export function openTerminal(
   rows: number,
   onOutput: (bytes: ArrayBuffer) => void,
   onExit: (how: string) => void = () => {},
+  onActivity: (working: boolean) => void = () => {},
+  onBrowser: (url: string) => void = () => {},
+  agentSession?: string,
 ) {
+  const browser = new Channel<string>();
+  browser.onmessage = onBrowser;
+  const activity = new Channel<boolean>();
+  activity.onmessage = onActivity;
   const output = new Channel<ArrayBuffer>();
   output.onmessage = onOutput;
   const exited = new Channel<string>();
   exited.onmessage = onExit;
-  return invoke("term_open", { id, command, cwd, cols, rows, output, exited });
+  return invoke("term_open", { id, command, cwd, cols, rows, output, exited, activity, browser, agentSession });
 }
 
 /** Session `id`'s worktree changes against the commit it started from; null outside a git repository. */
-export const reviewImages = (id: string, checkout: string, against: string | null, path: string, oldPath?: string) =>
-  invoke<[string | null, string | null]>("review_images", { id, checkout, against, path, oldPath: oldPath ?? null });
-
 export const sessionChanges = (id: string, against: string | null = null) =>
   invoke<Changes | null>("session_changes", { id, against });
 
@@ -304,6 +372,7 @@ export const openTerminalLink = (cwd: string, url: string) => invoke("open_termi
 
 export const writeTerminal = (id: number, data: string) => invoke("term_write", { id, data });
 
+export const settleTerminals = (ids: number[]) => invoke<number[]>("term_settle", { ids });
 export const closeTerminal = (id: number) => invoke("term_close", { id });
 
 export const resizeTerminal = (id: number, cols: number, rows: number) => invoke("term_resize", { id, cols, rows });
@@ -315,6 +384,9 @@ export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
 
 /** The settings pages for `project`'s override, or for this device's settings.json when null. */
 export const settingsView = (project: string | null) => invoke<SettingsView>("settings_view", { project });
+
+export const resetProjectOverrides = (path: string[], projects: string[]) =>
+  invoke("reset_project_overrides", { path, projects });
 
 /** Sets a key; null goes back to the layers under the scope. */
 export const setSetting = (project: string | null, path: string[], value: unknown) =>
@@ -350,7 +422,11 @@ export const linkSession = (id: string, kind: ForgeKind, number: number) =>
   invoke("link_session", { id, kind, number });
 
 /** Every project as the sidebar lists them, by name. */
-export const projects = () => invoke<{ name: string; path: string }[]>("projects");
+export const projects = () => invoke<import("./bindings").ProjectEntry[]>("projects");
+
+export const archivedProjects = () => invoke<import("./bindings").ProjectEntry[]>("projects", { archived: true });
+export const setProjectArchived = (path: string, archived: boolean) =>
+  invoke<boolean>("set_project_archived", { path, archived });
 export const hiddenProjects = () => invoke<string[]>("hidden_projects");
 
 export const projectForm = (path: string) => invoke<Form>("project_form", { path });
@@ -403,8 +479,11 @@ export const setBadge = (count: number) => invoke("set_badge", { count });
 export const dropSession = (dragged: string, target: string, section: Section | null, byProject: boolean) =>
   invoke("drop_session", { dragged, target, section, byProject });
 
+export const sleepProject = (path: string) => invoke<number>("sleep_project", { path });
+
 export const setProject = (path: string, change: { hidden?: boolean; pinned?: boolean }) =>
   invoke("set_project", { path, hidden: change.hidden ?? null, pinned: change.pinned ?? null });
 
 /** The branch of `cwd` and the pull request open from it. */
-export const sessionCard = (cwd: string) => invoke<Card>("session_card", { cwd });
+export const sessionCard = (cwd: string, branchOnly = false) => invoke<Card>("session_card", { cwd, branchOnly });
+export const sessionReply = (id: string) => invoke<string>("session_reply", { id });

@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
 import { paintedTheme } from "./theme";
 // Usage reads real files: the Agent CLI's journals under `~/.agents/sessions`, its price catalog under
 // `~/.agents/cache`, and the ADE session logs. Every test seeds those on a home of its own and drives the page, so a
@@ -6,7 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, seedSession, test as base, type Launch } from "./app";
+import { expect, invoke, newHome, removeHome, seedIndex, seedSession, test as base, type Launch } from "./app";
 
 const H = 3_600_000;
 const DAY = 24 * H;
@@ -27,7 +29,7 @@ function usageHomeFixture(answered: "denied" | null) {
       } catch {
         // It was never made.
       }
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   };
 }
@@ -321,9 +323,9 @@ test("Limits shows what an agent reported with when, and CLI accounts only by a 
 
   const reported = page.getByRole("article").filter({ hasText: "Reported" });
   await expect(reported).toHaveCount(1);
-  await expect(reported).toContainText("42% used");
+  await expect(reported).toContainText("58% remaining");
   await expect(reported).toContainText("Credits: $5");
-  await expect(reported.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+  await expect(reported.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "58");
   await expect(reported).toContainText(/Resets in 1h/);
   await expect(reported.getByRole("button", { name: "Open Beta" })).toBeVisible();
 
@@ -484,7 +486,7 @@ test("a home with no sessions shows an empty state that names the source", async
   await expect(page.getByText("No usage in this period")).toBeVisible();
   await expect(page.getByText(/no sessions folder on this computer yet/)).toBeVisible();
   await choose(page, "Limits");
-  await expect(page.getByText("No limits reported yet")).toBeVisible();
+  await expect(page.getByText("No local limits reported yet")).toBeVisible();
   await app.quit();
 });
 
@@ -681,11 +683,11 @@ test("Limits shows Codex's recorded percent with when, spending for both agents,
   await choose(page, "Limits");
 
   const codex = page.getByRole("article", { name: "Codex limits" });
-  await expect(codex).toContainText("25% used");
-  await expect(codex).toContainText("8% used");
+  await expect(codex).toContainText("75% remaining");
+  await expect(codex).toContainText("92% remaining");
   await expect(codex).toContainText(/Reported 2 h ago/);
   await expect(codex).toContainText(/Resets in 1h/);
-  await expect(codex.getByRole("progressbar").first()).toHaveAttribute("aria-valuenow", "25");
+  await expect(codex.getByRole("progressbar").first()).toHaveAttribute("aria-valuenow", "75");
   await expect(codex).toContainText("Codex history");
 
   const local = page.getByRole("region", { name: "Spending by agent run on its own" });
@@ -813,4 +815,468 @@ test("the question has no serious accessibility violations in light and dark, an
   }
   expect([...reached].sort()).toEqual(["Allow", "Claude Code", "Codex", "Don't allow"]);
   await app.quit();
+});
+
+test("USE-11 a failed refresh keeps the last limits until the log can be read again", async ({
+  launch,
+  usageHome: home,
+}) => {
+  seedUsage(home);
+  const app = await start(launch, home);
+  const page = await open(app.page);
+  const report = page.getByRole("article").filter({ hasText: "Reported" });
+  await expect(report).toContainText("58% remaining");
+  const path = join(home, ".agents", "app", "sessions", "ade-b.log");
+  const saved = readFileSync(path);
+  chmodSync(path, 0o000);
+  try {
+    await page.getByRole("button", { name: "Refresh" }).click();
+    // Query retries at 1, 2 and 4 seconds before reporting a failed refresh.
+    await expect(page.getByText("Nothing was changed. Refresh to try again.", { exact: false })).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(report).toContainText("58% remaining");
+  } finally {
+    chmodSync(path, 0o600);
+  }
+  expect(readFileSync(path)).toEqual(saved);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Showing the last read")).toBeHidden();
+  await expect(report).toContainText("58% remaining");
+  await app.quit();
+});
+
+test("USE-10 day boundaries separate cached tokens, cost and unpriced requests by model", async ({
+  launch,
+  usageHome: home,
+}) => {
+  const today = new Date().setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  seedIndex(home, [session(home, "ade-a", Date.now())]);
+  journal(home, "daily", [
+    header(home, today - H),
+    usage("a", today - 1, 4, 2, { cache_read: 8, billed: 0.31 }),
+    usage("a", today, 1, 7, { cache_read: 5, billed: 0.22 }),
+    usage("b", today, 6, 9, { cache_read: 2 }),
+  ]);
+  const app = await start(launch, home);
+  const edges = [+yesterday, today, new Date(today).setDate(new Date(today).getDate() + 1)];
+  const summary = (await invoke(app.page, "usage_summary", { input: { edges } })) as { buckets: unknown[] };
+  expect(summary.buckets).toHaveLength(3);
+  for (const [index, model, uncached_input, output, cached_input, cost_usd] of [
+    [0, "a", 4, 2, 8, 0.31],
+    [1, "a", 1, 7, 5, 0.22],
+    [1, "b", 6, 9, 2, 0],
+  ]) {
+    expect(summary.buckets).toContainEqual(
+      expect.objectContaining({
+        index,
+        model,
+        cost_usd,
+        unpriced_records: model === "b" ? 1 : 0,
+        tokens: { uncached_input, output, cached_input, cache_creation: 0 },
+      }),
+    );
+  }
+  await app.quit();
+});
+
+test("USE-01 shortcuts select views and periods and billed requests without cache prices show unavailable savings", async ({
+  launch,
+  usageHome: home,
+}) => {
+  const now = Date.now();
+  seedIndex(home, [session(home, "ade-a", now)]);
+  journal(home, "cached", [header(home, now - H), usage("unknown", now - 1000, 3, 4, { billed: 2, cache_read: 7 })]);
+  const app = await start(launch, home);
+  const mac = process.platform === "darwin";
+  const mod = mac ? "Meta" : "Control";
+  await app.page.keyboard.press(mod + "+u");
+  const page = app.page.getByRole("region", { name: "Usage", exact: true });
+  await expect(page).toBeVisible();
+  await app.page.keyboard.press("c");
+  await expect(pick(page, "Show", "Cost")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
+  for (const [index, name] of ["Past 24h", "7 days", "30 days", "90 days"].entries()) {
+    const modifier = mac && index >= 2 ? "Alt" : "Shift";
+    await app.page.keyboard.press(mod + "+" + modifier + "+Digit" + (index + 1));
+    await expect(pick(page, "Period", name)).toHaveAttribute("aria-pressed", "true");
+  }
+  await app.page.keyboard.press("t");
+  await expect(pick(page, "Show", "Tokens")).toHaveAttribute("aria-pressed", "true");
+  await app.page.keyboard.press("l");
+  await expect(pick(page, "Show", "Limits")).toHaveAttribute("aria-pressed", "true");
+  await app.quit();
+});
+
+test("USE-04 Map to uses the target price, survives a restart and can be removed or replaced with a zero price", async ({
+  launch,
+  usageHome: home,
+}) => {
+  seedUsage(home);
+  let app = await start(launch, home);
+  let page = await open(app.page);
+  await choose(page, "Cost");
+  await page.getByRole("button", { name: "Set a price" }).click();
+  let dialog = app.page.getByRole("dialog");
+  await dialog.getByLabel("Map to").fill("mystery-model");
+  await dialog.getByRole("button", { name: "Save mapping" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("cannot lead back to itself");
+  await dialog.getByLabel("Map to").fill(" claude-opus-5-5 ");
+  await dialog.getByRole("button", { name: "Save mapping" }).click();
+  await expect(page.getByLabel("Cost $3.41", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Usage by model" })).not.toContainText("mystery-model");
+  await app.quit();
+  app = await start(launch, home);
+  page = await open(app.page);
+  await expect(page.getByLabel("Cost $3.41", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Model prices" }).click();
+  dialog = app.page.getByRole("dialog");
+  await expect(dialog.getByLabel("Map to")).toHaveValue("claude-opus-5-5");
+  await dialog.getByRole("button", { name: "Remove mapping" }).click();
+  await expect(page.getByLabel("Cost ≥ $3.38")).toBeVisible();
+  await page.getByRole("button", { name: "Set a price" }).click();
+  for (const label of ["Input", "Output", "Cache read", "Cache write"])
+    await dialog.getByLabel(label, { exact: true }).fill("0");
+  await dialog.getByRole("button", { name: "Save price" }).click();
+  await expect(page.getByLabel("Cost $3.38", { exact: true })).toBeVisible();
+  await expect(page.getByRole("row", { name: /mystery-model/ })).toContainText("$0.00");
+  await expect(page.getByText(/have no price/)).toHaveCount(0);
+  await app.quit();
+});
+
+test("USE-05 filter original model IDs and providers before mapping and skip malformed selectors", async ({
+  launch,
+  usageHome: home,
+}) => {
+  seedUsage(home);
+  const now = Date.now();
+  journal(home, "same-name", [
+    header(home, now - H),
+    usage("mystery-model", now - 1000, 1000000, 0, { provider: "anthropic" }),
+  ]);
+  const settings = join(home, ".agents", "app", "settings.json");
+  const filter = (value: unknown) =>
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        ...(existsSync(settings) ? JSON.parse(readFileSync(settings, "utf8")) : {}),
+        usageModelFilter: value,
+      }),
+    );
+  filter({
+    include: [null, { model: " mystery-model " }, { model: " " }],
+    exclude: [
+      { model: "mystery-model", provider: "anthropic" },
+      { model: "mystery-model", provider: 3 },
+    ],
+  });
+  const app = await start(launch, home);
+  const page = await open(app.page);
+  await choose(page, "Cost");
+  await expect(page.getByText(/1 session · 1 request/)).toBeVisible();
+  await page.getByRole("button", { name: "Set a price" }).click();
+  const dialog = app.page.getByRole("dialog");
+  await dialog.getByLabel("Map to").fill("claude-opus-5-5");
+  await dialog.getByRole("button", { name: "Save mapping" }).click();
+  await expect(page.getByLabel("Cost $0.03", { exact: true })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Usage by model" })).toContainText("claude-opus-5-5");
+  await pick(page, "Break down by", "Session").click();
+  await expect(page.getByRole("row", { name: /Session cli-c/ })).toContainText("$0.03");
+  filter({ include: ["bad", {}], exclude: "bad" });
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByLabel("Cost $7.41", { exact: true })).toBeVisible();
+  await expect(page.getByText("4 sessions · 5 requests")).toBeVisible();
+  await app.quit();
+});
+
+test("USE-03 limit direction persists across restarts and resets to the remaining allowance", async ({
+  launch,
+  usageHome: home,
+}) => {
+  seedUsage(home);
+  let app = await start(launch, home);
+  const settings = async () => {
+    await app.page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
+    await app.page.locator("nav.settings-nav").getByRole("button", { name: "General", exact: true }).click();
+    await app.page.getByRole("tab", { name: "This device" }).click();
+    return app.page.getByRole("switch", { name: "Show usage consumed" });
+  };
+  const toggle = await settings();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await app.quit();
+  app = await start(launch, home);
+  const view = await open(app.page);
+  await choose(view, "Limits");
+  const bar = view.getByRole("article").filter({ hasText: "Reported" }).getByRole("progressbar");
+  await expect(bar).toHaveAttribute("aria-valuetext", "42% used");
+  await expect(bar.locator("span").first()).toHaveAttribute("style", /width: 42%/);
+  const saved = await settings();
+  await expect(saved).toBeChecked();
+  await app.page.getByRole("button", { name: "Reset usage limit bar direction to default" }).click();
+  await expect(saved).not.toBeChecked();
+  await app.page.keyboard.press("Escape");
+  await open(app.page);
+  await expect(bar).toHaveAttribute("aria-valuetext", "58% remaining");
+  await expect(bar.locator("span").first()).toHaveAttribute("style", /width: 58%/);
+  await app.quit();
+});
+
+test("USE-03 retention applies before aggregation and unlimited restores old records without rewriting the journal", async ({
+  launch,
+  usageHome: home,
+}) => {
+  const now = Date.now();
+  journal(home, "retention", [
+    header(home, now - 100 * DAY),
+    ...[93, 91, 2, 0].map((days) => usage("sample", now - days * DAY - H, 5, 1)),
+  ]);
+  const path = join(journalDir(home), "retention.jsonl");
+  const before = readFileSync(path, "utf8");
+  const app = await start(launch, home);
+  const count = async (days?: unknown) => {
+    if (days !== undefined) {
+      const file = join(home, ".agents", "app", "settings.json");
+      writeFileSync(
+        file,
+        JSON.stringify({
+          ...(existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}),
+          usageHistoryRetentionDays: days,
+        }),
+      );
+    }
+    const result = (await invoke(app.page, "usage_summary", {
+      input: { edges: [now - 100 * DAY, now + H] },
+    })) as { sessions: { records: number }[] };
+    return result.sessions[0]?.records;
+  };
+  expect(await count()).toBe(3);
+  expect(await count(1)).toBe(1);
+  expect(await count("unlimited")).toBe(4);
+  expect(await count(0)).toBe(3);
+  expect(readFileSync(path, "utf8")).toBe(before);
+  await app.quit();
+});
+
+test("USE-06 pool distinct accounts across hosts once, hide API-only bars and retain only masked tags", async ({
+  launch,
+  usageHome: home,
+}) => {
+  const now = Date.now();
+  const report = (id: string, host: string, account: string, minutes: number, used?: number) => {
+    const at = now - minutes * 60_000;
+    seedSession(home, id, [
+      {
+        seq: 0,
+        at,
+        event: {
+          type: "limits",
+          limits: {
+            windows: used === undefined ? [] : [{ window: "5h", used, resets_at: Math.floor((now + H) / 1000) }],
+          },
+        },
+      },
+    ]);
+    return session(home, id, at, {
+      command: [join(home, "fixture"), "serve", "--on", host],
+      account,
+    });
+  };
+  seedIndex(home, [
+    report("older", "one", "private-1111", 25, 99),
+    report("recent", "two", "private-1111", 5, 20),
+    report("other", "one", "private-2222", 10, 60),
+    report("api", "two", "private-3333", 3),
+  ]);
+  const app = await start(launch, home);
+  const page = await open(app.page);
+  await choose(page, "Limits");
+  const pool = page.getByRole("progressbar", { name: "Fixture · 5-hour window · 2 accounts" });
+  await expect(pool).toHaveAttribute("aria-valuetext", "60% remaining");
+  await expect(page.getByRole("article")).toHaveCount(2);
+  const latest = page.getByRole("article", { name: "Fixture limits …1111" });
+  await expect(latest).toContainText("80% remaining");
+  await expect(latest.getByRole("button", { name: "Open recent" })).toBeVisible();
+  await expect(page.getByRole("article", { name: "Fixture limits …2222" })).toContainText("40% remaining");
+  const snapshot = (await invoke(app.page, "usage_limits")) as { groups: { session: string; account: string }[] };
+  expect(JSON.stringify(snapshot)).not.toContain("private-");
+  expect(snapshot.groups.map(({ session, account }) => [session, account])).toEqual([
+    ["recent", "…1111"],
+    ["other", "…2222"],
+  ]);
+  await app.quit();
+});
+
+test("USE-09 a failing HTTP source leaves a separate authenticated quota readable", async ({
+  launch,
+  usageHome: home,
+}) => {
+  const paths: string[] = [];
+  const server = createServer((req, res) => {
+    paths.push(req.url ?? "");
+    if (req.url === "/broken") {
+      res.writeHead(302, { Location: "/forbidden" });
+      res.end();
+    } else if (req.headers.authorization !== "Bearer fixture-quota") {
+      res.writeHead(401);
+      res.end();
+    } else {
+      res.end(
+        JSON.stringify({
+          version: 1,
+          accounts: [
+            {
+              id: "work",
+              label: "Orchard allowance",
+              providerInstanceId: "work-codex",
+              windows: [
+                {
+                  id: "month",
+                  kind: "monthly",
+                  label: "Fruit budget",
+                  usedPercent: 35,
+                  resetsAt: "2027-01-01T00:00:00Z",
+                },
+              ],
+            },
+          ],
+        }),
+      );
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing quota port");
+    const base = "http://127.0.0.1:" + address.port;
+    seedIndex(home, [
+      {
+        id: "quota",
+        title: "Quota test",
+        command: [process.env.ADE_APP!, "--fake-agent"],
+        account: "work-codex",
+        cwd: home,
+        updated: 1,
+      },
+    ]);
+    const settings = join(home, ".agents", "app", "settings.json");
+    writeFileSync(
+      settings,
+      JSON.stringify({ thread_details: false, sidebar: { threadDetailsItems: { usage: true } } }),
+    );
+    const app = await start(launch, home);
+    const { page } = app;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 2200,
+      height: 840,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: "Providers", exact: true })
+      .click();
+    for (const path of ["/broken", "/quota"]) {
+      await page.getByRole("button", { name: "Add HTTP source" }).click();
+      await page.getByLabel("Quota endpoint").fill(base + path);
+      if (path === "/quota") await page.getByLabel("Bearer token (optional)").fill("fixture-quota");
+      await page.getByRole("button", { name: "Save source" }).click();
+      await expect(page.getByText(base + path, { exact: true })).toBeVisible();
+    }
+    expect(JSON.stringify(await invoke(page, "quota_sources", {}))).not.toContain("fixture-quota");
+    expect(readFileSync(join(home, ".agents", "app", "quota-sources.json"), "utf8")).not.toContain("fixture-quota");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Toggle thread details panel", exact: true }).click();
+    const details = page.getByRole("region", { name: "Thread details", exact: true });
+    const limits = details.getByRole("region", { name: "Usage limits", exact: true });
+    await expect(limits).toContainText("Orchard allowance");
+    await expect(limits).toContainText("Fruit budget");
+    const usage = await open(page);
+    await choose(usage, "Limits");
+    const account = usage.getByRole("region", { name: "Orchard allowance" });
+    await expect(account).toContainText("work-codex");
+    await expect(account).toContainText(/65% remaining|35% used/);
+    await expect(usage.getByText(/Could not read quota/)).toBeVisible();
+    expect(paths).not.toContain("/forbidden");
+    await app.quit();
+  } finally {
+    server.close();
+  }
+});
+
+test("DOC-02: the owner CLI reports cached limits, tokens and cost without granting access", async ({
+  launch,
+  askedHome: home,
+}) => {
+  test.skip(process.platform === "win32", "Requires the Unix owner socket");
+  seedUsage(home);
+  seedOutside(home);
+  const app = await start(launch, home);
+  await invoke(app.page, "usage_access", {});
+  const root = join(home, ".agents", "app");
+  const run = (...args: string[]) =>
+    spawnSync(process.env.ADE_APP!, ["usage", ...args], {
+      env: {
+        HOME: home,
+        CFFIXED_USER_HOME: home,
+        TMPDIR: join(home, "tmp"),
+        PATH: process.env.PATH,
+        T3CODE_HOME: root,
+      },
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+  const read = (...args: string[]) => {
+    const response = run(...args);
+    expect(response.status, response.stderr).toBe(0);
+    expect(response.stdout.trim().split("\n")).toHaveLength(1);
+    expect(response.stdout).not.toContain("acct-secret");
+    return JSON.parse(response.stdout);
+  };
+  const date = (ms: number) => new Date(ms).toLocaleDateString("sv-SE");
+  const range = ["--since", date(Date.now() - 2 * DAY), "--until", date(Date.now())];
+  const tokens = read("tokens", ...range);
+  expect(tokens.totalTokens).toBe(706_000);
+  expect(tokens.totals).toMatchObject({
+    cachedInputTokens: 400_000,
+    uncachedInputTokens: 204_000,
+    outputTokens: 102_000,
+  });
+  const cost = read("cost", "--base-dir", root, ...range);
+  expect(cost.costUsd).toBeCloseTo(3.38);
+  expect(cost.cacheSavingsUsd).toBeCloseTo(1.52);
+  expect(cost.cacheSavingsStatus).toBe("complete");
+  expect(cost.unpricedRecords).toBe(1);
+  expect(cost.accessRequests).toHaveLength(2);
+  expect(read("limits")).toMatchObject({
+    cached: true,
+    accounts: [{ limits: { windows: [{ label: "5h", usedPercent: 42, remainingPercent: 58, kind: "session" }] } }],
+  });
+  expect(cost.buckets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        model: "mystery-model",
+        unpricedTokens: 4000,
+        costSource: "unpriced",
+        sessions: 1,
+      }),
+      expect.objectContaining({ model: "gpt-5.5", costSource: "providerReported" }),
+    ]),
+  );
+  expect(cost.pricing).toMatchObject({ knownModels: 1, status: "cached" });
+  expect(existsSync(accessFile(home))).toBe(false);
+  for (const flags of [
+    ["--since", "2026-02-29"],
+    ["--until", "2020-01-02", "--since", "2020-01-03"],
+  ]) {
+    const bad = run("cost", ...flags);
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toBe("");
+  }
 });

@@ -27,6 +27,12 @@ import { presetViewport } from "./browser-viewport";
 /** What a device that never chose anything stores, once it stores something. */
 const STORED_DEFAULTS = {
   version: 1,
+  browserRecordingFrameRate: 30,
+  browserRecordingShowCursor: true,
+  browserRecordingShowMousePresses: false,
+  browserRecordingShowKeyPresses: false,
+  browserAutoShowFloatingPreview: true,
+  openLinksIn: "system",
   searchEngine: "duckduckgo",
   customSearchUrl: "",
   defaultViewport: { kind: "fill" },
@@ -55,6 +61,18 @@ describe("the browser's device preferences", () => {
     expect(changedBrowserPreferences(store.get())).toEqual([]);
     // T3 Code's engines, in its order.
     expect(SEARCH_ENGINE_IDS).toEqual(["duckduckgo", "google", "bing", "brave", "kagi", "ecosia", "custom"]);
+  });
+
+  test("terminal web links default to system and remember the built-in browser on this device", () => {
+    const storage = memory();
+    const store = createBrowserPreferencesStore(storage);
+    expect(store.get().openLinksIn).toBe("system");
+    store.set({ openLinksIn: "builtin" });
+    expect(createBrowserPreferencesStore(storage).get().openLinksIn).toBe("builtin");
+    expect(changedBrowserPreferences(store.get())).toEqual(["Open links in"]);
+    store.reset(["openLinksIn"]);
+    expect(store.get().openLinksIn).toBe("system");
+    expect(parseBrowserPreferences('{"openLinksIn":"unknown"}').preferences.openLinksIn).toBe("system");
   });
 
   test("the chosen engine is where text that is not an address goes", () => {
@@ -313,4 +331,38 @@ describe("the browser's device preferences", () => {
     expect(store.get().searchEngine).toBe("google");
     expect(createBrowserPreferencesStore(null).get()).toEqual(DEFAULT_BROWSER_PREFERENCES);
   });
+});
+
+test("WEB-12 floating preview defaults on and only a boolean false disables it", () => {
+  const storage = memory();
+  const store = createBrowserPreferencesStore(storage);
+  expect(store.get().browserAutoShowFloatingPreview).toBe(true);
+  store.set({ browserAutoShowFloatingPreview: false });
+  expect(createBrowserPreferencesStore(storage).get().browserAutoShowFloatingPreview).toBe(false);
+  expect(changedBrowserPreferences(store.get())).toEqual(["Floating browser preview"]);
+  store.reset(["browserAutoShowFloatingPreview"]);
+  expect(store.get().browserAutoShowFloatingPreview).toBe(true);
+  expect(
+    parseBrowserPreferences('{"browserAutoShowFloatingPreview":"false"}').preferences.browserAutoShowFloatingPreview,
+  ).toBe(true);
+});
+
+test("remembers recording choices on this device and ignores malformed values", () => {
+  const storage = memory();
+  const store = createBrowserPreferencesStore(storage);
+  store.set({
+    browserRecordingFrameRate: 60,
+    browserRecordingShowKeyPresses: true,
+    browserRecordingShowMousePresses: true,
+  });
+  expect(createBrowserPreferencesStore(storage).get()).toMatchObject({
+    browserRecordingFrameRate: 60,
+    browserRecordingShowKeyPresses: true,
+    browserRecordingShowMousePresses: true,
+  });
+  store.reset();
+  expect(store.get()).toEqual(DEFAULT_BROWSER_PREFERENCES);
+  expect(
+    parseBrowserPreferences('{"browserRecordingShowKeyPresses":"true","browserRecordingFrameRate":999}').preferences,
+  ).toEqual(DEFAULT_BROWSER_PREFERENCES);
 });

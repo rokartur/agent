@@ -1,0 +1,60 @@
+import { useEffect } from "react";
+import { onRecords } from "./live";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { sessionAction, sidebar } from "./ipc";
+import { openRequest, type LiveThread } from "./thread";
+import { TranscriptNow, TranscriptStatusLine } from "./transcript-status";
+
+// Observe the unfiltered sidebar query held by the workspace, including rows in folded shelves.
+const view = { by_project: false, folded: [], query: "" };
+
+export function ThreadNow({ id, current, connected }: { id: string; current: LiveThread; connected: boolean }) {
+  const { thread, working } = current;
+  const request = working ? openRequest(thread.rows) : undefined;
+  const last = thread.rows.at(-1);
+  const waiting = useQuery({
+    queryKey: ["sidebar", view],
+    queryFn: () => sidebar(view),
+    enabled: false,
+    select: (listing) =>
+      listing.groups.some((group) => group.rows.some((row) => row.id === id && row.status === "waiting")),
+  });
+  // With no arguments /goal only reads the panel. Never query a detached or unopened agent.
+  const goal = useQuery({
+    queryKey: ["thread-goal", id],
+    enabled: connected && !thread.offline,
+    queryFn: async () => {
+      const reply = await sessionAction(id, "command", "/goal");
+      const summary = /^Goal \((active|paused|complete)\): (.+)/u.exec(reply.text ?? "");
+      return summary ? { status: summary[1], objective: summary[2] } : null;
+    },
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!connected || !goal.data) return;
+    return onRecords(id, (records) => {
+      if (records.some((record) => record.event.type === "turn_end"))
+        void client.invalidateQueries({ queryKey: ["thread-goal", id] });
+    });
+  }, [connected, goal.data, id, client]);
+  if (thread.offline) return null;
+  return (
+    <>
+      {connected && goal.data && (
+        <TranscriptStatusLine label={`Goal ${goal.data.status}`} detail={goal.data.objective} />
+      )}
+      {request ? (
+        <TranscriptStatusLine
+          label={request.kind === "permission" ? "Waiting for approval" : "Waiting for your answer"}
+        />
+      ) : working && last?.kind === "footer" && last.ended === null ? (
+        <TranscriptNow since={last.started} />
+      ) : !working && waiting.data && !thread.failed ? (
+        <TranscriptStatusLine label="Waiting for background work" />
+      ) : null}
+    </>
+  );
+}

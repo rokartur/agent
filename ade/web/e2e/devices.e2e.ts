@@ -14,7 +14,7 @@
 //   MCP server a session got itself, over stdio, as the agent would.
 //
 // The Device panel's test opens the panel with `openDevicePanel`: the one place that knows where the app mounts it.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -235,6 +235,8 @@ exit 255
   return {
     env: {
       PATH: `${bin}:${SYSTEM_PATH}`,
+      // The phone options are set aside by default (phones-hidden.e2e.ts).
+      AGENT_FEATURE_FLAGS: "phones",
       ANDROID_HOME: sdk,
       ANDROID_SDK_ROOT: "",
       ANDROID_AVD_HOME: avds,
@@ -634,6 +636,9 @@ test("agents get the device tools only in sessions started while both switches a
 }) => {
   const home = newHome();
   const fixture = lab(home);
+  const cli = join(home, ".harness", "bin", "agent-device");
+  const marker = join(home, ".harness", "agent-device-started");
+  script(cli, `#!/bin/sh\ntouch "${marker}"\nprintf "%s\\n" "$@"\n`);
   const dump = join(home, ".harness", "agents");
   mkdirSync(dump, { recursive: true });
   const agent = [process.env.ADE_APP!, "--fake-agent"];
@@ -688,6 +693,24 @@ test("agents get the device tools only in sessions started while both switches a
   );
   const opened = await mcp.json("device_open", { deviceId: "emulator-5554" });
   expect(opened).toMatchObject({ device: { hostId: "local", id: "emulator-5554", name: "Pixel 9" } });
+  expect(existsSync(marker), "device_open never starts an automation runner").toBe(false);
+  const target = opened.agentDevice as { command: string; session: string; targetArgs: string[] };
+  expect(target.command).toBe(cli);
+  expect(target.session).toMatch(/^ade-[0-9a-f]{32}$/);
+  expect(target.targetArgs).toEqual([
+    "--platform",
+    "android",
+    "--serial",
+    "emulator-5554",
+    "--session",
+    target.session,
+  ]);
+  expect(
+    execFileSync(cli, [...target.targetArgs, "snapshot", "-i"], { encoding: "utf8", env: { PATH: SYSTEM_PATH } })
+      .trim()
+      .split("\n"),
+  ).toEqual([...target.targetArgs, "snapshot", "-i"]);
+  expect(existsSync(marker)).toBe(true);
   // The user sees it: thread a has it open, opened by its agent.
   expect((await deviceState(app.page)).sessions).toEqual([
     expect.objectContaining({ thread: "a", host: "local", device: "emulator-5554", by_agent: true }),

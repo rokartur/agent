@@ -14,7 +14,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AnnotateDialog } from "./annotate-dialog";
 import { AddressError, resolveAddress, shownAddress, type Address } from "./browser-address";
-import { attachedNotice, captureFile, pickFile } from "./browser-capture";
+import { BrowserCommentDialog } from "./browser-comment";
+import { attachedNotice, captureFile, pickFile, type BrowserComment } from "./browser-capture";
 import { DeviceToolbar, useViewportResize, ViewportResizeHandles } from "./browser-device-toolbar";
 import {
   browserAction,
@@ -50,6 +51,7 @@ import {
   ZOOM_INDICATOR_MS,
   zoomLabel,
 } from "./browser-keys";
+import { useTabRecording } from "./browser-recording-bar";
 import { BrowserMenu, browserMenuEntries, type BrowserMenuAction } from "./browser-menu";
 import { browserPreferences, currentSearchTemplate, findProfile, useBrowserPreferences } from "./browser-prefs";
 import { INITIAL_CRASH_RECOVERY, planCrashRecovery } from "./browser-recovery";
@@ -210,6 +212,9 @@ export function BrowserTab({
   /** The notice over the page the user closed; a new one shows again. */
   const [dismissed, setDismissed] = useState<BrowserProblem | null>(null);
   const [drawing, setDrawing] = useState<File | null>(null);
+  const [comment, setComment] = useState<BrowserComment | null>(null);
+  const [commenting, setCommenting] = useState(false);
+  const pickOwner = useRef<string | undefined>(undefined);
   const [capturing, setCapturing] = useState(false);
   const [zoomShown, setZoomShown] = useState(false);
   const preferences = useBrowserPreferences();
@@ -378,10 +383,41 @@ export function BrowserTab({
     attachToComposer(target, files);
     show(done);
   };
+  const togglePick = (on: boolean) => {
+    pickOwner.current = on ? session : undefined;
+    setCommenting(false);
+    enqueue(() => browserPick(id, on));
+  };
+  const annotate = (pick?: BrowserComment["pick"]) => {
+    const owner = pickOwner.current;
+    pickOwner.current = undefined;
+    if (!owner || owner !== sessionRef.current) return;
+    enqueue(async () => {
+      setCapturing(true);
+      try {
+        if (!pick) await browserPick(id, false);
+        const shot = await browserCapture(id);
+        if (owner !== sessionRef.current) return;
+        if (pick && pick.element.url !== shot.url) throw new Error("The page changed. Pick the element again.");
+        setComment({ owner, shot, pick });
+      } finally {
+        setCapturing(false);
+      }
+    });
+  };
   const picked = (pick: BrowserPick) => {
     if ("error" in pick) setError(pick.error);
-    else if ("element" in pick) attach([pickFile(pick)], attachedNotice(pick.element));
+    else if ("element" in pick && pickOwner.current && pickOwner.current === sessionRef.current) {
+      if (commenting) annotate(pick);
+      else attach([pickFile(pick)], attachedNotice(pick.element));
+    }
+    pickOwner.current = undefined;
+    setCommenting(false);
   };
+  useEffect(() => {
+    if (pickOwner.current && pickOwner.current !== session) togglePick(false);
+    setComment(null);
+  }, [session, id]);
   const capture = (draw: boolean) =>
     enqueue(async () => {
       setCapturing(true);
@@ -434,7 +470,9 @@ export function BrowserTab({
     find("", true, false);
     act({ kind: "focus" });
   };
+  const recording = useTabRecording(id, front && opened, setError);
   const run = (key: BrowserKey) => {
+    recording.shortcut(key);
     if (key === "address") {
       addressField.current?.focus();
       addressField.current?.select();
@@ -559,7 +597,7 @@ export function BrowserTab({
   }, [title]);
 
   const problem = state?.problem ?? null;
-  const hidden = covered || !front || !!drawing || replacesPage(problem);
+  const hidden = covered || !front || !!drawing || !!comment || replacesPage(problem);
   const place = () => {
     if (!opened) return;
     const obscured = Array.from(document.querySelectorAll(OVERLAY)).some(
@@ -637,18 +675,31 @@ export function BrowserTab({
     const position = new MutationObserver(again);
     const layer = element.closest("[data-tab-content]");
     if (layer) position.observe(layer, { attributes: true });
+    // A select can keep its listbox mounted after the exit animation. Its
+    // rectangle disappears without a childList mutation, just as on reopen
+    // it can acquire a rectangle without adding any nodes.
+    const overlaySize = new ResizeObserver(again);
+    const observeOverlays = () => {
+      overlaySize.disconnect();
+      document.querySelectorAll(OVERLAY).forEach((overlay) => overlaySize.observe(overlay));
+    };
+    observeOverlays();
     const popups = new MutationObserver((changes) => {
       const touched = changes.some((change) =>
         [...change.addedNodes, ...change.removedNodes].some(
           (node) => node instanceof Element && (node.matches(OVERLAY) || node.querySelector(OVERLAY) !== null),
         ),
       );
-      if (touched) again();
+      if (touched) {
+        observeOverlays();
+        again();
+      }
     });
     popups.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", again);
     return () => {
       size.disconnect();
+      overlaySize.disconnect();
       position.disconnect();
       popups.disconnect();
       window.removeEventListener("resize", again);
@@ -693,7 +744,8 @@ export function BrowserTab({
     );
   };
   const menuAction = (action: BrowserMenuAction) => {
-    if (action === "find") showFind();
+    if (action === "record") recording.show();
+    else if (action === "find") showFind();
     else if (action === "hardReload") act({ kind: "hardReload" });
     else if (action === "devTools") act({ kind: "devTools" });
     else if (action === "deviceToolbar") toggleDeviceToolbar();
@@ -706,7 +758,7 @@ export function BrowserTab({
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (event.key === "Escape" && state?.picking) {
       event.preventDefault();
-      enqueue(() => browserPick(id, false));
+      togglePick(false);
       return;
     }
     const key = keyOfEvent(event, isMac());
@@ -836,7 +888,7 @@ export function BrowserTab({
                 label={picking ? "Stop picking an element" : "Pick an element for the message"}
                 icon="inspector"
                 pressed={picking}
-                onClick={() => enqueue(() => browserPick(id, !picking))}
+                onClick={() => togglePick(!picking)}
               />
               <ToolButton
                 label="Attach a screenshot"
@@ -864,6 +916,7 @@ export function BrowserTab({
             onZoom={(step) => zoomTo(step === 0 ? 1 : stepZoom(zoom.current, step))}
           />
         </div>
+        {recording.bar}
         {error && (
           <div
             role="alert"
@@ -876,7 +929,14 @@ export function BrowserTab({
             <IconButton label="Dismiss" icon="close" onClick={() => setError("")} />
           </div>
         )}
-        {picking && <PickBar onCancel={() => enqueue(() => browserPick(id, false))} />}
+        {picking && (
+          <PickBar
+            onCancel={() => togglePick(false)}
+            commenting={commenting}
+            onComment={() => setCommenting(!commenting)}
+            onArea={() => annotate()}
+          />
+        )}
         {overPage && <NoticeBar problem={overPage} onOpenOutside={outside} onDismiss={() => setDismissed(overPage)} />}
         {finding && opened && (
           <div className="relative h-11 flex-none border-b border-border-subtle">
@@ -943,6 +1003,17 @@ export function BrowserTab({
           )}
         </div>
       </div>
+      {comment && comment.owner === session && (
+        <BrowserCommentDialog
+          context={comment}
+          onCancel={() => setComment(null)}
+          onAttach={(files) => {
+            setComment(null);
+            if (sessionRef.current === comment.owner)
+              attach(files, "Attached the comment and screenshot to the message.");
+          }}
+        />
+      )}
       {drawing && (
         <AnnotateDialog
           file={drawing}

@@ -53,10 +53,6 @@ fn unique_commits(repo: &Path, branch: &str) -> Result<Vec<String>, String> {
     Ok(listed.lines().map(String::from).collect())
 }
 
-fn is_under(path: &Path, dir: &Path) -> bool {
-    canonical(path).starts_with(canonical(dir))
-}
-
 /// The branches Agent made (it set `adeStartFrom` on them).
 fn agent_branches(repo: &Path) -> Vec<String> {
     git(repo, &["config", "--get-regexp", r"^branch\..*\.adestartfrom$"])
@@ -70,7 +66,6 @@ fn agent_branches(repo: &Path) -> Vec<String> {
 
 /// Every worktree of `repo` sorted by kind. `known` are the folders sessions work in, `busy` those a turn runs in.
 pub fn inventory(root: &Path, repo: &Path, known: &[PathBuf], busy: &[PathBuf]) -> Result<Vec<Entry>, String> {
-    let ours = worktrees_of(root, repo);
     let mut entries = Vec::new();
     let mut with_worktree = Vec::new();
     for Listed { path, branch, prunable } in list_worktrees(repo)? {
@@ -87,7 +82,7 @@ pub fn inventory(root: &Path, repo: &Path, known: &[PathBuf], busy: &[PathBuf]) 
             if worktree.made_by_ade() {
                 entry.kind = Kind::Orphan;
                 entry.risk = at_risk(&worktree)?;
-            } else if is_under(&path, &ours) && !branch.is_empty() {
+            } else if managed_worktree_folder(root, repo, &path) && !branch.is_empty() {
                 entry.kind = Kind::Unmarked;
                 entry.risk = uncommitted(&path)?;
                 entry.risk.extend(unique_commits(repo, &branch)?);
@@ -152,7 +147,7 @@ pub fn adopt(root: &Path, repo: &Path, path: &Path, start_from: &str) -> Result<
     if !list_worktrees(repo)?.iter().any(|listed| same_dir(&listed.path, path)) {
         return Err(format!("{} is not a worktree of {}.", path.display(), repo.display()));
     }
-    if !is_under(path, &worktrees_of(root, repo)) {
+    if !managed_worktree_folder(root, repo, path) {
         return Err(format!("{} is not in Agent's worktree folder, so Agent does not take it over.", path.display()));
     }
     let branch = git(path, &["branch", "--show-current"])?;
@@ -198,6 +193,7 @@ pub fn remove(root: &Path, repo: &Path, path: &Path, confirmed: &[String], conse
             if entry.risk.iter().any(|item| !confirmed.contains(item)) {
                 return Ok(Discard::Confirm(entry.risk.clone()));
             }
+            let _removing = super::Removing::begin(path)?;
             let _writing = writing();
             git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()])?;
             git(repo, &["branch", "-D", &entry.branch])?;
@@ -348,6 +344,33 @@ pub fn apply(root: &Path, layers: &Layers, verdicts: &[(String, Verdict)], busy:
 mod tests {
     use super::super::test_support::*;
     use super::*;
+
+    #[test]
+    fn changing_worktree_directory_keeps_old_locations_for_recovery() {
+        let repo = repo("wt-relocate");
+        let root = app_root(&repo);
+        let mut store = crate::store::Store::open(&root).unwrap();
+        let first = half_made(&repo, &root, "default");
+        let key = ["worktreesDirectory"];
+        for path in ["relative", "..", &std::env::temp_dir().ancestors().last().unwrap().to_string_lossy()] {
+            assert!(store.set_key(None, &key, Some(Value::from(path))).is_err());
+        }
+        let external = root.join("custom worktrees");
+        let target = Some(serde_json::json!(external));
+        assert!(store.set_key(Some(repo.to_str().unwrap()), &key, target.clone()).is_err());
+        store.set_key(None, &key, target).unwrap();
+        let second = half_made(&repo, &root, "custom");
+        assert_eq!(second, external.join("repo/custom"));
+        store.set_key(None, &key, None).unwrap();
+        assert_eq!(store.settings(None).previous_worktrees_directories, [external.to_string_lossy()]);
+        assert_eq!(worktree_path(&root, &repo, "other"), root.join("worktrees/repo/other"));
+        let entries = inventory(&root, &repo, &[], &[]).unwrap();
+        for path in [&first, &second] {
+            assert!(entries.iter().any(|entry| entry.kind == Kind::Unmarked && Path::new(&entry.path) == path));
+            assert!(adopt(&root, &repo, path, "main").unwrap().made_by_ade());
+        }
+        assert!(!managed_worktree_folder(&root, &repo, &repo));
+    }
 
     fn kinds(entries: &[Entry]) -> Vec<(Kind, String)> {
         let mut kinds: Vec<(Kind, String)> =

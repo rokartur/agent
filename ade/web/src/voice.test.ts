@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { transcriptWords, withoutFillers } from "./voice-filler";
 import { encodeWav } from "./audio";
 import type { DictationEvent } from "./media-ipc";
 import {
@@ -517,4 +518,52 @@ test("the level history keeps the last bars and clamps what it gets (VO-05)", ()
   expect(levels.at(-1)).toBe(1);
   expect(pushLevel([], -2)).toEqual([0]);
   expect(pushLevel([], Number.POSITIVE_INFINITY)).toEqual([1]);
+});
+
+describe("VOX-07: voice cleanup", () => {
+  test("Apple never strips hesitation words and only uses vocabulary in cleanup", () => {
+    const spell = (s: string) => s.replace("type script", "TypeScript");
+    const words = (engine: string, clean: boolean) =>
+      transcriptWords("Uh, type script", engine, "en", true, "", clean, spell);
+    expect(words("apple", false)).toBe("Uh, type script");
+    expect(words("apple", true)).toBe("Uh, TypeScript");
+    expect(words("whisper", false)).toBe("TypeScript");
+    expect(words("other", true)).toBe("Uh, type script");
+  });
+  test("removes standalone hesitations but keeps the correction cue and meaningful syllables", () => {
+    expect(withoutFillers("Uh, um, set the number, ah, to 4.", "en-US", "ah")).toBe("set the number, ah, to 4.");
+    expect(withoutFillers("Euh, hummus et hummus.", "fr", "")).toBe("hummus et hummus.");
+    expect(withoutFillers("ähm, 42 äh 24", "de", "äh")).toBe("42 äh 24");
+    expect(withoutFillers("um oito", "pt", "")).toBe("um oito");
+    expect(withoutFillers("хм, дом", "ru", "")).toBe("дом");
+  });
+  for (const action of ["done", "skip", "cancel", "fail"]) {
+    test(action + " during cleanup never delivers two transcripts", async () => {
+      const fake = fakeIpc();
+      const voice = createVoiceController(fake.ipc, fakeClock().clock);
+      const out = sink();
+      let finish!: (value: string) => void;
+      let fail!: () => void;
+      const wait = new Promise<string>((resolve, reject) => {
+        finish = resolve;
+        fail = reject;
+      });
+      await voice.start("transcribe", { ...out, prepare: (text) => ({ text, clean: () => wait }) });
+      fake.emit({ kind: "started", engine: "fake" });
+      const finished = voice.finish();
+      fake.emit({ kind: "final", text: "draft" });
+      fake.emit({ kind: "stopped" });
+      expect(voice.state().phase).toBe("transcribing");
+      expect(out.got).toEqual([]);
+      if (action === "skip") voice.state().skipCleanup?.();
+      if (action === "cancel") await voice.cancel();
+      if (action === "fail") fail();
+      if (action === "done") finish("corrected");
+      await finished;
+      finish("late result");
+      await Promise.resolve();
+      expect(out.got).toEqual(action === "cancel" ? [] : [action === "done" ? "text corrected" : "text draft"]);
+      expect(voice.active()).toBe(false);
+    });
+  }
 });

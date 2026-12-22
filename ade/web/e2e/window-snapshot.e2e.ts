@@ -1,6 +1,6 @@
 // Pictures and recordings of a chosen window or device, from the composer's add menu to the draft's attachments
 // (plans/ade-t3-evidence/media.md, CP-01…CP-07). The windows, devices and tools are the fakes of media-fixtures.ts.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
 import {
   FAKE_VIDEO,
@@ -32,7 +32,7 @@ test("the app lists the windows and devices it could capture, and listing captur
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   expect(await invoke(app.page, "media_sources")).toEqual({
     windows: [
       { id: 41, app: "Fixture Editor", title: "notes.txt", label: "Fixture Editor: notes.txt" },
@@ -71,7 +71,7 @@ test("a capture is made only of a source that is still listed, and the settings 
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   const capture = (source: unknown) => invoke(app.page, "media_capture", { source });
   await expect(capture({ kind: "window", id: 7 })).rejects.toThrow(/The window has closed\./);
   await expect(capture({ kind: "simulator", id: `${UDID}-off` })).rejects.toThrow(/no longer connected/);
@@ -106,7 +106,11 @@ test("the add menu offers captures, a window snapshot on a Mac, and annotation o
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, ADE_FAKE_DICTATION: "menu fixture" });
+  const { page, quit } = await launch(home, {
+    ADE_MEDIA_TOOLS: tools.dir,
+    AGENT_FEATURE_FLAGS: "phones",
+    ADE_FAKE_DICTATION: "menu fixture",
+  });
   await page.getByRole("button", { name: "Add files and more" }).click();
   await expect(page.getByRole("menuitem", { name: "Add photos and files" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Capture a device screen" })).toBeVisible();
@@ -191,7 +195,7 @@ test("a device screen is attached from a simulator and from an Android device", 
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   await addMenu(page, "Capture a device screen");
   const picker = page.getByRole("dialog", { name: "Capture a device screen" });
   await expect(picker.getByRole("button", { name: "iPhone 17 — iOS 27.0", exact: true })).toBeVisible();
@@ -225,7 +229,7 @@ test("a device that went away after it was listed says so, and nothing is attach
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   await addMenu(page, "Capture a device screen");
   const picker = page.getByRole("dialog", { name: "Capture a device screen" });
   const phone = picker.getByRole("button", { name: "Pixel 9 — emulator-5554", exact: true });
@@ -252,7 +256,7 @@ test("a recording of a window runs until it is stopped and is attached as a vide
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   await addMenu(page, "Record a window or device");
   const dialog = page.getByRole("dialog", { name: "Record a window or device" });
   // Windows and devices together, and nothing records before one is chosen.
@@ -290,7 +294,7 @@ test("device recordings are made by the device's own tool and come as mp4", asyn
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   const dialog = page.getByRole("dialog", { name: "Record a window or device" });
   const face = dialog.getByRole("group", { name: "Screen recording" });
 
@@ -339,7 +343,7 @@ test("a discarded recording ends its recorder, attaches nothing, and the next on
   const home = newHome();
   const tools = fakeTools();
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   const dialog = page.getByRole("dialog", { name: "Record a window or device" });
   const face = dialog.getByRole("group", { name: "Screen recording" });
   const start = async () => {
@@ -379,7 +383,7 @@ test("a recorder that refuses says why, and the list is there to choose again", 
   const tools = fakeTools();
   tools.tool("screencapture", "echo 'could not create image from window' >&2\nexit 1\n");
   seedIndex(home, [session(home)]);
-  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, AGENT_FEATURE_FLAGS: "phones" });
   await addMenu(page, "Record a window or device");
   const dialog = page.getByRole("dialog", { name: "Record a window or device" });
   await dialog.getByRole("button", { name: "Fixture Terminal", exact: true }).click();
@@ -391,4 +395,226 @@ test("a recorder that refuses says why, and the list is there to choose again", 
   await page.keyboard.press("Escape");
   await expect(attached(page, /.+/)).toHaveCount(0);
   await quit();
+});
+
+test("VOX-15: snapshot sound, flash and motion are independent, including a failed capture", async ({ launch }) => {
+  test.skip(process.platform !== "darwin", "window snapshots use macOS");
+  const home = newHome(),
+    tools = fakeTools();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "capture");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    // Count real buffers and image animations but never play audio in the suite.
+    await page.evaluate(() => {
+      const body = document.body;
+      AudioBufferSourceNode.prototype.start = function () {
+        body.dataset.testSounds =
+          (body.dataset.testSounds ?? "") + Math.round((this.buffer?.duration ?? 0) * 1000) + ",";
+        this.dispatchEvent(new Event("ended"));
+      };
+      new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes) {
+            if (node instanceof HTMLImageElement && node.hasAttribute("data-snapshot-animation"))
+              body.dataset.testFlights = (body.dataset.testFlights ?? "") + "x";
+          }
+      }).observe(body, { childList: true });
+    });
+    const body = page.locator("body");
+    const settings = page.getByRole("region", { name: "Settings" });
+    const open = async () => {
+      await page.keyboard.press("ControlOrMeta+Comma");
+      await settings
+        .getByRole("navigation", { name: "Settings pages" })
+        .getByRole("button", { name: "SnapShots", exact: true })
+        .click();
+    };
+    const close = () => settings.getByRole("button", { name: "Done", exact: true }).click();
+    const sound = settings.getByRole("combobox", { name: "Snapshot sound" });
+    const choose = async (name: string) => {
+      await sound.click();
+      await page.getByRole("option", { name, exact: true }).click();
+      await expect(sound).toContainText(name);
+    };
+    const capture = async () => {
+      await addMenu(page, "Attach a window snapshot");
+      const picker = page.getByRole("dialog", { name: "Attach a window snapshot" });
+      await picker.getByRole("button", { name: "Fixture Terminal", exact: true }).click();
+      await expect(picker).toHaveCount(0);
+    };
+    const flash = tools.dir + "/flash";
+    await capture();
+    await expect(body).toHaveAttribute("data-test-sounds", "120,");
+    await expect(body).toHaveAttribute("data-test-flights", "x");
+    await expect(page.locator("[data-snapshot-animation]")).toHaveCount(0);
+    expect(readFileSync(flash, "utf8")).toBe("42");
+    rmSync(flash);
+    await open();
+    await expect(sound).toContainText("Pop");
+    await choose("Click");
+    await settings.getByRole("switch", { name: "Flash captured window" }).click();
+    await settings.getByRole("switch", { name: "Include accessibility text" }).click();
+    await close();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await capture();
+    await expect(body).toHaveAttribute("data-test-sounds", "120,180,");
+    await expect
+      .poll(() => storedBlobs(home, ".md").map((p) => readFileSync(p, "utf8")))
+      .toContain("Snap shot of the window Fixture Terminal.\n");
+    expect(existsSync(flash)).toBe(false);
+    await open();
+    await expect(sound).toContainText("Click");
+    await choose("Off");
+    await settings.getByRole("switch", { name: "Animate snapshots" }).click();
+    await close();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await capture();
+    tools.tool("screencapture", "exit 1\n");
+    await capture();
+    await expect(page.getByRole("status").filter({ hasText: "Attached the window note only." }).first()).toBeVisible();
+    await open();
+    await expect(sound).toContainText("Off");
+    await expect(settings.getByRole("switch", { name: "Animate snapshots" })).not.toBeChecked();
+    await expect(body).toHaveAttribute("data-test-sounds", "120,180,");
+    await expect(body).toHaveAttribute("data-test-flights", "x");
+    expect(existsSync(flash)).toBe(false);
+  } finally {
+    await quit();
+  }
+});
+
+test("WIN-28 manual permission check and system settings routes never repeat a denied request", async ({ launch }) => {
+  test.skip(process.platform !== "darwin", "macOS Settings only");
+  const home = newHome(),
+    tools = fakeTools();
+  for (const key of ["screen", "accessibility", "microphone", "disk"]) tools.file("deny-" + key, "");
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "capture");
+    await page.keyboard.press("ControlOrMeta+Comma");
+    const settings = page.getByRole("region", { name: "Settings" });
+    await settings
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: "SnapShots", exact: true })
+      .click();
+    const check = settings.getByRole("button", { name: "Check access", exact: true });
+    await check.click();
+    await expect(settings.getByText(/^Access denied\. Enable Agent/)).toHaveCount(4);
+    expect(tools.opened()).toEqual([]);
+    for (const name of ["Screen Recording", "Accessibility", "Microphone", "Full Disk Access"]) {
+      await settings.getByRole("button", { name, exact: true }).click();
+    }
+    await expect
+      .poll(() => tools.opened().map((url) => url.split("?")[1]))
+      .toEqual(["Privacy_ScreenCapture", "Privacy_Accessibility", "Privacy_Microphone", "Privacy_AllFiles"]);
+    rmSync(tools.dir + "/deny-disk");
+    await check.click();
+    await expect(settings.getByText("Access granted", { exact: true })).toBeVisible();
+    expect(tools.opened()).toHaveLength(4);
+  } finally {
+    await quit();
+  }
+});
+
+test("VOX-13: opt in, record a pair without firing, and attach one external snapshot without sending", async ({
+  launch,
+}) => {
+  test.skip(process.platform !== "darwin", "the modifier monitor is on macOS");
+  const home = newHome(),
+    tools = fakeTools();
+  seedIndex(home, [session(home)]);
+  const trigger = tools.dir + "/snapshot-trigger";
+  tools.file("snapshot-trigger", "");
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "capture");
+    const prompt = page.locator('textarea[data-slot="prompt-input-textarea"]').first();
+    await prompt.fill("leave this unsent");
+    const settings = page.getByRole("region", { name: "Settings" });
+    const open = async () => {
+      await page.keyboard.press("ControlOrMeta+Comma");
+      await settings
+        .getByRole("navigation", { name: "Settings pages" })
+        .getByRole("button", { name: "SnapShots", exact: true })
+        .click();
+    };
+    await open();
+    const enabled = settings.getByRole("switch", { name: "Enable SnapShots" });
+    await expect(enabled).not.toBeChecked();
+    expect(existsSync(trigger)).toBe(true);
+    await settings.getByRole("combobox", { name: "Snapshot sound" }).click();
+    await page.getByRole("option", { name: "Off", exact: true }).click();
+    const record = settings.getByRole("button", { name: "Record snapshot shortcut" });
+    await expect(record).toHaveText("⇧ ← + ⇧ →");
+    await enabled.click();
+    await expect.poll(() => existsSync(trigger)).toBe(false);
+    await expect(attached(page, /snapshot-\d+\.png/)).toHaveCount(1);
+    await expect(attached(page, /snapshot-\d+\.md/)).toHaveCount(1);
+    await expect(prompt).toHaveValue("leave this unsent");
+    await expect(invoke(page, "snapshot_take", { flash: false, includeAccessibility: false })).rejects.toThrow(
+      /No pending snapshot/,
+    );
+    await open();
+    await expect(enabled).toBeChecked();
+    tools.file("snapshot-trigger", "");
+    await record.click();
+    await expect(enabled).toBeDisabled();
+    await expect(record).toHaveText("Recording shortcut…");
+    await page.keyboard.down("ShiftLeft");
+    await expect(record).toHaveText("⇧ ← + …");
+    expect(existsSync(trigger)).toBe(true);
+    rmSync(trigger);
+    await page.keyboard.down("AltRight");
+    await page.keyboard.up("AltRight");
+    await page.keyboard.up("ShiftLeft");
+    await expect(record).toHaveText("⇧ ← + ⌥ →");
+    await record.click();
+    await expect(enabled).toBeDisabled();
+    await expect(record).toHaveText("Recording shortcut…");
+    await page.keyboard.press("Escape");
+    await expect(record).toHaveText("⇧ ← + ⌥ →");
+    await settings.getByRole("button", { name: "Reset shortcut" }).click();
+    await expect(record).toHaveText("⇧ ← + ⇧ →");
+    await enabled.click();
+    await expect(enabled).not.toBeChecked();
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(attached(page, /snapshot-\d+\.png/)).toHaveCount(1);
+    await expect(prompt).toHaveValue("leave this unsent");
+  } finally {
+    await quit();
+  }
+});
+
+test("VOX-12: a snapshot never enters a remote draft, it opens a separate local scratch thread", async ({ launch }) => {
+  test.skip(process.platform !== "darwin", "the modifier monitor is on macOS");
+  const home = newHome(),
+    tools = fakeTools();
+  // Keep the session inert. No shell, network or real window ever backs this remote marker.
+  seedIndex(home, [{ ...session(home), command: [...session(home).command, "--on", "test.invalid"] }]);
+  const { page, quit } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  try {
+    const chat = page.getByTestId("chat");
+    await expect(chat).toHaveAttribute("data-thread", "capture");
+    await page.keyboard.press("ControlOrMeta+Comma");
+    const settings = page.getByRole("region", { name: "Settings" });
+    await settings
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: "SnapShots", exact: true })
+      .click();
+    await settings.getByRole("combobox", { name: "Snapshot sound" }).click();
+    await page.getByRole("option", { name: "Off", exact: true }).click();
+    tools.file("snapshot-trigger", "");
+    await settings.getByRole("switch", { name: "Enable SnapShots" }).click();
+    await expect(attached(page, /snapshot-\d+\.png/)).toHaveCount(1);
+    await expect(attached(page, /snapshot-\d+\.md/)).toHaveCount(1);
+    await expect(chat).not.toHaveAttribute("data-thread", "capture");
+    await page.getByRole("complementary", { name: "Sessions" }).getByRole("button", { name: "Go back" }).click();
+    await expect(chat).toHaveAttribute("data-thread", "capture");
+    await expect(attached(page, /snapshot-\d+\.(png|md)/)).toHaveCount(0);
+  } finally {
+    await quit();
+  }
 });

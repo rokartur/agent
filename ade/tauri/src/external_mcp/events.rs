@@ -176,7 +176,13 @@ impl Feed {
     }
 
     fn end(&self, end: End) {
-        self.state.lock().unwrap().ended = Some(end);
+        let mut state = self.state.lock().unwrap();
+        if end == End::Lagged {
+            // Marked together with the end: a reader told of the gap must not find the feed still open.
+            state.head += 1;
+            state.dropped = [state.head; 3];
+        }
+        state.ended = Some(end);
         self.wake.notify_all();
     }
 
@@ -474,10 +480,8 @@ fn read(shared: &Arc<Shared>, feed: &Arc<Feed>, mut source: Box<dyn Source>) {
     };
     // Leaves the app's stream before anything else hears the feed is over.
     drop(source);
-    if end == End::Lagged {
-        // Kept, with the gap marked, for the client's next request to open again.
-        feed.gap();
-    } else {
+    // A feed that fell behind is kept for the client's next request to open again.
+    if end != End::Lagged {
         shared.feeds.forget(feed);
     }
     feed.end(end);

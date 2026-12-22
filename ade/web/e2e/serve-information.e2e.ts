@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, renameSync, rmSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke } from "./app";
 import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
@@ -26,11 +26,13 @@ function plugin(home: string) {
 
 // Keep a fixed expectation, independent of the registry implementation used by the server.
 const commands = [
-  "help clear resume rename-title rename-title-ai clone import export workspace model settings config theme",
-  "permissions thinking effort memory code-mode fast ponytail caveman voice context context-window copy",
-  "copy-session-path session hotkeys compact handoff plan code-review eval-builder todos plugins skills trust",
-  "untrust reload reload-skills mcp usage history changes git skill-usage rtk tasks workflows goal btw worktree",
-  "login logout account detach attach back move env quit",
+  "help clear new resume rename-title rename rewind rename-title-ai clone branch import export workspace",
+  "add-dir cd pwd model settings config theme permissions approvals auto-review thinking effort init memory",
+  "code-mode fast ponytail caveman voice context context-window copy copy-session-path session status hotkeys",
+  "raw vim statusline hooks sandbox keybindings terminal-setup compact handoff plan code-review eval-builder",
+  "todos plugins skills trust untrust reload reload-skills mcp usage cost stats release-notes history changes",
+  "git diff skill-usage rtk tasks agents ps workflows goal btw worktree login logout account detach attach back",
+  "move env quit",
 ]
   .join(" ")
   .split(" ");
@@ -38,7 +40,7 @@ const commands = [
 function checkHelp(text: string, extra: string[] = []) {
   const [header, ...lines] = text.split("\n");
   const expected = [...commands, ...extra, "skill:<name>", "prompt:<name>", "profile:<name>"];
-  expect(header).toBe(64 + extra.length + " commands");
+  expect(header).toBe(expected.length + " commands");
   expect(lines.map((line) => line.split("\t")[0]!.trimEnd())).toEqual(expected.map((name) => "/" + name));
   for (const line of lines) expect(line).toMatch(/^\/[^\s]+ *\t\S.+/);
   const count = extra.length ? 1 : 0;
@@ -67,6 +69,12 @@ test("/help and /hotkeys are available mid-turn with complete private descriptio
     checkHelp(registry);
     await capture(page, "help");
     await close(help);
+    const result = page
+      .getByRole("log", { name: "Thread", exact: true })
+      .locator("details")
+      .filter({ hasText: "Only in this tab" });
+    await result.locator("summary").click();
+    expect(await result.locator("pre").innerText()).toBe(registry);
     await submit(page, "/hotkeys ");
     const keys = dialog(page, "/hotkeys");
     const text = await keys.locator("pre").innerText({ timeout: 5000 });
@@ -84,6 +92,9 @@ test("/help and /hotkeys are available mid-turn with complete private descriptio
     expect(text).toContain("quit on an empty editor");
     await capture(page, "hotkeys");
     await close(keys);
+    await expect(result.locator("summary")).toContainText("/hotkeys");
+    await result.locator("summary").click();
+    expect(await result.locator("pre").innerText()).toBe(text);
     expect(server.observer.lines.filter((row) => row.turn === "end")).toHaveLength(1);
     await expect(input(page)).toHaveValue("");
     expect(server.terminal.screen()).toContain(draft);
@@ -99,7 +110,9 @@ test("/help and /hotkeys are available mid-turn with complete private descriptio
   }
 });
 
-test("/help counts private plugins, saved workflows, skills, prompts and profiles exactly once", async ({ shared }) => {
+test("DOC-03: after copying .agents, /help counts private plugins, saved workflows, skills, prompts and profiles exactly once", async ({
+  shared,
+}) => {
   const { home, model } = shared;
   const root = join(home, ".agents");
   plugin(home);
@@ -122,7 +135,33 @@ test("/help counts private plugins, saved workflows, skills, prompts and profile
       active_profiles: ["example"],
     }),
   );
+  const source = join(home, "previous-home");
+  mkdirSync(source);
+  writeFileSync(
+    join(root, "accounts.json"),
+    JSON.stringify({ fixture: [{ name: "Portable fixture", type: "api_key", key: "test-only" }] }),
+  );
+  writeFileSync(
+    join(root, "mcp.json"),
+    JSON.stringify({ mcpServers: { portable: { command: "never-started", enabled: false } } }),
+  );
+  writeFileSync(join(root, "APPEND_SYSTEM.md"), "Use portable instructions.");
+  renameSync(root, join(source, ".agents"));
+  cpSync(join(source, ".agents"), root, { recursive: true });
+  rmSync(source, { recursive: true });
   const { page, server } = await openSource(shared);
+  expect(JSON.stringify(model.requests[0]!.system)).toContain("Use portable instructions.");
+  expect(model.requests[0]!.model).toBe("first");
+  await submit(page, "/mcp ");
+  const servers = dialog(page, "/mcp");
+  await expect(servers).toContainText("portable");
+  await close(servers);
+  await submit(page, "/account ");
+  const accounts = dialog(page, "/account");
+  await expect(accounts).toContainText("Portable fixture");
+  await expect(accounts).not.toContainText("test-only");
+  await page.keyboard.press("Escape");
+  await expect(accounts).toHaveCount(0);
   const before = server.history();
   await submit(page, "/help ");
   const help = dialog(page, "/help");
@@ -306,3 +345,37 @@ for (const dismiss of ["Done", "Escape", "Close dialog"] as const) {
     expect(shared.model.requests).toHaveLength(1);
   });
 }
+
+test("CFG-21 Broadcast mode masks the transcript but sends and copies exactly what was typed", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  const example = "ada@example.com 203.0.113.7 sk-ant-api03-fakeSecret";
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.locator('[data-settings-section="/settings/labs"]').click();
+  await settings.getByRole("button", { name: "I understand" }).click();
+  await settings.getByRole("switch", { name: "Broadcast mode" }).click();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  const local = await clipboard(page);
+  shared.model.replies.push({ text: example });
+  await submit(page, example);
+  await expect(replies(page).last()).toContainText(example);
+  await expect.poll(() => server.observer.lines.filter((row) => row.turn === "end")).toHaveLength(2);
+  expect(shared.model.received(example)).toBe(true);
+  const masked = () =>
+    page.evaluate(() => {
+      const ranges = (CSS as unknown as { highlights: Map<string, Iterable<AbstractRange>> }).highlights.get(
+        "broadcast",
+      );
+      return [...(ranges ?? [])].map((range) =>
+        (range.startContainer.nodeValue ?? "").slice(range.startOffset, range.endOffset),
+      );
+    });
+  await expect.poll(masked).toEqual(expect.arrayContaining(example.split(" ")));
+  await submit(page, "/copy ");
+  await expect.poll(local.writes).toEqual([example]);
+  await close(dialog(page, "/copy"));
+  await page.reload();
+  await expect(replies(page).last()).toContainText(example);
+  await expect.poll(masked).toEqual(expect.arrayContaining(example.split(" ")));
+});

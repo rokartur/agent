@@ -1,0 +1,23 @@
+# Fokus i historia terminala
+
+Wiersze: TERM-01, TERM-04
+
+Data: 2026-12-21
+
+Rewizja: ADE 0.1.138 na Studio, macOS arm64. Punktem odniesienia jest docs/user/terminal.md T3 Code, commit 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Wersja kontrolna Align622.app ma SHA-256 ad034f71cfe037cd252dfebf94b63057f9452ea03f983eaae8ac9c965c15cc78. Wersja Chat559.app ma SHA-256 f03d87f7a8837dbf83c2f33ced1b7c698d3d7eac6cbecff0b01d0918642f4ef2. Wersja Window559.app ma SHA-256 9fd0d5dcdf926ffe4e135ede524e84429be70ef6c6742cb07eaff3c87d52ce78. Logi testów i sumy kontrolne znajdują się na Studio w /tmp/ade-622-47a0/focus559.
+
+Test: W ade/web uruchomiono `bun run test src/terminal src/layout src/hotkeys src/keys src/worktrees`, `bunx tsc --noEmit` oraz Playwright z ADE_APP wskazującym testowaną paczkę. Przypadki TERM-01 i TERM-04 korzystają z okna CEF i rzeczywistych powłok. Vitest sprawdza próg dziesięciu minut z zegarem testowym. W Playwright skrócono czas dwóch pierwszych alarmów 600 000 ms, żeby sprawdzić pełny cykl zapisu i odczytu bez oczekiwania 20 minut.
+
+Wynik: 152/152 testy jednostkowe w 11 plikach przeszły (wide-unit.log). Siedem nowych przypadków terminal-history.test.ts obejmuje przerwanie okresu ukrycia, wyścig z nowym wyjściem, jeden wspólny odczyt, brak miejsca, pusty i alternatywny ekran, błąd odczytu, zamknięcie w trakcie odtwarzania i limit bajtów UTF-8 z narzutem uwierzytelnienia.
+
+- TERM-01. Na Align622.app po zmianie sesji otwarcie szuflady ustawiało fokus na polu o szerokości zero, gdy panel był jeszcze ukryty (red.log). Pole nie otrzymywało klawiatury. Chat559.app przechodzi obie próby (chat.log). Po zmianie sesji sprawdzono automatyczny fokus nowej i istniejącej karty przy Cmd+J bez klikania w terminal. Dodatkowy test przenosi dwie karty do prawego panelu, przełącza sesje i weryfikuje zapis plików w odpowiednich katalogach. Wynik zastępuje wcześniejsze ograniczenie opisane w term622.md.
+- TERM-04. W Align622.app po ukryciu 5300 wierszy nie następowało zwolnienie historii (red4.log). W Chat559.app przeszły obie próby z terminal-tabs.e2e.ts. Dla każdej z dwóch migawek w IndexedDB potwierdzono obecność jednego zaszyfrowanego rekordu poniżej 8 MiB bez jawnego znacznika z terminala. Powrót do karty i późniejsze wyjście programu działającego w tle wywołały po jednym odtworzeniu. PID pozostał ten sam, pierwszy wiersz wypadł z bufora, pozostały między innymi wiersze 500 i 5300. Po odłączeniu do osobnego okna wyszukiwanie zwróciło dokładnie jeden wynik. Historyczna sekwencja OSC 52 nie nadpisała schowka. Drugi scenariusz odmówił otwarcia bazy i potwierdził obecność historii po powrocie do karty.
+- W pierwszej serii chat.log prywatna próba nie ruszyła z powodu różnicy w strukturze katalogów zestawu testowego. Po jej wyrównaniu i poprawieniu selektora aktywnego wątku kontrolna wersja Chat559.app planowała zapis również w sesji prywatnej (private-red2.log).
+
+## Powtórzenie po ograniczeniu zapisu do zwykłych sesji lokalnych
+
+Na Window559.app test z rzeczywistym `agent serve --no-session` potwierdził zero zaplanowanych migawek i dokładnie jeden wynik wyszukiwania po powrocie do szuflady. W pierwszej serii przeszło 19 z 20 prób (window.log). Test odtwarzania używał takiego samego sygnału OSC 52 jak wcześniejszy test tytułu. Stara wartość schowka spełniała warunek przed zakończeniem pierwszego zapisu. Po przypisaniu unikatowego znacznika każdej próbie uruchomiono `bun run e2e e2e/terminal-tabs.e2e.ts e2e/terminal-private.e2e.ts --repeat-each=2 -g 'TERM-0[14]'`. Przeszło 10/10 prób (window2.log). Następnie na tej samej paczce powtórzono pełny zestaw terminala z plików terminal-tabs, terminal-private, terminal-ime i window. Przeszło 20/20 prób (window3.log), w tym obie próby odłączenia powłoki i powrotu do okna głównego. Sprawdzenia TypeScript, oxlint i oxfmt dla testów również przeszły.
+
+## Granice trwałości i prywatność
+
+Sesje prywatne, zdalne, boczne i karty bez ustalonego właściciela nie zapisują historii na dysku. W zwykłej sesji lokalnej przechowywany jest stan komórek terminala. Limit wynosi 5000 wierszy historii i 8 MiB na szyfrowaną migawkę wraz ze znacznikiem uwierzytelnienia. Jeżeli migawka jest za duża, aplikacja ponawia zapis z mniejszą liczbą najnowszych wierszy. Przy niedostępnym magazynie lub aktywnym ekranie alternatywnym pozostawia bieżący bufor w pamięci. IndexedDB otrzymuje szyfrogram pod losową nazwą. Jednorazowy, nieeksportowalny klucz AES-GCM pozostaje w pamięci właściciela PTY. Migawka pozwala na wznowienie widoku działającej powłoki. Nie umożliwia wznowienia powłoki ani odczytania historii po zakończeniu procesu aplikacji. Przerwanie procesu podczas zapisu lub usuwania może pozostawić nieczytelny szyfrogram.

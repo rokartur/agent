@@ -177,6 +177,7 @@ pub fn start(app: &AppHandle) {
     if !background.begin() {
         return;
     }
+    crate::ipc::hibernate::start(app);
     let _ = std::thread::Builder::new().name("ade-login-item".into()).spawn(stay::refresh);
     let (resumed, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap());
     *background.report.lock().unwrap() = report;

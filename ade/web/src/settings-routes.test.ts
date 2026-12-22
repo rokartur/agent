@@ -11,7 +11,7 @@ import {
   type SettingsSectionMeta,
 } from "./settings-sections";
 
-const sections = builtInSections({ project: true });
+const sections = builtInSections({ project: true, phones: true });
 const items = builtInSearchItems();
 const at = (target?: string, known: readonly SettingsSectionMeta[] = sections) =>
   resolveSettingsLocation(target, known, items);

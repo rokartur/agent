@@ -8,11 +8,14 @@ import { MenuItem, PromptInputAddMenu, usePromptInput, type PromptFile } from "@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnnotateDialog } from "./annotate-dialog";
+import { useComposerFolder } from "./composer-folder";
 import { onComposerAttach } from "./composer-attachments";
 import { attachmentProblem, checkAttachments, decodable } from "./media";
 import { mediaPermissions, voiceStatus } from "./media-ipc";
+import { usePhones } from "./phones";
 import { RecordAudioDialog } from "./voice-recorder";
-import { CaptureDialog, RecordDialog } from "./window-snapshot-dialogs";
+import { snapshotPreferences, flySnapshot } from "./snapshot-feedback";
+import { CaptureDialog, RecordDialog, recordTitle } from "./window-snapshot-dialogs";
 
 type Open = null | "window" | "device" | "record" | "audio" | "annotate";
 
@@ -24,16 +27,18 @@ export function annotatable<T extends Pick<PromptFile, "name" | "type" | "state"
 type Props = {
   /** The session of this composer: files sent to it with `attachToComposer` are added to the draft. */
   sessionId?: string;
+  remote?: boolean;
   /** More items for the menu. */
   children?: ReactNode;
 };
 
-export function ComposerAddMenu({ sessionId, children }: Props) {
+export function ComposerAddMenu({ sessionId, remote = false, children }: Props) {
   const prompt = usePromptInput();
   const [open, setOpen] = useState<Open>(null);
   /** The attached picture being drawn on. */
   const [target, setTarget] = useState<PromptFile | null>(null);
   const [notice, setNotice] = useState("");
+  const chooseFolder = useComposerFolder(sessionId, remote, setNotice);
   // A build of the app without the media commands keeps the window snapshot it had and offers nothing it cannot do.
   const media = useQuery({
     queryKey: ["media-commands"],
@@ -54,6 +59,7 @@ export function ComposerAddMenu({ sessionId, children }: Props) {
     staleTime: Infinity,
   });
   const modern = media.data === true;
+  const phones = usePhones() === true;
   const mac = isTauri() && navigator.userAgent.includes("Mac");
   const images = annotatable(prompt.files);
 
@@ -64,6 +70,7 @@ export function ComposerAddMenu({ sessionId, children }: Props) {
     const said = [extra, ...rejected.map((entry) => entry.reason)].filter(Boolean).join(" ");
     setNotice(said);
     if (said) prompt.announce(said);
+    return accepted;
   };
   const latest = useRef(add);
   latest.current = add;
@@ -81,9 +88,10 @@ export function ComposerAddMenu({ sessionId, children }: Props) {
   return (
     <>
       <PromptInputAddMenu>
+        {sessionId && isTauri() && <MenuItem onSelect={() => void chooseFolder()}>Folder…</MenuItem>}
         {mac && <MenuItem onSelect={() => setOpen("window")}>Attach a window snapshot</MenuItem>}
-        {modern && <MenuItem onSelect={() => setOpen("device")}>Capture a device screen</MenuItem>}
-        {modern && <MenuItem onSelect={() => setOpen("record")}>Record a window or device</MenuItem>}
+        {modern && phones && <MenuItem onSelect={() => setOpen("device")}>Capture a device screen</MenuItem>}
+        {modern && (mac || phones) && <MenuItem onSelect={() => setOpen("record")}>{recordTitle(phones)}</MenuItem>}
         {voice.data === true && <MenuItem onSelect={() => setOpen("audio")}>Record audio</MenuItem>}
         <MenuItem
           disabled={!images.length}
@@ -107,9 +115,22 @@ export function ComposerAddMenu({ sessionId, children }: Props) {
           </span>
         </span>
       )}
-      <CaptureDialog mode="window" open={open === "window"} modern={modern} onClose={close} onFiles={add} />
-      {modern && <CaptureDialog mode="device" open={open === "device"} modern onClose={close} onFiles={add} />}
-      {modern && <RecordDialog open={open === "record"} onClose={close} onFile={(file) => add([file])} />}
+      <CaptureDialog
+        mode="window"
+        open={open === "window"}
+        modern={modern}
+        onClose={close}
+        onFiles={(files, note) => {
+          const image = add(files, note).find((file) => file.type === "image/png");
+          if (image && snapshotPreferences().snapShotAnimations) flySnapshot(image, prompt.textareaRef.current);
+        }}
+      />
+      {modern && phones && (
+        <CaptureDialog mode="device" open={open === "device"} modern onClose={close} onFiles={add} />
+      )}
+      {modern && (
+        <RecordDialog phones={phones} open={open === "record"} onClose={close} onFile={(file) => add([file])} />
+      )}
       {voice.data === true && (
         <RecordAudioDialog open={open === "audio"} onClose={close} onAudio={(file) => add([file])} />
       )}

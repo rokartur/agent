@@ -311,7 +311,12 @@ fn a_report_is_refused_in_a_private_session_when_feedback_is_off_and_when_it_can
     );
     let settings = opted_out.feedback_settings(&auto());
     assert_eq!((settings.mode, settings.effective_mode, settings.off_because.as_deref()), (FeedbackMode::Auto, FeedbackMode::Off, Some("DO_NOT_TRACK is set")));
-    let closed = opted_out.answer_feedback(&auto(), &card.id, FeedbackAnswer::Save, true).unwrap();
+    // A restart with DO_NOT_TRACK cannot retrieve a previous process's unapproved conversation.
+    assert!(opted_out.feedback_requests(None).unwrap().is_empty());
+    assert!(opted_out.answer_feedback(&auto(), &card.id, FeedbackAnswer::Save, true).is_err());
+    // Opting out in the original window still closes its live card without saving it.
+    let off = Layers { user: json!({ "agent_feedback": "off" }), policy: json!({}) };
+    let closed = diagnostics.answer_feedback(&off, &card.id, FeedbackAnswer::Save, true).unwrap();
     assert_eq!((closed.request.status, closed.refused.as_deref()), (feedback::FeedbackStatus::Cancelled, Some("Agent feedback is off, so this report was not saved.")));
     assert_eq!(opted_out.feedback_reports().unwrap().len(), 1, "only the report saved before the opt-out is there");
     let _ = std::fs::remove_dir_all(&root);
@@ -419,6 +424,7 @@ fn diagnostics_bindings_match_the_rust_types() {
         specta::Types::default()
             .register::<DiagnosticsAbout>()
             .register::<LogView>()
+            .register::<pressure::HostPressure>()
             .register::<ResourceSnapshot>()
             .register::<ResourceHistory>()
             .register::<SignalResult>()

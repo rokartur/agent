@@ -100,6 +100,7 @@ mod macos {
     fn make_updater(fixture: &Fixture, requirement: &str, relaunch: crate::updates::Relaunch) -> Updater {
         let seen = Arc::clone(&fixture.seen);
         let env = Env {
+            limits: Default::default(),
             home: fixture.home.clone(),
             root: fixture.home.join(".agents/app"),
             current: "0.1.149".into(),
@@ -304,6 +305,7 @@ mod macos {
 fn a_build_outside_a_package_stays_disabled_and_says_why() {
     let root = std::env::temp_dir().join(format!("ade-updates-flow-disabled-{}", std::process::id()));
     let env = Env {
+        limits: Default::default(),
         home: root.clone(),
         root: root.join(".agents/app"),
         current: "0.1.149".into(),
@@ -332,4 +334,36 @@ fn update_bindings_match_the_rust_types() {
         std::fs::write(BINDINGS, &bindings).unwrap();
     }
     assert!(std::fs::read_to_string(BINDINGS).unwrap_or_default() == bindings, "ade/web/src/update-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-tauri");
+}
+
+#[test]
+fn managed_channel_limits_apply_before_reading_any_feed_or_writing_user_settings() {
+    use ade_core::policy::{UpdateLimits, UpdateMode};
+    let mut limits = UpdateLimits { mode: Some(UpdateMode::Auto), allow_nightly: Some(false), feed_url: None };
+    assert_eq!(super::effective_channel(&limits, Channel::Off), Channel::Latest);
+    assert_eq!(super::effective_channel(&limits, Channel::PreRelease), Channel::Latest);
+    limits.mode = Some(UpdateMode::Off);
+    let home = tempfile::tempdir().unwrap();
+    let updater = Updater::new(
+        Env {
+            limits,
+            home: home.path().into(),
+            root: home.path().join(".agents/app"),
+            current: "0.1.149".into(),
+            installation: Err("not packaged".into()),
+            platform: Some(PLATFORM),
+            source: Source::Local(home.path().into()),
+            trust: Err("no release".into()),
+            automatic: false,
+            relaunch: record_relaunch,
+        },
+        Box::new(|_| {}),
+    );
+    assert_eq!(updater.state().channel, Channel::Off);
+    assert!(updater.check().unwrap_err().contains("organization"));
+    assert!(updater.download().unwrap_err().contains("organization"));
+    assert!(updater.install().unwrap_err().contains("organization"));
+    assert!(updater.set_channel(Channel::Latest).is_err());
+    assert!(updater.cli_state().message.unwrap().contains("organization"));
+    assert!(!home.path().join(".agents/settings.json").exists());
 }

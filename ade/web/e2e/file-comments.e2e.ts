@@ -22,7 +22,7 @@ async function setup(launch: Launch) {
   seedIndex(home, [
     { id: "file-review", title: "File review", cwd, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
   ]);
-  const app = await launch(home, {}, { inheritEnv: false });
+  const app = await launch(home, { ADE_FAKE_DICTATION: "who gets the report" }, { inheritEnv: false });
   const { page } = app;
   const files = page.getByTestId("files");
   const diff = page.getByTestId("diff");
@@ -56,7 +56,17 @@ test("a Markdown block and a changed line join the same uncommitted review witho
   const field = dialog.getByRole("textbox", { name: "Review comment" });
   await expect(field).toBeFocused();
   await expect(dialog.getByRole("button", { name: "Add comment" })).toBeDisabled();
-  await field.fill("Explain who gets the report");
+  await field.fill("Explain");
+  await expect(dialog.getByRole("button", { name: "Start voice input" })).toBeVisible();
+  await field.press("ControlOrMeta+Shift+D");
+  await expect(dialog.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  await field.press("Escape");
+  await expect(field).toHaveValue("Explain");
+  await expect(dialog.getByRole("button", { name: "Start voice input" })).toBeVisible();
+  await field.press("ControlOrMeta+Shift+D");
+  await expect(dialog.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  await field.press("ControlOrMeta+Shift+D");
+  await expect(field).toHaveValue("Explain who gets the report");
   await field.press("ControlOrMeta+Enter");
   await expect(dialog).toHaveCount(0);
   await expect(files.getByRole("button", { name: "Send 2 comments" })).toBeVisible();

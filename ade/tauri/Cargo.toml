@@ -14,6 +14,7 @@ tauri-build = { version = "=3.0.0-alpha.5", features = [] }
 [dependencies]
 ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
+sysinfo = { version = "0.31.4", default-features = false, features = ["system", "disk"] }
 tempfile = "3"
 base64 = "0.23"
 open = "5"
@@ -24,6 +25,7 @@ rustls-native-certs = "0.8"
 webpki-roots = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+jiff = "0.2"
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 tauri = { version = "=3.0.0-alpha.7", features = ["unstable"] }
 tauri-plugin-notification = "=3.0.0-alpha.3"
@@ -39,9 +41,11 @@ objc2-avf-audio = { version = "0.3", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSUserDefaults"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 glib-sys = "0.22"
-libc = "0.2"
 raw-window-handle = "0.6"
 dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }

@@ -43,6 +43,10 @@ pub trait App: Send + Sync + 'static {
     fn limit_of(&self, session: &str) -> Option<String>;
     /// Sessions with a turn running on this computer.
     fn working(&self) -> u32;
+    /// Only episode information, never process details, on the authenticated load route.
+    fn pressure(&self) -> Value {
+        Value::Null
+    }
     /// A pairing for a device of the linked computer's owner, to read and operate, whose link opens `address`, the
     /// one the link came through: its link and when it ends.
     fn pair_device(&self, label: &str, address: &str) -> Result<(String, u64), String>;

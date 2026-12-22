@@ -16,15 +16,15 @@ use super::stack::{self, ForgeStackAction};
 use super::tracker::{self, ForgeTrackerRequest};
 use super::{ForgeAction, ForgeKind};
 
-struct Lab {
+pub(super) struct Lab {
     _temp: tempfile::TempDir,
     bin: PathBuf,
-    repo: PathBuf,
-    root: PathBuf,
+    pub(super) repo: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Lab {
-    fn new() -> Lab {
+    pub(super) fn new() -> Lab {
         let temp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(temp.path()).unwrap();
         let (bin, repo, root) = (base.join("bin"), base.join("repo"), base.join("store"));
@@ -37,12 +37,12 @@ impl Lab {
         Lab { _temp: temp, bin, repo, root }
     }
 
-    fn cli(&self) -> Cli {
+    pub(super) fn cli(&self) -> Cli {
         Cli { bin: Some(self.bin.clone()), vars: Some(Vec::new()), ..Cli::default() }
     }
 
     /// A fake `program`: each answer is (the start of its arguments, its stdout, its exit status). Stdin is logged too.
-    fn fake(&self, program: &str, answers: &[(&str, &str, i32)]) {
+    pub(super) fn fake(&self, program: &str, answers: &[(&str, &str, i32)]) {
         let log = self.bin.join(format!("{program}.log"));
         let mut script = format!("#!/bin/sh\necho \"$*\" >> '{}'\nif [ ! -t 0 ]; then cat >> '{}.stdin'; fi\n", log.display(), log.display());
         for (at, (args, reply, status)) in answers.iter().enumerate() {
@@ -61,20 +61,20 @@ impl Lab {
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
-    fn calls(&self, program: &str) -> Vec<String> {
+    pub(super) fn calls(&self, program: &str) -> Vec<String> {
         std::fs::read_to_string(self.bin.join(format!("{program}.log"))).unwrap_or_default().lines().map(String::from).collect()
     }
 
-    fn stdin(&self, program: &str) -> String {
+    pub(super) fn stdin(&self, program: &str) -> String {
         std::fs::read_to_string(self.bin.join(format!("{program}.log.stdin"))).unwrap_or_default()
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(super) fn git(&self, args: &[&str]) -> String {
         super::run::git(&self.cli(), &self.repo, args).unwrap()
     }
 
     /// One commit on `main`, with an identity of its own.
-    fn init(&self) {
+    pub(super) fn init(&self) {
         self.git(&["init", "--quiet", "--initial-branch=main"]);
         self.git(&["config", "user.email", "ann@example.com"]);
         self.git(&["config", "user.name", "Ann"]);
@@ -85,7 +85,7 @@ impl Lab {
     }
 
     /// A bare repository as `origin`, with `main` pushed.
-    fn origin(&self) -> PathBuf {
+    pub(super) fn origin(&self) -> PathBuf {
         let origin = self.repo.parent().unwrap().join("origin.git");
         super::run::git(&self.cli(), self.repo.parent().unwrap(), &["init", "--quiet", "--bare", "--initial-branch=main", &origin.to_string_lossy()]).unwrap();
         self.git(&["remote", "add", "origin", &origin.to_string_lossy()]);
@@ -181,6 +181,10 @@ fn a_chosen_login_gives_gh_its_token_and_an_agent_gh_token_only_off_enterprise_s
     settings.owner_accounts.insert("github.com/acme".into(), "work".into());
     let cli = host::cli_for(&lab.cli(), &lab.repo, &settings).unwrap();
     assert_eq!(cli.env, [("GH_TOKEN".to_string(), "ghp_workworkwork".to_string())]);
+    for program in [Program::Git, Program::Curl, Program::Glab, Program::Gh] {
+        let injected = cli.command(program, &lab.repo).get_envs().any(|(name, value)| name == "GH_TOKEN" && value.is_some());
+        assert_eq!(injected, program == Program::Gh);
+    }
     assert_eq!(host::agent_env(&lab.cli(), &lab.repo, &settings), [("GH_TOKEN".to_string(), "ghp_workworkwork".to_string())]);
     // With no login chosen anywhere there is nothing to hand over, whatever the remote is.
     assert!(host::agent_env(&lab.cli(), &lab.repo, &ForgeSettings::default()).is_empty());
@@ -347,6 +351,8 @@ fn automatic_pull_fast_forwards_a_clean_checkout_and_leaves_any_other_alone() {
     // No upstream: left alone.
     lab.git(&["switch", "--quiet", "-c", "topic"]);
     assert_eq!(pull(&settings).message, "Not pulled: the branch has no upstream.");
+    lab.git(&["branch", "--set-upstream-to=origin/main", "topic"]);
+    assert_eq!(pull(&settings).message, "Not pulled: not on the default branch.");
 }
 
 fn push_from_other_after_local(lab: &Lab, other: &Path) {
@@ -402,6 +408,11 @@ fn a_commit_takes_only_the_chosen_files_and_asks_first_on_the_default_branch() {
     assert!(done.done && done.message.starts_with("Committed "), "{}", done.message);
     assert_eq!(lab.git(&["show", "--format=%s", "--name-only", "HEAD"]), "Add new\n\n-odd.txt\nnew.txt");
     // The file that was not chosen is still changed and uncommitted.
+    assert_eq!(lab.git(&["status", "--porcelain"]), " M a.txt");
+    std::fs::write(lab.repo.join("*.txt"), "literal name").unwrap();
+    let confirm = commit("Literal", &["*.txt"], None).unwrap().confirm.unwrap();
+    assert!(commit("Literal", &["*.txt"], Some(&confirm.token)).unwrap().done);
+    assert_eq!(lab.git(&["show", "--format=", "--name-only", "HEAD"]), "*.txt");
     assert_eq!(lab.git(&["status", "--porcelain"]), " M a.txt");
 }
 
@@ -716,8 +727,8 @@ fn a_review_sends_its_drafted_line_comments_for_the_head_it_read() {
     lab.fake("gh", &[("pr view 7 --json", &pr_json(7, "api", "main").to_string(), 0), ("api --method=POST repos/{owner}/{repo}/pulls/7/reviews --input=-", "{}", 0)]);
     let comments = || {
         vec![
-            ForgeLineComment { path: "src/a.rs".into(), line: 3, side: "new".into(), body: "Why?".into() },
-            ForgeLineComment { path: "src/a.rs".into(), line: 1, side: "old".into(), body: "Gone".into() },
+            ForgeLineComment { path: "src/a.rs".into(), line: 3, start_line: None, side: "new".into(), body: "Why?".into() },
+            ForgeLineComment { path: "src/a.rs".into(), line: 1, start_line: None, side: "old".into(), body: "Gone".into() },
         ]
     };
     let review = |head: &str| {
@@ -874,6 +885,22 @@ fn rebase_stack_updates_remote_branches_bottom_to_top_and_stops_at_a_conflict() 
 // --- T3-131: issues, Linear, Jira ---
 
 #[test]
+fn forgejo_templates_stay_inside_the_repository() {
+    let lab = Lab::new();
+    let folder = lab.repo.join(".forgejo/ISSUE_TEMPLATE");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("feature.md"), "Feature request").unwrap();
+    let outside = lab.root.join("ISSUE_TEMPLATE");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("other.md"), "Unrelated").unwrap();
+    std::os::unix::fs::symlink(outside.join("other.md"), folder.join("linked.md")).unwrap();
+    std::os::unix::fs::symlink(&lab.root, lab.repo.join(".gitea")).unwrap();
+    let templates = pr::issue_templates(&lab.repo);
+    assert_eq!(templates.len(), 1);
+    assert_eq!(templates[0].name, "feature");
+}
+
+#[test]
 fn issue_templates_come_from_the_repository_and_a_new_issue_keeps_dashes_as_text() {
     let lab = Lab::new();
     let folder = lab.repo.join(".github/ISSUE_TEMPLATE");
@@ -925,6 +952,30 @@ fn linear_gets_its_key_on_stdin_and_a_full_url_needs_no_team() {
 }
 
 #[test]
+fn the_second_tracker_uses_its_own_workspace_team_and_transition_site() {
+    let lab = Lab::new();
+    lab.fake("security", &[("find-generic-password -s other-linear -w", "fixture_linear_second\n", 0), ("find-generic-password -s other-jira -w", "fixture_jira_second\n", 0)]);
+    lab.fake("curl", &[("--silent", r#"{"data":{"issues":{"nodes":[]}},"issues":[]}"#, 0)]);
+    let mut settings = tracker_settings();
+    let mut linear = ForgeLinear { name: "Other".into(), key: "keychain:other-linear".into(), ..ForgeLinear::default() };
+    linear.teams.insert("/work/api".into(), vec!["WEB".into()]);
+    settings.linear.push(linear);
+    let mut jira = ForgeJira { site: "other.atlassian.net".into(), email: "other@example.invalid".into(), token: "keychain:other-jira".into(), ..ForgeJira::default() };
+    jira.projects.insert("/work/api".into(), vec!["SRE".into()]);
+    settings.jira.push(jira);
+    let call = |request| tracker::call(&lab.cli(), &settings, request).unwrap();
+    call(ForgeTrackerRequest::LinearIssues { account: "Other".into(), project: "/work/api".into(), search: String::new() });
+    let config = lab.stdin("curl");
+    assert!(config.contains("Authorization: fixture_linear_second") && config.contains(r#"\"in\":[\"WEB\"]"#) && !config.contains("ENG"));
+    call(ForgeTrackerRequest::JiraIssues { site: "other.atlassian.net".into(), project: "/work/api".into(), search: String::new() });
+    call(ForgeTrackerRequest::JiraTransition { site: "other.atlassian.net".into(), key: "SRE-9".into(), transition: "31".into() });
+    let config = lab.stdin("curl");
+    assert!(config.contains("SRE") && !config.contains("OPS") && !config.contains("acme.atlassian.net"));
+    assert!(config.contains("https://other.atlassian.net/rest/api/3/issue/SRE-9/transitions") && config.contains(r#"\"transition\":{\"id\":\"31\"}"#));
+    assert!(!lab.calls("curl").iter().any(|call| call.contains("fixture_")));
+}
+
+#[test]
 fn a_jira_service_comment_is_an_internal_note_unless_switched() {
     let lab = Lab::new();
     lab.fake("security", &[("find-generic-password -s jira -w", "jira_token_secret\n", 0)]);
@@ -971,4 +1022,85 @@ fn forge_runs_only_its_fixed_programs_and_says_how_to_install_a_missing_one() {
     let lab = Lab::new();
     let missing = lab.cli().text(Program::Glab, &lab.repo, &["mr", "list"], Duration::from_secs(5)).unwrap_err();
     assert!(missing.starts_with("glab is not installed. Install the GitLab CLI"), "{missing}");
+}
+
+#[test]
+fn pr_push_confirmation_tracks_files_and_config_without_disclosing_command_values() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new();
+    lab.init();
+    lab.origin();
+    lab.git(&["switch", "--quiet", "-c", "orchard"]);
+    let folder = lab.repo.join("local hooks");
+    std::fs::create_dir(&folder).unwrap();
+    lab.git(&["config", "core.hooksPath", "local hooks"]);
+    let hook = folder.join("pre-push");
+    for name in ["pre-push", "reference-transaction"] {
+        let path = folder.join(name);
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    lab.git(&["config", "hook.audit.command", "private-test-value"]);
+    let open = |token: Option<&str>| {
+        git::act(&lab.cli(), &lab.repo, &ForgeSettings::default(), ForgeGitAction::CreatePr { title: "Fruit".into(), body: String::new(), draft: false, base: String::new() }, token).unwrap()
+    };
+    let asked = open(None).confirm.unwrap();
+    assert!(asked.title.contains("orchard"));
+    assert!(asked.detail.contains(hook.to_str().unwrap()));
+    assert!(asked.detail.contains("reference-transaction"));
+    assert!(asked.detail.contains("hook.audit.command") && asked.detail.contains(".git/config"));
+    assert!(!asked.detail.contains("private-test-value"));
+    lab.git(&["config", "--unset", "hook.audit.command"]);
+    let changed = open(Some(&asked.token)).confirm.unwrap();
+    assert_ne!(asked.token, changed.token);
+    std::fs::write(&hook, "#!/bin/sh\necho approved > approved.txt\n").unwrap();
+    let fresh = open(Some(&changed.token)).confirm.unwrap();
+    assert_ne!(fresh.token, changed.token);
+    assert!(!lab.repo.join("approved.txt").exists());
+    assert!(lab.git(&["branch", "-r", "--list", "origin/orchard"]).is_empty());
+    lab.fake("gh", &[("pr create", "https://github.com/me/api/pull/12\n", 0)]);
+    assert!(open(Some(&fresh.token)).done);
+    assert!(lab.repo.join("approved.txt").exists());
+    assert_eq!(lab.git(&["rev-parse", "origin/orchard"]), lab.git(&["rev-parse", "HEAD"]));
+}
+
+#[test]
+fn agent_watches_are_bound_to_the_current_repository_and_thread() {
+    let resolve = |value| {
+        let target: super::WatchTarget = serde_json::from_value(value).unwrap();
+        target.resolve("a", "github.com/me/api", Provider::Github)
+    };
+    let expected = (7, "https://github.com/me/api/pull/7".to_string());
+    assert_eq!(resolve(json!({"number":7})).unwrap(), expected);
+    assert_eq!(resolve(json!({"url":"https://github.com/Me/API/pull/7/","threadId":"a","host":"github.com","repository":"Me/API"})).unwrap(), expected);
+    for input in [
+        json!({"url":"https://github.com/me/api/pull/8","number":7}),
+        json!({"url":"https://github.com/me/other/pull/7"}),
+        json!({"number":7,"threadId":"b"}),
+        json!({"number":7,"host":"another.example"}),
+        json!({"number":7,"repository":"me/other"}),
+        json!({"number":0}),
+        json!({}),
+    ] {
+        assert!(resolve(input).is_err());
+    }
+    assert!(serde_json::from_value::<super::WatchTarget>(json!({"number":7,"cwd":"/another"})).is_err());
+}
+
+#[test]
+fn a_linked_pull_request_says_what_the_thread_details_card_shows() {
+    let item = json!({
+        "isDraft": false, "headRefName": "card", "baseRefName": "main", "headRefOid": "abc", "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY",
+        "additions": 12, "deletions": 3, "changedFiles": 2, "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}, {"name": "test", "conclusion": "FAILURE"}],
+        "files": [{"path": "src/a.rs", "additions": 10, "deletions": 3}, {"path": "README.md", "additions": 2, "deletions": 0}],
+    });
+    let pull = super::linked_pull(&item, "rebase");
+    assert_eq!((pull.draft, pull.conflicting, pull.mergeable), (false, true, false));
+    assert_eq!((pull.base.as_str(), pull.branch.as_str(), pull.head.as_str(), pull.method.as_str()), ("main", "card", "abc", "rebase"));
+    assert_eq!((pull.additions, pull.deletions, pull.changed_files), (12, 3, 2));
+    assert_eq!(pull.checks.iter().map(|check| check.outcome.as_str()).collect::<Vec<_>>(), ["passed", "failed"]);
+    let parts: Vec<_> = pull.breakdown.iter().filter(|part| part.files > 0).map(|part| (part.kind.as_str(), part.added, part.removed)).collect();
+    assert_eq!(parts, [("Code", 10, 3), ("Docs", 2, 0)]);
+    let clean = super::linked_pull(&json!({"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE"}), "squash");
+    assert!(clean.mergeable && !clean.conflicting && clean.checks.is_empty());
 }

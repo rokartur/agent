@@ -71,8 +71,11 @@ impl ControlReply {
 }
 
 /// The request a line holds, or the failure to answer it with.
-fn parse(line: &str) -> Result<ControlRequest, Value> {
-    let Ok(value) = serde_json::from_str::<Value>(line) else { return Err(failure("invalid-request", ControlCode::InvalidRequest, "The desktop app request is not valid JSON.")) };
+fn decode(line: &str) -> Result<Value, Value> {
+    serde_json::from_str(line).map_err(|_| failure("invalid-request", ControlCode::InvalidRequest, "The desktop app request is not valid JSON."))
+}
+
+fn workspace(value: Value) -> Result<ControlRequest, Value> {
     let text = |key: &str| value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty() && text.trim() == *text);
     let invalid = || failure(text("requestId").unwrap_or("invalid-request"), ControlCode::InvalidRequest, "The desktop app request is invalid.");
     let (Some(request_id), Some(workspace_root), Some(platform)) = (text("requestId"), text("workspaceRoot"), text("platform")) else { return Err(invalid()) };
@@ -98,6 +101,8 @@ struct Pending {
 
 #[derive(Default)]
 struct Queue {
+    #[cfg(unix)]
+    owner: Option<tauri::AppHandle>,
     pending: Vec<Pending>,
     closed: bool,
 }
@@ -107,6 +112,11 @@ struct Queue {
 pub struct Broker(Mutex<Queue>);
 
 impl Broker {
+    #[cfg(unix)]
+    pub fn attach_owner(&self, app: tauri::AppHandle) {
+        self.0.lock().unwrap().owner = Some(app);
+    }
+
     /// Queues `request`; the receiver gets its one answer.
     fn request(&self, request: ControlRequest) -> Result<mpsc::Receiver<Value>, Value> {
         let mut queue = self.0.lock().unwrap();
@@ -165,6 +175,8 @@ impl Broker {
     pub fn close(&self) {
         let mut queue = self.0.lock().unwrap();
         queue.closed = true;
+        #[cfg(unix)]
+        drop(queue.owner.take());
         for pending in queue.pending.drain(..) {
             let _ = pending.answer.send(failure(&pending.request.request_id, ControlCode::RendererUnavailable, "Agent is shutting down."));
         }
@@ -430,10 +442,15 @@ fn await_answer(stream: &mut Stream, broker: &Broker, request_id: &str, answered
 }
 
 fn serve(mut stream: Stream, broker: &Broker, announce: &Announce) {
-    let answer = match read_line(&mut stream) {
+    let answer = match read_line(&mut stream).and_then(|line| line.map(|line| decode(&line)).transpose()) {
         Ok(None) => return,
         Err(answer) => answer,
-        Ok(Some(line)) => match parse(&line).and_then(|request| {
+        #[cfg(unix)]
+        Ok(Some(value)) if matches!(value["type"].as_str(), Some("client-access" | "workflow" | "link-environments" | "usage")) => {
+            let app = broker.0.lock().unwrap().owner.clone();
+            owner::answer(app.as_ref(), value)
+        }
+        Ok(Some(value)) => match workspace(value).and_then(|request| {
             let request_id = request.request_id.clone();
             broker.request(request).map(|answered| (request_id, answered))
         }) {
@@ -453,7 +470,7 @@ fn serve(mut stream: Stream, broker: &Broker, announce: &Announce) {
 /// The CLI's half of the contract, as `cli/` implements it for `agent app [path]`: a port of T3 Code's
 /// `apps/server/src/cli/app.ts`. Unlike T3 Code, which answers every failure with "Could not reach…", it says which
 /// one happened.
-#[cfg(all(test, unix))]
+#[cfg(unix)]
 pub mod client {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
@@ -465,11 +482,13 @@ pub mod client {
     /// out, and never sends a request twice.
     const RECLAIM_WINDOW: Duration = Duration::from_millis(1200);
     const RETRY: Duration = Duration::from_millis(200);
+    #[cfg(test)]
     pub const OVER_SSH: &str = "`agent app` only controls a desktop app on the same machine. It cannot run over SSH.";
     pub const NOT_PRIVATE: &str = "The desktop app socket directory is not private or owned by this user, so nothing was sent to it.";
     pub const UNREACHABLE: &str = "Could not reach the Agent desktop app. Start or update the desktop app on this machine, then run `agent app` again.";
     pub const NO_RESPONSE: &str = "The desktop app did not respond in time. Check the Agent window: the folder may still open there.";
 
+    #[cfg(test)]
     pub struct Environment<'a> {
         pub ssh_connection: Option<&'a str>,
         pub ssh_tty: Option<&'a str>,
@@ -481,6 +500,7 @@ pub mod client {
 
     /// `path` as an absolute one: `~` is the home folder, a relative path starts at `cwd`, `.` and `..` are resolved
     /// by name alone, as Node's `path.resolve` does.
+    #[cfg(test)]
     pub fn resolve(path: &str, cwd: &Path, home: &Path) -> PathBuf {
         let expanded = match path.strip_prefix('~') {
             Some("") => home.to_path_buf(),
@@ -500,7 +520,7 @@ pub mod client {
         resolved
     }
 
-    fn connect(address: &Address, user: Option<u32>) -> Result<Stream, String> {
+    pub(super) fn connect(address: &Address, user: Option<u32>) -> Result<Stream, String> {
         let started = Instant::now();
         loop {
             let missing = match std::fs::symlink_metadata(&address.directory) {
@@ -521,17 +541,19 @@ pub mod client {
         }
     }
 
-    fn read_response(stream: &mut Stream, timeout: Duration) -> Result<Value, String> {
+    pub(super) fn read_response(stream: &mut Stream, timeout: Duration, limit: usize) -> Result<Value, String> {
         let deadline = Instant::now() + timeout;
-        let mut buffer = Vec::new();
+        let mut buffer = Vec::<u8>::new();
+        let mut scanned = 0;
         let mut chunk = [0u8; 4096];
         loop {
-            if buffer.len() > MAX_LINE_BYTES {
+            if buffer.len() > limit {
                 return Err("The desktop app response is too large.".into());
             }
-            if let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+            if let Some(end) = buffer[scanned..].iter().position(|byte| *byte == b'\n').map(|i| scanned + i) {
                 return serde_json::from_slice(&buffer[..end]).map_err(|_| "The desktop app response is not valid JSON.".to_string());
             }
+            scanned = buffer.len();
             let left = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or(NO_RESPONSE)?;
             // macOS refuses a timeout on a socket whose other end has closed (EINVAL). What the app wrote before it
             // closed is still here to read, and the read returns at once, so the refusal is no failure.
@@ -546,6 +568,7 @@ pub mod client {
     }
 
     /// Runs `agent app [path]`: Ok is the line for stdout, Err the one for stderr with exit code 1.
+    #[cfg(test)]
     pub fn open_workspace(address: &Address, path: Option<&str>, request_id: &str, environment: &Environment) -> Result<String, String> {
         if environment.ssh_connection.is_some() || environment.ssh_tty.is_some() {
             return Err(OVER_SSH.into());
@@ -559,7 +582,7 @@ pub mod client {
         // Both limits go on before anything is sent, while the app's end is certainly open.
         let limits = stream.set_write_timeout(Some(environment.timeout)).and_then(|_| stream.set_read_timeout(Some(environment.timeout)));
         limits.and_then(|_| stream.write_all(format!("{request}\n").as_bytes())).map_err(|_| UNREACHABLE.to_string())?;
-        let response = read_response(&mut stream, environment.timeout)?;
+        let response = read_response(&mut stream, environment.timeout, MAX_LINE_BYTES)?;
         let text = |key: &str| response.get(key).and_then(Value::as_str);
         let opened = match response.get("ok").and_then(Value::as_bool) {
             Some(true) => text("projectId").zip(text("threadId")).map(|_| Ok(())),
@@ -577,6 +600,258 @@ pub mod client {
     }
 }
 
+#[cfg(unix)]
+mod owner {
+    use super::*;
+    use crate::client_access::OwnerRequest;
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(tag = "type", deny_unknown_fields)]
+    pub(super) enum Command {
+        #[serde(rename = "client-access")]
+        Access { command: OwnerRequest },
+        #[serde(rename = "link-environments")]
+        Link { text: String, access: crate::linked_hosts::Access },
+        #[serde(rename = "usage")]
+        Usage { args: Vec<String> },
+        #[serde(rename = "workflow")]
+        Workflow { args: Vec<String> },
+    }
+
+    pub(super) fn answer(app: Option<&tauri::AppHandle>, mut value: Value) -> Value {
+        let id = value["requestId"].as_str().unwrap_or_default().to_owned();
+        if value["version"] != PROTOCOL_VERSION || id.is_empty() || id.len() > 128 {
+            return failure("invalid-request", ControlCode::InvalidRequest, "Invalid owner request.");
+        }
+        let Some(app) = app else { return failure(&id, ControlCode::RendererUnavailable, "Agent is shutting down.") };
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("version");
+            fields.remove("requestId");
+        }
+        let result = match serde_json::from_value(value) {
+            Ok(Command::Link { text, access }) => crate::linked_hosts::owner_link(app, &text, access),
+            Ok(Command::Access { command }) => crate::client_access::owner_request(app, command),
+            Ok(Command::Usage { args }) => crate::usage::cli::read(app, &args),
+            Ok(Command::Workflow { args }) => crate::automations::workflow_request(app, &args),
+            Err(_) => Err("Invalid owner request.".into()),
+        };
+        match result {
+            Ok(data) => json!({"requestId":id, "version":PROTOCOL_VERSION, "ok":true, "data":data}),
+            Err(reason) => failure(&id, ControlCode::InvalidRequest, &reason),
+        }
+    }
+
+    pub(super) fn require_local() -> Result<(), String> {
+        if ["SSH_CONNECTION", "SSH_TTY"].iter().any(|key| std::env::var_os(key).is_some()) {
+            return Err("Run this command on the computer running Agent.".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn run(command: Command) -> Result<Value, String> {
+        run_at(command, None)
+    }
+
+    pub(super) fn run_at(command: Command, root: Option<std::path::PathBuf>) -> Result<Value, String> {
+        require_local()?;
+        // A batch can wait on several rounds of independent network timeouts.
+        let timeout = if matches!(&command, Command::Link { .. }) { Duration::from_secs(600) } else { client::RESPONSE_TIMEOUT };
+        let limit = match &command {
+            Command::Access { .. } | Command::Link { .. } => MAX_LINE_BYTES,
+            Command::Workflow { .. } | Command::Usage { .. } => 4 << 20,
+        };
+        let request_id = crate::ipc::new_id();
+        let mut request = serde_json::to_value(command).map_err(|e| e.to_string())?;
+        request["version"] = json!(PROTOCOL_VERSION);
+        request["requestId"] = json!(request_id);
+        let line = request.to_string();
+        if line.len() >= MAX_LINE_BYTES {
+            return Err("The command exceeds 64 KiB.".into());
+        }
+        let root = root.or_else(|| std::env::home_dir().map(|home| home.join(".agents/app"))).ok_or("Missing home folder.")?;
+        let user = user_id();
+        let addr = address(&root, &std::env::temp_dir(), user);
+        let mut socket = client::connect(&addr, user).map_err(|why| if why == client::UNREACHABLE { "Open Agent on this computer first.".to_string() } else { why })?;
+        socket.set_write_timeout(Some(READ_TIMEOUT)).and_then(|_| writeln!(socket, "{line}")).map_err(|e| e.to_string())?;
+        let reply =
+            client::read_response(&mut socket, timeout, limit).map_err(|why| if why == client::NO_RESPONSE { "Agent did not respond. Check its state before retrying.".to_string() } else { why })?;
+        if reply["requestId"] != request_id || reply["version"] != PROTOCOL_VERSION {
+            return Err("Update the running Agent app to use this command.".into());
+        }
+        if reply["ok"] != true {
+            return Err(reply["message"].as_str().unwrap_or("The command failed.").into());
+        }
+        Ok(reply["data"].clone())
+    }
+}
+
+pub fn workflow_cli(args: &[String]) -> Option<i32> {
+    if args.get(1).is_none_or(|command| command != "workflow") {
+        return None;
+    }
+    if args.get(2).is_none_or(|arg| matches!(arg.as_str(), "--help" | "-h")) {
+        println!(
+            "workflow start NAME [--input JSON] [--key KEY] | list [--status STATUS] [--tag TAG] [--subject ID] | show RUN | resume RUN | cancel RUN [--reason TEXT]\nworkflow questions [--kind KIND] | signal JSON (--run RUN --wait NAME | --workflow NAME --channel CHANNEL) | withdraw --run RUN --wait NAME [--reason TEXT]\nworkflow hooks | store list | store set KEY JSON"
+        );
+        return Some(0);
+    }
+    #[cfg(unix)]
+    let result = owner::run(owner::Command::Workflow { args: args[2..].to_vec() });
+    #[cfg(not(unix))]
+    let result: Result<Value, String> = Err("Manage workflows on the Workflows page on this platform.".into());
+    Some(match result {
+        Ok(data) => {
+            println!("{data}");
+            0
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            1
+        }
+    })
+}
+
+const LINK_HELP: &str = "environment link --from FILE|- [--access read-only|approval-required|auto-accept-edits|auto|full-access]\nOne address and pairing code per line. Use - for stdin. Existing links remain unchanged. The default access is approval-required.";
+
+#[cfg(unix)]
+fn link_request(args: &[String]) -> Result<owner::Command, String> {
+    use crate::linked_hosts::Access;
+    owner::require_local()?;
+    let (mut file, mut access) = (None, None);
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else { return Err(LINK_HELP.into()) };
+        match flag.as_str() {
+            "--from" if file.is_none() && !value.is_empty() && !value.starts_with("--") => file = Some(value),
+            "--access" if access.is_none() => access = Some(Access::named(value).ok_or(LINK_HELP)?),
+            _ => return Err(LINK_HELP.into()),
+        }
+    }
+    // Read as the invoking process. Never give the desktop a path to open or a code via argv.
+    let mut input: Box<dyn Read> = match file.ok_or(LINK_HELP)?.as_str() {
+        "-" => Box::new(std::io::stdin()),
+        path => {
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).map_err(|_| "Cannot open the link file.")?;
+            if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+                return Err("Use a regular link file or - for stdin.".into());
+            }
+            Box::new(file)
+        }
+    };
+    let mut text = String::new();
+    input.by_ref().take(MAX_LINE_BYTES as u64).read_to_string(&mut text).map_err(|_| "Cannot read the link file as UTF-8.")?;
+    if text.len() >= MAX_LINE_BYTES {
+        return Err("Split the link file into smaller batches.".into());
+    }
+    Ok(owner::Command::Link { text, access: access.unwrap_or_default() })
+}
+
+pub fn link_cli(args: &[String]) -> Option<i32> {
+    let [_, area, op, rest @ ..] = args else { return None };
+    if area != "environment" || op != "link" {
+        return None;
+    }
+    if matches!(rest,[flag] if matches!(flag.as_str(),"--help"|"-h")) {
+        println!("{LINK_HELP}");
+        return Some(0);
+    }
+    #[cfg(unix)]
+    let result = link_request(rest).and_then(owner::run);
+    #[cfg(not(unix))]
+    let result: Result<Value, String> = Err("Use Link several in Settings → Environments on this platform.".into());
+    Some(match result {
+        Ok(report) => {
+            println!("{report}");
+            i32::from(report["ok"] != true)
+        }
+        Err(reason) => {
+            eprintln!("{reason}");
+            1
+        }
+    })
+}
+
+pub fn auth_cli(args: &[String]) -> Option<i32> {
+    if args.get(1).is_some_and(|command| command == "usage") {
+        if args.get(2).is_none_or(|value| matches!(value.as_str(), "--help" | "-h")) {
+            println!("usage limits [--base-dir DIR]\nusage tokens|cost [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--base-dir DIR]");
+            return Some(0);
+        }
+        #[cfg(unix)]
+        let result = crate::usage::cli::target(&args[2..]).and_then(|(root, args)| owner::run_at(owner::Command::Usage { args }, root));
+        #[cfg(not(unix))]
+        let result: Result<Value, String> = Err("Open Usage in Agent on this platform.".into());
+        return Some(match result {
+            Ok(report) => {
+                println!("{report}");
+                0
+            }
+            Err(reason) => {
+                eprintln!("{reason}");
+                1
+            }
+        });
+    }
+    if args.get(1).is_some_and(|command| command == "mcp") {
+        let json = match &args[2..] {
+            [op] if op == "url" => false,
+            [op, flag] if op == "url" && flag == "--json" => true,
+            _ => {
+                eprintln!("Usage: mcp url [--json]");
+                return Some(2);
+            }
+        };
+        #[cfg(unix)]
+        let result = owner::run(owner::Command::Access { command: crate::client_access::OwnerRequest::McpUrl });
+        #[cfg(not(unix))]
+        let result: Result<Value, String> = Err("Copy the MCP URL in Settings → Client access on this platform.".into());
+        return Some(match result {
+            Ok(data) if data["url"].is_string() => {
+                eprintln!("Only apps on this computer can reach this URL.");
+                if json {
+                    println!("{data}");
+                } else {
+                    println!("{}", data["url"].as_str().unwrap_or_default());
+                }
+                0
+            }
+            Ok(_) => {
+                eprintln!("The application returned no MCP URL.");
+                1
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                1
+            }
+        });
+    }
+    let pair = args.get(1).is_some_and(|command| command == "pair");
+    if !pair && args.get(1).is_none_or(|command| command != "auth") {
+        return None;
+    }
+    if pair && args.get(2).is_some_and(|arg| matches!(arg.as_str(), "-h" | "--help")) {
+        println!(
+            "pair [--label NAME] [--scope PERMISSION]… [--address ORIGIN]\nReview pairing in the Agent window. Permissions: orchestration:read (required), orchestration:operate, diagnostics:read, filesystem:read. Use an existing address or omit it for local access."
+        );
+        return Some(0);
+    }
+    #[cfg(unix)]
+    let result = if pair { crate::client_access::OwnerRequest::review(&args[2..]) } else { crate::client_access::OwnerRequest::parse(&args[2..]) }
+        .and_then(|command| owner::run(owner::Command::Access { command }));
+    #[cfg(not(unix))]
+    let result: Result<Value, String> = Err("Manage clients in Settings → Client access on this platform.".into());
+    Some(match result {
+        Ok(data) => {
+            println!("{data}");
+            0
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            1
+        }
+    })
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::io::{BufRead as _, BufReader};
@@ -584,6 +859,34 @@ mod tests {
 
     use super::client::{Environment, NO_RESPONSE, NOT_PRIVATE, OVER_SSH, UNREACHABLE, open_workspace, resolve};
     use super::*;
+
+    #[test]
+    fn only_workflow_responses_may_exceed_the_workspace_limit() {
+        let data = "x".repeat(MAX_LINE_BYTES + 512);
+        for limit in [MAX_LINE_BYTES, 4 << 20] {
+            let (mut reader, mut writer) = Stream::pair().unwrap();
+            let line = json!({"data":data});
+            let sender = std::thread::spawn(move || writeln!(writer, "{line}"));
+            let reply = client::read_response(&mut reader, Duration::from_secs(3), limit);
+            drop(reader);
+            let _ = sender.join().unwrap();
+            if limit == MAX_LINE_BYTES {
+                assert!(reply.unwrap_err().contains("too large"));
+            } else {
+                assert_eq!(reply.unwrap()["data"], data);
+            }
+        }
+    }
+
+    #[test]
+    fn owner_commands_reject_mixed_payloads_and_invalid_identifiers() {
+        use crate::client_access::OwnerRequest;
+        for id in ["", "abc", &"z".repeat(32), &"1".repeat(33)] {
+            assert!(OwnerRequest::parse(&["session".into(), "revoke".into(), id.into()]).is_err());
+        }
+        let mixed = json!({"type":"client-access","command":"sessions","args":["list"]});
+        assert!(serde_json::from_value::<owner::Command>(mixed).is_err());
+    }
 
     struct App {
         temp: tempfile::TempDir,
@@ -681,7 +984,7 @@ mod tests {
     #[test]
     fn a_request_line_is_checked_before_the_window_hears_of_it() {
         let os = std::env::consts::OS;
-        let line = |value: Value| parse(&value.to_string());
+        let line = |value: Value| decode(&value.to_string()).and_then(workspace);
         let good = json!({ "version": 1, "requestId": "r1", "type": "open-workspace", "workspaceRoot": "/work/project", "platform": os });
         assert_eq!(line(good.clone()), Ok(ControlRequest { request_id: "r1".into(), workspace_root: "/work/project".into() }));
         let invalid = |id: &str| Err(failure(id, ControlCode::InvalidRequest, "The desktop app request is invalid."));
@@ -690,7 +993,7 @@ mod tests {
             changed[key] = value;
             changed
         };
-        assert_eq!(parse("{not json"), Err(failure("invalid-request", ControlCode::InvalidRequest, "The desktop app request is not valid JSON.")));
+        assert_eq!(decode("{not json").and_then(workspace), Err(failure("invalid-request", ControlCode::InvalidRequest, "The desktop app request is not valid JSON.")));
         assert_eq!(line(json!([1])), invalid("invalid-request"));
         assert_eq!(line(with("version", json!(2))), invalid("r1"));
         assert_eq!(line(with("type", json!("open-thread"))), invalid("r1"));

@@ -24,7 +24,7 @@ describe("the browser's IPC types are the Rust types", () => {
     expectTypeOf<Web.BrowserKeyEvent>().toEqualTypeOf<Rust.BrowserKeyEvent>();
     expectTypeOf<Web.FindResult>().toEqualTypeOf<Rust.FindResult>();
     expectTypeOf<Web.BrowserCapture>().toEqualTypeOf<Rust.BrowserCapture>();
-    expectTypeOf<Web.LocalServer>().toEqualTypeOf<Rust.LocalServer>();
+    expectTypeOf<Web.LocalServer>().toEqualTypeOf<Rust.LocalServer_Serialize>();
     expectTypeOf<Web.RecentPage>().toEqualTypeOf<Rust.RecentPage_Serialize>();
     expectTypeOf<Web.McpAppDocument>().toEqualTypeOf<Rust.McpAppDocument>();
     expectTypeOf<keyof Web.BrowserState>().toEqualTypeOf<keyof Rust.BrowserState_Serialize>();

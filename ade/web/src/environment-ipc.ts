@@ -1,5 +1,5 @@
 // The environments page's commands, `ade/tauri/src/environments.rs`. `environmentsView` reads two local files;
-// only `environmentsRefresh` and `environmentPlace` ask Tailscale and the hosts. A change to a host runs from a ticket
+// `environmentsRefresh`, remote launches and `environmentPlace` ask Tailscale and the hosts. A change to a host runs from a ticket
 // that `environmentPlan` gives with the words to confirm.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -54,6 +54,8 @@ export const AUTO = "auto";
 export const environmentsView = () => invoke<EnvironmentsView>("environments_view");
 export const environmentsRefresh = () => invoke<EnvironmentsView>("environments_refresh");
 export const environmentSave = (name: string) => invoke<EnvironmentsView>("environment_save", { name });
+export const environmentUnsave = (id: string) =>
+  invoke<EnvironmentsView>("environment_forget", { id, savedOnly: true });
 export const environmentForget = (id: string) => invoke<EnvironmentsView>("environment_forget", { id });
 export const environmentDefault = (name: string) => invoke<EnvironmentsView>("environment_default", { name });
 export const environmentDescribe = (id: string, label: string, icon: string) =>
@@ -66,6 +68,9 @@ export const environmentWeight = (id: string, weight: number) =>
   invoke<EnvironmentsView>("environment_weight", { id, weight });
 export const environmentBalancing = (enabled: boolean) =>
   invoke<EnvironmentsView>("environment_balancing", { enabled });
+export const environmentRemoteOnly = (enabled: boolean) =>
+  invoke<EnvironmentsView>("environment_remote_only", { enabled });
+export const environmentTailscaleHttps = () => invoke<string>("environment_tailscale_https");
 export const environmentSshHosts = () => invoke<SshHost[]>("environment_ssh_hosts");
 export const environmentWslDistros = () => invoke<Distro[]>("environment_wsl_distros");
 export const environmentPlan = (action: Action) => invoke<Plan>("environment_plan", { action });
@@ -79,7 +84,16 @@ export const environmentJobCancel = (job: string) => invoke<void>("environment_j
 export const environmentJobAnswer = (job: string, prompt: string, answer: string | null) =>
   invoke<void>("environment_job_answer", { job, prompt, answer });
 /** The agent command `startSession` takes to start a session on environment `id`. */
-export const environmentLaunch = (id: string) => invoke<string[]>("environment_launch", { id });
+export async function environmentLaunch(id: string) {
+  // A saved name may remain in the list offline. /env NAME also bypasses the picker entirely.
+  if (id !== LOCAL) {
+    const view = await environmentsRefresh();
+    const host = view.hosts.find((entry) => entry.name === id);
+    if (!host) throw new Error(`${id} is not one of your environments. Choose a computer with /env.`);
+    if (!host.online) throw new Error(`${host.label} is offline. Choose another computer with /env.`);
+  }
+  return invoke<string[]>("environment_launch", { id });
+}
 /** Where a new session in `cwd` starts under the default environment and load balancing. */
 export const environmentPlace = (cwd: string) => invoke<Placement>("environment_place", { cwd });
 export const environmentHandoff = (session: string) => invoke<HandoffView>("environment_handoff", { session });

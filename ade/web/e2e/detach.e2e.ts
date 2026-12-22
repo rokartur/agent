@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, openExisting, test } from "./serve-fixture";
 import { invoke } from "./app";
+import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 
 // CMD-53. A detached window cannot answer or cancel a turn. On rejoin the
 // server replays its own transcript exactly once, including work begun elsewhere.
@@ -68,4 +69,46 @@ test("/detach leaves an active agent serve and replays its changes on Reconnect"
   } finally {
     release();
   }
+});
+
+test("CMD-53 terminal detach returns the exact attach command and leaves the window draft and server alive", async ({
+  shared,
+}) => {
+  const { page, server, id } = await openSource(shared);
+  const draft = "Still editing in the window.";
+  await input(page).fill(draft);
+  server.terminal.prompt("/detach ");
+  await expect
+    .poll(() => server.terminal.lines)
+    .toContainEqual({
+      exit: `Detached; the session keeps running. Return to it with: agent attach ${server.session}\n`,
+    });
+  await expect(chat(page)).toHaveAttribute("data-thread", id);
+  await expect(input(page)).toHaveValue(draft);
+  shared.model.replies.push({ text: "Alive after detach." });
+  await input(page).press("Enter");
+  await expect(replies(page).last()).toContainText("Alive after detach.");
+  expect(shared.model.requests).toHaveLength(2);
+});
+
+test("WIN-109 window detach preserves the other session's draft and both servers", async ({ shared }) => {
+  const { page, server, id } = await openSource(shared);
+  await submit(page, "/clone ");
+  await dialog(page, "/clone").getByRole("button", { name: "Clone conversation" }).click();
+  await expect(chat(page)).not.toHaveAttribute("data-thread", id);
+  const copy = await shared.attach(server.pid);
+  expect(copy.session).not.toBe(server.session);
+  await input(page).fill("Keep this draft in the copy.");
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(chat(page)).toHaveAttribute("data-thread", id);
+  await submit(page, "/detach ");
+  await expect(chat(page).getByRole("button", { name: "Reconnect" })).toBeVisible();
+  shared.model.replies.push({ text: "Source is still running." }, { text: "Copy is still running." });
+  server.terminal.prompt("While detached.");
+  await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(2);
+  await page.getByRole("button", { name: "Go forward", exact: true }).click();
+  await expect(input(page)).toHaveValue("Keep this draft in the copy.");
+  await input(page).press("Enter");
+  await expect(replies(page).last()).toContainText("Copy is still running.");
+  expect(shared.model.requests).toHaveLength(3);
 });

@@ -84,12 +84,22 @@ describe("the choices of the Voice page (SET-14, SET-15)", () => {
       "zh",
     ]);
     expect(languageChoices("pl")).toHaveLength(12);
+    expect(
+      languageChoices("pt-BR", "base.en")
+        .filter((x) => !x.disabled)
+        .map((x) => x.value),
+    ).toEqual(["auto", "en"]);
     expect(languageChoices("pl")[2]).toEqual({ value: "pl", label: "Polish" });
     expect(languageChoices("")).toHaveLength(12);
     expect(languageChoices("pt-BR").at(-1)).toEqual({ value: "pt-BR", label: "pt-BR" });
     // The list handed out is a copy: a caller that changes it does not change the next one.
     languageChoices("pl").pop();
     expect(languageChoices("pl")).toHaveLength(12);
+    expect(
+      languageChoices("pt-BR", "base.en")
+        .filter((x) => !x.disabled)
+        .map((x) => x.value),
+    ).toEqual(["auto", "en"]);
   });
 
   test("the engines start with the app's own pick and keep the ones that cannot run, marked", () => {
@@ -180,6 +190,9 @@ describe("the whisper models of the Voice page (CMD-20, SET-15)", () => {
     expect(names("  LARGE   q5 ")).toEqual(["large-v3-turbo-q5_0"]);
     expect(names("large")).toEqual(["large-v3-turbo-q5_0", "large-v3"]);
     expect(names(".en")).toEqual(["small.en"]);
+    expect(modelRows(STATUS, ".en", "pl")).toEqual([]);
+    expect(modelRows(STATUS, ".en", "en")).toHaveLength(1);
+    expect(modelRows(STATUS, "tiny", "pl")).toHaveLength(1);
     expect(names("zzz")).toEqual([]);
   });
 
@@ -209,6 +222,13 @@ describe("the whisper models of the Voice page (CMD-20, SET-15)", () => {
 describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
   const actions: VoiceSettingsActions = {
     engine: () => {},
+    shortcut: () => {},
+    runtime: () => {},
+    importing: false,
+    importModel: () => {},
+    unload: () => {},
+    rawAudio: () => {},
+    translate: () => {},
     language: () => {},
     model: () => {},
     rate: () => {},
@@ -219,7 +239,17 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
     renderToStaticMarkup(
       <VoiceSettingsView
         status={STATUS}
-        prefs={{ voiceEngine: "auto", readAloudRate: 1.25, skipCodeBlocks: true }}
+        prefs={{
+          speechAcceleration: "auto",
+          speechModelUnloadTimeout: "min_15",
+          speechStreaming: true,
+          rawAudio: false,
+          speechTranslateToEnglish: false,
+          voiceShortcutMode: "auto",
+          voiceEngine: "auto",
+          readAloudRate: 1.25,
+          skipCodeBlocks: true,
+        }}
         problem=""
         privacy
         actions={actions}
@@ -231,14 +261,21 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
   const modelButtons = (markup: string) =>
     [...markup.matchAll(/aria-label="((?:Use|Download|Resume|Cancel|Delete)[^"]*)"/g)].map((found) => found[1]);
 
-  test("it has the three parts with their choices as they stand", () => {
+  test("it has the four parts with their choices as they stand", () => {
     const html = page();
     const read = text(html);
-    for (const heading of ["Voice input", "Whisper", "Read aloud"]) {
+    for (const heading of ["Voice input", "Advanced", "Whisper", "Read aloud"]) {
       expect(html).toContain(`<section aria-label="${heading}"`);
       expect(read).toContain(heading);
     }
-    for (const label of ["Engine", "Language", "Speed", "Find a model", "Skip code blocks"]) {
+    for (const label of [
+      "Transcribe with",
+      "Dictation shortcut",
+      "Language",
+      "Speed",
+      "Find a model",
+      "Skip code blocks",
+    ]) {
       expect(read).toContain(label);
     }
     expect(read).toContain("Automatic (On-device (Apple))");

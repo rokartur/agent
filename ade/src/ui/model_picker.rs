@@ -744,7 +744,7 @@ mod tests {
     use super::*;
 
     fn choice(name: &str, value: &str) -> Choice {
-        Choice { value: value.into(), name: name.into(), description: String::new() }
+        Choice { value: value.into(), name: name.into(), description: String::new(), audio_input: None }
     }
 
     pub(super) fn options() -> Vec<ConfigOption> {

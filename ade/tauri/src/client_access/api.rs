@@ -94,6 +94,8 @@ const fn method(name: &'static str, scope: Scope, names: Names) -> Method {
 pub const METHODS: &[Method] = &[
     method("sessions", Scope::Read, Names::None),
     method("sidebar", Scope::Read, Names::None),
+    method("theme_read", Scope::Read, Names::None),
+    method("theme_set", Scope::Operate, Names::None),
     method("projects", Scope::Read, Names::None),
     method("agents_on_path", Scope::Read, Names::None),
     method("activity", Scope::Read, Names::None),
@@ -136,7 +138,7 @@ pub const METHODS: &[Method] = &[
 ];
 
 /// What this computer offers beyond the first contract, for a client that asks before it relies on it.
-const FEATURES: &[&str] = &["resumable-uploads", "prompt-keys", "followed-sessions"];
+const FEATURES: &[&str] = &["draft-chunks", "resumable-uploads", "prompt-keys", "followed-sessions"];
 
 /// A prompt a client sent, by the key the client gave it.
 #[derive(Clone, Debug, PartialEq)]
@@ -432,6 +434,8 @@ impl Context {
                         | "set_option"
                         | "set_unread"
                         | "sidebar"
+                        | "theme_read"
+                        | "theme_set"
                         | "start_session"
                 ),
                 "link" => matches!(
@@ -572,14 +576,14 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
         (_, "events") => not_allowed("GET"),
         ("POST", "attachments") => answer(attach(context, head, body, &client)),
         (_, "attachments") => not_allowed("POST"),
-        ("POST", "uploads") => answer(upload_start(context, head, body, &client)),
+        ("POST", "uploads") => answer(upload_start(context, head, body, &client, &via)),
         (_, "uploads") => not_allowed("POST"),
         _ => {
             if let Some(name) = rest.strip_prefix("call/") {
                 return if method == "POST" { answer(rpc(&gate, head, body, &client, name)) } else { not_allowed("POST") };
             }
             if let Some(id) = rest.strip_prefix("uploads/") {
-                return answer(upload(context, head, body, &client, id));
+                return answer(upload(context, head, body, &client, id, &via));
             }
             answer(not_found())
         }
@@ -1160,7 +1164,12 @@ fn attach(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Clie
     }
 }
 
-fn upload_start(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Client) -> Response {
+fn upload_limit(client: &Client, via: &Via) -> u64 {
+    // Pairing on another route cannot be upgraded just by addressing the listener as localhost.
+    if client.kind.is_empty() && client.via == via.shown() && via.large_uploads() { uploads::LOCAL_FILE_BYTES } else { uploads::REMOTE_FILE_BYTES }
+}
+
+fn upload_start(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Client, via: &Via) -> Response {
     if !client.allows(Scope::Operate) {
         return lacking(Scope::Operate);
     }
@@ -1173,13 +1182,13 @@ fn upload_start(context: &Context, head: &mut Head, body: &mut dyn Read, client:
     if let Err(refused) = context.shared(&request.session) {
         return refused;
     }
-    match context.uploads.create(&client.id, &request.session, &request.name, request.size, context.now()) {
+    match context.uploads.create_bounded(&client.id, &request.session, &request.name, request.size, context.now(), upload_limit(client, via)) {
         Ok(status) => Response::result(&status.json()),
         Err(refusal) => upload_refused(refusal),
     }
 }
 
-fn upload(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Client, id: &str) -> Response {
+fn upload(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Client, id: &str, via: &Via) -> Response {
     if !client.allows(Scope::Operate) {
         return lacking(Scope::Operate);
     }
@@ -1198,6 +1207,9 @@ fn upload(context: &Context, head: &mut Head, body: &mut dyn Read, client: &Clie
                 Ok(known) => known,
                 Err(refusal) => return upload_refused(refusal),
             };
+            if known.size > upload_limit(client, via) {
+                return Response::error(413, "too_large", "Resume this upload on the original local or Tailscale connection.");
+            }
             if context.shared(&known.session).is_err() {
                 context.uploads.drop_session(&known.session);
                 return upload_refused(uploads::Refusal::Missing);

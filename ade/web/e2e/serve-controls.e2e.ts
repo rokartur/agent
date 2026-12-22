@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { invoke, readIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, openExisting, test, type Shared } from "./serve-fixture";
@@ -127,12 +128,15 @@ test("/btw closes an unanswered request without blocking or cancelling the main 
   }
 });
 
-test("/goal keeps working after a turn, pauses mid-stream, resumes and reports completion", async ({ shared }) => {
+test("CHAT-62 /goal keeps working after a turn, pauses mid-stream, resumes and reports completion", async ({
+  shared,
+}) => {
   const { page, server } = await openSource(shared);
   const { model, home } = shared;
   const empty = "No goal. Set one with /goal <objective>.";
   const goal = dialog(page, "/goal");
   const objective = "Sort all orchard notes.";
+  const line = chat(page).locator("[data-status-line]");
   const data = () =>
     readFileSync(join(home, ".agents", "sessions", server.session + ".jsonl"), "utf8")
       .trimEnd()
@@ -159,6 +163,8 @@ test("/goal keeps working after a turn, pauses mid-stream, resumes and reports c
     expect(model.requests).toHaveLength(3);
     for (const turn of model.requests.slice(-2))
       expect(JSON.stringify(turn.messages.at(-1))).toContain("Continue working toward the goal: " + objective);
+    await expect(line.filter({ hasText: "Goal active" })).toContainText(objective);
+    await expect(line.filter({ hasText: "Working for" })).toHaveCount(1);
     await status("Goal (active): " + objective);
     await expect(goal.locator("pre")).toContainText(/Tokens used: [1-9]/);
     await capture(page, "goal-active");
@@ -169,6 +175,7 @@ test("/goal keeps working after a turn, pauses mid-stream, resumes and reports c
     release();
   }
   await expect.poll(data).toMatchObject({ objective, status: "paused" });
+  await expect(line.filter({ hasText: "Goal paused" })).toContainText(objective);
   await status("Goal (paused): " + objective);
   expect(model.requests).toHaveLength(3);
   const finish = model.pause({ text: "Orchard B sorted." });
@@ -184,11 +191,13 @@ test("/goal keeps working after a turn, pauses mid-stream, resumes and reports c
     finish();
   }
   await expect.poll(data).toMatchObject({ objective, status: "complete" });
+  await expect(line.filter({ hasText: "Goal complete" })).toContainText(objective);
   await status("Goal (complete): " + objective);
   await goal.getByRole("button", { name: "stop", exact: true }).click();
   await expect(goal.locator("pre")).toHaveText("Goal stopped.");
   await close(goal);
   await expect.poll(data).toBeNull();
+  await expect(line.filter({ hasText: "Goal" })).toHaveCount(0);
   await status(empty);
   await close(goal);
   expect(model.requests).toHaveLength(4);
@@ -405,7 +414,14 @@ test("/trust and /untrust gate project prompts, instructions, skills and edit ho
   };
   const trust = await open(page, "/trust");
   await expect(trust.locator("pre")).toContainText(cwd);
-  await close(trust);
+  await trust.getByRole("button", { name: "Done", exact: true }).press("Enter");
+  await expect(trust).toHaveCount(0);
+  expect(projects()).toEqual([]);
+  await open(page, "/trust");
+  await page.waitForTimeout(425);
+  await page.keyboard.press("n");
+  await expect(trust).toHaveCount(0);
+  await expect(page.getByText("Project files stay unloaded for now. /trust loads them.").first()).toBeVisible();
   expect(projects()).toEqual([]);
   await promptsAvailable(false);
   await save("before", false);
@@ -413,7 +429,8 @@ test("/trust and /untrust gate project prompts, instructions, skills and edit ho
   expect(hook()).toEqual([]);
   await open(page, "/trust");
   await capture(page, "trust-project");
-  await trust.getByRole("button", { name: "Trust project", exact: true }).click();
+  await page.waitForTimeout(425);
+  await page.keyboard.press("y");
   await expect.poll(projects).toEqual([cwd]);
   await expect(trust).toContainText("edit hooks run");
   await close(trust);
@@ -431,4 +448,237 @@ test("/trust and /untrust gate project prompts, instructions, skills and edit ho
   await promptsAvailable(false);
   await save("after", false);
   expect(hook()).toEqual(["reviewed"]);
+  await open(page, "/trust");
+  await page.waitForTimeout(425);
+  await page.keyboard.press("Enter");
+  await expect.poll(projects).toEqual([cwd]);
+  await expect(trust).toContainText("edit hooks run");
+  await close(trust);
+});
+
+test("DYN-08: an unknown command rejects only the command and never sends its arguments", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const text = "/nieznana private-argument";
+  await submit(page, text);
+  const alert = chat(page).getByRole("alert");
+  await expect(alert).toContainText("Unknown command /nieznana. /help lists them.");
+  await expect(alert).not.toContainText("private-argument");
+  await expect(input(page)).toHaveValue(text);
+  expect(shared.model.requests).toHaveLength(1);
+  expect(shared.model.received("private-argument")).toBe(false);
+});
+
+test("DYN-04: template arguments reach the model but the original command stays in chat", async ({ shared }) => {
+  const dir = join(shared.home, ".agents", "prompts");
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, "orchard.md");
+  writeFileSync(path, "Inspect $1 then $2.");
+  const { page } = await openSource(shared);
+  const command = '/prompt:orchard "two apples" pears';
+  shared.model.replies.push({ text: "Inspection done." });
+  await submit(page, command);
+  await expect(replies(page).last()).toContainText("Inspection done.");
+  await expect(prompts(page).last()).toContainText(command);
+  expect(shared.model.received("Inspect two apples then pears.")).toBe(true);
+  rmSync(path);
+  await submit(page, "/prompt:orchard gone");
+  await expect(chat(page).getByRole("alert")).toContainText("Cannot read");
+  expect(shared.model.requests).toHaveLength(2);
+});
+
+test("DYN-10: only an entire Ultracode word authorizes workflow use", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const note = "write a Workflow script for this task and run it with the Workflow tool";
+  for (const [text, expected] of [
+    ["ultracoder", false],
+    ["Try ULTRACODE.", true],
+  ] as const) {
+    shared.model.replies.push({ text: "Processed " + text });
+    await submit(page, text);
+    await expect(replies(page).last()).toContainText("Processed " + text);
+    expect(JSON.stringify(shared.model.requests.at(-1)!.messages.at(-1)).includes(note)).toBe(expected);
+    await expect(prompts(page).last()).not.toContainText(note);
+  }
+});
+
+test("PKEY-07 and DYN-10: the effort picker stages level and workflow until confirmation", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const settings = join(shared.home, ".agents", "settings.json");
+  const originalSettings = readFileSync(settings, "utf8");
+  const panel = await open(page, "/effort");
+  const levels = panel.getByRole("radio");
+  const toggle = panel.getByRole("checkbox", { name: /Ultracode/ });
+  const selected = panel.getByRole("radio", { checked: true });
+  await expect(selected).toBeFocused();
+  const first = await selected.textContent();
+  await page.keyboard.press("Tab");
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await open(page, "/effort");
+  await expect(toggle).not.toBeChecked();
+  await expect(selected).toHaveText(first!);
+  await expect(selected).toBeFocused();
+  for (const pair of [
+    ["ArrowRight", "ArrowLeft"],
+    ["ArrowDown", "ArrowUp"],
+    ["j", "k"],
+    ["l", "h"],
+  ] as const) {
+    await page.keyboard.press("1");
+    await expect(levels.first()).toBeChecked();
+    await page.keyboard.press(pair[0]);
+    await expect(levels.nth(1)).toBeChecked();
+    await page.keyboard.press(pair[1]);
+    await expect(levels.first()).toBeChecked();
+  }
+  await page.keyboard.press("2");
+  const picked = await selected.textContent();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("s");
+  await expect(panel).toContainText(picked + " (session only)");
+  await close(panel);
+  expect(readFileSync(settings, "utf8")).toBe(originalSettings);
+  shared.model.replies.push({ text: "Ready." });
+  await submit(page, "Review this session.");
+  await expect(replies(page).last()).toContainText("Ready.");
+  expect(JSON.stringify(shared.model.requests.at(-1)!.messages.at(-1))).toContain(
+    "write a Workflow script for this task",
+  );
+  const thinking = await open(page, "/thinking");
+  await expect(thinking.getByRole("checkbox")).toBeChecked();
+  await expect(thinking.getByRole("radio", { checked: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const max = thinking.getByRole("radio", { name: "max", exact: true });
+  await max.click();
+  await page.keyboard.press("Enter");
+  await expect(panel).toContainText("max (session only)");
+  await expect(panel).toContainText("Ultracode: off");
+  await close(panel);
+  expect(readFileSync(settings, "utf8")).toBe(originalSettings);
+  const status = await open(page, "/thinking status");
+  await expect(status).toContainText("max (session only)");
+  await close(status);
+  await close(await open(page, "/effort auto"));
+  await submit(page, "/thinking bogus ");
+  await expect(chat(page).getByRole("alert")).toContainText("Unknown thinking level bogus. Levels:");
+});
+
+test("PKEY-16: typing filters skills, Space toggles one and Enter toggles its whole repository", async ({ shared }) => {
+  const { disabled } = extensions(shared, "project");
+  writeFileSync(
+    join(shared.cwd, ".agents", ".skill-lock.json"),
+    JSON.stringify({
+      skills: {
+        orchard: { source: "work/trees" },
+        "local-pear": { source: "work/trees" },
+      },
+    }),
+  );
+  const { page } = await openSource(shared, { trustProject: true });
+  await submit(page, "/skills ");
+  const panel = dialog(page, "/skills");
+  const orchard = panel.getByRole("button", { name: /^orchard ·/ });
+  await expect(orchard).toContainText("work/trees");
+  await orchard.press("o");
+  await page.keyboard.type("rchard");
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  await page.keyboard.press("Space");
+  await expect.poll(disabled).toEqual(["orchard"]);
+  // The panel takes no key until the server's reply replaced its rows.
+  await expect(orchard).toBeEnabled();
+  await orchard.press("Enter");
+  await expect.poll(() => [...disabled()].sort()).toEqual(["local-pear", "orchard"]);
+  await expect(orchard).toBeEnabled();
+  await orchard.press("Enter");
+  await expect.poll(disabled).toEqual([]);
+  expect(shared.model.requests).toHaveLength(1);
+});
+
+test("PKEY-16: MCP review and toggle respect the server's transport and file configuration", async ({ shared }) => {
+  const paths: string[] = [];
+  const host = createServer((request, response) => {
+    paths.push(request.url ?? "");
+    response.writeHead(404, { Connection: "close" }).end();
+  });
+  await new Promise<void>((resolve, reject) => host.once("error", reject).listen(0, "127.0.0.1", resolve));
+  try {
+    const address = host.address();
+    if (!address || typeof address === "string") throw new Error("Missing test server port");
+    const root = join(shared.home, ".agents");
+    const prefs = () => JSON.parse(readFileSync(join(root, "settings.json"), "utf8"));
+    writeFileSync(
+      join(root, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          dormant: { command: "false", enabled: false },
+          local: { command: "false" },
+          remote: { url: `http://127.0.0.1:${address.port}/mcp` },
+        },
+      }),
+    );
+    writeFileSync(
+      join(shared.cwd, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          reviewed: { command: "false", args: ["long ".repeat(120)] },
+        },
+      }),
+    );
+    const { page } = await openSource(shared, { trustProject: true });
+    await submit(page, "/mcp ");
+    const panel = dialog(page, "/mcp");
+    const pick = (name: string) => panel.getByRole("button", { name, exact: true });
+    await expect(panel.locator("pre")).toContainText("dormant");
+    await expect(panel.locator("pre")).toContainText("reviewed · pending approval");
+    await expect(panel.getByRole("button", { name: /dormant/ })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /Sign in to local/ })).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /Sign in to remote/ })).toBeVisible();
+    await pick("disable local").press("Space");
+    await expect.poll(() => prefs().disabled_mcp).toContain("local");
+    await pick("enable local").press("Space");
+    await expect.poll(() => prefs().disabled_mcp ?? []).not.toContain("local");
+    const attempts = () => paths.filter((path) => path === "/mcp").length;
+    await expect.poll(attempts).toBeGreaterThan(0);
+    const before = attempts();
+    // The panel takes no key until the server's reply replaced its rows.
+    await expect(pick("disable remote")).toBeEnabled();
+    await expect(pick("disable local")).toBeEnabled();
+    await pick("disable remote").press("r");
+    await expect.poll(attempts).toBeGreaterThan(before);
+    await expect(panel.locator("pre")).toContainText("local · failed");
+    const discovery = () => paths.filter((path) => path.includes(".well-known/oauth-protected-resource")).length;
+    await pick("disable local").press("l");
+    expect(discovery()).toBe(0);
+    await pick("disable remote").press("l");
+    await expect.poll(discovery).toBeGreaterThan(0);
+    await pick("Review reviewed").press("Space");
+    await expect(panel.locator("pre")).toContainText("long ".repeat(120).trim());
+    expect(prefs().approved_mcp ?? []).toHaveLength(0);
+    await pick("Approve this configuration").press("Space");
+    await expect.poll(() => prefs().approved_mcp).toHaveLength(1);
+    await expect(pick("disable reviewed")).toBeVisible();
+    expect(shared.model.requests).toHaveLength(1);
+  } finally {
+    host.close();
+  }
+});
+
+test("KEY-04: Tab completes a CLI command, a named skill and a file without submitting", async ({ shared }) => {
+  extensions(shared, "project");
+  writeFileSync(join(shared.cwd, "orchard-notes.md"), "# orchard");
+  const { page } = await openSource(shared, { trustProject: true });
+  const field = input(page);
+  for (const [prefix, suggestion, expected] of [
+    ["/hotke", "/hotkeys", "/hotkeys "],
+    ["/skill:orch", "/skill:orchard", "/skill:orchard "],
+    ["read @orchard-not", "orchard-notes.md", "read @orchard-notes.md "],
+  ]) {
+    await field.fill(prefix);
+    await expect(page.getByRole("option").filter({ hasText: suggestion })).toBeVisible();
+    await field.press("Tab");
+    await expect(field).toHaveValue(expected);
+    await expect(field).toBeFocused();
+  }
+  expect(shared.model.requests).toHaveLength(1);
 });

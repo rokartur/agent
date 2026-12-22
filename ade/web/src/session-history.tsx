@@ -99,8 +99,15 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
     document.getElementById(filterId)?.focus({ preventScroll: true });
   }
   function keys(event: KeyboardEvent<HTMLInputElement>) {
-    if (pending || composing(event.nativeEvent) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    if (pending || composing(event.nativeEvent) || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      const index = (scopes.indexOf(search.scope) + (event.shiftKey ? -1 : 1) + scopes.length) % scopes.length;
+      if (!event.repeat) change({ scope: scopes[index]!, query: search.query, page: 0 });
       return;
+    }
+    if (event.shiftKey) return;
     if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();

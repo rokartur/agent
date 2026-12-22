@@ -15,12 +15,15 @@ pub struct Field {
     pub number: bool,
 }
 
-pub const FIELDS: [Field; 5] = [
+const REPOSITORIES: &[&str] = &["worktree", "repositories"];
+
+pub const FIELDS: [Field; 6] = [
     Field { label: "Branch prefix", path: &["worktree", "branchPrefix"], number: false },
     Field { label: "Start from", path: &["worktree", "startFrom"], number: false },
     Field { label: "Setup script", path: &["scripts", "setup"], number: false },
     Field { label: "Cleanup script", path: &["scripts", "cleanup"], number: false },
     Field { label: "Release an idle agent after, in minutes", path: &["hibernate_minutes"], number: true },
+    Field { label: "Default repositories (relative paths, comma-separated)", path: REPOSITORIES, number: false },
 ];
 
 pub const NO_PROJECT: &str = "No project";
@@ -93,9 +96,29 @@ pub fn form(store: &Store, project: &str) -> Form {
 /// Adds the folder as a project, listed in the sidebar with no session; whether it was new.
 pub fn add(store: &mut Store, path: &str) -> Result<bool, String> {
     if store.project(path).is_some() {
-        return Ok(false);
+        return set_archived(store, path, false);
     }
     store.save_project(Project { path: path.to_string(), ..Project::default() })?;
+    Ok(true)
+}
+
+/// Archiving changes picker membership only. Session histories and their own archive flags
+/// belong to the session, including for a project inferred solely from its sessions.
+pub fn is_archived(project: &Project) -> bool {
+    project.extra.get("archived").and_then(Value::as_bool).unwrap_or(false)
+}
+
+pub fn set_archived(store: &mut Store, path: &str, archived: bool) -> Result<bool, String> {
+    let mut record = match store.project(path) {
+        Some(record) => record,
+        None if named(store).iter().any(|(_, known)| known == path) => Project { path: path.into(), ..Project::default() },
+        None => return Err("Project no longer exists.".into()),
+    };
+    if is_archived(&record) == archived {
+        return Ok(false);
+    }
+    record.extra.insert("archived".into(), Value::Bool(archived));
+    store.save_project(record)?;
     Ok(true)
 }
 
@@ -118,6 +141,18 @@ pub fn save(store: &mut Store, project: &str, field: Option<usize>, text: &str) 
             let value = match (text.is_empty(), field.number) {
                 (true, _) => None,
                 (false, true) => Some(Value::from(text.parse::<u64>().map_err(|_| format!("{} takes a whole number.", field.label))?)),
+                (false, false) if field.path == REPOSITORIES => {
+                    let mut paths = Vec::new();
+                    for entry in text.split(',').map(str::trim) {
+                        if entry.is_empty() || entry.contains('\\') || entry.split('/').any(|part| matches!(part, "" | "." | "..")) || Path::new(entry).is_absolute() {
+                            return Err("Use project-relative repository paths, such as api, packages/web.".into());
+                        }
+                        if !paths.contains(&entry) {
+                            paths.push(entry);
+                        }
+                    }
+                    Some(serde_json::json!(paths))
+                }
                 (false, false) => Some(Value::String(text.to_string())),
             };
             set_at(&mut record.settings, field.path, value);
@@ -134,6 +169,7 @@ pub fn save(store: &mut Store, project: &str, field: Option<usize>, text: &str) 
 fn text_at(settings: &Value, path: &[&str]) -> String {
     let pointer: String = path.iter().map(|key| format!("/{key}")).collect();
     match settings.pointer(&pointer) {
+        Some(Value::Array(entries)) if path == REPOSITORIES => entries.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
         Some(Value::String(text)) => text.clone(),
         Some(Value::Null) | None => String::new(),
         Some(value) => value.to_string(),

@@ -11,6 +11,8 @@
 //! What it does not do: it selects no key events and grabs nothing, it never touches a window outside the toplevel's own tree,
 //! and it gives the focus only when a window of that tree has just got it, so another application's focus stays where it is.
 //!
+//! It also keeps the app's own page under the browser tabs (see [`keep_shell_below`]).
+//!
 //! One thing it does besides: after each time it gives the focus it tells the window manager what time it is (see [`apply`]).
 
 use std::collections::HashSet;
@@ -22,7 +24,7 @@ use x11rb::connection::Connection;
 use x11rb::errors::{ConnectionError, ReplyError};
 use x11rb::protocol::Event;
 use x11rb::protocol::xinput::{self, ConnectionExt as _, Device, XIEventMask};
-use x11rb::protocol::xproto::{Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, MapState, PropMode, WindowClass};
+use x11rb::protocol::xproto::{Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, EventMask, MapState, PropMode, StackMode, WindowClass};
 use x11rb::rust_connection::RustConnection;
 
 use super::policy::{Detail, FocusIn, JUDGE_AFTER, Keeper, Mode, Verdict, Window};
@@ -112,6 +114,8 @@ pub(super) fn run(toplevel: Window) -> Result<(), Box<dyn Error>> {
                 }
             }
             Event::DestroyNotify(event) if event.window == toplevel => return Ok(()),
+            // A resize of the app's page while it is the lowest one, which is each step of a window's resize, asks nothing.
+            Event::ConfigureNotify(event) if event.event != toplevel && event.above_sibling != x11rb::NONE => keep_shell_below(&conn, event.event)?,
             Event::Error(error) if tracing() => eprintln!("ade: linux window: {toplevel:#x}: the X server answered a request with an error: {error:?}"),
             tree_event @ (Event::CreateNotify(_) | Event::DestroyNotify(_) | Event::ReparentNotify(_) | Event::MapNotify(_) | Event::UnmapNotify(_) | Event::VisibilityNotify(_)) => {
                 if tracing() {
@@ -250,6 +254,31 @@ pub(super) fn wait_for_host(toplevel: Window) -> Result<(), Box<dyn Error>> {
     }
 }
 
+/// Puts the app's own page under the browser tabs of `host`. Chromium raises its window when it first gets the activation, over
+/// the tabs, which are its siblings: the tab is then covered, takes no pointer and tells its page it is hidden. The app's page
+/// is the one that fills the host. It may be raised before or after a tab is placed, so placing a tab cannot settle it.
+fn keep_shell_below(conn: &RustConnection, host: Window) -> Result<(), ConnectionError> {
+    let area = |window: Window| -> Result<Option<(i16, i16, u16, u16)>, ConnectionError> {
+        match conn.get_geometry(window)?.reply() {
+            Ok(at) => Ok(Some((at.x, at.y, at.width, at.height))),
+            Err(ReplyError::ConnectionError(error)) => Err(error),
+            Err(ReplyError::X11Error(_)) => Ok(None),
+        }
+    };
+    let Some((_, _, width, height)) = area(host)? else { return Ok(()) };
+    // From the lowest to the highest.
+    for (depth, window) in children(conn, host)?.into_iter().enumerate() {
+        if area(window)? == Some((0, 0, width, height)) {
+            if depth > 0 {
+                conn.configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::BELOW))?;
+                conn.flush()?;
+            }
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Reads the tree under the toplevel into the keeper, and asks for the events it needs from each window of it. Tiny children are
 /// GTK's focus windows; the grandchildren under the others (the hosts) that are on screen are the browsers' windows. `true` when
 /// a browser window is new.
@@ -287,6 +316,7 @@ fn rescan(conn: &RustConnection, keeper: &mut Keeper, toplevel: Window) -> Resul
                 browsers.push(browser);
             }
         }
+        keep_shell_below(conn, child)?;
     }
     conn.flush()?;
     if tracing() {
@@ -384,6 +414,28 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("{what}");
+    }
+
+    #[test]
+    fn the_apps_page_stays_under_a_browser_tab() {
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(tree) = tree() else { return };
+        let conn = &tree.conn;
+        let tab = window(conn, tree.host, 200, 50, 200, 250);
+        let raise = |window| conn.configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE)).unwrap().check().unwrap();
+        // Raised before the keeper starts, and again while it runs.
+        raise(tree.browser);
+        let toplevel = tree.toplevel;
+        std::thread::spawn(move || run(toplevel).map_err(|error| error.to_string()));
+        let order = || children(conn, tree.host).unwrap();
+        until("the tab stayed covered at the start", || order() == [tree.browser, tab]);
+        raise(tree.browser);
+        until("the raised page stayed over the tab", || order() == [tree.browser, tab]);
+        // A second tab over the first keeps its place.
+        let second = window(conn, tree.host, 200, 50, 200, 250);
+        raise(tree.browser);
+        until("the page stayed over two tabs", || order() == [tree.browser, tab, second]);
+        conn.destroy_window(toplevel).unwrap().check().unwrap();
     }
 
     #[test]

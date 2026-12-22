@@ -1,3 +1,8 @@
+import { ThreadGenerator } from "./text-generators";
+import { LimitRecoverySettings } from "./limit-recovery";
+import { usePhones } from "./phones";
+import { SessionLimits } from "./settings-session-limits";
+import { AgentDefaults } from "./agent-defaults";
 // The settings page: T3 Code's settings shell over ADE's own settings. A grouped navigation with its search, a
 // breadcrumb header, the sentence that says whose settings these are, and one column of sections. The pages
 // generated from `Settings` (#511) still write each key to this device's settings.json or the chat project's
@@ -8,17 +13,25 @@
 // Nothing of T3 Connect is here. Diagnostics is the app's own section (diagnostics-settings.tsx), with Doctor's
 // report under it (settings-doctor.tsx); the window adds more through `sections` (settings-sections.ts).
 import "./settings-page.css";
+import type { SkillScope } from "./skill-visibility";
+import { toolSettingsView } from "./tool-settings-ipc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { backgroundSection } from "./background-settings";
 import { CliCommandRow } from "./desktop-cli-row";
 import { diagnosticsSections } from "./diagnostics-settings";
+import { SidebarLayoutEditor } from "./sidebar-layout-editor";
+import { repositoryQuery } from "./sidebar-ipc";
+import { useSidebarPrefs } from "./sidebar-prefs";
+import { SettingRow } from "./sidebar-settings";
 import { localeStore, useTranslation } from "./internationalization";
-import { addMcpServer, removeMcpServer, setSetting, setSettingText, settingsView } from "./ipc";
+import { addMcpServer, removeMcpServer, resetProjectOverrides, setSetting, setSettingText, settingsView } from "./ipc";
 import { platformContext } from "./keys-context";
 import { DOCTOR_SECTION, withDoctor } from "./settings-doctor";
 import { GeneratedFields, McpServers } from "./settings-fields";
+import { ArchiveSettings } from "./settings-archive";
 import { GeneralDeviceSettings, RestoreDeviceDefaults, ThreadsSettings } from "./settings-general";
+import { snapshotSection } from "./settings-snapshots";
 import { keybindingsSection } from "./settings-keybindings";
 import { SettingsIcon } from "./settings-icons";
 import { BotsSettings } from "./settings-bots";
@@ -53,7 +66,7 @@ import {
 import { languageField, startSettings } from "./settings-start";
 import { SideChatOpenTargetSetting } from "./side-chat-settings";
 import { useDevicePreferences } from "./settings-store";
-import { OpeningThreadsSettings, TranscriptAppearanceSettings } from "./settings-transcript";
+import { ComposerSettings, OpeningThreadsSettings, TranscriptAppearanceSettings } from "./settings-transcript";
 
 const ScheduledTasksSettings = lazy(async () => ({
   default: (await import("./automations-tasks")).ScheduledTasksSettings,
@@ -108,6 +121,7 @@ export interface SettingsPageProps {
    */
   initialPage?: string;
   sessionTitle?: string;
+  skillScope?: SkillScope;
   openWorkflows?: () => void;
   startOn?: (command: string[], environment: string) => void;
   /** The chat's agent command, which a triage session runs. */
@@ -124,6 +138,7 @@ export interface SettingsPageProps {
 export function SettingsPage({
   initialPage,
   sessionTitle,
+  skillScope,
   openWorkflows,
   session,
   startOn,
@@ -146,10 +161,31 @@ export function SettingsPage({
   const openers = useRef(new Map<string, string>());
 
   const deviceView = useQuery({ queryKey: ["settings", null], queryFn: () => settingsView(null) });
+  const [jump, setJump] = useState<{ section: string; path: string; origin?: string }>();
+  const bySetting = useMemo(() => {
+    const groups = new Map<string, { path: string; project: string; value: string }[]>();
+    for (const [path, keys, value] of deviceView.data?.project_overrides ?? []) {
+      const key = JSON.stringify(keys);
+      const entries = groups.get(key) ?? [];
+      entries.push({ path, project: folderName(path), value });
+      groups.set(key, entries);
+    }
+    for (const entries of groups.values()) {
+      const names = new Set<string>();
+      const duplicate = new Set<string>();
+      for (const entry of entries) {
+        if (names.has(entry.project)) duplicate.add(entry.project);
+        names.add(entry.project);
+      }
+      for (const entry of entries) if (duplicate.has(entry.project)) entry.project = entry.path;
+    }
+    return groups;
+  }, [deviceView.data]);
+  const selectedProject = jump && jump.section === navigated?.section && jump.origin === project ? jump.path : project;
   const projectView = useQuery({
-    queryKey: ["settings", project ?? null],
-    queryFn: () => settingsView(project ?? null),
-    enabled: !!project,
+    queryKey: ["settings", selectedProject ?? null],
+    queryFn: () => settingsView(selectedProject ?? null),
+    enabled: !!selectedProject,
   });
   const anyView = deviceView.data ?? projectView.data;
 
@@ -170,22 +206,27 @@ export function SettingsPage({
       backgroundSection,
       // T3 Code's Keybindings, before Voice.
       keybindingsSection,
+      ...(platformContext().isDesktop && platformContext().isMac ? [snapshotSection] : []),
     ],
     [command],
   );
 
   const chat = !!project;
+  const phones = usePhones();
   const sections: readonly SettingsSectionDefinition[] = useMemo(
     () =>
       withGeneratedSections(
         availableSections(
           // The window's sections come last: one under an id the page has takes that page over.
-          mergeSections<SettingsSectionDefinition>(builtInSections({ project: chat }), [...own, ...(added ?? [])]),
+          mergeSections<SettingsSectionDefinition>(builtInSections({ project: chat, phones }), [
+            ...own,
+            ...(added ?? []),
+          ]),
           { project: chat },
         ),
         anyView,
       ),
-    [chat, own, added, anyView],
+    [chat, phones, own, added, anyView],
   );
   const items = useMemo(
     () =>
@@ -203,9 +244,37 @@ export function SettingsPage({
   const { hash } = location;
 
   const sectionScope = section.scope ?? "scoped";
-  const scope = sectionScope === "project" || (sectionScope === "scoped" && projectScope) ? project : undefined;
+  const mcpProject = projectScope ? (project ?? null) : null;
+  const mcpErrors = useQuery({
+    queryKey: ["tool-settings", mcpProject],
+    queryFn: () => toolSettingsView(mcpProject),
+    enabled: !skillScope?.remote_host,
+    select: (view) => view.mcp.errors.length,
+    staleTime: 30_000,
+  });
+  const scope = sectionScope === "project" || (sectionScope === "scoped" && projectScope) ? selectedProject : undefined;
   const view = scope ? projectView : deviceView;
-  const shown = section.generated ? view.data?.pages.find((page) => page.title === section.generated) : undefined;
+  const ownGroup = section.generated ? view.data?.pages.find((page) => page.title === section.generated) : undefined;
+  const deviceGroup = section.generated
+    ? deviceView.data?.pages.find((page) => page.title === section.generated)
+    : undefined;
+  // A device-only field is deliberately absent from the project's writable schema.
+  // Keep the control visible with the effective device value and no reset action.
+  const inherited =
+    scope && view.data && sectionScope === "scoped" && deviceGroup
+      ? deviceGroup.fields
+          .filter((field) => !ownGroup?.fields.some((own) => JSON.stringify(own.path) === JSON.stringify(field.path)))
+          .map((field) => ({
+            ...field,
+            locked: true,
+            set_here: false,
+            marker: field.locked ? field.marker : t("Only editable in device settings."),
+          }))
+      : [];
+  const shown =
+    inherited.length && deviceGroup
+      ? { ...(ownGroup ?? deviceGroup), fields: [...(ownGroup?.fields ?? []), ...inherited] }
+      : ownGroup;
   const fill = section.layout === "fill";
 
   const open = (id: string, row = "") => {
@@ -335,17 +404,32 @@ export function SettingsPage({
   const hasKeys = shown?.fields.some((field) => !isReplacedField(field)) === true;
   const generated = shown && hasKeys && (
     <GeneratedFields
+      key={scope ?? ""}
       fields={shown.fields}
+      projects={scope ? undefined : bySetting}
       scope={scope ? "project" : "device"}
-      projectName={project ? folderName(project) : undefined}
-      device={scope ? deviceView.data?.pages.find((page) => page.title === shown.title)?.fields : undefined}
+      projectName={selectedProject ? folderName(selectedProject) : undefined}
+      device={scope ? deviceGroup?.fields : undefined}
       overrides={
-        !scope && project ? projectView.data?.pages.find((page) => page.title === shown.title)?.fields : undefined
+        !scope && selectedProject
+          ? projectView.data?.pages.find((page) => page.title === shown.title)?.fields
+          : undefined
       }
       set={(field, value) => void write(setSetting(scope ?? null, field.path, value))}
       type={(field, typed) => write(setSettingText(scope ?? null, field.path, typed))}
-      resetOverride={(field) => void write(setSetting(project ?? null, field.path, null))}
-      openProject={(field) => {
+      resetOverride={(field) => {
+        const entries = bySetting.get(JSON.stringify(field.path));
+        if (entries)
+          void write(
+            resetProjectOverrides(
+              field.path,
+              entries.map((entry) => entry.path),
+            ),
+          );
+        else if (selectedProject) void write(setSetting(selectedProject, field.path, null));
+      }}
+      openProject={(field, path) => {
+        if (path) setJump({ section: section.id, path, origin: project });
         setProjectScope(true);
         open(section.id, fieldAnchor(field.path));
       }}
@@ -364,24 +448,34 @@ export function SettingsPage({
     switch (section.id) {
       case GENERAL_SECTION:
         body = (
-          <GeneralDeviceSettings
-            readOnly={!!scope}
-            languageField={deviceLanguage}
-            writeLanguage={(value) => void write(setSetting(null, ["language"], value))}
-          />
+          <>
+            <GeneralDeviceSettings
+              readOnly={!!scope}
+              languageField={deviceLanguage}
+              writeLanguage={(value) => void write(setSetting(null, ["language"], value))}
+            />
+            <AgentDefaults area="general" locked={!!scope} />
+          </>
         );
         break;
       case "appearance":
         body = (
           <Suspense fallback={waiting(t("Reading appearance…"))}>
-            <AppearancePage close={close} />
+            <AppearancePage close={close} target={hash} />
           </Suspense>
         );
         break;
       case "chat":
-        // T3 Code's sections in its order. The first row is the side chat's own, on the element T3 Code's has.
         body = (
           <>
+            <ComposerSettings
+              enterSends={
+                (projectView.data ?? deviceView.data)?.pages
+                  .flatMap((page) => page.fields)
+                  .find((field) => field.path.join(".") === "enter_sends")?.value !== false
+              }
+            />
+            <ThreadGenerator key={project} project={project} />
             <SettingsSection id="side-threads" title={t("Subagents and side chats")}>
               <SettingsGroup>
                 <div id="side-thread-open-target" tabIndex={-1} className="settings-anchor">
@@ -389,6 +483,8 @@ export function SettingsPage({
                 </div>
               </SettingsGroup>
             </SettingsSection>
+            <SessionLimits group="subagents" />
+            <AgentDefaults area="chat" />
             <OpeningThreadsSettings />
           </>
         );
@@ -397,7 +493,7 @@ export function SettingsPage({
         body = (
           <Embedded title={title}>
             <Suspense fallback={waiting(t("Reading voice settings…"))}>
-              <VoiceSettings />
+              <VoiceSettings project={project} />
             </Suspense>
           </Embedded>
         );
@@ -406,7 +502,7 @@ export function SettingsPage({
         body = (
           <Embedded title={title}>
             <Suspense fallback={waiting(t("Reading providers…"))}>
-              <ProvidersPage session={session} />
+              <ProvidersPage session={session} project={project} openSession={openSession} />
             </Suspense>
           </Embedded>
         );
@@ -423,7 +519,7 @@ export function SettingsPage({
       case "tools":
         body = (
           <Suspense fallback={waiting(t("Reading tools…"))}>
-            <ToolSettingsPage close={close} project={scope} />
+            <ToolSettingsPage close={close} project={scope} skillScope={skillScope} />
           </Suspense>
         );
         break;
@@ -440,8 +536,17 @@ export function SettingsPage({
           reading
         );
         break;
+      case "archive":
+        body = <ArchiveSettings />;
+        break;
       case "threads":
-        body = <ThreadsSettings />;
+        body = (
+          <>
+            <ThreadsSettings />
+            <LimitRecoverySettings />
+            <SessionLimits group="prune_sessions" />
+          </>
+        );
         break;
       case "devices":
         body = (
@@ -470,6 +575,9 @@ export function SettingsPage({
         body = (
           <>
             <SettingsSection title={title} hideTitle>
+              <SettingsGroup id="project-order">
+                <ProjectOrderSettings />
+              </SettingsGroup>
               <SettingsGroup id="import-projects">
                 <div className="settings-block">
                   <Suspense fallback={waiting(t("Reading projects…"))}>
@@ -570,7 +678,12 @@ export function SettingsPage({
     </p>
   );
   const scopeStrip = sectionScope === "scoped" && (
-    <SettingsScope project={project} projectScope={projectScope} select={setProjectScope} notice={view.data?.notice} />
+    <SettingsScope
+      project={selectedProject}
+      projectScope={projectScope}
+      select={setProjectScope}
+      notice={view.data?.notice}
+    />
   );
   // The keys of a page under a hidden title: the breadcrumb already names the page.
   const generatedSection = generated && (
@@ -579,13 +692,21 @@ export function SettingsPage({
     </SettingsSection>
   );
   const empty = shown && !hasKeys && !body && <p className="settings-waiting">{t("This page has no settings yet.")}</p>;
-  // Rows the settings page itself draws under a section that fills the column: T3 Code's two of Appearance.
-  const below = !section.render && section.id === "appearance" ? <TranscriptAppearanceSettings /> : null;
+  // Device preferences drawn below the appearance editor.
+  const below =
+    !section.render && section.id === "appearance" ? (
+      <>
+        <TranscriptAppearanceSettings />
+        <AgentDefaults area="appearance" />
+        <SidebarLayoutEditor />
+      </>
+    ) : null;
 
   return (
     <section aria-label={t("Settings")} ref={root} tabIndex={-1} className="settings-page">
       <h1 className="settings-sr-only">{t("Settings")}</h1>
       <SettingsNav
+        mcpErrors={skillScope?.remote_host ? 0 : mcpErrors.data}
         groups={groups}
         sections={sections}
         items={items}
@@ -683,5 +804,97 @@ function Embedded({ title, children }: { title: string; children: ReactNode }) {
     <SettingsSection title={title} hideTitle>
       <div className="settings-embed">{children}</div>
     </SettingsSection>
+  );
+}
+
+function ProjectOrderSettings() {
+  const t = useTranslation();
+  const [prefs, set] = useSidebarPrefs();
+  const hints = useQuery(repositoryQuery).data;
+  const keys = [
+    ...new Set([...Array.from(hints?.values() ?? [], (hint) => hint.key), ...Object.keys(prefs.groupingOverrides)]),
+  ].sort();
+  const grouping = (key?: string) => (
+    <select
+      className="sb-input"
+      aria-label={key ?? t("Project grouping")}
+      value={key ? (prefs.groupingOverrides[key] ?? "inherit") : prefs.grouping}
+      onChange={({ target: { value } }) => {
+        const overrides = { ...prefs.groupingOverrides };
+        if (value === "inherit" && key) delete overrides[key];
+        else if (value === "repository" || value === "repository_path" || value === "separate") {
+          if (!key) {
+            void set("grouping", value);
+            return;
+          }
+          overrides[key] = value;
+        } else return;
+        void set("groupingOverrides", overrides);
+      }}
+    >
+      {key && <option value="inherit">{t("Use global grouping")}</option>}
+      <option value="repository">{t("Group by repository")}</option>
+      <option value="repository_path">{t("Group by repository path")}</option>
+      <option value="separate">{t("Keep separate")}</option>
+    </select>
+  );
+  return (
+    <div className="sb-settings">
+      <SettingRow
+        title={t("Project grouping")}
+        description={t("Combine matching repositories across environments.")}
+        control={grouping()}
+      />
+      {keys.length > 0 && (
+        <details>
+          <summary>{t("Repository overrides")}</summary>
+          {keys.map((key) => (
+            <SettingRow
+              key={key}
+              title={key}
+              description={t("Overrides the global grouping for this repository.")}
+              control={grouping(key)}
+            />
+          ))}
+        </details>
+      )}
+      <SettingRow
+        title={t("Project order")}
+        description={t("In Manual order, drag project folders in the sidebar.")}
+        control={
+          <select
+            className="sb-input"
+            aria-label={t("Project order")}
+            value={prefs.projectSort}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "updated_at" || value === "created_at" || value === "manual")
+                void set("projectSort", value);
+            }}
+          >
+            <option value="updated_at">{t("Recently updated")}</option>
+            <option value="created_at">{t("Recently created")}</option>
+            <option value="manual">{t("Manual")}</option>
+          </select>
+        }
+      />
+      <SettingRow
+        title={t("Thread order")}
+        control={
+          <select
+            className="sb-input"
+            aria-label={t("Thread order")}
+            value={prefs.threadSort}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "updated_at" || value === "created_at") void set("threadSort", value);
+            }}
+          >
+            <option value="updated_at">{t("Recently updated")}</option>
+            <option value="created_at">{t("Recently created")}</option>
+          </select>
+        }
+      />
+    </div>
   );
 }

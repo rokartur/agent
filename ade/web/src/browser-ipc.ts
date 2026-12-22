@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Address } from "./browser-address";
-import type { McpAppCsp } from "./mcp-app";
+import type { McpAppCsp, McpAppToolResult } from "./mcp-app";
 
 // The names are the Rust types', which ade/tauri/src/browser.rs exports for bindings.ts.
 
@@ -135,7 +135,7 @@ export type BrowserAction =
 
 export type FindResult = { matches: number; active: number };
 export type BrowserCapture = { name: string; data: string; width: number; height: number; url: string };
-export type LocalServer = { port: number; command: string };
+export type LocalServer = { port: number; command: string; pid?: number; started?: number };
 export type RecentPage = { url: string; title: string; visited: number };
 /** Where the frame loads a served MCP App document. */
 export type McpAppDocument = { url: string };
@@ -153,6 +153,8 @@ export const browserFind = (id: string, query: string, forward: boolean, next: b
   invoke<FindResult>("browser_find", { id, query, forward, next });
 export const browserPick = (id: string, on: boolean) => invoke<void>("browser_pick", { id, on });
 export const browserCapture = (id: string) => invoke<BrowserCapture>("browser_capture", { id });
+export const stopBrowserServer = (session: string, server: LocalServer) =>
+  invoke<void>("stop_browser_server", { id: session, port: server.port, pid: server.pid, started: server.started });
 export const browserServers = (session: string) => invoke<LocalServer[]>("browser_servers", { id: session });
 export const browserRecent = () => invoke<RecentPage[]>("browser_recent");
 export const browserForget = (url: string | null) => invoke<void>("browser_forget", { url });
@@ -168,6 +170,20 @@ export const serveMcpApp = (html: string, csp: McpAppCsp | undefined) =>
   invoke<McpAppDocument>("mcp_app_document", { html, csp: csp ?? null });
 /** Stops serving a document `serveMcpApp` gave this window. */
 export const releaseMcpApp = (url: string) => invoke<void>("mcp_app_release", { url });
+/** The page and the call's result a session's log names as `document` (ade/tauri/src/mcp_apps.rs). */
+export const storedMcpApp = (document: string) =>
+  invoke<{ html: string; result: McpAppToolResult }>("mcp_app_stored", { document });
+/** A tool of `server`, when an app in session `id` may call it. */
+export const mcpAppTool = (id: string, server: string, name: string) =>
+  invoke<{ title: string | null; readOnly: boolean; tool: unknown }>("mcp_app_tool", { id, server, name });
+/** Runs a tool of `server` for an app; one that is not read-only needs `approved`, the user's yes to this call. */
+export const callMcpAppTool = (id: string, server: string, name: string, args: unknown, approved: boolean) =>
+  invoke<McpAppToolResult>("mcp_app_call", { id, server, name, arguments: args, approved });
+export const readMcpAppResource = (id: string, server: string, uri: string) =>
+  invoke<{ contents?: unknown[] }>("mcp_app_read", { id, server, uri });
+/** Replaces what the app of call `call` tells the agent with the next message; empty text takes it back. */
+export const setMcpAppContext = (id: string, call: string, text: string) =>
+  invoke<void>("mcp_app_context", { id, call, text });
 
 /** Hears `event` for tab `tab` only, on this window's own webview. */
 export function onTabEvent<T extends { tab: string }>(

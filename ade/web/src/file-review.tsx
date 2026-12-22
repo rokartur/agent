@@ -1,3 +1,4 @@
+import { CommentVoice } from "./review-voice";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import type { DiffComment } from "@rokartur/ui/diff-review";
@@ -80,7 +81,7 @@ export function FileReview({
   const review = useReviewQueue(session);
   const [at, setAt] = useState<ReviewAnchor>();
   const [text, setText] = useState("");
-  const input = useRef<HTMLTextAreaElement>(null);
+  const [field, setField] = useState<HTMLTextAreaElement | null>(null);
   const local = review.comments.filter((c) => c.path === path);
   const close = () => {
     setAt(undefined);
@@ -141,14 +142,14 @@ export function FileReview({
       </div>
       {at && (
         <Dialog open onOpenChange={(visible) => !visible && close()}>
-          <DialogPopup className="w-[28rem] max-w-[94vw]" initialFocus={() => input.current}>
+          <DialogPopup className="w-[28rem] max-w-[94vw]" initialFocus={() => field}>
             <DialogHeader title="Add review comment" description={reviewLabel(at)} />
             <DialogBody className="flex flex-col gap-3">
               <pre className="max-h-28 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap">
                 {at.excerpt}
               </pre>
               <Textarea
-                ref={input}
+                ref={setField}
                 label="Review comment"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
@@ -161,6 +162,7 @@ export function FileReview({
                 }}
               />
               <div className="flex justify-end gap-2">
+                <CommentVoice field={field} />
                 <Button variant="secondary" onClick={close}>
                   Cancel
                 </Button>
@@ -254,5 +256,102 @@ export function MarkdownReview({
         <Icon name="chevron-down" className="size-3.5" />
       </Button>
     </FileReview>
+  );
+}
+
+// A composer follows one session across checkouts and scopes. Keep each group's
+// delivery separate so a send in one checkout cannot consume another's notes.
+export function ReviewChips({ session }: { session: string }) {
+  useSyncExternalStore(drafts.subscribeAll, drafts.version, drafts.version);
+  const groups = drafts.forSession(session);
+  if (!groups.length) return null;
+  return (
+    <section className="flex max-h-32 flex-col gap-1 overflow-y-auto p-1" aria-label="Pending review comments">
+      {groups.map(([key]) => (
+        <ChipGroup key={key} session={session} scope={JSON.parse(key)[1]} />
+      ))}
+    </section>
+  );
+}
+function ChipGroup({ session, scope }: { session: string; scope: string }) {
+  const review = useReviewQueue(session, scope);
+  const [editing, setEditing] = useState<DiffComment>();
+  const [text, setText] = useState("");
+  const [field, setField] = useState<HTMLTextAreaElement | null>(null);
+  const close = () => setEditing(undefined);
+  return (
+    <div className="flex flex-wrap items-center gap-1 text-xs">
+      {review.comments.map((item) => {
+        const label = reviewLabel(item) + (item.side === "old" ? " (removed)" : "");
+        return (
+          <span key={item.id} className="inline-flex max-w-full items-center gap-1 rounded bg-surface-muted px-1">
+            <button
+              type="button"
+              className="max-w-64 truncate py-1 text-left"
+              title={item.text}
+              aria-label={"Edit review " + label}
+              onClick={() => {
+                setEditing(item);
+                setText(item.text);
+              }}
+            >
+              {label} · {item.text}
+            </button>
+            <button
+              type="button"
+              className="shrink-0 rounded p-1 hover:bg-surface"
+              aria-label={"Remove review " + label}
+              onClick={() => review.remove(item)}
+            >
+              <Icon name="close" className="size-3" />
+            </button>
+          </span>
+        );
+      })}
+      <Button size="sm" disabled={review.busy} onClick={() => void review.send(review.comments)}>
+        Send review
+      </Button>
+      {review.sendError && <span role="alert">{review.sendError}</span>}
+      {editing && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          <DialogPopup className="w-[28rem] max-w-[94vw]" initialFocus={() => field}>
+            <DialogHeader title="Edit review comment" description={reviewLabel(editing)} />
+            <DialogBody>
+              <Textarea
+                ref={setField}
+                label="Review comment"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+              <div className="flex justify-end gap-2">
+                <CommentVoice field={field} />
+                <Button variant="secondary" onClick={close}>
+                  Cancel
+                </Button>
+                <Button
+                  disabled={!text.trim() || !review.comments.includes(editing)}
+                  onClick={() => {
+                    review.replace(
+                      review.comments.map((item) => (item === editing ? { ...item, text: text.trim() } : item)),
+                    );
+                    close();
+                  }}
+                >
+                  Save comment
+                </Button>
+              </div>
+              {!review.comments.includes(editing) && (
+                <span role="alert">This comment changed elsewhere. Reopen it to edit the latest version.</span>
+              )}
+            </DialogBody>
+          </DialogPopup>
+        </Dialog>
+      )}
+    </div>
   );
 }

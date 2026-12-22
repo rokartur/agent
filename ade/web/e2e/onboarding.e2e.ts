@@ -3,10 +3,30 @@
 // reaches a network, and `ADE_FAKE_BROWSER` takes every link Agent would open. `ADE_ONBOARDING: "on"` gives these
 // launches the production first run that the other suites turn off.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  truncateSync,
+  utimesSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, invoke, newHome, readIndex, show, test } from "./app";
+import {
+  enableThreadWindows,
+  expect,
+  invoke,
+  newHome,
+  poppedTab,
+  readIndex,
+  seedIndex,
+  show,
+  test,
+  withPopup,
+} from "./app";
 
 const CLAUDE_INSTALL = "npm install -g @agentclientprotocol/claude-agent-acp @anthropic-ai/claude-code";
 const SIGN_IN_PAGE = "https://claude.ai/oauth/authorize?code=true&state=e2e";
@@ -34,7 +54,7 @@ case "$*" in
 esac
 exit 2`;
 
-type Fake = "npm" | "claude" | "claude-agent-acp" | "gh";
+type Fake = "codex" | "npm" | "claude" | "claude-agent-acp" | "gh";
 
 /** A home with `fakes` first on PATH, and the launch environment for it. */
 function setUp(fakes: Partial<Record<Fake, string>>, home = newHome()) {
@@ -106,6 +126,8 @@ test("WIN-26, WIN-30, WIN-31: a clean install opens the welcome page; Start with
     `Runs ${CLAUDE_INSTALL}`,
   );
   await expect(welcome(app.page).getByText("Projects · after your first agent is ready")).toBeVisible();
+  // Phones are set aside for now: the page does not mention them.
+  await expect(welcome(app.page).getByText(/phone/i)).toHaveCount(0);
   expect(fake.lines("npm.log")).toEqual([]);
 
   await welcome(app.page).getByRole("button", { name: "Start without an agent" }).click();
@@ -345,4 +367,291 @@ test("WIN-40: the star prompt's check, Star and Dismiss name Agent's repository 
   });
   expect(other.opened()).toEqual([]);
   await second.quit();
+});
+
+test("WIN-37 import skips invalid histories and resumes after the hundredth conversation", async ({ launch }) => {
+  const fake = setUp({});
+  const repo = join(fake.home, "code", "batch");
+  repository(repo, "https://github.com/example/batch.git");
+  const ids = Array.from({ length: 108 }, (_, i) => `0f1e2d3c-0000-4000-8000-${String(i).padStart(12, "0")}`);
+  claudeSessions(fake.home, repo, ids);
+  const file = (i: number) =>
+    join(fake.home, ".claude", "projects", repo.replace(/[^A-Za-z0-9]/g, "-"), ids[i] + ".jsonl");
+  writeFileSync(file(0), "");
+  writeFileSync(file(1), "not json\n");
+  appendFileSync(file(2), "{}\n".repeat(99999));
+  const large =
+    JSON.stringify({
+      type: "user",
+      cwd: repo,
+      sessionId: ids[3],
+      message: { role: "user", content: "x".repeat(1024 * 1024) },
+    }) + "\n";
+  appendFileSync(file(3), large.repeat(32));
+  // Sparse on macOS. A reader that missed the size check would still stop after the record limit.
+  appendFileSync(file(4), "{}\n".repeat(100000));
+  if (process.platform === "darwin") truncateSync(file(4), 2 ** 32 + 1);
+  appendFileSync(file(5), "{}\n".repeat(99998));
+  const now = Date.now() / 1000 - 60;
+  ids.forEach((_, i) => utimesSync(file(i), now - i, now - i));
+  const app = await launch(fake.home, { ...fake.env, ADE_ONBOARDING: "off" });
+  await expectHome(app.page);
+  const run = () => invoke(app.page, "onboarding_import", { path: repo, sources: ["claudeAgent"] });
+  expect(await run()).toMatchObject({ imported: 100 });
+  expect(importedFrom(fake.home, ids[5]).size).toBe(1);
+  expect(await run()).toMatchObject({ imported: 3, already: 100 });
+  expect(await run()).toMatchObject({ imported: 0, already: 103 });
+  const all = new Set(
+    readIndex(fake.home)
+      .map((entry) => entry.agent_session)
+      .filter(Boolean),
+  );
+  expect(all).toEqual(new Set(ids.slice(5)));
+  await app.quit();
+});
+
+test("WIN-37 the project byte budget counts a rejected file and resets on the next import", async ({ launch }) => {
+  test.skip(process.platform !== "darwin", "Uses a sparse APFS file.");
+  const fake = setUp({});
+  const repo = join(fake.home, "code", "budget");
+  repository(repo, "https://github.com/example/budget.git");
+  const huge = "0f1e2d3c-0000-4000-8000-000000000001";
+  const small = "0f1e2d3c-0000-4000-8000-000000000002";
+  claudeSessions(fake.home, repo, [small, huge]);
+  const path = join(fake.home, ".claude", "projects", repo.replace(/[^A-Za-z0-9]/g, "-"), huge + ".jsonl");
+  appendFileSync(path, "{}\n".repeat(100000));
+  truncateSync(path, 2 ** 32);
+  const app = await launch(fake.home, { ...fake.env, ADE_ONBOARDING: "off" });
+  await expectHome(app.page);
+  const run = () => invoke(app.page, "onboarding_import", { path: repo, sources: ["claudeAgent"] });
+  expect(await run()).toMatchObject({ imported: 0, skipped: 2 });
+  truncateSync(path, 2 ** 32 + 1);
+  expect(await run()).toMatchObject({ imported: 1, skipped: 1 });
+  expect(importedFrom(fake.home, small).size).toBe(1);
+  await app.quit();
+});
+
+test("WIN-38 imported prompts keep their order and the next turn resumes each provider's original id", async ({
+  launch,
+}) => {
+  const bridge = `exec "${process.execPath}" "$ADE_TEST_DIR/bridge.cjs"`;
+  const fake = setUp({ codex: bridge, "claude-agent-acp": bridge });
+  const repo = join(fake.home, "code", "resume");
+  repository(repo, "https://github.com/example/resume.git");
+  const claude = "0f1e2d3c-0000-4000-8000-000000000001";
+  const codex = "0199a213-81c0-7800-8aa1-bbab2a035a53";
+  claudeSessions(fake.home, repo, [claude]);
+  const dir = join(fake.home, ".codex", "sessions", "2026", "12", "01");
+  mkdirSync(dir, { recursive: true });
+  const messages = [
+    "<environment_context>\n  <cwd>/hidden</cwd>\n</environment_context>",
+    "First request",
+    "Second request",
+  ];
+  const records = [
+    { type: "session_meta", payload: { id: codex, cwd: repo, source: "cli" } },
+    ...messages.map((text) => ({
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+    })),
+  ];
+  writeFileSync(
+    join(dir, `rollout-2026-12-01T10-00-00-${codex}.jsonl`),
+    records.map((item) => JSON.stringify({ ...item, timestamp: new Date().toISOString() })).join("\n") + "\n",
+  );
+  writeFileSync(
+    join(fake.dir, "bridge.cjs"),
+    String.raw`
+const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...message})+"\n");
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+  require("node:fs").appendFileSync(__dirname+"/calls",line+"\n");
+  const {id,method,params}=JSON.parse(line);
+  if(id===undefined)return;
+  if(method==="initialize")return send({id,result:{protocolVersion:params.protocolVersion,agentCapabilities:{sessionCapabilities:{resume:{}}}}});
+  if(method==="thread/resume")return send({id,result:{thread:{id:params.threadId},model:"fixture"}});
+  if(method==="model/list")return send({id,result:{data:[],nextCursor:null}});
+  if(method==="turn/start"){
+    const turn={id:"t1",status:"completed"};
+    send({id,result:{turn}});
+    return send({method:"turn/completed",params:{threadId:params.threadId,turn}});
+  }
+  if(method==="session/prompt")return send({id,result:{stopReason:"end_turn"}});
+  send({id,result:{}});
+});
+`,
+  );
+  const app = await launch(fake.home, { ...fake.env, ADE_ONBOARDING: "off" });
+  await expectHome(app.page);
+  expect(await invoke(app.page, "onboarding_import", { path: repo, sources: ["claudeAgent", "codex"] })).toMatchObject({
+    imported: 2,
+  });
+  await app.quit();
+  const next = await launch(fake.home, { ...fake.env, ADE_ONBOARDING: "off" });
+  const chat = next.page.getByTestId("chat");
+  const calls = () => fake.lines("calls").map((line) => JSON.parse(line));
+  for (const id of [codex, claude]) {
+    const [thread] = importedFrom(fake.home, id);
+    await next.page.locator(`[data-session="${thread}"]`).click();
+    await expect(chat.locator('[data-row="user"]')).toHaveText(
+      id === codex ? [/First request/, /Second request/] : [/Prompt of/],
+    );
+    await expect(chat).not.toContainText("environment_context");
+    const composer = chat.getByRole("textbox", { name: "Message" });
+    await composer.fill("Continue.");
+    await composer.press("Enter");
+    const key = id === codex ? "threadId" : "sessionId";
+    for (const method of id === codex ? ["thread/resume", "turn/start"] : ["session/resume", "session/prompt"]) {
+      await expect.poll(() => calls().find((call) => call.method === method)?.params[key]).toBe(id);
+    }
+  }
+  expect(calls().some((call) => ["thread/start", "session/new"].includes(call.method))).toBe(false);
+  await next.quit();
+});
+
+test("WIN-40 the star prompt waits for idle, leaves the draft focused and stays dismissed in a separate window", async ({
+  launch,
+}) => {
+  test.setTimeout(90000);
+  const fake = setUp({ gh: GH });
+  seedIndex(fake.home, [
+    { id: "first", title: "First", cwd: fake.home, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] },
+  ]);
+  const app = await launch(fake.home, { ...fake.env, ADE_ONBOARDING: "off" });
+  const { page } = app;
+  const message = (target: Page) => target.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
+  await expect(message(page)).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("agent:github-star-prompt:sent", "5"));
+  await message(page).fill("Sixth prompt");
+  await message(page).press("Enter");
+  await expect.poll(() => fake.lines("gh.log")).toEqual(["api /user/starred/rokartur/agent --silent"]);
+  await message(page).fill("Draft remains");
+  await message(page).press("End");
+  await message(page).press("x");
+  await expect(message(page)).toBeFocused();
+  const toast = page.getByText("Enjoying Agent?", { exact: true });
+  await expect(toast).toHaveCount(0);
+  await expect(toast).toBeVisible({ timeout: 40000 });
+  await expect(message(page)).toBeFocused();
+  await expect(message(page)).toHaveValue("Draft remainsx");
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(toast).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("agent:github-star-prompt:dismissed"))).toBe("true");
+  await expect.poll(() => onboardingFile(fake.home).github_star_prompt_dismissed).toBe(true);
+  await enableThreadWindows(page);
+  await page.evaluate(() => localStorage.removeItem("agent:github-star-prompt:dismissed"));
+  await page.locator('[data-session="first"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pop out into window" }).click();
+  const target = await poppedTab(app.port, "chat", 2);
+  await withPopup(app.port, target, async (popup) => {
+    await expect(message(popup)).toHaveValue("Draft remainsx");
+    expect(await invoke(popup, "onboarding_state")).toMatchObject({ star_dismissed: true });
+    await message(popup).press("Enter");
+    await expect
+      .poll(() => popup.evaluate(() => localStorage.getItem("agent:github-star-prompt:dismissed")))
+      .toBe("true");
+    await expect(popup.getByText("Enjoying Agent?", { exact: true })).toHaveCount(0);
+  });
+  expect(fake.lines("gh.log")).toHaveLength(1);
+  expect(fake.opened()).toEqual([]);
+  await app.quit();
+});
+
+test("WIN-26 cancelling leaves the welcome page empty and picking a folder starts the first session there", async ({
+  launch,
+}) => {
+  const fake = setUp({});
+  const folder = join(fake.home, "test project");
+  mkdirSync(folder);
+  const choose = (page: Page) => welcome(page).getByRole("button", { name: "Choose folder…" });
+  const cancelled = await launch(fake.home, { ...fake.env, ADE_FAKE_PICKED_FOLDER: "" });
+  await choose(cancelled.page).click();
+  await expect(choose(cancelled.page)).toBeEnabled();
+  expect(await route(cancelled.page)).toBe("#/welcome");
+  expect(await invoke(cancelled.page, "sessions")).toEqual([]);
+  expect(await invoke(cancelled.page, "onboarding_state")).toMatchObject({ completed_at: null });
+  await cancelled.quit();
+  const app = await launch(fake.home, { ...fake.env, ADE_FAKE_PICKED_FOLDER: folder });
+  await choose(app.page).click();
+  await expect.poll(() => route(app.page)).toBe("#/");
+  const chat = app.page.getByTestId("chat");
+  await expect(chat).toHaveAttribute("data-thread", /.+/);
+  const id = await chat.getAttribute("data-thread");
+  const sessions = readIndex(fake.home).filter((record) => record.kind === undefined);
+  expect([...new Set(sessions.map((record) => record.id))]).toEqual([id]);
+  expect(sessions.at(-1)?.cwd).toBe(folder);
+  expect(onboardingFile(fake.home).onboarding_completed_at).toBeTruthy();
+  await app.quit();
+});
+
+test("WIN-35 Set up all runs one installer at a time and a failure does not block the next agent", async ({
+  launch,
+}) => {
+  const fake = setUp({
+    npm: `echo "start $*" >> "$ADE_TEST_DIR/order"
+case "$*" in *claude*) sleep 1;; esac
+echo "end $*" >> "$ADE_TEST_DIR/order"
+exit 1`,
+  });
+  const app = await launch(fake.home, fake.env);
+  await welcome(app.page).getByRole("button", { name: "Set up all", exact: true }).click();
+  const first = CLAUDE_INSTALL.replace(/^npm /, "");
+  const second = "install -g @openai/codex";
+  await expect
+    .poll(() => fake.lines("order"), { timeout: 25000 })
+    .toEqual([`start ${first}`, `end ${first}`, `start ${second}`, `end ${second}`]);
+  await expect(agents(app.page).getByRole("alert").first()).toContainText("The installer exited with code 1");
+  await welcome(app.page).getByRole("button", { name: "Start without an agent" }).click();
+  await expectHome(app.page);
+  expect(await invoke(app.page, "sessions")).toEqual([]);
+  expect(fake.opened()).toEqual([]);
+  await app.quit();
+});
+
+test("WIN-39: Phone opens direct pairing settings without enabling remote access", async ({ launch }) => {
+  const fake = setUp({ npm: NPM });
+  const app = await launch(fake.home, { ...fake.env, AGENT_FEATURE_FLAGS: "phones" });
+  const page = app.page;
+  await welcome(page)
+    .getByRole("checkbox", { name: /pair a phone/ })
+    .click();
+  await welcome(page).getByRole("button", { name: "Start without an agent" }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await expect(settings.getByText("Turn client access on to pair a device.")).toBeVisible();
+  await expect(settings.getByText(/T3 Connect/)).toHaveCount(0);
+  const access = settings.getByRole("switch", { name: "Client access", exact: true });
+  await expect(access).toHaveAttribute("aria-checked", "false");
+  await access.click();
+  await page.getByRole("dialog", { name: "Turn on client access?" }).getByRole("button", { name: "Turn on" }).click();
+  await settings.getByRole("button", { name: "Create link" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create pairing link" });
+  await dialog.getByLabel("Client label (optional)").fill("Phone");
+  await dialog.getByRole("button", { name: "Read only" }).click();
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  const ticket = page.getByRole("dialog", { name: "Pair a device" });
+  await expect(ticket.getByRole("img", { name: "Pairing link. Scan to open on another device" })).toBeVisible();
+  await expect(ticket.getByText("Pairing code", { exact: true })).toBeVisible();
+  expect(fake.opened()).toEqual([]);
+  await app.quit();
+});
+
+test("WIN-39: selecting a project opens the session before the phone settings", async ({ launch }) => {
+  const fake = setUp({});
+  const folder = join(fake.home, "phone project");
+  mkdirSync(folder);
+  const app = await launch(fake.home, { ...fake.env, ADE_FAKE_PICKED_FOLDER: folder, AGENT_FEATURE_FLAGS: "phones" });
+  const page = app.page;
+  await welcome(page)
+    .getByRole("checkbox", { name: /pair a phone/ })
+    .click();
+  await welcome(page).getByRole("button", { name: "Choose folder…" }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await expect(settings.getByText("Turn client access on to pair a device.")).toBeVisible();
+  expect(
+    readIndex(fake.home)
+      .filter((record) => record.kind === undefined)
+      .at(-1)?.cwd,
+  ).toBe(folder);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", /.+/);
+  await app.quit();
 });

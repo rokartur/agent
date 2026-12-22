@@ -315,6 +315,13 @@ test("protected Word and OpenDocument files prompt independently without retaini
     await select(name);
     await expect(field).toHaveValue("");
     await expect(files.getByRole("document")).toHaveCount(0);
+    if (name === "writer.odt") {
+      await field.fill("incorrect");
+      await field.press("Enter");
+      await expect(files.getByRole("alert")).toContainText("Incorrect password");
+      await expect(field).toHaveValue("");
+      await expect(field).toBeFocused();
+    }
   }
   expect(await app.page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("open me");
   expect(readdirSync(cwd).sort()).toEqual([".git", "older.docx", "word.docx", "writer.odt"]);

@@ -134,6 +134,16 @@ class Commands(Repo):
     def test_alias(self):
         self.assertUnassigned([("cli/src/tui/commands.rs", '"quit" | "exit" =>', '"quit" | "exit" | "bye" =>')], "alias:bye")
 
+    def test_command_normalization_and_dispatch(self):
+        anchor = '        match name {'
+        normalize = '        let name = match name { "frob" => "help", name => name };\n'
+        self.assertUnassigned([("cli/src/tui/commands.rs", anchor, normalize + anchor)], "alias:frob")
+
+    def test_stop_phrases_require_both_dispatch_and_detection(self):
+        for call in ("self.stop_requested_modes(trimmed);", "modes::stopped_by(text.trim())"):
+            with self.subTest(call=call):
+                self.assertFlags(self.new_errors(("cli/src/tui/commands.rs", call, "()")), "dyncmd:<stop phrase>")
+
     def test_dynamic_command_family(self):
         anchor = "            name if is_command_name(name) =>"
         arm = '            name if let Some(frob) = name.strip_prefix("frob:") => self.toggle_profile(frob),\n'
@@ -169,7 +179,13 @@ class Commands(Repo):
         self.assertFlags(errors, "przechwycone /help nie zgadza się")
 
     def test_an_unused_helper_is_not_a_help_entry(self):
-        errors = self.new_errors(("cli/src/tui/commands.rs", 'self.system("help", self.command_help())', 'self.system("help", "Nothing".into())'))
+        path = "cli/src/tui/commands.rs"
+        source = (self.root / path).read_text(encoding="utf-8")
+        start = source.index('            "help" =>')
+        end = source.index('            "resume" =>', start)
+        unused = 'fn command_help() { let _ = ("skill:<name>", "prompt:<name>", "profile:<name>"); }'
+        errors = self.new_errors((path, source[start:end], '            "help" => self.system("help", "Nothing".into()),\n'),
+                                 (path, None, unused))
         self.assertFlags(errors, "przechwycone /help nie zgadza się")
 
 
@@ -268,6 +284,15 @@ class Tools(Repo):
 
 
 class Keys(Repo):
+    def test_platform_hotkeys(self):
+        anchor = '            ("!", "shell mode (run a bash command)"),'
+        entries = """
+            (if cfg!(windows) { "WinA" } else { "OtherA" }, "first"),
+            (if cfg!(target_os = "macos") { "MacB" } else if cfg!(windows) { "WinB" } else { "OtherB" }, "second"),
+"""
+        self.assertUnassigned([("cli/src/tui/mod.rs", anchor, anchor + entries)],
+                              "hotkey:OtherA ~ OtherA ~ Windows: WinA", "hotkey:MacB ~ OtherB ~ Windows: WinB")
+
     def test_hotkey(self):
         anchor = '            ("!", "shell mode (run a bash command)"),'
         errors = self.new_errors(("cli/src/tui/mod.rs", anchor, anchor + '\n            ("Ctrl+F9", "frob"),'))
@@ -275,7 +300,7 @@ class Keys(Repo):
 
     def test_key_binding(self):
         anchor = "            KeyCode::Char('l') if ctrl =>"
-        self.assertUnassigned([("cli/src/tui/input.rs", anchor, "            KeyCode::Char('y') if ctrl => self.invalidate_screens(),\n" + anchor)], "key:Ctrl+Y")
+        self.assertUnassigned([("cli/src/tui/input.rs", anchor, "            KeyCode::Char('t') if ctrl => self.invalidate_screens(),\n" + anchor)], "key:Ctrl+T")
 
 
 class PanelKeys(Repo):
@@ -450,6 +475,21 @@ class Env(Repo):
 
     def test_array(self):
         self.assertUnassigned([("cli/src/update.rs", '["GH_TOKEN", "GITHUB_TOKEN"]', '["GH_TOKEN", "GITHUB_TOKEN", "FROB_TOKEN"]')], "env:FROB_TOKEN")
+
+    def test_env_readers(self):
+        code = """
+fn quota(key: &str, default: usize) { std::env::var(key); }
+fn terminal(get: impl Fn(&str) -> Option<String>) { get("FROB_TERM"); }
+fn probe() {
+    quota("FROB_QUOTA", 1);
+    for var in ["FROB_EDITOR", "FROB_VISUAL"] {
+        std::env::var(var);
+    }
+    let read = |name: &str| std::env::var(name).ok();
+    terminal(read);
+}
+"""
+        self.assertUnassigned([("cli/src/main.rs", None, code)], "env:FROB_QUOTA", "env:FROB_TERM", "env:FROB_EDITOR", "env:FROB_VISUAL")
 
     def test_terminal_var(self):
         text = (ROOT / "cli/src/tui/notify.rs").read_text(encoding="utf-8")

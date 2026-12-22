@@ -1,3 +1,6 @@
+import { ConfirmBar, useConfirmed } from "./forge-parts";
+import { forgeSettings, forgeGit, type Provider } from "./forge-ipc";
+import { hostCloneUrl, PROVIDERS, publishHosts } from "./forge-offers";
 // Add project, T3 Code's palette page for it: New project, Local folder, Git URL and GitHub repository, the folder
 // browser with matching, Tab completion and the native chooser, and clones that run on after the palette closes. It
 // registers the project and hands its path to `added`; trust and sessions stay with the caller.
@@ -13,6 +16,7 @@ import type { IconName } from "../icons";
 import "./add-project.css";
 import { CLONES_KEY, notify } from "./add-project-toasts";
 import { Icon } from "./icon";
+import { environmentWslDistros } from "./environment-ipc";
 import * as ipc from "./project-sources-ipc";
 import {
   appendBrowsePathSegment,
@@ -24,7 +28,7 @@ import {
   getCloneDestinationBrowsePath,
   getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
-  getCloneDirectoryName,
+  getCloneDirectoryPath,
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
   getNewProjectPathPreview,
@@ -35,6 +39,7 @@ import {
   isUnrepresentablePickedProjectPath,
   isUnsupportedWindowsProjectPath,
   isWindowsPlatform,
+  wslPickerRoot,
   moveHighlight,
   newProjectFolderName,
   normalizePastedCloneUrl,
@@ -92,7 +97,7 @@ const ROW_HEIGHT = 32;
 const TALL_ROW_HEIGHT = 48;
 const LIST_PADDING = 8;
 const GROUP_LABEL_HEIGHT = 28;
-const SOURCE_ICONS: Record<SourceId, IconName> = {
+const SOURCE_ICONS: Partial<Record<SourceId, IconName>> = {
   new: "git-branch",
   folder: "folder-plus",
   url: "globe",
@@ -144,6 +149,11 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
 
   const info = useQuery({ queryKey: ["project-sources-info"], queryFn: ipc.sourcesInfo, staleTime: Infinity });
   const platform = info.data?.platform ?? "";
+  const hosts = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings, retry: false });
+  const destinations = publishHosts(hosts.data);
+  const [publishTo, setPublishTo] = useState<Provider | null>(null);
+  const [createdPath, setCreatedPath] = useState("");
+  const publishing = useConfirmed();
   const github = useQuery({
     queryKey: ["project-github-status"],
     queryFn: ipc.githubStatus,
@@ -151,6 +161,13 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     retry: false,
   });
 
+  const distros = useQuery({
+    queryKey: ["environment-wsl-distros"],
+    queryFn: environmentWslDistros,
+    enabled: flow.kind === "folder" && isWindowsPlatform(platform),
+    retry: false,
+  });
+  const wslRoot = wslPickerRoot(platform, distros.data ?? []);
   const pathFlow = flow.kind === "folder" || flow.kind === "confirm";
   const trimmed = query.trim();
   const browsePath = getFilesystemBrowsePath(query, platform, pathFlow);
@@ -181,7 +198,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
   const rows: Row[] = useMemo(() => {
     if (flow.kind === "sources") {
       const readiness = github.data ?? (github.isError ? null : { ready: false, hint: null });
-      return filterSourceItems(sourceItems(readiness), query).map((item) => ({
+      return filterSourceItems(sourceItems(readiness, hosts.data), query).map((item) => ({
         key: `source:${item.id}`,
         kind: "source" as const,
         item,
@@ -205,6 +222,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     ];
   }, [
     flow.kind,
+    hosts.data,
     github.data,
     github.isError,
     query,
@@ -316,6 +334,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     cancelNavigation();
     cancelLookup();
     setParentQuery(query);
+    setPublishTo(null);
     setFlow(next);
     setQuery(nextQuery);
     clearHighlight();
@@ -406,6 +425,22 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
               description: `${project.commit_error} The project is in ${project.path}.`,
             },
       );
+      if (!project.commit_error && publishTo && destinations.some(([id]) => id === publishTo)) {
+        setCreatedPath(project.path);
+        await publishing.run(
+          (token) =>
+            forgeGit(
+              { project: project.path },
+              { type: "publish", provider: publishTo, private: true, name: newProjectFolderName(name) },
+              token,
+            ),
+          async (outcome) => {
+            notify({ type: "success", title: outcome.message, description: outcome.url });
+            await finish(project.path, { source: "new", cloning: false });
+          },
+        );
+        return;
+      }
       await finish(project.path, { source: "new", cloning: false });
     });
   }
@@ -418,12 +453,24 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
       notify({ type: "error", title: "Repository name incomplete", description: incomplete });
       return;
     }
-    const initial = getAddProjectInitialQuery(null);
-    if (source === "url") {
-      const remoteUrl = normalizePastedCloneUrl(raw);
-      const directoryName = getCloneDirectoryName(remoteUrl);
+    const initial = getAddProjectInitialQuery(info.data?.add_project_base_directory);
+    if (source !== "github") {
+      const remoteUrl = source === "url" ? normalizePastedCloneUrl(raw) : hostCloneUrl(source, raw);
+      if (!remoteUrl) {
+        notify({
+          type: "error",
+          title: "Repository name incomplete",
+          description:
+            source === "azure-devops"
+              ? "Enter organization/project/repository."
+              : "Enter the full owner/repository name.",
+        });
+        return;
+      }
+      const relative = getCloneDirectoryPath(remoteUrl, info.data?.ghq_clone_layout === true);
+      const directoryName = relative.split("/").at(-1)!;
       setFlow({ kind: "confirm", source, remoteUrl, repository: null, title: raw, address: remoteUrl, directoryName });
-      setQuery(getCloneDestinationPath(initial, directoryName));
+      setQuery(getCloneDestinationPath(initial, relative));
       clearHighlight();
       focusInput();
       return;
@@ -433,7 +480,12 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     try {
       const repository = await ipc.githubLookup(raw);
       if (generation !== lookupGeneration.current) return;
-      const directoryName = getCloneDirectoryName(repository.name_with_owner);
+      const relative = getCloneDirectoryPath(
+        repository.url,
+        info.data?.ghq_clone_layout === true,
+        repository.name_with_owner,
+      );
+      const directoryName = relative.split("/").at(-1)!;
       setFlow({
         kind: "confirm",
         source,
@@ -443,7 +495,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
         address: repository.url,
         directoryName,
       });
-      setQuery(getCloneDestinationPath(initial, directoryName));
+      setQuery(getCloneDestinationPath(initial, relative));
       clearHighlight();
       focusInput();
     } catch (error) {
@@ -535,7 +587,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
         const id = row.item.id;
         if (id === "new") return push({ kind: "new" }, "");
         if (id === "folder") {
-          const initial = getAddProjectInitialQuery(null);
+          const initial = getAddProjectInitialQuery(info.data?.add_project_base_directory);
           return void navigate(row.key, initial, () => push({ kind: "folder" }, initial));
         }
         return push({ kind: "repository", source: id }, "");
@@ -549,7 +601,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     }
   }
 
-  async function openFileManager() {
+  async function openFileManager(initial?: string) {
     if (pick.isPending || !isBrowsing) return;
     const start = trimmed
       ? hasTrailingPathSeparator(query)
@@ -559,7 +611,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     let picked: string | null;
     try {
       picked = await pick.mutateAsync(
-        start && !relativeNeedsProject ? resolveProjectPathForDispatch(start, cwd, platform) : null,
+        initial ?? (start && !relativeNeedsProject ? resolveProjectPathForDispatch(start, cwd, platform) : null),
       );
     } catch (error) {
       notify({
@@ -704,13 +756,17 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
         : flow.kind === "repository"
           ? flow.source === "url"
             ? "Enter Git clone URL"
-            : "Enter GitHub repository (owner/repo)"
+            : flow.source === "azure-devops"
+              ? "Enter Azure DevOps repository (organization/project/repo)"
+              : `Enter ${PROVIDERS.find(([id]) => id === flow.source)?.[1]} repository (owner/repo)`
           : "Enter path (e.g. ~/projects/my-app)";
   const emptyMessage =
     flow.kind === "repository"
       ? flow.source === "url"
         ? "Enter a Git clone URL and press Enter to continue."
-        : "Enter a repository path and press Enter to look it up."
+        : flow.source === "github"
+          ? "Enter a repository path and press Enter to look it up."
+          : "Enter a repository path and press Enter to continue."
       : flow.kind === "confirm"
         ? "Choose a destination path and press Enter to clone."
         : relativeNeedsProject
@@ -725,6 +781,28 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
     willCreatePath,
     hasHighlightedBrowseItem,
   });
+  if (createdPath) {
+    const keepLocal = () => {
+      if (publishing.busy || opening) return;
+      publishing.cancel();
+      guard(() => finish(createdPath, { source: "new", cloning: false }));
+    };
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) keepLocal();
+        }}
+      >
+        <DialogPopup>
+          <DialogTitle>Project created locally</DialogTitle>
+          <p className="my-3 text-sm break-all">{createdPath}</p>
+          <ConfirmBar state={{ ...publishing, cancel: keepLocal }} />
+          {!publishing.ask && !publishing.busy && <Button onClick={keepLocal}>Open local project</Button>}
+        </DialogPopup>
+      </Dialog>
+    );
+  }
   const listId = `${baseId}-list`;
   const optionId = (row: Row) => `${baseId}-${row.key}`;
 
@@ -780,6 +858,23 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
               projectsRoot={info.data.projects_root}
             />
           ) : null}
+          {flow.kind === "new" && destinations.length > 0 && (
+            <label className="mx-4 my-2 flex items-center justify-between gap-2 text-sm">
+              Publish repository
+              <select
+                className="rounded border border-border bg-transparent px-2 py-1"
+                value={publishTo ?? ""}
+                onChange={(event) => setPublishTo((event.target.value as Provider) || null)}
+              >
+                <option value="">Local only</option>
+                {destinations.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label} · Private
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {flow.kind === "confirm" ? (
             <RemoteRepositorySummary source={flow.source} title={flow.title} description={flow.address} />
           ) : null}
@@ -843,15 +938,28 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
           })}
           trailing={
             isBrowsing ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ap-footer-action"
-                disabled={pick.isPending}
-                onClick={() => void openFileManager()}
-              >
-                {`Open in ${fileManagerName(platform || navigatorPlatform)}`}
-              </Button>
+              <>
+                {flow.kind === "folder" && wslRoot && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ap-footer-action"
+                    disabled={pick.isPending}
+                    onClick={() => void openFileManager(wslRoot)}
+                  >
+                    Open WSL folder
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="ap-footer-action"
+                  disabled={pick.isPending}
+                  onClick={() => void openFileManager()}
+                >
+                  {`Open in ${fileManagerName(platform || navigatorPlatform)}`}
+                </Button>
+              </>
             ) : null
           }
         />
@@ -1028,7 +1136,7 @@ export function PaletteRow({
   const needsSetup = item.disabled && !loadingGithub;
   return (
     <div {...common} className={cn("ap-row", row.disabled && "ap-row-tall")}>
-      <Icon name={SOURCE_ICONS[item.id]} className="ap-row-icon" />
+      <Icon name={SOURCE_ICONS[item.id] ?? "globe"} className="ap-row-icon" />
       <span className="ap-row-text">
         <span className="ap-row-title">{item.title}</span>
         <span className="ap-row-description">{item.description}</span>
@@ -1079,7 +1187,7 @@ export function NewProjectSummary({
   return (
     <div className="ap-summary">
       <div className="ap-row ap-summary-row">
-        <Icon name={SOURCE_ICONS.new} className="ap-row-icon" />
+        <Icon name={SOURCE_ICONS.new ?? "git-branch"} className="ap-row-icon" />
         <span className="ap-row-text">
           <span className="ap-row-title">{name.length > 0 ? name : "New project"}</span>
           <span className="ap-row-description">
@@ -1104,7 +1212,7 @@ export function RemoteRepositorySummary({
     <div className="ap-summary">
       <div className="ap-group-label">Repository</div>
       <div className="ap-row ap-summary-row">
-        <Icon name={SOURCE_ICONS[source]} className="ap-row-icon" />
+        <Icon name={SOURCE_ICONS[source] ?? "globe"} className="ap-row-icon" />
         <span className="ap-row-text">
           <span className="ap-row-title">{title}</span>
           <span className="ap-row-description">{description}</span>

@@ -9,6 +9,7 @@
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import "./settings-page.css";
+import { DetailsItems } from "./thread-details-items";
 import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
@@ -70,7 +71,16 @@ export function GeneralDeviceSettings({
   const preferences = useDevicePreferences();
   const [sidebar, setSidebar] = useSidebarPrefs();
   const navigationTitle = useId();
+  const diffLayoutTitle = useId();
+  const diffColorSchemeTitle = useId();
+  const diffIgnoreWhitespaceTitle = useId();
+  const diffFilesCollapsedTitle = useId();
+  const detailsTitle = useId();
+  const readerTitle = useId();
+  const speechTitle = useId();
+  const quitTitle = useId();
   const terminalTitle = useId();
+  const usageTitle = useId();
   const languageTitle = useId();
   const timeTitle = useId();
   const reason = t(DEVICE_ONLY_REASON);
@@ -96,6 +106,90 @@ export function GeneralDeviceSettings({
 
   return (
     <>
+      <SettingsSection title={t("Diffs")}>
+        <SettingsGroup>
+          <SettingsRow
+            id="diff-layout"
+            title={t("Diff layout")}
+            titleId={diffLayoutTitle}
+            description={t("Stacked or side-by-side lines")}
+            control={guard(
+              diffLayoutTitle,
+              <SelectRoot
+                label={t("Diff layout")}
+                options={[
+                  { value: "stacked", label: t("Unified") },
+                  { value: "split", label: t("Split") },
+                ]}
+                value={preferences.diffLayout}
+                onValueChange={(choice) =>
+                  devicePreferences.set({ diffLayout: choice as typeof preferences.diffLayout })
+                }
+              >
+                <SelectLabel className="sr-only" />
+                <SelectControl>
+                  <SelectTrigger />
+                  <SelectPopup />
+                </SelectControl>
+              </SelectRoot>,
+            )}
+          />
+          <SettingsRow
+            id="diff-color-scheme"
+            title={t("Diff colors")}
+            titleId={diffColorSchemeTitle}
+            description={t("Colors for added and removed lines")}
+            control={guard(
+              diffColorSchemeTitle,
+              <SelectRoot
+                label={t("Diff colors")}
+                options={[
+                  { value: "red-green", label: t("Red and green") },
+                  { value: "blue-orange", label: t("Blue and orange") },
+                ]}
+                value={preferences.diffColorScheme}
+                onValueChange={(choice) =>
+                  devicePreferences.set({ diffColorScheme: choice as typeof preferences.diffColorScheme })
+                }
+              >
+                <SelectLabel className="sr-only" />
+                <SelectControl>
+                  <SelectTrigger />
+                  <SelectPopup />
+                </SelectControl>
+              </SelectRoot>,
+            )}
+          />
+          <SettingsRow
+            id="hide-whitespace-changes"
+            title={t("Hide whitespace changes")}
+            titleId={diffIgnoreWhitespaceTitle}
+            description={t("Ignore whitespace when comparing files.")}
+            control={guard(
+              diffIgnoreWhitespaceTitle,
+              <Switch
+                aria-label={t("Hide whitespace changes")}
+                checked={preferences.diffIgnoreWhitespace}
+                onCheckedChange={(on) => devicePreferences.set({ diffIgnoreWhitespace: !!on })}
+              />,
+            )}
+          />
+          <SettingsRow
+            id="default-diff-file-state"
+            title={t("Collapse files by default")}
+            titleId={diffFilesCollapsedTitle}
+            description={t("Start with file names and expand files as needed.")}
+            control={guard(
+              diffFilesCollapsedTitle,
+              <Switch
+                aria-label={t("Collapse files by default")}
+                checked={preferences.diffFilesCollapsed}
+                onCheckedChange={(on) => devicePreferences.set({ diffFilesCollapsed: !!on })}
+              />,
+            )}
+          />
+        </SettingsGroup>
+      </SettingsSection>
       <SettingsSection title={t("Sidebar")}>
         <SettingsGroup>
           <SettingsRow
@@ -114,6 +208,13 @@ export function GeneralDeviceSettings({
               />,
             )}
           />
+          <SettingsRow
+            id="thread-details-items"
+            title={t("Thread details items")}
+            titleId={detailsTitle}
+            description={t("Choose and reorder the items shown in thread details.")}
+            control={guard(detailsTitle, <DetailsItems settings />)}
+          />
         </SettingsGroup>
       </SettingsSection>
       <SettingsSection title={t("Confirmations")} description={readOnly ? reason : undefined}>
@@ -121,6 +222,42 @@ export function GeneralDeviceSettings({
           <div inert={readOnly}>
             <SidebarConfirmationSettings prefs={sidebar} set={setSidebar} />
           </div>
+          <SettingsRow
+            id="quit-confirmation"
+            title={t("Quit shortcut")}
+            titleId={quitTitle}
+            description={t("Choose how to quit with the keyboard. The application menu always quits immediately.")}
+            reset={
+              preferences.confirmQuit !== DEFAULT_DEVICE_PREFERENCES.confirmQuit && !readOnly ? (
+                <SettingResetButton
+                  label={t("Reset quit shortcut to default")}
+                  onReset={() => devicePreferences.reset(["confirmQuit"])}
+                />
+              ) : undefined
+            }
+            control={guard(
+              quitTitle,
+              <SelectRoot
+                label={t("Quit shortcut")}
+                options={[
+                  { value: "direct", label: t("Quit immediately") },
+                  { value: "hold", label: t("Hold or press twice") },
+                  { value: "double-click", label: t("Press twice") },
+                ]}
+                value={preferences.confirmQuit}
+                onValueChange={(confirmQuit) => {
+                  if (confirmQuit === "direct" || confirmQuit === "hold" || confirmQuit === "double-click")
+                    devicePreferences.set({ confirmQuit });
+                }}
+              >
+                <SelectLabel className="sr-only" />
+                <SelectControl>
+                  <SelectTrigger />
+                  <SelectPopup />
+                </SelectControl>
+              </SelectRoot>,
+            )}
+          />
           {/* T3 Code's row and words. The window reads the choice when a terminal is closed. */}
           <SettingsRow
             id="terminal-close-confirmation"
@@ -146,8 +283,76 @@ export function GeneralDeviceSettings({
           />
         </SettingsGroup>
       </SettingsSection>
+      <SettingsSection title="Accessibility" description={readOnly ? reason : undefined}>
+        <SettingsGroup>
+          <SettingsRow
+            id="screen-reader-announcements"
+            title="Screen reader announcements"
+            titleId={speechTitle}
+            description="Choose what to announce as a turn runs. Reasoning stays private."
+            control={guard(
+              speechTitle,
+              <SelectRoot
+                label="Screen reader announcements"
+                options={[
+                  { value: "status", label: "Status only" },
+                  { value: "messages", label: "Status and messages" },
+                  { value: "everything", label: "Status, messages and tools" },
+                ]}
+                value={preferences.screenReaderAnnouncements}
+                onValueChange={(value) => {
+                  if (value === "status" || value === "messages" || value === "everything")
+                    devicePreferences.set({ screenReaderAnnouncements: value });
+                }}
+              >
+                <SelectLabel className="sr-only" />
+                <SelectControl>
+                  <SelectTrigger />
+                  <SelectPopup />
+                </SelectControl>
+              </SelectRoot>,
+            )}
+          />
+          <SettingsRow
+            id="screen-reader-window-title"
+            title="Turn status in window title"
+            titleId={readerTitle}
+            description="Include the active session’s progress and requests in the window title."
+            control={guard(
+              readerTitle,
+              <Switch
+                aria-label="Turn status in window title"
+                checked={preferences.screenReaderWindowTitle}
+                onCheckedChange={(enabled) => devicePreferences.set({ screenReaderWindowTitle: !!enabled })}
+              />,
+            )}
+          />
+        </SettingsGroup>
+      </SettingsSection>
       <SettingsSection title={t("Display")}>
         <SettingsGroup>
+          <SettingsRow
+            id="usage-limits-show-used"
+            title={t("Show usage consumed")}
+            titleId={usageTitle}
+            description={t("Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance.")}
+            reset={
+              preferences.usageLimitsShowUsed !== DEFAULT_DEVICE_PREFERENCES.usageLimitsShowUsed && !readOnly ? (
+                <SettingResetButton
+                  label={t("Reset usage limit bar direction to default")}
+                  onReset={() => devicePreferences.reset(["usageLimitsShowUsed"])}
+                />
+              ) : undefined
+            }
+            control={guard(
+              usageTitle,
+              <Switch
+                aria-label={t("Show usage consumed")}
+                checked={preferences.usageLimitsShowUsed}
+                onCheckedChange={(on) => devicePreferences.set({ usageLimitsShowUsed: !!on })}
+              />,
+            )}
+          />
           <SettingsRow
             id="language"
             title={t("Language")}

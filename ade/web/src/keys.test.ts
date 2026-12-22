@@ -1,8 +1,10 @@
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { expect, test, vi } from "vitest";
+import { keyState, effectiveStrokes } from "./keys-rules";
 import { definitions, toChord } from "./hotkeys";
 import {
   COMMANDS,
+  RULE_CONTEXT,
   conflictOf,
   historyOwns,
   inContext,
@@ -54,11 +56,20 @@ test("the default keys are T3 Code's for the actions the window has", () => {
     "ade::ToggleSidebar": ["secondary-b"],
     "ade::TogglePanel": ["secondary-alt-b"],
     "terminal::ToggleTerminal": ["secondary-j", "ctrl-`"],
+    "terminal::Next": ["ctrl-alt-]"],
+    "terminal::Previous": ["ctrl-alt-["],
+    "terminal::Split": ["secondary-d"],
+    "terminal::SplitVertical": ["secondary-shift-d"],
     "terminal::NewTerminal": ["secondary-n"],
     "ade::NewSession": ["secondary-n", "secondary-shift-o"],
+    "ade::NewLocalSession": ["secondary-shift-n"],
+    "ade::NewScratchSession": ["secondary-alt-n"],
     "ade::CommandPalette": ["secondary-k"],
     "ade::QuickOpen": ["secondary-p"],
     "ade::SearchFiles": ["secondary-shift-f"],
+    "ade::PickEffort": ["secondary-shift-e"],
+    "ade::IncreaseEffort": ["ctrl-shift-."],
+    "ade::DecreaseEffort": ["ctrl-shift-,"],
     "ade::ReviewChanges": ["secondary-d"],
     "ade::CloseTab": ["secondary-w"],
     "ade::FocusNextPane": ["f6", "secondary-f6"],
@@ -78,7 +89,7 @@ test("the default keys are T3 Code's for the actions the window has", () => {
 test("every default key parses, and no two commands share one where both run", () => {
   const keys = resolveBindings({});
   for (const command of COMMANDS) {
-    const texts = [command.key, ...("alternates" in command ? command.alternates : [])].filter(Boolean);
+    const texts = [command.key, ...("alternates" in command ? (command.alternates ?? []) : [])].filter(Boolean);
     expect(keys.get(command.id)?.length, command.id).toBe(texts.length);
     for (const stroke of keys.get(command.id)!) expect(conflictOf(command.id, stroke, keys), command.id).toBeNull();
   }
@@ -340,5 +351,72 @@ test("the diff owns Find without changing document preview rules or the other de
   expect(inContext(find.when, inside())).toBe(true);
   for (const panel of [".xterm", ".cm-editor", "[data-file-preview]", "[data-browser-tab]", "[data-diff-review]"]) {
     expect(inContext(find.when, inside(panel)), panel).toBe(false);
+  }
+});
+
+test("effort keys stay distinct on AZERTY and follow typed angle brackets on Dvorak", () => {
+  const keys = definitions(resolveBindings({}), () => {});
+  for (const [code, key, command] of [
+    ["Comma", ".", "ade::DecreaseEffort"],
+    ["Period", "/", "ade::IncreaseEffort"],
+    ["KeyW", "<", "ade::DecreaseEffort"],
+    ["KeyE", ">", "ade::IncreaseEffort"],
+    ["Comma", "<", "ade::DecreaseEffort"],
+    ["Period", ">", "ade::IncreaseEffort"],
+  ] as const) {
+    const event = press(code, key, { ctrl: true, shift: true });
+    vi.stubGlobal("window", { event });
+    try {
+      const winners = keys.filter((entry) => typeof entry.options?.enabled === "function" && entry.options.enabled());
+      expect(
+        winners.map((entry) => entry.options?.meta?.description),
+        code,
+      ).toEqual([command]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+});
+
+test("CMD-10: model picker commands are remappable, and only the active desktop picker owns the digits", () => {
+  const keys = resolveBindings({});
+  expect(keys.get("ade::PickModel")).toEqual([parse("secondary-shift-m")]);
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const) {
+    const id = `modelPicker.jump.${n}` as const;
+    expect(keys.get(id)).toEqual([parse("secondary-" + n)]);
+    expect(COMMANDS.find((command) => command.id === id)).toMatchObject({ when: "modelPickerOpen && isDesktop" });
+  }
+  for (const direction of ["previousProvider", "nextProvider"] as const) {
+    const id = `modelPicker.${direction}` as const;
+    expect(keys.get(id)).toEqual([
+      parse(direction === "previousProvider" ? "secondary-shift-up" : "secondary-shift-down"),
+    ]);
+    expect(COMMANDS.find((command) => command.id === id)).toMatchObject({ when: "modelPickerOpen" });
+  }
+  expect(resolveBindings({ "ade::PickModel": "ctrl-alt-m" }).get("ade::PickModel")).toEqual([parse("ctrl-alt-m")]);
+});
+
+test("explicit ADE workspace keybindings win without changing the T3 defaults", () => {
+  for (const mac of [false, true]) {
+    const ctx = { ...RULE_CONTEXT, mac };
+    const g = { key: "g", ctrl: !mac, meta: mac, alt: false, shift: true };
+    const b = { ...g, key: "b" };
+    const defaults = keyState(null, ctx);
+    const disabled = () => false;
+    expect(effectiveStrokes(defaults.rules, "ade::ThreadDetails", disabled)).toContainEqual(b);
+    expect(effectiveStrokes(defaults.rules, "ade::BaseBranch", disabled)).toContainEqual(g);
+    for (const doc of [
+      { "ade::PickWorkspace": "secondary-shift-g", "ade::PickBranch": "secondary-shift-b" },
+      [
+        { key: "mod+shift+g", command: "ade::PickWorkspace" },
+        { key: "mod+shift+b", command: "ade::PickBranch" },
+      ],
+    ]) {
+      const imported = keyState(JSON.stringify(doc), ctx);
+      expect(imported.issues).toEqual([]);
+      expect(effectiveStrokes(imported.rules, "ade::BaseBranch", disabled)).toContainEqual(b);
+      expect(effectiveStrokes(imported.rules, "ade::ChooseWorkspace", disabled)).toContainEqual(g);
+      expect(effectiveStrokes(imported.rules, "ade::ThreadDetails", disabled)).not.toContainEqual(b);
+    }
   }
 });

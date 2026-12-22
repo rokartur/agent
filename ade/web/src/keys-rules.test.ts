@@ -125,7 +125,7 @@ describe("keys", () => {
     for (const mac of [false, true]) {
       const rules = defaultRules({ commands: COMMANDS, mac });
       for (const command of COMMANDS) {
-        const texts = [command.key, ...("alternates" in command ? command.alternates : [])].filter(Boolean);
+        const texts = [command.key, ...("alternates" in command ? (command.alternates ?? []) : [])].filter(Boolean);
         expect(
           rules.filter((rule) => rule.command === command.id),
           command.id,

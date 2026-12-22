@@ -146,6 +146,7 @@ export type ForgeView = {
   author: string;
   label: string;
   group: string;
+  grouping?: string;
   sort: string;
 };
 export type ForgeLinear = { name: string; key: string; teams: Record<string, string[]> };
@@ -227,6 +228,25 @@ export type ForgeLink = {
   checks: string;
   watching: boolean;
   error: string;
+  provider: string;
+  assignees: string[];
+  comments: number;
+  /** What a pull request adds, once its host was read. */
+  pull: ForgeLinkPull | null;
+};
+export type ForgeLinkPull = {
+  draft: boolean;
+  conflicting: boolean;
+  mergeable: boolean;
+  base: string;
+  branch: string;
+  head: string;
+  additions: number;
+  deletions: number;
+  changed_files: number;
+  breakdown: ForgePart[];
+  checks: ForgeCheck[];
+  method: string;
 };
 /** A watch that runs: `status` is what it last did, or why it waits (`WATCHING` before it did anything). */
 export type ForgeWatchState = { session: string; number: number; watching: boolean; status: string };
@@ -264,7 +284,8 @@ export const forgeItem = (id: string, kind: ForgeKind, number: number) =>
   invoke<ForgeItem>("forge_item", { id, kind, number });
 export const forgeAct = (id: string, kind: ForgeKind, number: number, action: ForgeAction, confirm?: string) =>
   invoke<ForgeOutcome>("forge_act", { id, kind, number, action, confirm: confirm ?? null });
-export const forgeGuide = (id: string, number: number) => invoke<Stop[]>("forge_guide", { id, number });
+export const forgeGuide = (id: string, number: number, head: string) =>
+  invoke<Stop[]>("forge_guide", { id, number, head });
 export const linkSession = (id: string, kind: ForgeKind, number: number) =>
   invoke<null>("link_session", { id, kind, number });
 export const unlinkSession = (id: string, kind: ForgeKind, number: number) =>
@@ -292,9 +313,21 @@ export const forgeIssueCreate = (scope: ForgeScope, input: ForgeIssueInput) =>
 export const forgeWatch = (id: string, number: number, on: boolean) =>
   invoke<ForgeWatchState>("forge_watch", { id, number, on });
 export const forgeWatches = () => invoke<ForgeWatchState[]>("forge_watches");
+export function onForgeLinksChanged(heard: (session: string) => void): () => void {
+  const stop = listen<string>("forge-links-changed", (event) => heard(event.payload));
+  return () => void stop.then((unlisten) => unlisten());
+}
 /** Hears every `forge-watch` event until the returned function is called. */
 export function onForgeWatch(heard: (event: ForgeWatchEvent) => void): () => void {
   const stop = listen<ForgeWatchEvent>("forge-watch", (event) => heard(event.payload));
   return () => void stop.then((unlisten) => unlisten());
 }
 export const forgeTracker = <T = unknown>(request: ForgeTrackerRequest) => invoke<T>("forge_tracker", { request });
+
+export type GithubAppState = { state: "disabled" | "active" | "off" } | { state: "waiting"; code: string };
+
+export const githubApp = (action: "status" | "begin" | "cancel") =>
+  invoke<GithubAppState>("forge_github_app", { action });
+
+export const answerForgeLink = (id: string, kind: string, number: number, seq: number, linked: boolean) =>
+  invoke<null>("forge_answer_link", { id, kind, number, seq, linked });

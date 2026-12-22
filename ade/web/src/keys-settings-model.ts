@@ -264,35 +264,35 @@ export function unknownConditionText(names: readonly string[]) {
 // --- Edits ------------------------------------------------------------------------------------------------------
 
 /** Saves a row's new key and condition in place of its rule, or a new rule for a command with none. */
-export function saveRow(state: KeyState, row: KeyRow | null, input: { command: CommandId; key: string; when: string }) {
-  return upsertRule(state, RULE_CONTEXT, input, row?.rule ?? undefined);
+export function saveRow(
+  state: KeyState,
+  row: KeyRow | null,
+  input: { command: CommandId; key: string; when: string },
+  context = RULE_CONTEXT,
+) {
+  return upsertRule(state, context, input, row?.rule ?? undefined);
 }
 
 /**
  * The row's default again: the command's own entry leaves the file when this is its only rule, else the default rule
  * takes this one's place, as T3 Code's resetKeybinding.
  */
-export function resetRow(state: KeyState, row: KeyRow): Edit {
+export function resetRow(state: KeyState, row: KeyRow, context = RULE_CONTEXT): Edit {
   const custom = state.custom.rules.filter((rule) => rule.command === row.command);
   if (!row.rule || custom.length <= 1 || row.defaultKey === null) return resetCommand(state, row.command);
-  return upsertRule(
-    state,
-    RULE_CONTEXT,
-    { command: row.command, key: row.defaultKey, when: row.defaultWhen },
-    row.rule,
-  );
+  return upsertRule(state, context, { command: row.command, key: row.defaultKey, when: row.defaultWhen }, row.rule);
 }
 
 /** Leaves the command without the row's key. */
-export function unassignRow(state: KeyState, row: KeyRow): Edit {
+export function unassignRow(state: KeyState, row: KeyRow, context = RULE_CONTEXT): Edit {
   if (!row.rule) return { ok: false, error: `${row.title} has no key to unassign.` };
-  return unassignRule(state, RULE_CONTEXT, row.rule);
+  return unassignRule(state, context, row.rule);
 }
 
 /** Takes the row's rule out of the file. */
-export function removeRow(state: KeyState, row: KeyRow): Edit {
+export function removeRow(state: KeyState, row: KeyRow, context = RULE_CONTEXT): Edit {
   if (!row.rule) return { ok: false, error: `${row.title} has no key to remove.` };
-  return removeRule(state, RULE_CONTEXT, row.rule);
+  return removeRule(state, context, row.rule);
 }
 
 /** Which of Reset to default, Unassign and Remove a row's menu offers, as T3 Code's KeybindingRowMenu. */

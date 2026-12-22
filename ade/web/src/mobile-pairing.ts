@@ -26,6 +26,19 @@ export function takePairingCode(
   return code;
 }
 
+/** Only an origin can be a shortcut. Never store or forward pairing codes, session paths or credentials. */
+export function computerOrigin(text: string, current: string): string | null {
+  try {
+    const url = new URL(text.trim());
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (url.username || url.password || url.search || url.hash || url.origin === current) return null;
+    if (url.pathname !== "/" && url.pathname !== "/mobile.html") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 export type PairingInput =
   | { kind: "code"; code: string }
   | { kind: "elsewhere"; origin: string; code: string }

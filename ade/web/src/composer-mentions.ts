@@ -2,7 +2,7 @@
 // machines: the chip it becomes, or nothing when it is only a word that starts with `@` or `$`.
 import { mentionRanges, removeMention, type MentionKind } from "./composer-tokens";
 
-export type ChipKind = "file" | "thread" | "pull-request" | "skill" | "model" | "environment";
+export type ChipKind = "project" | "file" | "thread" | "pull-request" | "skill" | "model" | "environment";
 
 export type Chip = {
   kind: ChipKind;
@@ -18,6 +18,7 @@ export type Chip = {
 
 /** What the window knows. A list left out is not checked: every `$name` is then a skill, every session has no title. */
 export type KnownMentions = {
+  projects?: ReadonlyMap<string, string>;
   files?: ReadonlySet<string>;
   /** The names of the session's skills, without `skill:`. */
   skills?: ReadonlySet<string>;
@@ -55,6 +56,16 @@ export function chipOf(
       if (mention.text.startsWith("$") && known.skills && !known.skills.has(value)) return null;
       return { kind: "skill", label: value, value };
     case "file": {
+      if (value.startsWith("attachment:")) {
+        try {
+          const label = decodeURIComponent(value.slice("attachment:".length));
+          return label ? { kind: "file", value, label } : null;
+        } catch {
+          return null;
+        }
+      }
+      const folder = known.projects?.get(value);
+      if (folder !== undefined) return { kind: "project", label: folder || baseName(value), value, title: value };
       const model = known.models?.get(value);
       if (model !== undefined) return { kind: "model", label: model || value, value };
       const machine = known.environments?.get(value);
@@ -84,7 +95,7 @@ export function chipsOf(
 export function withoutChip(text: string, chip: Pick<Chip, "kind" | "value">, known: KnownMentions = {}) {
   let next = text;
   // From the end, so the places of the mentions before stay true.
-  for (const range of mentionRanges(text).reverse()) {
+  for (const range of mentionRanges(text, known.projects).reverse()) {
     const found = chipOf({ kind: range.kind, text: text.slice(range.start, range.end), value: range.value }, known);
     if (found?.kind === chip.kind && found.value === chip.value) next = removeMention(next, range);
   }

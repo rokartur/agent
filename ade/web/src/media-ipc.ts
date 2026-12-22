@@ -7,6 +7,12 @@ export type DictationMode = "transcribe" | "audio";
 
 export type DictationOptions = {
   mode: DictationMode;
+  translate?: boolean;
+  acceleration?: string;
+  unload_timeout?: string;
+  streaming?: boolean;
+  microphones?: string[];
+  silence_filtering?: boolean;
   /** An engine of `voiceStatus`; null lets the app choose. */
   engine: string | null;
   /** A language code for the whisper engine; null uses `voice_language`. */
@@ -77,8 +83,18 @@ export type MediaFile = { name: string; mime: string; data: string };
 export type RecordingInfo = { id: string; name: string; limit_seconds: number };
 export type MediaClip = { id: string; name: string; mime: string; bytes: number; seconds: number };
 export type Permission = "granted" | "denied" | "unknown";
-export type MediaPermissions = { screen_recording: Permission; accessibility: Permission };
-export type PrivacyPane = "screen_recording" | "accessibility" | "microphone" | "speech_recognition";
+export type MediaPermissions = {
+  screen_recording: Permission;
+  accessibility: Permission;
+  microphone?: Permission;
+  full_disk_access?: Permission;
+};
+export type PrivacyPane =
+  | "screen_recording"
+  | "accessibility"
+  | "microphone"
+  | "speech_recognition"
+  | "full_disk_access";
 
 /** Whether any dictation engine can run now. Asking never opens a system prompt. */
 export const dictationAvailable = () => invoke<boolean>("dictation_available");
@@ -91,6 +107,15 @@ export const voiceSettingsSet = (change: { language?: string; model?: string }) 
 
 /** Starts fetching a model; `voiceStatus` then tells how far it is. Once here it is the model in use. */
 export const voiceModelDownload = (name: string) => invoke<VoiceStatus>("voice_model_download", { name });
+
+export const voiceSilenceModel = (install: boolean) => invoke<boolean>("voice_silence_model", { install });
+export const voiceCleanupModels = () => invoke<string[]>("voice_cleanup_models");
+export const voiceCleanup = (model: string, text: string, prompt: string, correction: string) =>
+  invoke<string>("voice_cleanup", { model, text, prompt, correction });
+export const voiceInputs = () => invoke<string[]>("voice_inputs");
+export const voiceModelImport = () => invoke<VoiceStatus | null>("voice_model_import");
+
+export const voiceModelUnload = () => invoke<void>("voice_model_unload");
 
 export const voiceModelCancel = (name: string) => invoke<VoiceStatus>("voice_model_cancel", { name });
 
@@ -116,7 +141,8 @@ export const dictationAudio = () => invoke<ArrayBuffer>("dictation_audio");
 export const mediaSources = () => invoke<MediaSources>("media_sources");
 
 /** A picture of a window or device screen; a window also gives a note with its accessible text. */
-export const mediaCapture = (source: CaptureSource) => invoke<MediaFile[]>("media_capture", { source });
+export const mediaCapture = (source: CaptureSource, feedback?: { flash: boolean; includeAccessibility: boolean }) =>
+  invoke<MediaFile[]>("media_capture", { source, ...feedback });
 
 export const mediaRecordStart = (source: CaptureSource) => invoke<RecordingInfo>("media_record_start", { source });
 
@@ -135,6 +161,7 @@ export const mediaOpen = (path: string) => invoke<void>("media_open", { path });
 /** Copies an attachment to the Downloads folder and resolves with the copy's path. */
 export const mediaSave = (path: string) => invoke<string>("media_save", { path });
 
+export const checkMacAccess = () => invoke<MediaPermissions>("media_permissions", { detailed: true });
 export const mediaPermissions = () => invoke<MediaPermissions>("media_permissions");
 
 export const mediaOpenPrivacy = (pane: PrivacyPane) => invoke<void>("media_open_privacy", { pane });

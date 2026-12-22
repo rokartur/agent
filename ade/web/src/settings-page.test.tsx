@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { CLI_STATE_KEY, type CliCommandState } from "./desktop-ipc";
 import {
   ABOUT_KEY,
@@ -13,6 +13,7 @@ import {
 } from "./diagnostics-ipc";
 import type { SettingField, SettingsView } from "./ipc";
 import * as keysContext from "./keys-context";
+import { setPhones } from "./phones";
 import { SettingsPage } from "./settings-page";
 import { devicePreferences } from "./settings-store";
 
@@ -232,6 +233,9 @@ const current = (html: string) =>
 afterEach(() => devicePreferences.reset());
 
 describe("the settings page", () => {
+  // The whole list, Devices included; the test of Devices covers the default without it.
+  beforeEach(() => setPhones(true));
+
   test("is one region with the section navigation, a search field, a breadcrumb and one way out", () => {
     const html = render();
     expect(count(html, '<section aria-label="Settings"')).toBe(1);
@@ -256,6 +260,7 @@ describe("the settings page", () => {
       "/settings/bots",
       "/settings/tools",
       "/settings/mcp-servers",
+      "/settings/archive",
       "/settings/threads",
       "/settings/devices",
       "/settings/scheduled-tasks",
@@ -793,6 +798,11 @@ describe("the settings page", () => {
       expect(textOf(html, "settings-breadcrumb-current")).toBe("Devices");
       expect(html).toContain('id="settings-page-devices"');
     }
+    // Set aside by default: no entry, and a link to it lands on General.
+    setPhones(false);
+    const hidden = render({ initialPage: "/settings/devices" });
+    expect(textOf(hidden, "settings-breadcrumb-current")).toBe("General");
+    expect(hidden).not.toContain("/settings/devices");
   });
 
   test("Sharing & access is the client access page, where T3 Code lists it, saved on this device", () => {

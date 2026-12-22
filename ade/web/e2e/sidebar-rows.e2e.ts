@@ -2,7 +2,8 @@
 // draft and a thread, Copy, unpin and its Undo, the custom snooze, delete, the keyboard (F2, Shift+F10, focus that
 // follows a row to another shelf), search with no result, drag and drop, the settle sweep and what a restart keeps.
 // `sidebar-t3.e2e.ts` has the first gestures; `sidebar.e2e.ts` ADE's own picking, archive, chips and project menu.
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, newHome, readIndex, seedIndex, test, workspaceViewport } from "./app";
@@ -15,12 +16,13 @@ const alpha = (color: string) => {
   return numbers.length > 3 ? numbers[3]! : 1;
 };
 
-test("a draft's menu copies its folder, offers project settings in a project, and discards (BAR-21)", async ({
+test("a draft's menu copies its project path and branch, opens project settings and disables Copy without a project (BAR-21, BAR-49)", async ({
   launch,
 }) => {
   const home = newHome();
   const repo = join(home, "repo");
   mkdirSync(repo);
+  execFileSync("git", ["init", "--quiet", "--initial-branch=feature/sidebar", repo]);
   // Core's "No project": the store's scratch folder. Any other folder is a project of its own.
   const scratch = join(home, ".agents", "app", "scratch");
   mkdirSync(scratch, { recursive: true });
@@ -40,19 +42,27 @@ test("a draft's menu copies its folder, offers project settings in a project, an
   await draft("p").click({ button: "right" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem")).toHaveText(["Copy", "Project settings", "Discard draft"]);
-  await menu.getByRole("menuitem", { name: "Copy" }).hover();
-  await expect(page.getByRole("menuitem", { name: "Path", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
-
-  // No project: Copy keeps its folder, and there are no project settings to open.
-  await draft("s").click({ button: "right" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Copy", "Discard draft"]);
   const copies = await recordCopies(page);
   await menu.getByRole("menuitem", { name: "Copy" }).hover();
   await page.getByRole("menuitem", { name: "Path", exact: true }).click();
-  expect(await copies()).toEqual([scratch]);
+  await draft("p").click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Copy" }).hover();
+  await page.getByRole("menuitem", { name: "Branch", exact: true }).click();
+  await page.locator('[data-session="a"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy other" }).hover();
+  await page.getByRole("menuitem", { name: "Branch", exact: true }).click();
+  expect(await copies()).toEqual([repo, "feature/sidebar", "feature/sidebar"]);
+  await draft("p").click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Project settings" }).click();
+  const project = page.getByRole("dialog", { name: "Project settings" });
+  await expect(project).toContainText(repo);
+  await page.keyboard.press("Escape");
+  await expect(project).toHaveCount(0);
+
+  // The app's private scratch folder is not a project path.
+  await draft("s").click({ button: "right" });
+  await expect(menu.getByRole("menuitem")).toHaveText(["Copy", "Discard draft"]);
+  await expect(menu.getByRole("menuitem", { name: "Copy" })).toBeDisabled();
   await app.quit();
 });
 
@@ -213,13 +223,16 @@ test("BAR-46: the compact menu shifts up to show the last action without scrolli
   await row("c").press("Shift+F10");
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeInViewport({ ratio: 1 });
-  // The opening animation scales the menu from 96%. Wait for its final edge at 620 - 4.
+  // The opening animation scales the menu from 96%. Its place is chosen before Agent says whether "Mark unread" and
+  // "New thread on branch" (28 px each) apply, so without them its last edge is up to 56 px, and the few px of that
+  // animation, above 620 - 4.
   await expect
     .poll(async () => {
       const box = (await menu.boundingBox())!;
-      return Math.abs(box.y + box.height - 616);
+      const gap = 616 - box.y - box.height;
+      return gap >= -0.5 && gap <= 64;
     })
-    .toBeLessThanOrEqual(0.5);
+    .toBe(true);
   expect(await menu.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await page.keyboard.press("Escape");
   await expect(row("c")).toBeFocused();
@@ -237,7 +250,7 @@ test("a row that moves to a folded shelf hands focus to the row now in its place
   await app.quit();
 });
 
-test("Copy link, Thread ID and Path copy this thread's; Branch is left out without a branch (BAR-49)", async ({
+test("Copy link, Thread ID and Path copy this thread's; Branch is disabled without a branch (BAR-49)", async ({
   launch,
 }) => {
   const { app, home, row } = await threeThreads(launch);
@@ -247,7 +260,7 @@ test("Copy link, Thread ID and Path copy this thread's; Branch is left out witho
   await page.getByRole("menuitem", { name: "Copy link" }).click();
   await row("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy other" }).hover();
-  await expect(page.getByRole("menuitem", { name: "Branch", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Branch", exact: true })).toBeDisabled();
   await page.getByRole("menuitem", { name: "Thread ID" }).click();
   await row("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy other" }).hover();
@@ -390,4 +403,116 @@ test("from light to dark the open, hovered and picked rows take T3's dark tones,
   });
   expect(title).toBe(foreground);
   await app.quit();
+});
+
+test("BAR-44 keyboard focus follows a thread moving from Active to Pinned", async ({ launch }) => {
+  const { app, row } = await threeThreads(launch);
+  await row("b").focus();
+  await app.page.keyboard.press("Shift+F10");
+  await app.page.getByRole("menuitem", { name: "Pin", exact: true }).press("Enter");
+  await expect(row("b")).toHaveAttribute("data-section", "pinned");
+  await expect(row("b")).toBeFocused();
+  await app.quit();
+});
+
+test("BAR-05 hiding the only environment of a project remembers its scope and filters drafts and search", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const local = join(home, "local");
+  const remote = join(home, "orchard");
+  mkdirSync(local);
+  mkdirSync(remote);
+  // Only metadata is needed. No real host is contacted.
+  const agent = (host: string) => [join(home, "absent-agent"), "serve", "--on", host];
+  const command = agent("pear");
+  const records = [
+    session(local, "a", 9),
+    session(remote, "b", 8, { command, title: "Harvest log" }),
+    session(remote, "d", 7, { command, title: "", draft: "Harvest draft" }),
+  ];
+  seedIndex(home, records);
+  const { page, quit } = await launch(home);
+  const scope = (p: Page) => p.getByRole("button", { name: /^Project scope/ });
+  await scope(page).click();
+  await page.getByRole("option", { name: "orchard", exact: true }).click();
+  await expect.poll(() => listed(page)).toEqual(["d", "b"]);
+  await scope(page).click();
+  await page.getByRole("button", { name: "All environments" }).click();
+  // The box follows the saved setting, so it may turn a moment after the click, which `uncheck()` does not wait for.
+  await page.getByRole("checkbox", { name: "pear" }).click();
+  await expect(page.getByRole("checkbox", { name: "pear" })).not.toBeChecked();
+  await expect(scope(page)).toHaveAccessibleName("Project scope · Local");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => listed(page)).toEqual(["a"]);
+  const search = page.getByRole("searchbox", { name: "Search threads" });
+  await search.fill("Harvest");
+  await expect(page.getByRole("complementary", { name: "Sessions" }).getByRole("status")).toHaveText(
+    "No threads found",
+  );
+  await expect.poll(() => listed(page)).toEqual([]);
+  await search.fill("");
+  await quit();
+  seedIndex(home, [...records, session(local, "c", 5, { command: agent("plum") })]);
+  const next = await launch(home);
+  await expect.poll(() => listed(next.page)).toEqual(["a", "c"]);
+  await scope(next.page).click();
+  await expect(next.page.getByRole("checkbox", { name: "plum" })).toBeChecked();
+  await next.page.getByRole("checkbox", { name: "pear" }).click();
+  await expect(next.page.getByRole("checkbox", { name: "pear" })).toBeChecked();
+  await expect(scope(next.page)).toHaveAccessibleName("Project scope: orchard");
+  await next.page.keyboard.press("Escape");
+  await expect.poll(() => listed(next.page)).toEqual(["d", "b"]);
+  await next.quit();
+});
+
+test("BAR-07 pinning a project requires all its machines and survives restart outside folder mode", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "The fake host list uses a POSIX shell.");
+  const home = newHome();
+  const first = join(home, "apple"),
+    shared = join(home, "pear");
+  mkdirSync(first);
+  mkdirSync(shared);
+  const remote = (name: string) => ({ command: [join(home, "agent"), "serve", "--on", name] });
+  seedIndex(home, [
+    session(first, "a", 4),
+    session(shared, "b", 3),
+    session(shared, "c", 2, remote("east")),
+    session(shared, "d", 1, remote("west")),
+  ]);
+  const env = { PATH: home + ":" + process.env.PATH };
+  writeFileSync(
+    join(home, "agent"),
+    `#!/bin/sh
+[ "$*" = "connect --hosts" ] || exit 1
+echo "east online"
+if test -f "$HOME/ready"; then echo "west online"; else echo "west offline"; fi
+`,
+    { mode: 0o755 },
+  );
+  const scope = (p: Page) => p.getByRole("button", { name: "Project scope", exact: true });
+  const option = (p: Page) => p.getByRole("option", { name: "pear", exact: true });
+  const order = (p: Page) => p.locator('[role="option"] .sb-scope-name').filter({ hasText: /^(apple|pear)$/ });
+  const { page, quit } = await launch(home, env);
+  await scope(page).click();
+  await expect(order(page)).toHaveText(["apple", "pear"]);
+  await option(page).hover();
+  const pin = option(page).getByRole("button", { name: "Pin project", exact: true });
+  await pin.click();
+  await expect(page.getByText("Connect every machine for this project before changing its pin.")).toBeAttached();
+  await expect(order(page)).toHaveText(["apple", "pear"]);
+  writeFileSync(join(home, "ready"), "");
+  await pin.click();
+  await expect(order(page)).toHaveText(["pear", "apple"]);
+  await page.keyboard.press("Escape");
+  await quit();
+  const next = await launch(home, env);
+  await scope(next.page).click();
+  await expect(order(next.page)).toHaveText(["pear", "apple"]);
+  await option(next.page).hover();
+  await option(next.page).getByRole("button", { name: "Unpin project" }).click();
+  await expect(order(next.page)).toHaveText(["apple", "pear"]);
+  await next.quit();
 });

@@ -2,18 +2,43 @@
 // settings page takes them over: `loadPrefs` and `savePrefs` are the only two places that know where they are kept.
 import { useSyncExternalStore } from "react";
 
+export const unloadTimes = ["immediately", "min_2", "min_5", "min_10", "min_15", "hour_1", "never"] as const;
 export type MediaPrefs = {
+  speechAcceleration: "auto" | "cpu" | "gpu:default";
+  speechModelUnloadTimeout: (typeof unloadTimes)[number];
+  speechStreaming: boolean;
+  speechSilenceFiltering?: boolean;
+  speechRemoveFillerWords?: boolean;
+  speechPostProcessingModelSelection?: string;
+  speechPostProcessingPrompt?: string;
+  speechCorrectionWord?: string;
+  voiceMicrophones?: string[];
   /** A dictation engine of `voiceStatus`, or "auto" for the app's choice. */
   voiceEngine: string;
+  rawAudio: boolean;
+  speechTranslateToEnglish: boolean;
+  voiceShortcutMode: "auto" | "hold" | "toggle";
   /** One of T3 Code's read-aloud speeds: 0.75, 1, 1.25, 1.5. */
   readAloudRate: number;
+  readAloudVoice?: string;
   skipCodeBlocks: boolean;
 };
 
 export type PrefsStorage = Pick<Storage, "getItem" | "setItem">;
 
 export const PREFS_KEY = "agent.media.prefs.v1";
-export const DEFAULT_PREFS: MediaPrefs = { voiceEngine: "auto", readAloudRate: 1, skipCodeBlocks: true };
+export const DEFAULT_PREFS: MediaPrefs = {
+  speechAcceleration: "auto",
+  speechModelUnloadTimeout: "min_15",
+  speechStreaming: true,
+  voiceMicrophones: [],
+  speechTranslateToEnglish: false,
+  voiceShortcutMode: "auto",
+  voiceEngine: "auto",
+  rawAudio: false,
+  readAloudRate: 1,
+  skipCodeBlocks: true,
+};
 
 const RATES = [0.75, 1, 1.25, 1.5];
 const listeners = new Set<() => void>();
@@ -36,7 +61,35 @@ export function loadPrefs(storage: PrefsStorage | null = deviceStorage()): Media
     saved = null;
   }
   const own = saved && typeof saved === "object" && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {};
+  const cleanup: Partial<MediaPrefs> = {};
+  if (typeof own.speechSilenceFiltering === "boolean") cleanup.speechSilenceFiltering = own.speechSilenceFiltering;
+  if (typeof own.speechRemoveFillerWords === "boolean") cleanup.speechRemoveFillerWords = own.speechRemoveFillerWords;
+  if (typeof own.speechPostProcessingModelSelection === "string")
+    cleanup.speechPostProcessingModelSelection = own.speechPostProcessingModelSelection.slice(0, 180);
+  if (typeof own.speechPostProcessingPrompt === "string")
+    cleanup.speechPostProcessingPrompt = own.speechPostProcessingPrompt.slice(0, 2048);
+  if (typeof own.speechCorrectionWord === "string")
+    cleanup.speechCorrectionWord = own.speechCorrectionWord.slice(0, 64);
   return {
+    ...cleanup,
+    ...(typeof own.readAloudVoice === "string" && own.readAloudVoice && own.readAloudVoice.length <= 2048
+      ? { readAloudVoice: own.readAloudVoice }
+      : {}),
+    speechAcceleration:
+      own.speechAcceleration === "cpu" || own.speechAcceleration === "gpu:default" ? own.speechAcceleration : "auto",
+    speechModelUnloadTimeout: unloadTimes.find((t) => t === own.speechModelUnloadTimeout) ?? "min_15",
+    speechStreaming: own.speechStreaming !== false,
+    voiceMicrophones: Array.isArray(own.voiceMicrophones)
+      ? [
+          ...new Set(
+            own.voiceMicrophones.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length <= 512),
+          ),
+        ].slice(0, 128)
+      : [],
+    voiceShortcutMode:
+      own.voiceShortcutMode === "hold" || own.voiceShortcutMode === "toggle" ? own.voiceShortcutMode : "auto",
+    speechTranslateToEnglish: own.speechTranslateToEnglish === true,
+    rawAudio: own.rawAudio === true,
     voiceEngine: typeof own.voiceEngine === "string" && own.voiceEngine ? own.voiceEngine : DEFAULT_PREFS.voiceEngine,
     readAloudRate:
       typeof own.readAloudRate === "number" && RATES.includes(own.readAloudRate)

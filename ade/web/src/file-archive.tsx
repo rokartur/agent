@@ -246,7 +246,7 @@ export function ArchiveRows({
                           type="button"
                           aria-label={"Open " + entry.name}
                           title={entry.name}
-                          className="flex w-full scroll-mt-8 items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset"
+                          className="flex w-full scroll-mt-8 items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:[--focus-outline-offset:-2px]"
                           onClick={(event) => {
                             if (entry.folder) return enter(entry.name);
                             origin.current = event.currentTarget;

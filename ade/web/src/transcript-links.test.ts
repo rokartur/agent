@@ -1,6 +1,6 @@
 // Links in a reply: what a click opens and what the link menu offers (CHAT-49, CHAT-50).
 import { expect, test } from "vitest";
-import { clickTarget, linkKind, linkMenu } from "./transcript-links";
+import { clickTarget, linkKind, linkMenu, panelLinks } from "./transcript-links";
 
 test("a link is a web, mail, session, file, app or anchor link; a script or data link is blocked", () => {
   expect(linkKind("https://example.com/a")).toBe("web");
@@ -41,4 +41,12 @@ test("only a web link has the menu, and the integrated browser only when the win
   expect(linkMenu("javascript:alert(1)", true)).toEqual([]);
   expect(linkMenu("mailto:me@example.com", true)).toEqual([]);
   expect(linkMenu("src/a.ts", true)).toEqual([]);
+});
+
+test("links in plain command replies keep paired parentheses and leave trailing punctuation outside", () => {
+  const text = "read (https://a.test/p_(q)).\n<http://b.test/path?x=3>, javascript:foo file:///tmp/a https://.";
+  expect(panelLinks(text)).toEqual([
+    { start: 6, url: "https://a.test/p_(q)" },
+    { start: text.indexOf("http:"), url: "http://b.test/path?x=3" },
+  ]);
 });

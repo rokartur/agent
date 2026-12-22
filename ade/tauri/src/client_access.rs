@@ -27,7 +27,7 @@ mod qr;
 mod scope;
 mod secret;
 mod server;
-mod uploads;
+pub(crate) mod uploads;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -180,6 +180,14 @@ impl ClientAccess {
         ClientAccess { context: api::Context::new(root), running: Mutex::default(), problem: Mutex::default() }
     }
 
+    pub fn apply_policy(&self, policy: &ade_core::policy::Policy) -> Result<(), String> {
+        if !policy.allows("remote") {
+            // Revoke pairings before starting the listener, even if a later policy allows new devices.
+            self.context.access.lock().unwrap().restrict(self.context.now(), &policy.owner())?;
+        }
+        Ok(())
+    }
+
     fn view(&self) -> ClientAccessView {
         let running = self.running.lock().unwrap().is_some();
         let connected = self.context.hub.connected();
@@ -238,10 +246,21 @@ impl ClientAccess {
         }
     }
 
+    /// Prevent a concurrent client access request from starting the listener during the switch.
+    pub(crate) fn with_listener_off<T>(&self, change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let running = self.running.lock().unwrap();
+        if running.is_some() || self.context.access.lock().unwrap().enabled() {
+            return Err("Turn off client access before turning on Remote only.".into());
+        }
+        change()
+    }
+
     /// Starts the listener on the kept port, or on one the system picks the first time. Client access is saved as on
     /// only once it listens.
     fn listen(&self, app: &AppHandle) -> Result<(), String> {
+        let root = app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().root.clone();
         let mut running = self.running.lock().unwrap();
+        crate::environments::require_local_host(&root)?;
         if running.is_some() {
             return Ok(());
         }
@@ -514,9 +533,145 @@ pub async fn client_access_rename(app: AppHandle, state: State<'_, ClientAccess>
     Ok(changed(&app, &state))
 }
 
+/// Local commands can request review, list or remove access. Only the window can grant it.
+#[cfg(unix)]
+#[derive(serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PairReview {
+    label: String,
+    scopes: Vec<String>,
+    address: Option<String>,
+}
+
+#[cfg(unix)]
+impl PairReview {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut label = None;
+        let mut scopes = Vec::new();
+        let mut address = None;
+        for pair in args.chunks(2) {
+            let [flag, value] = pair else { return Err("Expected a value after each pairing option.".into()) };
+            if value.is_empty() || value.starts_with("--") {
+                return Err("Missing pairing option value.".into());
+            }
+            match flag.as_str() {
+                "--label" if label.is_none() => label = Some(value.clone()),
+                "--scope" => scopes.push(value.clone()),
+                "--address" if address.is_none() => address = Some(value.clone()),
+                _ => return Err("Usage: pair [--scope PERMISSION]… [--label NAME] [--address ORIGIN]".into()),
+            }
+        }
+        let review = Self { label: label.unwrap_or_default(), scopes, address };
+        review.validate()?;
+        Ok(review)
+    }
+    fn validate(&self) -> Result<Vec<scope::Scope>, String> {
+        if self.label.chars().any(char::is_control) || self.label.chars().count() > model::LABEL_MAX {
+            return Err("Use a one-line label of up to 80 characters.".into());
+        }
+        scope::chosen(&self.scopes).map_err(|_| "Unknown pairing scope. Use pair --help to see available permissions.".into())
+    }
+    fn show(self, app: &AppHandle, state: &ClientAccess) -> Result<serde_json::Value, String> {
+        let scopes = self.validate()?;
+        let view = state.view();
+        if !view.running || view.locked {
+            return Err("Turn on client access in Sharing & access first.".into());
+        }
+        let address = self.address.unwrap_or_default();
+        if !address.is_empty() && !view.addresses.iter().any(|a| a.origin == address) {
+            return Err("Choose an address already listed in Sharing & access.".into());
+        }
+        let request = serde_json::json!({"label":self.label,"scopes":scopes,"address":address});
+        app.emit_to(tauri::EventTarget::webview("main"), "review-client-pairing", request).map_err(|_| "Cannot request pairing in the main window.")?;
+        crate::desktop::raise(app);
+        Ok(serde_json::json!({"requested":true,"message":"Review the permissions in the Agent window. No pairing code was issued by this command."}))
+    }
+}
+
+#[cfg(unix)]
+#[derive(serde::Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OwnerRequest {
+    McpUrl,
+    Review(PairReview),
+    Pairings,
+    Sessions,
+    Cancel(String),
+    Revoke(String),
+}
+
+#[cfg(unix)]
+impl OwnerRequest {
+    fn valid(id: &str) -> bool {
+        id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+    }
+
+    pub fn review(args: &[String]) -> Result<Self, String> {
+        PairReview::parse(args).map(Self::Review)
+    }
+
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        match args {
+            [area, op] if area == "pairing" && op == "list" => Ok(Self::Pairings),
+            [area, op] if area == "session" && op == "list" => Ok(Self::Sessions),
+            [area, op, id] if area == "pairing" && op == "revoke" && Self::valid(id) => Ok(Self::Cancel(id.clone())),
+            [area, op, id] if area == "session" && op == "revoke" && Self::valid(id) => Ok(Self::Revoke(id.clone())),
+            _ => Err("Usage: auth <pairing|session> <list|revoke ID>".into()),
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn owner_request(app: &AppHandle, command: OwnerRequest) -> Result<serde_json::Value, String> {
+    use serde_json::json;
+    let state = app.state::<ClientAccess>();
+    let now = state.context.now();
+    let id = match command {
+        OwnerRequest::McpUrl => {
+            let view = state.view();
+            if !view.enabled || !view.running || view.locked || view.local.is_empty() {
+                return Err("Turn on client access in Agent before requesting the MCP URL.".into());
+            }
+            // Configured public addresses require a separate route. Only this listener is known to be up.
+            return Ok(json!({"url": format!("{}/mcp", view.local), "connect": false}));
+        }
+        OwnerRequest::Review(review) => return review.show(app, &state),
+        OwnerRequest::Pairings => return Ok(json!(state.view().pairings)),
+        OwnerRequest::Sessions => return Ok(json!(state.view().clients)),
+        OwnerRequest::Cancel(id) | OwnerRequest::Revoke(id) if !OwnerRequest::valid(&id) => return Err("Invalid client or pairing ID.".into()),
+        OwnerRequest::Cancel(id) => {
+            let mut access = state.context.access.lock().unwrap();
+            if access.pairing(&id, now).is_none() {
+                return Err("No such pending pairing.".into());
+            }
+            access.cancel_pairing(&id);
+            id
+        }
+        OwnerRequest::Revoke(id) => {
+            if !state.context.access.lock().unwrap().revoke(&id, now)? {
+                return Err("No such paired client.".into());
+            }
+            state.context.drop_client(&id, hub::End::Revoked);
+            id
+        }
+    };
+    let _ = app.emit(CHANGED, ());
+    Ok(json!({"revoked":id}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_pairing_defaults_to_read_only_and_refuses_terminal_access() {
+        let review = PairReview::parse(&[]).unwrap();
+        assert_eq!(review.validate().unwrap(), [scope::Scope::Read]);
+        for invalid in [vec!["--scope", "terminal:operate"], vec!["--label", "a", "--label", "b"], vec!["--scope"], vec!["--label", "two\nlines"], vec!["--scope", "unsupported"]] {
+            assert!(PairReview::parse(&invalid.into_iter().map(str::to_string).collect::<Vec<_>>()).is_err());
+        }
+    }
 
     const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/client-access-bindings.ts");
 

@@ -511,7 +511,7 @@ def _submit_match(rf: RustFile):
     body = rf.fn_body("submit")
     if not body:
         return None, None
-    m = re.compile(r"\bmatch\s+name\s*\{").search(rf.skel, body[0], body[1])
+    m = re.compile(r"(?m)^[ \t]*match\s+name\s*\{").search(rf.skel, body[0], body[1])
     return body, (m.end() - 1 if m else None)
 
 
@@ -523,6 +523,12 @@ def extract_aliases_and_dynamic(x: Extract, builtin: list[str]) -> None:
     handled = {}
     for m in re.finditer(r'command_args\(&text,\s*"/([^"]+)"\)', rf.code[body[0] : body[1]]):
         handled.setdefault(m.group(1), body[0] + m.start(1))
+    # Newer CLIs normalize aliases before dispatch. Include the input names
+    # but never mistake the normalization match for the actual handlers.
+    for m in re.compile(r"\blet\s+name\s*=\s*match\s+name\s*\{").finditer(rf.skel, body[0], open_index):
+        for start, arrow, _, _ in rf.arms(m.end() - 1):
+            for at, _, alias in rf.strings_in(start, arrow):
+                handled.setdefault(alias, at)
     for pattern_start, arrow, _, _ in rf.arms(open_index):
         pattern = rf.code[pattern_start:arrow]
         guard = ""
@@ -555,9 +561,16 @@ def extract_aliases_and_dynamic(x: Extract, builtin: list[str]) -> None:
         x.add("dyncmd:!<command>", rf.where(body[0] + text.index("strip_prefix('!')")))
         if "starts_with('!')" in text:
             x.add("dyncmd:!!<command>", rf.where(body[0] + text.index("starts_with('!')")))
-    for needle, key in (("stopped_by", "<stop phrase>"), ("mentions_ultracode", "<ultracode>")):
-        if needle in text:
-            x.add(f"dyncmd:{key}", rf.where(body[0] + text.index(needle)))
+    # Follow the helper shared by the terminal and the window only if submit calls it.
+    stop = rf.skel.find("modes::stopped_by(", *body)
+    if stop < 0 and "self.stop_requested_modes(" in rf.skel[body[0] : body[1]]:
+        helper = rf.fn_body("stop_requested_modes")
+        if helper:
+            stop = rf.skel.find("modes::stopped_by(", *helper)
+    if stop >= 0:
+        x.add("dyncmd:<stop phrase>", rf.where(stop))
+    if "mentions_ultracode" in text:
+        x.add("dyncmd:<ultracode>", rf.where(body[0] + text.index("mentions_ultracode")))
 
 
 def _resolve_list(x: Extract, expr: str) -> list[str]:
@@ -653,6 +666,13 @@ def extract_cli(x: Extract) -> None:
         if "::" in handler:
             module, fn = handler.rsplit("::", 1)
             path = f"cli/src/{module.replace('::', '/')}.rs"
+            module_dir = path.removesuffix(".rs")
+            if not x.repo.exists(path) and x.repo.exists(f"{module_dir}/mod.rs"):
+                path = f"{module_dir}/mod.rs"
+                # A directory module may re-export its CLI handler from a child.
+                exported = re.search(rf"\buse (\w+)::{re.escape(fn)};", x.repo.rust(path).code)
+                if exported:
+                    path = f"{module_dir}/{exported.group(1)}.rs"
         else:
             path, fn = "cli/src/main.rs", handler
         if not x.repo.exists(path):
@@ -897,14 +917,21 @@ def hotkey_entries(repo: Repo) -> list[tuple[str, str, str, str, int]]:
     out = []
     code = rf.code[body[0] : body[1]]
     groups = [(m.start(), m.group(1)) for m in re.finditer(r'\(\s*"([^"]+)",\s*&\[', code)]
+    # Labels can differ on macOS, Windows, or both. Preserve the fallback
+    # label for Linux and the separate Windows binding in the registry.
     entry = re.compile(
-        r'\(\s*(?:if\s+cfg!\(target_os\s*=\s*"macos"\)\s*\{\s*"([^"]*)"\s*\}\s*else\s*\{\s*"([^"]*)"\s*\}|"([^"]*)"),\s*"([^"]*)"\s*,?\s*\)'
+        r'\(\s*(?:'
+        r'(?:if\s+cfg!\(target_os\s*=\s*"macos"\)\s*\{\s*"(?P<mac>[^"]*)"\s*\}\s*else\s*)?'
+        r'(?:if\s+cfg!\(windows\)\s*\{\s*"(?P<win>[^"]*)"\s*\}\s*else\s*)?'
+        r'\{\s*"(?P<default>[^"]*)"\s*\}|"(?P<all>[^"]*)"),\s*"(?P<action>[^"]*)"\s*,?\s*\)'
     )
     for m in entry.finditer(code):
         group = [g for start, g in groups if start < m.start()]
-        mac, other, both, action = m.groups()
-        mac = mac if mac is not None else both
-        other = other if other is not None else both
+        other = m["all"] or m["default"]
+        mac = m["mac"] or other
+        if m["win"] is not None:
+            other += " ~ Windows: " + m["win"]
+        action = m["action"]
         out.append((group[-1] if group else "", mac, other, action, body[0] + m.start()))
     return out
 
@@ -1445,8 +1472,10 @@ ENV_NAME = r"[A-Z0-9]+(?:_[A-Z0-9]+)+|[A-Z]{2,}"
 # `env::var(<identifier>)` sites whose names come from data, not from the code. The check fails on any other site it
 # cannot resolve, and on an entry here that no longer matches a site.
 ENV_DYNAMIC = {
+    ("cli/src/mcp/oauth.rs", "key"): "nazwa MCP_* wskazana przez oauth.clientSecret w konfiguracji użytkownika",
     ("cli/src/tools/shell_snapshot.rs", "key"): "zmienne z migawki powłoki użytkownika, nazwy dowolne",
     ("cli/src/mcp/config.rs", "key"): "`${NAZWA}` i `${NAZWA:-domyślna}` w konfiguracji serwera MCP, nazwy z pliku użytkownika",
+    ("cli/src/mcp/gateway.rs", "key"): "te same odwołania `${NAZWA}` w nagłówkach serwera MCP",
 }
 
 
@@ -1525,6 +1554,8 @@ def extract_env(x: Extract) -> None:
                 if named:
                     for c in re.finditer(r"\b" + re.escape(named.group(1)) + r'\(\s*"(' + ENV_NAME + r')"', rf.code):
                         found.append((rf, c.group(1), c.start(1)))
+                    for c in re.finditer(r"\b(\w+)\(\s*" + re.escape(named.group(1)) + r"\s*\)", rf.skel[closure:]):
+                        found.extend(fn_param_calls(c.group(1)))
                 else:
                     head = rf.code[stmt + 1:closure]
                     for c in re.finditer(r'"(' + ENV_NAME + r')"', head):
@@ -1536,8 +1567,17 @@ def extract_env(x: Extract) -> None:
                     if not found and callee:
                         found = fn_param_calls(callee.group(1))
             else:
+                # Follow literal lists only inside the loop that binds this variable.
+                for loop in re.finditer(r"\bfor\s+" + re.escape(ident) + r"\s+in\s+\[([^\]]*)\]\s*\{", rf.skel[:pos]):
+                    if rf.match_brace(loop.end() - 1) > pos:
+                        for at, _, value in rf.strings_in(*loop.span(1)):
+                            if re.fullmatch(ENV_NAME, value):
+                                found.append((rf, value, at))
                 fn = enclosing_fn(rf, pos)
                 if fn and ident in _param_names(fn[1]):
+                    if _param_names(fn[1])[0] == ident:
+                        for c in re.finditer(r"\b" + re.escape(fn[0]) + r'\(\s*"(' + ENV_NAME + r')"', rf.code):
+                            found.append((rf, c.group(1), c.start(1)))
                     for other in files:
                         for c in re.finditer(r"\b" + re.escape(ident) + r'\s*:\s*"(' + ENV_NAME + r')"', other.code):
                             found.append((other, c.group(1), c.start(1)))
@@ -2201,11 +2241,13 @@ def git(root: Path, *args: str) -> str:
 
 def provenance(root: Path, binary: Path, home: Path) -> list[str]:
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    status = git(root, "status", "--porcelain")
+    revision = git(root, "rev-parse", "HEAD")
+    status = git(root, "status", "--porcelain") if revision else ""
     return [
         f"- Data: {datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
         f"- Program: `{binary}` (sha256 `{digest[:16]}…`)",
-        f"- Rewizja: `{git(root, 'rev-parse', 'HEAD')}` + {len(status.splitlines())} zmienionych lub nieśledzonych ścieżek w drzewie roboczym",
+        f"- Rewizja: `{revision}` + {len(status.splitlines())} zmienionych lub nieśledzonych ścieżek w drzewie roboczym"
+        if revision else "- Rewizja niedostępna w kopii bez metadanych Git.",
         f"- HOME testowy: `{home}` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin",
     ]
 

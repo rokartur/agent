@@ -92,8 +92,7 @@ pub fn pause(values: &Values, power: &Power) -> Pause {
 pub struct Schedule {
     /// Seconds between the fetches of automatic pull; 0 while the profile turns the repeat off or a pause holds.
     pub git_fetch_seconds: u32,
-    /// Seconds between health checks of the agent providers; 0 while they are off or a pause holds. No check is paced
-    /// by it yet.
+    /// Seconds between health checks of the agent providers; 0 while they are off or a pause holds.
     pub health_check_seconds: u32,
     /// Seconds this answer is good for; 0 when the profile pauses for nothing, so no reading can change it.
     pub power_check_seconds: u32,

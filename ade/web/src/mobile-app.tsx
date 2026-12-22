@@ -36,7 +36,7 @@ import { installKeyCommands, installReturnKey, createKeyboardWatch, isApple, sho
 import { PairScreen } from "./mobile-pair";
 import { prefs } from "./mobile-prefs";
 import { back, go, hashOf, useScreen, type Screen } from "./mobile-routes";
-import { SECURITY_NOTES, securityOf } from "./mobile-pairing";
+import { SECURITY_NOTES, computerOrigin, securityOf } from "./mobile-pairing";
 import {
   ago,
   connectionLabel,
@@ -50,7 +50,7 @@ import { copyText } from "./mobile-ui";
 import { SessionScreen } from "./mobile-session";
 import { ShareInbox } from "./mobile-share";
 import { sendAllTaps, ThreadWidgetCard } from "./mobile-widget-view";
-import { TransportError } from "./mobile-transport";
+import { canOperate, TransportError } from "./mobile-transport";
 import { WidgetCardOnDevice } from "./widgets-card";
 
 const PrsScreen = lazy(async () => ({ default: (await import("./mobile-prs")).PrsScreen }));
@@ -207,6 +207,7 @@ const NAV: { label: string; icon: IconName; screen: Screen; match: Screen["name"
 ];
 
 function Shell() {
+  const canCreate = canOperate(useKnown(), "start_session");
   const screen = useScreen();
   const wide = useMedia(WIDE);
   const [listShown, setListShown] = useState(true);
@@ -216,13 +217,13 @@ function Shell() {
   useEffect(() => {
     const take = () => {
       if (!/[?&]new=1\b/.test(location.hash)) return;
-      setCreating(true);
+      if (canCreate) setCreating(true);
       go({ name: "home" }, true);
     };
     take();
     addEventListener("hashchange", take);
     return () => removeEventListener("hashchange", take);
-  }, []);
+  }, [canCreate]);
   const { toast } = useToastStack();
   const apple = useMemo(() => isApple(navigator.platform, navigator.userAgent), []);
   const view = useHomeView();
@@ -257,6 +258,7 @@ function Shell() {
             setPalette(true);
             return true;
           case "newTask":
+            if (!canCreate) return false;
             setCreating(true);
             return true;
           case "find": {
@@ -287,17 +289,20 @@ function Shell() {
               }),
             );
             return true;
-          case "cycleHost":
-            toast({
-              type: "info",
-              title: "One computer per address",
-              description: "This app talks to the computer that serves it. Open another computer's address to use it.",
-            });
+          case "cycleHost": {
+            const next = computerOrigin(prefs.getState().nextComputer, location.origin);
+            if (next) {
+              location.assign(next + "/mobile.html" + (creating ? "#/?new=1" : ""));
+              return true;
+            }
+            setCreating(false);
+            toast({ type: "info", title: "Set the next computer address to switch computers" });
             go({ name: "settings", page: "connection" });
             return true;
+          }
         }
       }),
-    [apple, screen, wide, sessionId, toast],
+    [apple, screen, wide, sessionId, toast, creating, canCreate],
   );
 
   const main = (
@@ -346,7 +351,7 @@ function Shell() {
         session={sessionId}
         create={() => setCreating(true)}
       />
-      <NewSession open={creating} close={() => setCreating(false)} />
+      <NewSession open={creating && canCreate} close={() => setCreating(false)} />
       <ShareInbox />
     </div>
   );
@@ -552,8 +557,9 @@ type PaletteProps = {
 /** T3's palette: actions and sessions, `>` for actions only; sessions whose messages hold the words come last. */
 function MobilePalette({ open, close, rows, apple, session, create }: PaletteProps) {
   const [found, setFound] = useState<CommandItem[]>([]);
+  const canCreate = canOperate(useKnown(), "start_session");
   const actions: (CommandItem & { run: () => void })[] = [
-    { id: "new", label: "New session", shortcut: shortcutLabel("newTask", apple), run: create },
+    ...(canCreate ? [{ id: "new", label: "New session", shortcut: shortcutLabel("newTask", apple), run: create }] : []),
     { id: "home", label: "Sessions", run: () => go({ name: "home" }) },
     {
       id: "prs",

@@ -180,6 +180,20 @@ describe("the list", () => {
       max_mode: "",
     };
     expect(providerAgents(view)).toEqual([{ name: "Codex", command: ["codex", "app-server"] }]);
+    const local = entry({
+      name: "Local",
+      id: "custom:Local",
+      command: ["acp"],
+      enabled: false,
+      project_enabled: { "/work": true },
+    });
+    const enabled = entry({ project_enabled: { "/work": false } });
+    expect(providerAgents({ ...view, providers: [local, enabled] }, "/work")).toEqual([
+      { name: "Local", command: ["acp"] },
+    ]);
+    expect(providerAgents({ ...view, providers: [local, enabled] }, "/else")).toEqual([
+      { name: "Codex", command: ["codex", "app-server"] },
+    ]);
   });
 
   test("arrows, Home and End move within the list and other keys do nothing", () => {

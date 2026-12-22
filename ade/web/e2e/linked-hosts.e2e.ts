@@ -4,7 +4,8 @@
 // address with a code made there. Nothing is discovered: each address is the one the test reads from the other app.
 // Sessions are seeded records whose agent is the app's own stand-in (`--fake-agent`), and nothing outside the test's
 // homes is read or written.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
@@ -170,6 +171,49 @@ test("off until the owner turns it on; a computer links to another with a code m
     .analyze();
   expect(axe.violations).toEqual([]);
 
+  const target = map.getByRole("button", { name: /^Build box\./ });
+  const find = part.getByPlaceholder("Find a computer");
+  await find.fill("build");
+  await find.press("Enter");
+  await expect(target).toBeFocused();
+  await find.fill("");
+  await part.getByRole("button", { name: "Fit the map to view" }).click();
+  await map.scrollIntoViewIfNeeded();
+  const background = () => map.evaluate((node) => [node.style.backgroundSize, node.style.backgroundPosition]);
+  const fit = await background();
+  await part.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(background).not.toEqual(fit);
+  await target.press("0");
+  await expect.poll(background).toEqual(fit);
+  const surface = (await map.boundingBox())!;
+  const mouse = a.page.mouse;
+  async function dragAcross(select: boolean) {
+    await mouse.move(surface.x + 8, surface.y + 8);
+    if (select) await a.page.keyboard.down("Shift");
+    await mouse.down();
+    await mouse.move(surface.x + surface.width - 8, surface.y + surface.height - 8, { steps: 8 });
+    await mouse.up();
+    if (select) await a.page.keyboard.up("Shift");
+  }
+  await dragAcross(false);
+  await expect.poll(background).not.toEqual(fit);
+  await target.press("0");
+  await expect.poll(background).toEqual(fit);
+  await dragAcross(true);
+  await expect(target).toHaveAttribute("aria-pressed", "true");
+  await target.press("Space");
+  await expect(target).toHaveAttribute("aria-pressed", "false");
+  const plus = map.getByRole("button", { name: "Link a computer to this one" });
+  await plus.hover();
+  await mouse.down();
+  const box = (await target.boundingBox())!;
+  await mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
+  await mouse.up();
+  const relink = a.page.getByRole("dialog", { name: "Link Build box" });
+  await expect(relink.getByLabel("Address")).toHaveValue(local);
+  await a.page.keyboard.press("Escape");
+  await expect(relink).toHaveCount(0);
+
   // HOST-09: revoked there, the link ends here at the next look, and Forget removes it.
   const linkedHere = shared.getByRole("list", { name: "Linked to this computer" });
   await linkedHere.getByRole("button", { name: `Revoke ${inbound[0].label}` }).click();
@@ -245,6 +289,17 @@ test("a link sends text, never a command; read only starts nothing; off there re
   const listed = await call<{ sessions: { id: string }[]; started: string[] }>(a.page, "linked_hosts_sessions", { id });
   expect(listed.sessions.map((session) => session.id)).toEqual(["b1"]);
   expect(listed.started).toEqual([]);
+  // BAR-68: read-only links expose only warning codes and episode times, never local process data.
+  const report = await call<{ notices: { kind: string; since: number | null }[]; agents: unknown[] }>(
+    a.page,
+    "host_pressure",
+    { link: id },
+  );
+  expect(report).toEqual({ notices: expect.any(Array), agents: [] });
+  for (const n of report.notices) {
+    expect(Object.keys(n).sort()).toEqual(["kind", "since"]);
+    expect(["memory", "disk", "cpu", "io"]).toContain(n.kind);
+  }
 
   // Off there: asked first in the window, then every call from here is refused at once; on again, it answers.
   const shared = await openEnvironments(b.page);
@@ -254,9 +309,115 @@ test("a link sends text, never a command; read only starts nothing; off there re
   await off.getByRole("button", { name: "Turn off" }).click();
   await expect(off).toHaveCount(0);
   expect(await refused(a.page, "linked_hosts_sessions", { id })).not.toBe("");
+  expect(await refused(a.page, "host_pressure", { link: id })).not.toBe("");
   expect((await view(b.page)).inbound, "the links stay").toHaveLength(1);
   await call(b.page, "linked_hosts_enable", { enabled: true });
   expect(await refused(a.page, "linked_hosts_sessions", { id })).toBe("");
+  await a.quit();
+  await b.quit();
+});
+
+test("HOST-05: offline and live environment names preserve an alias across routes", async ({ launch }) => {
+  const here = newHome();
+  const there = seeded();
+  const name = (...args: string[]) => {
+    const result = spawnSync(process.env.ADE_APP!, ["environment", "name", ...args], {
+      env: { HOME: there, CFFIXED_USER_HOME: there, TMPDIR: join(there, "tmp"), PATH: process.env.PATH },
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  name("  Rendering  ");
+  expect(name()).toBe("Rendering");
+  const a = await launch(here);
+  const b = await launch(there);
+  const local = await sharing(b.page);
+  for (const app of [a, b]) await call(app.page, "linked_hosts_enable", { enabled: true });
+  const ticket = await call<InvitationTicket>(b.page, "linked_hosts_invite", { label: "", access: "auto", pr: "off" });
+  await call(a.page, "linked_hosts_link", { address: local, code: ticket.code, access: "auto", pr: "off", back: null });
+  const part = await openEnvironments(a.page);
+  const row = part.getByRole("listitem", { name: "Rendering" });
+  const other = local.replace("127.0.0.1", "localhost");
+  await row.getByLabel("Another address of Rendering").fill(other);
+  await row.getByRole("button", { name: "Add route" }).click();
+  await expect(row.getByRole("list", { name: "Routes to Rendering" }).getByRole("listitem")).toHaveCount(2);
+  const [link] = (await view(a.page)).links;
+  await call(a.page, "linked_hosts_describe", { id: link.id, name: "Studio", icon: "server" });
+  name("Animation");
+  expect((await view(b.page)).name).toBe("Animation");
+  const check = () => call<View>(a.page, "linked_hosts_check");
+  expect((await check()).links[0]).toMatchObject({
+    own_label: "Animation",
+    label: "Studio",
+    icon: "server",
+    status: "reachable",
+  });
+  name("--reset");
+  const reset = (await view(b.page)).name;
+  expect(reset).not.toBe("Animation");
+  expect((await check()).links[0]).toMatchObject({ own_label: reset, label: "Studio", icon: "server" });
+  await a.quit();
+  await b.quit();
+});
+
+test("HOST-09: environment link --from keeps existing links and reports failures without disclosing codes", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "The owner command uses a user-owned Unix socket.");
+  const here = seeded(),
+    there = seeded(),
+    a = await launch(here),
+    b = await launch(there);
+  const local = await sharing(b.page);
+  await call(b.page, "linked_hosts_enable", { enabled: true });
+  const ticket = await call<InvitationTicket>(b.page, "linked_hosts_invite", {
+    label: "Test",
+    access: "read-only",
+    pr: "off",
+  });
+  const text = "# comment\n\n" + local + " " + ticket.code + "\n";
+  const filename = join(here, "batch.txt");
+  writeFileSync(filename, text, { mode: 0o600 });
+  const env = { HOME: here, CFFIXED_USER_HOME: here, TMPDIR: join(here, "tmp"), PATH: process.env.PATH };
+  const link = (from: string, ssh = false, input = text) => {
+    const result = spawnSync(process.env.ADE_APP!, ["environment", "link", "--access", "read-only", "--from", from], {
+      input,
+      encoding: "utf8",
+      env: ssh ? { ...env, SSH_TTY: "test" } : env,
+      timeout: 15000,
+    });
+    expect((result.stdout + result.stderr).includes(ticket.code)).toBe(false);
+    expect((result.stdout + result.stderr).includes(local)).toBe(false);
+    return result;
+  };
+  expect(link(filename).status).toBe(1);
+  await call(a.page, "linked_hosts_enable", { enabled: true });
+  expect(link(filename, true).status).toBe(1);
+  expect(link("-", false, "# no addresses\n").status).toBe(1);
+  expect(link("-", false, "x".repeat(65536)).status).toBe(1);
+  expect((await view(a.page)).links).toHaveLength(0);
+  const ok = link(filename);
+  expect(ok.status, ok.stderr).toBe(0);
+  expect(JSON.parse(ok.stdout)).toMatchObject({ ok: true, reports: [{ line: 3, outcome: "linked" }] });
+  const kept = link("-");
+  expect(JSON.parse(kept.stdout)).toMatchObject({ ok: true, reports: [{ line: 3, outcome: "kept" }] });
+  const partial = link("-", false, text + "bad\n");
+  expect(partial.status).toBe(1);
+  expect(JSON.parse(partial.stdout)).toMatchObject({
+    ok: false,
+    reports: [
+      { line: 3, outcome: "kept" },
+      { line: 4, outcome: "failed" },
+    ],
+  });
+  const one = (await view(a.page)).links;
+  expect(one).toHaveLength(1);
+  expect(one[0].access).toBe("read-only");
+  expect((await view(b.page)).inbound).toHaveLength(1);
+  await call(a.page, "linked_hosts_forget", { id: one[0].id });
+  expect((await view(a.page)).links).toHaveLength(0);
   await a.quit();
   await b.quit();
 });

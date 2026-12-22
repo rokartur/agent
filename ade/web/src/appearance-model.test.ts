@@ -78,6 +78,7 @@ describe("the rows a link or a settings search result asks for", () => {
     expect(Object.values(ROWS).toSorted()).toEqual(
       [
         "chat-width",
+        "html-preview-width",
         "code-font",
         "color-scheme",
         "composer-context",

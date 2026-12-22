@@ -6,6 +6,8 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { Input } from "@rokartur/ui/input";
 import { SearchField } from "@rokartur/ui/search-field";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
+import { useMediaPrefs, savePrefs } from "./media-prefs";
+import { browserRecorderAvailable } from "./browser-audio";
 import { Switch } from "@rokartur/ui/switch";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +19,15 @@ import type { IconName } from "../icons";
 import { crashReport, type Crash } from "./mobile-crash";
 import { isApple, shortcutLabel, type KeyCommand } from "./mobile-keys";
 import { NotOffered, ScopeList, scopesOf } from "./mobile-pair";
-import { SECURITY_NOTES, certificateSteps, deviceLabel, platformOf, probeHttps, securityOf } from "./mobile-pairing";
+import {
+  SECURITY_NOTES,
+  certificateSteps,
+  computerOrigin,
+  deviceLabel,
+  platformOf,
+  probeHttps,
+  securityOf,
+} from "./mobile-pairing";
 import { USAGE_WIDGET, place, placedFor, prefs, unplace, usePrefs, type ReturnKey } from "./mobile-prefs";
 import { back, go, useScreen, type SettingsPage } from "./mobile-routes";
 import {
@@ -43,6 +53,7 @@ const PAGES: { page: SettingsPage; title: string; icon: IconName; words: string 
     icon: "network",
     words: "computer pairing access scopes https certificate forget device",
   },
+  { page: "voice", title: "Voice", icon: "mic", words: "recording raw audio WAV microphone" },
   { page: "keyboard", title: "Keyboard", icon: "a-large-small", words: "return enter send newline shortcuts keys" },
   { page: "appearance", title: "Appearance", icon: "palette", words: "theme dark light colors font read aloud" },
   {
@@ -67,10 +78,31 @@ export function SettingsScreen({ page }: { page: SettingsPage | null }) {
       </ScreenTitle>
       {page === "connection" && <Connection />}
       {page === "keyboard" && <Keyboard />}
+      {page === "voice" && <Voice />}
       {page === "storage" && <Storage />}
       {page === "widgets" && <Widgets />}
       {page === "diagnostics" && <Diagnostics />}
       {page === "about" && <About />}
+    </section>
+  );
+}
+
+function Voice() {
+  const media = useMediaPrefs();
+  const available = browserRecorderAvailable();
+  return (
+    <section className="m-card" aria-label="Voice">
+      <Switch
+        label="Raw audio"
+        checked={media.rawAudio}
+        disabled={!available}
+        onCheckedChange={(rawAudio) => void savePrefs({ rawAudio })}
+      />
+      <p className="m-hint">
+        {available
+          ? "Record on this device and attach a WAV file for models that accept audio. For other models, use keyboard dictation."
+          : "Recording requires HTTPS or localhost and a browser with microphone support."}
+      </p>
     </section>
   );
 }
@@ -177,6 +209,10 @@ function Connection() {
   const connection = useConnection();
   const known = useKnown();
   const { toast } = useToastStack();
+  const { nextComputer } = usePrefs();
+  const [address, setAddress] = useState(nextComputer);
+  const destination = computerOrigin(address, location.origin);
+  const warning = destination && SECURITY_NOTES[securityOf(new URL(destination))];
   const [forgetting, setForgetting] = useState(false);
   const [httpsAddress, setHttpsAddress] = useState(location.protocol === "https:" ? location.origin : "");
   const [probe, setProbe] = useState<"" | "checking" | "trusted" | "unreachable">("");
@@ -217,6 +253,51 @@ function Connection() {
             <span className="m-banner-text">{note}</span>
           </p>
         )}
+      </Section>
+      <Section title="Next computer">
+        <p className="m-hint">
+          Pair each computer in this browser. Set the next address on each one to switch with{" "}
+          {shortcutLabel("cycleHost", isApple(navigator.platform, navigator.userAgent))}. Drafts stay on this site.
+        </p>
+        <Input
+          label="Next computer address"
+          placeholder="https://"
+          value={address}
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          onChange={(event) => setAddress(event.target.value)}
+        />
+        {address && !destination && (
+          <p role="alert" className="m-hint">
+            Enter another computer's HTTP or HTTPS address without a pairing code.
+          </p>
+        )}
+        {warning && <p className="m-hint">{warning}</p>}
+        <div className="m-form-actions">
+          <Button
+            variant="secondary"
+            disabled={!destination || destination === nextComputer}
+            onClick={() => {
+              if (!destination) return;
+              prefs.update({ nextComputer: destination });
+              setAddress(destination);
+            }}
+          >
+            Save address
+          </Button>
+          {nextComputer && (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                prefs.update({ nextComputer: "" });
+                setAddress("");
+              }}
+            >
+              Remove address
+            </Button>
+          )}
+        </div>
       </Section>
       <Section title="What this device may do">
         <ScopeList title="Allowed" scopes={granted} allowed />
@@ -316,7 +397,7 @@ const COMMANDS: { type: KeyCommand["type"]; text: string }[] = [
   { type: "terminal", text: "Terminal of the open session" },
   { type: "review", text: "Pull requests" },
   { type: "copyReference", text: "Copy a reference to the open session" },
-  { type: "cycleHost", text: "Next computer (one per address here)" },
+  { type: "cycleHost", text: "Next computer" },
 ];
 
 function Keyboard() {

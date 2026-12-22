@@ -12,6 +12,7 @@ export type SettingsIconName =
   | "bot"
   | "cable"
   | "calendar-clock"
+  | "camera"
   | "check"
   | "chevron-down"
   | "chevron-right"

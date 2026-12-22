@@ -250,3 +250,95 @@ test("WIN-52: Close selected tabs leaves the next file open and Close removes ju
   for (const key of ["files", "diff", "chat"]) await expect(tab(page, key)).toHaveCount(1);
   await app.quit();
 });
+
+test("WIN-49: Keep open pins the preview while a second file takes its place in Files", async ({ launch }) => {
+  const home = store();
+  writeFileSync(join(home, "pin.txt"), "Pinned contents");
+  writeFileSync(join(home, "next.txt"), "Replacement contents");
+  const app = await launch(home);
+  const { page } = app;
+  await tab(page, "files").click();
+  const files = page.getByTestId("files");
+  await files.getByRole("treeitem", { name: /pin\.txt/ }).click();
+  await expect(files.locator(".cm-content")).toContainText("Pinned contents");
+  await menu(page, "files", "Keep open");
+  const pinned = page.locator('[data-tab^="file:"]').filter({ hasText: "pin.txt" });
+  await expect(pinned).toHaveAttribute("aria-selected", "true");
+  await tab(page, "files").click();
+  await files.getByRole("treeitem", { name: /next\.txt/ }).click();
+  await expect(files.locator(".cm-content")).toContainText("Replacement contents");
+  await pinned.click();
+  const key = await pinned.getAttribute("data-tab");
+  await expect(page.locator(`[data-tab-content="${key}"] .cm-content`)).toContainText("Pinned contents");
+  await app.quit();
+});
+
+test("WIN-41, WIN-49: a renamed device and a fresh browser reopen in reverse order at the saved URL", async ({
+  launch,
+}) => {
+  const home = store();
+  const server = await serve(home, {
+    "/saved": `<script>document.title = sessionStorage.seen ? 'Reused session' : 'Fresh session'; sessionStorage.seen = 'yes';</script>`,
+  });
+  try {
+    const app = await launch(home, { AGENT_FEATURE_FLAGS: "phones" });
+    const { page } = app;
+    await active(page, "file:1");
+    const add = page.getByRole("button", { name: "New panel tab" });
+    await add.click();
+    await page.getByRole("menuitem", { name: "Device", exact: true }).click();
+    await menu(page, "device", "Rename");
+    const input = page.getByRole("textbox", { name: "Device tab name" });
+    await input.fill("Test screen");
+    await input.press("Enter");
+    await expect(tab(page, "device")).toContainText("Test screen");
+    await tab(page, "device").click();
+    await page.keyboard.press("ControlOrMeta+w");
+    await expect(tab(page, "device")).toHaveCount(0);
+    await add.click();
+    await page.getByRole("menuitem", { name: "Open browser in a profile" }).click();
+    await page.getByRole("menuitem", { name: "Incognito", exact: true }).click();
+    const browser = page.locator("[data-browser-tab]:visible");
+    const address = browser.getByRole("textbox", { name: "Address" });
+    const url = "http://127.0.0.1:" + server.port + "/saved#here";
+    await address.fill(url);
+    await address.press("Enter");
+    const source = page.locator('[data-tab^="browser:"][aria-selected="true"]');
+    await expect(source).toContainText("Fresh session");
+    await expect(browser).toHaveAttribute("data-browser-location", url);
+    await menu(page, (await source.getAttribute("data-tab"))!, "Close");
+    await expect(browser).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+Shift+t");
+    await expect(browser).toHaveAttribute("data-browser-profile", "incognito");
+    await expect(browser).toHaveAttribute("data-browser-location", url);
+    await expect(source).toContainText("Fresh session");
+    await expect(tab(page, "device")).toHaveCount(0);
+    await source.click();
+    await page.keyboard.press("ControlOrMeta+Shift+t");
+    await active(page, "device");
+    await expect(tab(page, "device")).toContainText("Test screen");
+    await app.quit();
+  } finally {
+    server.child.kill();
+  }
+});
+
+test("WIN-45: Terminal from the panel menu opens a shell in the right dock for the active conversation", async ({
+  launch,
+}) => {
+  const app = await launch(store(), process.platform === "win32" ? {} : { SHELL: "/bin/sh" }, { inheritEnv: false });
+  const { page } = app;
+  await active(page, "file:1");
+  await page.keyboard.press("ControlOrMeta+t");
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  const tab = page.locator('[data-dock="right"] [data-tab^="terminal:owner-"]');
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  const shell = page.locator('[data-terminal^="owner-"]:visible');
+  await shell.click();
+  await expect(shell.locator(".xterm-helper-textarea")).toBeFocused();
+  if (process.platform !== "win32") {
+    await page.keyboard.type("printf '\\033]2;panel shell\\a'\n");
+    await expect(tab).toHaveText("panel shell");
+  }
+  await app.quit();
+});

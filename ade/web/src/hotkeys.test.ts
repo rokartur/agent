@@ -102,3 +102,29 @@ test("Quit's key goes to the workspace's hold when Quit is the rule that wins it
   const event = press("KeyQ", "q", { ctrl: true });
   expect(registered.filter((entry) => live(entry, inside(), event))).toEqual([]);
 });
+
+test("Ctrl+~ floats the terminal from a shell or composer and plain Ctrl+Backquote still toggles the drawer", () => {
+  const { rules } = keyState(null, RULE_CONTEXT);
+  const registered = definitions(rules, () => {});
+  const commands = (focused: unknown, shift: boolean) =>
+    registered
+      .filter((entry) => live(entry, focused, press("Backquote", shift ? "~" : "`", { ctrl: true, shift })))
+      .map((entry) => entry.options?.meta?.description);
+  for (const focused of [inside(".xterm"), inside('[data-slot="prompt-input-textarea"]')]) {
+    expect(commands(focused, true)).toEqual(["terminal::FloatTerminal"]);
+    expect(commands(focused, false)).toEqual(["terminal::ToggleTerminal"]);
+  }
+});
+
+test("the focused model of the voice settings keeps the mod+d its own hint names", () => {
+  const [review] = of(
+    definitions(keyState(null, RULE_CONTEXT).rules, () => {}),
+    "ade::ReviewChanges",
+  );
+  const takes = (target: object) => {
+    vi.stubGlobal("Element", Object);
+    return live(review, target, { ...press("KeyD", "d", { ctrl: true }), target });
+  };
+  expect(takes(inside("[data-voice-models]"))).toBe(false);
+  expect(takes(inside())).toBe(true);
+});

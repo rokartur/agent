@@ -139,6 +139,8 @@ pub fn hello(hosts: &Hosts, origin: &Origin) -> Result<Hello, Failure> {
     }
 }
 
+type RouteResult<T> = Result<(String, T), Vec<(String, String)>>;
+
 impl Hosts {
     /// The link an agent or a command names: its id here, the other computer's environment id, or its name.
     pub fn resolve(&self, named: &str) -> Option<String> {
@@ -280,9 +282,13 @@ impl Hosts {
     }
 
     /// Checks `link`'s routes and returns the first that proves it is the linked computer, raced as T3 Code does.
-    pub(super) fn prove_routes(&self, link: &Link, token: &Token) -> Result<(String, Origin), Vec<(String, String)>> {
+    fn prove_routes(&self, link: &Link, token: &Token) -> RouteResult<Origin> {
+        self.prove_identity(link, token).map(|(route, (origin, _))| (route, origin))
+    }
+
+    fn prove_identity(&self, link: &Link, token: &Token) -> RouteResult<(Origin, String)> {
         let (net, remote, environment, digest) = (self.net.clone(), link.remote.clone(), link.environment.clone(), token.digest());
-        let check: race::Check<Origin> = Arc::new(move |route: &str| {
+        let check: race::Check<(Origin, String)> = Arc::new(move |route: &str| {
             let origin = address::parse(route)?;
             let nonce = secret::nonce()?;
             let answer =
@@ -292,7 +298,7 @@ impl Hosts {
                     let result = answer.result();
                     let proof = result["proof"].as_str().unwrap_or_default();
                     if result["environment"].as_str() == Some(environment.as_str()) && secret::same(proof, &secret::proof(&digest, &nonce)) {
-                        Ok(origin)
+                        Ok((origin, model::plain(result["name"].as_str().unwrap_or_default())))
                     } else {
                         Err(format!("{} answered as another environment.", origin.origin()))
                     }
@@ -526,11 +532,17 @@ impl Hosts {
 
     fn look(&self, link: &Link, token: &Token) {
         let now = self.now();
-        let found = self.prove_routes(link, token);
+        let found = self.prove_identity(link, token);
         let online = found.is_ok();
         let _ = self.store.lock().unwrap().change(|stored, _| {
             if let Some(known) = stored.links.iter_mut().find(|known| known.id == link.id) {
                 model::sample(&mut known.presence, now, online);
+                // Old peers omit the name. Never overwrite this computer's alias.
+                if let Ok((_, (_, name))) = &found
+                    && !name.is_empty()
+                {
+                    known.label.clone_from(name);
+                }
             }
             Ok(())
         });

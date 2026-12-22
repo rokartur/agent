@@ -15,7 +15,10 @@ test("the workspace and the component library use the same installed icon set", 
     const source = new Set(Object.values(icons));
     expect(Object.keys(toolbar).filter((name) => !source.has(toolbar[name as keyof typeof toolbar]))).toEqual([]);
   } else {
-    expect(Object.values(toolbar).every((url) => decodeURIComponent(url).includes("lucide"))).toBe(true);
+    const missing = [...Object.entries(icons), ...Object.entries(toolbar)].filter(
+      ([, url]) => !decodeURIComponent(url).includes("lucide"),
+    );
+    expect(missing.map(([name]) => name)).toEqual([]);
   }
 });
 

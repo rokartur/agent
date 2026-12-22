@@ -92,9 +92,14 @@ test("/git follows edits across repositories and worktrees without changing the 
   await tree.press("Enter");
   await expect(preview).toContainText("+Pear");
   await capture(page, "git-sidebar");
-  writeFileSync(join(cwd, "harvest.txt"), "Pear\nPlum\nFresh pear.\n");
+  writeFileSync(join(cwd, "harvest.txt"), "Pear\nPlum\nFresh pear.\n" + "Basket\n".repeat(160));
   await expect(preview).toContainText("+Fresh pear.");
   await expect(current).toHaveAttribute("aria-selected", "true");
+  const scroll = () => preview.locator("pre").evaluate((pre) => pre.scrollTop);
+  await page.keyboard.press("PageDown");
+  await expect.poll(scroll).toBeGreaterThan(0);
+  await page.keyboard.press("PageUp");
+  await expect.poll(scroll).toBe(0);
   await tree.press("Escape");
   await expect(preview).toHaveCount(0);
   await expect(tree).toBeFocused();
@@ -109,12 +114,28 @@ test("/git follows edits across repositories and worktrees without changing the 
     .analyze();
   expect(violations).toEqual([]);
   unlinkSync(weight);
-  await expect(tree.getByRole("treeitem", { name: /weight\.txt/ })).toHaveCount(0);
+  // The list is read again after 20 times what the last read took: longer on a slow machine.
+  await expect(tree.getByRole("treeitem", { name: /weight\.txt/ })).toHaveCount(0, { timeout: 30_000 });
   await expect(preview).toHaveCount(0);
   await expect(tree.getByRole("treeitem", { name: /scales.*clean/i })).toBeVisible();
   await tree.dispatchEvent("keydown", { key: "q", code: "KeyQ", isComposing: true });
   await tree.dispatchEvent("keyup", { key: "q", code: "KeyQ" });
   await expect(panel).toBeVisible();
+  await tree.press("ArrowUp");
+  await tree.press("Home");
+  await tree.press("ArrowDown");
+  await tree.press("ArrowDown");
+  await tree.press("ArrowUp");
+  await expect(current).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(preview).toContainText("+Fresh pear.");
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(input(page)).toBeFocused();
+  await submit(page, "/git ");
+  await expect(tree).toBeFocused();
   await tree.press("q");
   await expect(panel).toHaveCount(0);
   await expect(input(page)).toBeFocused();
@@ -246,7 +267,9 @@ test("/eval-builder in the Diff toolbar sends each expanded instruction to the a
   await input(page).fill("Leave my unpublished notes in the editor.");
   const { diff, run } = await reviewActions(source);
   for (const [index, reviewer] of [false, true].entries()) {
-    const response = reviewer ? "Ready to evaluate approved tool calls." : "Ready to compare earlier defects.";
+    const response = reviewer
+      ? "Ready to evaluate approved tool calls."
+      : "Recall  1 of 2 findings caught. Missed duplicate pear entries.";
     model.replies.push({ text: response });
     await run(reviewer);
     await expect
@@ -262,6 +285,10 @@ test("/eval-builder in the Diff toolbar sends each expanded instruction to the a
       expect(body).not.toContain("<code_review_prompt>");
     } else {
       expect(body).toContain("Tune `REVIEW.md`");
+      expect(body).toContain("more than half of its case's reviews found it");
+      expect(body).toContain("each missed bug with what the reviews said instead");
+      expect(body).toContain("Holdout cases get the two totals alone");
+      expect(body).toContain("Noise:");
       expect(body).toContain("<code_review_prompt>");
       expect(body).toContain("Target: <range>");
     }

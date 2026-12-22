@@ -288,12 +288,19 @@ fn resolve_signal(env: &Env, layers: &Layers, signal: OtlpSignal, warnings: &mut
         None => {}
     }
     let own = format!("AGENT_OTLP_{upper}_URL");
+    let imported = format!("T3CODE_OTLP_{upper}_URL");
     let own_protocol = [OWN_PROTOCOL.to_string()];
     let specific = format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT");
     let general = "OTEL_EXPORTER_OTLP_ENDPOINT";
     // Agent's own variable is asked first, as T3 Code asks its own: it exports whatever the standard variables say.
     let from_environment = if let Some(url) = env.var(&own) {
         Some((own.clone(), url.to_string(), vec!["AGENT_OTLP_HEADERS".to_string()], own_protocol.to_vec()))
+    } else if env.flag("AGENT_USE_T3_OTLP") == Some(true)
+        && let Some(url) = env.var(&imported)
+    {
+        // A T3 collector must never receive Agent data implicitly. Keep headers
+        // paired with the exact source that supplied the collector address.
+        Some((imported, url.to_string(), vec!["T3CODE_OTLP_HEADERS".into()], vec!["T3CODE_OTLP_PROTOCOL".into()]))
     } else {
         // OpenTelemetry's list of exporters for the signal: `none` turns the standard and the saved address off,
         // unless `otlp` is named beside it.
@@ -785,6 +792,27 @@ mod tests {
         assert_eq!(specific.signals[1].headers, [("x-general".to_string(), "1".to_string())]);
         assert_eq!(specific.signals[2].headers, [("x-agent".to_string(), "1".to_string())], "Agent's address takes Agent's headers only");
         assert_eq!(specific.signals[2].variable.as_deref(), Some("AGENT_OTLP_LOGS_URL"));
+    }
+
+    #[test]
+    fn explicit_import_keeps_each_collectors_headers_separate() {
+        let config = resolved(
+            &[
+                ("AGENT_USE_T3_OTLP", "true"),
+                ("T3CODE_OTLP_TRACES_URL", "http://t3:4318/v1/traces"),
+                ("T3CODE_OTLP_LOGS_URL", "http://t3:4318/v1/logs"),
+                ("T3CODE_OTLP_HEADERS", "x-t3=1"),
+                ("AGENT_OTLP_LOGS_URL", "http://agent:4318/v1/logs"),
+                ("AGENT_OTLP_HEADERS", "x-agent=2"),
+                ("OTEL_EXPORTER_OTLP_HEADERS", "x-standard=3"),
+            ],
+            json!({"observability":{"otlp_metrics_url":"http://saved:4318/v1/metrics"}}),
+            json!({}),
+        );
+        assert_eq!(urls(&config), [Some("http://t3:4318/v1/traces"), Some("http://saved:4318/v1/metrics"), Some("http://agent:4318/v1/logs")]);
+        assert_eq!(config.signals[0].headers, [("x-t3".to_owned(), "1".to_owned())]);
+        assert!(config.signals[1].headers.is_empty());
+        assert_eq!(config.signals[2].headers, [("x-agent".to_owned(), "2".to_owned())]);
     }
 
     #[test]

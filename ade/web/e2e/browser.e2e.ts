@@ -132,6 +132,9 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
             camera: navigator.mediaDevices
               ? await outcome(navigator.mediaDevices.getUserMedia({ video: true }).then(() => "granted"))
               : "absent",
+            microphone: navigator.mediaDevices
+              ? await outcome(navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "granted"))
+              : "absent",
             notifications: await outcome(Promise.resolve().then(() => Notification.requestPermission())),
             shown: typeof Notification === "undefined" ? "absent" : String(Notification.permission),
             geolocation: await new Promise((done) =>
@@ -143,6 +146,7 @@ test("the page stays out of the app: no IPC, no permissions, no popups, no downl
       expect(permissions.notifications).toMatch(/^(denied|default|refused: .+)$/);
       expect(permissions.shown).not.toBe("granted");
       expect(permissions.camera).not.toBe("granted");
+      expect(permissions.microphone).not.toBe("granted");
 
       // BRW-05: a popup opens in the same tab, never in a window of its own.
       const before = (await pages.targets()).length;
@@ -267,7 +271,11 @@ test("a picked element and a screenshot reach the message as attachments", async
 
 test("a Page the agent sent opens in the browser tab", async ({ launch }) => {
   const { home, cwd } = worktree();
-  const server = await serve(cwd, { "/token/1": page("Agent's page") });
+  const server = await serve(cwd, {
+    "/token/1": page("Agent's page"),
+    "/one": page("First"),
+    "/two": page("Second"),
+  });
   const url = `http://127.0.0.1:${server.port}/token/1`;
   const saved = join(home, ".agents", "sessions", "web", "pages", "1.html");
   seedSession(
@@ -300,9 +308,267 @@ test("a Page the agent sent opens in the browser tab", async ({ launch }) => {
       await expect(card).toContainText(`Saved as ${saved}`);
       await card.getByRole("button", { name: "Open in the browser tab" }).click();
       await expect.poll(() => pages.title(url)).toBe("Agent's page");
+      const tab = app.page.locator("[data-browser-tab]:visible");
+      const start = async (target: string) => {
+        await tab.getByRole("button", { name: "More browser actions" }).click();
+        await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
+        await expect.poll(async () => (await pages.find(target)) === undefined).toBe(true);
+      };
+      await start(url);
+      const recent = tab.getByRole("region", { name: "Recently visited" });
+      const entries = recent.getByRole("listitem");
+      const origin = new URL(url).origin;
+      for (const [path, title] of [
+        ["/one", "First"],
+        ["/two", "Second"],
+      ] as const) {
+        const address = tab.getByRole("textbox", { name: "Address" });
+        await address.fill(origin + path);
+        await address.press("Enter");
+        await expect.poll(() => pages.title(origin + path)).toBe(title);
+        await start(origin + path);
+      }
+      // A positive list assertion also waits for the asynchronous history read.
+      await expect(entries).toHaveText(["Second" + origin + "/two", "First" + origin + "/one"]);
+      await entries
+        .last()
+        .getByRole("button", { name: /^First/ })
+        .click();
+      await expect.poll(() => pages.title(origin + "/one")).toBe("First");
+      await start(origin + "/one");
+      await expect(entries).toHaveText(["First" + origin + "/one", "Second" + origin + "/two"]);
+      await recent.getByRole("button", { name: "Forget First" }).click();
+      await expect(entries).toHaveText(["Second" + origin + "/two"]);
+      await recent.getByRole("button", { name: "Clear", exact: true }).click();
+      await expect(recent).toHaveCount(0);
     } finally {
       await pages.close().catch(() => undefined);
       await app.quit();
+    }
+  } finally {
+    server.child.kill();
+    removeHome(home);
+  }
+});
+
+test("WEB-09 comments on an area or an element stay in the draft", async ({ launch }, info) => {
+  const { home, cwd } = worktree();
+  const server = await serve(cwd, {
+    "/": page(
+      "Pick",
+      `<button id="pick-me" style="color: rgb(12, 34, 56)" onclick="document.title='Clicked'">Pick me</button>`,
+    ),
+  });
+  try {
+    const app = await launch(home, { ADE_FAKE_DICTATION: "Make this easier to read" });
+    const pages = await nativePages(app.browser);
+    try {
+      const url = `http://127.0.0.1:${server.port}`;
+      const tab = await openBrowser(app.page);
+      const address = tab.getByRole("textbox", { name: "Address" });
+      await address.fill(url + "/");
+      await address.press("Enter");
+      await expect.poll(() => pages.title(url)).toBe("Pick");
+      const inspect = tab.getByRole("button", { name: "Pick an element for the message" });
+      const area = tab.getByRole("button", { name: "Select area", exact: true });
+      const dialog = app.page.getByRole("dialog", { name: "Comment on area" });
+      const attach = dialog.getByRole("button", { name: "Attach to draft" });
+      const png = app.page.getByRole("button", { name: /^Remove browser-\d+-area\.png$/ });
+      const md = app.page.getByRole("button", { name: /^Remove browser-\d+-area\.md$/ });
+      await inspect.click();
+      await expect(area).toBeVisible();
+      await area.press("Escape");
+      await expect(area).toBeHidden();
+      await expect(png).toHaveCount(0);
+      await expect(md).toHaveCount(0);
+      expect(await pages.title(url)).toBe("Pick");
+      await inspect.click();
+      await area.click();
+      await expect(dialog).toBeVisible();
+      await app.page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(png).toHaveCount(0);
+      await expect(md).toHaveCount(0);
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("visible");
+      await inspect.click();
+      await area.click();
+      const image = dialog.getByRole("img", { name: "Page preview" });
+      await expect(image).toBeVisible();
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
+      await dialog.getByRole("textbox", { name: "Comment" }).fill("Adjust this region");
+      await expect(attach).toBeDisabled();
+      const rect = (await image.boundingBox())!;
+      await app.page.mouse.move(rect.x + rect.width * 0.75, rect.y + rect.height * 0.75);
+      await app.page.mouse.down();
+      await app.page.mouse.move(rect.x + rect.width * 0.25, rect.y + rect.height * 0.25, { steps: 8 });
+      await app.page.mouse.up();
+      await expect(attach).toBeEnabled();
+      await app.page.screenshot({ path: info.outputPath("area.png") });
+      await attach.click();
+      await expect(png).toHaveCount(1);
+      await expect(md).toHaveCount(1);
+      const blobs = join(home, ".agents", "app", "blobs");
+      const files = (ext: string) =>
+        existsSync(blobs)
+          ? readdirSync(blobs, { recursive: true, encoding: "utf8" })
+              .filter((path) => path.endsWith(ext))
+              .map((path) => readFileSync(join(blobs, path)))
+          : [];
+      await expect.poll(() => files(".md").some((file) => file.toString().startsWith("Adjust this region"))).toBe(true);
+      const note = files(".md")
+        .find((file) => file.toString().startsWith("Adjust this region"))!
+        .toString();
+      expect(note).toContain(url);
+      const match = /width=(\d+), height=(\d+)/.exec(note)!;
+      await expect
+        .poll(() =>
+          files(".png").some(
+            (file) => file.readUInt32BE(16) === Number(match[1]) && file.readUInt32BE(20) === Number(match[2]),
+          ),
+        )
+        .toBe(true);
+      await inspect.click();
+      await tab.getByRole("button", { name: "Comment", exact: true }).click();
+      const box = (await pages.evaluate(
+        url,
+        '(() => {const r = document.querySelector("button").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()',
+      )) as { x: number; y: number };
+      await pages.click(url, box.x, box.y);
+      const element = app.page.getByRole("dialog", { name: "Comment on element" });
+      await expect(element).toBeVisible();
+      const save = element.getByRole("button", { name: "Attach to draft" });
+      await expect(save).toBeDisabled();
+      await element.getByRole("button", { name: "Start voice input" }).click();
+      await element.getByRole("button", { name: "Stop voice input" }).click();
+      await expect(element.getByRole("textbox", { name: "Comment" })).toHaveValue("Make this easier to read");
+      await save.click();
+      await expect(app.page.getByRole("button", { name: /^Remove element-button-\d+\.md$/ })).toHaveCount(1);
+      await expect(app.page.getByRole("button", { name: /^Remove browser-\d+\.png$/ })).toHaveCount(1);
+      await expect
+        .poll(() =>
+          files(".md").some((file) => {
+            const text = file.toString();
+            return (
+              text.startsWith("Make this easier to read") &&
+              text.includes("#pick-me") &&
+              text.includes("rgb(12, 34, 56)")
+            );
+          }),
+        )
+        .toBe(true);
+      expect(await pages.title(url)).toBe("Pick");
+    } finally {
+      await pages.close().catch(() => undefined);
+      await app.quit();
+    }
+  } finally {
+    server.child.kill();
+    removeHome(home);
+  }
+});
+
+test("WEB-10: record a tab with a click and browser shortcut, copy its path and reveal a playable video", async ({
+  launch,
+}) => {
+  const { home, cwd } = worktree();
+  const server = await serve(cwd, { "/": page("Recording", "<style>body{background:white}</style>") });
+  try {
+    const app = await launch(home, { ADE_MEDIA_TOOLS: home });
+    const pages = await nativePages(app.browser);
+    try {
+      const url = `http://127.0.0.1:${server.port}`;
+      const tab = await openBrowser(app.page);
+      const address = tab.getByRole("textbox", { name: "Address" });
+      await address.fill(url);
+      await address.press("Enter");
+      await expect.poll(() => pages.title(url)).toBe("Recording");
+      await tab.getByRole("button", { name: "More browser actions" }).click();
+      await app.page.getByRole("menuitem", { name: "Record tab…" }).click();
+      const bar = tab.getByRole("group", { name: "Tab recording" });
+      await expect(bar.getByLabel("Frames per second")).toHaveValue("30");
+      await bar.getByLabel("Frames per second").selectOption("60");
+      await bar.getByLabel("Clicks").check();
+      await bar.getByLabel("Browser shortcuts").check();
+      await bar.getByRole("button", { name: "Start recording" }).click();
+      await expect(bar.getByRole("status")).toContainText("Recording 0:01", { timeout: 12000 });
+      await pages.click(url, 120, 110);
+      await pages.press(url, "l", "KeyL");
+      await expect(address).toBeFocused();
+      await expect(bar.getByRole("status")).toContainText(/Recording 0:0[2-9]/);
+      await bar.getByRole("button", { name: "Stop recording" }).click();
+      const saved = bar.getByRole("status");
+      await expect(saved).toContainText("Recording saved", { timeout: 10000 });
+      const file = (await saved.getAttribute("title"))!;
+      expect(file.startsWith(join(home, "Downloads", "Agent-recording-"))).toBe(true);
+      const bytes = readFileSync(file);
+      expect(bytes.subarray(0, 4).toString("hex")).toBe("1a45dfa3");
+      const overlays = await app.page.evaluate(async (data) => {
+        const video = document.createElement("video");
+        const blob = new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "video/webm" });
+        const src = URL.createObjectURL(blob);
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = 320;
+          canvas.height = 180;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+          const result = { click: false, shortcut: false };
+          const inspect = () => {
+            ctx.drawImage(video, 0, 0, 320, 180);
+            const pixels = ctx.getImageData(0, 0, 320, 180).data;
+            let dark = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+              if (pixels[i + 2]! > pixels[i]! + 34) result.click = true;
+              if (i >= 320 * 4 * 115 && pixels[i]! < 120 && pixels[i + 3] === 255) dark++;
+            }
+            if (dark > 24) result.shortcut = true;
+            if (!video.ended) video.requestVideoFrameCallback(inspect);
+          };
+          return await new Promise<typeof result>((resolve, reject) => {
+            video.muted = true;
+            video.onloadeddata = () => {
+              video.requestVideoFrameCallback(inspect);
+              void video.play().catch(reject);
+            };
+            video.onended = () => resolve(result);
+            video.onerror = () => reject(new Error("Cannot decode the video"));
+            video.src = src;
+          });
+        } finally {
+          URL.revokeObjectURL(src);
+        }
+      }, bytes.toString("base64"));
+      expect(overlays).toEqual({ click: true, shortcut: true });
+      await app.page.evaluate(
+        () =>
+          Object.defineProperty(navigator, "clipboard", {
+            value: {
+              writeText: async (value: string) => {
+                document.body.dataset.copiedPath = value;
+              },
+            },
+          }) && true,
+      );
+      await bar.getByRole("button", { name: "Copy path" }).click();
+      await expect(app.page.locator("body")).toHaveAttribute("data-copied-path", file);
+      await bar.getByRole("button", { name: "Show in folder" }).click();
+      await expect
+        .poll(() => (existsSync(join(home, "opened.log")) ? readFileSync(join(home, "opened.log"), "utf8") : ""))
+        .toContain("reveal " + file);
+    } finally {
+      await pages.close().catch(() => undefined);
+      await app.quit();
+    }
+    const again = await launch(home, { ADE_MEDIA_TOOLS: home });
+    try {
+      await expect
+        .poll(() => again.page.evaluate(() => JSON.parse(localStorage.getItem("agent.browser.device.v1") ?? "{}")))
+        .toMatchObject({
+          browserRecordingFrameRate: 60,
+          browserRecordingShowMousePresses: true,
+          browserRecordingShowKeyPresses: true,
+        });
+    } finally {
+      await again.quit();
     }
   } finally {
     server.child.kill();

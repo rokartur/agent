@@ -7,8 +7,14 @@ import "./index.css";
 import { launchInfo, openLink, reportFirstPaint } from "./ipc";
 import { MemoryEditor } from "./memory-editor";
 import { router } from "./router";
+import { startSettings } from "./settings-start";
 import { installAppearance } from "./appearance";
 
+import { backOutOfPanel } from "./panel-keys";
+import { setPhones } from "./phones";
+
+document.addEventListener("keydown", backOutOfPanel, true);
+startSettings();
 installAppearance();
 
 const queryClient = new QueryClient();
@@ -34,7 +40,11 @@ createRoot(document.getElementById("root")!).render(
 // The second frame after the first render is the first one on screen.
 requestAnimationFrame(() => requestAnimationFrame(() => void reportFirstPaint()));
 
-void launchInfo().then((info) => {
-  if (info.bench === "streams") void router.navigate({ to: "/streams" });
-  if (info.bench === "terminal") void router.navigate({ to: "/terminal-bench" });
-});
+void launchInfo().then(
+  (info) => {
+    setPhones(info.phones);
+    if (info.bench === "streams") void router.navigate({ to: "/streams" });
+    if (info.bench === "terminal") void router.navigate({ to: "/terminal-bench" });
+  },
+  () => setPhones(false),
+);

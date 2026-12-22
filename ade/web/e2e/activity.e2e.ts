@@ -1,9 +1,22 @@
+import { execFileSync } from "node:child_process";
 import { paintedTheme } from "./theme";
 import AxeBuilder from "@axe-core/playwright";
 import type { CDPSession, Locator, Page } from "@playwright/test";
-import { appendFileSync, mkdirSync, rmSync, statSync, truncateSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, readIndex, seedIndex, seedSession, test as base } from "./app";
+import {
+  enableThreadWindows,
+  expect,
+  invoke,
+  newHome,
+  removeHome,
+  pageTargets,
+  readIndex,
+  seedIndex,
+  seedSession,
+  test as base,
+  withPopup,
+} from "./app";
 
 const test = base.extend<{ activityHome: string }>({
   // oxlint-disable-next-line no-empty-pattern
@@ -13,7 +26,7 @@ const test = base.extend<{ activityHome: string }>({
     try {
       await use(home);
     } finally {
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   },
 });
@@ -530,3 +543,148 @@ test("a new worktree has an empty preview and rewind retires the old reply from 
     await app.quit();
   }
 });
+
+test("BAR-26 the same result glyph appears on the row, hover card and bell", async ({ launch, activityHome: home }) => {
+  seedIndex(home, [
+    session(home, "done", 1, { unread: true }),
+    session(home, "failed", 2, { unread: true, failed: true }),
+    session(home, "idle", 3),
+  ]);
+  const app = await launch(home);
+  const { page } = app;
+  const glyph = async (target: Locator, status: string) => {
+    const icon = target.locator(`.sb-glyph[data-status="${status}"]`);
+    await expect(icon).toBeVisible();
+    return icon.evaluate((element) => [element.outerHTML, getComputedStyle(element.firstElementChild!).color]);
+  };
+  const expected = new Map<string, string[]>();
+  for (const id of ["idle", "failed", "done"]) {
+    const row = page.locator(`[data-session="${id}"]`);
+    const value = await glyph(row, id);
+    expected.set(id, value);
+    await row.locator(".sb-title").hover();
+    expect(await glyph(page.locator(`[data-card="${id}"]`), id)).toEqual(value);
+  }
+  await page.getByRole("button", { name: "Notifications, 2 waiting" }).click();
+  const waiting = page.getByRole("list", { name: "Waiting sessions" });
+  for (const id of ["failed", "done"]) {
+    const entry = waiting.getByRole("button").filter({ hasText: id.toUpperCase() });
+    expect(await glyph(entry, id)).toEqual(expected.get(id));
+    await expect(entry).toContainText(id === "failed" ? "Failed" : "Finished");
+  }
+  await app.quit();
+});
+
+test("NTF-01 NTF-02 NTF-04: mode off leaves the bell and independent in-app alerts, muting keeps the count", async ({
+  launch,
+  activityHome: home,
+}) => {
+  const rows = ["first", "second", "third", "active"].map((id, i) => session(home, id, i + 1));
+  seedIndex(home, rows);
+  const app = await launch(home, { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" });
+  const { page } = app;
+  const setting = (name: string, value: unknown) =>
+    invoke(page, "set_setting", { project: null, path: ["notifications", name], value });
+  const send = (id: string) => invoke(page, "send_prompt", { id, text: "Check this", attachments: [] });
+  const bell = (n: number) => page.getByRole("button", { name: `Notifications, ${n} waiting` });
+  const open = page.getByRole("button", { name: "Open session", exact: true });
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "active");
+  await setting("notificationMode", "off");
+  await setting("inAppNotificationsEnabled", true);
+  await send("first");
+  await expect(bell(1)).toBeVisible();
+  await expect(page.locator("[data-background-announcement]")).toContainText("FIRST: Finished");
+  await expect(open).toHaveCount(1);
+  await open.click();
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await expect(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
+  await setting("inAppNotificationsEnabled", false);
+  await send("second");
+  await expect(bell(1)).toBeVisible();
+  await expect(open).toHaveCount(0);
+  expect(await invoke(page, "notify", { session: "second", needsYou: false })).toBe(false);
+  await setting("inAppNotificationsEnabled", true);
+  await setting("mutedProjects", [rows[2]!.cwd]);
+  await send("third");
+  await expect(bell(2)).toBeVisible();
+  expect(await invoke(page, "notify", { session: "third", needsYou: true })).toBe(false);
+  await expect(open).toHaveCount(0);
+  await app.quit();
+});
+
+for (const change of ["move", "delete", "lane", "popup"] as const) {
+  test(`NTF-05: clicking a notification after a session ${change} resolves its current destination`, async ({
+    launch,
+    activityHome: home,
+  }) => {
+    seedIndex(home, [session(home, "target", 1), session(home, "active", 2)]);
+    const app = await launch(home, { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" });
+    const { page } = app;
+    try {
+      const chat = page.getByTestId("chat");
+      await expect(chat).toHaveAttribute("data-thread", "active");
+      const setting = (name: string, value: unknown) =>
+        invoke(page, "set_setting", { project: null, path: ["notifications", name], value });
+      await setting("notificationMode", "off");
+      await setting("inAppNotificationsEnabled", true);
+      await invoke(page, "send_prompt", { id: "target", text: "Check this", attachments: [] });
+      const open = page.getByRole("button", { name: "Open session", exact: true });
+      await expect(open).toBeVisible();
+      if (change === "popup") {
+        await enableThreadWindows(page);
+        await page.locator('[data-session="target"]').click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Pop out into window" }).click();
+        const popupId = async () => (await pageTargets(app.port)).find(({ url }) => url.includes("#/pop-out?"))?.id;
+        await expect.poll(popupId).toBeTruthy();
+        await withPopup(
+          app.port,
+          (await popupId())!,
+          async (popup) => {
+            await expect(popup.locator('[data-thread="target"]').first()).toBeVisible();
+            const helper = process.platform === "darwin" && process.env.ADE_TEST_NATIVE_MENU;
+            const minimized = () => {
+              const states = JSON.parse(
+                execFileSync(String(helper), [String(app.process.pid), "windows"], { encoding: "utf8", timeout: 5000 }),
+              ) as { minimized: boolean }[];
+              return states.filter((item) => item.minimized).length;
+            };
+            if (helper) {
+              execFileSync(helper, [String(app.process.pid), "minimize-focused"], { timeout: 5000 });
+              await expect.poll(minimized).toBe(1);
+            } else {
+              await page.bringToFront();
+            }
+            await open.click();
+            if (helper) await expect.poll(minimized).toBe(0);
+            await expect.poll(() => popup.evaluate(() => document.hasFocus())).toBe(true);
+            await expect(chat).toHaveAttribute("data-thread", "active");
+            await popup.getByRole("button", { name: "Return to main window", exact: true }).click();
+          },
+          false,
+        );
+      } else if (change === "lane") {
+        await page.locator('[data-session="target"]').click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Open in new lane" }).click();
+        const lane = page.getByTestId("lane-target");
+        await expect(lane).toBeVisible();
+        const message = (panel: Locator) => panel.getByRole("textbox", { name: "Message", exact: true });
+        await message(chat).fill("main draft");
+        await open.click();
+        await expect(message(lane)).toBeFocused();
+        await expect(chat).toHaveAttribute("data-thread", "active");
+        await expect(message(chat)).toHaveValue("main draft");
+      } else if (change === "move") {
+        await invoke(page, "file_sessions", { ids: ["target"], section: "pinned", archived: false });
+        await open.click();
+        await expect(chat).toHaveAttribute("data-thread", "target");
+      } else {
+        await invoke(page, "sidebar_views_delete", { ids: ["target"] });
+        await open.click();
+        await expect(page.getByText("This session is no longer available.", { exact: true })).toBeVisible();
+        await expect(chat).toHaveAttribute("data-thread", "active");
+      }
+    } finally {
+      await app.quit();
+    }
+  });
+}

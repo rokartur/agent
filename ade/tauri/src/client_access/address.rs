@@ -101,6 +101,18 @@ pub enum Via {
 }
 
 impl Via {
+    /// Only the local listener and declared Tailscale addresses support large resumable uploads.
+    pub fn large_uploads(&self) -> bool {
+        let Self::Declared(origin) = self else { return true };
+        let Ok(address) = Address::parse(origin) else { return false };
+        address.host.ends_with(".ts.net")
+            || match ip_of(&address.host) {
+                Some(IpAddr::V4(ip)) => matches!(ip.octets(), [100, 64..=127, _, _]),
+                Some(IpAddr::V6(ip)) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+                None => false,
+            }
+    }
+
     pub fn sealed(&self) -> bool {
         matches!(self, Self::Loopback) || matches!(self, Self::Declared(origin) if origin.starts_with("https://"))
     }

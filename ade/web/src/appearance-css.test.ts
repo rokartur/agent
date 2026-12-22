@@ -576,7 +576,14 @@ function expectGated(applied: string, source: string) {
     blocks(block.body).forEach(nested);
   };
   const outer = (block: Block) => {
-    if (block.head === ON) return void on++;
+    if (block.head === `@scope (:root:not(:has(${ZONE})))`) {
+      expect(
+        blocks(block.body).map((child) => child.head),
+        source,
+      ).toEqual([ON]);
+      on++;
+      return;
+    }
     if (/^@(-webkit-)?keyframes /.test(block.head))
       return expect(block.head, source).toMatch(/^@(-webkit-)?keyframes agent-theme-/);
     if (WRAPPERS.test(block.head)) return blocks(block.body).forEach(outer);
@@ -640,6 +647,7 @@ describe("the form the document adopts", () => {
     opacity: 1;
   }
 }
+@scope (:root:not(:has(${ZONE}))) {
 @container style(--appearance-custom-css: on) {
   :root {
     --x: 1px;
@@ -659,6 +667,7 @@ describe("the form the document adopts", () => {
       margin: 0;
     }
   }
+}
 }
 :root${QUIET} {
   --x: 1px;
@@ -734,7 +743,13 @@ describe("the form the document adopts", () => {
     expect(request[0]!.around.find(element), "nothing is drawn between them").toBe(wrapper[0]!.node);
     const group = composer.filter((tag) => tag.attributes.role === "group");
     expect(group).toHaveLength(1);
-    expect(group[0]!.attributes["aria-label"]).toBe("{request.title}");
+    expect(group[0]!.attributes["aria-label"]).toBe(
+      '{request.subagent?request.subagent+"·"+request.title:request.title}',
+    );
+    const child = tags("child-approvals.tsx").filter((tag) => tag.attributes.role === "group");
+    expect(child).toHaveLength(1);
+    expect(child[0]!.attributes).toHaveProperty("data-consent");
+    expect(child[0]!.attributes["aria-label"]).toBe('{name+"·"+title}');
     // The group is what `Request` returns, with nothing around it.
     const [returned] = group[0]!.around.filter((node) => node.type !== "ParenthesizedExpression");
     expect(returned?.type).toBe("ReturnStatement");

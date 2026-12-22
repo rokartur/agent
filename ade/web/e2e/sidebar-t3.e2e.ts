@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, seedIndex, test, type Launch } from "./app";
+import { storedBlobs } from "./media-fixtures";
 import { paintedTheme } from "./theme";
 
 const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -111,11 +112,18 @@ test("the arrow keys walk the rows and Enter opens one (BAR-44)", async ({ launc
 });
 
 test("a discarded draft waits out its Undo, then its session is deleted (BAR-20, BAR-22)", async ({ launch }) => {
-  const app = await launch(newHome());
+  const home = newHome();
+  const app = await launch(home);
   const { page } = app;
   const chat = page.getByTestId("chat");
   await page.getByRole("button", { name: "Start without a project" }).click();
   await chat.getByRole("textbox", { name: "Message", exact: true }).fill("a draft to throw away");
+  await chat
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("A draft attachment") });
+  await expect(chat.locator('[data-slot="attachment"]')).toHaveAttribute("data-state", "done");
+  const files = () => storedBlobs(home, ".md");
+  await expect.poll(files).toHaveLength(1);
   const drafted = (await chat.getAttribute("data-thread"))!;
   await page.getByRole("button", { name: "New thread", exact: true }).click();
   await expect(chat).not.toHaveAttribute("data-thread", drafted);
@@ -129,11 +137,15 @@ test("a discarded draft waits out its Undo, then its session is deleted (BAR-20,
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await expect(draft).toHaveAttribute("data-session", drafted);
 
+  const discardedAt = Date.now();
   await draft.hover();
   await draft.getByRole("button", { name: "Discard draft" }).click();
   await expect(draft).toHaveCount(0);
+  expect(files()).toHaveLength(1);
   const listed = async () => ((await invoke(page, "sessions")) as { id: string }[]).map((each) => each.id);
   await expect.poll(listed, { timeout: 20_000 }).not.toContain(drafted);
+  expect(Date.now() - discardedAt).toBeGreaterThanOrEqual(5000);
+  await expect.poll(files).toHaveLength(0);
   await app.quit();
 });
 
@@ -274,4 +286,99 @@ test("a card stands where T3 Code's does: 83 px apart, the title 4 px under the 
   expect(geometry.shelfToFooter).toBe(8);
   expect(geometry.shelfInset).toEqual([10, 10]);
   await app.quit();
+});
+
+test("BAR-44 Left folds and Right expands children without moving focus or toggling twice", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "root", 3), session(home, "child", 2, { parent: "root" }), session(home, "last", 1)]);
+  const app = await launch(home);
+  const parent = app.page.locator('[data-session="root"]');
+  const child = app.page.locator('[data-session="child"]');
+  await expect(child).toBeVisible();
+  await parent.focus();
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    await parent.press(key);
+    await expect(child).toHaveCount(key === "ArrowLeft" ? 0 : 1);
+    await expect(parent).toBeFocused();
+    await parent.press(key);
+    await parent.press("ArrowDown");
+    await expect(
+      app.page.locator(key === "ArrowLeft" ? '[data-session="last"]' : '[data-session="child"]'),
+    ).toBeFocused();
+    await app.page.keyboard.press("ArrowUp");
+    await expect(parent).toBeFocused();
+  }
+  await app.quit();
+});
+
+test("BAR-20 sending a draft moves its only row below the other drafts", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [
+    session(home, "sent", 5),
+    ...["one", "two"].map((id, i) =>
+      session(home, id, 3 - i, {
+        title: "",
+        draft: "Send draft " + id,
+        command: [process.env.ADE_APP!, "--fake-agent"],
+      }),
+    ),
+  ]);
+  const app = await launch(home);
+  const { page } = app;
+  const rows = page.locator("[data-session]");
+  const order = () => rows.evaluateAll((list) => list.map((node) => node.getAttribute("data-session")));
+  const drafts = page.getByTestId("sidebar-draft-row");
+  await expect(drafts).toHaveCount(2);
+  expect((await order()).at(-1)).toBe("sent");
+  await drafts.filter({ hasText: "Send draft one" }).click();
+  const field = page.getByRole("textbox", { name: "Message", exact: true });
+  await expect(field).toHaveValue("Send draft one");
+  await field.press("Enter");
+  await expect(page.locator('[data-row="user"]')).toContainText("Send draft one");
+  await expect(drafts).toHaveCount(1);
+  await expect(drafts).toHaveAttribute("data-session", "two");
+  await expect(page.locator('[data-session="one"]')).toHaveCount(1);
+  expect((await order())[0]).toBe("two");
+  await app.quit();
+});
+
+test("BAR-27: pull request cards follow device style and both shelves keep their expansion", async ({ launch }) => {
+  const home = newHome(),
+    now = Date.now();
+  seedIndex(home, [
+    session(home, "focus", now),
+    session(home, "watched", now - 1, { wake: { number: 44, branch: "topic", waiting: "checks", label: "repo#44" } }),
+    session(home, "filed", now - 2, { section: "settled" }),
+    session(home, "later", now - 3, {
+      section: "snoozed",
+      sidebar: { snoozedUntil: new Date(now + 3600000).toISOString() },
+    }),
+  ]);
+  const { page, quit } = await launch(home);
+  try {
+    const row = page.locator('[data-session="watched"]'),
+      card = row.getByTestId("sidebar-pr-card");
+    await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
+    await expect(row).toBeVisible();
+    await expect(card).toHaveCount(0);
+    const shelves = ["settled", "snoozed"].map((name) => page.getByTestId("sidebar-" + name + "-shelf-toggle"));
+    for (const shelf of shelves) await unfold(shelf);
+    const style = async (value: boolean) => {
+      await invoke(page, "sidebar_views_set_pref", { key: "pullRequestCards", value });
+      await page.reload();
+      await expect(row).toBeVisible();
+    };
+    await style(true);
+    for (const shelf of shelves) await expect(shelf).toHaveAttribute("aria-expanded", "true");
+    for (const part of ["repo#44", "topic", "checks"]) await expect(card).toContainText(part);
+    for (const shelf of shelves) await shelf.click();
+    await style(false);
+    for (const shelf of shelves) await expect(shelf).toHaveAttribute("aria-expanded", "false");
+    await expect(card).toHaveCount(0);
+    await page.locator(".sidebar-tools").hover();
+    await page.getByRole("button", { name: "Group by project", exact: true }).click();
+    await expect(row).toBeVisible();
+  } finally {
+    await quit();
+  }
 });

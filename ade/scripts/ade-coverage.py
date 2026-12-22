@@ -446,12 +446,30 @@ def extract_gpui_commands(root: Path) -> list[RegistryItem]:
 def extract_web_commands(root: Path) -> list[RegistryItem]:
     keys_path = root / "ade/web/src/keys.ts"
     clean = strip_ts_comments(read_text(keys_path))
-    m = re.search(r"export const COMMANDS\s*=\s*\[(.*?)\]\s*as const", clean, re.S)
+    # A mapped array inside COMMANDS can itself end in "] as const".
+    m = re.search(r"export const COMMANDS\s*=\s*\[(.*?)\]\s*as const\s*(?:satisfies\s+[^;]+)?;", clean, re.S)
     if not m:
         raise RuntimeError("Could not locate COMMANDS in ade/web/src/keys.ts")
     items: list[RegistryItem] = []
     seen: set[str] = set()
-    for cid in re.findall(r'id:\s*"([^"]+)"', m.group(1)):
+    body = m.group(1)
+    for spread in re.findall(r"\.\.\.(\w+)\s*,", body):
+        definition = re.search(rf"const\s+{re.escape(spread)}\s*=\s*([^;]+);", clean)
+        if not definition:
+            raise RuntimeError(f"Unresolved COMMANDS spread: {spread}")
+        body += "\n" + definition.group(1)
+    ids = re.findall(r'id:\s*"([^"]+)"', body)
+    mapped = re.compile(
+        r"\(\[([\d,\s]+)\]\s*as const\)\.map\(\((\w+)\)\s*=>\s*\(\{\s*"
+        r"id:\s*`([^`]+)\$\{\2\}`"
+    )
+    for numbers, _, prefix in mapped.findall(body):
+        ids.extend(prefix + n.strip() for n in numbers.split(",") if n.strip())
+    if len(ids) != len(re.findall(r"\bid:\s*", body)) + sum(
+        len([n for n in numbers.split(",") if n.strip()]) - 1 for numbers, _, _ in mapped.findall(body)
+    ):
+        raise RuntimeError("Unrecognized web command id in COMMANDS")
+    for cid in ids:
         key = f"ade/web/src/keys.ts#{cid}"
         if key not in seen:
             seen.add(key)

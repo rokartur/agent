@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -33,7 +33,31 @@ impl Rpc {
         let env = super::secrets(env)?;
         #[cfg(target_os = "macos")]
         crate::prepare_spawn();
-        let mut command_line = Command::new(program);
+        let mut command_line = super::onepassword::child_command(program);
+        if args.first().is_some_and(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new("ade-muse.mjs"))) {
+            command_line.env_remove("NODE_OPTIONS").env_remove("NODE_PATH").env_remove("META_API_KEY");
+        }
+        if args.first().is_some_and(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new("ade-pi.mjs"))) {
+            command_line.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
+        }
+        if args.first().is_some_and(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new("ade-grok.mjs"))) {
+            for name in ["NODE_OPTIONS", "NODE_PATH", "CURSOR_API_KEY", "CURSOR_BACKEND_URL", "CURSOR_WEBSITE_URL"] {
+                command_line.env_remove(name);
+            }
+        }
+        if args.first().is_some_and(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new("ade-opencode.mjs"))) {
+            for name in ["NODE_OPTIONS", "NODE_PATH", "ADE_OPENCODE_PASSWORD"] {
+                command_line.env_remove(name);
+            }
+            if args.get(2).is_some_and(|url| !url.is_empty()) {
+                command_line.env_remove("OPENCODE_PASSWORD").env_remove("OPENCODE_SERVER_PASSWORD");
+            }
+        }
+        if matches!(args,[acp,dir,_,data,name] if acp=="acp" && dir=="--gemini-dir" && data=="--app-data-dir" && name=="antigravity-acp") {
+            for name in super::ANTIGRAVITY_ENV {
+                command_line.env_remove(name);
+            }
+        }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
         let mut child = command_line
@@ -114,7 +138,7 @@ impl Rpc {
         self.killed.load(Ordering::Relaxed) || self.exit_expected.load(Ordering::Relaxed)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(target_os = "linux", test, feature = "test-support"))]
     pub fn pid(&self) -> u32 {
         self.child.lock().unwrap().id()
     }

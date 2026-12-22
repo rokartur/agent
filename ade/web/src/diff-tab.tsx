@@ -1,3 +1,6 @@
+import { DiffVoice } from "./review-voice";
+import { canCompare, ReviewImage, type Comparison } from "./review-image";
+import { devicePreferences, useDevicePreferences } from "./settings-store";
 import { Button } from "@rokartur/ui/button";
 import {
   DiffReviewBody,
@@ -24,12 +27,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { coalesceRefresh, reviewPath, type DiffRequest } from "./diff-request";
 import { DiffPreview } from "./recorded-diff";
 import { useDiffDecoration } from "./diff-decoration";
-import { DiffImages } from "./diff-images";
 import { DiffFindBar } from "./diff-find";
 import { useReviewQueue } from "./file-review";
 import { findReviewLine, LargeDiffFiles } from "./diff-large";
 import { needsVirtualDiff, type DiffBlock } from "./diff-large-model";
 import { Icon } from "./icon";
+import { ReviewFinish } from "./review-finish";
 import type { SessionInfo } from "./ipc";
 import { onRecords } from "./live";
 import { ReviewCommitBar } from "./review-commit-bar";
@@ -62,6 +65,7 @@ import {
 
 export type DiffTabProps = {
   request?: DiffRequest;
+  onWorktreeRemoved?: (repo: string) => void;
   onTaken?: (request: DiffRequest) => void;
   session: SessionInfo;
   /** Initial view mode: `"changes"` (`/changes`, turn/session edits) or `"git"` (`/git`, repo & worktrees). */
@@ -81,6 +85,7 @@ export type DiffTabProps = {
 export function DiffTab({
   request,
   onTaken,
+  onWorktreeRemoved,
   session,
   initialMode = request ? "changes" : "git",
   initialScope = request ? { kind: "session" } : undefined,
@@ -96,7 +101,7 @@ export function DiffTab({
   const [mode, setMode] = useState<ReviewMode>(initialMode);
   const [scope, setScope] = useState<DiffScope>(initialScope ?? defaultScopeForMode(initialMode));
   const [checkout, setCheckout] = useState<string | null>(null);
-  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const { diffLayout, diffColorScheme, diffIgnoreWhitespace: ignoreWhitespace } = useDevicePreferences();
   const [hideTests, setHideTests] = useState(false);
   const [markWhitespace, setMarkWhitespace] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -107,12 +112,12 @@ export function DiffTab({
   const activeScopeKey = scopeKey(mode, scope, checkout);
 
   const checkoutsQuery = useQuery({
-    queryKey: ["review-checkouts", session.id],
+    queryKey: ["review-checkouts", session.id, session.cwd, session.remote_cwd],
     queryFn: () => client.checkouts(session.id),
   });
 
   const snapshotQuery = useQuery({
-    queryKey: ["review-snapshot", session.id, scope, checkout, ignoreWhitespace],
+    queryKey: ["review-snapshot", session.id, session.cwd, session.remote_cwd, scope, checkout, ignoreWhitespace],
     queryFn: () => client.snapshot(session.id, scope, checkout, ignoreWhitespace),
   });
 
@@ -400,10 +405,12 @@ export function DiffTab({
     <div
       ref={containerRef}
       data-diff-review
+      data-diff-colors={diffColorScheme}
       tabIndex={-1}
       className="flex h-full flex-col outline-none"
       data-testid="review-root"
     >
+      <DiffVoice container={containerRef} />
       {/* Mode bar: preserves explicit /changes vs /git distinction, scope controls, base ref, and /eval-builder */}
       <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-surface/50 px-3 py-1.5 text-xs">
         <div
@@ -446,6 +453,14 @@ export function DiffTab({
           }}
         />
 
+        {mode === "git" &&
+          current &&
+          !remote &&
+          !session.remote_cwd &&
+          session.branch &&
+          session.project &&
+          session.project !== session.cwd &&
+          onWorktreeRemoved && <ReviewFinish id={session.id} busy={mutating} onRemoved={onWorktreeRemoved} />}
         {mode === "git" && (
           <ReviewCheckout
             checkouts={checkouts}
@@ -541,6 +556,8 @@ export function DiffTab({
       {recorded}
       <DiffReviewRoot
         files={visibleFiles}
+        view={diffLayout === "split" ? "split" : "unified"}
+        onViewChange={(view) => devicePreferences.set({ diffLayout: view === "split" ? "split" : "stacked" })}
         largeDiffLines={Number.MAX_SAFE_INTEGER}
         readOnly
         comments={comments}
@@ -558,7 +575,7 @@ export function DiffTab({
               size="sm"
               aria-pressed={ignoreWhitespace}
               aria-label="Ignore whitespace on server"
-              onClick={() => setIgnoreWhitespace((value) => !value)}
+              onClick={() => devicePreferences.set({ diffIgnoreWhitespace: !ignoreWhitespace })}
             >
               {ignoreWhitespace ? "Whitespace ignored" : "Ignore whitespace"}
             </Button>
@@ -632,12 +649,13 @@ export function DiffTab({
         )}
 
         <DiffReviewBodyWithControls
-          sessionId={session.id}
           needle={finding ? findQuery.trim() : ""}
           markWhitespace={markWhitespace}
           target={targetPath}
           onRevealed={() => setOpening(undefined)}
           mode={mode}
+          hideTests={hideTests}
+          comparison={{ id: session.id, scope, checkout, revision: snapshotQuery.dataUpdatedAt }}
           scope={scope}
           snapshot={snapshot}
           fileStatusByPath={fileStatusByPath}
@@ -811,9 +829,10 @@ function ScopeControls({
 }
 
 function DiffReviewBodyWithControls({
-  sessionId,
   needle,
   markWhitespace,
+  hideTests,
+  comparison,
   target,
   onRevealed,
   mode,
@@ -828,9 +847,10 @@ function DiffReviewBodyWithControls({
   onDiscardFile,
   onApplyHunk,
 }: {
-  sessionId: string;
   needle: string;
   markWhitespace: boolean;
+  hideTests: boolean;
+  comparison: Comparison;
   target?: string;
   onRevealed: () => void;
   mode: ReviewMode;
@@ -847,7 +867,10 @@ function DiffReviewBodyWithControls({
 }) {
   const { state, actions } = useDiffReviewSurface();
   const [selected, setSelected] = useState<{ path: string } | null>(null);
-  const virtual = needsVirtualDiff(state.review.files);
+  const { diffFilesCollapsed } = useDevicePreferences();
+  const virtual =
+    state.review.files.length > 0 &&
+    (diffFilesCollapsed || needsVirtualDiff(state.review.files) || state.review.files.some(canCompare));
   const { listRef, layout } = state;
   useDiffDecoration(listRef, needle, markWhitespace, activeSearchMatch, snapshot.agent_lines, virtual);
   useLayoutEffect(() => {
@@ -858,7 +881,11 @@ function DiffReviewBodyWithControls({
     else {
       const row = listRef.current?.querySelector<HTMLElement>('[data-file-id="' + CSS.escape(file.id) + '"]');
       if (!row) return;
-      row.querySelector<HTMLButtonElement>('[data-slot=diff-review-file-toggle][aria-expanded="false"]')?.click();
+      row
+        .querySelector<HTMLButtonElement>(
+          '[data-slot=diff-review-file-header] button[aria-controls][aria-expanded="false"]',
+        )
+        ?.click();
     }
     actions.selectFile(file.id);
     onRevealed();
@@ -869,27 +896,43 @@ function DiffReviewBodyWithControls({
       `[data-file-id="${CSS.escape(activeSearchMatch.filePath)}"]`,
     );
     if (!file) return;
-    file.querySelector<HTMLButtonElement>('[data-slot=diff-review-file-toggle][aria-expanded="false"]')?.click();
-    const line = findReviewLine(file, activeSearchMatch);
-    if (!line) return;
-    line.setAttribute("data-search-hit", "");
-    line.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-    return () => line.removeAttribute("data-search-hit");
+    file
+      .querySelector<HTMLButtonElement>(
+        '[data-slot=diff-review-file-header] button[aria-controls][aria-expanded="false"]',
+      )
+      ?.click();
+    // React must first commit the disclosure change for a folded file.
+    let line: HTMLElement | undefined;
+    const frame = requestAnimationFrame(() => {
+      line = findReviewLine(file, activeSearchMatch);
+      if (!line) return;
+      line.setAttribute("data-search-hit", "");
+      line.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      line?.removeAttribute("data-search-hit");
+    };
   }, [activeSearchMatch, virtual, listRef, layout]);
 
   const controls = (file: ReviewFile, block?: DiffBlock, onToggle?: () => void) => (
-    <ReviewFileActionsStrip
-      path={file.path}
-      block={block}
-      onToggle={onToggle}
-      scope={scope}
-      fileStatus={fileStatusByPath.get(file.path)}
-      parsedFile={parsedHunkFiles.get(file.path)}
-      agentLines={snapshot.agent_lines[file.path]}
-      busy={busy}
-      onStageFile={onStageFile}
-      onApplyHunk={onApplyHunk}
-    />
+    <>
+      <ReviewFileActionsStrip
+        path={file.path}
+        block={block}
+        onToggle={onToggle}
+        scope={scope}
+        fileStatus={fileStatusByPath.get(file.path)}
+        parsedFile={parsedHunkFiles.get(file.path)}
+        agentLines={snapshot.agent_lines[file.path]}
+        busy={busy}
+        onStageFile={onStageFile}
+        onApplyHunk={onApplyHunk}
+      />
+      {block?.expanded && canCompare(file) && (
+        <ReviewImage comparison={comparison} path={file.path} oldPath={file.oldPath} />
+      )}
+    </>
   );
 
   const emptyCopy =
@@ -914,7 +957,8 @@ function DiffReviewBodyWithControls({
       <DiffReviewSidebar>
         {mode === "git" ? (
           <ReviewGitSidebar
-            files={snapshot.files}
+            filtered={hideTests && snapshot.files.some((file) => isTestFile(file.path))}
+            files={hideTests ? snapshot.files.filter((file) => !isTestFile(file.path)) : snapshot.files}
             busy={busy}
             onSelectFile={(path) => {
               actions.selectFile(path);
@@ -930,7 +974,13 @@ function DiffReviewBodyWithControls({
       </DiffReviewSidebar>
 
       {virtual ? (
-        <LargeDiffFiles controls={controls} match={activeSearchMatch} selected={selected} />
+        <LargeDiffFiles
+          key={String(diffFilesCollapsed)}
+          collapsed={diffFilesCollapsed}
+          controls={controls}
+          match={activeSearchMatch}
+          selected={selected}
+        />
       ) : (
         <DiffReviewFiles
           className="[&_[data-search-hit]]:outline-2 [&_[data-search-hit]]:outline-offset-[-2px] [&_[data-search-hit]]:outline-foreground"
@@ -943,49 +993,11 @@ function DiffReviewBodyWithControls({
           renderItem={(file: ReviewFile) => (
             <div className="flex flex-col">
               {controls(file)}
-              {(scope.kind === "branch" || scope.kind === "uncommitted") &&
-              /\.(png|jpe?g|gif|webp)$/i.test(file.path) ? (
-                <ImageReview
-                  key={file.id}
-                  file={file}
-                  id={sessionId}
-                  checkout={snapshot.checkout_path}
-                  against={scope.kind === "branch" ? scope.against : "HEAD"}
-                />
-              ) : (
-                <DiffReviewFile file={file} />
-              )}
+              <DiffReviewFile file={file} />
             </div>
           )}
         />
       )}
     </DiffReviewBody>
-  );
-}
-
-function ImageReview({
-  file,
-  id,
-  checkout,
-  against,
-}: {
-  file: ReviewFile;
-  id: string;
-  checkout: string;
-  against: string | null;
-}) {
-  const [open, setOpen] = useState(file.status !== "deleted");
-  return (
-    <section data-file-id={file.id}>
-      <Button
-        variant="ghost"
-        aria-expanded={open}
-        aria-label={(open ? "Collapse " : "Expand ") + file.path}
-        onClick={() => setOpen(!open)}
-      >
-        {file.path}
-      </Button>
-      {open && <DiffImages path={file.path} oldPath={file.oldPath} checkout={checkout} id={id} against={against} />}
-    </section>
   );
 }

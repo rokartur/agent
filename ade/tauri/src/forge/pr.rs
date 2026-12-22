@@ -13,9 +13,10 @@ use super::run::{Cli, Program, READ, WRITE};
 use super::settings::ForgeSettings;
 use super::{ForgeAction, ForgeKind};
 
-const PR_LIST: &str = "number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,additions,deletions,updatedAt";
-const ISSUE_LIST: &str = "number,title,author,labels,updatedAt,state,url,assignees";
+const PR_LIST: &str = "createdAt,number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,additions,deletions,updatedAt";
+const ISSUE_LIST: &str = "createdAt,number,title,author,labels,updatedAt,state,url,assignees";
 const PR_DETAIL: &str = "id,number,title,body,url,author,state,isDraft,headRefName,baseRefName,headRefOid,isCrossRepository,maintainerCanModify,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,reviews,comments,commits,labels,reviewRequests,assignees,files,additions,deletions,autoMergeRequest,createdAt,updatedAt,mergedAt,closedAt";
+const LINKED_PR: &str = "number,title,state,url,isDraft,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,additions,deletions,changedFiles,files";
 const ISSUE_DETAIL: &str = "id,number,title,body,url,author,state,stateReason,labels,assignees,comments,createdAt,updatedAt,closedAt";
 
 /// What the list asks for. Every field is optional: empty means any.
@@ -151,6 +152,7 @@ pub fn read(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, number: 
             let more = &more["data"]["repository"]["pullRequest"];
             pr["threads"] = more["reviewThreads"]["nodes"].clone();
             pr["viewed"] = more["files"]["nodes"].as_array().into_iter().flatten().filter(|file| file["viewerViewedState"] == "VIEWED").map(|file| file["path"].clone()).collect();
+            pr["changedSinceViewed"] = more["files"]["nodes"].as_array().into_iter().flatten().filter(|file| file["viewerViewedState"] == "DISMISSED").map(|file| file["path"].clone()).collect();
             let patch = cli.text(Program::Gh, dir, &["pr", "diff", &n], READ).unwrap_or_default();
             Ok((pr, patch))
         }
@@ -179,6 +181,18 @@ pub fn list_one(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, numb
             Ok(from_gitlab(&cli.json(Program::Glab, dir, &["api", &format!("projects/:id/{noun}/{number}")])?, &Value::Null))
         }
         (other, _) => Err(format!("Agent cannot read {} yet.", other.label())),
+    }
+}
+
+/// What the thread details card shows of a link: `list_one` with the branches, the size and whether it can merge.
+pub fn link_item(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, number: u64) -> Result<Value, String> {
+    if provider != Provider::Github {
+        return list_one(cli, dir, provider, kind, number);
+    }
+    let n = number.to_string();
+    match kind {
+        ForgeKind::PullRequests => cli.json(Program::Gh, dir, &["pr", "view", &n, "--json", LINKED_PR]),
+        ForgeKind::Issues => cli.json(Program::Gh, dir, &["issue", "view", &n, "--json", "number,title,state,url,assignees,comments"]),
     }
 }
 
@@ -250,6 +264,9 @@ pub fn timeline(item: &Value) -> Vec<ForgeEvent> {
 pub struct ForgeLineComment {
     pub path: String,
     pub line: u32,
+    /// The first line of a comment on several.
+    #[serde(default)]
+    pub start_line: Option<u32>,
     /// `old` for a removed line; anything else is the new side.
     #[serde(default)]
     pub side: String,
@@ -286,7 +303,7 @@ fn reaction(content: &str) -> Result<&'static str, String> {
 
 /// The head a merge or a review is for. When the page read an older one, new commits were pushed since: the action
 /// is refused until the page loads them.
-fn same_head(cli: &Cli, dir: &Path, provider: Provider, number: u64, seen: &str, what: &str) -> Result<Value, String> {
+pub(super) fn same_head(cli: &Cli, dir: &Path, provider: Provider, number: u64, seen: &str, what: &str) -> Result<Value, String> {
     let now = match provider {
         Provider::Gitlab => from_gitlab(&cli.json(Program::Glab, dir, &["api", &format!("projects/:id/merge_requests/{number}")])?, &Value::Null),
         _ => cli.json(Program::Gh, dir, &["pr", "view", &number.to_string(), "--json", "number,title,headRefOid,headRefName,baseRefName,state,isCrossRepository,commits,body"])?,
@@ -442,8 +459,17 @@ pub fn act(site: Site<'_>, kind: ForgeKind, number: u64, action: ForgeAction, co
                 "request-changes" => "REQUEST_CHANGES",
                 _ => "COMMENT",
             };
-            let drafts: Vec<Value> =
-                comments.iter().map(|comment| json!({"path": comment.path, "line": comment.line, "side": if comment.side == "old" { "LEFT" } else { "RIGHT" }, "body": comment.body})).collect();
+            let drafts: Vec<Value> = comments
+                .iter()
+                .map(|comment| {
+                    let side = if comment.side == "old" { "LEFT" } else { "RIGHT" };
+                    let mut draft = json!({"path": comment.path, "line": comment.line, "side": side, "body": comment.body});
+                    if let Some(start) = comment.start_line {
+                        (draft["start_line"], draft["start_side"]) = (json!(start), json!(side));
+                    }
+                    draft
+                })
+                .collect();
             let review = json!({"event": event, "body": body, "commit_id": now["headRefOid"], "comments": drafts}).to_string();
             let endpoint = format!("repos/{{owner}}/{{repo}}/pulls/{number}/reviews");
             let output = cli.run(Program::Gh, dir, &["api", "--method=POST", &endpoint, "--input=-"], Some(review.as_bytes()), WRITE)?;
@@ -712,9 +738,19 @@ pub struct ForgeIssueTemplate {
 
 pub fn issue_templates(root: &Path) -> Vec<ForgeIssueTemplate> {
     let mut templates = Vec::new();
-    for folder in [".github/ISSUE_TEMPLATE", ".gitlab/issue_templates"] {
-        let Ok(entries) = std::fs::read_dir(root.join(folder)) else { continue };
-        let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "md")).collect();
+    let Ok(root) = root.canonicalize() else { return templates };
+    for folder in [".github/ISSUE_TEMPLATE", ".gitlab/issue_templates", ".forgejo/ISSUE_TEMPLATE", ".gitea/ISSUE_TEMPLATE"] {
+        let Ok(directory) = root.join(folder).canonicalize() else { continue };
+        if !directory.starts_with(&root) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(directory) else { continue };
+        let mut paths: Vec<_> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
+            .collect();
         paths.sort();
         for path in paths.into_iter().take(30) {
             let Ok(text) = std::fs::read_to_string(&path) else { continue };

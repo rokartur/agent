@@ -32,7 +32,8 @@ export const providerAuthCommand = (id: string, account: string, action: AuthAct
 export const sessionLimits = (id: string) => invoke<SessionLimits>("session_limits", { id });
 
 /** Runs the failover for the limits record `seq` of session `id`: once, in `auto` mode, while no turn runs. */
-export const sessionFailover = (id: string, seq: number) => invoke<FailoverOutcome>("session_failover", { id, seq });
+export const sessionFailover = (id: string, seq: number, requestedModel?: string) =>
+  invoke<FailoverOutcome>("session_failover", { id, seq, requestedModel: requestedModel ?? null });
 
 /** Moves session `id` to `account` from its next start; after a prompt the next one carries the history. */
 export const sessionSwitchAccount = (id: string, account: string) => invoke("session_switch_account", { id, account });

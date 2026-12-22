@@ -36,6 +36,7 @@ export type BrowserMenuEntry =
 
 export type BrowserMenuAction =
   | "find"
+  | "record"
   | "hardReload"
   | "devTools"
   | "deviceToolbar"
@@ -65,6 +66,7 @@ export function browserMenuEntries(tab: {
   return [
     { ...item("find", "Find on page"), shortcut: tab.mac ? "⌘F" : "Ctrl+F" } as BrowserMenuEntry,
     item("hardReload", "Hard reload"),
+    item("record", "Record tab…"),
     ...(tab.devTools ? [item("devTools", "Open DevTools")] : []),
     item("deviceToolbar", tab.deviceToolbar ? "Hide device toolbar" : "Show device toolbar"),
     { kind: "appearance", label: "Appearance", disabled },

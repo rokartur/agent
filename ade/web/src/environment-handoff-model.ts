@@ -106,8 +106,15 @@ export function destinationOf(reply: HandoffReply): HandoffDestination | null {
 export function projectProblem(path: string): string | null {
   const value = path.replace(/^ +| +$/g, "");
   const absolute = value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value);
-  // oxlint-disable-next-line no-control-regex -- a path with control characters is refused, as the CLI does
-  if (!absolute || /[\u0000-\u001f\u007f]/.test(path) || value.includes("://") || value.split(/[\\/]/).includes(".."))
+  if (
+    !absolute ||
+    value.startsWith("//") ||
+    value.split(/[\\/]/).includes(".") ||
+    // oxlint-disable-next-line no-control-regex -- a path with control characters is refused, as the CLI does
+    /[\u0000-\u001f\u007f]/.test(path) ||
+    value.includes("://") ||
+    value.split(/[\\/]/).includes("..")
+  )
     return PATH_PROBLEM;
   return null;
 }
@@ -342,10 +349,10 @@ export function handoffFlow(props: FlowProps, publish: (step: HandoffStep) => vo
     );
   };
 
-  const projectStep = (path: string, adding: boolean) => {
+  const projectStep = (path: string) => {
     if (step.kind !== "missing" || busy) return null;
     const value = path.replace(/^ +| +$/g, "");
-    if ((value || !adding) && projectProblem(path)) {
+    if (projectProblem(path)) {
       set({ ...step, problem: PATH_PROBLEM });
       return null;
     }
@@ -385,16 +392,11 @@ export function handoffFlow(props: FlowProps, publish: (step: HandoffStep) => vo
       return true;
     },
     async addProject(path) {
-      const target = projectStep(path, true);
-      if (target)
-        await ask(
-          target.host,
-          target.value ? { addProject: true, project: target.value } : { addProject: true },
-          false,
-        );
+      const target = projectStep(path);
+      if (target) await ask(target.host, { addProject: true, project: target.value }, false);
     },
     async useCheckout(path) {
-      const target = projectStep(path, false);
+      const target = projectStep(path);
       if (target) await ask(target.host, { project: target.value }, false);
     },
     async check() {

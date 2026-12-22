@@ -68,7 +68,11 @@ test("a full server replay clears stale status and configuration as well as mess
     {
       seq: 2,
       at: 3,
-      event: { type: "commands", commands: [{ name: "test", description: "", hint: "", wait_for_turn: null }] },
+      event: {
+        type: "commands",
+        transcript: null,
+        commands: [{ name: "test", description: "", hint: "", wait_for_turn: null }],
+      },
     },
     { seq: 3, at: 4, event: { type: "replay" } },
   ]);
@@ -483,4 +487,60 @@ describe("the turn each row is in (feedback cards, T3 Code's FeedbackRequestCard
     const footers = rows.filter((row) => row.kind === "footer");
     expect(footers.map((row) => row.kind === "footer" && row.turn)).toEqual([undefined, 4]);
   });
+});
+
+test("only successful ADE visual calls recover flattened CLI content", () => {
+  const html = "<h1>Test</h1>";
+  const title = "mcp__ade-visual__html_render preview";
+  const input = { html };
+  const flattened = [{ type: "content", content: { type: "text", text: html } }];
+  for (const event of [
+    call("pending", { title, input }),
+    call("failed", { title, input, status: "failed" }),
+    call("other", { title: "other", input, status: "completed", content: flattened }),
+  ]) {
+    expect(fold([event]).some((row) => row.kind === "html")).toBe(false);
+  }
+  expect(
+    fold([
+      call("render", { title, input }),
+      {
+        type: "tool_update",
+        id: "render",
+        status: "completed",
+        title: null,
+        content: flattened,
+        output: null,
+        input: null,
+      },
+    ]).filter((row) => row.kind === "html"),
+  ).toMatchObject([{ html }]);
+});
+
+test("ACP permission cards follow the exact parent tool or step in this turn only", () => {
+  const permission = (request: string, tool: Extract<Event, { type: "permission" }>["tool"]): Event => ({
+    type: "permission",
+    request,
+    tool,
+    title: "Check",
+    options: [],
+  });
+  const rows = fold([
+    { type: "turn_start" },
+    call("one", { kind: "subagent", title: "A" }),
+    call("step", { parent: "one" }),
+    call("two", { kind: "subagent", title: "B" }),
+    permission("step-request", { toolCallId: "step" }),
+    permission("direct", { _meta: { claudeCode: { parentToolUseId: "two" } } }),
+    permission("unknown", { toolCallId: "missing" }),
+    { type: "turn_end", stop_reason: "end_turn", tokens: null },
+    { type: "turn_start" },
+    permission("next", { toolCallId: "step" }),
+  ]);
+  expect(rows.filter((row) => row.kind === "permission").map((row) => row.subagent)).toEqual([
+    "A",
+    "B",
+    undefined,
+    undefined,
+  ]);
 });

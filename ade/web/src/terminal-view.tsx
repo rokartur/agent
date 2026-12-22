@@ -4,8 +4,11 @@ import type { SearchAddon } from "@xterm/addon-search";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import type { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { notify as notifyUser } from "./add-project-toasts";
+import { HISTORY_LINES, TerminalHistory } from "./terminal-history";
+import { TerminalMenu } from "./terminal-context";
 import { FindBar } from "./find-bar";
-import { closeTerminal, openTerminal, openTerminalLink, resizeTerminal, writeTerminal } from "./ipc";
+import { closeTerminal, settleTerminals, openTerminal, openTerminalLink, resizeTerminal, writeTerminal } from "./ipc";
 import { terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
 import { linksInBuffer } from "./terminal-links";
 import { followTerminal, publishTerminal } from "./terminal-popout";
@@ -13,6 +16,8 @@ import { followTerminal, publishTerminal } from "./terminal-popout";
 /** A terminal tab's xterm and its PTY. A tab moved to another pane keeps both: its element moves along. `exited` says
  * how its program ended, null while it runs; `title` is the last one the program set (OSC 0 or 2). */
 type Open = {
+  agentSession?: string;
+  openWeb?: (url: string) => void;
   element: HTMLDivElement;
   term: Terminal;
   fit: FitAddon;
@@ -21,21 +26,56 @@ type Open = {
   pty: number;
   exited: string | null;
   title: string;
+  working: boolean;
+  reportedDirectory?: string;
   ready: boolean;
   viewer?: ReturnType<typeof followTerminal>;
   host?: ReturnType<typeof publishTerminal>;
   serialize?: SerializeAddon;
+  history?: TerminalHistory;
 };
 
 const open = new Map<string, Open>();
+if (typeof window !== "undefined")
+  window.addEventListener("pagehide", (event) => {
+    if (!event.persisted) for (const shown of open.values()) shown.history?.dispose();
+  });
 /** xterm, its addons and styles (terminal-xterm.ts): they load with the first terminal shown, not with the window. */
 let xterm: typeof import("./terminal-xterm") | undefined;
 const loadXterm = async () => (xterm ??= await import("./terminal-xterm"));
 // Consume once on the very first PTY. Moving a tab or restarting a completed
 // script must never run the repository command again without a new approval.
-const prepared = new Map<string, { cwd: string; command: string[] }>();
-export function prepareCommandTerminal(terminal: string, cwd: string, command: string[]) {
-  prepared.set(terminal, { cwd, command });
+const prepared = new Map<string, { cwd: string; command: string[]; started?: () => void }>();
+// Settle jobs run in the native worker, never in the interactive shell. Their output
+// stays in memory and untrusted terminal control sequences are displayed as text.
+const settleLogs = new Map<string, { cwd: string; failure?: string[] }>();
+function showSettleFailure(shown: Open, lines: string[]) {
+  for (const line of lines) shown.term.writeln(line.replace(/[\p{Cc}\p{Bidi_Control}]/gu, " "));
+  setExited(shown, "Project action failed");
+}
+export function prepareSettleTerminal(terminal: string, cwd: string) {
+  settleLogs.set(terminal, { cwd });
+  return (lines: string[]) => {
+    const job = settleLogs.get(terminal);
+    if (!job) return;
+    job.failure = lines;
+    const shown = open.get(terminal);
+    if (shown) showSettleFailure(shown, lines);
+  };
+}
+const stoppedOnSettle = new Map<string, string>();
+export function settleAction(terminal: string) {
+  return stoppedOnSettle.get(terminal);
+}
+export function prepareCommandTerminal(
+  terminal: string,
+  cwd: string,
+  command: string[],
+  stop?: string,
+  started?: () => void,
+) {
+  if (stop) stoppedOnSettle.set(terminal, stop);
+  prepared.set(terminal, { cwd, command, started });
 }
 let nextPty = 1;
 const listeners = new Set<() => void>();
@@ -47,7 +87,19 @@ const MATCH = {
   activeMatchColorOverviewRuler: "#f5a524",
 };
 
-type TerminalProps = { terminal: string; cwd: string | null };
+type TerminalProps = {
+  agentSession?: string;
+  onAgentRestart?: () => void;
+  onAgentResume?: () => void;
+  agentBusy?: boolean;
+  openWeb?: (url: string) => void;
+  allowDiskHistory?: boolean;
+  visible?: boolean;
+  onReady?: () => void;
+  terminal: string;
+  cwd: string | null;
+  addToChat?: (markdown: string) => void;
+};
 
 /** xterm measures its cells when opened. Wait for the configured font to settle or fail so changing windows never
  * changes the PTY's row count solely because the original window first measured a fallback font. xterm itself loads
@@ -92,9 +144,37 @@ export function TerminalView(props: TerminalProps) {
 }
 
 /** Terminal tab `terminal`: the login shell in `cwd`, started the first time the tab shows. */
-function OpenedTerminal({ terminal, cwd }: TerminalProps) {
+function OpenedTerminal({
+  agentSession,
+  onAgentRestart,
+  onAgentResume,
+  agentBusy,
+  terminal,
+  cwd,
+  addToChat,
+  openWeb,
+  onReady,
+  visible = true,
+  allowDiskHistory = false,
+}: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
-  const shown = open.get(terminal) ?? start(terminal, cwd);
+  const shown = open.get(terminal) ?? start(terminal, cwd, agentSession);
+  useEffect(() => {
+    if (!agentSession) return;
+    return () =>
+      queueMicrotask(() => {
+        if (shown.element.isConnected || open.get(terminal) !== shown) return;
+        open.delete(terminal);
+        if (shown.pty) void closeTerminal(shown.pty);
+        shown.term.dispose();
+      });
+  }, [terminal, shown, agentSession]);
+  useEffect(() => {
+    shown.openWeb = openWeb;
+    return () => {
+      if (shown.openWeb === openWeb) shown.openWeb = undefined;
+    };
+  }, [shown, openWeb]);
   const [find, setFind] = useState<{ query: string; count: string } | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -123,10 +203,9 @@ function OpenedTerminal({ terminal, cwd }: TerminalProps) {
       if (!host.current?.clientWidth || !host.current.clientHeight || shown.host?.active()) return;
       shown.fit.fit();
       if (shown.viewer) shown.viewer.resize(shown.term.cols, shown.term.rows);
-      else void resizeTerminal(shown.pty, shown.term.cols, shown.term.rows);
+      else if (shown.pty) void resizeTerminal(shown.pty, shown.term.cols, shown.term.rows);
     };
     refit();
-    shown.term.focus();
     const observer = new ResizeObserver(refit);
     observer.observe(host.current!);
     const stop = watchTerminalAppearance(shown.term, refit);
@@ -135,16 +214,44 @@ function OpenedTerminal({ terminal, cwd }: TerminalProps) {
       observer.disconnect();
     };
   }, [shown, ready]);
+  useEffect(() => {
+    // Private and ownerless tabs keep their history in RAM even when encrypted storage is available.
+    shown.history?.setHidden(allowDiskHistory && !visible);
+  }, [shown, visible, allowDiskHistory]);
+  // A new dock has no measured slot on its first render. Focusing a hidden textarea does nothing.
+  // Wait for the slot and repeat on drawer reopen, never for a resize or output from another PTY.
+  useEffect(() => {
+    if (!visible || !ready || shown.host?.active()) return;
+    // The shell can be ready after the user opened a dialog, such as the command palette: what is typed there stays there.
+    const dialog = document.activeElement?.closest('[role="dialog"]');
+    if (!dialog || dialog.contains(host.current)) shown.term.focus();
+  }, [shown, visible, ready]);
+  useEffect(() => {
+    if (ready) onReady?.();
+  }, [ready, onReady]);
   return (
     <div
       className="relative flex h-full w-full flex-col bg-background"
-      // Capture, so xterm's own key handler on its textarea never sees mod+f.
+      // Capture before xterm turns these chords into control sequences for the shell.
       onKeyDownCapture={(event) => {
-        if (event.key.toLowerCase() !== "f" || !(mac ? event.metaKey : event.ctrlKey) || event.shiftKey) return;
+        if (event.nativeEvent.isComposing || event.altKey || !host.current?.contains(event.target as Node)) return;
+        if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey || !event.shiftKey) return;
+        const key = event.key.toLowerCase();
+        if (key === "home") shown.term.scrollToTop();
+        else if (key === "end") shown.term.scrollToBottom();
+        else if (mac && event.shiftKey) return;
+        else if (key === "f") {
+          setFind((find) => find ?? { query: "", count: "" });
+          requestAnimationFrame(() => findInput.current?.select());
+        } else if (key === "a") shown.term.selectAll();
+        else if (!mac && key === "c") {
+          if (shown.term.hasSelection())
+            void navigator.clipboard
+              .writeText(shown.term.getSelection())
+              .catch(() => notifyUser({ type: "warning", title: "Could not copy the terminal selection." }));
+        } else return;
         event.preventDefault();
         event.stopPropagation();
-        setFind((find) => find ?? { query: "", count: "" });
-        requestAnimationFrame(() => findInput.current?.select());
       }}
     >
       {exited && (
@@ -153,9 +260,28 @@ function OpenedTerminal({ terminal, cwd }: TerminalProps) {
           className="flex flex-none items-center gap-2 bg-surface-raised px-3 py-1 text-xs text-secondary"
         >
           <span className="flex-1">{exited}</span>
-          <Button size="sm" variant="secondary" onClick={() => (shown.viewer ? shown.viewer.restart() : spawn(shown))}>
-            Restart
-          </Button>
+          {agentSession ? (
+            <>
+              {onAgentResume && (
+                <Button size="sm" variant="secondary" disabled={agentBusy} onClick={onAgentResume}>
+                  Resume in chat
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" disabled={agentBusy} onClick={onAgentRestart}>
+                Restart
+              </Button>
+            </>
+          ) : (
+            (shown.viewer || shown.pty !== 0) && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => (shown.viewer ? shown.viewer.restart() : spawn(shown))}
+              >
+                Restart
+              </Button>
+            )
+          )}
         </div>
       )}
       {!ready && (
@@ -163,7 +289,14 @@ function OpenedTerminal({ terminal, cwd }: TerminalProps) {
           Restoring terminal…
         </p>
       )}
-      <div ref={host} data-terminal={terminal} hidden={!ready} className="min-h-0 w-full flex-1 overflow-hidden p-1" />
+      <TerminalMenu term={shown.term} add={addToChat}>
+        <div
+          ref={host}
+          data-terminal={terminal}
+          hidden={!ready}
+          className="min-h-0 w-full flex-1 overflow-hidden p-1"
+        />
+      </TerminalMenu>
       {find && (
         <FindBar
           label="Find in terminal"
@@ -188,21 +321,55 @@ export function useTerminalTitle(terminal: string) {
   return useSyncExternalStore(subscribe, () => open.get(terminal)?.title ?? "");
 }
 
+export function useTerminalDirectory(terminal: string) {
+  return useSyncExternalStore(subscribe, () => open.get(terminal)?.reportedDirectory ?? open.get(terminal)?.cwd);
+}
+
+export function useTerminalWorking(terminal: string) {
+  return useSyncExternalStore(subscribe, () => open.get(terminal)?.working ?? false);
+}
+
 /** Whether terminal `terminal`'s program still runs, so closing its tab would end it. */
 export function terminalRunning(terminal: string) {
   const shown = open.get(terminal);
   return !!shown && shown.exited === null;
 }
 
+/** Never retire an agent view, detached terminal or replacement PTY. */
+export async function settleIdleTerminals(owns: (id: string) => boolean) {
+  const candidates = [...open]
+    .filter(
+      ([id, shown]) =>
+        owns(id) &&
+        !shown.viewer &&
+        !shown.host &&
+        !shown.agentSession &&
+        !shown.working &&
+        shown.pty &&
+        !stoppedOnSettle.has(id),
+    )
+    .map(([id, shown]) => ({ id, pty: shown.pty, ended: shown.exited !== null }));
+  const running = candidates.filter((item) => !item.ended).map((item) => item.pty);
+  const closed = new Set(running.length ? await settleTerminals(running) : []);
+  return new Set(
+    candidates
+      .filter(({ id, pty, ended }) => (ended || closed.has(pty)) && open.get(id)?.pty === pty)
+      .map((item) => item.id),
+  );
+}
+
 /** Ends every open terminal but those in `kept`: their tabs were closed. */
 export function closeTerminalsBut(kept: Set<string>) {
   // A tab can close while its font is still loading, before the first PTY consumes its command.
+  for (const terminal of stoppedOnSettle.keys()) if (!kept.has(terminal)) stoppedOnSettle.delete(terminal);
+  for (const terminal of settleLogs.keys()) if (!kept.has(terminal)) settleLogs.delete(terminal);
   for (const terminal of prepared.keys()) if (!kept.has(terminal)) prepared.delete(terminal);
   for (const [terminal, shown] of open) {
-    if (kept.has(terminal) || shown.host) continue;
+    if (kept.has(terminal) || shown.host || shown.agentSession) continue;
     open.delete(terminal);
     if (shown.viewer) shown.viewer.close();
-    else void closeTerminal(shown.pty);
+    else if (shown.pty) void closeTerminal(shown.pty);
+    shown.history?.dispose();
     shown.term.dispose();
   }
 }
@@ -219,11 +386,15 @@ function restoreScroll(term: Terminal, lines: number) {
 /** The native channel stays in the main window. The popup takes over input only after its screen has been parsed. */
 export function detachTerminal(terminal: string) {
   const shown = open.get(terminal);
-  if (!shown || shown.viewer || shown.host) throw new Error("Open this terminal in the main window and try again.");
+  if (!shown || !shown.pty || shown.viewer || shown.host)
+    throw new Error("Open this terminal in the main window and try again.");
   const { term } = shown;
   if (!shown.serialize) term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
+  shown.history?.setHidden(false);
   const host = publishTerminal(terminal, {
-    capture: (ready) => {
+    capture: async (ready) => {
+      await shown.history?.wake();
+      if (shown.host !== host) return;
       // Capture after every write already queued in xterm. Later callbacks send just their own bytes.
       term.write("", () => {
         if (shown.host !== host) return;
@@ -258,7 +429,7 @@ export function returnTerminal(terminal: string) {
   shown.term.options.disableStdin = false;
 }
 
-function start(terminal: string, cwd: string | null) {
+function start(terminal: string, cwd: string | null, agentSession?: string) {
   // TerminalView renders a terminal only once xterm has loaded.
   const { Terminal, FitAddon, SearchAddon, WebglAddon } = xterm!;
   const element = document.createElement("div");
@@ -266,7 +437,7 @@ function start(terminal: string, cwd: string | null) {
   // The search addon's match count and highlights are proposed API in xterm 6.
   const term = new Terminal({
     ...terminalAppearance(),
-    scrollback: 5_000,
+    scrollback: HISTORY_LINES,
     allowProposedApi: true,
   });
   const fit = new FitAddon();
@@ -280,14 +451,39 @@ function start(terminal: string, cwd: string | null) {
     // No WebGL (Linux under Xvfb, a blocklisted GPU): xterm keeps its DOM renderer.
   }
   const detached = window.location.hash.startsWith("#/pop-out?");
-  const shown: Open = { element, term, fit, search, cwd, pty: 0, exited: null, title: "", ready: !detached };
+  const shown: Open = {
+    agentSession,
+    element,
+    term,
+    fit,
+    search,
+    cwd,
+    pty: 0,
+    exited: null,
+    title: "",
+    working: false,
+    ready: !detached,
+  };
   term.onTitleChange((title) => {
     shown.title = title;
     notify();
   });
   // Only the original parser can copy. A snapshot or a mirrored live chunk must never repeat an OSC 52 side effect.
-  term.parser.registerOscHandler(52, (data) => detached || copyFromProgram(data));
-  // shortcut: links resolve against the folder the terminal started in, not a later cd (no OSC 7 yet).
+  term.parser.registerOscHandler(52, (data) => !!agentSession || detached || !shown.ready || copyFromProgram(data));
+  // OSC 7 is a hint from a running program. Never use it to authorize local file access or launch the next shell.
+  term.parser.registerOscHandler(7, (data) => {
+    let path: string;
+    try {
+      if (!data.startsWith("file://")) return true;
+      path = decodeURIComponent(new URL(data).pathname);
+    } catch {
+      return true;
+    }
+    if (path.length > 4096 || /[\p{Cc}\p{Bidi_Control}]/u.test(path) || path === shown.reportedDirectory) return true;
+    shown.reportedDirectory = path;
+    notify();
+    return true;
+  });
   term.registerLinkProvider({
     provideLinks(y, show) {
       const line = term.buffer.active.getLine(y - 1);
@@ -297,7 +493,7 @@ function start(terminal: string, cwd: string | null) {
           range: { start: { x: start + 1, y }, end: { x: end, y } },
           text: url,
           activate: (event) => {
-            if (mac ? event.metaKey : event.ctrlKey) void openTerminalLink(shown.cwd ?? "", url);
+            if (mac ? event.metaKey : event.ctrlKey) followLink(shown, url);
           },
         })),
       );
@@ -306,9 +502,17 @@ function start(terminal: string, cwd: string | null) {
   open.set(terminal, shown);
   term.onData((data) => {
     if (shown.viewer) shown.viewer.write(data);
-    else if (!shown.host?.active()) void writeTerminal(shown.pty, data);
+    else if (shown.pty && shown.ready && !shown.host?.active()) void writeTerminal(shown.pty, data);
   });
-  if (detached) {
+  const job = settleLogs.get(terminal);
+  if (!detached && (job || /-settle[a-f0-9]{32}$/.test(terminal))) {
+    term.options.disableStdin = true;
+    if (job) shown.cwd = job.cwd;
+    shown.title = "Project actions";
+    term.writeln("Running project actions…");
+    if (!job) setExited(shown, "Project action output expired");
+    else if (job.failure) showSettleFailure(shown, job.failure);
+  } else if (detached) {
     term.options.disableStdin = true;
     shown.viewer = followTerminal(terminal, {
       restore: (state, ready) => {
@@ -329,19 +533,42 @@ function start(terminal: string, cwd: string | null) {
     term.onScroll(() => shown.viewer?.scroll(scrolledBack(term)));
     window.addEventListener("pagehide", () => shown.viewer?.close(), { once: true });
   } else {
+    // TUI output is replayed by the agent session. Do not retain a second history on disk.
+    if (!agentSession)
+      shown.history = new TerminalHistory(
+        term,
+        (scrollback) => {
+          if (!shown.serialize) term.loadAddon((shown.serialize = new xterm!.SerializeAddon()));
+          return shown.serialize.serialize({ scrollback });
+        },
+        (ready) => {
+          shown.ready = ready;
+          notify();
+        },
+        () =>
+          notifyUser({
+            type: "warning",
+            title: "Could not restore the terminal history. The shell is still connected.",
+          }),
+      );
     const launch = prepared.get(terminal);
     prepared.delete(terminal);
     if (launch) shown.cwd = launch.cwd;
-    spawn(shown, launch?.command);
+    spawn(shown, launch?.command, launch?.started);
   }
   return shown;
 }
 
 /** Starts a new login shell in `shown`, ending the one before it; the screen clears, the scrollback stays. */
-function spawn(shown: Open, command: string[] = []) {
+function spawn(shown: Open, command: string[] = [], started?: () => void) {
+  if (!command.length) for (const [id, current] of open) if (current === shown) stoppedOnSettle.delete(id);
   if (shown.pty) void closeTerminal(shown.pty);
   const pty = nextPty++;
   shown.pty = pty;
+  if (shown.reportedDirectory) {
+    shown.reportedDirectory = undefined;
+    notify();
+  }
   if (shown.exited !== null) setExited(shown, null);
   output(shown, new TextEncoder().encode("\x1b[H\x1b[2J"));
   const { term } = shown;
@@ -357,14 +584,43 @@ function spawn(shown: Open, command: string[] = []) {
     (how) => {
       if (shown.pty === pty) setExited(shown, how);
     },
-  ).catch((error: unknown) => setExited(shown, String(error)));
+    (working) => {
+      if (shown.pty !== pty || shown.exited !== null || working === shown.working) return;
+      shown.working = working;
+      notify();
+    },
+    (url) => {
+      if (shown.pty === pty && shown.exited === null) followLink(shown, url);
+    },
+    shown.agentSession,
+  )
+    .then(() => {
+      if (shown.pty === pty) started?.();
+    })
+    .catch((error: unknown) => setExited(shown, String(error)));
+}
+
+function followLink(shown: Open, url: string) {
+  if (shown.openWeb && /^https?:\/\//.test(url)) return shown.openWeb(url);
+  void openTerminalLink(shown.cwd ?? "", url).catch(() =>
+    notifyUser({ type: "warning", title: "Could not open this terminal link." }),
+  );
 }
 
 function output(shown: Open, data: Uint8Array) {
+  const restoring = shown.history?.wake();
+  if (restoring) {
+    const pty = shown.pty;
+    void restoring.then(() => {
+      if (shown.ready && shown.pty === pty) output(shown, data);
+    });
+    return;
+  }
   shown.term.write(data, shown.host ? () => shown.host?.output(data) : undefined);
 }
 
 function setExited(shown: Open, exited: string | null) {
+  shown.working = false;
   shown.exited = exited;
   shown.host?.status(exited);
   notify();
@@ -391,4 +647,33 @@ function copyFromProgram(data: string) {
   }
   void navigator.clipboard.writeText(new TextDecoder().decode(bytes));
   return true;
+}
+
+/** A thread popup owns the view, while its shell belongs to the main window.
+ * Only the main window chooses the session, working directory and terminal ID. */
+export function hostThreadTerminal(label: string, session: string, cwd: string) {
+  const port = new BroadcastChannel("ade-thread-terminal:" + label);
+  let terminal: string | undefined;
+  let closed = false;
+  port.onmessage = async ({ data }) => {
+    if (closed || data !== "open") return;
+    try {
+      await loadXterm();
+      if (closed) return;
+      if (!terminal) {
+        terminal = session + "-" + crypto.randomUUID().replaceAll("-", "");
+        start(terminal, cwd);
+        detachTerminal(terminal);
+      }
+      port.postMessage({ terminal });
+    } catch (error) {
+      port.postMessage({ error: String(error) });
+    }
+  };
+  return () => {
+    closed = true;
+    port.close();
+    if (terminal) returnTerminal(terminal);
+    return terminal;
+  };
 }

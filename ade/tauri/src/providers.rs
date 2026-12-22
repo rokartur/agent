@@ -8,9 +8,32 @@
 
 mod accounts;
 mod catalog;
+
+pub(crate) fn gateway_cli() -> Option<std::path::PathBuf> {
+    catalog::locate("agent").filter(|p| p.is_absolute())
+}
+pub(crate) mod chatgpt;
 mod config;
+pub(crate) mod defaults;
 mod failover;
+pub(crate) mod maintenance;
+pub(crate) mod models;
+pub(crate) mod recovery;
+pub(crate) use failover::remember_prior_limit;
+pub(crate) mod acp_login;
+pub(crate) mod antigravity;
+pub(crate) mod antigravity_auth;
+pub(crate) mod fx;
+pub(crate) mod grok;
+pub mod history;
+pub(crate) mod muse;
+pub(crate) mod opencode;
+pub(crate) mod pi;
 pub(crate) mod probe;
+pub(crate) use probe::credit_target;
+pub(crate) mod profile;
+pub(crate) mod registry;
+pub(crate) mod setup;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -52,6 +75,8 @@ pub struct ProvidersView {
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct ProviderEntry {
+    pub accent: String,
+    pub project_enabled: std::collections::BTreeMap<String, bool>,
     /// T3's driver id where T3 has the provider (`codex`, `claudeAgent`, `kiro`, ...), else one of ADE's own.
     pub id: String,
     pub name: String,
@@ -337,6 +362,9 @@ pub struct AccountLimits {
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Suggestion {
+    SwitchModel {
+        model: String,
+    },
     None,
     SwitchAccount {
         account: String,
@@ -367,6 +395,7 @@ pub struct FailoverOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Done {
+    SwitchedModel { model: String },
     Nothing { reason: String },
     SwitchedAccount { from: String, to: String },
     SwitchedAgent { name: String },
@@ -382,6 +411,53 @@ pub struct Resend {
     pub actions: Vec<String>,
     /// The session has a new draft. Sending the prompt again leaves it as it is, but the user decides which goes first.
     pub draft: bool,
+}
+
+/// An existing conversation remains readable after its provider is turned off. Apply the same restriction
+/// to new turns from the composer, peers and clients, even if a process was already warm.
+pub(crate) fn require_enabled(store: &Store, command: &[String], project: &str) -> Result<(), String> {
+    let config = config::read(store);
+    if store.policy.allowed_drivers.is_some() {
+        let catalog = catalog::all(&config.custom);
+        // Match the exact catalog command before reading project overrides. A custom
+        // entry with identical arguments must not reclassify a built-in driver.
+        let driver = catalog.iter().find(|provider| {
+            if provider.command == command {
+                return true;
+            }
+            if provider.id != "agent-serve" || !command.starts_with(&provider.command) {
+                return false;
+            }
+            let mut args = command[provider.command.len()..].iter();
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--no-session" => {}
+                    "--on" if args.next().is_some_and(|host| !host.is_empty() && !host.starts_with('-')) => {}
+                    _ => return false,
+                }
+            }
+            true
+        });
+        if !driver.is_some_and(|provider| catalog::permitted(store, provider)) {
+            return Err(format!("{} does not allow this provider. Choose a permitted agent.", store.policy.owner()));
+        }
+    }
+    if !store.locked(&["providers"])
+        && let Some(entry) = config.custom.iter().find(|c| c.command == command && c.registry.is_none())
+        && let Some(enabled) = entry.instance.projects.get(project)
+    {
+        return if *enabled { Ok(()) } else { Err(format!("{} is disabled for this project. Check Settings → Providers.", entry.name)) };
+    }
+    if config.disabled.is_empty() {
+        return Ok(());
+    }
+    for provider in catalog::all(&config.custom) {
+        let same = provider.command == command || (provider.id == "agent-serve" && ade_core::agents::attaches(command));
+        if same && config.disabled.contains(&provider.id) {
+            return Err(format!("{} is disabled. Enable it in Settings → Providers or choose another agent. Your draft is unchanged.", provider.name));
+        }
+    }
+    Ok(())
 }
 
 /// The providers page: the catalog with what settings and `PATH` say of each.
@@ -425,15 +501,23 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
             }
         }
     };
+    let checks = maintenance::checks(&app.state::<Mutex<Store>>().lock().unwrap());
+    let update = if checks && refresh && id.starts_with("custom:") { registry::refresh(&app, &id).await.err() } else { None };
     let target = {
         let store = app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
         probe::target(&store, &id, &account)
     };
-    let status = match target {
+    let mut status = match target {
         Ok(target) => probe::status(target, load_models).await,
         Err(error) => Err(error),
     };
+    if let (Ok(status), Some(detail)) = (&mut status, update) {
+        status.steps.push(Step { name: "Registry update".into(), ok: false, detail });
+        if status.health == Health::Ready {
+            status.health = Health::Warning
+        }
+    }
     if let Ok(status) = &status {
         probes.statuses.lock().unwrap().insert(key.clone(), status.clone());
         if let (Some(limits), Some(agent)) = (&status.limits, catalog::agent_name(&id)) {
@@ -459,8 +543,20 @@ pub fn provider_change(store: State<Mutex<Store>>, probes: State<Probes>, change
 /// The terminal command that signs `account` of provider `id` in or out with the agent's own CLI; `method` picks
 /// another way to sign in, one of the entry's `login_methods`.
 #[tauri::command]
-pub fn provider_auth_command(store: State<Mutex<Store>>, probes: State<Probes>, id: String, account: String, action: AuthAction, method: Option<String>) -> Result<TerminalCommand, String> {
-    let command = accounts::auth_command(&store.lock().unwrap(), &id, &account, action, method.as_deref())?;
+pub fn provider_auth_command(
+    store: State<Mutex<Store>>,
+    sessions: State<crate::ipc::Sessions>,
+    probes: State<Probes>,
+    id: String,
+    account: String,
+    action: AuthAction,
+    method: Option<String>,
+) -> Result<TerminalCommand, String> {
+    let store = store.lock().unwrap();
+    let command = accounts::auth_command(&store, &id, &account, action, method.as_deref())?;
+    if id == "cursor" {
+        sessions.stop_grok(&store, &account)?;
+    }
     // The login changes under the probe: the next status asks again.
     probes.statuses.lock().unwrap().remove(&(id, account));
     Ok(command)
@@ -475,8 +571,8 @@ pub fn session_limits(app: AppHandle, id: String) -> Result<SessionLimits, Strin
 /// Runs the failover policy for session `id`'s limits record `seq`: once per record, only in `auto` mode and only
 /// while no turn runs. In `ask` mode it only says what it would do.
 #[tauri::command]
-pub fn session_failover(app: AppHandle, id: String, seq: u64) -> Result<FailoverOutcome, String> {
-    failover::run(&app, &id, seq)
+pub async fn session_failover(app: AppHandle, id: String, seq: u64, requested_model: Option<String>) -> Result<FailoverOutcome, String> {
+    failover::run(&app, &id, seq, requested_model.as_deref()).await
 }
 
 /// Moves session `id` to `account` of its agent from its next start, as switching agents does: refused while a turn

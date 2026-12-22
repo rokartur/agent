@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent recovery</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          14px/1.5 system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        max-width: 34rem;
+        margin: auto;
+        padding: 3.5rem 2rem 1rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+        margin: 0;
+        line-height: 1.3;
+      }
+      code {
+        overflow-wrap: anywhere;
+      }
+      button {
+        font: inherit;
+        padding: 0.3rem 0.8rem;
+      }
+      [role="status"] {
+        margin-left: 0.5rem;
+      }
+    </style>
+    <script defer src="startup-recovery.js"></script>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h1>Agent couldn’t open your session index</h1>
+        <p>
+          The format of <code>~/.agents/app/index.log</code> is unrecognized or the first record is incomplete. Agent
+          left the file unchanged.
+        </p>
+        <p>
+          Quit Agent and open the file with a compatible version of Agent. If the file is damaged, keep a copy before
+          restoring a backup.
+        </p>
+      </section>
+      <button type="button">Copy details</button>
+      <span role="status"></span>
+    </main>
+  </body>
+</html>

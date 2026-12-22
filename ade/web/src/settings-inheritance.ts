@@ -48,7 +48,7 @@ export interface FieldInheritance {
   readonly message: { readonly source: string; readonly values?: Readonly<Record<string, string>> };
   readonly layers: readonly InheritanceLayer[];
   /** At device scope: the projects whose own settings win over this value. */
-  readonly overriddenBy: readonly { readonly project: string; readonly value: string }[];
+  readonly overriddenBy: readonly { readonly project: string; readonly path?: string; readonly value: string }[];
 }
 
 /** A value as the page shows it; secrets stay as Rust masked them. */
@@ -80,15 +80,22 @@ export function fieldInheritance(input: {
   field: SettingField;
   device?: SettingField;
   override?: SettingField;
+  projects?: FieldInheritance["overriddenBy"];
 }): FieldInheritance {
   const { scope, field } = input;
   const marker = parseMarker(field.marker);
+  const fromT3 =
+    field.path[0] === "defaultThreadEnvMode" ||
+    field.path[0] === "defaultProjectScripts" ||
+    (field.path.join(".") === "worktree.submodules" &&
+      (marker.kind === "from" || marker.kind === "overrides") &&
+      marker.layer === "t3.json");
   const order: InheritanceLayerKey[] =
     scope === "project" ? ["project", "device", "repository", "default"] : ["device", "default"];
   const chain = (effective: InheritanceLayerKey | null, values: Partial<Record<InheritanceLayerKey, string | null>>) =>
     order.map((key) => ({
       key,
-      label: key === "project" ? (input.project ?? "") : LAYER_LABELS[key],
+      label: key === "project" ? (input.project ?? "") : key === "repository" && fromT3 ? "t3.json" : LAYER_LABELS[key],
       value: values[key] ?? null,
       effective: key === effective,
     }));
@@ -112,9 +119,10 @@ export function fieldInheritance(input: {
   const shown = displayValue(field);
   if (scope === "device") {
     const overriddenBy =
-      input.override?.set_here && input.project
+      input.projects ??
+      (input.override?.set_here && input.project
         ? [{ project: input.project, value: displayValue(input.override) }]
-        : [];
+        : []);
     if (field.set_here)
       return {
         state: "device",
@@ -149,6 +157,13 @@ export function fieldInheritance(input: {
       state: "inherited",
       ...summary(msg("Inherited from this device")),
       layers: chain("device", { ...below, device: shown }),
+      overriddenBy: [],
+    };
+  if (source === "t3.json")
+    return {
+      state: "inherited",
+      ...summary(msg("Inherited from {layer}"), { layer: source }),
+      layers: chain("repository", { ...below, repository: shown }),
       overriddenBy: [],
     };
   if (source === "agent.json")

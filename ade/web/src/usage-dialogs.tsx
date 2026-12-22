@@ -23,6 +23,8 @@ import {
   formatTokens,
   formatUsd,
   parseRate,
+  resolveAliases,
+  type ModelAliases,
   providerLabel,
   type ModelTotals,
   type Period,
@@ -167,7 +169,7 @@ export function ModelDialog({
               />
               <Stat
                 label="Cache savings"
-                value={model.savingsUsd > 0 ? formatUsd(model.savingsUsd, locale) : "None known"}
+                value={model.savingsUsd === null ? "Unavailable" : formatUsd(model.savingsUsd, locale)}
               />
             </dl>
             {model.unpricedRecords > 0 ? (
@@ -224,31 +226,51 @@ const draftOf = (rates: PriceRates | undefined): Draft =>
 export function PricesDialog({
   models,
   prices,
+  aliases,
   initial,
   onSave,
   onClose,
 }: {
   models: readonly ModelTotals[];
   prices: PriceOverrides;
+  aliases: ModelAliases;
   initial?: string;
-  onSave: (prices: PriceOverrides) => void;
+  onSave: (prices: PriceOverrides, aliases: ModelAliases) => void;
   onClose: () => void;
 }) {
   const names = [
     ...new Set([
       ...models.filter((m) => m.unpricedRecords > 0 || m.customRecords > 0).map((m) => m.model),
       ...Object.keys(prices),
+      ...Object.keys(aliases),
+      ...models.map((m) => m.model),
     ]),
-  ].sort();
+  ];
   const [model, setModel] = useState(initial && names.includes(initial) ? initial : (names[0] ?? ""));
-  const [draft, setDraft] = useState<Draft>(() => draftOf(prices[model]));
+  const alias = (id: string) => (Object.hasOwn(aliases, id) ? aliases[id] : "");
+  const ratesFor = (id: string) => (Object.hasOwn(prices, id) ? prices[id] : undefined);
+  const [target, setTarget] = useState(() => alias(model));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(ratesFor(model)));
   const [error, setError] = useState("");
   const pick = (next: string) => {
     setModel(next);
-    setDraft(draftOf(prices[next]));
+    setTarget(alias(next));
+    setDraft(draftOf(ratesFor(next)));
     setError("");
   };
   const save = () => {
+    const { [model]: _old, ...others } = aliases;
+    const destination = target.trim();
+    if (destination) {
+      const next = { ...others, [model]: destination };
+      if (!Object.hasOwn(resolveAliases(next), model)) {
+        setError("Choose a different model. A mapping cannot lead back to itself.");
+        return;
+      }
+      const { [model]: _price, ...rest } = prices;
+      onSave(rest, next);
+      return;
+    }
     const rates = FIELDS.map(({ key }) => parseRate(draft[key]));
     const at = rates.findIndex((rate) => rate === null);
     if (at !== -1) {
@@ -258,12 +280,13 @@ export function PricesDialog({
       return;
     }
     const [input, output, cacheRead, cacheWrite] = rates as number[];
-    onSave({ ...prices, [model]: { input, output, cacheRead, cacheWrite } });
+    onSave({ ...prices, [model]: { input, output, cacheRead, cacheWrite } }, others);
     setError("");
   };
   const remove = () => {
     const { [model]: _gone, ...rest } = prices;
-    onSave(rest);
+    const { [model]: _alias, ...others } = aliases;
+    onSave(rest, others);
     setDraft(blank);
   };
   return (
@@ -288,7 +311,10 @@ export function PricesDialog({
             >
               <SelectRoot
                 label="Model"
-                options={names.map((name) => ({ value: name, label: prices[name] ? `${name} (custom)` : name }))}
+                options={names.map((name) => ({
+                  value: name,
+                  label: alias(name) ? `${name} → ${alias(name)}` : ratesFor(name) ? `${name} (custom)` : name,
+                }))}
                 value={model}
                 onValueChange={pick}
               >
@@ -297,11 +323,26 @@ export function PricesDialog({
                   <SelectPopup />
                 </SelectControl>
               </SelectRoot>
+              <Input
+                label="Map to"
+                placeholder="Target model ID"
+                autoComplete="off"
+                value={target}
+                onChange={(event) => {
+                  setTarget(event.target.value);
+                  setError("");
+                }}
+              />
+              <p className="text-xs text-secondary">
+                Map this ID to another model to combine usage and use its price. Leave blank to set rates for unpriced
+                requests.
+              </p>
               <div className="grid grid-cols-2 gap-3">
                 {FIELDS.map(({ key, label }) => (
                   <Input
                     key={key}
                     label={label}
+                    disabled={!!target.trim()}
                     inputMode="decimal"
                     autoComplete="off"
                     value={draft[key]}
@@ -314,12 +355,12 @@ export function PricesDialog({
                 {error}
               </p>
               <div className="flex justify-end gap-2">
-                {prices[model] ? (
+                {ratesFor(model) || alias(model) ? (
                   <Button type="button" variant="ghost" onClick={remove}>
-                    Remove price
+                    {alias(model) ? "Remove mapping" : "Remove price"}
                   </Button>
                 ) : null}
-                <Button type="submit">Save price</Button>
+                <Button type="submit">{target.trim() ? "Save mapping" : "Save price"}</Button>
               </div>
             </form>
           )}

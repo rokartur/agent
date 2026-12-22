@@ -1,7 +1,7 @@
 // Drafts set aside with mod+S, after T3 Code's `useComposerStash.ts`, `ComposerStashBadge.tsx` and
 // `docs/user/composer.md` at 3f4e5a2. The list is the window's: a draft stashed in one session can be taken out in
 // another. What is stored outlives a restart; the files of a stashed draft live only as long as the window does.
-import { ATTACHMENT_LIMITS, checkAttachments, type Sized } from "./media";
+import { ATTACHMENT_LIMITS, checkAttachments, largeAttachmentsAllowed, type Sized } from "./media";
 
 export const MAX_STASH_ENTRIES = 100;
 
@@ -14,6 +14,8 @@ export type StashEntry = {
   files: StashedFile[];
   /** The session the draft was written in. */
   session: string;
+  /** Only attachments are bound to their source host. */
+  environment?: string;
   at: number;
 };
 
@@ -89,7 +91,7 @@ export function restoreProblem(draft: readonly Sized[], stashed: readonly Sized[
   if (draft.length + stashed.length > ATTACHMENT_LIMITS.files) {
     return `Only ${ATTACHMENT_LIMITS.files} files fit in one message: the composer has ${draft.length} and the stashed prompt ${stashed.length}. ${kept}`;
   }
-  const refused = checkAttachments([...draft], [...stashed]).rejected[0];
+  const refused = checkAttachments([...draft], [...stashed], largeAttachmentsAllowed()).rejected[0];
   return refused ? `${refused.reason} ${kept}` : null;
 }
 
@@ -100,6 +102,7 @@ function isEntry(value: unknown): value is StashEntry {
     typeof entry.id === "string" &&
     typeof entry.text === "string" &&
     typeof entry.session === "string" &&
+    (entry.environment === undefined || typeof entry.environment === "string") &&
     typeof entry.at === "number" &&
     Array.isArray(entry.files) &&
     entry.files.every(
@@ -130,11 +133,18 @@ export function parseStash(raw: string | null): StashEntry[] {
   return parsed
     .filter(isEntry)
     .slice(0, MAX_STASH_ENTRIES)
-    .map(({ id, text, files, session, at }) => ({
+    .map(({ id, text, files, session, environment, at }) => ({
       id,
       text,
       files: files.map(({ name, size, type }) => ({ name, size, type })),
       session,
+      ...(environment === undefined ? {} : { environment }),
       at,
     }));
+}
+
+export function canRestoreStash(entry: StashEntry, environment: string, session: string) {
+  if (!entry.files.length) return true;
+  // Old entries predate host labels. Restore those only in the original conversation.
+  return entry.environment === undefined ? entry.session === session : entry.environment === environment;
 }

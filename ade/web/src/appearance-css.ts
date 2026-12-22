@@ -1086,8 +1086,12 @@ export function applicableCss(css: string): string {
     ...STILL.map((selector) => `  ${selector} { ${still} }`),
     "}",
     write(keyframes(nodes), "").trimEnd(),
+    // When the root itself was display:none, CEF can retain the previous container
+    // style for body. End the scope at the same time so the prompt can be laid out.
+    `@scope (:root:not(:has(${CONSENT_ZONE.join(", ")}))) {`,
     `@container style(${CUSTOM_CSS_STATE}: on) {`,
     write(below(nodes), "  ").trimEnd(),
+    "}",
     "}",
     write(root(nodes, false), "").trimEnd(),
   ]

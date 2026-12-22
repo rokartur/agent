@@ -24,6 +24,8 @@ export interface EnvVar {
 }
 
 export interface ProviderEntry {
+  accent?: string;
+  project_enabled?: Record<string, boolean>;
   id: string;
   name: string;
   /** T3's driver for the same provider, when T3 has one. */
@@ -134,6 +136,7 @@ export interface AccountLimits {
 }
 
 export type Suggestion =
+  | { type: "switch_model"; model: string }
   | { type: "none" }
   | { type: "switch_account"; account: string }
   | { type: "wait"; until: number }
@@ -184,6 +187,7 @@ export function sessionLink(limits: SessionLimits | undefined): SessionLink | nu
 }
 
 export type Done =
+  | { type: "switched_model"; model: string }
   | { type: "nothing"; reason: string }
   | { type: "switched_account"; from: string; to: string }
   | { type: "switched_agent"; name: string };
@@ -209,9 +213,11 @@ export interface FailoverOutcome {
 
 /** The agents a session can start, in the same shape as `agents_on_path`: on, installed, any way the window runs
  * them. */
-export function providerAgents(view: ProvidersView): { name: string; command: string[] }[] {
+export function providerAgents(view: ProvidersView, project?: string): { name: string; command: string[] }[] {
   return view.providers
-    .filter((entry) => entry.enabled && entry.path !== null)
+    .filter(
+      (entry) => (project ? (entry.project_enabled?.[project] ?? entry.enabled) : entry.enabled) && entry.path !== null,
+    )
     .map((entry) => ({ name: entry.name, command: entry.command }));
 }
 
@@ -351,6 +357,8 @@ export function suggestionText(suggestion: Suggestion, now: number): string {
   switch (suggestion.type) {
     case "switch_account":
       return `Switch to ${accountLabel(suggestion.account)}`;
+    case "switch_model":
+      return "Switch to model " + suggestion.model;
     case "switch_agent":
       return `Switch to ${suggestion.name}`;
     case "wait":
@@ -369,6 +377,8 @@ export function outcomeText(outcome: FailoverOutcome): string {
   switch (outcome.done.type) {
     case "switched_account":
       return `Moved to ${accountLabel(outcome.done.to)}: the next prompt runs there.${resumeText(outcome)}`;
+    case "switched_model":
+      return "Switched to model " + outcome.done.model + "." + resumeText(outcome);
     case "switched_agent":
       return `Moved to ${outcome.done.name}: the next prompt carries the conversation so far.${resumeText(outcome)}`;
     case "nothing":

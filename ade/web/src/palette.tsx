@@ -1,19 +1,42 @@
 // The command palette, the jump palette, quick open and the two searches (#510) in a dialog over the window.
+import { restorePaletteFocus } from "./workspace-focus";
 import {
   CommandPaletteHeader,
+  CommandPaletteItem,
+  CommandPaletteEmpty,
   CommandPaletteList,
   CommandPaletteRoot,
   useCommandPalette,
   type CommandItem,
 } from "@rokartur/ui/command-palette";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
-import { useEffect, useRef, useState } from "react";
-import { searchFiles, searchSessions, type Row, type SessionInfo } from "./ipc";
+import { quickOpenFiles } from "./quick-open";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { projects, searchFiles, searchSessions, startCoordinator, type Row, type SessionInfo } from "./ipc";
 import { actionCommand, paletteItems, type Action } from "./worktrees";
+import { restartFor } from "./session-restart";
+import { notify } from "./add-project-toasts";
+import { useCanMarkUnread, useSidebarPrefs } from "./sidebar-prefs";
 import { STATUS_LABELS } from "./sidebar";
 import { COMMANDS, label, type CommandId, type Stroke } from "./keys";
 import { TRIAGE_ACTION, useStartTriage } from "./diagnostics-triage";
 import { useTranslation } from "./internationalization";
+
+import { useSessionSearch } from "./palette-search";
+import { PaletteResults } from "./palette-results";
+import { usePhones } from "./phones";
+import { actionGroup, children, type Entry } from "./palette-model";
+import { ForwardedPorts, usePreviewPorts } from "./preview-ports";
+import type { LinkedCall } from "./linked-hosts-call";
+import { appearanceStore, useAppearance } from "./appearance";
+import { allThemes } from "./appearance-store";
+import { supportsMode } from "./appearance-themes";
+import { builtInSections } from "./settings-sections";
+import { useServers } from "./browser-servers";
+import { isScratch } from "./navigation";
+
+const WatchLinkedSession = lazy(async () => ({ default: (await import("./linked-hosts-watch")).WatchLinkedSession }));
 
 export type PaletteKind = "commands" | "sessions" | "files" | "search" | "found";
 
@@ -42,6 +65,11 @@ export function Palette({
   actions,
   runScript,
   openMcp,
+  openProject,
+  openProjectSettings,
+  openSettings,
+  newProjectSession,
+  openBrowser,
   popoutTitle,
   sessions,
   openSession,
@@ -57,6 +85,11 @@ export function Palette({
   actions: Action[];
   runScript: (action: Action) => void;
   openMcp: () => void;
+  openProject: (path: string) => void;
+  openProjectSettings: (path: string) => void;
+  openSettings: (section: string) => void;
+  newProjectSession: (path: string) => void;
+  openBrowser: (url: string) => void;
   popoutTitle?: string;
   sessions: SessionInfo[];
   openSession: (id: string) => void;
@@ -69,6 +102,21 @@ export function Palette({
   openFile: (path: string, line?: number) => void;
 }) {
   const t = useTranslation();
+  const [sidebar, setSidebar, views] = useSidebarPrefs();
+  const client = useQueryClient();
+  const source = sessions.find((session) => session.id === chat && !session.private && !session.remote_host);
+  const active = sessions.find((session) => session.id === chat);
+  const local = active && !isScratch(active) && !active.remote_host ? active : undefined;
+  const [query, setQuery] = useState("");
+  const [parent, setParent] = useState<string | null>(null);
+  const [ports, setPorts] = useState<string | null>(null);
+  const forwards = usePreviewPorts(active?.remote_host ? active.id : undefined, kind === "commands");
+  const [watch, setWatch] = useState<LinkedCall | null>(null);
+  const searching = kind === "commands" && !parent;
+  const { matches, error } = useSessionSearch(searching ? query : "", sessions, rows, openSession);
+  const recent = useQuery({ queryKey: ["projects"], queryFn: projects, enabled: kind === "commands" });
+  const servers = useServers(local?.id, kind === "commands");
+  const appearance = useAppearance();
   const currentChat = useRef(chat);
   currentChat.current = chat;
   const startTriage = useStartTriage({
@@ -80,6 +128,10 @@ export function Palette({
   const [filters, setFilters] = useState<JumpFilters>({});
   useEffect(() => {
     if (kind !== "sessions") setFilters({});
+    setParent(null);
+    setQuery("");
+    latest.current = "";
+    setFound([]);
   }, [kind]);
   const latest = useRef("");
   const search = async (query: string) => {
@@ -89,12 +141,27 @@ export function Palette({
     // A slower search for an older query must not replace the newer one's results.
     if (latest.current === query) setFound(items);
   };
-  const commands = COMMANDS.filter((command) => command.id !== "ade::PopOutTab" || popoutTitle).map((command) => {
+  const unread = views?.sessions.find((session) => session.id === chat)?.unread;
+  const canMark = useCanMarkUnread(kind === "commands" && !unread ? chat : undefined);
+  const projectReason = local
+    ? undefined
+    : active?.remote_host
+      ? "Choose a local project first."
+      : "Open a project first.";
+  const threadReason = active ? undefined : "Open a session first.";
+  const commands: Entry[] = COMMANDS.filter((command) => !command.id.startsWith("modelPicker.")).map((command) => {
     const key = keys.get(command.id);
+    const group = actionGroup(command.id);
+    let reason = group === "Session actions" ? threadReason : group === "Project actions" ? projectReason : undefined;
+    if (command.id === "ade::ToggleThreadRead" && chat && !unread && !canMark)
+      reason = "This session has no messages to mark unread.";
+    if (command.id === "ade::PopOutTab" && chat && !popoutTitle) reason = "Enable separate thread windows in Settings.";
     return {
       id: command.id,
-      label: command.id === "ade::PopOutTab" ? popoutTitle! : command.title,
+      group,
+      label: command.id === "ade::PopOutTab" && popoutTitle ? popoutTitle : command.title,
       shortcut: key ? label(key) : undefined,
+      reason,
     };
   });
   const jumps = sessions.flatMap((session) => {
@@ -103,10 +170,7 @@ export function Palette({
     const description = row ? `${STATUS_LABELS[row.status]} · ${row.project_label} / ${row.agent}` : session.folder;
     return [{ id: session.id, label: session.title, description, keywords: [session.folder] }];
   });
-  const paths = files.map((path) => {
-    const cut = path.lastIndexOf("/");
-    return { id: path, label: path.slice(cut + 1), description: cut < 0 ? undefined : path.slice(0, cut) };
-  });
+  const paths = useMemo(() => (kind === "files" ? quickOpenFiles(files, query) : []), [kind, files, query]);
   const triage: CommandItem = {
     ...TRIAGE_ACTION,
     label: t(TRIAGE_ACTION.label),
@@ -117,14 +181,140 @@ export function Palette({
     label: t("Use Agent in another app (MCP)"),
     keywords: ["OAuth", "MCP", "endpoint"],
   };
+  const coordinator: CommandItem = {
+    id: "action:new-coordinator-session",
+    label: t("New coordinator session"),
+    keywords: ["crew", "tasks", "agents"],
+  };
+  const restart: CommandItem = {
+    id: "action:restart-agent-session",
+    label: t("Restart agent session"),
+    keywords: ["reload", "restart", "skills", "MCP", "plugins"],
+  };
+  const folders: CommandItem = {
+    id: "action:toggle-boring-sidebar",
+    label: sidebar.boring ? t("Turn off boring sidebar") : t("Turn on boring sidebar"),
+    keywords: ["toggle boring sidebar", "project folders", "group by project", t("Boring sidebar (group by project)")],
+  };
+  const projectItems: Entry[] = (recent.data ?? []).map(({ name, path }) => ({
+    id: "project:" + path,
+    label: name || path,
+    description: path,
+    group: "Projects",
+    submenu: [
+      { id: "open", group: name, label: "Open project", select: () => openProject(path) },
+      { id: "new", group: name, label: "New session in project", select: () => newProjectSession(path) },
+      { id: "settings", group: name, label: "Project settings", select: () => openProjectSettings(path) },
+    ],
+  }));
+  const phones = usePhones();
+  const sections: Entry[] = builtInSections({ project: !!local, phones }).map((section) => ({
+    id: "settings:" + section.id,
+    group: "Settings",
+    label: t(section.title),
+    select: () => openSettings(section.id),
+  }));
+  const themes: Entry[] = allThemes(appearance.themes).flatMap((theme) =>
+    (["dark", "light"] as const)
+      .filter((mode) => supportsMode(theme, mode))
+      .map((mode) => ({
+        id: "theme:" + mode + ":" + theme.id,
+        group: "Themes",
+        label: theme.name + " (" + mode + ")",
+        select: () =>
+          appearanceStore().update({
+            scheme: mode,
+            ...(mode === "dark" ? { darkTheme: theme.id } : { lightTheme: theme.id }),
+          }),
+      })),
+  );
+  const all: Entry[] = [
+    ...commands,
+    { ...triage, group: "Global commands" },
+    { ...mcp, group: "Global commands" },
+    {
+      ...coordinator,
+      group: "Session actions",
+      reason: source ? undefined : "Open a local, non-private session first.",
+    },
+    {
+      ...restart,
+      group: "Session actions",
+      reason: restartFor(chat) ? undefined : "Connect an Agent CLI session first.",
+    },
+    { ...folders, group: "Global commands", reason: views ? undefined : "Wait for the sidebar to load." },
+    ...paletteItems(actions).map((item) => ({ ...item, group: "Project actions" })),
+    ...projectItems,
+    {
+      id: "current-project",
+      label: "Current project",
+      group: "Project actions",
+      reason: projectReason,
+      submenu: [
+        {
+          id: "new",
+          group: "Current project",
+          label: "New session in project",
+          select: () => local && newProjectSession(local.project),
+        },
+        {
+          id: "settings",
+          group: "Current project",
+          label: "Project settings",
+          select: () => local && openProjectSettings(local.project),
+        },
+      ],
+    },
+    { id: "theme-picker", label: "Choose a theme", group: "Settings", submenu: themes },
+    ...sections,
+    ...themes,
+    {
+      id: "ports",
+      group: "Forwarded ports",
+      label: "Forwarded ports",
+      keywords: ["preview tunnel", "remote localhost"],
+      reason: !active?.remote_host
+        ? "Open a session on a remote computer first."
+        : (forwards.data?.reason ?? (forwards.isError ? "Forwarding is unavailable on this device." : undefined)),
+      select: () => setPorts(chat ?? null),
+    },
+    ...(forwards.data?.items ?? []).map((item) => ({
+      id: "forward:" + item.port,
+      group: "Forwarded ports",
+      label: "Open localhost:" + item.port,
+      description: active?.remote_host ?? undefined,
+      select: () => openBrowser("http://127.0.0.1:" + item.local),
+    })),
+    ...(servers.data ?? []).map((server) => ({
+      id: "local:" + server.port,
+      group: "Local servers",
+      label: "localhost:" + server.port,
+      description: server.command,
+      select: () => openBrowser("http://localhost:" + server.port),
+    })),
+    ...matches,
+  ];
+  const byGroup = new Map<string, Entry[]>();
+  for (const entry of all) {
+    const group = entry.group ?? "Global commands";
+    if (!byGroup.has(group)) byGroup.set(group, []);
+    byGroup.get(group)!.push(entry);
+  }
+  const menu = parent ? all.find((item) => item.id === parent) : undefined;
   const items = {
-    commands: [...commands, triage, mcp, ...paletteItems(actions)],
+    commands: menu ? children(menu) : [...byGroup.values()].flat(),
     sessions: jumps,
     files: paths,
     search: found,
     found,
   };
-  const pick = (item: CommandItem) => {
+  const pick = (item: Entry) => {
+    if (item.reason) return;
+    if (item.submenu) {
+      setParent(item.id);
+      setQuery("");
+      return;
+    }
     close();
     setFound([]);
     if (kind === "sessions" || kind === "found") return openSession(item.id);
@@ -133,6 +323,26 @@ export function Palette({
       const [path, line] = item.id.split("\0");
       return openFile(path!, Number(line));
     }
+    if (item.linked) return setWatch(item.linked);
+    if (item.select) return item.select();
+    if (item.id === folders.id) {
+      void setSidebar("boring", !sidebar.boring).catch((error: unknown) =>
+        notify({ type: "error", title: t("Could not save sidebar settings"), description: String(error) }),
+      );
+      return;
+    }
+    if (item.id === coordinator.id && source) {
+      void startCoordinator(source.id)
+        .then((id) => {
+          if (currentChat.current === source.id) openSession(id);
+          return Promise.all(["sidebar", "sessions"].map((key) => client.invalidateQueries({ queryKey: [key] })));
+        })
+        .catch((error: unknown) =>
+          notify({ type: "error", title: t("Could not start coordinator"), description: String(error) }),
+        );
+      return;
+    }
+    if (item.id === restart.id) return restartFor(chat)?.();
     if (item.id === mcp.id) return openMcp();
     if (item.id === TRIAGE_ACTION.id) return void startTriage();
     const action = actions.find((action) => actionCommand(action) === item.id);
@@ -141,19 +351,53 @@ export function Palette({
     if (command) run(command.id);
   };
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => !open && close()}>
-      <DialogPopup className="w-[36rem] max-w-[90vw] p-0">
-        <DialogTitle className="sr-only">{TITLES[kind ?? "commands"]}</DialogTitle>
-        {kind && (
-          <CommandPaletteRoot key={kind} autoFocus items={items[kind]} onClose={close} onSelect={pick}>
-            <CommandPaletteHeader placeholder={PLACEHOLDERS[kind]} />
-            {(kind === "search" || kind === "found") && <QueryWatch onQuery={(query) => void search(query)} />}
-            {kind === "sessions" && <JumpChips rows={rows} filters={filters} setFilters={setFilters} />}
-            <CommandPaletteList />
-          </CommandPaletteRoot>
-        )}
-      </DialogPopup>
-    </Dialog>
+    <>
+      {watch && (
+        <Suspense fallback={null}>
+          <WatchLinkedSession started={watch} onClose={() => setWatch(null)} />
+        </Suspense>
+      )}
+      {ports && active?.remote_host && ports === active.id && (
+        <ForwardedPorts id={ports} host={active.remote_host} open={openBrowser} close={() => setPorts(null)} />
+      )}
+      <Dialog open={kind !== null} onOpenChange={(open) => !open && close()}>
+        <DialogPopup
+          className="w-[36rem] max-w-[90vw] p-0"
+          onKeyDownCapture={(event) => {
+            if (event.key === "Escape" && (kind === "commands" || kind === "sessions"))
+              requestAnimationFrame(restorePaletteFocus);
+          }}
+        >
+          <DialogTitle className="sr-only">{TITLES[kind ?? "commands"]}</DialogTitle>
+          {kind && (
+            <CommandPaletteRoot key={menu?.id ?? kind} autoFocus items={items[kind]} onClose={close} onSelect={pick}>
+              <CommandPaletteHeader className="palette-header" placeholder={menu?.label ?? PLACEHOLDERS[kind]} />
+              {(kind === "search" || kind === "found") && <QueryWatch onQuery={(query) => void search(query)} />}
+              {kind === "files" && <QuickOpenQuery onQuery={setQuery} />}
+              {kind === "sessions" && <JumpChips rows={rows} filters={filters} setFilters={setFilters} />}
+              {kind === "commands" ? (
+                <PaletteResults
+                  queryChanged={setQuery}
+                  back={
+                    menu
+                      ? () => {
+                          setParent(null);
+                          setQuery("");
+                        }
+                      : undefined
+                  }
+                  warning={error}
+                />
+              ) : kind === "search" ? (
+                <FileResults />
+              ) : (
+                <CommandPaletteList />
+              )}
+            </CommandPaletteRoot>
+          )}
+        </DialogPopup>
+      </Dialog>
+    </>
   );
 }
 
@@ -239,4 +483,51 @@ async function sessionHits(sessions: SessionInfo[], query: string) {
     const line = hits.get(session.id);
     return line === undefined ? [] : [{ id: session.id, label: session.title, description: line }];
   });
+}
+
+function QuickOpenQuery({ onQuery }: { onQuery: (value: string) => void }) {
+  const {
+    state: { query },
+  } = useCommandPalette();
+  useLayoutEffect(() => onQuery(query), [query, onQuery]);
+  return null;
+}
+
+function FileResults() {
+  const {
+    state: { filtered, query, listRef, inputId },
+  } = useCommandPalette();
+  const needle = query.trim().toLowerCase();
+  return (
+    <div
+      ref={listRef}
+      role="listbox"
+      aria-label="File results"
+      id={inputId + "-results"}
+      className="max-h-[min(342px,54dvh)] overflow-auto px-2 py-1.5"
+    >
+      {!filtered.length && <CommandPaletteEmpty />}
+      {filtered.map((item, index) => {
+        const text = item.description ?? "";
+        const start = text.toLowerCase().indexOf(needle);
+        const end = start + needle.length;
+        return (
+          <CommandPaletteItem key={item.id} item={item} index={index}>
+            <span className="truncate">{item.label}</span>
+            <span className="min-w-0 flex-1 truncate text-sm text-secondary">
+              {start < 0 || !needle ? (
+                text
+              ) : (
+                <>
+                  {text.slice(0, start)}
+                  <mark>{text.slice(start, end)}</mark>
+                  {text.slice(end)}
+                </>
+              )}
+            </span>
+          </CommandPaletteItem>
+        );
+      })}
+    </div>
+  );
 }

@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import type { Row, SidebarGroup } from "./ipc";
 import {
+  activeSpace,
+  saveSpace,
   DEFAULT_PREFS,
   DEFAULT_SNOOZE_PRESETS,
   INDEFINITE_SNOOZE_UNTIL,
@@ -11,6 +13,7 @@ import {
   SETTLED_INITIAL_COUNT,
   adjacentThread,
   applySavedView,
+  allPullRequestsClosed,
   autoSettleCandidates,
   buildItems,
   buildProjectItems,
@@ -35,6 +38,7 @@ import {
   partition,
   prefsPatch,
   projectMenu,
+  repositoryFolders,
   projectColor,
   projectMonogram,
   resolveSnoozePresets,
@@ -55,6 +59,7 @@ import {
   type Item,
   type MenuNode,
   type SessionView,
+  type SidebarPrefs,
   type ThreadActions,
   type ThreadMenuState,
   type ThreadRow,
@@ -276,8 +281,11 @@ describe("sections", () => {
       expect(sectionOf(before, NOW, false)).toBe("snoozed");
       expect(sectionOf(after, NOW, false)).toBe("active");
     }
-    const legacy = thread("b", { section: "snoozed", status: "done" });
-    expect(sectionOf(legacy, NOW, false)).toBe("snoozed");
+    // No time of the snooze: a legacy one, or one Agent just made that the thread's info does not hold yet.
+    for (const status of ["needs_you", "failed", "done"] as const) {
+      const untimed = thread("b", { section: "snoozed", status }, { updated: NOW });
+      expect(sectionOf(untimed, NOW, false)).toBe("snoozed");
+    }
   });
 
   it("wakes a snooze at its time, or earlier when the thread asks for the user after it was snoozed", () => {
@@ -712,6 +720,14 @@ describe("menus", () => {
     presets,
   };
 
+  it("only offers force stop on a running, writable, locally owned agent", () => {
+    const active = { ...idle, isRunning: true, canForceStop: true };
+    expect(menuIds(threadMenu(active))).toContain("force-stop");
+    for (const change of [{ isRunning: false }, { canForceStop: false }, { canOperate: false }, { isArchived: true }]) {
+      expect(menuIds(threadMenu({ ...active, ...change }))).not.toContain("force-stop");
+    }
+  });
+
   it("lists the row menu in T3's four groups, with one Organize entry shown directly", () => {
     const menu = threadMenu(idle);
     expect(menuIds(menu)).toEqual([
@@ -754,8 +770,12 @@ describe("menus", () => {
     const noBranch = threadMenu({ ...idle, branch: null, confirmsDelete: false });
     expect(noBranch.find((node) => node.id === "copy")!.children!.map((node) => node.id)).toEqual([
       "copy-thread-id",
+      "copy-branch",
       "copy-path",
     ]);
+    expect(
+      noBranch.find((node) => node.id === "copy")!.children!.find((node) => node.id === "copy-branch")?.disabled,
+    ).toBe(true);
     expect(noBranch.find((node) => node.id === "delete")!.label).toBe("Delete");
   });
 
@@ -799,6 +819,7 @@ describe("menus", () => {
     canSnoozeNow: true,
     isRunning: false,
     hasCompletedRun: true,
+    isUnread: false,
     isArchived: false,
     supportsTitleRegeneration: false,
     isRegeneratingTitle: false,
@@ -912,13 +933,15 @@ describe("menus", () => {
     expect(bare.filter((node) => node.disabled).map((node) => node.id)).toEqual(["snooze", "rename"]);
     expect(bare.find((node) => node.id === "copy")!.children!.map((node) => node.id)).toEqual([
       "copy-thread-id",
+      "copy-branch",
       "copy-path",
     ]);
+    expect(menuIds(headerMenu({ ...header, isUnread: true }))).toContain("mark-read");
+    expect(menuIds(headerMenu({ ...header, isUnread: true, isRunning: true }))).not.toContain("mark-read");
     const running = headerMenu({ ...header, isRunning: true });
     expect(menuIds(running)).not.toContain("mark-unread");
     expect(running.filter((node) => node.disabled).map((node) => node.id)).toEqual([
       "move-workspace",
-      "continue-elsewhere",
       "turn-into-project",
       "archive",
     ]);
@@ -1094,6 +1117,7 @@ describe("menus", () => {
       "Copy path",
       "Pin project",
       "Project settings",
+      "Sleep project",
       "Hide project",
     ]);
     expect(projectMenu({ pinned: true, hidden: true, hasSettings: false }).map((node) => node.label)).toEqual([
@@ -1101,6 +1125,7 @@ describe("menus", () => {
       "New session in a worktree",
       "Copy path",
       "Unpin project",
+      "Sleep project",
       "Show project",
     ]);
   });
@@ -1340,6 +1365,32 @@ describe("gestures and keys", () => {
     expect(joinedWake(woken, members, "g1", NOW)).toBe(later);
   });
 
+  it("BAR-57: moving a folder works in both directions and respects the pin boundary", () => {
+    const boring = { ...base, boring: true };
+    const projects = ["/one", "/two", "/three"];
+    const rows = projects.map((project, i) => thread(String(i), { project, project_label: project.slice(1) }));
+    const items = buildItems(partition(rows, boring), {
+      ...boring,
+      prefs: { ...DEFAULT_PREFS, boring: true, projectSort: "manual", projectOrder: projects },
+      current: undefined,
+    });
+    expect(dropIntent(items, "folder:/one", "folder:/three")).toEqual({
+      kind: "move-folder",
+      order: ["/two", "/three", "/one"],
+    });
+    expect(dropIntent(items, "folder:/three", "folder:/one")).toEqual({
+      kind: "move-folder",
+      order: ["/three", "/one", "/two"],
+    });
+    expect(dropIntent(items, "folder:/one", "folder:/one")).toBeNull();
+    expect(dropIntent(items, "folder:/one", "row:1")).toBeNull();
+    const pinned = items.map((item) =>
+      item.kind === "folder" && item.project === "/one" ? { ...item, pinned: true } : item,
+    );
+    expect(dropIntent(pinned, "folder:/three", "folder:/one")).toBeNull();
+    expect(dropIntent(pinned, "folder:/one", "folder:/three")).toBeNull();
+  });
+
   it("asks to move a row dropped on another project folder, and ignores its own folder", () => {
     const boring = { ...base, boring: true };
     const rows = [thread("a"), thread("o", { project: "/work/other", project_label: "other" })];
@@ -1420,6 +1471,37 @@ describe("gestures and keys", () => {
       expect(normalizePrefs({ sidebarAutoSettleAfterDays: value }).autoSettleAfterDays).toBe(7);
   });
 
+  it("BAR-35: only the last closed PR settles a thread, even with inactivity disabled", () => {
+    const merged = { kind: "pr", number: 1, state: "MERGED", error: "" };
+    const other = { ...merged, number: 2, state: "closed" };
+    expect(allPullRequestsClosed([1, 2], [merged, other])).toBe(true);
+    for (const links of [
+      [merged],
+      [merged, { ...other, state: "OPEN" }],
+      [merged, { ...other, error: "offline" }],
+      [merged, { ...other, kind: "issue" }],
+    ]) {
+      expect(allPullRequestsClosed([1, 2], links)).toBe(false);
+    }
+    const rows = [
+      thread(
+        "linked",
+        {},
+        {
+          updated: 1,
+          links: [
+            ["pr", 1],
+            ["pr", 2],
+          ],
+        },
+      ),
+    ];
+    const keep = { ...DEFAULT_PREFS, autoSettleKeepPullRequests: true };
+    expect(autoSettleCandidates(rows, keep, NOW)).toEqual([]);
+    expect(autoSettleCandidates(rows, { ...keep, autoSettleAfterDays: null }, NOW, 0, ["linked"])).toEqual(["linked"]);
+    expect(autoSettleCandidates(rows, { ...keep, autoSettleOnMerge: false }, NOW, 0, ["linked"])).toEqual([]);
+  });
+
   it("collects the idle threads auto-settle would settle, and none it must leave", () => {
     const old = NOW - 8 * 86_400_000;
     const rows = [
@@ -1453,12 +1535,14 @@ describe("gestures and keys", () => {
     expect(undoSummary("Unarchived", 1)).toBe("Unarchived,");
   });
 
-  it("starts a thread beside the open one, else asks for the project first (WIN-27)", () => {
+  it("asks for the project unless Shift reuses it or there is no choice (WIN-27, BAR-14)", () => {
     expect(newThreadIntent("a", 0)).toBe("here");
-    expect(newThreadIntent("a", 2)).toBe("here");
+    expect(newThreadIntent("a", 1)).toBe("here");
+    expect(newThreadIntent("a", 2)).toBe("choose");
+    expect(newThreadIntent("a", 2, true)).toBe("here");
+    expect(newThreadIntent(undefined, 1)).toBe("choose");
     expect(newThreadIntent(undefined, 2)).toBe("choose");
-    // No thread and no project: the welcome page offers Start without a project instead.
-    expect(newThreadIntent(undefined, 0)).toBe("none");
+    expect(newThreadIntent(undefined, 0)).toBe("here");
   });
 
   it("makes a project's monogram from its name", () => {
@@ -1629,6 +1713,61 @@ describe("Group by project (ADE)", () => {
     expect(dropIntent(items, "a", "x")).toEqual({ kind: "move", project: "/work/site" });
     expect(dropIntent(items, "a", "folder:/work/site")).toEqual({ kind: "move", project: "/work/site" });
     expect(dropIntent(items, "c", "a")).toEqual({ kind: "reorder", target: "a", section: "pinned" });
+  });
+});
+
+it("BAR-11 groups matching checkouts without redirecting thread actions to the representative", () => {
+  const groups: SidebarGroup[] = ["a", "b", "c", "d"].map((id) => ({
+    title: "/" + id,
+    kind: { kind: "project", label: id, monogram: null, pinned: false, hidden: false },
+    rows: [row(id, { project: "/" + id })],
+  }));
+  const infos = [info("a", { host: "studio" }), info("b"), info("c"), info("d")];
+  const key = "example.org/team/project";
+  const hints = new Map([
+    ["a", { key, relative: "src" }],
+    ["b", { key, relative: "src" }],
+    ["c", { key, relative: "web" }],
+  ]);
+  const prefs: SidebarPrefs = {
+    ...DEFAULT_PREFS,
+    grouping: "separate",
+    groupingOverrides: { [key]: "repository_path" },
+  };
+  const aliases = repositoryFolders(groups, infos, hints, prefs);
+  expect([...aliases]).toEqual([["a", "/b"]]);
+  const items = buildProjectItems(groups, infos, { prefs, aliases, current: "a", now: NOW });
+  expect(items.filter((item) => item.kind === "folder").map((item) => item.project)).toEqual(["/b", "/c", "/d"]);
+  expect(items.find((item) => item.kind === "row" && item.row.id === "a")).toMatchObject({
+    folder: "/b",
+    row: { project: "/a" },
+  });
+  expect(repositoryFolders(groups, infos, hints, { ...prefs, groupingOverrides: {} }).size).toBe(0);
+  expect(repositoryFolders(groups, infos, hints, DEFAULT_PREFS).size).toBe(2);
+  expect(
+    repositoryFolders(groups, infos, hints, { ...DEFAULT_PREFS, groupingOverrides: { [key]: "separate" } }).size,
+  ).toBe(0);
+});
+
+describe("spaces", () => {
+  const spaces = [
+    { name: "Work", projects: ["/a", "/b"] },
+    { name: "Home", projects: ["/c"] },
+  ];
+  it("keeps valid spaces and drops ones without a name or projects", () => {
+    const projectSpaces = [spaces[0], { name: " ", projects: ["/x"] }, { name: "Empty", projects: [] }, null, 4];
+    expect(normalizePrefs({ projectSpaces }).spaces).toEqual([spaces[0]]);
+    expect(prefsPatch("spaces", spaces).key).toBe("projectSpaces");
+  });
+  it("finds the space the scope is, in any order, and none for a part of it", () => {
+    expect(activeSpace(spaces, ["/b", "/a"])?.name).toBe("Work");
+    expect(activeSpace(spaces, ["/a"])).toBeUndefined();
+    expect(activeSpace(spaces, [])).toBeUndefined();
+  });
+  it("saves a new space last and replaces one of the same name in place", () => {
+    expect(saveSpace(spaces, " Lab ", ["/d"]).map((space) => space.name)).toEqual(["Work", "Home", "Lab"]);
+    expect(saveSpace(spaces, "work", ["/d"])).toEqual([{ name: "work", projects: ["/d"] }, spaces[1]]);
+    expect(saveSpace(spaces, "  ", ["/d"])).toBe(spaces);
   });
 });
 

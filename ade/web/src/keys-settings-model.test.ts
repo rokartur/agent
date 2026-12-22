@@ -1,6 +1,6 @@
 // Settings → Keybindings as T3 Code's KeybindingsSettings.logic.ts lists and edits rules, on the window's commands.
 import { describe, expect, test } from "vitest";
-import { RULE_CONTEXT } from "./keys";
+import { ADE_NAVIGATION_CONTEXT, RULE_CONTEXT } from "./keys";
 import { keyState, parseWhen } from "./keys-rules";
 import {
   conflictText,
@@ -189,4 +189,32 @@ describe("the warning", () => {
     expect(warningFor([], message)).toEqual({ message: null, warn: false });
     expect(warningFor(broken, null).warn).toBe(true);
   });
+});
+
+test("ADE navigation defaults keep explicit bindings and null overrides on both platforms", () => {
+  for (const mac of [true, false]) {
+    const context = { ...ADE_NAVIGATION_CONTEXT, mac };
+    const original = keyState(null, context);
+    expect(original.issues).toEqual([]);
+    const commands = [
+      "ade::SearchSessions",
+      "ade::ChooseWorkspace",
+      "ade::BaseBranch",
+      "ade::OpenBrowser",
+      "ade::ThreadDetails",
+    ];
+    const rules = original.rules.filter((r) => commands.includes(r.command));
+    expect(rules).toHaveLength(5);
+    for (const rule of rules)
+      expect(original.rules.filter((r) => JSON.stringify(r.stroke) === JSON.stringify(rule.stroke))).toHaveLength(1);
+    const custom = keyState(
+      JSON.stringify({ "ade::PickBranch": null, "ade::SearchSessions": "secondary-alt-f" }),
+      context,
+    );
+    expect(custom.rules.some((r) => r.command === "ade::BaseBranch")).toBe(false);
+    expect(custom.rules.filter((r) => r.command === "ade::SearchSessions").map((r) => r.key)).toEqual([
+      "secondary-alt-f",
+    ]);
+    expect(keyRows(custom, context).find((r) => r.command === "ade::SearchSessions")?.defaultKey).toMatch(/shift.*j/i);
+  }
 });

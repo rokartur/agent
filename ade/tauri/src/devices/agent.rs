@@ -1,7 +1,6 @@
 //! The agents' device tools: T3 Code's `device_list`, `device_open`, `device_screenshot` and `device_close`, with its
-//! names, inputs and JSON, and `device_input` for taps, swipes, text, keys and buttons. T3 Code has agents drive a
-//! device through the `agent-device` CLI it installs from npm; ADE installs nothing, so an agent's input goes through
-//! the same checked commands as the Device panel's, and the user watches it there.
+//! names, inputs and JSON, and `device_input` for taps, swipes, text, keys and buttons. A local device can also
+//! use an existing agent-device installation. ADE never installs or launches it when opening a device.
 //!
 //! A session gets the tools only when "Use devices" and "Agents can use devices" are both on as it starts, and each
 //! call checks both again (`Devices::agent_thread`). The bridge (`mcp.rs`) reaches the app through `devices.sock`
@@ -264,7 +263,48 @@ fn open(devices: &Devices, env: &Env, thread: &str, input: &Map<String, Value>) 
     let device = after.devices.iter().find(|device| device.host == session.host && device.id == session.device).cloned().unwrap_or(target);
     let ios_input = after.hosts.iter().find(|known| known.id == device.host).and_then(|known| known.ios_input.clone());
     let support = control::input_support(&device, ios_input.as_deref());
-    Ok(json!({ "device": device_json(&device), "input": support_json(&support), "quickStart": quick_start(&device, &support) }))
+    let mut quick = quick_start(&device, &support);
+    let mut result = json!({ "device": device_json(&device), "input": support_json(&support) });
+    if let Some(target) = agent_device(env, &session) {
+        quick.push_str("\nFor local app automation, agentDevice.command is the installed agent-device executable. Pass every entry of agentDevice.targetArgs as a separate argument on each call. Start with open <bundle-or-package-id>, then snapshot -i. Use only while this device is open and agent device access is enabled.");
+        result["agentDevice"] = target;
+    }
+    result["quickStart"] = quick.into();
+    Ok(result)
+}
+
+/// Resolve the *running* device, not the AVD name supplied before boot. A remote serial can
+/// match an unrelated local device, so SSH devices must always use the host-aware MCP tools.
+fn agent_device(env: &Env, opened: &DeviceSession) -> Option<Value> {
+    if opened.host != LOCAL || !opened.by_agent {
+        return None;
+    }
+    let flag = match opened.platform {
+        Platform::Ios if super::discover::valid_udid(&opened.device) && !opened.device.starts_with('-') => "--udid",
+        Platform::Android if super::discover::valid_serial(&opened.device) => "--serial",
+        _ => return None,
+    };
+    let command = env.local.which("agent-device")?;
+    if !command.is_absolute() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if command.metadata().ok()?.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    // A stable CLI session for each thread and device without exposing the thread id as an argument.
+    let platform = platform_word(opened.platform);
+    let key = serde_json::to_vec(&(&env.root, &opened.thread, platform, &opened.device)).ok()?;
+    let hash = ring::digest::digest(&ring::digest::SHA256, &key);
+    let session = format!("ade-{:032x}", u128::from_be_bytes(hash.as_ref()[..16].try_into().ok()?));
+    Some(json!({
+        "command": command.to_str()?,
+        "session": session,
+        "targetArgs": ["--platform", platform, flag, opened.device, "--session", session]
+    }))
 }
 
 fn support_json(support: &InputSupport) -> Value {
@@ -389,6 +429,33 @@ mod tests {
         let devices = Devices::default();
         devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(true), agent_access: Some(true), ..Default::default() }).unwrap();
         devices
+    }
+
+    #[test]
+    fn installed_cli_targets_only_the_open_local_device_and_separates_threads() {
+        let mut fixture = fixture();
+        let devices = on(&fixture);
+        let opened = call(&devices, &fixture.env, "t1", "device_open", &json!({"platform":"android"})).unwrap();
+        assert!(opened.get("agentDevice").is_none());
+        let (_dir, cli) = super::super::exec::tests::fake_tools(&[("agent-device", "exit 0")]);
+        fixture.env.local.path.extend(cli.path);
+        let mut session = devices.state(&fixture.env).sessions.remove(0);
+        session.opened_as = Some("old-avd".into());
+        let first = agent_device(&fixture.env, &session).unwrap();
+        assert_eq!(first["targetArgs"], json!(["--platform", "android", "--serial", "emulator-5554", "--session", first["session"]]));
+        assert_eq!(first, agent_device(&fixture.env, &session).unwrap());
+        session.thread = "t2".into();
+        assert_ne!(first["session"], agent_device(&fixture.env, &session).unwrap()["session"]);
+        session.host = "lab".into();
+        assert!(agent_device(&fixture.env, &session).is_none());
+        session.host = LOCAL.into();
+        session.device = "--serial".into();
+        assert!(agent_device(&fixture.env, &session).is_none());
+        session.platform = Platform::Ios;
+        session.device = "ABCDEF12-3456-7890-ABCD-EF1234567890".into();
+        assert_eq!(agent_device(&fixture.env, &session).unwrap()["targetArgs"][2], "--udid");
+        session.by_agent = false;
+        assert!(agent_device(&fixture.env, &session).is_none());
     }
 
     #[test]

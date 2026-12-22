@@ -6,6 +6,9 @@
 //!
 
 use std::path::{Path, PathBuf};
+
+mod cleanup;
+pub(crate) mod finish;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,6 +32,7 @@ const LOG_CHUNK: u64 = 64 * 1024;
 
 #[derive(Default)]
 pub struct Worktrees {
+    finishing: Mutex<Vec<PathBuf>>,
     jobs: Mutex<Vec<Arc<Job>>>,
 }
 
@@ -90,6 +94,8 @@ pub struct Removal {
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct SweepEntry {
+    pub status: String,
+    pub confirmation: Option<String>,
     pub path: String,
     pub verdict: Verdict,
 }
@@ -97,6 +103,7 @@ pub struct SweepEntry {
 #[derive(Debug, Serialize, specta::Type)]
 pub struct ActionsView {
     pub actions: Vec<Action>,
+    pub default_tabs: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -203,7 +210,15 @@ pub async fn worktree_actions(app: AppHandle, project: String) -> Result<Actions
     blocking(move || {
         let repo = workspace::repo_of(&dir).unwrap_or(dir);
         let file = workspace::ProjectFile::read(&repo, &context.layers)?;
-        Ok(ActionsView { actions: file.actions, warnings: file.action_warnings })
+        let mut default_tabs = Vec::new();
+        for tab in &file.tabs {
+            if let Some(action) = file.actions.iter().find(|action| !action.run_on_worktree_create && !action.run_on_settle && action.name == tab.name && action.command == tab.command)
+                && !default_tabs.contains(&action.id)
+            {
+                default_tabs.push(action.id.clone());
+            }
+        }
+        Ok(ActionsView { actions: file.actions, default_tabs, warnings: file.action_warnings })
     })
     .await?
 }
@@ -236,11 +251,18 @@ pub async fn worktree_action_command(app: AppHandle, id: String, cwd: String, ac
 pub(crate) struct Prepared {
     pub path: String,
     pub multi: bool,
+    pub custom_layout: bool,
     root: PathBuf,
     work: Option<Work>,
 }
 
 impl Prepared {
+    pub fn restrict_automatic_setup(&mut self) {
+        if let Some(work) = self.work.take() {
+            self.work = Some(Box::new(move |control, log, emit| work(&control.without_automatic_setup(), log, emit)));
+        }
+    }
+
     pub fn creates(&self) -> bool {
         self.work.is_some()
     }
@@ -251,7 +273,7 @@ impl Prepared {
     }
 }
 
-pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str, consent: Option<String>) -> Result<Prepared, String> {
+pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str, consent: Option<String>, review_only: bool) -> Result<Prepared, String> {
     valid_id(id)?;
     let dir = project_dir(project)?;
     let context = context(app, project);
@@ -267,19 +289,28 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
             return Err(view.problems.join(" "));
         }
         let path = PathBuf::from(&view.path);
-        let mut prepared = Prepared { path: view.path, multi: false, root: root.clone(), work: None };
+        let mut prepared = Prepared { path: view.path, multi: false, custom_layout: false, root: root.clone(), work: None };
         let Pick::New { repositories, .. } = pick else {
             if matches!(pick, Pick::Existing { .. }) && plan::existing(&root, Path::new(&view.repo), &path, &context.busy)?.in_use {
                 return Err("A turn is running in that worktree. Wait for it to finish or select another worktree.".into());
             }
             return Ok(prepared);
         };
+        // Reject before the session writer persists a new thread. The worker checks
+        // the current command and its approval again immediately before execution.
+        if !review_only {
+            let project = if view.repo.is_empty() { dir.as_path() } else { Path::new(&view.repo) };
+            prepared.custom_layout = workspace::custom::checked(&root, project, &layers, workspace::custom::CREATE)?.is_some();
+        }
         if let Some(script) = &consent
             && view.setup.as_ref().map(|plan| &plan.script) != Some(script)
         {
             return Err("The setup script changed. No worktree was created. Review the current script and try again.".into());
         }
         if view.repo.is_empty() {
+            if review_only {
+                return Err("Select the pull request’s repository first.".into());
+            }
             prepared.multi = true;
             let selected: Vec<_> = repositories.into_iter().map(PathBuf::from).collect();
             prepared.work = Some(Box::new(move |control, log, emit| {
@@ -291,7 +322,16 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
             }));
         } else {
             let creation = Creation { repo: PathBuf::from(view.repo), path, name: id, start_from: view.start_from };
-            prepared.work = Some(Box::new(move |control, log, emit| job::finish(job::run(&creation, &root, &layers, consent.as_deref(), control, log, emit), log)));
+            prepared.work = Some(Box::new(move |control, log, emit| {
+                let review;
+                let control = if review_only {
+                    review = control.for_review();
+                    &review
+                } else {
+                    control
+                };
+                job::finish(job::run(&creation, &root, &layers, consent.as_deref(), control, log, emit), log)
+            }));
         }
         Ok(prepared)
     })
@@ -301,7 +341,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
 /// Starts the same recorded job when no conversation is requested.
 #[tauri::command]
 pub async fn worktree_job_start(app: AppHandle, project: String, pick: Pick, id: String, consent: Option<String>) -> Result<JobInfo, String> {
-    prepare(&app, &project, pick, &id, consent).await?.start(&app, &project, &id, None)
+    prepare(&app, &project, pick, &id, consent, false).await?.start(&app, &project, &id, None)
 }
 
 type Work = Box<dyn FnOnce(&Control, &mut Log, &mut dyn FnMut(Event)) -> Outcome + Send>;
@@ -415,17 +455,21 @@ pub async fn worktree_approvals(app: AppHandle, project: String) -> Result<Vec<S
 
 /// Approves `script`, the exact text the page showed. Refused unless the repository runs that very text now.
 #[tauri::command]
-pub async fn worktree_approve(app: AppHandle, project: String, script: String) -> Result<(), String> {
+pub async fn worktree_approve(app: AppHandle, project: String, script: String, kind: Option<String>) -> Result<(), String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
+    if let Some(kind) = kind.filter(|kind| kind.starts_with("worktreeLayout.")) {
+        return blocking(move || workspace::custom::allow(&context.root, &workspace::repo_of(&dir).unwrap_or(dir), &kind, &script)).await?;
+    }
     blocking(move || workspace::job::approve_current(&context.root, &workspace::repo_of(&dir).unwrap_or(dir), &context.layers, &script)).await?
 }
 
 /// Takes the approval of `script` back. Whether there was one.
 #[tauri::command]
-pub async fn worktree_revoke(app: AppHandle, project: String, script: String) -> Result<bool, String> {
+pub async fn worktree_revoke(app: AppHandle, project: String, script: String, kind: Option<String>) -> Result<bool, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
+    let script = if let Some(kind) = kind.filter(|kind| kind.starts_with("worktreeLayout.")) { workspace::custom::key(&kind, &script) } else { script };
     blocking(move || workspace::revoke(&context.root, &workspace::repo_of(&dir).unwrap_or(dir), &script)).await?
 }
 
@@ -451,17 +495,34 @@ pub async fn worktree_adopt(app: AppHandle, project: String, path: String, start
     blocking(move || recover::adopt(&context.root, &workspace::repo_of(&dir)?, Path::new(&path), &start_from).map(|worktree| job::WorktreeInfo::from(&worktree))).await?
 }
 
+/// A live agent keeps its old working directory even after the checkout is gone.
+fn close_removed(app: &AppHandle, folder: &Path) {
+    let store = app.state::<Mutex<Store>>();
+    let store = store.lock().unwrap();
+    let sessions = app.state::<crate::ipc::Sessions>();
+    for meta in store.sessions() {
+        if meta.remote_host().is_none() && Path::new(&meta.cwd).starts_with(folder) && !store.running().contains(&meta.id) {
+            sessions.forget(&meta.id);
+        }
+    }
+}
+
 /// Removes an orphan or half-made worktree. Without `confirmed` covering everything it would lose it removes nothing
 /// and returns the list.
 #[tauri::command]
 pub async fn worktree_remove(app: AppHandle, project: String, path: String, confirmed: Vec<String>, consent: Option<String>) -> Result<Removal, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
-    blocking(move || {
+    let removed = PathBuf::from(&path);
+    let result = blocking(move || {
         recover::remove(&context.root, &workspace::repo_of(&dir)?, Path::new(&path), &confirmed, consent.as_deref(), &context.layers, recover::Occupancy { known: &context.known, busy: &context.busy })
             .map(Removal::from)
     })
-    .await?
+    .await??;
+    if result.removed {
+        close_removed(&app, &removed);
+    }
+    Ok(result)
 }
 
 /// Removes a layout folder of this project with every worktree in it, under the same confirmation.
@@ -469,31 +530,180 @@ pub async fn worktree_remove(app: AppHandle, project: String, path: String, conf
 pub async fn worktree_layout_discard(app: AppHandle, project: String, folder: String, confirmed: Vec<String>) -> Result<Removal, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
-    blocking(move || {
-        let layout: Layout = layout::load(&context.root, &dir, Path::new(&folder))?;
+    let removed = PathBuf::from(&folder);
+    let result = blocking(move || {
+        let layout: Layout = layout::load_with_layers(&context.root, &dir, Path::new(&folder), &context.layers)?;
         if layout.repos.iter().any(|repo| context.busy.iter().any(|busy| busy.starts_with(&repo.worktree.path))) {
             return Err("A turn runs in this layout; wait until it ends.".to_string());
         }
-        layout::discard_layout(&context.root, &layout, &confirmed, &context.layers).map(Removal::from)
+        layout::discard_project_layout(&context.root, &dir, &layout, &confirmed, &context.layers).map(Removal::from)
     })
-    .await?
+    .await??;
+    if result.removed {
+        close_removed(&app, &removed);
+    }
+    Ok(result)
 }
 
-/// The sweep of the worktrees of `project`'s repository by `rules`; with `apply` it removes the ones judged removable,
-/// each through the confirmation, so a file written since the verdict keeps its worktree.
 #[tauri::command]
-pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply: bool) -> Result<Vec<SweepEntry>, String> {
+pub async fn fast_worktree_checkout(app: AppHandle, enabled: Option<bool>) -> Result<serde_json::Value, String> {
+    let (active, locked, root) = {
+        let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+        if let Some(on) = enabled {
+            if on && !cfg!(target_os = "macos") {
+                return Err("Fast worktree checkout requires macOS and APFS.".into());
+            }
+            store.set_key(None, &["fastWorktreeCheckout"], Some(serde_json::json!(on)))?;
+        }
+        (workspace::fast::enabled(&store.layers("")), store.locked(&["fastWorktreeCheckout"]), store.root.clone())
+    };
+    if enabled == Some(false) {
+        tauri::async_runtime::spawn_blocking(move || workspace::fast::clear(&root)).await.map_err(|error| error.to_string())??;
+    }
+    Ok(serde_json::json!({"enabled":active,"locked":locked}))
+}
+
+#[tauri::command]
+pub fn worktree_cleanup_rules(store: State<'_, Mutex<Store>>, project: String, scope: Option<String>, settings: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    project_dir(&project)?;
+    cleanup::settings(&mut store.lock().unwrap(), &project, scope, settings)
+}
+
+/// Only entries confirmed after preview are eligible. The identity includes the commit
+/// and unique session, so reusing a path doesn't inherit an old confirmation.
+#[tauri::command]
+pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply: bool, confirmed: Option<Vec<String>>) -> Result<Vec<SweepEntry>, String> {
     let dir = project_dir(&project)?;
-    let context = context(&app, &project);
+    let confirmed = confirmed.unwrap_or_default();
+    if apply && confirmed.is_empty() {
+        return Err("Review and select worktrees before deleting them.".into());
+    }
+    // Query only linked PRs and only for an explicitly enabled merge rule. A
+    // missing response or a closed, unmerged PR does not count as a merge.
+    let initial = context(&app, &project);
+    let config = cleanup::effective(&initial.layers);
+    let triggers = cleanup::parse(&config)?;
+    let rules = if let Some(active) = &triggers {
+        active.rules()?
+    } else if !config.is_null() {
+        return Err("Cleanup is off for this project.".into());
+    } else {
+        rules
+    };
+    let mut merged = std::collections::HashMap::new();
+    if triggers.as_ref().is_some_and(|t| t.worktree_on_merge) {
+        for session in initial.sessions.iter().filter(|s| {
+            s.project() == project && s.remote_host().is_none() && (s.section == Section::Settled || s.archived || s.section == Section::Snoozed) && s.links.iter().any(|(kind, _)| kind == "pr")
+        }) {
+            if let Ok(links) = crate::forge::forge_links(app.state::<Mutex<Store>>(), session.id.clone()).await {
+                let prs: Vec<_> = links.iter().filter(|entry| entry.kind == "pr").collect();
+                if !prs.is_empty() && prs.iter().all(|entry| entry.error.is_empty() && entry.state.eq_ignore_ascii_case("merged")) {
+                    merged.insert(session.id.clone(), session.links.clone());
+                }
+            }
+        }
+    }
     blocking(move || {
         let repo = workspace::repo_of(&dir)?;
-        let entries = recover::inventory(&context.root, &repo, &context.known, &context.busy)?;
-        let candidates: Vec<Candidate> = entries.iter().filter(|entry| matches!(entry.kind, Kind::Active | Kind::Orphan)).map(|entry| candidate(entry, &context.sessions)).collect();
-        let mut verdicts = recover::sweep(&candidates, &rules, now_ms(), &context.busy);
-        if apply {
-            verdicts = recover::apply(&context.root, &context.layers, &verdicts, &context.busy);
+        let initial = context(&app, &project);
+        let entries = recover::inventory(&initial.root, &repo, &initial.known, &initial.busy)?;
+        let jobs = app.state::<Worktrees>();
+        let mut results = Vec::new();
+        for entry in entries {
+            let path = &entry.path;
+            let mut row = SweepEntry {
+                path: if path.is_empty() { entry.branch.clone() } else { path.clone() },
+                status: "kept".into(),
+                verdict: Verdict::Keep { reason: "Not an Agent checkout with a session.".into() },
+                confirmation: None,
+            };
+            let deleted = entry.kind == Kind::Orphan && triggers.as_ref().is_some_and(|t| t.worktree_on_delete) && ade_core::store::checkout_was_deleted(&initial.root, Path::new(path));
+            if entry.kind == Kind::Orphan && !deleted {
+                row.status = "orphan".into();
+                row.verdict = Verdict::Keep { reason: "No linked session. Review separately.".into() };
+            } else if entry.kind == Kind::Active || deleted {
+                let result = (|| -> Result<(), String> {
+                    let tree = workspace::Worktree::of(Path::new(path))?;
+                    if !workspace::managed_worktree_folder(&initial.root, &repo, &tree.path) {
+                        return Ok(());
+                    }
+                    if !tree.made_by_ade() || tree.repo != repo || tree.path != Path::new(path) || tree.branch != entry.branch || tree.branch.is_empty() {
+                        return Ok(());
+                    }
+                    let _guard = if apply {
+                        let mut active = jobs.finishing.lock().unwrap();
+                        if !active.is_empty() {
+                            return Err("Another worktree operation is in progress.".into());
+                        }
+                        *active = vec![tree.path.clone()];
+                        Some(finish::Reservation(&jobs))
+                    } else {
+                        None
+                    };
+                    let ctx = context(&app, &project);
+                    let mut owners = ctx.sessions.iter().filter(|s| Path::new(&s.cwd).canonicalize().is_ok_and(|p| p.starts_with(&tree.path)));
+                    if cleanup::effective(&ctx.layers) != config {
+                        return Err("Cleanup rules changed. Review the list again.".into());
+                    }
+                    let owner = owners.next();
+                    if owners.next().is_some() || owner.is_some_and(|owner| owner.remote_host().is_some() || Path::new(&owner.cwd) != tree.path || Path::new(owner.project()) != repo) {
+                        row.verdict = Verdict::Keep { reason: "Shared or external checkout.".into() };
+                        return Ok(());
+                    }
+                    if deleted != owner.is_none() || (deleted && !ade_core::store::checkout_was_deleted(&ctx.root, &tree.path)) {
+                        return Ok(());
+                    }
+                    let head = workspace::git(&tree.path, &["rev-parse", "HEAD"])?;
+                    let c = candidate(&entry, &ctx.sessions);
+                    let mut matched = rules.clone();
+                    let mut trigger = None;
+                    if let Some(t) = &triggers {
+                        if deleted {
+                            trigger = Some("The last linked thread was deleted.")
+                        } else if t.worktree_on_merge && owner.is_some_and(|o| merged.get(&o.id) == Some(&o.links)) {
+                            trigger = Some("Linked pull requests merged.")
+                        } else if t.worktree_unchanged && head == tree.base {
+                            trigger = Some("No commits since the worktree was created.")
+                        }
+                    }
+                    if trigger.is_some() {
+                        matched.inactive_days = Some(0)
+                    }
+                    let Some((_, mut verdict)) = recover::sweep(&[c], &matched, now_ms(), &ctx.busy).pop() else { return Ok(()) };
+                    if let (Some(message), Verdict::Remove { reason }) = (trigger, &mut verdict) {
+                        *reason = message.to_string()
+                    }
+                    if matches!(verdict, Verdict::Keep { .. }) {
+                        row.verdict = verdict;
+                        return Ok(());
+                    }
+                    if !workspace::at_risk(&tree)?.is_empty() || !workspace::ignored_entries(&tree)?.is_empty() {
+                        row.verdict = Verdict::Keep { reason: "There are local changes or ignored files.".into() };
+                        return Ok(());
+                    }
+                    let key = serde_json::to_string(&(path, &entry.branch, &head, &tree.base, owner.map(|o| (&o.id, o.updated)), &rules, &config, &verdict)).map_err(|e| e.to_string())?;
+                    if !apply {
+                        row.status = "eligible".into();
+                        row.confirmation = Some(key);
+                        row.verdict = verdict;
+                    } else if confirmed.contains(&key) {
+                        workspace::sweep_clean(&tree, &head, &ctx.root, &ctx.layers)?;
+                        row.status = "removed".into();
+                        row.verdict = verdict;
+                        close_removed(&app, &tree.path);
+                    } else {
+                        row.verdict = Verdict::Keep { reason: "Not selected or changed since review.".into() };
+                    }
+                    Ok(())
+                })();
+                if let Err(reason) = result {
+                    row.status = "failed".into();
+                    row.verdict = Verdict::Keep { reason };
+                }
+            }
+            results.push(row);
         }
-        Ok(verdicts.into_iter().map(|(path, verdict)| SweepEntry { path, verdict }).collect())
+        Ok(results)
     })
     .await?
 }
@@ -518,7 +728,7 @@ fn candidate(entry: &Entry, sessions: &[SessionMeta]) -> Candidate {
 #[tauri::command]
 pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Result<Settled, String> {
     let context = context(&app, &project);
-    if !context.known.iter().any(|known| known == Path::new(&cwd)) {
+    if !context.sessions.iter().any(|session| session.cwd == cwd && session.project() == project && session.remote_host().is_none() && session.section == Section::Settled && !session.archived) {
         return Err(format!("{cwd} is not a session's folder."));
     }
     let mut log = Log::in_dir(&context.root.join(job::LOG_DIR), &format!("settle-{}", now_ms()));

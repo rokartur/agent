@@ -20,9 +20,11 @@ export function linkFacts(link: ForgeLink) {
 
 export function ForgeLinkedItems({
   session,
+  standalone = false,
   open,
 }: {
   session: string;
+  standalone?: boolean;
   /** Opens the item on the pull requests and issues page. */
   open: (kind: ForgeKind, number: number) => void;
 }) {
@@ -47,7 +49,10 @@ export function ForgeLinkedItems({
     }
     await Promise.all([refresh(), client.invalidateQueries({ queryKey: ["forge-watches"] })]);
   };
-  if (!links.data || links.data.length === 0) return null;
+  if (standalone && links.isPending) return <p role="status">Loading linked items…</p>;
+  if (standalone && links.isError) return <p role="alert">{String(links.error)}</p>;
+  if (!links.data || links.data.length === 0)
+    return standalone ? <p className="text-sm text-secondary">No linked pull requests or issues.</p> : null;
   return (
     <ul aria-label="Linked pull requests and issues" className="flex flex-col gap-1 text-sm">
       {links.data.map((link) => {
@@ -56,6 +61,7 @@ export function ForgeLinkedItems({
           <li key={`${link.kind}-${link.number}`} className="flex flex-wrap items-center gap-2">
             <button
               className="min-w-0 flex-1 truncate text-left"
+              disabled={link.kind === "issue" && !!link.error && !link.url}
               onClick={(event) => {
                 // The setting sends a pull request link to the app's own page; Cmd or Ctrl, to the browser.
                 const inApp = forgeOpensInApp(event, settings.data ?? { pr_links_open_in_app: true });

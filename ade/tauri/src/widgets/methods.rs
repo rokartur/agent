@@ -71,23 +71,6 @@ pub fn rows(flag: bool) -> Vec<Row> {
     rows
 }
 
-/// T3 Code's `T3CODE_FEATURE_FLAGS` rule, as the CLI reads `AGENT_FEATURE_FLAGS`: a comma-separated list in which a
-/// bare name turns a flag on and `name=value` sets it, the last entry winning; a value that is not a boolean leaves
-/// the flag off.
-pub fn flag_on(list: Option<&str>) -> bool {
-    let mut on = false;
-    for entry in list.unwrap_or_default().split(',') {
-        let (name, value) = match entry.split_once('=') {
-            Some((name, value)) => (name, Some(value.trim().to_ascii_lowercase())),
-            None => (entry, None),
-        };
-        if name.trim() == "home_widgets" {
-            on = matches!(value.as_deref(), None | Some("true" | "yes" | "on" | "y" | "1"));
-        }
-    }
-    on
-}
-
 /// Whether the answer of `method` says the store changed, so devices should read the list again: a tap on a widget
 /// that is gone, or on an element that changed, applies nothing.
 pub fn changed(method: &str, answer: &Value) -> bool {
@@ -235,7 +218,6 @@ mod tests {
         assert!(changed("widget_set", &json!({"widget": id, "placement": PLACEMENT})) && changed("widget_delete", &id));
         assert!(changed("widget_apply_edits", &json!({"applied": 2, "updatedAt": "2026-12-03T00:00:00.001Z"})));
         assert!(!changed("widget_apply_edits", &json!({"applied": 0})) && !changed("widgets_list", &json!({"widgets": []})));
-        assert!(flag_on(Some("secret_providers,home_widgets")) && !flag_on(Some("home_widgets=off")) && !flag_on(None));
     }
 
     #[test]

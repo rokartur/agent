@@ -74,6 +74,10 @@ describe("a linked item's row", () => {
     checks: "1 failed",
     watching: true,
     error: "",
+    provider: "github",
+    assignees: [],
+    comments: 0,
+    pull: null,
   };
   it("shows the state, the checks and the watch", () => {
     expect(linkFacts(link)).toBe("Open · 1 failed · Watching");

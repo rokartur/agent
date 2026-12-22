@@ -36,8 +36,8 @@
 @import "@rokartur/ui/sources/menu.css";
 @import "@rokartur/ui/sources/tabs.css";
 @import "@rokartur/ui/sources/combobox.css";
-@import "./night-sky.css";
 @import "./window.css";
+@import "./focus.css";
 @source "./";
 /* Tailwind negates hover for the library's pressed state. Group the two
    media features so the negation covers the entire feature condition. */
@@ -58,6 +58,9 @@
 
 @theme {
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  /* @rokartur/ui resets the colors too, which leaves `bg-black/5` and `bg-white/10` without a rule. */
+  --color-black: #000;
+  --color-white: #fff;
   /* @rokartur/ui resets Tailwind's radius scale (--radius-*: initial) and its components use none of these names. */
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
@@ -86,6 +89,10 @@
   background-color: color-mix(in srgb, var(--color-warning) 25%, transparent);
 }
 
+::highlight(read-aloud) {
+  background-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+}
+
 ::highlight(diff-find-current),
 ::highlight(find-current) {
   background-color: color-mix(in srgb, var(--color-warning) 60%, transparent);
@@ -102,10 +109,6 @@
 }
 main header button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
-}
-main button:focus-visible {
-  outline: 2px solid var(--system-accent);
-  outline-offset: -2px;
 }
 [data-testid="chat"],
 [data-testid^="lane-"] {
@@ -189,6 +192,12 @@ main button:focus-visible {
   font: 400 14px/22.75px var(--window-font, system-ui);
   min-height: 54px;
   letter-spacing: normal;
+}
+@media (width < 640px) {
+  /* Let one line measure as one line, even after a wide two-line editor is resized. */
+  .composer-wrap [data-slot="prompt-input-textarea"] {
+    min-height: calc(1lh + 8px);
+  }
 }
 .composer-wrap [data-slot="prompt-input-textarea"]::placeholder {
   color: var(--text-muted);

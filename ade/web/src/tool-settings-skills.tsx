@@ -1,6 +1,10 @@
 // Skills and skill profiles in Settings → Tools, with the Agent CLI's rules: hiding a skill writes `disabled_skills`,
 // a repo switch hides or shows every skill it brought, and a skill a profile holds loads only while that profile is on.
-// These keys are global in the CLI, so nothing here is per project; a project only adds its own skills to the list.
+// Hiding a suggestion in the composer leaves the CLI and other environments alone.
+import { ProviderSkills } from "./provider-skills";
+import { useQuery } from "@tanstack/react-query";
+import { sessionRecords } from "./ipc";
+import { type SkillScope, setSkillHidden, useSkillVisibility } from "./skill-visibility";
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
@@ -24,7 +28,17 @@ const PRIORITY = [
   { value: "global", label: "Global wins" },
 ];
 
-export function ToolSkills({ view, project, act }: { view: SkillsView; project: string | undefined; act: Act }) {
+export function ToolSkills({
+  view,
+  project,
+  act,
+  scope,
+}: {
+  view: SkillsView;
+  project: string | undefined;
+  act: Act;
+  scope?: SkillScope;
+}) {
   const [search, setSearch] = useState("");
   const query = useDeferredValue(search);
   const change = (what: string, next: SkillChange) => act(what, () => changeSkills(project ?? null, next));
@@ -123,6 +137,8 @@ export function ToolSkills({ view, project, act }: { view: SkillsView; project: 
           </div>
         )}
       </ToolSection>
+      <ProviderSkills scope={scope} project={project} names={shown.map((skill) => skill.name)} />
+      <SkillSuggestions scope={scope} view={view} query={query} />
       <Profiles view={view} change={change} />
     </>
   );
@@ -422,5 +438,80 @@ function RenameDialog({
         </DialogBody>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function SkillSuggestions({ scope, view, query }: { scope?: SkillScope; view: SkillsView; query: string }) {
+  const { keys, project, environment } = useSkillVisibility(scope);
+  const [problem, setProblem] = useState(false);
+  const commands = useQuery({
+    queryKey: ["suggested-skills", scope?.id],
+    enabled: !!scope,
+    gcTime: 0,
+    queryFn: async () => {
+      if (!scope) return [];
+      const { records } = await sessionRecords(scope.id);
+      const event = records.findLast(({ event }) => event.type === "commands")?.event;
+      return event?.type === "commands"
+        ? event.commands.filter(({ name }) => name.startsWith("skill:")).map(({ name }) => name.slice(6))
+        : [];
+    },
+  });
+  const names = new Set([...(commands.data ?? []), ...environment, ...project]);
+  if (!scope?.remote_host) for (const skill of view.skills) names.add(skill.name);
+  const shown = [...names].filter((name) => name.toLowerCase().includes(query.trim().toLowerCase())).sort();
+  const toggle = (name: string, key: string, hidden: boolean, where: string) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`${hidden ? "Show" : "Hide"} in ${where}: ${name}`}
+      onClick={() => {
+        try {
+          setSkillHidden(key, name, !hidden);
+          setProblem(false);
+        } catch {
+          setProblem(true);
+        }
+      }}
+    >
+      {hidden ? "Show" : "Hide"} in {where}
+    </Button>
+  );
+  return (
+    <ToolSection
+      id="tools-skill-suggestions"
+      title="Skill suggestions"
+      description={
+        <>
+          Choose which skills appear in the /, $ and : menus for {scope?.remote_host || "this device"}
+          {keys.project && (
+            <>
+              {" "}
+              and <Mono>{scope?.remote_cwd || scope?.project}</Mono>
+            </>
+          )}
+          . Hiding a suggestion in either place leaves the skill available to the agent.
+        </>
+      }
+    >
+      {problem && <p role="alert">Could not save your skill suggestions on this device.</p>}
+      {commands.isError && <p role="alert">Could not read the skills in this thread.</p>}
+      {!shown.length && !commands.isLoading && <GroupNote>No matching skill suggestions.</GroupNote>}
+      {shown.map((name) => (
+        <ToolRow
+          key={name}
+          title={name}
+          description={
+            environment.includes(name) || project.includes(name) ? "Hidden from suggestions" : "Shown when available"
+          }
+          control={
+            <>
+              {toggle(name, keys.environment, environment.includes(name), "this environment")}
+              {keys.project && toggle(name, keys.project, project.includes(name), "this project")}
+            </>
+          }
+        />
+      ))}
+    </ToolSection>
   );
 }

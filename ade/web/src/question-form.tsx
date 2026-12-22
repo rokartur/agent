@@ -1,3 +1,4 @@
+import { panelCancel } from "./panel-keys";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Kbd } from "@rokartur/ui/kbd";
@@ -23,6 +24,7 @@ import { answerFilePolicy, type AnswerFilePolicy } from "./question-files";
 import { AnswerFileButton, AnswerFiles, answerDropTarget, useQuestionUploads } from "./question-uploads";
 import {
   answerFailure,
+  answered,
   ask,
   CANCEL,
   DECLINE,
@@ -239,7 +241,7 @@ function Form({
   };
 
   /** Moves past the shown question, or sends the form from its last one. A problem stays on its question. */
-  const advance = () => {
+  const advance = (keyboard = false) => {
     if (sending.current || incomplete) return;
     clearTimer();
     const { index, drafts } = latest.current;
@@ -254,7 +256,16 @@ function Form({
       focusNext.current = "field";
       return true;
     };
-    if (index < questions.length - 1) {
+    if (keyboard) {
+      if (stuck(index)) return;
+      for (let step = 1; step < questions.length; step++) {
+        const next = (index + step) % questions.length;
+        if (!answered(questions[next], at(questions[next]))) {
+          show(next);
+          return;
+        }
+      }
+    } else if (index < questions.length - 1) {
       if (!stuck(index)) show(index + 1);
       return;
     }
@@ -274,7 +285,7 @@ function Form({
     setFailure("");
   };
 
-  const choose = (asked: Question, value: string) => {
+  const choose = (asked: Question, value: string, keyboard = false) => {
     if (sending.current) return;
     const before = draftOf(asked);
     let next = pick(asked, before, value);
@@ -292,7 +303,7 @@ function Form({
     // The pick shows before the form moves on. The move reads the drafts of the render that follows this one.
     timer.current = window.setTimeout(() => {
       timer.current = null;
-      flushSync(advance);
+      flushSync(() => advance(keyboard));
     }, ADVANCE_MS);
   };
 
@@ -355,16 +366,31 @@ function Form({
     const line = event.currentTarget instanceof HTMLTextAreaElement;
     if (event.shiftKey || event.altKey || (line && !enterSends && !mod)) return;
     event.preventDefault();
-    if (!event.repeat && question && !missing(question, full(question))) advance();
+    if (!event.repeat && question && !missing(question, full(question))) {
+      advance(true);
+    }
   };
 
   const onOptionKey = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     // A held Enter or Space would answer the next question with the option that lands under the focus.
     if (event.repeat && (event.key === "Enter" || event.key === " ")) return event.preventDefault();
+    if (event.key === "Enter" && question?.kind === "multi") {
+      event.preventDefault();
+      if (!blocked && answered(question, full(question))) {
+        advance(true);
+      }
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const all = [...(options.current?.querySelectorAll<HTMLElement>("button") ?? [])];
     const to = all[all.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)];
-    if (!to) return;
+    if (!to) {
+      if (event.key === "ArrowDown" && field.current) {
+        event.preventDefault();
+        field.current.focus();
+      }
+      return;
+    }
     event.preventDefault();
     to.focus();
   };
@@ -403,6 +429,52 @@ function Form({
   return (
     <section
       ref={root}
+      onKeyDownCapture={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing || busy || following) return;
+        if (event.key === "Escape" || panelCancel(event.nativeEvent)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) send(CANCEL, "The question was not dismissed.");
+          return;
+        }
+        if (
+          custom &&
+          event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          event.key === "v" &&
+          /mac/i.test(navigator.platform)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          void (async () => {
+            const transfer = new DataTransfer();
+            for (const item of await navigator.clipboard.read()) {
+              const type = item.types.find((t) => t.startsWith("image/"));
+              if (type)
+                transfer.items.add(new File([await item.getType(type)], "clipboard." + type.slice(6), { type }));
+            }
+            if (root.current && transfer.files.length) uploads.add(index, transfer.files);
+          })().catch(() => setFailure("Could not paste the image. Check clipboard access and try again."));
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const onField = event.target === field.current;
+        if (!onField && !options.current?.contains(event.target as Node)) return;
+        if (onField && field.current?.value) return;
+        if (event.key === "ArrowUp" && onField && options.current) {
+          const rows = options.current.querySelectorAll("button");
+          if (rows.length) {
+            event.preventDefault();
+            rows[rows.length - 1].focus();
+          }
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          const next = index + (event.key === "ArrowLeft" ? -1 : 1);
+          if (next >= 0 && next < questions.length) show(next);
+        }
+      }}
       data-question-form=""
       data-question={question?.id}
       data-question-editor={editor ? "" : undefined}
@@ -500,7 +572,7 @@ function Form({
                           ix < shortcuts ? (inAnswerBox ? `Alt+${ix + 1}` : String(ix + 1)) : undefined
                         }
                         disabled={busy}
-                        onClick={() => choose(question, choice.value)}
+                        onClick={(event) => choose(question, choice.value, event.detail === 0)}
                         onKeyDown={onOptionKey}
                         className={cn(
                           "flex w-full items-start gap-2.5 rounded-md py-1.5 ps-1.5 text-start transition-colors",
@@ -518,6 +590,14 @@ function Form({
                           </span>
                           {choice.description && (
                             <span className="text-[11px]/4 text-secondary">{choice.description}</span>
+                          )}
+                          {choice.preview && (
+                            <span
+                              dir="auto"
+                              className="max-h-32 overflow-auto rounded bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+                            >
+                              {choice.preview}
+                            </span>
                           )}
                         </span>
                         {ix < 9 && (
@@ -631,7 +711,7 @@ function Form({
               aria-label={primary}
               className="question-submit"
               disabled={busy || blocked || incomplete}
-              onClick={advance}
+              onClick={() => advance()}
             >
               {primary.startsWith("Submit answer") ? "Submit" : primary}
             </Button>

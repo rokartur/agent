@@ -83,7 +83,7 @@ pub enum ForgeTrackerRequest {
 }
 
 /// `text` inside a curl config's double quotes.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
 }
 

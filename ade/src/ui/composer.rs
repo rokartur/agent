@@ -1935,7 +1935,7 @@ esac
     fn a_hidden_skill_is_left_out_of_the_slash_and_dollar_menus(cx: &mut TestAppContext) {
         let skill = |name: &str| crate::event::Command { name: format!("skill:{name}"), description: String::new(), hint: String::new(), wait_for_turn: None };
         let commands = vec![skill("review"), skill("ponytail")];
-        let (window, composer, _) = open_with(cx, "hidden-skill", 900., vec![Event::Commands { commands }], |settings| settings.hidden_skills = vec!["ponytail".into()]);
+        let (window, composer, _) = open_with(cx, "hidden-skill", 900., vec![Event::Commands { commands, transcript: None }], |settings| settings.hidden_skills = vec!["ponytail".into()]);
         let input = cx.update(|cx| composer.read(cx).input.clone());
         for (typed, shown) in [("/skill", "/skill:review"), ("$", "$review")] {
             cx.update_window(window, |_, window, cx| {

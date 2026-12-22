@@ -628,7 +628,7 @@ test("Fork from this response opens a fork up to that reply in a worktree of its
   await (await details(page)).getByRole("button", { name: "Forked from Source", exact: true }).click();
   await expect(main).toHaveAttribute("data-thread", "s");
   await expect(main.locator('[data-row="user"]')).toHaveCount(2);
-  const listed = (await details(page)).getByRole("region", { name: "Forks", exact: true });
+  const listed = (await details(page)).getByRole("region", { name: "Lineage", exact: true });
   await listed.locator(`[data-branch="${id}"]`).click();
   await expect(main).toHaveAttribute("data-thread", id);
   await (await details(page)).getByRole("button", { name: "Forked from Source", exact: true }).click();
@@ -894,6 +894,30 @@ test("a fork's setup script is shown before anything is made, and runs only when
   await app.quit();
 });
 
+test("CHAT-63: a held prompt starts once the worktree is ready", async ({ launch }) => {
+  test.skip(process.platform === "win32", "the setup scripts are sh");
+  const home = newHome();
+  const repo = join(home, "repo");
+  const git = repository(repo);
+  setupScript(repo, git, "sleep 7; echo done > note.txt");
+  seed(home, [], repo);
+  const { app, page, main } = await open(launch, home);
+  const first = main.locator('[data-row="text"]').first();
+  await first.hover();
+  await forkFrom(first).click();
+  await answer(page, "Run setup").click();
+  const id = await madeAfter(home, [], false);
+  await expect(main).toHaveAttribute("data-thread", id);
+  await field(main).fill("Check this worktree");
+  await field(main).press("Enter");
+  await expect(main.getByText("Your message will send when the worktree is ready.")).toBeVisible();
+  expect(prompts(home)).toEqual([]);
+  await expect.poll(() => latest(home, id)?.setup_status, { timeout: 20000 }).toBe("ready");
+  await expect.poll(() => prompts(home).map((item) => item.own)).toEqual(["Check this worktree"]);
+  await expect(lastReply(main)).toContainText("Answer to: Check this worktree");
+  await app.quit();
+});
+
 test("a fork offers its own fork and side chat once its worktree is set up, without a turn in between", async ({
   launch,
 }) => {
@@ -957,6 +981,9 @@ test("a fork whose setup failed keeps its history, and offers a side chat once t
   const id = await madeAfter(home, [], false);
   await expect(main).toHaveAttribute("data-thread", id);
   await expect.poll(() => latest(home, id)?.setup_status).toBe("failed");
+  const log = main.locator("details").filter({ hasText: "Worktree setup failed" });
+  await expect(log.locator("pre")).toContainText("about to fail");
+  await expect(log.locator("pre")).toContainText("exit code 3");
   // The fork is there with its conversation and its worktree, and waits for the user's word on the script.
   await expect(lastReply(main)).toContainText("first answer");
   expect(conversation(home, id)).toEqual(["first question", "first answer"]);
@@ -991,7 +1018,7 @@ test("the side chat shortcut opens an empty side chat beside the thread", async 
   await app.quit();
 });
 
-test("an archived session offers no fork and no side chat, and offers both again once it leaves the archive", async ({
+test("an archived session opens read-only in Settings without a fork or side chat, and offers both again once restored", async ({
   launch,
 }) => {
   const home = newHome();
@@ -1007,20 +1034,25 @@ test("an archived session offers no fork and no side chat, and offers both again
   await expect(forkFrom(first)).toBeVisible();
   await menu("Archive");
   await expect.poll(() => latest(home, "s")?.archived ?? false).toBe(true);
-  // Opened from the archive: it is read there, and nothing is made from it.
+  // Its row opens the archive in Settings: it is read there, and nothing is made from it.
   await page.locator("footer.sidebar-tools button").first().focus();
   await page.getByRole("button", { name: "Show archived", exact: true }).click();
   await row(page, "s").click();
-  await expect(main).toHaveAttribute("data-thread", "s");
-  await expect(lastReply(main)).toContainText("second answer");
-  await first.hover();
-  await expect(first.getByRole("button", { name: "Copy message", exact: true })).toBeVisible();
-  await expect(forkFrom(first)).toHaveCount(0);
-  await expect(act(await selectReply(page), "Ask in side chat")).toHaveCount(0);
+  const archive = page.getByRole("list", { name: "Archived sessions" });
+  await archive.getByRole("button", { name: "Preview", exact: true }).click();
+  const preview = archive.getByRole("region", { name: "Archived conversation" });
+  await expect(lastReply(preview)).toContainText("second answer");
+  const kept = preview.locator('[data-row="text"]').first();
+  await kept.hover();
+  await expect(kept.getByRole("button", { name: "Copy message", exact: true })).toBeVisible();
+  await expect(forkFrom(kept)).toHaveCount(0);
+  await expect(preview.getByRole("button", { name: "Ask in side chat", exact: true })).toHaveCount(0);
 
-  // Out of the archive while it is open: both are offered, without a turn in between.
-  await menu("Unarchive");
+  // Out of the archive: both are offered, without a turn in between.
+  await archive.getByRole("button", { name: "Unarchive", exact: true }).click();
   await expect.poll(() => latest(home, "s")?.archived ?? false).toBe(false);
+  await page.keyboard.press("Escape");
+  await row(page, "s").click();
   await expect(main).toHaveAttribute("data-thread", "s");
   await first.hover();
   await expect(forkFrom(first)).toBeVisible();
@@ -1066,5 +1098,67 @@ test("deleting a session from the sidebar deletes its side chats with it, and it
   // The fork says that its source is gone, and the other session still has its side chat.
   expect((await relations(page, "f")).context).toMatchObject({ id: "s", missing: true });
   expect((await relations(page, "o")).side_chats).toMatchObject([{ id: "oc" }]);
+  await app.quit();
+});
+
+test("WIN-48: the side chat tab can open in main view, a Diff tab cannot", async ({ launch }) => {
+  const home = newHome();
+  seed(home);
+  const { app, page, main, lane } = await open(launch, home);
+  await act(await selectReply(page), "Ask in side chat").click();
+  const id = await madeAfter(home);
+  await expect(field(lane(id))).toHaveValue(QUOTE);
+  const promote = page.getByRole("menuitem", { name: "Open in main view", exact: true });
+  await page.locator('[data-tab="diff"]').click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Close others" })).toBeVisible();
+  await expect(promote).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await page.locator('[data-tab="lane:' + id + '"]').click({ button: "right" });
+  await promote.click();
+  await expect(main).toHaveAttribute("data-thread", id);
+  await expect(lane(id)).toHaveCount(0);
+  await expect(field(main)).toHaveValue(QUOTE);
+  await app.quit();
+});
+
+test("WIN-44: toggling details preserves a running turn, draft and transcript position", async ({ launch }) => {
+  const home = newHome();
+  seed(home);
+  seedSession(
+    home,
+    "s",
+    records([
+      ...Array.from({ length: 60 }, (_, i) => turn("q" + i, "a" + i)).flat(),
+      ...turn("second question", "second answer"),
+    ]),
+  );
+  const { app, page, main } = await open(launch, home);
+  await send(main, "hold");
+  const stop = main.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  await field(main).fill("message for later");
+  const log = main.getByRole("log");
+  const pos = () => log.evaluate((el) => el.scrollTop);
+  // The sent prompt takes the top once its row arrives, so the user's scroll is repeated until it holds.
+  await log.hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, -20_000);
+    await page.waitForTimeout(300);
+    expect(await pos()).toBe(0);
+  }).toPass({ timeout: 5000 });
+  await page.mouse.wheel(0, 150);
+  await expect.poll(pos).toBe(150);
+  const details = page.getByRole("region", { name: "Thread details", exact: true });
+  const visible = await details.isVisible();
+  for (const shown of [!visible, visible]) {
+    await page.keyboard.press("ControlOrMeta+Shift+b");
+    await expect(details).toBeVisible({ visible: shown });
+    await expect(field(main)).toHaveValue("message for later");
+    await expect(stop).toBeVisible();
+    await expect.poll(pos).toBe(150);
+  }
+  expect(prompts(home).map((entry) => entry.own)).toEqual(["hold"]);
+  await stop.click();
   await app.quit();
 });

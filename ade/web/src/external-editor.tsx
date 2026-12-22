@@ -296,7 +296,7 @@ export function OpenInPicker({
           >
             <Icon name="chevron-down" className="size-4 text-secondary" />
           </DropdownMenuTrigger>
-          <DropdownMenuPanel items={items} />
+          <DropdownMenuPanel items={items} className="max-h-(--available-height) overflow-y-auto" />
         </DropdownMenuRoot>
       </div>
       {error && (

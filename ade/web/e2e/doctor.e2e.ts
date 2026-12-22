@@ -179,7 +179,14 @@ exit 1
   const settings = await openDiagnostics(app.page);
   const accounts = settings.getByRole("region", { name: "Accounts" });
   await expect(accounts).toContainText("Not checked yet.");
-  expect(existsSync(ran), "opening the page runs no account check").toBe(false);
+  // Agent may ask the CLI for its version by itself; only the button runs the check.
+  const checks = () =>
+    existsSync(ran)
+      ? readFileSync(ran, "utf8")
+          .split("\n")
+          .filter((line) => line.startsWith("doctor"))
+      : [];
+  expect(checks(), "opening the page runs no account check").toEqual([]);
 
   await accounts.getByRole("button", { name: "Check accounts" }).click();
   await expect(accounts).toContainText("1 of 2 accounts failed.");
@@ -187,5 +194,5 @@ exit 1
   const lines = accounts.getByRole("list", { name: "Account results" });
   await expect(lines).toContainText("anthropic/work");
   await expect(lines).toContainText("401 Unauthorized");
-  expect(readFileSync(ran, "utf8")).toBe("doctor\n");
+  expect(checks()).toEqual(["doctor"]);
 });

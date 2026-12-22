@@ -38,6 +38,7 @@ export const TRIGGER_LABEL: Record<TriggerKind, string> = {
   cron: "Cron",
   once: "Once",
   webhook: "Webhook",
+  opened: "New issue or pull request",
 };
 
 export const THREAD_MODE_LABEL: Record<ThreadMode, string> = {
@@ -182,6 +183,8 @@ export function formOf(task: Task, hasSecret: boolean): TaskForm {
   };
   const trigger = task.trigger;
   switch (trigger.type) {
+    case "opened":
+      throw new Error("Edit tracker triggers in Workflows → Definitions.");
     case "interval": {
       const { every, unit } = splitInterval(trigger.every_ms);
       return { ...form, every: String(every), unit };
@@ -294,6 +297,8 @@ export function formProblem(form: TaskForm, now: number): FormProblem | null {
 
 function triggerOf(form: TaskForm): Trigger {
   switch (form.kind) {
+    case "opened":
+      throw new Error("Edit tracker triggers in Workflows → Definitions.");
     case "interval":
       return { type: "interval", every_ms: (whole(form.every) ?? 1) * UNIT_MS[form.unit] };
     case "fixed_time": {
@@ -356,6 +361,10 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 /** A schedule in a few words: "Every 2 hours", "Weekdays at 09:00", "Once, 20 Dec 2026, 14:30". */
 export function describeTrigger(trigger: Trigger): string {
   switch (trigger.type) {
+    case "opened":
+      return [trigger.pull_requests ? "New pull requests" : "New issues", ...trigger.labels, trigger.query]
+        .filter(Boolean)
+        .join(" · ");
     case "interval": {
       const { every, unit } = splitInterval(trigger.every_ms);
       return every === 1 ? `Every ${unit.slice(0, -1)}` : `Every ${every} ${unit}`;
@@ -437,6 +446,12 @@ export const RUN_STATUS: Record<RunStatus, { label: string; tone: Tone }> = {
   skipped: { label: "Skipped", tone: "neutral" },
 };
 
+export function workflowStatus(run: Run): { label: string; tone: Tone } {
+  return run.status === "waiting" && run.checkpoint?.wait
+    ? { label: "Waiting for a signal", tone: "info" }
+    : RUN_STATUS[run.status];
+}
+
 export const DELIVERY_OUTCOME: Record<Delivery["outcome"], { label: string; tone: Tone }> = {
   accepted: { label: "Accepted", tone: "success" },
   coalesced: { label: "Joined a pending run", tone: "neutral" },
@@ -466,6 +481,13 @@ export function needsYou(runs: Run[]): Run[] {
 export function runDetail(run: Run, now: number): string {
   const question = openQuestion(run);
   if (question) return question.title;
+  if (run.status === "waiting" && run.checkpoint?.wait) {
+    const channel = run.checkpoint.wait.channel;
+    if (typeof channel === "string") return `Waiting for channel ${channel}`;
+    return typeof run.checkpoint.name === "string"
+      ? `Waiting for signal ${run.checkpoint.name}`
+      : "Waiting for a signal";
+  }
   if (run.status === "queued" && run.retry_at)
     return `Attempt ${run.attempts + 1} ${relativeTime(run.retry_at, now)}${run.error ? `. ${run.error}` : ""}`;
   if (run.error) return run.error;
@@ -480,6 +502,7 @@ export const CAUSE_LABEL: Record<Run["cause"], string> = {
   schedule: "Schedule",
   manual: "Run now",
   webhook: "Webhook",
+  opened: "New issue or pull request",
 };
 
 /** Where J, K and the arrows move the selection in a list of `count` rows; it stops at the ends. */
@@ -509,16 +532,32 @@ export function curlExample(address: WebhookAddress): string | null {
 export function workflowFileName(name: string): string {
   const stem = name
     .trim()
-    .replace(/\.js$/i, "")
+    .replace(/\.[jt]s$/i, "")
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "");
-  return stem ? `${stem}.js` : "";
+  return stem ? `${stem}.${/\.ts$/i.test(name.trim()) ? "ts" : "js"}` : "";
 }
 
 /** A script the Agent CLI's Workflow tool runs as it is, to start a new definition from. */
 export function workflowTemplate(name: string): string {
   const title = name.trim() || "workflow";
+  if (/\.ts$/i.test(title))
+    return `const { workflow, title, step, ask, stop, agent } = T3;
+
+export default workflow(
+  ${JSON.stringify(workflowFileName(title).slice(0, -3))},
+  { version: 1, payload: Schema.Unknown },
+  Effect.fn(function* (input: unknown) {
+    yield* title(${JSON.stringify(title.slice(0, -3))});
+    const brief = yield* step("brief", { returns: Schema.String }, Effect.succeed("Review " + JSON.stringify(input)));
+    const answer = yield* ask("confirm", { title: brief, choices: ["Continue", "Stop"] });
+    if (Option.isNone(answer) || answer.value.choice === "Stop") return yield* stop("Cancelled");
+    const result = yield* agent("review", { brief });
+    return result.value;
+  })
+);
+`;
   return `export const meta = {
   name: ${JSON.stringify(title)},
   description: "What this workflow does, in one line",

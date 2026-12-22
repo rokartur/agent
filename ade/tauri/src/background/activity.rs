@@ -27,7 +27,7 @@ pub struct Values {
     /// Seconds between the fetches of automatic pull for a checkout whose thread details are open; 0 fetches once, as
     /// they open.
     pub git_fetch_seconds: u32,
-    /// Seconds between health checks of the agent providers; 0 turns them off. No check is paced by it yet.
+    /// Seconds between health checks of the agent providers; 0 turns them off.
     pub health_check_seconds: u32,
     /// Seconds a reading of the lock, the battery and low power mode is good for.
     pub power_check_seconds: u32,

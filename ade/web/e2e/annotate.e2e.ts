@@ -122,6 +122,7 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
   await expect(dialog).toBeFocused();
   for (const [key, name] of [
     ["a", "Arrow"],
+    ["r", "Rectangle"],
     ["t", "Text"],
     ["e", "Erase"],
     ["d", "Draw"],
@@ -130,6 +131,21 @@ test("a picture of the draft is drawn on by pointer and keys, and Done attaches 
     await expect(tool(name)).toHaveAttribute("aria-pressed", "true");
   }
   for (const name of ["Arrow", "Text", "Erase"]) await expect(tool(name)).toHaveAttribute("aria-pressed", "false");
+
+  // Drag in reverse. The eraser must hit the outline, not the transparent interior.
+  await page.keyboard.press("r");
+  await drag(page, picture, [0.8, 0.8], [0.2, 0.2]);
+  await expect.poll(() => inkAt(picture, [0.5, 0.2])).toEqual(RED);
+  expect(await inkAt(picture, [0.5, 0.5])).toEqual(NOTHING);
+  await page.keyboard.press("e");
+  await click(page, picture, [0.5, 0.5]);
+  expect(await inkAt(picture, [0.5, 0.2])).toEqual(RED);
+  await click(page, picture, [0.5, 0.2]);
+  await expect.poll(() => inkBetween(picture, 0, 1)).toBe(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => inkAt(picture, [0.5, 0.2])).toEqual(RED);
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.keyboard.press("d");
 
   // A stroke lands under the pointer, and the undo of the keyboard takes it away again.
   await drag(page, picture, [0.2, 0.5], [0.8, 0.5]);

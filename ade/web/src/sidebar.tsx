@@ -1,24 +1,35 @@
+import { useTextGenerators } from "./text-generators";
+import { checkAttachments, largeAttachmentsAllowed } from "./media";
+import { prepareForPrompt } from "./composer-image";
+import { devicePreferences } from "./settings-store";
 // The sidebar, as T3 Code 0.1.18 (6517, MIT) draws it over ade-core's sessions: unsent drafts on top, Pinned and
 // Active (or the boring sidebar's project folders), and the Working, Snoozed and Settled shelves at the bottom; ADE's
 // Group by project, chips, picking, archive and worktree sessions beside it. `sidebar-model.ts` decides what is listed,
 // `sidebar-list.tsx` draws the list and `sidebar-row.tsx` a row; this file holds the state and runs the actions.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { useProbeInterval } from "./background-probe";
+import { forgeLinks } from "./forge-ipc";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import type { ToolbarIcon } from "../icons";
 import { KeepAwakeToggle } from "./background-awake";
+import { platformContext } from "./keys-context";
+import { dispatchQueue } from "./composer-queue-store";
+import { SessionCard } from "./session-card";
 import { Bell } from "./bell";
 import { notify } from "./add-project-toasts";
 import { buildThreadLink } from "./desktop-prompt-link";
+import { HostWarnings, useLocalPressure } from "./host-pressure";
 import { Icon, IconButton, ToolbarGlyph } from "./icon";
 import {
   addProject as addFolder,
   deviceName,
   dropSession,
   fileSessions,
+  forceStopTurn,
   hiddenProjects,
   projects,
   regenerateTitle,
@@ -27,8 +38,8 @@ import {
   restoreSessions,
   saveAttachment,
   saveDraft,
-  sessionCard,
   setProject,
+  sleepProject,
   setUnread,
   setupToAsk,
   sidebar,
@@ -42,7 +53,6 @@ import {
   type View,
 } from "./ipc";
 import type { SidePanel } from "./navigation";
-import { NewSessionProjectMenu } from "./onboarding-new-session";
 import { selectRows } from "./selection";
 import { OPTIONS_KEY } from "./side-chat-actions";
 import { BotRooms, BotsPanel, Miniatures, ProjectBot, useBotsInList } from "./bots-panel";
@@ -51,7 +61,7 @@ import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { projectBots, type BotPlace } from "./bots-model";
 import { GiveSession } from "./bots-session";
 import { useDevicePreferences } from "./settings-store";
-import { registerSidebarCommand } from "./sidebar-commands";
+import { registerThreadJump, registerSidebarCommand, registerThreadOrder } from "./sidebar-commands";
 import {
   ConfirmDialog,
   CustomSnoozeDialog,
@@ -65,6 +75,7 @@ import {
   Chips,
   ProjectScopeMenu,
   SelectionBar,
+  SpaceBar,
   UndoNotice,
   type Environment,
   type ScopeProject,
@@ -73,10 +84,13 @@ import {
 import {
   attachToDraft,
   deleteSessions,
+  previewDeletion,
   isMissingCommand,
   moveSession,
+  repositoryQuery,
   restoreViews,
   setPref as setRawPref,
+  toggleThreadRead,
   turnIntoProject,
   updateViews,
 } from "./sidebar-ipc";
@@ -88,6 +102,8 @@ import {
   SETTLED_PAGE_COUNT,
   UNDO_MS,
   adjacentThread,
+  allPullRequestsClosed,
+  mayAutoSettle,
   autoSettleCandidates,
   buildItems,
   buildProjectItems,
@@ -100,8 +116,8 @@ import {
   joinedWake,
   listedAncestor,
   navigationEntries,
-  newThreadIntent,
   partition,
+  repositoryFolders,
   projectMenu,
   resolveSnoozePresets,
   runThreadAction,
@@ -123,10 +139,11 @@ import {
   type TraversalDirection,
   type UndoAction,
 } from "./sidebar-model";
+import { listen } from "@tauri-apps/api/event";
 import { VIEWS_KEY, rereadViews, useSidebarPrefs } from "./sidebar-prefs";
 import { STATUS_LABELS, type MenuAnchor, type MenuKind, type Modifiers, type RowHandlers } from "./sidebar-row";
 import { UpdatePill } from "./update-pill";
-import { HeaderControls, ResizeRail, Tool } from "./window-controls";
+import { HeaderControls, Tool } from "./window-controls";
 import "./sidebar.css";
 
 export { STATUS_LABELS };
@@ -147,22 +164,27 @@ export function coreView(view: View, boring: boolean): View {
   return { ...view, by_project: !!view.by_project || boring };
 }
 
-type Page = "projects" | "settings" | "activity" | "usage" | ForgeKind;
+type Page = "schedules" | "history" | "projects" | "settings" | "activity" | "usage" | ForgeKind;
 
 type Props = {
+  sessionInfo?: SessionInfo[];
+  terminalCounts?: Map<string, number>;
+  onSettled?: (ids: string[]) => void;
   panel: SidePanel;
   prepareRestart: () => Promise<void>;
   back?: () => void;
   forward?: () => void;
-  create: (folder?: string) => void;
+  create: (folder: string) => void;
+  startThread: (here: boolean) => void;
   addProject: () => void;
   pristineScratch?: boolean;
   current: string | undefined;
   open: (id: string) => void;
   openInLane: (id: string) => void;
   openPage: (page: Page) => void;
+  openArchive?: () => void;
   /** A project's settings; the Projects page without it. */
-  openProjectSettings?: (project: string) => void;
+  openProjectSettings?: (project: string, session?: string) => void;
   /** The thread in a window of its own (T3's `popout`); the menu leaves it out without it. */
   popOut?: (id: string) => void;
   poppedOut?: ReadonlyMap<string, string>;
@@ -395,6 +417,7 @@ export function Sidebar(props: Props) {
   const named = botsNamed(bots.view?.bots, view.query);
   const asked = coreView(named.length ? { ...view, bots: named } : view, prefs.boring);
   const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
+  const generator = useTextGenerators().data?.default;
   const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
   // T3 Code's environment label: a local thread names this machine.
   const machine = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity }).data ?? null;
@@ -415,7 +438,6 @@ export function Sidebar(props: Props) {
   const [confirming, setConfirming] = useState<{ request: Confirmation; run: () => unknown } | null>(null);
   const [setup, setSetup] = useState<{ project: string; script: string; file: string } | null>(null);
   const [startError, setStartError] = useState("");
-  const [choosing, setChoosing] = useState(false);
   const menu = useSidebarMenu();
   const aside = useRef<HTMLElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
@@ -449,7 +471,24 @@ export function Sidebar(props: Props) {
   // ---------------------------------------------------------------------------------------------------------------
   // What is listed.
 
-  const infos = useMemo(() => views?.sessions ?? [], [views]);
+  useEffect(() => {
+    const stop = listen("sidebar-layout-changed", () => void client.invalidateQueries({ queryKey: VIEWS_KEY })).catch(
+      () => undefined,
+    );
+    return () => {
+      void stop.then((fn) => fn?.());
+    };
+  }, [client]);
+  const infos = useMemo(() => {
+    const rows = views?.sessions ?? [];
+    if (!Object.keys(prefs.rowLayout).length) return rows;
+    const branches = new Map(props.sessionInfo?.map((item) => [item.id, item.branch]));
+    return rows.map((row) => ({
+      ...row,
+      branch: branches.get(row.id) ?? row.branch,
+      sidebar: { ...row.sidebar, terminalCount: props.terminalCounts?.get(row.id) ?? 0 },
+    }));
+  }, [views, prefs.rowLayout, props.sessionInfo, props.terminalCounts]);
   const allGroups = useMemo(() => listing.data?.groups ?? [], [listing.data]);
   // Turns running in any listed thread, filtered out or not: the keep awake button reads the hold again as it changes.
   const working = useMemo(
@@ -494,6 +533,7 @@ export function Sidebar(props: Props) {
     [everyGroup, infos, bots.news],
   );
 
+  const pressure = useLocalPressure();
   const rows = useMemo(() => threadRows(groups, infos), [groups, infos]);
   const rowById = useMemo(() => indexRows(rows), [rows]);
   const openBot = current && !rowById.has(current) ? bots.ofSession(current)?.id : undefined;
@@ -521,10 +561,16 @@ export function Sidebar(props: Props) {
     [now, prefs],
   );
   const parts = useMemo(() => partition(rows, options), [rows, options]);
+  const repositories = useQuery({ ...repositoryQuery, enabled: byProject || prefs.boring }).data;
+  const aliases = useMemo(
+    () => repositoryFolders(groups, infos, repositories, prefs),
+    [groups, infos, repositories, prefs],
+  );
   const folderInfos = useMemo(() => folderInfosOf(groups), [groups]);
   const itemOptions = useMemo(
     () => ({
       ...options,
+      aliases,
       prefs,
       current,
       dragging: dragging !== null,
@@ -533,14 +579,14 @@ export function Sidebar(props: Props) {
       showArchived: !!view.show_archived,
       showAllFolders,
     }),
-    [options, prefs, current, dragging, settledLimit, view.show_hidden, view.show_archived, showAllFolders],
+    [options, aliases, prefs, current, dragging, settledLimit, view.show_hidden, view.show_archived, showAllFolders],
   );
   const items = useMemo(
     () =>
       byProject
-        ? buildProjectItems(groups, infos, { prefs, current, now, bots: inProjects })
+        ? buildProjectItems(groups, infos, { prefs, current, now, aliases, bots: inProjects })
         : buildItems(parts, { ...itemOptions, query: view.query, folders: folderInfos }),
-    [byProject, groups, infos, prefs, current, now, parts, itemOptions, view.query, folderInfos, inProjects],
+    [byProject, groups, infos, prefs, current, now, aliases, parts, itemOptions, view.query, folderInfos, inProjects],
   );
   const order = useMemo(() => items.flatMap((item) => (item.kind === "row" ? [item.row.id] : [])), [items]);
   // T3's `thread.next` walks the thread list a search hides, so the list without the query stays at hand meanwhile.
@@ -563,9 +609,14 @@ export function Sidebar(props: Props) {
       infos,
       ofBots: hasFilter(view) ? NONE : ofBots,
     });
+    const unfilteredAliases = repositoryFolders(kept, infos, repositories, prefs);
     const listed = byProject
-      ? buildProjectItems(kept, infos, { prefs, current, now })
-      : buildItems(partition(threadRows(kept, infos), options), { ...itemOptions, folders: folderInfosOf(kept) });
+      ? buildProjectItems(kept, infos, { prefs, current, now, aliases: unfilteredAliases })
+      : buildItems(partition(threadRows(kept, infos), options), {
+          ...itemOptions,
+          aliases: unfilteredAliases,
+          folders: folderInfosOf(kept),
+        });
     return traversalOrder(listed, true);
   };
   const woke = useMemo(
@@ -605,16 +656,19 @@ export function Sidebar(props: Props) {
           environments: [],
         });
     }
-    for (const folder of folders.data ?? [])
-      if (!all.has(folder.path))
+    for (const folder of folders.data ?? []) {
+      const known = all.get(folder.path);
+      if (known) known.pinned = folder.pinned;
+      else
         all.set(folder.path, {
           path: folder.path,
           label: folder.name,
           icon: prefs.projectIcons[folder.path] ?? null,
           scratch: false,
-          pinned: false,
+          pinned: folder.pinned,
           environments: [],
         });
+    }
     return [...all.values()]
       .map((project) => ({ ...project, environments: [...(machines.get(project.path) ?? [LOCAL_ENVIRONMENT])] }))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.label.localeCompare(b.label));
@@ -642,7 +696,11 @@ export function Sidebar(props: Props) {
     [refresh],
   );
   /** Archive and its undo change whether the thread can fork or open a side chat: the store answers that again. */
-  const refreshBranchOptions = () => client.invalidateQueries({ queryKey: [OPTIONS_KEY] });
+  const refreshBranchOptions = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: [OPTIONS_KEY] }),
+      client.invalidateQueries({ queryKey: ["sessions"] }),
+    ]);
   const offer = (action: UndoAction, count: number, revert: () => Promise<unknown>) =>
     setUndo({
       key: Date.now() + Math.random(),
@@ -653,14 +711,25 @@ export function Sidebar(props: Props) {
         await Promise.all([refresh(), refreshBranchOptions()]);
       },
     });
+  /** A stale selection can contain a deleted session. The store returns only the rows it found. */
+  async function verifySelection(ids: string[], saved: { id: string }[], rollback: () => Promise<unknown>) {
+    const found = new Set(saved.map((row) => row.id));
+    if (ids.every((id) => found.has(id))) return;
+    await rollback();
+    setPicked(ids.filter((id) => found.has(id)));
+    throw new Error("Some sessions are no longer available. Review the selection and try again.");
+  }
+
   /** Files sessions and merges `patch` into their sidebar state; without the sidebar's commands only the section moves. */
   const change = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section } = {}) => {
     try {
       const previous = await updateViews(ids, patch, spec);
+      await verifySelection(ids, previous, () => restoreViews(previous));
       return () => restoreViews(previous);
     } catch (error) {
       if (!isMissingCommand(error) || spec.section === undefined) throw error;
       const filed = await fileSessions(ids, spec.section, false);
+      await verifySelection(ids, filed, () => restoreSessions(filed));
       return () => restoreSessions(filed);
     }
   };
@@ -673,6 +742,8 @@ export function Sidebar(props: Props) {
     void navigator.clipboard.writeText(text).catch((error: unknown) => setMessage(String(error)));
   const selection = (id: string) => (picked.includes(id) && picked.length > 1 ? picked : [id]);
   const openRow = (id: string) => {
+    // An archived thread is read in Settings, never in the workspace.
+    if (rowById.get(id)?.archived) return props.openArchive?.();
     // A key can open a thread a search leaves out of the list (`thread.next`).
     const info = rowById.get(id)?.info ?? infos.find((each) => each.id === id);
     if (info?.sidebar.wokeAt) void updateViews([id], { wokeAt: null }).then(refresh, () => {});
@@ -687,8 +758,14 @@ export function Sidebar(props: Props) {
       const reverts: (() => Promise<unknown>)[] = [];
       if (idle.length) reverts.push(await change(idle, patch, { section: "settled" }));
       // A running thread settled by hand stays settled when its turn ends.
-      if (busy.length) reverts.push(await change(busy, { ...patch, settledRunning: true }, { section: "settled" }));
+      try {
+        if (busy.length) reverts.push(await change(busy, { ...patch, settledRunning: true }, { section: "settled" }));
+      } catch (error) {
+        await Promise.all(reverts.map((revert) => revert()));
+        throw error;
+      }
       setPicked([]);
+      props.onSettled?.(ids.filter((id) => rowById.get(id)?.section !== "settled"));
       offer("Settled", ids.length, () => Promise.all(reverts.map((revert) => revert())));
     });
   const unsettle = (ids: string[]) =>
@@ -708,12 +785,13 @@ export function Sidebar(props: Props) {
   const dismissWoke = (ids: string[]) => run(() => updateViews(ids, { wokeAt: null }));
   const pin = (ids: string[]) =>
     run(async () => {
-      await change(
+      const revert = await change(
         ids,
         { settledAt: null, settledRunning: null, snoozedUntil: null, snoozedAt: null, wokeAt: null },
         { section: "pinned" },
       );
       setPicked([]);
+      if (ids.length > 1) offer("Pinned", ids.length, revert);
     });
   const doUnpin = (ids: string[]) =>
     run(async () => {
@@ -727,7 +805,8 @@ export function Sidebar(props: Props) {
     confirmFirst(prefs.confirmArchive ? confirmation("archive", titles(ids)) : null, () =>
       run(async () => {
         const filed = await fileSessions(ids, null, true);
-        void refreshBranchOptions();
+        await verifySelection(ids, filed, () => restoreSessions(filed));
+        await refreshBranchOptions();
         setPicked([]);
         offer("Archived", filed.length, () => restoreSessions(filed));
       }),
@@ -735,28 +814,53 @@ export function Sidebar(props: Props) {
   const unarchive = (ids: string[]) =>
     run(async () => {
       const filed = await fileSessions(ids, null, false);
-      void refreshBranchOptions();
+      await refreshBranchOptions();
       setPicked([]);
       offer("Unarchived", filed.length, () => restoreSessions(filed));
     });
   const remove = (ids: string[]) =>
-    confirmFirst(prefs.confirmDelete ? confirmation("delete", titles(ids)) : null, () =>
-      run(async () => {
-        if (current && ids.includes(current)) {
-          const next = order.find((id) => !ids.includes(id));
-          if (next) open(next);
-        }
-        await deleteSessions(ids);
-        setPicked((picked) => picked.filter((id) => !ids.includes(id)));
-        await client.invalidateQueries({ queryKey: ["sessions"] });
-      }),
-    );
-  const markRead = (ids: string[], unread: boolean) => run(() => setUnread(ids, unread));
+    run(async () => {
+      const trees = await previewDeletion(ids);
+      const request = confirmation("delete", titles(ids));
+      if (trees.length) {
+        request.trees = trees;
+        request.action = trees.length === 1 ? "Remove worktree and delete" : "Remove worktrees and delete";
+      }
+      confirmFirst(prefs.confirmDelete || trees.length ? request : null, () =>
+        run(async () => {
+          await deleteSessions(ids, trees);
+          if (current && ids.includes(current)) {
+            const next = order.find((id) => !ids.includes(id));
+            if (next) open(next);
+          }
+          setPicked((picked) => picked.filter((id) => !ids.includes(id)));
+          await client.invalidateQueries({ queryKey: ["sessions"] });
+        }),
+      );
+    });
+  const markRead = (ids: string[], unread: boolean) =>
+    run(async () => {
+      if (unread || ids.length < 2) {
+        await setUnread(ids, unread);
+      } else {
+        const previous = await updateViews(ids, {}, { unread: false });
+        await verifySelection(ids, previous, () => restoreViews(previous));
+        const changed = previous.filter((row) => row.unread).map((row) => row.id);
+        setPicked([]);
+        if (changed.length)
+          offer("Marked read", changed.length, async () => {
+            // Restore only the read flag. A newer turn may have changed the thread's other fields.
+            await setUnread(changed, true);
+            await client.invalidateQueries({ queryKey: ["activity"] });
+          });
+      }
+      await client.invalidateQueries({ queryKey: ["activity"] });
+    });
   const rename = (id: string, title: string | null) => {
     setRenaming(null);
     if (title)
       void run(async () => {
-        await renameSession(id, title);
+        await renameSession(id, title, sessionById(id));
         await client.invalidateQueries({ queryKey: ["sessions"] });
       });
   };
@@ -803,8 +907,8 @@ export function Sidebar(props: Props) {
         client.invalidateQueries({ queryKey: ["sessions"] }),
       ]);
     });
-  const openProjectSettings = (project: string) =>
-    props.openProjectSettings ? props.openProjectSettings(project) : openPage("projects");
+  const openProjectSettings = (project: string, session?: string) =>
+    props.openProjectSettings ? props.openProjectSettings(project, session) : openPage("projects");
 
   const newSession = async (cwd: string, group?: string) => {
     setStartError("");
@@ -887,11 +991,30 @@ export function Sidebar(props: Props) {
   };
   const sessionById = (id: string) =>
     client.getQueryData<SessionInfo[]>(["sessions"])?.find((session) => session.id === id);
+  const canForceStop = (row: ThreadRow) => {
+    const session = sessionById(row.id);
+    return (
+      !!session &&
+      platformContext().isDesktop &&
+      !session.remote_host &&
+      !session.remote_cwd &&
+      session.command[0] !== "terminal" &&
+      session.command[1] !== "serve"
+    );
+  };
   const canGenerate = (row: ThreadRow) =>
-    !props.readOnly && !row.draft && !row.archived && sessionById(row.id)?.command[1] === "serve";
+    !props.readOnly &&
+    !row.draft &&
+    !row.archived &&
+    (sessionById(row.id)?.command[1] === "serve" ||
+      (!!generator &&
+        !!sessionById(row.id) &&
+        !sessionById(row.id)?.private &&
+        !sessionById(row.id)?.remote_host &&
+        sessionById(row.id)?.command[0] !== "terminal"));
   const regenerate = (row: ThreadRow) => {
     if (!canGenerate(row) || isRunning(row.status) || regeneratingTitle(row.id)) return false;
-    void regenerateTitle(row.id)
+    void regenerateTitle(row.id, sessionById(row.id)?.command[1] !== "serve")
       .then(() => Promise.all([refresh(), client.invalidateQueries({ queryKey: ["sessions"] })]))
       .catch((error: unknown) =>
         notify({
@@ -918,6 +1041,26 @@ export function Sidebar(props: Props) {
     markRead: (ids, unread) => void markRead(ids, unread),
     rename: (row) => setRenaming(row.id),
     regenerateTitle: regenerate,
+    forceStop: (row, shownTurn) =>
+      void run(async () => {
+        const expected = await forceStopTurn(row.id);
+        if (shownTurn && shownTurn !== expected)
+          throw new Error("The agent started another turn. Refresh the notice and try again.");
+        confirmFirst(
+          {
+            title: `Force stop the agent in “${row.title}”?`,
+            description:
+              "This ends the agent process and its child processes. Messages received so far stay in the thread. Queued messages will wait for you to resume.",
+            action: "Force stop",
+            destructive: true,
+          },
+          () =>
+            run(async () => {
+              dispatchQueue(row.id, { type: "pause" });
+              await forceStopTurn(row.id, expected);
+            }),
+        );
+      }),
     group: (ids) => setGroupRequest({ kind: prefs.groups.length ? "add" : "create", ids }),
     joinGroup: (ids, group) => {
       if (prefs.groups.some((each) => each.id === group))
@@ -942,7 +1085,7 @@ export function Sidebar(props: Props) {
     unarchive: (ids) => void unarchive(ids),
     remove,
     discard: (row) => discard(row.id),
-    projectSettings: (row) => openProjectSettings(row.project),
+    projectSettings: (row) => openProjectSettings(row.project, row.id),
   };
   const runRowAction = (choice: string, ids: string[], row: ThreadRow) => runThreadAction(choice, ids, row, actions);
   const canGiveToBot = (row: ThreadRow) =>
@@ -964,9 +1107,14 @@ export function Sidebar(props: Props) {
           ]
         : choices;
     } else if (row.draft) {
-      entries = draftMenu({ hasPath: !!row.cwd, hasBranch: !!branchOf(id), hasProject: row.monogram !== null });
+      entries = draftMenu({
+        hasPath: row.monogram !== null && !!row.cwd,
+        hasBranch: !!branchOf(id),
+        hasProject: row.monogram !== null,
+      });
     } else {
       entries = threadMenu({
+        hasProject: row.monogram !== null && !row.info?.host,
         canOperate: !props.readOnly,
         canTriage: !props.readOnly,
         isPinned: row.section === "pinned",
@@ -974,7 +1122,7 @@ export function Sidebar(props: Props) {
         isSnoozed: section === "snoozed",
         canSnoozeNow: true,
         isRunning: isRunning(row.status),
-        hasCompletedRun: row.info?.titled ?? true,
+        canForceStop: canForceStop(row),
         isUnread: row.info ? row.info.unread : row.status === "done",
         isArchived: row.archived,
         branch: branchOf(id),
@@ -995,7 +1143,12 @@ export function Sidebar(props: Props) {
     }
     const trigger = kind === "row" && anchor instanceof Element ? anchor : null;
     menu.open(
-      { label: `${row.title} session`, items: entries, run: (choice) => runRowAction(choice, ids, row) },
+      {
+        label: `${row.title} session`,
+        items: entries,
+        unreadTarget: id,
+        run: (choice) => runRowAction(choice, ids, row),
+      },
       trigger ? rowMenuPoint(trigger, entries) : anchor,
       trigger,
     );
@@ -1027,13 +1180,15 @@ export function Sidebar(props: Props) {
         groups: prefs.groupsEnabled ? prefs.groups.filter((each) => each.id !== group) : undefined,
         grouped: typeof group === "string",
         branch: branchOf(id),
+        worktree: row.monogram !== null && row.cwd !== row.project,
         isPinned: row.section === "pinned",
         isSettled: section === "settled",
         autoSettleEnabled: row.info?.sidebar.autoSettle !== "never",
         isSnoozed: section === "snoozed",
         canSnoozeNow: true,
         isRunning: isRunning(row.status),
-        hasCompletedRun: row.info?.titled ?? true,
+        canForceStop: canForceStop(row),
+        isUnread: row.info ? row.info.unread : row.status === "done",
         isArchived: row.archived,
         supportsTitleRegeneration: canGenerate(row),
         isRegeneratingTitle: regeneratingTitle(id),
@@ -1058,6 +1213,10 @@ export function Sidebar(props: Props) {
       {
         label: `${row.title} session`,
         items: entries,
+        unreadTarget: id,
+        checkout: entries.some((item) => item.id === "new-thread-on-branch")
+          ? { source: id, branch: branchOf(id) ?? "" }
+          : undefined,
         run: (choice) =>
           runThreadAction(choice, [row.id], row, {
             ...actions,
@@ -1104,6 +1263,16 @@ export function Sidebar(props: Props) {
               return void run(async () => {
                 await setProject(project, { pinned: choice === "pin-project" });
                 await client.invalidateQueries({ queryKey: ["projects"] });
+              });
+            case "sleep-project":
+              return void run(async () => {
+                const count = await sleepProject(project);
+                setMessage(
+                  count
+                    ? `Put ${count} ${count === 1 ? "session" : "sessions"} to sleep.`
+                    : "No idle sessions in this project can be resumed.",
+                );
+                await client.invalidateQueries({ queryKey: ["sessions"] });
               });
             case "hide-project":
             case "show-project":
@@ -1163,6 +1332,10 @@ export function Sidebar(props: Props) {
 
   /** A plain click opens; cmd-click (ctrl-click off macOS) picks a row, shift-click the rows from the last picked. */
   const click = (id: string, event: Modifiers) => {
+    if ("key" in event && event.key === "Enter" && (mac ? event.metaKey : event.ctrlKey) && !event.shiftKey) {
+      openInLane(id);
+      return;
+    }
     if (!(mac ? event.metaKey : event.ctrlKey) && !event.shiftKey) {
       setPicked([]);
       openRow(id);
@@ -1170,8 +1343,15 @@ export function Sidebar(props: Props) {
     }
     setPicked((picked) => selectRows(picked, current, order, id, event.shiftKey));
   };
-  const toggle = (key: "folded" | "crew_shown", value: string) =>
-    setView((view) => ({ ...view, [key]: toggled(view[key] ?? [], value) }));
+  const toggleChildren = (id: string, expand?: boolean) => {
+    const crew = rowById.get(id)?.coordinator;
+    const key = crew ? "crew_shown" : "folded";
+    setView((view) => {
+      const ids = view[key] ?? [];
+      const expanded = crew ? ids.includes(id) : !ids.includes(id);
+      return expanded === expand ? view : { ...view, [key]: toggled(ids, id) };
+    });
+  };
   const sweep = useSweep(items, (ids, action) => {
     if (action === "settle") void settle(ids);
     else if (action === "unsettle") void unsettle(ids);
@@ -1185,7 +1365,16 @@ export function Sidebar(props: Props) {
       return;
     }
     void run(async () => {
-      const paths = await Promise.all(files.map((file) => saveAttachment(id, file)));
+      const large = largeAttachmentsAllowed();
+      const refused = checkAttachments([], files, large).rejected[0];
+      if (refused) throw new Error(refused.reason);
+      const prepared: File[] = [];
+      for (const file of files)
+        prepared.push(await prepareForPrompt(file, devicePreferences.get().resizeImageAttachments));
+      const converted = checkAttachments([], prepared, large).rejected[0];
+      if (converted) throw new Error(converted.reason);
+      const paths: string[] = [];
+      for (const file of prepared) paths.push(await saveAttachment(id, file));
       await attachToDraft(id, paths);
       openRow(id);
     });
@@ -1210,6 +1399,20 @@ export function Sidebar(props: Props) {
         return setMoving({ id: dragged, from: rowById.get(dragged)?.project ?? "", to: intent.project });
       case "group":
         return void run(() => join([dragged], intent.group));
+      case "move-folder": {
+        if (prefs.projectSort !== "manual") return;
+        // Keep the slots of hidden and filtered projects when only part of the list is visible.
+        const visible = new Set(intent.order);
+        const order = [
+          ...prefs.projectOrder,
+          ...intent.order.filter((project) => !prefs.projectOrder.includes(project)),
+        ];
+        let index = 0;
+        return void setPref(
+          "projectOrder",
+          order.map((project) => (visible.has(project) ? intent.order[index++] : project)),
+        );
+      }
       case "move-group":
         // The group moves within its section: each member keeps its own, pinned or not (BAR-60).
         return void run(async () => {
@@ -1219,6 +1422,7 @@ export function Sidebar(props: Props) {
     }
   };
   const handlers: RowHandlers = {
+    pressure: pressure?.agents.map((agent) => agent.session),
     onClick: click,
     onMenu: rowMenu,
     onSettle: (id) => !sweep.swept.current && void settle([id]),
@@ -1233,7 +1437,7 @@ export function Sidebar(props: Props) {
     onStartRename: (id) => {
       if (!props.readOnly) setRenaming(id);
     },
-    onToggleChildren: (id) => toggle(rowById.get(id)?.coordinator ? "crew_shown" : "folded", id),
+    onToggleChildren: toggleChildren,
     onDropFiles: dropFiles,
     onSweepStart: sweep.start,
   };
@@ -1282,11 +1486,40 @@ export function Sidebar(props: Props) {
   }, [parts.nextWakeAt, setNow]);
 
   const since = typeof prefs.extra.sidebarAutoSettleSince === "number" ? prefs.extra.sidebarAutoSettleSince : null;
+  // Key the read by the actual associations. Unlinking or adding a PR while gh runs invalidates that decision.
+  const linked = useMemo(() => {
+    if (local || !prefs.autoSettleOnMerge) return [];
+    return [...rowById.values()].flatMap((row) => {
+      if (!mayAutoSettle(row) || !row.info || row.id === current) return [];
+      const numbers = row.info.links.flatMap(([kind, number]) => (kind === "pr" ? [number] : []));
+      return numbers.length ? [{ id: row.id, numbers }] : [];
+    });
+  }, [local, prefs.autoSettleOnMerge, rowById, current]);
+  const key = ["sidebar-merged", linked];
+  const interval = useProbeInterval(key, 120_000);
+  const closed = useQuery({
+    queryKey: key,
+    enabled: linked.length > 0,
+    refetchInterval: interval,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const completed: string[] = [];
+      // Avoid launching a process per thread all at once. Share recent reads with the links panel.
+      for (const { id, numbers } of linked) {
+        if (signal.aborted) break;
+        const links = await client
+          .fetchQuery({ queryKey: ["forge-links", id], queryFn: () => forgeLinks(id), staleTime: 30_000 })
+          .catch(() => []);
+        if (allPullRequestsClosed(numbers, links)) completed.push(id);
+      }
+      return completed;
+    },
+  });
   const settling = useRef(new Set<string>());
   const marking = useRef(false);
   useEffect(() => {
-    if (local || prefs.autoSettleAfterDays === null) return;
-    if (since === null) {
+    if (local) return;
+    if (since === null && prefs.autoSettleAfterDays !== null) {
       // The device's first run: threads idle from before it count from now, not from their last turn. Asked once.
       if (marking.current) return;
       marking.current = true;
@@ -1296,15 +1529,19 @@ export function Sidebar(props: Props) {
       );
       return;
     }
-    const ids = autoSettleCandidates([...rowById.values()], prefs, now, since).filter(
+    const ids = autoSettleCandidates([...rowById.values()], prefs, now, since ?? now, closed.data).filter(
       (id) => !settling.current.has(id) && id !== current,
     );
     if (!ids.length) return;
     for (const id of ids) settling.current.add(id);
-    void updateViews(ids, { settledAt: iso(), autoSettled: true }, { section: "settled" }).then(refresh, (error) =>
-      setMessage(String(error)),
+    void updateViews(ids, { settledAt: iso(), autoSettled: true }, { section: "settled" }).then(
+      () => {
+        props.onSettled?.(ids);
+        return refresh();
+      },
+      (error) => setMessage(String(error)),
     );
-  }, [local, prefs, since, rowById, now, current, client, refresh]);
+  }, [local, prefs, since, rowById, now, current, client, refresh, closed.data, props.onSettled]);
 
   const finishing = useRef(new Set<string>());
   useEffect(() => {
@@ -1315,7 +1552,21 @@ export function Sidebar(props: Props) {
     if (due.length) {
       const ids = due.map((each) => each.id);
       for (const id of ids) finishing.current.add(id);
-      void deleteSessions(ids).then(refresh, (error) => setMessage(String(error)));
+      void deleteSessions(ids).then(refresh, async (error) => {
+        // A worktree may have gained changes during Undo. Put a refused
+        // discard back in the draft list instead of hiding it on every restart.
+        for (const id of ids) {
+          keep.current.add(id);
+          finishing.current.delete(id);
+        }
+        try {
+          await updateViews(ids, { discardedAt: null });
+          setMessage(String(error));
+        } catch (restoreError) {
+          setMessage(String(error) + " " + String(restoreError));
+        }
+        await refresh();
+      });
     }
     const next = Math.min(...parts.discarded.map((each) => each.at + UNDO_MS));
     if (!Number.isFinite(next) || next <= Date.now()) return;
@@ -1325,21 +1576,28 @@ export function Sidebar(props: Props) {
 
   // A folder dropped from the system on the sidebar, off a row, becomes a project (BAR-13).
   const addDropped = useRef<(paths: string[]) => void>(() => {});
-  addDropped.current = (paths) =>
+  addDropped.current = (paths) => {
+    if (props.readOnly) return;
     void run(async () => {
       const failed: string[] = [];
-      for (const path of paths) await addFolder(path).catch(() => failed.push(basename(path)));
+      for (const path of new Set(paths)) {
+        try {
+          await addFolder(path);
+        } catch (reason) {
+          failed.push(`Could not add "${basename(path)}": ${String(reason)}`);
+        }
+      }
       await client.invalidateQueries({ queryKey: ["projects"] });
-      if (failed.length)
-        throw new Error(failed.map((name) => `Could not add "${name}": it is not a folder.`).join(" "));
+      if (failed.length) throw new Error(failed.join(" "));
     });
+  };
   useEffect(() => {
     let stop: (() => void) | undefined;
     let gone = false;
     let listening: Promise<() => void>;
     try {
       listening = getCurrentWebview().onDragDropEvent((event) => {
-        if (event.payload.type !== "drop" || !event.payload.paths.length) return;
+        if (gone || event.payload.type !== "drop" || !event.payload.paths.length) return;
         const scale = window.devicePixelRatio || 1;
         const at = document.elementFromPoint(event.payload.position.x / scale, event.payload.position.y / scale);
         if (!at || !aside.current?.contains(at) || at.closest("[data-session]")) return;
@@ -1371,9 +1629,10 @@ export function Sidebar(props: Props) {
     unsettle,
     pin,
     unpin,
-    markRead,
+    run,
     regenerate,
     traversal,
+    items,
     infos,
     openRow,
   });
@@ -1385,9 +1644,10 @@ export function Sidebar(props: Props) {
     unsettle,
     pin,
     unpin,
-    markRead,
+    run,
     regenerate,
     traversal,
+    items,
     infos,
     openRow,
   };
@@ -1410,6 +1670,15 @@ export function Sidebar(props: Props) {
       return true;
     };
     const stops = [
+      registerThreadJump((index) => {
+        const { items, openRow } = latest.current;
+        const id = traversalOrder(items, false)[index];
+        if (id) {
+          setPicked([]);
+          openRow(id);
+        }
+      }),
+      registerThreadOrder(() => latest.current.traversal()),
       registerSidebarCommand("thread.next", () => step("next")),
       registerSidebarCommand("thread.previous", () => step("previous")),
       registerSidebarCommand("thread.undo", () => {
@@ -1438,8 +1707,8 @@ export function Sidebar(props: Props) {
       }),
       registerSidebarCommand("thread.toggleRead", () => {
         const row = open();
-        if (!row) return false;
-        void latest.current.markRead([row.id], !(row.info?.unread ?? row.status === "done"));
+        if (!row || row.draft || isRunning(row.status)) return false;
+        void latest.current.run(() => toggleThreadRead(row.id));
         return true;
       }),
     ];
@@ -1508,6 +1777,8 @@ export function Sidebar(props: Props) {
             }
             onSettings={openProjectSettings}
             onAddProject={addProject}
+            spaces={prefs.spaces}
+            onSpaces={(spaces) => void setPref("spaces", spaces)}
             onEnvironments={(hidden) =>
               void setPref("hiddenEnvironments", hidden).then(() => {
                 // Hiding every machine of the scoped projects shows all projects and remembers the scope (T3).
@@ -1530,14 +1801,16 @@ export function Sidebar(props: Props) {
           label="New thread"
           title="New session"
           icon="square-pen"
-          disabled={newThreadIntent(current, folders.data?.length ?? 0) === "none"}
-          onClick={() => {
-            // With no thread open there is no project to start in: the projects menu asks (WIN-27).
-            if (newThreadIntent(current, folders.data?.length ?? 0) === "choose") setChoosing(true);
-            else create();
-          }}
+          onClick={(event) => props.startThread(event.shiftKey)}
         />
       </div>
+      {!empty && (
+        <SpaceBar
+          spaces={prefs.spaces}
+          scope={prefs.projectScope}
+          onScope={(scope) => void setPref("projectScope", scope)}
+        />
+      )}
       {(chips || hasFilter(view)) && (
         <Chips view={view} rows={groups.flatMap((group) => group.rows)} setView={setView} />
       )}
@@ -1554,6 +1827,7 @@ export function Sidebar(props: Props) {
           onSettle={() =>
             pickedRows.every((row) => row.section === "settled") ? void unsettle(picked) : void settle(picked)
           }
+          onSnooze={() => setSnoozeFor(picked)}
           onMarkRead={() => void markRead(picked, false)}
           onClear={() => setPicked([])}
         />
@@ -1613,7 +1887,22 @@ export function Sidebar(props: Props) {
   );
 
   return (
-    <aside ref={aside} aria-label="Sessions" className="session-list" data-bots={botsOn || undefined}>
+    <aside
+      ref={aside}
+      aria-label="Sessions"
+      className="session-list"
+      data-bots={botsOn || undefined}
+      onDragOver={(event) => {
+        // Chromium only sends a drop after dragover was accepted. Session
+        // rows handle attachments themselves. Tauri supplies absolute paths.
+        if (!event.dataTransfer.types.includes("Files") || (event.target as Element).closest("[data-session]")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = props.readOnly ? "none" : "copy";
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+    >
       <HeaderControls panel={panel} back={back} forward={forward} />
       {search}
       {!botsOn && notes}
@@ -1655,7 +1944,16 @@ export function Sidebar(props: Props) {
         canDrop={(dragged, target) => !props.readOnly && dropIntent(items, dragged, target) !== null}
         onDropRow={dropRow}
         onDropTarget={setDropTarget}
-        hoverCard={(row) => <SessionCard row={row} />}
+        hoverCard={(row) => (
+          <SessionCard
+            id={row.id}
+            cwd={row.cwd}
+            title={row.title}
+            project={row.project_label}
+            status={row.status}
+            remote={!!row.info?.host}
+          />
+        )}
         head={
           botsOn
             ? (scroll) => (
@@ -1713,6 +2011,8 @@ export function Sidebar(props: Props) {
           pressed={byProject}
           onClick={() => setView({ ...view, by_project: !byProject })}
         />
+        <IconButton label="Show schedules" icon="calendar" onClick={() => openPage("schedules")} />
+        <IconButton label="Import Claude Code or Codex history" icon="clock" onClick={() => openPage("history")} />
         <IconButton label="Filters" icon="funnel" pressed={chips || hasFilter(view)} onClick={() => setChips(!chips)} />
         <IconButton
           label={view.show_archived ? "Hide archived" : "Show archived"}
@@ -1739,12 +2039,12 @@ export function Sidebar(props: Props) {
         <UndoNotice entry={undo} onDone={dismissUndo} />
         <div className="session-actions">
           <KeepAwakeToggle running={working} />
+          <HostWarnings local={pressure} rows={rows} stop={(row, turn) => actions.forceStop?.(row, turn)} />
           <UpdatePill prepareRestart={props.prepareRestart} />
           <Bell open={openRow} showActivity={() => openPage("activity")} />
           <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
         </div>
       </footer>
-      {!panel.compact && <ResizeRail panel={panel} />}
       {startError && (
         <p role="alert" className="sb-message">
           {startError}
@@ -1756,15 +2056,6 @@ export function Sidebar(props: Props) {
         controller={header.controller}
         anchor={header.anchor}
         container={typeof document === "undefined" ? undefined : document.body}
-      />
-      <NewSessionProjectMenu
-        open={choosing}
-        onPick={(path) => {
-          setChoosing(false);
-          // "" is No project: a scratch folder of its own.
-          create(path);
-        }}
-        onClose={() => setChoosing(false)}
       />
       {snoozeFor && (
         <CustomSnoozeDialog
@@ -1841,23 +2132,5 @@ export function Sidebar(props: Props) {
         )}
       </Dialog>
     </aside>
-  );
-}
-
-/** Title, project and branch, and the pull request open from the branch with its checks (BAR-63). */
-function SessionCard({ row }: { row: ThreadRow }) {
-  const card = useQuery({ queryKey: ["card", row.cwd], queryFn: () => sessionCard(row.cwd), staleTime: 30_000 });
-  const place = [row.project_label, card.data?.branch].filter(Boolean).join(" / ");
-  return (
-    <div data-card={row.id} className="flex w-72 flex-col gap-1 text-sm">
-      <p className="font-medium">{row.title}</p>
-      <p className="text-xs text-secondary">{place}</p>
-      {row.info?.preview && row.info.draft && <p className="truncate text-xs text-secondary">{row.info.preview}</p>}
-      {card.data?.pr != null && (
-        <p className="text-xs text-secondary">
-          #{card.data.pr}: {card.data.checks}
-        </p>
-      )}
-    </div>
   );
 }

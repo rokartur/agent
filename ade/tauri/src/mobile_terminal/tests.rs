@@ -663,7 +663,8 @@ fn a_quiet_stream_pings_so_a_lost_device_is_noticed() {
     let terminal = lab.open(PHONE);
     let (follower, hello) = lab.service.follow(DEVICE, PHONE, &terminal, None).unwrap();
     let mut out = Vec::new();
-    service::stream(&hello, follower, &mut out, Duration::from_millis(200), Duration::from_millis(50)).unwrap();
+    // Long enough for two pings on a busy machine, whose waits overrun.
+    service::stream(&hello, follower, &mut out, Duration::from_secs(2), Duration::from_millis(50)).unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.matches(": ping\n\n").count() >= 2, "{text}");
     assert!(text.ends_with("event: again\ndata: {\"seq\":0}\n\n"), "{text}");

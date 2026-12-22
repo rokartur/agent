@@ -211,6 +211,11 @@ fn parse_claude(text: &str) -> Result<Vec<Found>, String> {
     Ok(out)
 }
 
+pub(super) fn codex_names(text: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    let file = toml::parse(text).map_err(|_| "Cannot check disabled MCP servers in Codex config.toml.")?;
+    Ok(file["mcp_servers"].as_object().into_iter().flatten().filter(|(_, row)| row.is_object()).map(|(key, _)| key.clone()).collect())
+}
+
 /// Codex's `[mcp_servers.<name>]` tables.
 fn parse_codex(text: &str) -> Result<Vec<Found>, String> {
     const KEYS: [&str; 9] = ["command", "args", "env", "env_vars", "url", "bearer_token_env_var", "http_headers", "env_http_headers", "enabled"];

@@ -20,8 +20,46 @@ pub(super) struct Config {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Custom {
+    #[serde(skip_serializing_if = "Instance::is_empty")]
+    pub instance: Instance,
     pub name: String,
     pub command: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub credentials: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry: Option<super::registry::Registration>,
+}
+
+/// Overrides leave the original identity intact for already running sessions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Instance {
+    pub label: String,
+    pub accent: String,
+    pub args: Vec<String>,
+    pub projects: std::collections::BTreeMap<String, bool>,
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+impl Instance {
+    fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+pub(super) fn validate_variable(name: &str, value: &str) -> Result<(), String> {
+    let upper = name.to_ascii_uppercase();
+    if !valid_name(name)
+        || name.len() > 128
+        || matches!(upper.as_str(), "PATH" | "HOME" | "SHELL" | "BASH_ENV" | "ENV" | "NODE_OPTIONS" | "NODE_PATH" | "PYTHONPATH" | "ZDOTDIR" | "RUSTC_WRAPPER" | "RUSTFLAGS")
+        || ["DYLD_", "LD_", "GIT_", "TAURI_", "ADE_"].iter().any(|prefix| upper.starts_with(prefix))
+    {
+        return Err("Choose a valid agent environment variable. System launch variables cannot be overridden.".into());
+    }
+    if value.len() > 8192 || value.chars().any(char::is_control) || (reference(value).is_none() && (sensitive(name) || ade_core::log::redact(value) != value)) {
+        return Err("Use a single-line value or a keychain: or op:// reference for credentials.".into());
+    }
+    Ok(())
 }
 
 /// The `providers` settings in effect: `policy.json`'s when it sets the key, else `settings.json`'s. Each part that
@@ -31,7 +69,11 @@ pub(super) fn read(store: &Store) -> Config {
         Some(locked) if !locked.is_null() => locked.clone(),
         _ => store.layers("").user["providers"].clone(),
     };
-    of(&layer)
+    let mut config = of(&layer);
+    if layer["museEnabled"] != true && !config.disabled.iter().any(|id| id == "muse") {
+        config.disabled.push("muse".into());
+    }
+    config
 }
 
 pub(super) fn of(layer: &Value) -> Config {
@@ -104,7 +146,7 @@ mod tests {
             "failover": {"mode": "auto", "when_all_limited": "fallback", "resume": true, "fallback": "codex"}
         }));
         assert_eq!(read.disabled, ["gemini", "kiro"]);
-        assert_eq!(read.custom, [Custom { name: "Devin".into(), command: vec!["dsh".into(), "acp".into()] }]);
+        assert_eq!(read.custom, [Custom { instance: Default::default(), credentials: Default::default(), registry: None, name: "Devin".into(), command: vec!["dsh".into(), "acp".into()] }]);
         assert_eq!(read.failover.mode, super::super::FailoverMode::Auto);
         assert!(read.failover.resume);
         assert_eq!(read.failover.fallback, "codex");

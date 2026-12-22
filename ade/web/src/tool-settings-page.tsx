@@ -1,13 +1,17 @@
+import { CodexVisualApprovals } from "./settings-codex-visual";
+import { AgentDefaults } from "./agent-defaults";
 // Settings → Tools (T3's Tools settings, on the Agent CLI's own files): the MCP servers sessions get, servers found in
 // other agents' configs, skills with their profiles, plugins, hooks, language servers and Code mode. Everything is
 // read and written in Rust (`tool-settings-ipc.ts`); the page holds no secret it did not get typed. Contract:
 // plans/ade-t3-evidence/tool-settings.md.
+import type { SkillScope } from "./skill-visibility";
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { SkeletonPlaceholder } from "@rokartur/ui/skeleton";
 import { Switch } from "@rokartur/ui/switch";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { ToolExtras } from "./tool-settings-extras";
@@ -35,6 +39,7 @@ import {
   isProjectScope,
   serverState,
 } from "./tool-settings-model";
+import { McpSignIn } from "./mcp-sign-in";
 import { ToolSkills } from "./tool-settings-skills";
 import "./tool-settings.css";
 
@@ -49,7 +54,15 @@ function errorText(error: unknown): string {
   return "It failed without saying why.";
 }
 
-export function ToolSettingsPage({ close, project }: { close: () => void; project?: string }) {
+export function ToolSettingsPage({
+  close,
+  project,
+  skillScope,
+}: {
+  close: () => void;
+  project?: string;
+  skillScope?: SkillScope;
+}) {
   const root = useRef<HTMLElement>(null);
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -151,7 +164,7 @@ export function ToolSettingsPage({ close, project }: { close: () => void; projec
 
         {!view && !query.isError && <Loading />}
 
-        {view && <Loaded view={view} project={project} act={act} />}
+        {view && <Loaded view={view} project={project} act={act} skillScope={skillScope} />}
       </div>
     </section>
   );
@@ -170,7 +183,17 @@ function Loading() {
   );
 }
 
-function Loaded({ view, project, act }: { view: ToolSettingsView; project: string | undefined; act: Act }) {
+function Loaded({
+  view,
+  project,
+  act,
+  skillScope,
+}: {
+  view: ToolSettingsView;
+  project: string | undefined;
+  act: Act;
+  skillScope?: SkillScope;
+}) {
   return (
     <>
       {view.settings_error && (
@@ -185,8 +208,10 @@ function Loaded({ view, project, act }: { view: ToolSettingsView; project: strin
         </AlertRoot>
       )}
       {view.project && project && <Trust info={view.project} project={project} act={act} />}
+      <AgentDefaults area="tools" />
+      {project && <CodexVisualApprovals key={project} project={project} />}
       <McpSections view={view} project={project} act={act} />
-      <ToolSkills view={view.skills} project={project} act={act} />
+      <ToolSkills view={view.skills} project={project} act={act} scope={skillScope} />
       <ToolExtras view={view} project={project} act={act} />
     </>
   );
@@ -440,6 +465,15 @@ function ServerRow({
   onAsk: (asking: Asking) => void;
 }) {
   const state = serverState(row);
+  const localOAuth =
+    row.transport === "http" &&
+    row.scope === "global" &&
+    row.file_enabled &&
+    !row.disabled &&
+    !row.error &&
+    !row.project_off &&
+    !row.spec.url_hidden &&
+    !/[#?@$]/.test(row.target);
   const waiting = !!row.approval && !row.approval.approved;
   return (
     <ToolRow
@@ -467,7 +501,7 @@ function ServerRow({
                 · also in {row.origins.length - 1} other file{row.origins.length > 2 ? "s" : ""}
               </>
             )}
-            {row.transport === "http" && !row.signed_in && !row.error && (
+            {row.transport === "http" && !localOAuth && !row.signed_in && !row.error && (
               <> · If it asks for a login, sign in from the Agent CLI's /mcp.</>
             )}
           </span>
@@ -480,6 +514,7 @@ function ServerRow({
               Review…
             </Button>
           )}
+          {localOAuth && !row.signed_in && <McpSignIn key={row.target} name={row.name} url={row.target} />}
           {row.signed_in && (
             <Button variant="ghost" size="sm" onClick={() => onAsk({ kind: "sign-out", row })}>
               Sign out
@@ -524,12 +559,50 @@ function ServerRow({
 }
 
 function FoundSection({ found, onAdd }: { found: FoundServer[]; onAdd: (found: FoundServer) => void }) {
+  type Rules = { disabled: string[]; locked: boolean };
+  const key = ["provider-mcp-switches"];
+  const client = useQueryClient();
+  const rules = useQuery({
+    queryKey: key,
+    queryFn: () => invoke<Rules>("provider_mcp_switches", { name: null, disabled: null }),
+  });
+  const change = useMutation({
+    mutationFn: (edit: { name: string; disabled: boolean }) => invoke<Rules>("provider_mcp_switches", edit),
+    onSuccess: (next) => client.setQueryData(key, next),
+  });
+  const supported = (server: FoundServer) => server.agents.some((agent) => agent === "Claude" || agent === "Codex");
+  const missing =
+    rules.data?.disabled.filter((name) => !found.some((server) => server.name === name && supported(server))) ?? [];
+  const control = (name: string) => (
+    <Switch
+      aria-label={name + " in new Claude and Codex sessions"}
+      checked={!!rules.data && !rules.data.disabled.includes(name)}
+      disabled={!rules.data || rules.data.locked || change.isPending}
+      onCheckedChange={(on) => change.mutate({ name, disabled: !on })}
+    />
+  );
   return (
     <ToolSection
       id="tools-found"
       title="Found in your agents"
       description="Servers set up in Claude Code, Codex, Cursor, Kiro, Antigravity and fx on this device. Adding one copies its entry; values written into the other file are left for you to enter."
     >
+      {(missing.length > 0 || found.some(supported)) && (
+        <GroupNote>
+          Switches apply by name to agent-defined servers in new Claude Code and Codex sessions on this device. They do
+          not change the original files or enable servers disabled there.
+        </GroupNote>
+      )}
+      {(rules.error || change.error) && <p role="alert">{errorText(rules.error ?? change.error)}</p>}
+      {missing.map((name) => (
+        <ToolRow
+          key={name}
+          title={name}
+          label={"Disabled server " + name}
+          description="Disabled on this device. No matching configuration was found."
+          control={control(name)}
+        />
+      ))}
       {found.length === 0 && <GroupNote>None of those agents has MCP servers set up here.</GroupNote>}
       {found.map((server) => (
         <ToolRow
@@ -560,11 +633,14 @@ function FoundSection({ found, onAdd }: { found: FoundServer[]; onAdd: (found: F
             </span>
           }
           control={
-            !server.unsupported && (
-              <Button variant={server.added ? "ghost" : "secondary"} size="sm" onClick={() => onAdd(server)}>
-                {server.added ? "Add again…" : "Add…"}
-              </Button>
-            )
+            <>
+              {supported(server) && control(server.name)}
+              {!server.unsupported && (
+                <Button variant={server.added ? "ghost" : "secondary"} size="sm" onClick={() => onAdd(server)}>
+                  {server.added ? "Add again…" : "Add…"}
+                </Button>
+              )}
+            </>
           }
         />
       ))}

@@ -1,3 +1,5 @@
+import { SecretSource } from "./secret-provider";
+import { GeneratorChoice } from "./text-generators";
 // Settings → Source control & issues (T3-123, T3-131): which hosts Agent uses and with which sign-in, how commits and
 // pull requests are written, merging, and the Linear and Jira accounts. A token is never typed here: a field takes a
 // `keychain:<service>` or `op://vault/item/field` reference, and Rust refuses anything else.
@@ -18,18 +20,12 @@ import {
 } from "./forge-ipc";
 import { isWeb } from "./forge-model";
 import { Pick } from "./forge-parts";
+import { useDetailsItems } from "./thread-details-prefs";
 import { openLink } from "./ipc";
+import { GithubAppLogin } from "./settings-github-app";
+import { platformContext } from "./keys-context";
 
-const PROVIDERS: [Provider, string, string][] = [
-  ["github", "GitHub", "github.com"],
-  ["gitlab", "GitLab", "gitlab.com"],
-  ["forgejo", "Forgejo", "codeberg.org"],
-  ["bitbucket", "Bitbucket", "bitbucket.org"],
-  ["azure-devops", "Azure DevOps", "dev.azure.com"],
-  ["gitcafe", "GitCafe", "git.cafe"],
-  ["cursor-origin", "Cursor Origin", "origin.cursor.com"],
-  ["tanstack-source", "TanStack Source", "tanstack.dev"],
-];
+import { PROVIDERS } from "./forge-offers";
 const REFERENCE = "keychain:<service> or op://vault/item/field";
 
 /** What a host's row says about its sign-in. */
@@ -93,6 +89,7 @@ const list = (text: string) =>
 
 export function ForgeSettingsSection({ project = "" }: { project?: string }) {
   const client = useQueryClient();
+  const details = useDetailsItems();
   const saved = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings });
   const [rescan, setRescan] = useState(0);
   const hosts = useQuery({ queryKey: ["forge-hosts", rescan], queryFn: () => forgeHosts(rescan > 0) });
@@ -126,6 +123,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
       {label}
     </label>
   );
+  const [reviewer = "codex", ...reviewModel] = (draft.review_guide_model || "codex").split(":");
   const known = new Set(PROVIDERS.map(([, , host]) => host));
   const extra = draft.hosts.filter((host) => !known.has(host.host.toLowerCase()));
   const hostRow = (host: string, provider: Provider, status?: ForgeHostStatus) => {
@@ -142,6 +140,15 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
           <span className="text-secondary">{host}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-secondary">{status ? hostSummary(status) : ""}</span>
           {check("Use", !setting.disabled, (use) => change({ disabled: !use }))}
+          {known.has(host) &&
+            check(
+              provider === "github" || provider === "gitlab" ? "Offer in Clone and Publish" : "Offer in Clone",
+              draft.offered.includes(provider),
+              (on) =>
+                void set({
+                  offered: on ? [...draft.offered, provider] : draft.offered.filter((item) => item !== provider),
+                }),
+            )}
           {!known.has(host) && (
             <Button
               variant="ghost"
@@ -152,10 +159,13 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
             </Button>
           )}
         </span>
+        {host === "github.com" && provider === "github" && !setting.disabled && platformContext().isDesktop && (
+          <GithubAppLogin />
+        )}
         {status?.hint && (
           <p className="text-xs text-warning">
             {status.hint}{" "}
-            {isWeb(status.link) && (
+            {provider !== "bitbucket" && isWeb(status.link) && (
               // A web link needs no session: `open_link` hands it to the system's browser.
               <button className="underline" onClick={() => void openLink("", status.link)}>
                 Open the page
@@ -186,13 +196,14 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
             />
           )}
           <Input
-            label={`Token reference for ${host}`}
+            label={provider === "bitbucket" ? "Bitbucket access token reference" : `Token reference for ${host}`}
             placeholder={REFERENCE}
             value={setting.token}
             onChange={(event) => change({ token: event.target.value.trim() }, false)}
             onBlur={() => void save(draft)}
             className="min-w-64 flex-1"
           />
+          <SecretSource onlyReferences value={setting.token} set={(value) => change({ token: value }, value === "")} />
           {provider === "bitbucket" && (
             <>
               <Input
@@ -208,6 +219,16 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
                 onChange={(event) => change({ api_token: event.target.value.trim() }, false)}
                 onBlur={() => void save(draft)}
               />
+              <SecretSource
+                onlyReferences
+                value={setting.api_token}
+                set={(value) => change({ api_token: value }, value === "")}
+              />
+              {status && isWeb(status.link) && (
+                <button className="underline" onClick={() => void openLink("", status.link)}>
+                  Create an API token with the required scopes
+                </button>
+              )}
             </>
           )}
         </span>
@@ -288,6 +309,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
       />
 
       <h3 className="text-sm font-medium">Commits and pull requests</h3>
+      <GeneratorChoice task="vcs" />
       <Pick
         label="Writing style"
         value={draft.writing_style}
@@ -297,6 +319,13 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
           ["custom", "Custom instructions"],
         ]}
         onChange={(style) => void set({ writing_style: style as WritingStyle })}
+      />
+      <Input
+        label="Writing model"
+        placeholder="Use the agent’s default model"
+        value={draft.writer_model}
+        onChange={(event) => edit({ writer_model: event.target.value })}
+        onBlur={() => void save(draft)}
       />
       {draft.writing_style === "custom" && (
         <Textarea
@@ -317,7 +346,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
         draft.remove_agent_credits,
         (on) => void set({ remove_agent_credits: on }),
       )}
-      {check("Show Git actions in the session", draft.git_actions_shown, (on) => void set({ git_actions_shown: on }))}
+      {check("Show Git actions in the session", details.visible("gitActions"), () => details.toggle("gitActions"))}
       {check(
         "Open pull request links in the app",
         draft.pr_links_open_in_app,
@@ -349,13 +378,35 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
       <h3 className="text-sm font-medium">Review guides (beta)</h3>
       {check("Offer a guide tab on pull requests", draft.review_guides, (on) => void set({ review_guides: on }))}
       {draft.review_guides && (
-        <Textarea
-          label="Review guide instructions"
-          rows={2}
-          value={draft.review_guide_instructions}
-          onChange={(event) => edit({ review_guide_instructions: event.target.value })}
-          onBlur={() => void save(draft)}
-        />
+        <>
+          <Pick
+            label="Review agent"
+            value={reviewer}
+            options={[
+              ["codex", "Codex"],
+              ["claude", "Claude"],
+            ]}
+            onChange={(agent) => void set({ review_guide_model: agent })}
+          />
+          <Input
+            label="Review model"
+            placeholder="Use the review agent’s default"
+            value={reviewModel.join(":")}
+            onChange={(event) => edit({ review_guide_model: reviewer + ":" + event.target.value })}
+            onBlur={() => void save(draft)}
+          />
+          <p className="text-xs text-secondary">
+            The review agent reads a temporary copy of the pull request. Local edits and linked files stay out of the
+            copy.
+          </p>
+          <Textarea
+            label="Review guide instructions"
+            rows={2}
+            value={draft.review_guide_instructions}
+            onChange={(event) => edit({ review_guide_instructions: event.target.value })}
+            onBlur={() => void save(draft)}
+          />
+        </>
       )}
 
       <h3 className="text-sm font-medium">Linear</h3>
@@ -384,6 +435,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
                 onBlur={() => void save(draft)}
                 className="min-w-64 flex-1"
               />
+              <SecretSource onlyReferences value={linear.key} set={(value) => change({ key: value }, value === "")} />
               {project && (
                 <Input
                   label="Linear teams for this project"
@@ -446,6 +498,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
                 onBlur={() => void save(draft)}
                 className="min-w-64 flex-1"
               />
+              <SecretSource onlyReferences value={jira.token} set={(value) => change({ token: value }, value === "")} />
               {project && (
                 <Input
                   label="Jira projects for this project"

@@ -2,7 +2,8 @@
 // knows the user's zone and its DST), the merge of the Rust summary, prices the user set, limit states, formatting and
 // the stored preferences. `usage.rs` is the only source of numbers; nothing here fills a gap with a guess.
 import type {
-  UsageBucket,
+  UsageBucket_Serialize as UsageBucket,
+  UsageLimitGroup,
   UsageLimitWindow,
   UsageSessionRow,
   UsageSource_Serialize as UsageSource,
@@ -163,7 +164,7 @@ export interface Totals {
   totalTokens: number;
   /** The known cost: billed by the provider, priced from the catalog, or from a price set here. */
   costUsd: number;
-  savingsUsd: number;
+  savingsUsd: number | null;
   records: number;
   /** Requests with no cost from any source: their tokens count, their cost is unknown. */
   unpricedRecords: number;
@@ -247,8 +248,14 @@ function addBucket(into: Totals, bucket: UsageBucket, override: PriceRates | und
   addTokens(into.tokens, bucket.tokens);
   into.totalTokens += sumTokens(bucket.tokens);
   into.costUsd += bucket.cost_usd ?? 0;
-  into.savingsUsd += bucket.cache_savings_usd ?? 0;
+  let savings = bucket.cache_savings_usd;
+  if (savings === null && override) {
+    savings = (bucket.tokens.cached_input * Math.max(0, override.input - override.cacheRead)) / 1_000_000;
+  }
+  into.savingsUsd = into.savingsUsd === null || savings === null ? null : into.savingsUsd + savings;
   into.records += bucket.records;
+  // Older hosts leave custom prices to the client and return these records as unpriced.
+  into.customRecords += bucket.custom_records ?? 0;
   if (bucket.unpriced_records > 0 && override) {
     // A price the user set covers only what no source priced.
     into.costUsd += priceTokens(bucket.unpriced_tokens, override);
@@ -276,7 +283,7 @@ export function merge(
   }));
   for (const bucket of summary.buckets) {
     if (hidden.has(bucket.provider) || bucket.index >= periods) continue;
-    const override = overrides[bucket.model];
+    const override = Object.hasOwn(overrides, bucket.model) ? overrides[bucket.model] : undefined;
     addBucket(totals, bucket, override);
     const provider = byProvider.get(bucket.provider) ?? emptyTotals();
     byProvider.set(bucket.provider, provider);
@@ -355,7 +362,7 @@ export function modelSeries(
   const series = Array.from({ length: periods }, () => ({ costUsd: 0, totalTokens: 0 }));
   for (const bucket of summary.buckets) {
     if (`${bucket.provider}:${bucket.model}` !== key || bucket.index >= periods) continue;
-    const override = overrides[bucket.model];
+    const override = Object.hasOwn(overrides, bucket.model) ? overrides[bucket.model] : undefined;
     series[bucket.index].costUsd +=
       (bucket.cost_usd ?? 0) +
       (bucket.unpriced_records > 0 && override ? priceTokens(bucket.unpriced_tokens, override) : 0);
@@ -550,6 +557,38 @@ export interface WindowState {
   pace: Pace | null;
 }
 
+/** Rust sends one snapshot per login. With no plan capacities reported, each login has equal weight. */
+export function pooledLimits(groups: UsageLimitGroup[], now: number) {
+  const pools = new Map<string, { provider: string; window: string; total: number; accounts: number }>();
+  for (const group of groups) {
+    const seen = new Set<string>();
+    for (const limit of group.windows) {
+      if (limit.used === null || seen.has(limit.window)) continue;
+      const state = windowState(limit, now);
+      if (state.kind === "reset") continue;
+      seen.add(limit.window);
+      const key = JSON.stringify([group.provider, limit.window]);
+      const pool = pools.get(key) ?? { provider: group.provider, window: limit.window, total: 0, accounts: 0 };
+      pool.total += state.used;
+      pool.accounts++;
+      pools.set(key, pool);
+    }
+  }
+  return [...pools.values()]
+    .filter((pool) => pool.accounts > 1)
+    .map(({ total, ...pool }) => ({
+      ...pool,
+      used: total / pool.accounts,
+    }));
+}
+
+/** Keep the warning thresholds tied to consumption whichever direction the bar fills. */
+export function limitDisplay(used: number, showUsed: boolean) {
+  const width = showUsed ? used : 100 - used;
+  const percent = Math.round(width);
+  return { width, percent, label: `${percent}% ${showUsed ? "used" : "remaining"}` };
+}
+
 export function windowState(window: UsageLimitWindow, now: number): WindowState {
   const used = Math.max(0, Math.min(100, window.used ?? 0));
   if (!window.resets_at) return { kind: "unknown", used, resetsAt: null, elapsed: null, pace: null };
@@ -662,6 +701,48 @@ export function savePrices(prices: PriceOverrides, store: Store | null = local()
   }
 }
 
+const ALIASES_KEY = "ade:usage-aliases:v1";
+export type ModelAliases = Record<string, string>;
+
+/** Collapse chains once per edit. A cycle and every path into it have no target. */
+export function resolveAliases(aliases: ModelAliases): ModelAliases {
+  const resolved = new Map<string, string | null>();
+  for (const id of Object.keys(aliases)) {
+    const path = new Set<string>();
+    let target = id;
+    while (Object.hasOwn(aliases, target) && !resolved.has(target) && !path.has(target)) {
+      path.add(target);
+      target = aliases[target];
+    }
+    const end = path.has(target) ? null : resolved.has(target) ? resolved.get(target)! : target;
+    for (const step of path) resolved.set(step, end);
+  }
+  return Object.fromEntries([...resolved].filter((pair): pair is [string, string] => pair[1] !== null));
+}
+
+export function readAliases(store: Store | null = local()): ModelAliases {
+  try {
+    const raw = JSON.parse(store?.getItem(ALIASES_KEY) ?? "null");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const aliases: ModelAliases = Object.create(null);
+    for (const [id, value] of Object.entries(raw)) {
+      if (id.trim() && typeof value === "string" && value.trim()) aliases[id] = value.trim();
+    }
+    const resolved = resolveAliases(aliases);
+    return Object.fromEntries(Object.entries(aliases).filter(([id]) => Object.hasOwn(resolved, id)));
+  } catch {
+    return {};
+  }
+}
+
+export function saveAliases(aliases: ModelAliases, store: Store | null = local()): void {
+  try {
+    store?.setItem(ALIASES_KEY, JSON.stringify(aliases));
+  } catch {
+    // Kept for this visit only, as with custom prices.
+  }
+}
+
 // --- Keyboard ---
 
 export type Shortcut =
@@ -671,6 +752,8 @@ export type Shortcut =
   | { kind: "close" };
 
 export interface KeyLike {
+  code?: string;
+  mac?: boolean;
   key: string;
   metaKey: boolean;
   ctrlKey: boolean;
@@ -690,10 +773,20 @@ const LETTER_METRICS: Record<string, Metric> = { c: "cost", t: "tokens", l: "lim
  * and Escape closes.
  */
 export function resolveShortcut(event: KeyLike, windowDays: WindowDays, metric: Metric): Shortcut | null {
-  if (event.defaultPrevented || event.isComposing || event.inField || event.metaKey || event.ctrlKey || event.altKey)
-    return null;
-  if (event.key === "Escape") return event.repeat ? null : { kind: "close" };
-  if (event.repeat || event.shiftKey) return null;
+  if (event.defaultPrevented || event.isComposing || event.inField || event.repeat) return null;
+  if (event.metaKey || event.ctrlKey || event.altKey) {
+    if (metric === "limits" || !(event.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey))
+      return null;
+    // Option and Shift change the character produced by a digit on many keyboard layouts.
+    const index = Number(/^Digit([1-4])$/.exec(event.code ?? "")?.[1]) - 1;
+    const period = WINDOWS[index];
+    const option = !!event.mac && index >= 2;
+    return period && event.altKey === option && event.shiftKey !== option
+      ? { kind: "window", days: period.days }
+      : null;
+  }
+  if (event.key === "Escape") return { kind: "close" };
+  if (event.shiftKey) return null;
   const picked = METRICS.find((m) => m.key === event.key);
   if (picked) return { kind: "metric", metric: picked.value };
   const letter = event.key.length === 1 ? LETTER_METRICS[event.key.toLowerCase()] : undefined;

@@ -232,3 +232,17 @@ describe("an agent:// link", () => {
     expect(pairingOrigin("nope")).toBeNull();
   });
 });
+
+test("CHAT-68: saved key references never leave through prompt links", () => {
+  const chip = (root: string) =>
+    "TEST_TOKEN (saved in `" + root + "0123456789abcdef0123456789abcdef`; read it inside commands and never print it)";
+  const unix = chip("/tmp/example/secrets/files/");
+  const win = chip("C:\\User data\\secrets\\files\\");
+  expect(promptLinkFor(unix)).toBeNull();
+  expect(promptLinkFor(unix + " Run " + win)).toBe("agent://new?prompt=Run");
+  expect(buildNewThreadLink({ prompt: "Check" + " " + unix, provider: "local" })).toBe(
+    "agent://new?prompt=Check+&provider=local",
+  );
+  expect(buildThreadLink("abc", win)).toBe("agent://threads/abc");
+  expect(promptLinkFor("read secrets/files/README")).toBe("agent://new?prompt=read+secrets%2Ffiles%2FREADME");
+});

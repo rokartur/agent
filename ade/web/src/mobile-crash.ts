@@ -1,7 +1,6 @@
 // Startup crashes of the last 7 days, for Settings → Diagnostics (MOB-06), as T3's crash-log-model: a start that
-// failed before the first screen, with the error's kind and where it was thrown. Nothing a person wrote goes in:
-// quoted text, links, addresses, numbers and long tokens are cut from every line, and only the first line of a message
-// is kept at all.
+// failed before the first screen, with the error's kind and where it was thrown. Free-form errors can contain prompts.
+// Keep only standard error types and source locations, including when reading older entries.
 
 export type Crash = {
   at: number;
@@ -68,6 +67,25 @@ export function stackOf(error: unknown) {
     .slice(0, 8);
 }
 
+// A stack can begin with the complete error message, including multiple unquoted lines.
+const sourceFrame = /^(?:[\w.$]+|<anonymous>) \([\w.-]+\.(?:js|mjs|tsx?):\d+(?::\d+)?\)$/;
+function diagnostic(crash: Crash): Crash {
+  const name = /^(?:Type|Range|Syntax|Reference|URI|Eval|Aggregate)?Error$/.test(crash.name) ? crash.name : "Error";
+  return {
+    ...crash,
+    name: crash.kind === "unfinished" ? "Start" : name,
+    message:
+      crash.kind === "unfinished"
+        ? "The app stopped before its first screen."
+        : crash.kind === "rejection"
+          ? "A startup operation was rejected."
+          : "The app could not start.",
+    stack: Array.isArray(crash.stack)
+      ? crash.stack.filter((line) => typeof line === "string" && sourceFrame.test(line))
+      : [],
+  };
+}
+
 export type CrashLog = ReturnType<typeof createCrashLog>;
 
 /**
@@ -85,7 +103,7 @@ export function createCrashLog(
   function read(): Crash[] {
     try {
       const value = JSON.parse(storage?.getItem(KEY) ?? "[]") as Crash[];
-      return Array.isArray(value) ? value : [];
+      return Array.isArray(value) ? value.filter((entry) => entry && Number.isFinite(entry.at)).map(diagnostic) : [];
     } catch {
       return [];
     }
@@ -102,18 +120,17 @@ export function createCrashLog(
     return crashes.filter((crash) => crash.at >= since).slice(-KEPT);
   }
   function add(kind: Crash["kind"], error: unknown) {
-    const name = error instanceof Error ? sanitize(error.name, 40) || "Error" : typeof error;
-    const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+    const name = error instanceof Error ? error.name : "Error";
     const crash: Crash = {
       at: now(),
       kind,
       name,
-      message: sanitize(raw),
+      message: "",
       stack: stackOf(error),
       version: options.version,
       build: options.build,
     };
-    write(recent([...read(), crash]));
+    write(recent([...read(), diagnostic(crash)]));
   }
   function mark(value: "booting" | "ready" | "left") {
     state = value;
@@ -127,6 +144,7 @@ export function createCrashLog(
   return {
     /** Records the last start if it ended without its first screen, then marks this one. */
     begin() {
+      write(recent(read()));
       try {
         const last = JSON.parse(storage?.getItem(BOOT_KEY) ?? "null") as { state: string; at: number } | null;
         if (last?.state === "booting") {
@@ -139,7 +157,7 @@ export function createCrashLog(
             version: options.version,
             build: options.build,
           };
-          write(recent([...read(), crash]));
+          write(recent([...read(), diagnostic(crash)]));
         }
       } catch {
         // A damaged mark says nothing about the last start.

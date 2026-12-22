@@ -134,7 +134,7 @@ class AdeCoverageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             combined_path = Path(tmp) / "combined-parity.md"
             combined_path.write_text(combined, encoding="utf-8")
-            rc, out, err = run_cli("--actions", str(combined_path), "--audit-only", "--strict", "--json")
+            rc, out, err = run_cli("--actions", str(combined_path), "--strict", "--json")
             self.assertEqual(rc, 0, f"stderr={err}\nstdout={out}")
             data = json.loads(out)
             self.assertEqual(data["total_missing"], 0)
@@ -230,10 +230,12 @@ class AdeCoverageTests(unittest.TestCase):
             (
                 "core_agents",
                 "ade/core/src/agents/mod.rs",
-                lambda s: s.replace(
-                    "pub const KNOWN: [Known; 15] = [",
-                    'pub const KNOWN: [Known; 16] = [\n    Known { name: "SyntheticAgent", command: &["synthetic"], install: "", login: &[], home: "" },',
-                    1,
+                lambda s: re.sub(
+                    r"pub const KNOWN: \[Known; (\d+)\] = \[",
+                    lambda m: f"pub const KNOWN: [Known; {int(m[1]) + 1}] = [\n"
+                    '    Known { name: "SyntheticAgent", command: &["synthetic"], install: "", login: &[], home: "" },',
+                    s,
+                    count=1,
                 ),
                 "KnownAgent.SyntheticAgent",
             ),

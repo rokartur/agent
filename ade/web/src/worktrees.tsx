@@ -2,15 +2,18 @@
 // the recovery panel. The parts named `...View` or taking plain props do not call the backend, so they render to a
 // string in a test (worktrees.test.tsx); the containers at the end wire them to `worktrees-ipc.ts`.
 
+import { CleanupRules, useCleanupRules } from "./cleanup-rules";
+import { BranchMenu } from "./branch-menu";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   onWorktreeJob,
   worktreeActions,
+  worktreeAddRepository,
   worktreeAdopt,
   worktreeApprovals,
   worktreeApprove,
@@ -24,6 +27,7 @@ import {
   worktreePrune,
   worktreeRemove,
   worktreeRevoke,
+  worktreeSweep,
 } from "./worktrees-ipc";
 import {
   KIND_LABELS,
@@ -101,19 +105,38 @@ export function WorkspaceModePicker({
   );
 }
 
+function offeredRefs(refs: RefChoice[], query: string, base: string) {
+  const text = query.trim();
+  const items: Array<{ name: string; kind: string; current: boolean }> = filterRefs(sortRefs(refs), query);
+  if (
+    base &&
+    !refs.some((ref) => ref.name === base) &&
+    text
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => base.toLowerCase().includes(word))
+  )
+    items.unshift({ name: base, kind: "configured", current: false });
+  if (/^[a-f0-9]{4,40}$/i.test(text) && !items.some((item) => item.name === text))
+    items.unshift({ name: text, kind: "commit", current: false });
+  return items;
+}
+
 /** A filterable list of refs: the current branch first, then local, remote and tags. */
 export function RefList({
   refs,
   query,
   selected,
+  configured = "",
   onSelect,
 }: {
+  configured?: string;
   refs: RefChoice[];
   query: string;
   selected: string;
   onSelect: (name: string) => void;
 }) {
-  const shown = useMemo(() => filterRefs(sortRefs(refs), query), [refs, query]);
+  const shown = useMemo(() => offeredRefs(refs, query, configured), [refs, query, configured]);
   if (shown.length === 0) return <p className="p-2 text-sm text-secondary">No branch or tag matches “{query}”.</p>;
   return (
     <ul role="listbox" aria-label="Base ref" className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
@@ -148,28 +171,47 @@ export function BaseRefPicker({
   onChange: (ref: string) => void;
   disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(!!initiallyOpen);
+  const [open, setOpen] = useState(false);
+  // Let the parent workspace dialog claim focus before opening its nested popover.
+  useEffect(() => {
+    if (!initiallyOpen) return;
+    const frame = requestAnimationFrame(() => setOpen(true));
+    return () => cancelAnimationFrame(frame);
+  }, [initiallyOpen]);
   const [query, setQuery] = useState("");
   const shown = value || options.start_from;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={<Button size="sm" variant="ghost" disabled={disabled} aria-label={`Base branch: ${shown}`} />}
-      >
-        <span className="font-mono">{shown || "base branch"}</span>
-      </PopoverTrigger>
-      <PopoverContent>
+      <BranchMenu branch={shown}>
+        <PopoverTrigger
+          render={<Button size="sm" variant="ghost" disabled={disabled} aria-label={`Base branch: ${shown}`} />}
+        >
+          <span className="font-mono">{shown || "base branch"}</span>
+        </PopoverTrigger>
+      </BranchMenu>
+      <PopoverContent initialFocus="input">
         <div className="flex w-80 flex-col gap-2">
           <Input
             label="Filter branches and tags"
             hideLabel
             placeholder="Filter branches and tags"
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const first = offeredRefs(options.refs, query, options.start_from)[0];
+              if (first) {
+                onChange(first.name);
+                setOpen(false);
+                setQuery("");
+              }
+            }}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            autoFocus
           />
           <RefList
             refs={options.refs}
+            configured={options.start_from}
             query={query}
             selected={shown}
             onSelect={(name) => {
@@ -955,6 +997,127 @@ export function ProjectActionsMenu({ project, onRun }: { project: string | null;
   return <ProjectActionsView actions={actions.data.actions} onRun={onRun} />;
 }
 
+function CleanupReview({ project, busy, refresh }: { project: string; busy: boolean; refresh: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [stage, setStage] = useState<"review" | "confirm" | "done">("review");
+  const config = useCleanupRules(project);
+  const sweep = useMutation({
+    mutationFn: (tokens: string[]) =>
+      worktreeSweep(
+        project,
+        { settled_days: 0, inactive_days: null, merged: true, keep: "any_local" },
+        tokens.length > 0,
+        tokens,
+      ),
+    onSuccess: (_, tokens) => {
+      if (tokens.length) {
+        setStage("done");
+        refresh();
+      }
+    },
+  });
+  if (!config.data || config.data.effective?.mode === "off") return null;
+  const rows = sweep.data ?? [];
+  const shown =
+    stage === "confirm" ? rows.filter((row) => row.confirmation && selected.includes(row.confirmation)) : rows;
+  const count = (status: string) => rows.filter((row) => row.status === status).length;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy}
+        onClick={() => {
+          setOpen(true);
+          setSelected([]);
+          setStage("review");
+          sweep.mutate([]);
+        }}
+      >
+        Delete now…
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(shown) => {
+          if (!sweep.isPending) setOpen(shown);
+        }}
+      >
+        <DialogPopup>
+          <DialogHeader
+            title={
+              stage === "done"
+                ? "Cleanup report"
+                : stage === "review"
+                  ? "Review worktrees"
+                  : "Delete selected worktrees?"
+            }
+            description={
+              stage === "confirm"
+                ? "The selected checkouts and branches will be deleted after a final check. Approved cleanup scripts may run."
+                : "Only clean, settled or merged checkouts with one inactive session can be deleted. Orphans are listed for separate review."
+            }
+          />
+          <DialogBody>
+            {sweep.isPending && (
+              <p role="status">{stage === "review" ? "Checking worktrees…" : "Rechecking selected worktrees…"}</p>
+            )}
+            {sweep.isError && <p role="alert">{String(sweep.error)}</p>}
+            {stage === "done" && (
+              <p role="status">
+                Removed {count("removed")} · Kept {count("kept")} · Failed {count("failed")} · Orphaned{" "}
+                {count("orphan")}
+              </p>
+            )}
+            <ul className="flex flex-col gap-3 text-sm">
+              {shown.map(({ path, status, confirmation, verdict }) => (
+                <li key={path} className="break-all">
+                  {stage === "review" && confirmation ? (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(confirmation)}
+                        onChange={(event) =>
+                          setSelected(
+                            event.target.checked
+                              ? [...selected, confirmation]
+                              : selected.filter((token) => token !== confirmation),
+                          )
+                        }
+                      />{" "}
+                      {path}
+                    </label>
+                  ) : (
+                    path
+                  )}
+                  <p className="text-xs text-secondary">
+                    {status} · {verdict.reason}
+                  </p>
+                </li>
+              ))}
+            </ul>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="secondary" disabled={sweep.isPending} onClick={() => setOpen(false)}>
+                {stage === "done" || sweep.isError ? "Close" : "Cancel"}
+              </Button>
+              {stage === "review" && (
+                <Button size="sm" disabled={!selected.length || sweep.isPending} onClick={() => setStage("confirm")}>
+                  Review selected ({selected.length})
+                </Button>
+              )}
+              {stage === "confirm" && !sweep.isError && (
+                <Button size="sm" disabled={sweep.isPending} onClick={() => sweep.mutate(selected)}>
+                  Delete selected
+                </Button>
+              )}
+            </div>
+          </DialogBody>
+        </DialogPopup>
+      </Dialog>
+    </>
+  );
+}
+
 /** The recovery panel for settings or a project page: list, remove with a confirmation, take over, forget. */
 export function WorktreeInventory({ project }: { project: string }) {
   const client = useQueryClient();
@@ -1034,6 +1197,8 @@ export function WorktreeInventory({ project }: { project: string }) {
           onPrune={() => void run(async () => setMessage(prunedMessage(await worktreePrune(project))))}
         />
       )}
+      <CleanupRules project={project} />
+      {!!entries.data?.length && <CleanupReview key={project} project={project} busy={busy} refresh={refresh} />}
       <RemoveConfirm
         entry={asking?.entry ?? null}
         risk={asking?.risk ?? []}
@@ -1050,12 +1215,12 @@ export function WorktreeInventory({ project }: { project: string }) {
           <ApprovalsView
             scripts={approvals.data}
             onApprove={(script) =>
-              void worktreeApprove(project, script.script).then(() =>
+              void worktreeApprove(project, script.script, script.kind).then(() =>
                 client.invalidateQueries({ queryKey: ["worktree-approvals", project] }),
               )
             }
             onRevoke={(script) =>
-              void worktreeRevoke(project, script.script).then(() =>
+              void worktreeRevoke(project, script.script, script.kind).then(() =>
                 client.invalidateQueries({ queryKey: ["worktree-approvals", project] }),
               )
             }
@@ -1063,5 +1228,77 @@ export function WorktreeInventory({ project }: { project: string }) {
         </details>
       )}
     </div>
+  );
+}
+
+/** Add a linked checkout to this layout without creating another conversation. */
+export function OtherRepositories({ id, project, className }: { id: string; project: string; className?: string }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const key = ["other-repositories", id, project];
+  const options = useQuery({
+    queryKey: key,
+    queryFn: () => worktreeAddRepository(id, project, null),
+    enabled: open,
+    retry: false,
+  });
+  const add = useMutation({
+    mutationFn: (path: string) => worktreeAddRepository(id, project, path),
+    onSuccess: (remaining) => {
+      client.setQueryData(key, remaining);
+      for (const area of ["sessions", "sidebar", "worktree-options", "worktree-inventory", "session-files", "review"])
+        void client.invalidateQueries({ queryKey: [area] });
+    },
+  });
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        onClick={() => {
+          add.reset();
+          setOpen(true);
+        }}
+      >
+        Other repositories…
+      </button>
+      <Dialog
+        open={open}
+        onOpenChange={(shown) => {
+          if (!add.isPending) setOpen(shown);
+        }}
+      >
+        <DialogPopup>
+          <DialogHeader
+            title="Other repositories"
+            description="Add a checkout to this conversation without running setup scripts or copying local files."
+          />
+          <DialogBody>
+            {options.isLoading && <p role="status">Reading repositories…</p>}
+            {options.isError && <p role="alert">{String(options.error)}</p>}
+            {options.data?.map((path) => (
+              <div key={path} className="flex items-center justify-between gap-2 py-1">
+                <span className="break-all">{path}</span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={add.isPending || options.isFetching}
+                  aria-label={"Add " + path}
+                  onClick={() => add.mutate(path)}
+                >
+                  Add
+                </Button>
+              </div>
+            ))}
+            {options.data?.length === 0 && <p>No other repositories available.</p>}
+            {add.isError && <p role="alert">{String(add.error)}</p>}
+            {add.isSuccess && <p role="status">Added {add.variables}.</p>}
+            <Button size="sm" variant="secondary" disabled={add.isPending} onClick={() => setOpen(false)}>
+              Done
+            </Button>
+          </DialogBody>
+        </DialogPopup>
+      </Dialog>
+    </>
   );
 }

@@ -37,7 +37,7 @@ const view = (pages: string[]) =>
 
 describe("the sections of Settings", () => {
   test("the navigation keeps T3 Code's five groups and their order, two of them without a visible heading", () => {
-    const groups = settingsNavGroups(builtInSections({ project: true }));
+    const groups = settingsNavGroups(builtInSections({ project: true, phones: true }));
     expect(groups.map((group) => [group.heading, group.headingHidden ?? false])).toEqual([
       ["Preferences", true],
       ["Agents", false],
@@ -49,7 +49,7 @@ describe("the sections of Settings", () => {
       // T3 Code's order: General, Appearance, Chat. Notifications and Voice are pages ADE had.
       ["General", "Appearance", "Chat", "Notifications", "Voice"],
       // T3 Code's order, with the bots after the agents they run on: Providers, Tools, Threads, Devices, then the scheduled work.
-      ["Providers", "Bots", "Tools", "MCP servers", "Threads", "Devices", "Scheduled tasks", "Wake"],
+      ["Providers", "Bots", "Tools", "MCP servers", "Archive", "Threads", "Devices", "Scheduled tasks", "Wake"],
       ["Projects", "Scripts", "Source control", "Worktree"],
       // T3 Code's order: Environments, Sharing & access, then the secrets, which is Environment here.
       ["Environments", "Sharing & access", "Environment"],
@@ -60,7 +60,7 @@ describe("the sections of Settings", () => {
 
   test("every page the settings had before is still listed under the name its button had", () => {
     const listed = new Set(
-      settingsNavGroups(builtInSections({ project: true })).flatMap((group) => titles(group.sections)),
+      settingsNavGroups(builtInSections({ project: true, phones: true })).flatMap((group) => titles(group.sections)),
     );
     for (const title of [
       "General",
@@ -83,10 +83,12 @@ describe("the sections of Settings", () => {
     ])
       expect(listed.has(title), title).toBe(true);
     // Project scripts is on Projects, T3 Code's name for the page, and still answers to its own.
-    expect(builtInSections({ project: true }).find((section) => section.id === "projects")).toMatchObject({
-      title: "Projects",
-      aliases: expect.arrayContaining(["Project scripts", "project-scripts"]),
-    });
+    expect(builtInSections({ project: true, phones: true }).find((section) => section.id === "projects")).toMatchObject(
+      {
+        title: "Projects",
+        aliases: expect.arrayContaining(["Project scripts", "project-scripts"]),
+      },
+    );
   });
 
   test("Projects is listed without a project too, and a detail page has no entry of its own", () => {
@@ -105,13 +107,23 @@ describe("the sections of Settings", () => {
     expect(titles(availableSections(sections, { project: false }))).toEqual(["General"]);
   });
 
+  test("Devices is listed only while the phone options are on", () => {
+    const ids = (phones?: boolean) => builtInSections({ project: true, phones }).map((section) => section.id);
+    expect(ids(true)).toContain("devices");
+    expect(ids(false)).toEqual(ids(true).filter((id) => id !== "devices"));
+    expect(ids()).toEqual(ids(false));
+  });
+
   test("the pages saved on this device alone carry no project scope", () => {
-    const scope = Object.fromEntries(builtInSections({ project: true }).map((section) => [section.id, section.scope]));
+    const scope = Object.fromEntries(
+      builtInSections({ project: true, phones: true }).map((section) => [section.id, section.scope]),
+    );
     for (const id of [
       "appearance",
       "voice",
       "providers",
       "bots",
+      "archive",
       "threads",
       "devices",
       "projects",
@@ -136,7 +148,7 @@ describe("the sections of Settings", () => {
   });
 
   test("nothing in the navigation depends on T3 Connect", () => {
-    const ids = builtInSections({ project: true }).map((section) => section.id);
+    const ids = builtInSections({ project: true, phones: true }).map((section) => section.id);
     for (const connect of ["t3-connect", "account", "guest-links"]) expect(ids).not.toContain(connect);
   });
 
@@ -156,7 +168,7 @@ describe("the sections of Settings", () => {
   });
 
   test("a generated page takes the section that draws it, and one the schema adds later gets a section of its own", () => {
-    const sections = builtInSections({ project: true });
+    const sections = builtInSections({ project: true, phones: true });
     expect(sectionForGenerated(sections, "Worktree")?.id).toBe("worktrees");
     expect(sectionForGenerated(sections, "General")?.id).toBe("general");
     expect(sectionForGenerated(sections, "Appearance")?.id).toBe("appearance");
@@ -169,7 +181,7 @@ describe("the sections of Settings", () => {
   });
 
   test("a section handed to the page joins its group, and one with a built-in id takes that page over in place", () => {
-    const base = builtInSections({ project: true });
+    const base = builtInSections({ project: true, phones: true });
     const merged = mergeSections(base, [
       { id: "integrations", title: "Integrations", group: "agents", icon: "blocks", scope: "device" },
       { id: "diagnostics", title: "Diagnostics", group: "more", icon: "wrench", scope: "device" },
@@ -181,6 +193,7 @@ describe("the sections of Settings", () => {
       "Bots",
       "Tools",
       "MCP servers",
+      "Archive",
       "Threads",
       "Devices",
       "Scheduled tasks",
@@ -204,7 +217,7 @@ describe("the sections of Settings", () => {
     expect(section?.search).toBeUndefined();
   });
 
-  test("Chat is T3 Code's section after Appearance, kept on this device, with its two rows for the search", () => {
+  test("Chat is T3 Code's section after Appearance, kept on this device, with its composer, follow-up and reading preferences in search", () => {
     for (const project of [true, false]) {
       const section = builtInSections({ project }).find((known) => known.id === "chat");
       expect(section).toMatchObject({
@@ -216,6 +229,55 @@ describe("the sections of Settings", () => {
       // No page generated from `Settings` is drawn here: what the section holds is this device's.
       expect(section?.generated).toBeUndefined();
       expect(section?.search).toEqual([
+        {
+          id: "agent-defaults-chat",
+          title: "Reasoning effort",
+          searchTerms: ["thinking model high low medium minimal max"],
+        },
+        {
+          id: "agent-subagents",
+          title: "Agent CLI subagents",
+          searchTerms: [
+            "subagents concurrency implementation_effort max_running max_sessions model children StartSession",
+          ],
+        },
+        {
+          id: "agent-compaction",
+          title: "Context management",
+          searchTerms: [
+            "auto_compact precompute_compaction reserve_tokens condense.enabled automatic compaction background summaries reserved tokens old tool results",
+          ],
+        },
+        {
+          id: "agent-style",
+          title: "Response style",
+          searchTerms: ["ponytail caveman ultracave megacave output_style Claude Code concise"],
+        },
+        {
+          id: "show-skills-in-slash-menu",
+          title: "Show skills in the slash menu",
+          searchTerms: ["slash commands skills"],
+        },
+        {
+          id: "composer-rich-text",
+          title: "Rich text composer",
+          searchTerms: ["live markdown formatting editor"],
+        },
+        {
+          id: "resize-image-attachments",
+          title: "Resize image attachments",
+          searchTerms: ["photos pictures scale 2000 pixels"],
+        },
+        {
+          id: "send-shortcut",
+          title: "Send shortcut",
+          searchTerms: ["enter multiline prompt new line composer"],
+        },
+        {
+          id: "follow-up-behavior",
+          title: "Follow-up behavior",
+          searchTerms: ["steer queue alternate message running turn"],
+        },
         {
           id: "side-thread-open-target",
           title: "Open subagents and side chats in",

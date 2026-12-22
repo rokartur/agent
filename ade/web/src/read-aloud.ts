@@ -115,6 +115,8 @@ export type ReadAloudState = {
   status: "idle" | "loading" | "playing" | "paused" | "error";
   /** Who asked for the reading: a reply's row, or a thread's hook. */
   owner: string | null;
+  detached?: boolean;
+  skipCode?: boolean;
   /** The whole spoken text; `offset` and `length` mark the current word in it. */
   text: string;
   offset: number;
@@ -136,6 +138,7 @@ export type ReadAloud = {
   resume(): void;
   toggle(): void;
   setRate(rate: number): void;
+  follow(enabled: boolean): void;
 };
 
 type Options = {
@@ -231,7 +234,8 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
     },
     read: (owner, markdown, { from = 0, plain = false } = {}) => {
       if (!engine) return false;
-      const text = plain ? markdown : speakableText(markdown, { skipCodeBlocks: options.skipCodeBlocks?.() ?? true });
+      const skipCode = options.skipCodeBlocks?.() ?? true;
+      const text = plain ? markdown : speakableText(markdown, { skipCodeBlocks: skipCode });
       const next = speechChunks(text, options.chunk);
       if (!next.length) return false;
       if (state.owner !== null) engine.cancel();
@@ -240,7 +244,7 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
       restart = false;
       chunks = next;
       release = claimPlayback(pause);
-      state = { ...state, owner, text, error: "" };
+      state = { ...state, owner, text, detached: false, skipCode, error: "" };
       speak(Math.min(Math.max(0, from), text.length - 1));
       return true;
     },
@@ -256,6 +260,9 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
     pause,
     resume,
     toggle: () => (state.status === "paused" ? resume() : pause()),
+    follow: (enabled) => {
+      if (state.owner && Boolean(state.detached) === enabled) set({ detached: !enabled });
+    },
     setRate: (rate) => {
       if (!isSpeed(rate) || rate === state.rate) return;
       options.onRate?.(rate);
@@ -279,31 +286,111 @@ export function wordAt(state: Pick<ReadAloudState, "text" | "offset" | "length">
 /** What the engine needs of a synthesizer. One that cannot pause still reads and stops. */
 type Synthesizer = Pick<SpeechSynthesis, "speak" | "cancel"> & Partial<Pick<SpeechSynthesis, "pause" | "resume">>;
 
+/** The voice URI is stable across changes to the ordering of the system list. */
+export function localVoices() {
+  const voices = typeof window !== "undefined" ? (window.speechSynthesis?.getVoices?.() ?? []) : [];
+  return voices.filter(
+    (voice, index) =>
+      voice.localService &&
+      voice.voiceURI &&
+      voices.findIndex((v) => v.localService && v.voiceURI === voice.voiceURI) === index,
+  );
+}
+
+/** Some system voices emit no word boundaries. Estimate positions using Unicode word
+ * segments until the first reported boundary, which takes precedence for the whole utterance. */
+function estimatedWords(text: string, rate: number, events: SpeechEvents) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let next: Iterator<Intl.SegmentData> | undefined;
+  let finished = false;
+  let paused = false;
+  const stop = () => {
+    clearTimeout(timer);
+    finished = true;
+  };
+  const advance = () => {
+    if (finished || paused || !next) return;
+    let item = next.next();
+    while (!item.done && !item.value.isWordLike) item = next.next();
+    if (item.done) return stop();
+    const { index, segment } = item.value;
+    events.boundary(index, segment.length);
+    timer = setTimeout(advance, Math.min(780, 220 + [...segment].length * 34) / rate);
+  };
+  return {
+    start() {
+      if (typeof Intl.Segmenter !== "function" || finished) return;
+      next = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)[Symbol.iterator]();
+      if (!paused) timer = setTimeout(advance, 120);
+    },
+    pause() {
+      paused = true;
+      clearTimeout(timer);
+    },
+    resume() {
+      if (paused && !finished && next) timer = setTimeout(advance, 120);
+      paused = false;
+    },
+    stop,
+  };
+}
+
 /** The window's speech synthesizer, or null where there is none (a test, a webview without voices). */
 export function systemSpeechEngine(): SpeechEngine | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
   if (typeof SpeechSynthesisUtterance !== "function") return null;
   // Asked for at each call, not kept: the reader outlives whatever the window has for a synthesizer now.
   const synth = (): Synthesizer => window.speechSynthesis;
+  let estimate: ReturnType<typeof estimatedWords> | undefined;
   return {
     speak: (text, rate, events) => {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = rate;
-      utterance.onstart = events.start;
-      utterance.onboundary = (event) => {
-        if (event.name === "word") events.boundary(event.charIndex, event.charLength ?? 0);
+      const selected = loadPrefs().readAloudVoice;
+      if (selected) {
+        const voice = localVoices().find((v) => v.voiceURI === selected);
+        // Never silently substitute a network voice for an explicitly local one.
+        if (!voice) return events.error("voice-unavailable");
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      }
+      estimate?.stop();
+      const timing = estimatedWords(text, rate, events);
+      estimate = timing;
+      utterance.onstart = () => {
+        events.start();
+        timing.start();
       };
-      utterance.onend = events.end;
-      utterance.onerror = (event) => events.error(event.error);
+      utterance.onboundary = (event) => {
+        if (event.name === "word") {
+          timing.stop();
+          events.boundary(event.charIndex, event.charLength ?? 0);
+        }
+      };
+      utterance.onend = () => {
+        timing.stop();
+        events.end();
+      };
+      utterance.onerror = (event) => {
+        timing.stop();
+        events.error(event.error);
+      };
       synth().speak(utterance);
     },
     // A cancel while paused leaves Chromium's queue paused; the resume clears that.
     cancel: () => {
+      estimate?.stop();
       synth().cancel();
       synth().resume?.();
     },
-    pause: () => synth().pause?.(),
-    resume: () => synth().resume?.(),
+    pause: () => {
+      estimate?.pause();
+      synth().pause?.();
+    },
+    resume: () => {
+      estimate?.resume();
+      synth().resume?.();
+    },
   };
 }
 

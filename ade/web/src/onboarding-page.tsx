@@ -1,7 +1,6 @@
 // The welcome page (WIN-30..37, WIN-39), after T3 Code's WelcomePage: the agents, then, once one is ready, the projects
 // found in the agents' session history, and Start. Every part is optional but one ready agent, and Start without an
-// agent enters the app at once. Agent has no phone app (ADR 0002), so the page has no Phone section, as T3 Code has
-// none without T3 Connect; nor its telemetry notice, as Agent collects none.
+// agent enters the app at once. Phone pairing opens device settings after setup and never enables access on its own.
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { ScrollArea } from "@rokartur/ui/scroll-area";
@@ -22,6 +21,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { notify } from "./add-project-toasts";
 import { Brand, Icon } from "./icon";
 import { projects } from "./ipc";
+import { usePhones } from "./phones";
+import { pickFolder } from "./project-sources-ipc";
 import {
   AgentsSection,
   InlineButton,
@@ -166,6 +167,8 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
   // Starting before the project list loads, or while it is hidden, keeps saved picks, such as an import a quit cut short.
   const keepChoices = useRef(false);
 
+  const phones = usePhones();
+  const [pairPhone, setPairPhone] = useState(false);
   const leave = async (exit: WelcomeExit | null) => {
     setWelcomeExit(exit);
     await navigate({ to: "/", replace: true });
@@ -184,7 +187,7 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
         if (warning)
           notify({ type: "warning", title: "Some history was not imported", description: warning, duration: Infinity });
         else if (imported > 0) notify({ type: "success", title: importedTitle(imported) });
-        await leave(project === undefined ? null : { project });
+        await leave(project !== undefined ? { project, pairPhone } : pairPhone ? { pairPhone } : null);
         return true;
       })
       .catch((error: unknown) => {
@@ -218,6 +221,22 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
   // While the projects are hidden, starting skips them.
   const selected = projectsOpen ? projectImport.selected : [];
   const newCount = selected.filter(projectImport.isNew).length;
+  const chooseFolder = async () => {
+    setImporting(true);
+    hold.current = true;
+    try {
+      const folder = await pickFolder(null);
+      if (folder) {
+        keepChoices.current = true;
+        await finish(folder);
+      }
+    } catch (error) {
+      say({ type: "error", title: "Could not choose a folder", description: onboardingError(error) });
+    } finally {
+      hold.current = false;
+      setImporting(false);
+    }
+  };
   const start = () => {
     keepChoices.current =
       (scanRequested && scan.data === undefined) || (!projectsOpen && projectImport.selected.length > 0);
@@ -271,6 +290,19 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
               />
             )
           ) : null}
+          {phones && !review && (
+            <WelcomeSection title="Phone">
+              <Checkbox
+                checked={pairPhone}
+                disabled={importing}
+                onCheckedChange={setPairPhone}
+                label="Open Sharing & access after setup to pair a phone"
+              />
+              <p className="mt-1 ps-6 text-sm text-secondary">
+                Pair directly with a code or QR code. Access stays off until you turn it on.
+              </p>
+            </WelcomeSection>
+          )}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             {projectsOpen ? (
               <span />
@@ -281,6 +313,11 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
               {back ? (
                 <InlineButton disabled={importing} onClick={back}>
                   Back
+                </InlineButton>
+              ) : null}
+              {!review && selected.length === 0 ? (
+                <InlineButton disabled={importing} onClick={() => void chooseFolder()}>
+                  Choose folder…
                 </InlineButton>
               ) : null}
               {agentReady ? null : (

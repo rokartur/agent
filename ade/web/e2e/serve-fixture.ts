@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import type { Page } from "@playwright/test";
 import type { Transcript_Serialize } from "../src/bindings";
-import { expect, invoke, newHome, test as base, type Launch } from "./app";
+import { expect, invoke, newHome, removeHome, test as base, type Launch } from "./app";
 
 const windows = process.platform === "win32";
 const exe = windows ? ".exe" : "";
@@ -26,6 +26,8 @@ const cli = resolve(process.env.ADE_AGENT_CLI || `../../cli/target/debug/agent${
 
 // A detached CLI must outlive the window without inheriting CEF's listening socket.
 function released(port: number) {
+  // On Windows a server the window left running can keep the inherited socket. The next start then takes another port.
+  if (process.platform === "win32") return Promise.resolve(true);
   return new Promise<boolean>((resolve, reject) => {
     const probe = tcpServer();
     probe.once("error", (error: NodeJS.ErrnoException) => {
@@ -38,7 +40,12 @@ function released(port: number) {
 
 type Tool = { id: string; name: string; input: object };
 type Reply = {
+  onClose?: () => void;
+  refusal?: boolean;
+  maxTokens?: boolean;
+  thought?: string;
   text?: string;
+  afterWait?: string;
   tool?: Tool;
   wait?: Promise<void>;
   error?: string;
@@ -54,6 +61,7 @@ type ModelRequest = { model: string; messages: Message[]; system?: unknown; tool
 
 /** A separate response body chunk before a gate lets the test observe the stream *before* the tool runs. */
 async function stream(response: ServerResponse, reply: Reply) {
+  if (reply.onClose) response.once("close", reply.onClose);
   if (reply.error) {
     response.writeHead(400, { "content-type": "application/json" });
     response.end(JSON.stringify({ error: { type: "invalid_request_error", message: reply.error } }));
@@ -68,9 +76,18 @@ async function stream(response: ServerResponse, reply: Reply) {
   };
   send({ type: "message_start", message: { id: "local", usage } });
   let index = 0;
+  if (reply.thought) {
+    send({ type: "content_block_start", index, content_block: { type: "thinking", thinking: "" } });
+    send({ type: "content_block_delta", index, delta: { type: "thinking_delta", thinking: reply.thought } });
+    send({ type: "content_block_stop", index: index++ });
+  }
   if (reply.text) {
     send({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
     send({ type: "content_block_delta", index, delta: { type: "text_delta", text: reply.text } });
+    if (reply.afterWait) {
+      await reply.wait;
+      send({ type: "content_block_delta", index, delta: { type: "text_delta", text: reply.afterWait } });
+    }
     send({ type: "content_block_stop", index: index++ });
   }
   await reply.wait;
@@ -80,7 +97,9 @@ async function stream(response: ServerResponse, reply: Reply) {
   }
   send({
     type: "message_delta",
-    delta: { stop_reason: reply.tool ? "tool_use" : "end_turn" },
+    delta: {
+      stop_reason: reply.tool ? "tool_use" : reply.refusal ? "refusal" : reply.maxTokens ? "max_tokens" : "end_turn",
+    },
     usage: { output_tokens: 10 },
   });
   send({ type: "message_stop" });
@@ -91,6 +110,7 @@ async function provider() {
   const replies: Reply[] = [];
   const requests: ModelRequest[] = [];
   const titleReplies: Reply[] = [];
+  const reviewReplies: Reply[] = [];
   const titleRequests: ModelRequest[] = [];
   const summaryReplies: Reply[] = [];
   const summaryRequests: ModelRequest[] = [];
@@ -120,6 +140,9 @@ async function provider() {
     ) {
       summaryRequests.push(request);
       return stream(res, summaryReplies.shift() ?? { error: "Unexpected summary request." });
+    }
+    if (!request.tools?.length && JSON.stringify(request.system ?? "").includes("You review tool calls")) {
+      return stream(res, reviewReplies.shift() ?? { error: "Unexpected review request." });
     }
     // The title generator does not consume any of the user's scripted turns.
     if (!request.tools?.length) {
@@ -153,6 +176,7 @@ async function provider() {
     },
     titleRequests,
     titleReplies,
+    reviewReplies,
     summaryRequests,
     summaryReplies,
     sideRequests,
@@ -171,6 +195,7 @@ async function provider() {
 }
 
 type Line = {
+  capabilities?: string[];
   seq?: number;
   session?: string;
   server?: number;
@@ -193,6 +218,7 @@ type Line = {
     title?: string;
     content?: { text?: string };
     availableCommands?: { name: string }[];
+    configOptions?: { id: string; currentValue: string; options?: { value: string }[] }[];
     used?: number;
     size?: number;
   };
@@ -204,6 +230,8 @@ function socketClient(bridge: string, socket: string, hello: object, env: NodeJS
   const child = spawn(bridge, [socket], { env, stdio: ["pipe", "pipe", "inherit"] });
   const lines: Line[] = [];
   let screen = "";
+  const notifications: string[] = [];
+  const progress: string[] = [];
   let title = "";
   const send = (value: object) => child.stdin.write(`${JSON.stringify(value)}\n`);
   const key = (code: string) => send({ input: { type: "key", mods: 0, state: 0, kind: "press", code } });
@@ -211,6 +239,12 @@ function socketClient(bridge: string, socket: string, hello: object, env: NodeJS
   source.on("line", (text) => {
     const line: Line = JSON.parse(text);
     if (line.output !== undefined) {
+      // oxlint-disable-next-line no-control-regex -- OSC progress frames use ESC and BEL delimiters.
+      for (const frame of line.output.matchAll(/\x1b\]9;4;([03])\x07/g)) progress.push(frame[1]!);
+      for (const suffix of line.output.split("\x1b]777;notify;agent;").slice(1)) {
+        const end = suffix.indexOf("\x07");
+        if (end >= 0) notifications.push(suffix.slice(0, end));
+      }
       // The title is an OSC 0 sequence, so stripping control characters removes it from the visible text.
       for (const suffix of line.output.split("\x1b]0;").slice(1)) {
         const end = suffix.indexOf("\x07");
@@ -226,6 +260,8 @@ function socketClient(bridge: string, socket: string, hello: object, env: NodeJS
     send,
     key,
     screen: () => screen,
+    notifications,
+    progress,
     title: () => title,
     prompt(text: string) {
       send({ input: { type: "paste", text } });
@@ -395,12 +431,21 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
         terminal,
         watch,
         managed,
-        async relayWindow(legacyAnswers = false) {
+        handshake: (hello: object) => connect(direct, hello),
+        async requireControls() {
+          const probe = connect(direct, { capabilities: ["events", "session_controls"] });
+          await expect.poll(() => probe.lines.some((line) => line.live)).toBe(true);
+          const supported = probe.lines[0]?.capabilities?.includes("session_controls");
+          await probe.disconnect();
+          test.skip(!supported, "This agent serve only advertises events. Run with a CLI supporting session_controls.");
+        },
+        async relayWindow(legacyAnswers: boolean | "no-controls" = false) {
           // Existing TUI and observer connections stay open. Only subsequent GUI connections pass through the relay.
           const target = path.replace(/\.sock$/, ".real");
           renameSync(path, target);
           direct = target;
-          const args = legacyAnswers ? [path, target, "--no-answer-files"] : [path, target];
+          const args = [path, target];
+          if (legacyAnswers) args.push(legacyAnswers === "no-controls" ? "--no-controls" : "--no-answer-files");
           const relay = spawn(bridge, args, { env, stdio: ["pipe", "pipe", "inherit"] });
           const closed = once(relay, "close");
           removeRelay = async () => {
@@ -476,7 +521,7 @@ export const test = base.extend<{ shared: Shared }>({
       }
     } finally {
       model.close();
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   },
 });

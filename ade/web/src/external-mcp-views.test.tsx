@@ -280,9 +280,9 @@ describe("handing the app the address", () => {
     const shown = text(drawn());
     expect(shown).toContain("The app opens a sign-in page of this computer.");
     expect(shown).toContain("Type the code there, or approve the sign-in in Agent, where it shows as waiting.");
-    expect(shown).toContain("Access through Operate tasks lasts until you revoke the app, or 30 days without use.");
-    expect(text(drawn({ idleDays: 1 }))).toContain("or 1 day without use.");
-    expect(text(drawn({ level: READ_LEVEL }))).toContain("Access through Read only lasts");
+    expect(shown).toContain("Access through Operate tasks expires 30 days after sign-in. You can revoke it sooner.");
+    expect(text(drawn({ idleDays: 1 }))).toContain("expires 1 day after sign-in.");
+    expect(text(drawn({ level: READ_LEVEL }))).toContain("Access through Read only expires");
   });
 
   test("both addresses are offered, the one in use checked", () => {

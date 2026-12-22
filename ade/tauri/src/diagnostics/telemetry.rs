@@ -71,6 +71,11 @@ pub fn resolve(env: &Env, layers: &Layers) -> TelemetryState {
     if layers.policy.get(SETTING).and_then(serde_json::Value::as_bool) == Some(false) {
         return off(TelemetryReason::Policy, None);
     }
+    // Honour an existing opt-out on migration. An opt-in in another app
+    // must never grant Agent permission to collect feedback.
+    if env.flag("T3CODE_TELEMETRY_ENABLED") == Some(false) {
+        return off(TelemetryReason::Environment, Some("T3CODE_TELEMETRY_ENABLED"));
+    }
     let asked = env.flag(ENABLED_VARIABLE);
     if asked == Some(false) {
         return off(TelemetryReason::Environment, Some(ENABLED_VARIABLE));
@@ -135,11 +140,13 @@ mod tests {
     }
 
     #[test]
-    fn an_automated_run_is_off_unless_the_variable_asks_and_t3_variables_mean_nothing() {
+    fn an_automated_run_is_off_and_a_migrated_opt_out_cannot_be_overridden() {
         assert_eq!(decide(&[("CI", "true"), ("AGENT_TELEMETRY_ENABLED", "true")], json!({}), json!({})), (true, TelemetryReason::Environment));
         assert_eq!(decide(&[("CI", "false")], json!({}), json!({})), (true, TelemetryReason::Default));
         assert_eq!(decide(&[("CI", "0")], json!({}), json!({})), (true, TelemetryReason::Default));
-        assert_eq!(decide(&[("T3CODE_TELEMETRY_ENABLED", "false")], json!({}), json!({})), (true, TelemetryReason::Default));
+        assert_eq!(decide(&[("T3CODE_TELEMETRY_ENABLED", "false"), ("AGENT_TELEMETRY_ENABLED", "1")], json!({}), json!({})), (false, TelemetryReason::Environment));
+        assert_eq!(decide(&[("T3CODE_TELEMETRY_ENABLED", "true"), ("CI", "1")], json!({}), json!({})), (false, TelemetryReason::Ci));
+        assert_eq!(decide(&[("T3CODE_TELEMETRY_ENABLED", "false"), ("DO_NOT_TRACK", "1")], json!({}), json!({})), (false, TelemetryReason::DoNotTrack));
         assert_eq!(decide(&[("AGENT_TELEMETRY_ENABLED", "perhaps")], json!({}), json!({})), (true, TelemetryReason::Default));
     }
 

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use ade_core::layout::{Layout, Tab};
 use ade_core::store::Store;
 use serde::Serialize;
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
 
 /// What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle.
@@ -35,6 +36,9 @@ pub struct SessionInfo {
     /// `cwd` with the home folder as `~`.
     pub folder: String,
     pub branch: Option<String>,
+    /// Pull requests already linked to this thread. Reading the palette never calls a forge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_requests: Option<Vec<String>>,
     /// An untouched new thread can use the welcome view without a duplicate row.
     pub pristine: bool,
     /// The agent's command line; empty for the default agent.
@@ -126,7 +130,9 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
             (branch, folder)
         };
         let pristine = meta.title.is_empty() && meta.draft.is_empty() && meta.draft_attachments.is_empty() && meta.stash.is_empty() && !meta.working && !meta.failed && !meta.unread;
+        let pull_requests: Vec<_> = meta.links.iter().filter(|(kind, _)| kind == "pr").map(|(_, number)| number.to_string()).collect();
         sessions.push(SessionInfo {
+            pull_requests: (!pull_requests.is_empty()).then_some(pull_requests),
             side_parent: (meta.side && !meta.forked_from.is_empty()).then(|| meta.forked_from.clone()),
             private: meta.private.then_some(true),
             transfer: crate::ipc::transfer::stored(&meta),
@@ -151,6 +157,12 @@ pub fn working(store: State<Mutex<Store>>) -> bool {
     !store.lock().unwrap().running().is_empty()
 }
 
+/// Answers a page that asks for a permission. The app's own windows read the clipboard: Chromium's question about it never
+/// shows on Linux, so a paste from the terminal's menu waited forever. A browser tab's page keeps Chromium's own answer.
+pub fn permission(label: &str, kind: PermissionKind) -> PermissionResponse {
+    if kind == PermissionKind::ClipboardRead && (label == "main" || label.starts_with("pop-")) { PermissionResponse::Allow } else { PermissionResponse::Default }
+}
+
 /// Set once the app exits: its pop-out windows close then, and give no tab back to a main window going away too.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
@@ -163,6 +175,16 @@ pub fn exiting() {
 pub fn main_destroyed(app: &AppHandle) {
     if !EXITING.swap(true, Ordering::Relaxed) && app.windows().keys().any(|label| label.starts_with("pop-")) {
         app.exit(0);
+    }
+}
+
+/// Runs what the closed windows left for Chromium's next tick. It reports a browser closed before it deletes it, and CEF's
+/// shutdown crashes over one that is still there: a quit on Linux and Windows then ended in a segmentation fault now and then.
+pub fn settle() {
+    #[cfg(not(target_os = "macos"))]
+    for _ in 0..10 {
+        tauri_runtime_cef::cef::do_message_loop_work();
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 

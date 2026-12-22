@@ -63,7 +63,9 @@ export function enterIntent(
     queued: number;
   },
 ): EnterIntent {
-  if (key.key !== "Enter" || key.isComposing || key.keyCode === 229) return null;
+  if (key.isComposing || key.keyCode === 229) return null;
+  if (key.ctrlKey && !key.metaKey && !key.altKey && !key.shiftKey && key.key.toLowerCase() === "j") return "newline";
+  if (key.key !== "Enter") return null;
   const intent = pressed(key, state);
   const sends = intent !== null && intent !== "newline";
   return sends && key.repeat ? "swallow" : intent;
@@ -75,7 +77,7 @@ function pressed(key: Key, state: Parameters<typeof enterIntent>[1]): EnterInten
   const macCtrl = state.mac && key.ctrlKey && !key.metaKey;
   const empty = state.prompt.trim() === "";
   if (!mod && !macCtrl) {
-    if (key.altKey) return null;
+    if (key.altKey) return key.shiftKey ? null : state.working ? "alternate" : "newline";
     if (key.shiftKey) return "newline";
     return requiresModifier(state.shortcut, state.prompt) || state.coarse ? "newline" : "send";
   }

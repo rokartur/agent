@@ -42,7 +42,7 @@ pub async fn environment_device_name() -> Option<String> {
 mod config;
 mod jobs;
 mod place;
-mod ssh;
+pub(crate) mod ssh;
 mod tailscale;
 mod wsl;
 
@@ -205,6 +205,7 @@ pub struct EnvironmentsView {
     pub local: LocalView,
     pub default_environment: String,
     pub balancing: bool,
+    pub remote_only: bool,
     pub hosts: Vec<HostView>,
     /// The tailnet's devices as this computer's listener judges them.
     pub devices: Vec<TailnetDevice>,
@@ -354,6 +355,10 @@ fn listening(addresses: &[String], port: u16) -> bool {
     addresses.iter().filter_map(|address| address.parse::<IpAddr>().ok()).any(|address| TcpStream::connect_timeout(&SocketAddr::new(address, port), Duration::from_millis(400)).is_ok())
 }
 
+// Presence, SSH facts and desktop preferences share one document. Serialize read-modify-write sections
+// so a refresh that started before the owner chose Remote only cannot put local fallback back on.
+static DEVICE_EDIT: Mutex<()> = Mutex::new(());
+
 /// Asks Tailscale, the CLI and each online host. The only place this module reaches past this computer's files.
 fn probe(home: &Path, root: &Path) -> Probed {
     let tailscale = tailscale::status();
@@ -369,6 +374,7 @@ fn probe(home: &Path, root: &Path) -> Probed {
     });
     let port = config::host_settings(home).map(|settings| settings.port).unwrap_or(config::DEFAULT_PORT);
     let listening = listening(&tailscale.addresses, port);
+    let _edit = DEVICE_EDIT.lock().unwrap();
     if let Ok(mut device) = Device::load(root) {
         let saved = config::host_settings(home).map(|settings| settings.environments).unwrap_or_default();
         let day = config::day(store::now_ms());
@@ -451,6 +457,7 @@ fn view(home: &Path, root: &Path, probed: Option<&Probed>) -> EnvironmentsView {
         },
         default_environment: settings.default_environment,
         balancing: device.balancing,
+        remote_only: device.remote_only,
         hosts,
         devices: tailscale.map(|status| status.devices.clone()).unwrap_or_default(),
         notices,
@@ -464,6 +471,7 @@ impl Environments {
 
     /// Changes the device's records and answers with the page as it is now.
     fn edit(&self, home: &Path, root: &Path, change: impl FnOnce(&mut Device) -> Result<(), String>) -> Result<EnvironmentsView, String> {
+        let _edit = DEVICE_EDIT.lock().unwrap();
         let mut device = Device::load(root)?;
         change(&mut device)?;
         device.save(root)?;
@@ -497,11 +505,8 @@ impl Environments {
             ticket.action
         };
         let (title, ..) = describe(&home, &root, self.probed.lock().unwrap().as_ref(), &action)?;
-        if self.jobs.busy(action.id()) {
-            return Err(format!("Another action still runs on {}. Wait for it to end or cancel it. Nothing was changed.", action.id()));
-        }
         let host = action.id().to_string();
-        Ok(self.jobs.start(crate::ipc::new_id(), &title, &host, sink, move |job| perform(job, &home, &root, &action)))
+        self.jobs.start(crate::ipc::new_id(), &title, &host, sink, move |job| perform(job, &home, &root, &action))
     }
 }
 
@@ -542,6 +547,9 @@ pub(crate) fn editor_destination(state: &Environments, root: &Path, host: &str) 
 fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) -> Result<(String, Vec<String>, bool, bool), String> {
     let device = Device::load(root)?;
     let id = action.id();
+    if id == LOCAL && matches!(action, Action::ServiceInstall { .. } | Action::ServiceRestart { .. }) {
+        require_local(device.remote_only)?;
+    }
     let settings = config::host_settings(home)?;
     // Only a host the page lists: a name from anywhere else is not handed to ssh.
     let listed = id == LOCAL || device.hosts.contains_key(id) || settings.environments.iter().any(|name| name == id) || probed.is_some_and(|probed| probed.hosts.contains_key(id));
@@ -657,6 +665,7 @@ fn check(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resu
     }
     let fact = |name: &str| found.get(name).cloned().unwrap_or_default();
     let facts = Facts { os: fact("os"), arch: fact("arch"), agent: fact("agent"), service: fact("service"), tailscale: fact("tailscale"), checked: store::now_ms() };
+    let _edit = DEVICE_EDIT.lock().unwrap();
     let mut device = Device::load(root)?;
     device.host(id).facts = Some(facts.clone());
     let bound = if id.contains(':') { device.bind(id, &facts.tailscale) } else { id.to_string() };
@@ -753,12 +762,17 @@ pub fn environment_save(state: State<Environments>, store: State<Mutex<Store>>, 
 
 /// Removes host `id` from this device: from `environments` and from its own records. Nothing changes on the host.
 #[tauri::command]
-pub fn environment_forget(state: State<Environments>, store: State<Mutex<Store>>, id: String) -> Result<EnvironmentsView, String> {
+pub fn environment_forget(state: State<Environments>, store: State<Mutex<Store>>, id: String, saved_only: Option<bool>) -> Result<EnvironmentsView, String> {
     let (home, root) = (home()?, root(&store));
     if state.jobs.busy(&id) {
         return Err(format!("An action still runs on {id}. Wait for it to end or cancel it. Nothing was removed."));
     }
     config::forget_environment(&home, &id)?;
+    // The /env shortcut only forgets a saved name. Keep the route and
+    // device-specific settings when the computer is discovered again.
+    if saved_only == Some(true) {
+        return Ok(state.view(&home, &root));
+    }
     state.edit(&home, &root, |device| {
         device.hosts.remove(&id);
         Ok(())
@@ -860,6 +874,42 @@ pub fn environment_balancing(state: State<Environments>, store: State<Mutex<Stor
     })
 }
 
+const REMOTE_ONLY: &str = "Remote only is on. Choose another computer in Environments or turn off Remote only.";
+
+fn require_local(remote_only: bool) -> Result<(), String> {
+    if remote_only { Err(REMOTE_ONLY.into()) } else { Ok(()) }
+}
+
+pub(crate) fn require_local_host(root: &Path) -> Result<(), String> {
+    require_local(Device::load(root)?.remote_only)
+}
+
+/// This choice is local to the desktop. It never rewrites the CLI default, stops a service or redirects a draft.
+#[tauri::command]
+pub fn environment_remote_only(state: State<Environments>, store: State<Mutex<Store>>, access: State<crate::client_access::ClientAccess>, enabled: bool) -> Result<EnvironmentsView, String> {
+    let (home, root) = (home()?, root(&store));
+    let save = || {
+        state.edit(&home, &root, |device| {
+            device.remote_only = enabled;
+            Ok(())
+        })
+    };
+    if !enabled {
+        return save();
+    }
+    let local = state.view(&home, &root).local;
+    if config::host_settings(&home)?.serve_tailnet || local.listening || matches!(local.service, Service::Running { .. }) || state.jobs.busy(LOCAL) {
+        return Err("Stop accepting sessions on this computer before turning on Remote only.".into());
+    }
+    access.with_listener_off(save)
+}
+
+/// Sharing & access asks for this device's HTTPS name without inspecting other devices.
+#[tauri::command]
+pub async fn environment_tailscale_https() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(tailscale::https_origin).await.map_err(|error| error.to_string())?
+}
+
 /// The hosts `~/.ssh/config` names, to pick a route from.
 #[tauri::command]
 pub fn environment_ssh_hosts() -> Result<Vec<SshHost>, String> {
@@ -923,7 +973,11 @@ fn launch_command(id: &str, offered: &[String]) -> Result<Vec<String>, String> {
 /// The agent command that starts a session on environment `id`, for `start_session`: the page never builds it.
 #[tauri::command]
 pub fn environment_launch(state: State<Environments>, store: State<Mutex<Store>>, id: String) -> Result<Vec<String>, String> {
-    let offered: Vec<String> = state.view(&home()?, &root(&store)).hosts.into_iter().filter_map(|host| host.name).collect();
+    let root = root(&store);
+    if id == LOCAL {
+        require_local_host(&root)?;
+    }
+    let offered: Vec<String> = state.view(&home()?, &root).hosts.into_iter().filter_map(|host| host.name).collect();
     launch_command(&id, &offered)
 }
 
@@ -948,7 +1002,11 @@ pub async fn environment_place(store: State<'_, Mutex<Store>>, cwd: String) -> R
         let offered: Vec<String> = hosts.iter().map(|(name, _)| name.clone()).collect();
         if !device.balancing && settings.default_environment != AUTO {
             let name = settings.default_environment;
+            if name == LOCAL {
+                require_local(device.remote_only)?;
+            }
             if name != LOCAL && !hosts.iter().any(|(host, online)| *host == name && *online) {
+                require_local(device.remote_only)?;
                 return Ok(Placement {
                     name: LOCAL.into(),
                     command: launch_command(LOCAL, &offered)?,
@@ -964,8 +1022,11 @@ pub async fn environment_place(store: State<'_, Mutex<Store>>, cwd: String) -> R
             });
         }
         let weight = |id: &str| place::weight(device.hosts.get(id).and_then(|record| record.weight));
-        let own = sessions(None).unwrap_or_default();
-        let mut candidates = vec![place::Candidate { name: LOCAL.into(), weight: weight(LOCAL), busy: busy(&own), reachable: true, has_project: true, often_offline: false }];
+        let mut candidates = Vec::new();
+        if !device.remote_only {
+            let own = sessions(None).unwrap_or_default();
+            candidates.push(place::Candidate { name: LOCAL.into(), weight: weight(LOCAL), busy: busy(&own), reachable: true, has_project: true, often_offline: false });
+        }
         let asked: Vec<(String, Result<Vec<Value>, String>)> = std::thread::scope(|scope| {
             let asked: Vec<_> = hosts.iter().filter(|(name, online)| *online && weight(name) != place::MANUAL).map(|(name, _)| (name.clone(), scope.spawn(move || sessions(Some(name))))).collect();
             asked.into_iter().map(|(name, answer)| (name, answer.join().unwrap_or_else(|_| Err("it did not answer".into())))).collect()
@@ -981,6 +1042,9 @@ pub async fn environment_place(store: State<'_, Mutex<Store>>, cwd: String) -> R
             });
         }
         let (name, reason, considered) = place::choose(&candidates);
+        if name == LOCAL {
+            require_local(device.remote_only)?;
+        }
         Ok(Placement { command: launch_command(&name, &offered)?, name, reason, considered })
     })
     .await
@@ -1047,6 +1111,19 @@ mod tests {
             service_log: "/h/.agents/tailnet.log".into(),
             listening: true,
         }
+    }
+
+    #[test]
+    fn remote_only_blocks_local_start_and_listener_without_changing_the_cli() {
+        let (_temp, home, root) = homes();
+        assert!(require_local_host(&root).is_ok());
+        let mut device = Device::load(&root).unwrap();
+        device.remote_only = true;
+        device.save(&root).unwrap();
+        assert_eq!(require_local_host(&root).unwrap_err(), REMOTE_ONLY);
+        let action = Action::ServiceInstall { id: LOCAL.into() };
+        assert_eq!(describe(&home, &root, None, &action).unwrap_err(), REMOTE_ONLY);
+        assert!(!config::cli_settings(&home).exists());
     }
 
     fn homes() -> (tempfile::TempDir, PathBuf, PathBuf) {
@@ -1136,6 +1213,12 @@ mod tests {
             .unwrap();
         let sink: jobs::Sink = Arc::new(|_| {});
         assert!(state.run(home.clone(), root.clone(), sink.clone(), "made-up").unwrap_err().contains("already used or is unknown"));
+
+        assert_eq!(TICKET_LIFE, Duration::from_secs(300));
+        let expired = state.plan(&home, &root, Action::ServiceInstall { id: "ssh:me@box".into() }).unwrap();
+        state.tickets.lock().unwrap().iter_mut().find(|t| t.id == expired.ticket).unwrap().expires = Instant::now();
+        assert_eq!(state.run(home.clone(), root.clone(), sink.clone(), &expired.ticket).unwrap_err(), "This confirmation expired. Open the action again. Nothing was changed.");
+        assert!(state.jobs.list().is_empty());
 
         let plan = state.plan(&home, &root, Action::ServiceInstall { id: "ssh:me@box".into() }).unwrap();
         assert!(plan.confirm && !plan.danger);

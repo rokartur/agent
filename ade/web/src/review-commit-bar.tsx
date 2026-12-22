@@ -26,7 +26,10 @@ type ReviewCommitBarProps = {
 export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewCommitBarProps) {
   const counts = summarizeFiles(snapshot.files);
   const [message, setMessage] = useState("");
-  const [modeChoice, setModeChoice] = useState<"auto" | "staged" | "all">("auto");
+  const [modeChoice, setModeChoice] = useState<"auto" | CommitMode["kind"]>("auto");
+  const [picked, setPicked] = useState<string[]>([]);
+  const paths = [...new Set(snapshot.files.map((file) => file.path))];
+  const selected = picked.filter((path) => paths.includes(path));
   const [submitting, setSubmitting] = useState(false);
   const [confirming, setConfirming] = useState<CommitConfirmationRequirement | null>(null);
   const [commitError, setCommitError] = useState<CommitError | null>(null);
@@ -34,7 +37,11 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
   const [showDetail, setShowDetail] = useState(false);
 
   const effectiveMode: CommitMode =
-    modeChoice === "staged" || (modeChoice === "auto" && counts.staged > 0) ? { kind: "staged" } : { kind: "all" };
+    modeChoice === "paths"
+      ? { kind: "paths", paths: selected }
+      : modeChoice === "staged" || (modeChoice === "auto" && counts.staged > 0)
+        ? { kind: "staged" }
+        : { kind: "all" };
 
   const executeCommit = async (overrides?: {
     allowProtected?: boolean;
@@ -54,6 +61,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
       });
       if (response.status === "committed") {
         setMessage("");
+        setPicked([]);
         setLastOutcome(response);
         setShowDetail(false);
       } else {
@@ -121,9 +129,19 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
     });
   };
 
-  const disabled = busy || submitting || counts.total === 0 || counts.conflicted > 0;
+  const disabled =
+    busy ||
+    submitting ||
+    counts.total === 0 ||
+    counts.conflicted > 0 ||
+    (effectiveMode.kind === "paths" && !selected.length) ||
+    (effectiveMode.kind === "staged" && counts.staged === 0);
   const primaryLabel =
-    effectiveMode.kind === "staged" ? `Commit staged (${counts.staged})` : `Commit all (${counts.total})`;
+    effectiveMode.kind === "paths"
+      ? `Commit selected (${selected.length})`
+      : effectiveMode.kind === "staged"
+        ? `Commit staged (${counts.staged})`
+        : `Commit all (${counts.total})`;
 
   return (
     <div
@@ -217,6 +235,23 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
         </div>
       )}
 
+      {effectiveMode.kind === "paths" && (
+        <fieldset disabled={busy || submitting} className="max-h-32 overflow-auto">
+          <legend>Files to commit</legend>
+          {paths.map((path) => (
+            <label key={path} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={selected.includes(path)}
+                onChange={(event) =>
+                  setPicked(event.target.checked ? [...selected, path] : selected.filter((item) => item !== path))
+                }
+              />
+              <span className="truncate">{path}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-end">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <textarea
@@ -245,12 +280,14 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           <select
             aria-label="Commit scope"
             value={effectiveMode.kind}
-            onChange={(event) => setModeChoice(event.target.value === "staged" ? "staged" : "all")}
+            disabled={submitting}
+            onChange={(event) => setModeChoice(event.target.value as CommitMode["kind"])}
             className="rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground"
           >
             <option value="staged" disabled={counts.staged === 0}>
               Staged ({counts.staged})
             </option>
+            <option value="paths">Selected files ({selected.length})</option>
             <option value="all">All changes ({counts.total})</option>
           </select>
           <Button size="sm" disabled={disabled} onClick={handleCommitClick}>

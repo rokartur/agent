@@ -204,7 +204,7 @@ test("SES-06: the CLI's questions take a pick, several picks, typed text and a s
   expect(stored(home)).toEqual([sent, kept]);
 });
 
-test("SES-06: Decline and dismiss answer as ACP's decline and cancel, once each", async ({ launch }) => {
+test("CHAT-38 SES-06: Decline and dismiss answer as ACP's decline and cancel, once each", async ({ launch }) => {
   const home = homeWithAgent();
   const app = await launch(home);
   const { thread, form } = await prompt(app.page, "ask-plan ask-cli");
@@ -226,9 +226,16 @@ test("SES-06: Decline and dismiss answer as ACP's decline and cancel, once each"
   expect(answers(home)).toHaveLength(2);
   expect(stored(home)).toEqual([{ action: "decline" }, { action: "cancel" }]);
   expect(JSON.stringify(readSession(home, "q"))).not.toContain("never sent");
+  const reopened = await launch(home);
+  const resumed = reopened.page.getByTestId("chat");
+  await expect(resumed.getByText("All answers received.")).toBeVisible();
+  await expect(resumed.locator('[data-row="question"]').nth(1)).toContainText("cancelled");
+  await expect(resumed.locator("[data-question-form]")).toHaveCount(0);
+  await reopened.quit();
+  expect(answers(home)).toHaveLength(2);
 });
 
-test("SES-06: a wrong answer is named, a secret is neither shown nor stored, and a consent is never preset", async ({
+test("CHAT-44 SES-06: a wrong answer is named, a secret is neither shown nor stored, and a consent is never preset", async ({
   launch,
 }) => {
   const home = homeWithAgent();

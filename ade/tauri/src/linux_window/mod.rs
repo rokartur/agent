@@ -3,7 +3,8 @@
 //!
 //! * [`focus`], L-01 (tauri-apps/tauri#16251, #16351): under a window manager GTK takes the X input focus for a window of its
 //!   own, so the keys never reach Chromium. One thread for each window gives the focus to Chromium's window when GTK has just
-//!   taken it. It selects no key events, grabs nothing, and touches nothing outside the window's own tree.
+//!   taken it. It selects no key events, grabs nothing, and touches nothing outside the window's own tree. The same thread keeps
+//!   the app's page under the browser tabs, which Chromium raises over them once.
 //! * [`idle`], L-02 (tauri-apps/tauri#16189): a work source Chromium leaves on the default GLib context keeps the main thread at
 //!   100 % of a core while the app is idle. It is destroyed once, after CEF started.
 //!
@@ -34,6 +35,18 @@ fn singleton_limit_counts_bytes_and_the_separator() {
     assert!(singleton_fits(Path::new(&format!("{exact}/"))));
     assert!(!singleton_fits(Path::new(&format!("{exact}x"))));
     assert!(!singleton_fits(Path::new(&format!("/{}", "ą".repeat(limit / 2 + 1)))));
+}
+
+/// Reads the system's fonts before CEF starts. Otherwise Pango reads them on a thread of its own, with `getenv` for each font
+/// file, while Chromium sets variables for its sandbox: glibc then moves the environment under that thread, a SIGSEGV at start.
+#[cfg(target_os = "linux")]
+pub fn load_fonts() {
+    #[link(name = "fontconfig")]
+    unsafe extern "C" {
+        fn FcInit() -> std::ffi::c_int;
+    }
+    // SAFETY: takes no arguments, and only the first call loads the configuration. A failure is Pango's to report.
+    unsafe { FcInit() };
 }
 
 /// Starts what a Linux window needs once CEF is up. Call it from `setup`, which runs on the main thread inside the event loop.

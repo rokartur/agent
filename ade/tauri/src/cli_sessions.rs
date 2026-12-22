@@ -16,6 +16,12 @@ pub struct CliSession {
     pub cwd: String,
     pub running: bool,
     pub busy: bool,
+    #[serde(default, skip_serializing)]
+    #[specta(skip)]
+    started_by: String,
+    #[serde(default, skip_serializing)]
+    #[specta(skip)]
+    repository: Option<serde_json::Value>,
     #[serde(default)]
     pub private: bool,
     /// Older hosts omit these fields. Never infer that a live session has been saved.
@@ -171,7 +177,14 @@ fn remember(store: &mut Store, host: Option<&str>, entry: CliSession, previous: 
         return Err(format!("Cannot open the saved folder {}. The conversation is unchanged. Restore the folder or mount its drive and retry.", entry.cwd));
     }
     let existing = store.sessions().into_iter().find(|meta| agents::attaches(&meta.command) && attach::host(&meta.command) == host && meta.agent_session == entry.session);
+    // A CLI id is scoped to its host. Resolve it once, to the window's id, on first attachment.
+    let parent = if existing.is_none() && store.thread_groups_enabled() && entry.running && !entry.private && entry.started_by != entry.session && valid_session(&entry.started_by) {
+        store.sessions().into_iter().find(|row| !row.private && agents::attaches(&row.command) && attach::host(&row.command) == host && row.agent_session == entry.started_by).map(|row| row.id)
+    } else {
+        None
+    };
     let mut meta = existing.unwrap_or_else(|| SessionMeta {
+        parent: parent.unwrap_or_default(),
         id: crate::ipc::new_id(),
         command: attach::on_host(&default_command(), host),
         agent_session: entry.session,
@@ -196,6 +209,12 @@ fn remember(store: &mut Store, host: Option<&str>, entry: CliSession, previous: 
         meta.extra.insert("previous_ade".into(), serde_json::Value::String(source.id.clone()));
     }
     if host.is_some() {
+        meta.extra.remove("remote_repository");
+        if !meta.private
+            && let Some(identity) = entry.repository
+        {
+            meta.extra.insert("remote_repository".into(), identity);
+        }
         meta.extra.insert("remote_cwd".into(), serde_json::Value::String(entry.cwd));
         meta.separate_remote_cwd(&store.root);
         // Only our scratch tree can be created here. An explicit local project,
@@ -322,6 +341,23 @@ mod tests {
         assert_ne!(reloaded.cwd, "/old/project");
         assert_ne!(reloaded.project(), "/old/project");
         assert_eq!(reloaded.extra["remote_cwd"], "/old/project");
+    }
+
+    #[test]
+    fn only_a_managed_session_on_the_starters_host_joins_its_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = Store::open(temp.path()).unwrap();
+        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
+        let row = || rows(br#"[{"session":"child","started_by":"root","running":true,"title":"Child","busy":true,"cwd":"/work"}]"#, None, None).unwrap().remove(0);
+        let source = remember(&mut store, None, CliSession { session: "root".into(), started_by: String::new(), ..row() }, None).unwrap();
+        let other = remember(&mut store, Some("studio"), row(), None).unwrap();
+        assert!(store.session(&other).unwrap().parent.is_empty());
+        let child = remember(&mut store, None, row(), None).unwrap();
+        let saved = store.session(&child).unwrap();
+        assert_eq!(saved.parent, source);
+        assert!(saved.extra["sidebar"]["group"].is_string());
+        assert_eq!(saved.extra["sidebar"]["group"], store.session(&source).unwrap().extra["sidebar"]["group"]);
+        assert!(serde_json::to_value(row()).unwrap().get("started_by").is_none());
     }
 
     #[test]

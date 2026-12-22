@@ -1,0 +1,109 @@
+//! Reuse a known GGML model without trusting the name, size or layout of an external cache.
+//! Verify the private copy and never mutate or remove its source, including HF's symlinked snapshots.
+use super::{AtomicBool, Known, Ordering, Path, PathBuf, digest, file};
+use std::io::{Read, Write};
+
+pub(super) fn candidates(home: &Path, model: &Known) -> Vec<PathBuf> {
+    let name = format!("ggml-{}.bin", model.name);
+    let mut paths = Vec::new();
+    for base in ["Library/Application Support", "AppData/Roaming", ".local/share", ".config"] {
+        paths.push(home.join(base).join("com.pais.handy/models").join(&name));
+    }
+    let snapshots = home.join(".cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots");
+    for entry in std::fs::read_dir(snapshots).into_iter().flatten().flatten().take(128) {
+        paths.push(entry.path().join(&name));
+    }
+    paths.retain(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == model.bytes));
+    paths
+}
+
+pub(in crate::speech) fn import(home: &Path, source: &Path) -> Result<String, String> {
+    let ext = source.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    if !ext.eq_ignore_ascii_case("bin") {
+        return Err("Use a Whisper GGML .bin file from the catalog. Core ML, ONNX and MLX models cannot be imported here.".into());
+    }
+    let size = source.metadata().ok().filter(|m| m.is_file()).ok_or("Select a regular model file.")?.len();
+    let model = super::KNOWN.iter().find(|m| m.bytes == size).ok_or("This file is not the size of any Whisper model in the catalog.")?;
+    install(home, source, model, &AtomicBool::new(false))?;
+    Ok(model.name.to_owned())
+}
+
+pub(super) fn install(home: &Path, source: &Path, model: &Known, cancel: &AtomicBool) -> Result<(), String> {
+    let path = file(home, model.name);
+    let dir = path.parent().unwrap();
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let matches = |path: &Path| -> Result<bool, String> {
+        if !path.metadata().is_ok_and(|m| m.is_file() && m.len() == model.bytes) {
+            return Ok(false);
+        }
+        Ok(digest(path, cancel)?.is_some_and(|(bytes, sha)| bytes == model.bytes && sha == model.sha256))
+    };
+    if path.exists() {
+        if matches(&path)? {
+            return Ok(());
+        }
+        return Err("The installed file differs from the catalog. Remove it before importing another copy.".into());
+    }
+    let mut input = std::fs::File::open(source).map_err(|e| e.to_string())?;
+    let meta = input.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() != model.bytes {
+        return Err("This is not the expected model file.".into());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let mut chunk = vec![0u8; 1 << 20];
+    let mut total = 0;
+    while !cancel.load(Ordering::Relaxed) {
+        let count = input.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > model.bytes {
+            return Err("The selected model changed while being copied.".into());
+        }
+        tmp.write_all(&chunk[..count]).map_err(|e| e.to_string())?;
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Import cancelled.".into());
+    }
+    if !matches(tmp.path())? {
+        return Err("The selected file does not match the catalog SHA-256.".into());
+    }
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    tmp.persist_noclobber(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const MODEL: Known = Known { name: "fixture", bytes: 5, sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", speed: 0, accuracy: 0 };
+    #[test]
+    fn handy_and_hf_are_verified_before_the_local_copy_is_published() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        let bad = dir.join(".local/share/com.pais.handy/models/ggml-fixture.bin");
+        let good = dir.join(".cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots/revision/ggml-fixture.bin");
+        for path in [&bad, &good] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        std::fs::write(&bad, b"wrong").unwrap();
+        std::fs::write(&good, b"hello").unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(candidates(dir, &MODEL), [bad.clone(), good.clone()]);
+        assert!(install(dir, &bad, &MODEL, &cancel).is_err());
+        let target = file(dir, MODEL.name);
+        assert!(!target.exists());
+        assert!(install(dir, &good, &MODEL, &AtomicBool::new(true)).is_err());
+        assert!(!target.exists());
+        install(dir, &good, &MODEL, &cancel).unwrap();
+        std::fs::write(&good, b"other").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"hello");
+        std::fs::write(&target, b"local").unwrap();
+        assert!(install(dir, &good, &MODEL, &cancel).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"local");
+        for name in ["model.mlmodel", "model.onnx", "model.safetensors"] {
+            assert!(import(dir, &dir.join(name)).unwrap_err().contains("Core ML, ONNX and MLX"));
+        }
+    }
+}

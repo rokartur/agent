@@ -1,5 +1,5 @@
 //! The Usage page's data (T3 Code's `UsagePage`): what the Agent CLI journals and the window's session logs hold about
-//! tokens, cost and limits. Everything is read from files on this computer. Nothing is fetched, no account secret or
+//! tokens, cost and limits. These local reports are read from files on this computer. The separate credits and quota modules handle opt-in network requests. Nothing is fetched, no account secret or
 //! message text is read, and what no file states stays unknown instead of being filled in: a request without a billed
 //! cost or a catalog price is counted as unpriced, never as free.
 //!
@@ -8,8 +8,13 @@
 
 mod access;
 mod claude;
+#[cfg(unix)]
+pub(crate) mod cli;
 mod codex;
 mod files;
+pub(crate) use files::rfc3339_ms;
+pub mod credits;
+pub mod quota;
 
 use access::UsageAgent;
 pub use access::{UsageAccess, UsageAccessInput};
@@ -40,6 +45,60 @@ const LIMIT_SESSIONS: usize = 300;
 pub struct UsageSummaryInput {
     /// Epoch milliseconds, ascending: bucket `i` covers `[edges[i], edges[i + 1])`.
     pub edges: Vec<u64>,
+    /// Original model ID to final model ID, resolved by the price editor.
+    pub aliases: Option<HashMap<String, String>>,
+    /// Dollars per million tokens. A provider bill or catalog rate takes precedence.
+    pub prices: Option<HashMap<String, CustomPrice>>,
+}
+
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPrice {
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+}
+
+impl CustomPrice {
+    fn price(&self) -> Option<Price> {
+        let rates = [self.input, self.output, self.cache_read, self.cache_write];
+        if !rates.iter().all(|n| (0.0..=100_000.0).contains(n)) {
+            return None;
+        }
+        let [input, output, cache_read, cache_write] = rates.map(|rate| rate / 1_000_000.0);
+        Some(Price { base: Rates { input, output, cache_read, cache_write }, long: Vec::new() })
+    }
+}
+
+/// A missing include keeps everything. An explicit empty list keeps nothing.
+/// An array of malformed entries should not hide the entire report.
+#[derive(Default)]
+struct Selectors {
+    any: HashSet<String>,
+    providers: HashMap<String, HashSet<String>>,
+}
+
+impl Selectors {
+    fn parse(value: &Value) -> Option<Self> {
+        let entries = value.as_array()?;
+        let mut selectors = Self::default();
+        for entry in entries {
+            let Some(model) = entry["model"].as_str().map(str::trim).filter(|id| !id.is_empty()) else { continue };
+            let ids = match entry.get("provider") {
+                None => &mut selectors.any,
+                Some(Value::String(name)) if !name.trim().is_empty() => selectors.providers.entry(name.trim().to_owned()).or_default(),
+                _ => continue,
+            };
+            ids.insert(model.to_owned());
+        }
+        (entries.is_empty() || !selectors.any.is_empty() || !selectors.providers.is_empty()).then_some(selectors)
+    }
+
+    fn matches(&self, rec: &Rec) -> bool {
+        let id = rec.model.trim();
+        self.any.contains(id) || self.providers.get(&rec.provider).is_some_and(|ids| ids.contains(id))
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, specta::Type)]
@@ -70,14 +129,19 @@ pub struct UsageBucket {
     pub provider: String,
     pub model: String,
     pub tokens: UsageTokens,
-    /// The known cost only: billed by the provider or priced from the CLI's catalog.
+    /// The known cost only, from the bill, catalog or a custom price.
     pub cost_usd: f64,
-    pub cache_savings_usd: f64,
+    pub cache_savings_usd: Option<f64>,
+    // The CLI distinguishes partial savings from unavailable rates. The window uses the all-or-none figure above.
+    #[serde(skip)]
+    #[specta(skip)]
+    details: BucketDetails,
     pub records: u32,
     /// Requests whose cost is the provider's billed figure.
     pub reported_records: u32,
     /// Requests priced from the model catalog.
     pub priced_records: u32,
+    pub custom_records: u32,
     /// Requests with no billed cost and no catalog price: their tokens count, their cost is unknown.
     pub unpriced_records: u32,
     pub unpriced_tokens: UsageTokens,
@@ -175,6 +239,8 @@ pub struct UsageLimitWindow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 pub struct UsageLimitGroup {
+    /// Masked account tag. Empty for the default login.
+    pub account: String,
     pub provider: String,
     pub session: String,
     pub title: String,
@@ -336,6 +402,7 @@ struct Rec {
     id: String,
     input: u64,
     output: u64,
+    reasoning: u64,
     cache_read: u64,
     cache_write: u64,
     write_1h: u64,
@@ -423,6 +490,7 @@ fn read_journal(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io
                         id: text("id"),
                         input: count("input"),
                         output: count("output"),
+                        reasoning: count("reasoning_output_tokens").min(count("output")),
                         cache_read: count("cache_read"),
                         cache_write: count("cache_write"),
                         write_1h: count("cache_write_1h"),
@@ -612,14 +680,23 @@ fn ade_recs(meta: &SessionMeta, records: Vec<event::Record>, from: u64, to: u64)
     recs
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+struct BucketDetails {
+    reasoning: u64,
+    priced_cached: u64,
+    savings: f64,
+}
+
 #[derive(Default)]
 struct BucketAcc {
+    details: BucketDetails,
     tokens: UsageTokens,
     cost: f64,
-    savings: f64,
+    missing_cache_rate: bool,
     records: u32,
     reported: u32,
     priced: u32,
+    custom: u32,
     unpriced: u32,
     unpriced_tokens: UsageTokens,
     sessions: HashSet<String>,
@@ -663,9 +740,35 @@ fn root_of<'a>(with_replies: &HashMap<&str, &'a Journal>, journal: &'a Journal) 
 }
 
 /// What the window shows for `edges`: see the module docs.
-pub fn summarize(paths: &Paths, edges: &[u64]) -> UsageSummary {
+#[cfg(test)]
+fn summarize(paths: &Paths, edges: &[u64]) -> UsageSummary {
+    report(paths, &UsageSummaryInput { edges: edges.to_vec(), aliases: None, prices: None }, edges[edges.len() - 1])
+}
+
+fn usage_settings(paths: &Paths) -> Value {
+    std::fs::read(paths.root.join("settings.json")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or_default()
+}
+
+/// Bound the read, never the source journals. Increasing retention makes older records visible again.
+fn history_start(settings: &Value, now: u64) -> u64 {
+    let retention = &settings["usageHistoryRetentionDays"];
+    if retention == "unlimited" {
+        return 0;
+    }
+    let days = retention.as_u64().filter(|days| *days > 0).unwrap_or(92);
+    now.saturating_sub(days.saturating_mul(DAY_MS))
+}
+
+fn report(paths: &Paths, input: &UsageSummaryInput, now: u64) -> UsageSummary {
+    let edges = &input.edges;
+    let settings = usage_settings(paths);
+    let filter = &settings["usageModelFilter"];
+    let include = Selectors::parse(&filter["include"]);
+    let exclude = Selectors::parse(&filter["exclude"]);
+    let prices: HashMap<_, _> = input.prices.iter().flatten().filter_map(|(id, rates)| Some((id.as_str(), rates.price()?))).collect();
     let started = Instant::now();
-    let (from, to) = (edges[0], edges[edges.len() - 1]);
+    let to = edges[edges.len() - 1];
+    let from = history_start(&settings, now).clamp(edges[0], to);
     let catalog = load_catalog(&paths.catalog);
     let (mut journals, mut cli) = scan_cli(&paths.cli_sessions, from, to);
     cli.duplicate_records = dedup(&mut journals);
@@ -761,18 +864,28 @@ pub fn summarize(paths: &Paths, edges: &[u64]) -> UsageSummary {
     let mut buckets: BTreeMap<(u32, String, String), BucketAcc> = BTreeMap::new();
     for (key, recs, row) in &mut sessions {
         for rec in recs.iter() {
+            if include.as_ref().is_some_and(|set| !set.matches(rec)) || exclude.as_ref().is_some_and(|set| set.matches(rec)) {
+                continue;
+            }
+            let model = input.aliases.as_ref().and_then(|aliases| aliases.get(&rec.model)).filter(|id| !id.trim().is_empty()).unwrap_or(&rec.model);
             let index = edges.partition_point(|edge| *edge <= rec.at).saturating_sub(1) as u32;
-            let acc = buckets.entry((index, rec.provider.clone(), rec.model.clone())).or_default();
-            let (known, source) = match (rec.billed, price(&catalog.entries, &rec.model)) {
-                (Some(billed), found) => {
+            let acc = buckets.entry((index, rec.provider.clone(), model.clone())).or_default();
+            let (known, source) = match (rec.billed, price(&catalog.entries, model), prices.get(model.as_str())) {
+                (Some(billed), found, custom) => {
                     acc.reported += 1;
-                    (Some(billed), found)
+                    (Some(billed), found.or(custom))
                 }
-                (None, Some(found)) => {
+                (None, Some(found), _) => {
                     acc.priced += 1;
                     (Some(cost(rec, found)), Some(found))
                 }
-                (None, None) => {
+                (None, None, Some(custom)) => {
+                    acc.custom += 1;
+                    let rates = custom.base;
+                    let amount = rec.input as f64 * rates.input + rec.output as f64 * rates.output + rec.cache_read as f64 * rates.cache_read + rec.cache_write as f64 * rates.cache_write;
+                    (Some(amount), Some(custom))
+                }
+                (None, None, None) => {
                     acc.unpriced += 1;
                     acc.unpriced_tokens.add(rec);
                     row.unpriced += 1;
@@ -780,8 +893,14 @@ pub fn summarize(paths: &Paths, edges: &[u64]) -> UsageSummary {
                 }
             };
             acc.tokens.add(rec);
+            acc.details.reasoning += rec.reasoning;
             acc.cost += known.unwrap_or(0.0);
-            acc.savings += source.map_or(0.0, |found| savings(rec, found));
+            if let Some(found) = source {
+                acc.details.savings += savings(rec, found);
+                acc.details.priced_cached += rec.cache_read;
+            } else if rec.cache_read > 0 {
+                acc.missing_cache_rate = true;
+            }
             acc.records += 1;
             acc.sessions.insert(key.clone());
             row.tokens.add(rec);
@@ -800,10 +919,12 @@ pub fn summarize(paths: &Paths, edges: &[u64]) -> UsageSummary {
             model,
             tokens: acc.tokens,
             cost_usd: acc.cost,
-            cache_savings_usd: acc.savings,
+            cache_savings_usd: (!acc.missing_cache_rate).then_some(acc.details.savings),
+            details: acc.details,
             records: acc.records,
             reported_records: acc.reported,
             priced_records: acc.priced,
+            custom_records: acc.custom,
             unpriced_records: acc.unpriced,
             unpriced_tokens: acc.unpriced_tokens,
             sessions: acc.sessions.len() as u32,
@@ -886,25 +1007,49 @@ fn mask(account: &str) -> String {
     }
 }
 
+/// Named accounts can appear on multiple hosts. Default logins have no shared identity across hosts.
+#[derive(PartialOrd, Ord, PartialEq, Eq)]
+struct LimitKey {
+    provider: String,
+    account: String,
+    host: String,
+}
+
+impl LimitKey {
+    fn new(provider: &str, meta: Option<&SessionMeta>) -> Self {
+        let account = meta.map_or("", |meta| meta.account.trim());
+        let host = if account.is_empty() { meta.and_then(SessionMeta::remote_host).unwrap_or_default() } else { "" };
+        Self { provider: provider.into(), account: account.into(), host: host.into() }
+    }
+
+    fn tag(&self) -> String {
+        if self.account.is_empty() { String::new() } else { mask(&self.account) }
+    }
+}
+
 /// The limits agents reported lately and what the CLI's accounts spent in its 5 h and 7 d windows.
-pub fn limits(paths: &Paths, now: u64) -> UsageLimits {
-    let mut groups: BTreeMap<String, UsageLimitGroup> = BTreeMap::new();
+pub fn limits(paths: &Paths, now: u64) -> Result<UsageLimits, String> {
+    let mut groups: BTreeMap<LimitKey, UsageLimitGroup> = BTreeMap::new();
     let mut metas: Vec<&SessionMeta> = paths.metas.iter().filter(|meta| meta.updated + LIMIT_AGE_MS >= now).collect();
     metas.sort_by_key(|meta| std::cmp::Reverse(meta.updated));
     for meta in metas.into_iter().take(LIMIT_SESSIONS) {
-        let Ok(records) = store::try_read_records(&paths.root.join("sessions").join(format!("{}.log", meta.id))) else { continue };
+        // Missing logs are empty. A failed read must not replace the last known limits with an incomplete snapshot.
+        let records = store::try_read_records(&paths.root.join("sessions").join(format!("{}.log", meta.id))).map_err(|_| "Cannot read a session log. Nothing was changed. Refresh to try again.")?;
         let last = event::retire(records).into_iter().rev().find_map(|record| match record.event {
             Event::Limits { limits } if (!limits.windows.is_empty() || !limits.credits.is_empty() || limits.reached) && record.at + LIMIT_AGE_MS >= now => Some((record.at, limits)),
             _ => None,
         });
         let Some((observed_at, limits)) = last else { continue };
         let provider = agent_id(&meta.command);
-        if groups.get(&provider).is_some_and(|group| group.observed_at >= observed_at) {
+        let key = LimitKey::new(&provider, Some(meta));
+        if groups.get(&key).is_some_and(|group| group.observed_at >= observed_at) {
             continue;
         }
+        let account = key.tag();
         groups.insert(
-            provider.clone(),
+            key,
             UsageLimitGroup {
+                account,
                 provider,
                 session: meta.id.clone(),
                 title: title_of(meta),
@@ -920,7 +1065,7 @@ pub fn limits(paths: &Paths, now: u64) -> UsageLimits {
         );
     }
 
-    let (from, to) = (now.saturating_sub(LIMIT_AGE_MS), now.saturating_add(1));
+    let (from, to) = (now.saturating_sub(LIMIT_AGE_MS).max(history_start(&usage_settings(paths), now)), now.saturating_add(1));
     let (mut journals, cli) = scan_cli(&paths.cli_sessions, from, to);
     dedup(&mut journals);
     let mut accounts: BTreeMap<(String, String), UsageAccountRow> = BTreeMap::new();
@@ -967,10 +1112,14 @@ pub fn limits(paths: &Paths, now: u64) -> UsageLimits {
     }
     if let Some(observed) = outside.observed.filter(|observed| observed.at + LIMIT_AGE_MS >= now) {
         let provider = "codex".to_string();
-        if !groups.get(&provider).is_some_and(|group| group.observed_at >= observed.at) {
+        let meta = paths.metas.iter().find(|meta| !observed.session.is_empty() && meta.agent_session == observed.session && ade_core::agents::speaks_codex(&meta.command));
+        let key = LimitKey::new(&provider, meta);
+        if !groups.get(&key).is_some_and(|group| group.observed_at >= observed.at) {
+            let account = key.tag();
             groups.insert(
-                provider.clone(),
+                key,
                 UsageLimitGroup {
+                    account,
                     provider,
                     // Not one of this window's sessions: nothing to open.
                     session: String::new(),
@@ -985,7 +1134,7 @@ pub fn limits(paths: &Paths, now: u64) -> UsageLimits {
     }
     let mut sources = vec![cli];
     sources.extend(outside.sources);
-    UsageLimits { read_at: now, groups: groups.into_values().collect(), accounts, local: local.into_values().collect(), sources }
+    Ok(UsageLimits { read_at: now, groups: groups.into_values().collect(), accounts, local: local.into_values().collect(), sources })
 }
 
 fn paths(store: &Mutex<Store>) -> Result<Paths, String> {
@@ -1010,14 +1159,18 @@ fn outside_dirs(home: &Path, var: impl Fn(&str) -> Option<String>) -> (PathBuf, 
 pub async fn usage_summary(store: State<'_, Mutex<Store>>, input: UsageSummaryInput) -> Result<UsageSummary, String> {
     check(&input.edges)?;
     let paths = paths(&store)?;
-    tauri::async_runtime::spawn_blocking(move || summarize(&paths, &input.edges)).await.map_err(|error| format!("Reading usage stopped early ({error}). Nothing was changed. Refresh to try again."))
+    tauri::async_runtime::spawn_blocking(move || report(&paths, &input, store::now_ms()))
+        .await
+        .map_err(|error| format!("Reading usage stopped early ({error}). Nothing was changed. Refresh to try again."))
 }
 
 /// The last limits an agent reported, and what the CLI's accounts spent lately.
 #[tauri::command]
 pub async fn usage_limits(store: State<'_, Mutex<Store>>) -> Result<UsageLimits, String> {
     let paths = paths(&store)?;
-    tauri::async_runtime::spawn_blocking(move || limits(&paths, store::now_ms())).await.map_err(|error| format!("Reading limits stopped early ({error}). Nothing was changed. Refresh to try again."))
+    tauri::async_runtime::spawn_blocking(move || limits(&paths, store::now_ms()))
+        .await
+        .map_err(|error| format!("Reading limits stopped early ({error}). Nothing was changed. Refresh to try again."))?
 }
 
 fn root(store: &Mutex<Store>) -> PathBuf {
@@ -1035,9 +1188,15 @@ pub async fn usage_access(store: State<'_, Mutex<Store>>) -> Result<UsageAccess,
 #[tauri::command]
 pub async fn usage_access_set(store: State<'_, Mutex<Store>>, input: UsageAccessInput) -> Result<UsageAccess, String> {
     let root = root(&store);
-    tauri::async_runtime::spawn_blocking(move || access::write(&root, &input.choices, store::now_ms()))
-        .await
-        .map_err(|error| format!("Saving usage access stopped early ({error}). Nothing was changed. Try again."))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = access::write(&root, &input.choices, store::now_ms())?;
+        if !result.allows(UsageAgent::Claude) {
+            credits::clear_claude();
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|error| format!("Saving usage access stopped early ({error}). Nothing was changed. Try again."))?
 }
 
 #[cfg(test)]
@@ -1103,6 +1262,72 @@ mod tests {
         summary.buckets.iter().map(|bucket| bucket.tokens.total()).sum()
     }
 
+    #[test]
+    fn retention_is_inclusive_and_never_extends_the_requested_period() {
+        let home = Home::new();
+        let paths = home.paths(vec![]);
+        std::fs::create_dir_all(&paths.root).unwrap();
+        let now = 100 * DAY_MS;
+        let cutoff = now - 92 * DAY_MS;
+        home.journal("a", &[header(1, "/work"), usage("m", cutoff - 1, 10, 0, json!({})), usage("m", cutoff, 5, 0, json!({}))]);
+        let input = UsageSummaryInput { edges: vec![0, now], aliases: None, prices: None };
+        assert_eq!(total(&report(&paths, &input, now)), 5);
+        for value in [json!(0), json!(-1), json!(1.5), json!("92"), Value::Null] {
+            assert_eq!(history_start(&json!({"usageHistoryRetentionDays":value}), now), cutoff);
+        }
+        let set = |days: Value| std::fs::write(paths.root.join("settings.json"), json!({"usageHistoryRetentionDays": days}).to_string()).unwrap();
+        set(json!(1));
+        assert_eq!(total(&report(&paths, &input, now)), 0);
+        let expired = report(&paths, &UsageSummaryInput { edges: vec![0, cutoff], aliases: None, prices: None }, now);
+        assert_eq!((expired.since, expired.until, expired.sessions_total), (cutoff, cutoff, 0));
+        set(json!("unlimited"));
+        assert_eq!(total(&report(&paths, &input, now)), 15);
+        assert_eq!(total(&summarize(&paths, &[cutoff, now])), 5);
+    }
+
+    #[test]
+    fn filters_original_models_before_aliases_and_keeps_custom_prices_in_sessions() {
+        let home = Home::new();
+        let paths = home.paths(vec![]);
+        std::fs::create_dir_all(&paths.root).unwrap();
+        let settings = paths.root.join("settings.json");
+        home.journal(
+            "a",
+            &[
+                header(1, "/work"),
+                usage("short", 100, 1_000_000, 10, json!({"provider":"one", "cache_read":500_000})),
+                usage("short", 200, 1, 0, json!({"provider":"two"})),
+                usage("canonical", 300, 2, 0, json!({"provider":"one"})),
+                usage("short", 400, 3, 0, json!({"provider":"one", "billed":7.0})),
+            ],
+        );
+        let mut input = UsageSummaryInput {
+            edges: vec![0, 1000],
+            aliases: Some(HashMap::from([("short".into(), "canonical".into())])),
+            prices: Some(HashMap::from([("canonical".into(), CustomPrice { input: 4.0, output: 0.0, cache_read: 2.0, cache_write: 0.0 })])),
+        };
+        let filtered = |filter: Value| {
+            std::fs::write(&settings, json!({"usageModelFilter": filter}).to_string()).unwrap();
+        };
+        filtered(json!({"include":[false, {"model":" short "}], "exclude":[{"model":"short","provider":"two"}, {"model":"short","provider":42}]}));
+        let result = report(&paths, &input, input.edges[1]);
+        assert_eq!(result.buckets.len(), 1);
+        let bucket = &result.buckets[0];
+        assert_eq!((&*bucket.model, &*bucket.provider, bucket.records), ("canonical", "one", 2));
+        assert_eq!((bucket.custom_records, bucket.reported_records, bucket.unpriced_records), (1, 1, 0));
+        assert_eq!((bucket.cost_usd, bucket.cache_savings_usd), (12.0, Some(1.0)));
+        assert_eq!((result.sessions[0].cost_usd, result.sessions[0].unpriced_records), (12.0, 0));
+        input.prices.as_mut().unwrap().insert("canonical".into(), CustomPrice { input: 0.0, output: 0.0, cache_read: 0.0, cache_write: 0.0 });
+        let free = report(&paths, &input, input.edges[1]);
+        assert_eq!((free.sessions[0].cost_usd, free.sessions[0].unpriced_records), (7.0, 0));
+        filtered(json!({"include":[]}));
+        assert_eq!(report(&paths, &input, input.edges[1]).sessions_total, 0);
+        filtered(json!({"include":[null, {"model":" "}, "broken"], "exclude":"one"}));
+        assert_eq!(report(&paths, &input, input.edges[1]).sessions[0].records, 4);
+        filtered(json!({"include":[{"model":"short", "provider":"two"}]}));
+        assert_eq!(report(&paths, &input, input.edges[1]).sessions[0].records, 1);
+    }
+
     // USG-01
     #[test]
     fn a_bucket_includes_its_start_and_excludes_its_end() {
@@ -1148,7 +1373,7 @@ mod tests {
         assert!((bucket.cost_usd - (short + 0.5 + long)).abs() < 1e-12, "{}", bucket.cost_usd);
         assert_eq!((bucket.reported_records, bucket.priced_records, bucket.unpriced_records), (1, 2, 0));
         // Savings are the cache reads at the input rate they avoided.
-        assert!((bucket.cache_savings_usd - 500.0 * (4e-6 - 0.2e-6)).abs() < 1e-12);
+        assert!((bucket.cache_savings_usd.unwrap() - 500.0 * (4e-6 - 0.2e-6)).abs() < 1e-12);
         assert_eq!((summary.pricing.status, summary.pricing.known_models), (UsagePricingStatus::Cached, 1));
     }
 
@@ -1334,6 +1559,33 @@ mod tests {
         assert_eq!(total(&summarize(&home.paths(vec![meta]), &[0, 1000])), 5);
     }
 
+    #[test]
+    fn named_logins_follow_the_account_across_hosts_but_unknown_defaults_stay_separate() {
+        let home = Home::new();
+        let root = home.dir.path().join("app");
+        let report = |id, host, account: &str, used, offset| {
+            let limits = Limits { windows: vec![Limit { window: "5h".into(), used, resets_at: 99 }], ..Limits::default() };
+            let mut events = vec![Event::TurnStart; offset];
+            events.push(Event::Limits { limits });
+            let mut meta = log(&root, id, &["agent", "serve", "--on", host], events, "");
+            meta.account = account.into();
+            meta
+        };
+        let metas = vec![
+            report("old", "a", "alpha-1234", 99., 0),
+            report("new", "b", "alpha-1234", 20., 1),
+            report("other", "a", "beta-1234", 40., 1),
+            report("default-a", "a", "", 60., 1),
+            report("default-b", "b", "", 80., 1),
+        ];
+        let result = limits(&home.paths(metas), 500).unwrap();
+        let mut sessions: Vec<_> = result.groups.iter().map(|g| g.session.as_str()).collect();
+        sessions.sort_unstable();
+        assert_eq!(sessions, ["default-a", "default-b", "new", "other"]);
+        assert_eq!(result.groups.iter().filter(|g| g.account == "…1234").count(), 2);
+        assert!(!serde_json::to_string(&result).unwrap().contains("alpha-1234"));
+    }
+
     // USG-08, USG-09
     #[test]
     fn limits_report_the_last_observation_per_agent_and_accounts_show_only_a_tag() {
@@ -1360,7 +1612,7 @@ mod tests {
                 usage("m", now - H, 5, 0, json!({"provider": "openrouter"})),
             ],
         );
-        let out = limits(&home.paths(metas), now);
+        let out = limits(&home.paths(metas), now).unwrap();
         assert_eq!(out.groups.len(), 1);
         let group = &out.groups[0];
         assert_eq!((group.provider.as_str(), group.session.as_str(), group.observed_at, group.reached, group.credits.as_str()), ("codex", "new", now - H, true, "$5"));
@@ -1523,7 +1775,7 @@ mod tests {
         assert_eq!(source(&summary, "claude_code").status, UsageStatus::Off);
         assert_eq!(source(&summary, "codex_cli").status, UsageStatus::Ok);
         assert!(summary.buckets.iter().all(|bucket| bucket.provider == "codex"), "{:?}", summary.buckets);
-        let limits = limits(&home.paths(vec![]), NOW);
+        let limits = limits(&home.paths(vec![]), NOW).unwrap();
         assert_eq!(limits.local.iter().map(|row| row.provider.as_str()).collect::<Vec<_>>(), vec!["codex"]);
         assert_eq!(limits.sources.iter().find(|source| source.kind == "claude_code").unwrap().status, UsageStatus::Off);
     }
@@ -1585,7 +1837,7 @@ mod tests {
         seed_outside(&home);
         home.answer(&[(UsageAgent::Claude, true), (UsageAgent::Codex, true)]);
         let summary = summarize(&home.paths(vec![]), &[NOW - DAY_MS, NOW]);
-        let out = limits(&home.paths(vec![]), NOW);
+        let out = limits(&home.paths(vec![]), NOW).unwrap();
         let text = format!("{}{}", serde_json::to_string(&summary.sessions).unwrap(), serde_json::to_string(&out).unwrap());
         for private in ["PRIVATE", "secret-client", "/home/me"] {
             assert!(!text.contains(private), "{private} leaked: {text}");
@@ -1634,7 +1886,7 @@ mod tests {
         let home = Home::new();
         seed_outside(&home);
         home.answer(&[(UsageAgent::Claude, true), (UsageAgent::Codex, true)]);
-        let out = limits(&home.paths(vec![]), NOW);
+        let out = limits(&home.paths(vec![]), NOW).unwrap();
         let group = out.groups.iter().find(|group| group.provider == "codex").unwrap();
         assert_eq!((group.session.as_str(), group.observed_at), ("", NOW - 2 * H));
         assert!(group.title.contains("api") && !group.title.contains("secret-client"), "{}", group.title);
@@ -1652,7 +1904,7 @@ mod tests {
         session_log.append(&[Record { seq: 0, at: NOW - H, event: reported }]).unwrap();
         let metas = store.sessions();
         drop((session_log, store));
-        let newer = limits(&home.paths(metas), NOW);
+        let newer = limits(&home.paths(metas), NOW).unwrap();
         let group = newer.groups.iter().find(|group| group.provider == "codex").unwrap();
         assert_eq!((group.session.as_str(), group.windows[0].used), ("live", 60.0));
     }

@@ -12,11 +12,24 @@ use tauri::State;
 pub struct ProjectEntry {
     pub name: String,
     pub path: String,
+    pub pinned: bool,
 }
 
 #[tauri::command]
-pub fn projects(store: State<Mutex<Store>>) -> Vec<ProjectEntry> {
-    ade_core::projects::named(&store.lock().unwrap()).into_iter().map(|(name, path)| ProjectEntry { name, path }).collect()
+pub fn projects(store: State<Mutex<Store>>, archived: Option<bool>) -> Vec<ProjectEntry> {
+    let store = store.lock().unwrap();
+    let pinned = store.settings(None).pinned_projects;
+    let archived_paths: std::collections::HashSet<_> = store.projects().into_iter().filter(ade_core::projects::is_archived).map(|p| p.path).collect();
+    ade_core::projects::named(&store)
+        .into_iter()
+        .filter(|(_, path)| archived_paths.contains(path) == archived.unwrap_or(false))
+        .map(|(name, path)| ProjectEntry { name, pinned: pinned.contains(&path), path })
+        .collect()
+}
+
+#[tauri::command]
+pub fn set_project_archived(store: State<Mutex<Store>>, path: String, archived: bool) -> Result<bool, String> {
+    ade_core::projects::set_archived(&mut store.lock().unwrap(), &path, archived)
 }
 
 /// The folders the user hid, also those only bots have.
@@ -30,15 +43,38 @@ pub fn project_form(store: State<Mutex<Store>>, path: String) -> Form {
     ade_core::projects::form(&store.lock().unwrap(), &path)
 }
 
+/// A subfolder of an unborn repository inherits its Git root but cannot create
+/// a worktree yet. Let the user add the root itself, or commit and retry.
+pub(super) fn check_parent(folder: &std::path::Path) -> Result<(), String> {
+    let Some(existing) = folder.ancestors().find(|p| p.is_dir()) else { return Ok(()) };
+    let actual = existing.canonicalize().unwrap_or_else(|_| existing.to_path_buf());
+    let Some(root) = actual.ancestors().find(|p| p.join(".git").exists()) else { return Ok(()) };
+    if root == actual && existing == folder {
+        return Ok(());
+    }
+    if ade_core::workspace::git_raw(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok_and(|output| output.status.code() == Some(1)) {
+        return Err(format!("The parent repository at {} has no commits. Add that root folder or make its first commit, then try again.", root.display()));
+    }
+    Ok(())
+}
+
 /// Adds folder `path` as a project with no session; its path as stored, which the page then shows.
 #[tauri::command]
-pub fn add_project(store: State<Mutex<Store>>, path: String) -> Result<String, String> {
+pub async fn add_project(store: State<'_, Mutex<Store>>, path: String) -> Result<String, String> {
     // Not canonicalize: on Windows it gives a \\?\ path, which matches no session's folder.
     let folder = std::path::Path::new(path.trim());
     if !folder.is_absolute() || !folder.is_dir() {
         return Err(format!("{} is not a folder's full path", folder.display()));
     }
-    let folder = folder.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
+    let folder = folder.to_path_buf();
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        check_parent(&folder)?;
+        let text = folder.to_string_lossy();
+        let short = text.trim_end_matches(['/', '\\']);
+        Ok::<String, String>(if short.is_empty() || short.ends_with(':') { text.into_owned() } else { short.to_owned() })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     ade_core::projects::add(&mut store.lock().unwrap(), &folder)?;
     Ok(folder)
 }
@@ -51,4 +87,194 @@ pub fn save_project_field(store: State<Mutex<Store>>, path: String, field: Optio
         return Err(format!("No project field {field:?}"));
     }
     ade_core::projects::save(&mut store.lock().unwrap(), &path, field.map(|field| field as usize), &text)
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+pub struct Folders {
+    pub attached: Vec<String>,
+    pub detected: Vec<String>,
+    pub proposed: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+// VS Code writes JSONC. Exclude comments and trailing commas only outside
+// string literals so a quoted path (including a UNC path) stays unchanged.
+fn workspace_json(source: &str) -> Result<serde_json::Value, String> {
+    let mut chars = source.trim_start_matches('\u{feff}').chars().peekable();
+    let mut clean = String::new();
+    let mut quoted = false;
+    while let Some(c) = chars.next() {
+        if quoted {
+            clean.push(c);
+            if c == '\\' {
+                if let Some(escaped) = chars.next() {
+                    clean.push(escaped);
+                }
+            } else if c == '"' {
+                quoted = false;
+            }
+        } else if c == '/' && chars.peek() == Some(&'/') {
+            for next in chars.by_ref() {
+                if next == '\n' {
+                    break;
+                }
+            }
+            clean.push(' ');
+        } else if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            loop {
+                let next = chars.next().ok_or("Unclosed workspace comment.")?;
+                if next == '*' && chars.peek() == Some(&'/') {
+                    chars.next();
+                    break;
+                }
+            }
+            clean.push(' ');
+        } else {
+            if matches!(c, ']' | '}') && clean.trim_end().ends_with(',') {
+                clean.truncate(clean.trim_end().len() - 1);
+            }
+            quoted = c == '"';
+            clean.push(c);
+        }
+    }
+    serde_json::from_str(&clean).map_err(|error| error.to_string())
+}
+
+fn attached(root: &std::path::Path, folder: &std::path::Path) -> Result<String, String> {
+    let path = folder.canonicalize().map_err(|error| format!("{}: {error}", folder.display()))?;
+    if !path.is_dir() || path.parent().is_none() || root.starts_with(&path) || path.join(".git").is_file() {
+        return Err(format!("{} is unavailable, an ancestor, a submodule or a linked checkout.", path.display()));
+    }
+    path.to_str().map(String::from).ok_or_else(|| "The selected path is not UTF-8.".to_string())
+}
+
+fn inspect_folders(project: &str, previous: Vec<String>, preview: Option<String>, add: Option<Vec<String>>, remove: Option<String>) -> Result<Folders, String> {
+    use std::{fs::File, io::Read, path::Path};
+    let root = Path::new(project).canonicalize().map_err(|err| err.to_string())?;
+    if !root.is_dir() {
+        return Err("Choose an existing project.".into());
+    }
+    let mut result = Folders { attached: previous, detected: Vec::new(), proposed: Vec::new(), skipped: Vec::new() };
+    if [preview.is_some(), add.is_some(), remove.is_some()].into_iter().filter(|v| *v).count() > 1 {
+        return Err("Choose just one folder operation.".into());
+    }
+    if let Some(path) = remove {
+        result.attached.retain(|entry| entry != &path);
+        return Ok(result);
+    }
+    if let Some(paths) = add {
+        if paths.len() > 128 {
+            return Err("Attach at most 128 folders.".into());
+        }
+        for path in paths {
+            if !Path::new(&path).is_absolute() {
+                return Err("Choose an absolute folder path.".into());
+            }
+            let folder = attached(&root, Path::new(&path))?;
+            if !result.attached.contains(&folder) {
+                if result.attached.len() >= 128 {
+                    return Err("Attach at most 128 folders.".into());
+                }
+                result.attached.push(folder);
+            }
+        }
+        return Ok(result);
+    }
+    if let Some(file) = preview {
+        let path = Path::new(&file);
+        if !path.is_absolute() || path.extension().and_then(|ext| ext.to_str()) != Some("code-workspace") || !path.symlink_metadata().is_ok_and(|info| info.is_file()) {
+            return Err("Choose a local .code-workspace file by absolute path.".into());
+        }
+        const LIMIT: u64 = 1024 * 1024;
+        let mut source = String::new();
+        File::open(path).and_then(|file| file.take(LIMIT + 1).read_to_string(&mut source)).map_err(|e| e.to_string())?;
+        if source.len() as u64 > LIMIT {
+            return Err("Workspace files must be at most 1 MiB.".into());
+        }
+        let doc = workspace_json(&source)?;
+        let entries = doc["folders"].as_array().ok_or("Missing folders in workspace.")?;
+        let base = path.parent().ok_or("Missing workspace parent.")?;
+        for entry in entries {
+            let Some(name) = entry["path"].as_str().filter(|p| !p.is_empty()) else {
+                result.skipped.push("Missing local path".into());
+                continue;
+            };
+            match attached(&root, &base.join(name)) {
+                Ok(folder) if !result.attached.contains(&folder) && !result.proposed.contains(&folder) => {
+                    if result.proposed.len() + result.attached.len() >= 128 {
+                        result.skipped.push(folder);
+                    } else {
+                        result.proposed.push(folder);
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => result.skipped.push(error),
+            }
+        }
+    } else {
+        result.detected = ade_core::workspace::plan::discover_repos(&root)?.into_iter().map(|repo| repo.path).collect();
+    }
+    Ok(result)
+}
+
+/// A preview never attaches paths. Only the exact selection the user reviewed is saved.
+#[tauri::command]
+pub async fn project_folders(store: State<'_, Mutex<Store>>, project: String, preview: Option<String>, add: Option<Vec<String>>, remove: Option<String>) -> Result<Folders, String> {
+    let previous = |store: &Store| -> Result<Vec<String>, String> {
+        let settings = store.layers(&project).project;
+        let Some(paths) = settings.get("attachedFolders") else { return Ok(Vec::new()) };
+        serde_json::from_value(paths.clone()).map_err(|error| error.to_string())
+    };
+    let before = previous(&store.lock().unwrap())?;
+    let old = before.clone();
+    let dir = project.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || inspect_folders(&dir, old, preview, add, remove)).await.map_err(|e| e.to_string())??;
+    if result.attached != before {
+        let mut store = store.lock().unwrap();
+        if previous(&store)? != before {
+            return Err("Attached folders changed. Reload the list and try again.".into());
+        }
+        if store.locked(&["attachedFolders"]) {
+            return Err("Project folders are managed by policy.".into());
+        }
+        let mut record = store.project(&project).unwrap_or_else(|| ade_core::store::Project { path: project.clone(), ..Default::default() });
+        let mut past: Vec<String> = record.settings.get("previousAttachedFolders").cloned().map(serde_json::from_value).transpose().map_err(|e| e.to_string())?.unwrap_or_default();
+        for path in before {
+            if !result.attached.contains(&path) && !past.contains(&path) {
+                past.push(path);
+            }
+        }
+        record.settings["attachedFolders"] = serde_json::json!(result.attached);
+        record.settings["previousAttachedFolders"] = serde_json::json!(past);
+        store.save_project(record)?;
+    }
+    Ok(result)
+}
+
+#[test]
+fn workspace_import_requires_a_selection_and_detaching_never_removes_files() {
+    let root = std::env::temp_dir().join(format!("ade-import-test-{}", std::process::id()));
+    let folder = root.join("folder");
+    let project = root.join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    let file = root.join("desktop.code-workspace");
+    std::fs::write(
+        &file,
+        r#"{"folders":[// picked manually
+    {"path":"folder"}, /* duplicate */ {"path":"./folder"},{"path":"project"},{"path":"."},{"path":"missing"},],}"#,
+    )
+    .unwrap();
+    let read = |previous, preview, add, remove| inspect_folders(project.to_str().unwrap(), previous, preview, add, remove);
+    let list = read(vec![], Some(file.display().to_string()), None, None).unwrap();
+    assert!(list.attached.is_empty());
+    assert_eq!(list.proposed.len(), 1);
+    assert_eq!(list.skipped.len(), 3);
+    let path = list.proposed[0].clone();
+    assert!(read(vec![], None, Some(vec![path.clone(); 129]), None).is_err());
+    let saved = read(vec![], None, Some(list.proposed), None).unwrap();
+    assert!(read(saved.attached, None, None, Some(path)).unwrap().attached.is_empty());
+    assert!(folder.is_dir());
+    std::fs::remove_dir_all(&root).unwrap();
 }

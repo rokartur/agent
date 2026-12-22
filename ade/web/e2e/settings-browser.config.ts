@@ -10,7 +10,7 @@ const port = Number(process.env.SETTINGS_E2E_PORT ?? 5199);
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "settings-browser.pw.ts",
+  testMatch: ["settings-browser.pw.ts", "host-pressure.pw.ts"],
   workers: 1,
   timeout: 30_000,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",

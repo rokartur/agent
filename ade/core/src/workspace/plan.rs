@@ -143,9 +143,17 @@ pub fn options(root: &Path, project: &Path, layers: &Layers, busy: &[PathBuf]) -
         return Options { modes: Vec::new(), ..Options::closed(format!("{} does not exist.", project.display())) };
     }
     let repo = match repo_of(project) {
-        Ok(repo) => repo,
-        Err(_) => {
-            let repositories = discover_repos(project).unwrap_or_default();
+        Ok(repo) if attached_folders(project, layers).is_empty() => repo,
+        _ => {
+            let mut repositories = match project_repos(project, layers) {
+                Ok(repos) => repos,
+                Err(error) => return Options::closed(error),
+            };
+            if let Some(paths) = layers.over(project).ok().and_then(|settings| settings.worktree.repositories) {
+                for repo in &mut repositories {
+                    repo.selected = !repo.unborn && paths.iter().any(|entry| project.join(entry) == Path::new(&repo.path));
+                }
+            }
             if repositories.is_empty() {
                 return Options::closed(format!("{} is not inside a Git repository, so the session works in the folder itself.", project.display()));
             }
@@ -153,6 +161,7 @@ pub fn options(root: &Path, project: &Path, layers: &Layers, busy: &[PathBuf]) -
             found.blocked = None;
             found.modes = vec![Mode::Local, Mode::New];
             found.repo_name = project.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            found.default_mode = default_mode(project, layers);
             found.refs = union_of_branches(&repositories);
             found.repositories = repositories;
             return found;
@@ -176,11 +185,8 @@ pub fn options(root: &Path, project: &Path, layers: &Layers, busy: &[PathBuf]) -
     let current = git(&repo, &["branch", "--show-current"]).unwrap_or_default();
     found.detached = current.is_empty();
     found.refs = refs(&repo, &current).unwrap_or_default();
-    found.start_from = default_start(&repo, project_file.worktree.start_from.as_deref(), &current);
-    found.default_mode = match read_json::<Value>(&repo.join("t3.json")).ok().flatten().and_then(|t3| t3["defaultThreadEnvMode"].as_str().map(String::from)).as_deref() {
-        Some("worktree") => Mode::New,
-        _ => Mode::Local,
-    };
+    found.start_from = preferred_base(&repo, default_start(&repo, project_file.worktree.start_from.as_deref(), &current), layers);
+    found.default_mode = default_mode(&repo, layers);
     found.existing = list_existing(root, &repo, busy);
     found.blocked = None;
     found.modes = vec![Mode::Local, Mode::New];
@@ -188,6 +194,14 @@ pub fn options(root: &Path, project: &Path, layers: &Layers, busy: &[PathBuf]) -
         found.modes.push(Mode::Existing);
     }
     found
+}
+
+pub fn default_mode(project: &Path, layers: &Layers) -> Mode {
+    let t3 = read_json::<Value>(&project.join("t3.json")).ok().flatten().unwrap_or_default();
+    match [&layers.policy, &layers.project, &layers.user, &t3, &layers.defaults].iter().find_map(|value| value["defaultThreadEnvMode"].as_str()) {
+        Some("worktree") => Mode::New,
+        _ => Mode::Local,
+    }
 }
 
 fn refs(repo: &Path, current: &str) -> Result<Vec<RefChoice>, String> {
@@ -208,17 +222,38 @@ fn refs(repo: &Path, current: &str) -> Result<Vec<RefChoice>, String> {
     Ok(choices)
 }
 
-/// The project's `startFrom` when it resolves, else the checked-out branch, else the commit HEAD is on.
+/// Keep a configured start point visible even before the first fetch. A plan with
+/// an unresolved ref reports the problem instead of branching from a different commit.
 fn default_start(repo: &Path, configured: Option<&str>, current: &str) -> String {
-    if let Some(configured) = configured.filter(|name| !name.is_empty())
-        && check_start_ref(repo, configured).is_ok()
-    {
+    if let Some(configured) = configured.filter(|name| !name.trim().is_empty()) {
         return configured.to_string();
     }
     if !current.is_empty() {
         return current.to_string();
     }
     git(repo, &["rev-parse", "--short", "HEAD"]).unwrap_or_default()
+}
+
+/// Keep tags, SHAs and explicitly remote refs intact. A tracked upstream can
+/// point at a differently named branch, including one on another remote.
+pub(super) fn preferred_base(repo: &Path, base: String, layers: &Layers) -> String {
+    if ![&layers.policy, &layers.project, &layers.user, &layers.defaults].iter().find_map(|value| value["newWorktreesStartFromOrigin"].as_bool()).unwrap_or_default() {
+        return base;
+    }
+    let local = format!("refs/heads/{base}");
+    if git(repo, &["show-ref", "--verify", "--quiet", &local]).is_err() {
+        return base;
+    }
+    let upstream = git(repo, &["for-each-ref", "--format=%(upstream)", &local]).unwrap_or_default();
+    for candidate in [upstream, format!("refs/remotes/origin/{base}")] {
+        if let Some(remote) = candidate.strip_prefix("refs/remotes/")
+            && git(repo, &["show-ref", "--verify", "--quiet", &candidate]).is_ok()
+            && check_start_ref(repo, remote).is_ok_and(|found| found.remote.is_some())
+        {
+            return remote.to_string();
+        }
+    }
+    base
 }
 
 fn union_of_branches(repositories: &[RepoChoice]) -> Vec<RefChoice> {
@@ -460,6 +495,10 @@ pub fn plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &str,
         problems: Vec::new(),
         warnings: Vec::new(),
     };
+    if matches!(pick,Pick::New { repositories,.. } if !repositories.is_empty()) && !attached_folders(project, layers).is_empty() {
+        plan.repo.clear();
+        return layout_plan(root, project, layers, pick, id, plan);
+    }
     let Ok(repo) = repo else {
         return layout_plan(root, project, layers, pick, id, plan);
     };
@@ -491,6 +530,7 @@ pub fn plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &str,
             let prefix = prefix.clone().unwrap_or_else(|| file.worktree.branch_prefix.clone());
             let start =
                 if start_from.is_empty() { default_start(&repo, file.worktree.start_from.as_deref(), &git(&repo, &["branch", "--show-current"]).unwrap_or_default()) } else { start_from.clone() };
+            let start = preferred_base(&repo, start, layers);
             plan.start_from = start.clone();
             match check_start_ref(&repo, &start) {
                 Ok(found) => {
@@ -563,7 +603,7 @@ fn layout_plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &s
         summary.problems.push(format!("{} already exists. Choose a new session.", folder.display()));
     }
     summary.path = folder.to_string_lossy().into_owned();
-    let known = discover_repos(project)?;
+    let known = project_repos(project, layers)?;
     let selection: Vec<_> = repositories.iter().map(PathBuf::from).collect();
     let selected = match layout::selected_repositories(&known, &selection, project) {
         Ok(selected) => selected,
@@ -575,9 +615,11 @@ fn layout_plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &s
     let mut matches = start_from.is_empty();
     let mut branches = Vec::new();
     for dir in selected {
-        let rel = dir.strip_prefix(project).map_err(|_| "A selected repository is outside this project.")?.display();
+        let rel = layout_relative(project, &dir)?;
+        let rel = rel.display();
         let base = layout::base_ref(&dir, start_from)?;
         matches |= base == *start_from;
+        let base = preferred_base(&dir, base, layers);
         let repo = repo_of(&dir)?;
         let file = ProjectFile::read(&repo, layers)?;
         let prefix = prefix.as_deref().unwrap_or(&file.worktree.branch_prefix);
@@ -587,7 +629,13 @@ fn layout_plan(root: &Path, project: &Path, layers: &Layers, pick: &Pick, id: &s
         }
         branches.push(format!("{rel}: {} (from {base})", branch.name));
         if !file.scripts.setup.is_empty() {
-            let action = if approved(root, &repo, &file.scripts.setup)? { "Previously approved setup will run" } else { "Unapproved setup will be skipped" };
+            let action = if !dir.starts_with(project) {
+                "Setup in attached folders is skipped"
+            } else if approved(root, &repo, &file.scripts.setup)? {
+                "Previously approved setup will run"
+            } else {
+                "Unapproved setup will be skipped"
+            };
             summary.warnings.push(format!("{rel}: {action}. Review the script in project settings."));
         }
     }
@@ -608,6 +656,59 @@ fn submodule_paths(repo: &Path) -> Vec<String> {
         .lines()
         .filter_map(|line| line.split_once(' ').map(|(_, path)| path.to_string()))
         .collect()
+}
+
+/// Only locally attached, canonical directories can extend the project.
+/// A repository file or a swapped symlink cannot add a folder.
+pub(super) fn attached_folders(project: &Path, layers: &Layers) -> Vec<PathBuf> {
+    let root = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
+    layers.project["attachedFolders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(REPOS_SHOWN)
+        .filter_map(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && path.parent().is_some() && !root.starts_with(path) && path.is_dir() && path.canonicalize().is_ok_and(|real| real == *path) && !path.join(".git").is_file())
+        .collect()
+}
+
+/// External folders always use one safe path segment inside the new layout.
+pub fn layout_relative(project: &Path, dir: &Path) -> Result<PathBuf, String> {
+    if let Ok(rel) = dir.strip_prefix(project)
+        && !rel.as_os_str().is_empty()
+        && rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Ok(rel.to_path_buf());
+    }
+    let name = dir.file_name().ok_or("Choose a named folder.")?;
+    if name == ".git" {
+        return Err("Reserved directory name.".into());
+    }
+    Ok(PathBuf::from(name))
+}
+
+pub fn project_repos(project: &Path, layers: &Layers) -> Result<Vec<RepoChoice>, String> {
+    let mut repos = discover_repos(project)?;
+    let mut relative: Vec<_> = repos.iter().map(|repo| layout_relative(project, Path::new(&repo.path))).collect::<Result<_, _>>()?;
+    for path in attached_folders(project, layers) {
+        if repos.iter().any(|repo| same_dir(Path::new(&repo.path), &path)) {
+            continue;
+        }
+        let rel = layout_relative(project, &path)?;
+        if relative.iter().any(|other| other.starts_with(&rel) || rel.starts_with(other)) || (!path.starts_with(project) && project.join(&rel).symlink_metadata().is_ok()) {
+            return Err(format!("{} conflicts with another project folder. Detach it or choose a distinct directory.", path.display()));
+        }
+        relative.push(rel);
+        if path.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
+            repos.extend(discover_repos(&path)?);
+        }
+    }
+    let select = repos.len() <= AUTO_SELECT;
+    for choice in &mut repos {
+        choice.selected = select && !choice.unborn;
+    }
+    Ok(repos)
 }
 
 /// The repositories inside `folder`, one level down and one deeper inside folders that are not repositories. A
@@ -658,6 +759,7 @@ pub fn discover_repos(folder: &Path) -> Result<Vec<RepoChoice>, String> {
             break;
         }
     }
+    found.truncate(REPOS_SHOWN);
     let select = found.len() <= AUTO_SELECT;
     for choice in &mut found {
         choice.selected = select && !choice.unborn;
@@ -687,7 +789,7 @@ pub struct Action {
 }
 
 /// T3 Code's limit.
-const ACTIONS_MAX: usize = 50;
+pub(super) const ACTIONS_MAX: usize = 50;
 const ID_MAX: usize = 24;
 
 fn slug(name: &str) -> String {
@@ -725,7 +827,7 @@ pub fn actions_of(t3: &Value, commands: &[QuickCommand]) -> (Vec<Action>, Vec<St
             return;
         }
         let mut action = action;
-        let base = slug(&action.name);
+        let base = if action.id.is_empty() { slug(&action.name) } else { action.id.clone() };
         let mut id = base.clone();
         let mut n = 2;
         while actions.iter().any(|known| known.id == id) {
@@ -741,7 +843,7 @@ pub fn actions_of(t3: &Value, commands: &[QuickCommand]) -> (Vec<Action>, Vec<St
         let on_create = script["runOnWorktreeCreate"] == true;
         add(
             Action {
-                id: String::new(),
+                id: script["id"].as_str().filter(|id| id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).unwrap_or_default().into(),
                 name,
                 command: script["command"].as_str().unwrap_or_default().to_string(),
                 icon: script["icon"].as_str().filter(|icon| ["play", "test", "lint", "configure", "build", "debug"].contains(icon)).unwrap_or("play").to_string(),
@@ -808,13 +910,17 @@ mod tests {
     }
 
     #[test]
-    fn a_configured_start_from_wins_when_it_resolves_and_is_ignored_when_it_does_not() {
+    fn a_configured_start_from_is_kept_until_the_first_fetch_and_never_silently_replaced() {
         let repo = repo("wt-options-start");
         git(&repo, &["branch", "develop"]).unwrap();
         project(&repo, serde_json::json!({"worktree": {"startFrom": "develop"}}));
         assert_eq!(opts(&repo, &[]).start_from, "develop");
         project(&repo, serde_json::json!({"worktree": {"startFrom": "gone"}}));
-        assert_eq!(opts(&repo, &[]).start_from, "main");
+        assert_eq!(opts(&repo, &[]).start_from, "gone");
+        let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
+        let plan = plan(&app_root(&repo), &repo, &Layers::default(), &pick, "pending", &[]).unwrap();
+        assert_eq!(plan.start_from, "gone");
+        assert!(plan.problems.iter().any(|message| message.contains("gone")));
     }
 
     #[test]
@@ -869,6 +975,12 @@ mod tests {
         let repo = repo("wt-options-t3-mode");
         std::fs::write(repo.join("t3.json"), r#"{"defaultThreadEnvMode": "worktree"}"#).unwrap();
         assert_eq!(opts(&repo, &[]).default_mode, Mode::New);
+        let mut layers = Layers { user: serde_json::json!({"defaultThreadEnvMode":"local"}), ..Layers::default() };
+        assert_eq!(default_mode(&repo, &layers), Mode::Local);
+        layers.project = serde_json::json!({"defaultThreadEnvMode":"worktree"});
+        assert_eq!(default_mode(&repo, &layers), Mode::New);
+        layers.policy = serde_json::json!({"defaultThreadEnvMode":"local"});
+        assert_eq!(default_mode(&repo, &layers), Mode::Local);
     }
 
     // WT-05
@@ -963,6 +1075,26 @@ mod tests {
         git(&repo, &["push", "--quiet", "origin", "main"]).unwrap();
         git(&repo, &["fetch", "--quiet", "origin"]).unwrap();
         assert_eq!(check_start_ref(&repo, "origin/main").unwrap().remote.as_deref(), Some("origin"));
+    }
+
+    #[test]
+    fn new_worktrees_prefer_tracked_remote_then_origin_then_local_when_enabled() {
+        let repo = repo("wt-origin");
+        let remote = repo.parent().unwrap().join("remote.git");
+        git(&repo, &["init", "--quiet", "--bare", &remote.to_string_lossy()]).unwrap();
+        git(&repo, &["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
+        let layers = Layers { user: serde_json::json!({"newWorktreesStartFromOrigin":true}), ..Layers::default() };
+        let default = || options(&app_root(&repo), &repo, &layers, &[]).start_from;
+        assert_eq!(default(), "main");
+        git(&repo, &["push", "--quiet", "origin", "main", "main:other"]).unwrap();
+        assert_eq!(default(), "origin/main");
+        assert_eq!(opts(&repo, &[]).start_from, "main");
+        git(&repo, &["branch", "--set-upstream-to=origin/other", "main"]).unwrap();
+        assert_eq!(default(), "origin/other");
+        let head = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(preferred_base(&repo, head.clone(), &layers), head);
+        let pick = Pick::New { start_from: "main".into(), prefix: None, repositories: Vec::new() };
+        assert_eq!(plan(&app_root(&repo), &repo, &layers, &pick, "s1", &[]).unwrap().start_from, "origin/other");
     }
 
     // WT-04
@@ -1117,6 +1249,19 @@ mod tests {
         let folder = folder_with("wt-discover-many", &many);
         let found = discover_repos(&folder).unwrap();
         assert_eq!((found.len(), found.iter().filter(|choice| choice.selected).count()), (9, 0));
+    }
+
+    #[test]
+    fn multi_repo_defaults_follow_the_settings_layers_and_never_introduce_an_outside_checkout() {
+        let folder = folder_with("wt-options-layers", &["api", "web", "packages/ui"]);
+        project(&folder, serde_json::json!({"worktree":{"repositories":["api"]}}));
+        let selected = |layers: &Layers| options(&folder.join("app"), &folder, layers, &[]).repositories.into_iter().filter(|repo| repo.selected).map(|repo| repo.name).collect::<Vec<_>>();
+        let mut layers = Layers::default();
+        assert_eq!(selected(&layers), ["api"]);
+        layers.user = serde_json::json!({"worktree":{"repositories":["web"]}});
+        assert_eq!(selected(&layers), ["web"]);
+        layers.project = serde_json::json!({"worktree":{"repositories":["packages/ui","../outside"]}});
+        assert_eq!(selected(&layers), ["ui"]);
     }
 
     #[test]

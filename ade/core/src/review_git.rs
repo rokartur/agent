@@ -502,6 +502,63 @@ pub fn file_statuses(dir: &Path) -> Result<Vec<FileStatusEntry>, String> {
     Ok(files)
 }
 
+/// Lines added to and removed from one file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LineCount {
+    pub path: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// The changed lines of a checkout, file by file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LineCounts {
+    /// The branch the checkout is compared with; none when only uncommitted changes are counted.
+    pub base: Option<String>,
+    pub files: Vec<LineCount>,
+}
+
+/// Counts everything `dir`'s branch adds to the one it came from, uncommitted work with it. A branch without a base, or
+/// one that adds nothing to it, gives the uncommitted changes alone.
+pub fn line_counts(dir: &Path) -> Result<LineCounts, String> {
+    let root = PathBuf::from(guarded_git(dir, &["rev-parse", "--show-toplevel"])?.trim());
+    let untracked: Vec<LineCount> =
+        file_statuses(&root)?.into_iter().filter(|file| file.untracked).map(|file| LineCount { path: file.path, additions: file.unstaged_additions, deletions: 0 }).collect();
+    let against = |commit: &str| -> Result<Vec<LineCount>, String> {
+        let raw = guarded_git(&root, &["diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--numstat", "-z", commit, "--"])?;
+        let mut files: Vec<LineCount> = parse_numstat_z(&raw).into_iter().map(|(path, (additions, deletions, _))| LineCount { path, additions, deletions }).collect();
+        files.extend(untracked.iter().cloned());
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    };
+    if let Some((name, commit)) = branch_base(&root) {
+        let files = against(&commit)?;
+        if !files.is_empty() {
+            return Ok(LineCounts { base: Some(name), files });
+        }
+    }
+    let head = if has_head(&root) { "HEAD" } else { EMPTY_TREE_SHA };
+    Ok(LineCounts { base: None, files: against(head)? })
+}
+
+/// The branch the checked out one came from and the commit where they part; none on the default branch itself.
+fn branch_base(root: &Path) -> Option<(String, String)> {
+    let branch = current_branch_name(root).ok().filter(|branch| !branch.is_empty())?;
+    let read = |args: &[&str]| guarded_git(root, args).ok().map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    let short = |reference: &str| reference.strip_prefix("origin/").unwrap_or(reference).to_string();
+    let reference = Worktree::of(root)
+        .ok()
+        .map(|worktree| worktree.start_from)
+        .filter(|start| !start.is_empty())
+        .or_else(|| read(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))
+        .or_else(|| ["main", "master"].into_iter().find(|name| read(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_some()).map(ToString::to_string))?;
+    let name = short(&reference);
+    if name == branch {
+        return None;
+    }
+    Some((name, workspace::merge_base(root, &reference).ok()?))
+}
+
 fn parse_numstat_z(raw: &str) -> HashMap<String, (u32, u32, bool)> {
     let mut map = HashMap::new();
     let records: Vec<&str> = raw.split('\0').collect();
@@ -597,6 +654,111 @@ pub fn recent_commits(dir: &Path, limit: usize) -> Result<Vec<CommitSummary>, St
         commits.push(CommitSummary { sha: sha.into(), short_sha: short_sha.into(), subject: subject.into(), author: author.into(), committed_at: committed_at.into() });
     }
     Ok(commits)
+}
+
+/// The two sides of the selected diff, never an unbounded or external file.
+pub struct ImagePair {
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
+const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
+
+fn image_blob(dir: &Path, spec: &str) -> Result<Option<Vec<u8>>, String> {
+    let Ok(oid) = git(dir, &["rev-parse", "--verify", "--end-of-options", spec]) else { return Ok(None) };
+    let size = git(dir, &["cat-file", "-s", &oid])?.parse::<u64>().map_err(|_| "Invalid image size.")?;
+    if size > IMAGE_LIMIT {
+        return Err("This image exceeds the 10 MiB preview limit.".into());
+    }
+    let output = git_raw(dir, &["cat-file", "blob", &oid])?;
+    if !output.status.success() {
+        return Err("Cannot read the selected image.".into());
+    }
+    Ok(Some(output.stdout))
+}
+
+fn working_image(dir: &Path, rel: &Path) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read as _;
+    let path = dir.join(rel);
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !meta.is_file() || path.canonicalize().map_err(|e| e.to_string())? != path {
+        return Err("The image must be a regular file in this checkout.".into());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(IMAGE_LIMIT + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > IMAGE_LIMIT {
+        return Err("This image exceeds the 10 MiB preview limit.".into());
+    }
+    Ok(Some(bytes))
+}
+
+/// `before_path` differs from `path` for a renamed file.
+pub fn review_image(dir: &Path, scope: &DiffScope, path: &str, before_path: &str) -> Result<ImagePair, String> {
+    let rel = validate_repo_relative_path(path)?;
+    for (name, rel) in [(path, &rel), (before_path, &validate_repo_relative_path(before_path)?)] {
+        if crate::prompt::image_mime(name).is_none() || rel.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
+            return Err("Select a supported raster image.".into());
+        }
+    }
+    let dir = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?).canonicalize().map_err(|e| e.to_string())?;
+    let blob = |revision: &str| image_blob(&dir, &format!("{revision}:{path}"));
+    let old = |revision: &str| image_blob(&dir, &format!("{revision}:{before_path}"));
+    let (before, after) = match scope {
+        DiffScope::Staged => (old("HEAD")?, blob("")?),
+        DiffScope::Unstaged => (old("")?, working_image(&dir, &rel)?),
+        DiffScope::Commit { sha } => {
+            validate_revision(sha)?;
+            let id = git(&dir, &["rev-parse", "--verify", "--end-of-options", &format!("{sha}^{{commit}}")])?;
+            (old(&format!("{id}^1"))?, blob(&id)?)
+        }
+        _ => {
+            let base = match scope {
+                DiffScope::Uncommitted => "HEAD".to_owned(),
+                DiffScope::Branch { against: Some(reference) } => workspace::merge_base(&dir, reference)?,
+                _ => Worktree::of(&dir).map(|w| w.base).unwrap_or_else(|_| "HEAD".into()),
+            };
+            (old(&base)?, working_image(&dir, &rel)?)
+        }
+    };
+    Ok(ImagePair { before, after })
+}
+
+#[cfg(test)]
+#[test]
+fn review_image_distinguishes_the_index_disk_and_commits() {
+    use crate::workspace::test_support;
+    let repo = test_support::repo("review-image-scope");
+    let file = repo.join("sample.png");
+    std::fs::write(&file, b"first").unwrap();
+    test_support::commit_all(&repo, "add");
+    std::fs::write(&file, b"second").unwrap();
+    test_support::commit_all(&repo, "edit");
+    std::fs::write(&file, b"index").unwrap();
+    git(&repo, &["add", "sample.png"]).unwrap();
+    std::fs::write(&file, b"disk").unwrap();
+    for (scope, left, right) in
+        [(DiffScope::Staged, "second", "index"), (DiffScope::Unstaged, "index", "disk"), (DiffScope::Uncommitted, "second", "disk"), (DiffScope::Commit { sha: "HEAD".into() }, "first", "second")]
+    {
+        let sides = review_image(&repo, &scope, "sample.png", "sample.png").unwrap();
+        assert_eq!(sides.before.unwrap(), left.as_bytes());
+        assert_eq!(sides.after.unwrap(), right.as_bytes());
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert!(review_image(&repo, &DiffScope::Unstaged, "sample.png", "sample.png").unwrap().after.is_none());
+    assert!(review_image(&repo, &DiffScope::Unstaged, "../other.png", "../other.png").is_err());
+    assert!(review_image(&repo, &DiffScope::Uncommitted, "sample.png", "../other.png").is_err());
+    let renamed = review_image(&repo, &DiffScope::Uncommitted, "moved.png", "sample.png").unwrap();
+    assert!(renamed.before.is_some() && renamed.after.is_none());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(repo.join("README.md"), file).unwrap();
+        assert!(review_image(&repo, &DiffScope::Unstaged, "sample.png", "sample.png").is_err());
+    }
+    std::fs::remove_dir_all(repo).unwrap();
 }
 
 /// Builds a complete `ReviewSnapshot` for `dir` under `scope`, respecting `/changes` vs `/git`.
@@ -889,7 +1051,7 @@ pub fn commit_changes(dir: &Path, req: &CommitRequest) -> Result<CommitOutcome, 
 
     let mut command = Command::new("git");
     command.current_dir(dir);
-    command.args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "commit", "--message", message]);
+    command.args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "--literal-pathspecs", "commit", "--message", message]);
     if let CommitMode::Paths { paths } = &req.mode {
         command.arg("--only");
         command.arg("--");
@@ -1000,7 +1162,20 @@ fn append_untracked_diffs(dir: &Path, patch: &mut String, only: Option<&HashSet<
 }
 
 fn diff_with_options(dir: &Path, args: &[&str], ignore_whitespace: bool) -> Result<String, String> {
-    let mut command = vec!["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
+    let mut command = vec![
+        "-c",
+        "core.quotePath=false",
+        "-c",
+        "core.fsmonitor=false",
+        "--literal-pathspecs",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
     if ignore_whitespace {
         command.push("-w");
     }
@@ -1041,6 +1216,34 @@ mod tests {
 
     fn make_record(seq: u64, event: Event) -> Record {
         Record { seq, at: seq * 1000, event }
+    }
+
+    #[test]
+    fn line_counts_cover_the_branch_and_fall_back_to_uncommitted_work() {
+        let count = |path: &str, additions, deletions| LineCount { path: path.into(), additions, deletions };
+        let repo = test_support::repo("ade-line-counts");
+        std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+        test_support::commit_all(&repo, "add");
+        assert_eq!(line_counts(&repo).unwrap(), LineCounts::default());
+
+        // On the default branch: staged, unstaged and untracked lines, each once, seen from a subfolder too.
+        std::fs::write(repo.join("a.txt"), "one\nstaged\n").unwrap();
+        git(&repo, &["add", "a.txt"]).unwrap();
+        std::fs::write(repo.join("a.txt"), "one\nlast\nmore\n").unwrap();
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        std::fs::write(repo.join("docs/new.md"), "x\ny").unwrap();
+        let dirty = LineCounts { base: None, files: vec![count("a.txt", 2, 1), count("docs/new.md", 2, 0)] };
+        assert_eq!(line_counts(&repo.join("docs")).unwrap(), dirty);
+
+        // On a branch: its commits and the uncommitted work together, against the branch it came from.
+        let main = git(&repo, &["branch", "--show-current"]).unwrap();
+        git(&repo, &["checkout", "-q", "-b", "topic"]).unwrap();
+        assert_eq!(line_counts(&repo).unwrap(), LineCounts { base: Some(main.clone()), files: dirty.files.clone() });
+        test_support::commit_all(&repo, "topic");
+        std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+        let files = vec![count("a.txt", 2, 1), count("b.txt", 1, 0), count("docs/new.md", 2, 0)];
+        assert_eq!(line_counts(&repo).unwrap(), LineCounts { base: Some(main), files });
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]

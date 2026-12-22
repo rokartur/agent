@@ -10,9 +10,10 @@
 //! - Plan `priority`, notice `severity`, usage `cost.currency`: `agent acp` sends only medium, info and USD.
 //! - `cachedWriteTokens`: `Tokens::read` counts them through `totalTokens`.
 
+pub mod history;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -26,11 +27,58 @@ const INVALID_PARAMS: i64 = -32602;
 /// How long a closed session's agent may take to answer `session/close`; a running turn ends first.
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
+/// ACP can send a suggestion after the prompt response. The next prompt replaces both halves.
+#[derive(Default)]
+struct Suggestions {
+    session: String,
+    send: Option<mpsc::SyncSender<String>>,
+    receive: Option<mpsc::Receiver<String>>,
+}
+impl Suggestions {
+    fn begin(&mut self, session: &str) {
+        let (send, receive) = mpsc::sync_channel(1);
+        self.session = session.to_owned();
+        self.send = Some(send);
+        self.receive = Some(receive);
+    }
+    fn update(&mut self, params: &Value) {
+        if params["sessionId"] != self.session {
+            return;
+        }
+        let suggestions = &params["update"]["suggestions"];
+        // An empty update as work starts withdraws the previous prediction.
+        let Some(blocks) = suggestions[0]["prompt"].as_array() else {
+            return;
+        };
+        let [block] = blocks.as_slice() else {
+            return;
+        };
+        if block["type"] == "text"
+            && let Some(text) = block["text"].as_str()
+            && let Some(send) = self.send.take()
+        {
+            let _ = send.try_send(text.to_owned());
+        }
+    }
+}
+mod claude;
+mod fx;
+mod kiro;
+mod undo;
 pub struct Acp {
+    journal: Arc<Mutex<undo::Journal>>,
+    fx: Option<Arc<fx::Fx>>,
+    kiro: Option<Arc<kiro::Kiro>>,
+    checkpoint: Mutex<Option<String>>,
+    steering: bool,
+    foreground: Arc<Mutex<claude::Foreground>>,
+    policy: Arc<claude::Policy>,
+    suggestions: Option<Arc<Mutex<Suggestions>>>,
     rpc: Arc<Rpc>,
     session: String,
     /// `agentCapabilities` from initialize.
     capabilities: Value,
+    produced: Arc<AtomicBool>,
 }
 
 /// Starts the agent, opens a new session or resumes `resume`, and sends every event the agent reports to `events`.
@@ -46,18 +94,61 @@ pub async fn load(command: &[String], launch: &Launch, cwd: &str, session: &str,
 
 /// `method` is `session/new`, or `session/resume` or `session/load` of the agent's session `session`.
 async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, session: &str, events: async_channel::Sender<Event>) -> Result<Acp, String> {
+    if let Some(error) = &launch.adapter_error {
+        return Err(error.clone());
+    }
+    if let Some(Err(message)) = &launch.antigravity_auth {
+        return Err(message.clone());
+    }
+    let fx = launch.fx.clone().map(|profile| Arc::new(fx::Fx::new(profile, cwd, launch)));
+    let monitor_fx = fx.clone();
+    let kiro = launch.kiro.then(|| Arc::new(kiro::Kiro::default()));
+    let monitor_kiro = kiro.clone();
+    let policy = Arc::new(claude::Policy::load(launch, cwd));
+    let updates = policy.clone();
+    let foreground = Arc::new(Mutex::new(claude::Foreground::default()));
+    let monitor = launch.claude_idle_compaction.map(|_| foreground.clone());
     let (rpc, stdout) = Rpc::spawn(command, cwd, &launch.env)?;
     let rpc = Arc::new(rpc);
     let reader = rpc.clone();
+    let audio_allowed = Arc::new(AtomicBool::new(false));
+    let native_audio = audio_allowed.clone();
     let root = PathBuf::from(cwd);
     let sender = events.clone();
     // A prompt the agent echoes in a live turn is already the user's own event; only a load's replay brings new ones.
     let replaying = Arc::new(AtomicBool::new(method == "session/load"));
     let replayed = replaying.clone();
+    let produced = Arc::new(AtomicBool::new(false));
+    let output = produced.clone();
+    let suggestions = launch.prompt_suggestions.then(|| Arc::new(Mutex::new(Suggestions::default())));
+    let prediction = suggestions.clone();
+    let journal = Arc::new(Mutex::new(undo::Journal::default()));
+    let writes = journal.clone();
     std::thread::spawn(move || {
         rpc::read(&reader, stdout, &sender, |message| {
+            if let Some(monitor) = &monitor
+                && !replayed.load(Ordering::Relaxed)
+                && message["method"] == "session/update"
+            {
+                monitor.lock().unwrap().update(&message["params"]["update"]);
+            }
+            if let Some(monitor) = &monitor
+                && !replayed.load(Ordering::Relaxed)
+                && message["method"] == "session/request_permission"
+            {
+                monitor.lock().unwrap().permission(&message["id"], &message["params"]);
+            }
+            if message["method"] == "session/update" && message["params"]["update"]["sessionUpdate"] == "prompt_suggestions_update" {
+                if let Some(prediction) = &prediction {
+                    prediction.lock().unwrap().update(&message["params"]);
+                }
+                return None;
+            }
             if message["params"]["update"]["sessionUpdate"] == "user_message_chunk" && !replayed.load(Ordering::Relaxed) {
                 return None;
+            }
+            if message.get("id").is_some() || matches!(message["params"]["update"]["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update" | "agent_message_chunk" | "agent_thought_chunk")) {
+                output.store(true, Ordering::Release);
             }
             if crate::terminal::acp(&reader, &root.to_string_lossy(), message) {
                 return None;
@@ -66,45 +157,185 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
             if let Some(limits) = claude_limits(&message["params"]["update"]) {
                 let _ = sender.send_blocking(Event::Limits { limits });
             }
-            handle(&reader, &root, message)
+            if monitor_fx.as_ref().is_some_and(|f| f.reloading.load(Ordering::Acquire)) && message["method"] == "session/update" {
+                return None;
+            }
+            if let Some(state) = &monitor_kiro {
+                state.observe(&message["params"]["update"]);
+            }
+            handle_with(&reader, &root, message, Some(&writes)).and_then(|mut event| {
+                if let Some(f) = &monitor_fx {
+                    f.handle(&mut event);
+                }
+                if monitor_kiro.as_ref().is_some_and(|k| k.handle(&reader, &mut event)) {
+                    return None;
+                }
+                if let Event::Config { options } = &mut event {
+                    advertise_audio(&message["params"]["update"], options, native_audio.load(Ordering::Acquire));
+                }
+                Some(updates.event(event))
+            })
         })
     });
 
-    let opened = initialize_and_open(&rpc, cwd, method, session, &launch.mcp_servers, &events).await;
+    let opened = initialize_and_open(&rpc, cwd, method, session, launch, &events, &policy).await;
     replaying.store(false, Ordering::Relaxed);
     // An agent that ignores the closed stdin would outlive a start that failed.
     let (info, opened) = opened.inspect_err(|_| {
         rpc.kill();
     })?;
+    let mut options = config_options(&opened);
+    if let Some(f) = &fx {
+        f.present(&mut options);
+    }
+    if let Some(k) = &kiro {
+        k.options(&mut options);
+    }
+    let accepts_audio = info["agentCapabilities"]["promptCapabilities"]["audio"] == true;
+    audio_allowed.store(accepts_audio, Ordering::Release);
+    advertise_audio(&opened, &mut options, accepts_audio);
+    policy.filter(&mut options).inspect_err(|_| {
+        rpc.kill();
+    })?;
     let session = opened["sessionId"].as_str().unwrap_or(session).to_string();
     let version = text(&info["agentInfo"]["version"]);
     let _ = events.send(Event::Started { private: false, agent_session: session.clone(), resumed: method != "session/new", version }).await;
-    let _ = events.send(Event::Config { options: config_options(&opened) }).await;
-    Ok(Acp { rpc, session, capabilities: info["agentCapabilities"].clone() })
+    let _ = events.send(Event::Config { options }).await;
+    if let Some(profile) = &launch.fx
+        && !profile.commands.is_empty()
+    {
+        let _ = events.send(Event::Commands { commands: profile.commands.clone(), transcript: None }).await;
+    }
+    let steering = launch.claude_idle_compaction.is_some() && info["_meta"]["steering"]["supported"] == true;
+    Ok(Acp { journal, fx, kiro, checkpoint: Mutex::default(), steering, foreground, policy, suggestions, rpc, session, produced, capabilities: info["agentCapabilities"].clone() })
+}
+
+fn session_servers(templates: &[Value], runtime: &[Value], capabilities: &Value) -> Value {
+    // A stdio server every agent takes; http and sse only one whose `mcpCapabilities` name them.
+    let mcp = &capabilities["mcpCapabilities"];
+    let configured = super::mcp::configured(templates);
+    let servers: Vec<&Value> = configured.iter().chain(runtime).filter(|server| server["type"].as_str().is_none_or(|kind| mcp[kind] == true)).collect();
+    json!(servers)
+}
+
+/// A v1 agent may answer v2 with version 1. Some older agents reject the
+/// request instead. Retry only initialization, never a session or prompt.
+pub async fn initialize(rpc: &Rpc, capabilities: Value, preview: bool) -> Result<Value, String> {
+    let request = |v: u64| rpc.request("initialize", json!({"protocolVersion":v,"clientCapabilities":capabilities,"clientInfo":{"name":"ade","version":env!("CARGO_PKG_VERSION")}}));
+    let offered = if preview { 2 } else { PROTOCOL_VERSION };
+    let info = match rpc::result(request(offered)).await {
+        Err(reason) if preview && ["version", "invalid params", "unsupported protocol"].iter().any(|needle| reason.to_ascii_lowercase().contains(needle)) => {
+            rpc::result(request(PROTOCOL_VERSION)).await?
+        }
+        result => result?,
+    };
+    if info["protocolVersion"] != PROTOCOL_VERSION && !(preview && info["protocolVersion"] == 2) {
+        return Err(format!("The agent speaks ACP version {}, and Agent speaks {offered}.", info["protocolVersion"]));
+    }
+    Ok(info)
 }
 
 /// The initialize answer and the answer to `method`, which the agent must support.
-async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, mcp_servers: &[Value], events: &async_channel::Sender<Event>) -> Result<(Value, Value), String> {
-    let capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}}});
-    let initialize = json!({"protocolVersion": PROTOCOL_VERSION, "clientCapabilities": capabilities, "clientInfo": {"name": "ade", "version": env!("CARGO_PKG_VERSION")}});
-    let info = rpc::result(rpc.request("initialize", initialize)).await?;
-    if info["protocolVersion"] != PROTOCOL_VERSION {
-        return Err(format!("The agent speaks ACP version {}, and Agent speaks {PROTOCOL_VERSION}.", info["protocolVersion"]));
+async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, launch: &Launch, events: &async_channel::Sender<Event>, policy: &claude::Policy) -> Result<(Value, Value), String> {
+    let mut capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}}});
+    if launch.prompt_suggestions {
+        capabilities["session"]["promptSuggestions"] = json!({});
     }
+    let info = initialize(rpc, capabilities, launch.negotiate_v2).await?;
     if !supports(&info["agentCapabilities"], method) {
         return Err(format!("The agent does not offer {method}."));
     }
-    // A stdio server every agent takes; http and sse only one whose `mcpCapabilities` name them.
-    let mcp = &info["agentCapabilities"]["mcpCapabilities"];
-    let servers: Vec<&Value> = mcp_servers.iter().filter(|server| server["type"].as_str().is_none_or(|kind| mcp[kind] == true)).collect();
+    if let Some(Ok(selected)) = &launch.antigravity_auth {
+        let method = if selected == "oauth-business"
+            && info["authMethods"].as_array().is_some_and(|methods| !methods.iter().any(|m| m["id"] == "oauth-business") && methods.iter().any(|m| m["id"] == "oauth-personal"))
+        {
+            "oauth-personal"
+        } else {
+            selected.as_str()
+        };
+        rpc::result(rpc.request("authenticate", json!({"methodId":method}))).await.map_err(|_| "Antigravity could not authenticate this account. Check its connection in Settings → Providers.")?;
+    }
+    let mut servers = session_servers(&launch.mcp_templates, &launch.mcp_servers, &info["agentCapabilities"]);
+    if let Some(rows) = servers.as_array_mut() {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            row.remove("oauth");
+        }
+        if launch.claude_idle_compaction.is_some() && info["agentCapabilities"]["mcpCapabilities"]["http"] == true {
+            rows.extend(launch.public_mcp_clients.iter().cloned());
+        }
+    }
     let mut params = json!({"cwd": cwd, "mcpServers": servers});
+    if let Some(enabled) = launch.claude_idle_compaction {
+        // The adapter owns the cache TTL, cancellation and pending-input checks.
+        let precompute = launch.claude_precompute && !policy.precompute_blocked;
+        params["_meta"] = json!({"claudeCode":{"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute}}}});
+    }
+    if launch.claude_idle_compaction.is_some() && !launch.disabled_agent_mcp.is_empty() {
+        let denied: Vec<_> =
+            launch.disabled_agent_mcp.iter().filter(|name| !servers.as_array().into_iter().flatten().any(|server| server["name"] == name.as_str())).map(|name| json!({"serverName":name})).collect();
+        if !denied.is_empty() {
+            params["_meta"]["claudeCode"]["options"]["settings"]["deniedMcpServers"] = denied.into();
+        }
+    }
+    if launch.claude_idle_compaction.is_some() && !launch.disabled_skills.is_empty() {
+        let overrides: serde_json::Map<String, Value> = launch.disabled_skills.iter().map(|name| (name.clone(), json!("off"))).collect();
+        params["_meta"]["claudeCode"]["options"]["settings"]["skillOverrides"] = Value::Object(overrides);
+    }
+    if let Some(enabled) = policy.chrome {
+        let flag = if enabled { "chrome" } else { "no-chrome" };
+        params["_meta"]["claudeCode"]["options"]["extraArgs"] = json!({(flag):null});
+    }
+    if launch.fx.is_some() {
+        params["_meta"]["fx"]["profileMcpServers"] = true.into();
+    }
     if method != "session/new" {
         params["sessionId"] = session.into();
     }
     if method == "session/load" {
         let _ = events.send(Event::Replay).await;
     }
-    let opened = rpc::result(rpc.request(method, params)).await?;
+    let mut opened = if launch.kiro
+        && method == "session/new"
+        && let Some((source, message)) = &launch.kiro_fork
+    {
+        if info["agentCapabilities"]["sessionCapabilities"]["fork"]["_meta"]["kiro"]["messageId"] != true {
+            return Err("This Kiro version cannot fork at the selected message.".into());
+        }
+        params["sessionId"] = source.clone().into();
+        params["_meta"]["kiro"]["messageId"] = message.clone().into();
+        let reply = rpc::result(rpc.request("session/fork", params)).await?;
+        if reply["sessionId"].as_str().is_none_or(|id| id.is_empty() || id == source) {
+            return Err("Kiro did not create an independent session.".into());
+        }
+        reply
+    } else {
+        rpc::result(rpc.request(method, params)).await?
+    };
+    if launch.kiro {
+        let id = opened["sessionId"].as_str().unwrap_or(session);
+        let result = kiro::write(rpc, id, "autopilot", "off").await.map_err(|_| "Kiro could not start in Supervised mode. Update the V3 CLI before continuing.")?;
+        if result["configOptions"].is_array() {
+            opened["configOptions"] = result["configOptions"].clone();
+        }
+    }
+    if launch.fx.is_some() {
+        let id = opened["sessionId"].as_str().unwrap_or(session).to_owned();
+        let initial = config_options(&opened);
+        let mode = initial.iter().find(|o| o.id == "mode").ok_or("fx did not advertise a permission selector.")?;
+        if !mode.choices.iter().any(|c| c.value == "ask") {
+            return Err("fx did not offer Supervised mode.".into());
+        }
+        let mut reply = kiro::write(rpc, &id, "mode", "ask").await?;
+        if let Some(effort) = initial.iter().find(|o| o.id == "effort")
+            && effort.current == "auto"
+            && effort.choices.iter().any(|c| c.value == "medium")
+        {
+            reply = kiro::write(rpc, &id, "effort", "medium").await?;
+        }
+        if reply["configOptions"].is_array() {
+            opened["configOptions"] = reply["configOptions"].clone();
+        }
+    }
     Ok((info, opened))
 }
 
@@ -128,9 +359,77 @@ pub struct Stored {
 }
 
 impl Acp {
+    pub fn rewind_files(&self, root: &Path, paths: &[&str], commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        self.journal.lock().unwrap().restore(root, paths, commit)
+    }
+
+    /// Observe only the ACP commands still running at the end of this turn.
+    pub fn watch_commands(&self, callback: impl Fn(&crate::terminal::Terminal, u32) + Send + Sync + 'static) {
+        crate::terminal::watch_commands(&self.rpc, &self.session, Arc::new(callback));
+    }
+
+    /// Input formats advertised during initialize, before the first prompt.
+    pub fn prompt_capabilities(&self) -> &Value {
+        &self.capabilities["promptCapabilities"]
+    }
+
+    /// Hibernation must not strand a session on a bridge that only supports new conversations.
+    pub fn can_resume(&self) -> bool {
+        supports(&self.capabilities, "session/resume")
+    }
+
+    /// An automatic retry must not repeat output or work that already started.
+    pub fn can_retry_prompt(&self) -> bool {
+        !self.produced.load(Ordering::Acquire)
+    }
+
     /// Runs one turn; the result is ACP's stop reason and the turn's tokens when the agent reports them.
+    pub fn take_suggestion(&self) -> Option<mpsc::Receiver<String>> {
+        self.suggestions.as_ref()?.lock().unwrap().receive.take()
+    }
+
+    /// The SDK run that persisted the last successful turn, consumed once by the local recorder.
+    pub fn take_checkpoint(&self) -> Option<(String, String)> {
+        self.checkpoint.lock().unwrap().take().map(|run| (self.session.clone(), run))
+    }
+
     pub async fn prompt(&self, blocks: Vec<Value>) -> Result<(String, Option<Tokens>), String> {
+        if blocks.iter().any(|b| b["type"] == "audio") && self.capabilities["promptCapabilities"]["audio"] != true {
+            return Err("The agent no longer accepts audio attachments. Choose a model with audio input.".into());
+        }
+        self.checkpoint.lock().unwrap().take();
+        if let Some(kiro) = &self.kiro {
+            kiro.take_message();
+            if matches!(blocks.as_slice(), [b] if b["type"]=="text"&&b["text"].as_str().is_some_and(|s|s.trim()=="/compact")) {
+                if !self.capabilities["_meta"]["kiro"]["extensionMethods"].as_array().is_some_and(|list| list.iter().any(|m| m == "_kiro/session/compact")) {
+                    return Err("This Kiro version does not advertise /compact.".into());
+                }
+                let result = rpc::result(self.rpc.request("_kiro/session/compact", json!({"sessionId":self.session}))).await?;
+                if result["success"] != true {
+                    return Err("Kiro could not compact this conversation.".into());
+                }
+                return Ok(("end_turn".into(), None));
+            }
+        }
+        if self.fx.as_ref().is_some_and(|f| f.unsafe_mode.load(Ordering::Acquire)) {
+            return Err("The fx permission change did not complete. Reopen the session before continuing.".into());
+        }
+        self.policy.require_allowed_mode()?;
+        *self.foreground.lock().unwrap() = claude::Foreground::default();
+        if let Some(suggestions) = &self.suggestions {
+            suggestions.lock().unwrap().begin(&self.session);
+        }
+        self.produced.store(false, Ordering::Release);
         let result = rpc::result(self.rpc.request("session/prompt", json!({"sessionId": self.session, "prompt": blocks}))).await?;
+        if let Some(kiro) = &self.kiro {
+            if self.capabilities["sessionCapabilities"]["fork"]["_meta"]["kiro"]["messageId"] == true {
+                *self.checkpoint.lock().unwrap() = kiro.take_message();
+            }
+        } else if let Some(run) =
+            result["_meta"]["adeGrokRun"].as_str().or_else(|| result["_meta"]["adePiLeaf"].as_str()).filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+        {
+            *self.checkpoint.lock().unwrap() = Some(run.to_owned());
+        }
         Ok((result["stopReason"].as_str().unwrap_or("end_turn").to_string(), tokens(&result["usage"])))
     }
 
@@ -140,17 +439,89 @@ impl Acp {
 
     /// `answer` is the JSON-RPC result for the agent's request `request`.
     pub fn answer(&self, request: &Value, answer: Value) -> Result<(), String> {
-        self.rpc.respond(request, Ok(answer))
+        self.rpc.respond(request, Ok(answer))?;
+        self.foreground.lock().unwrap().forget(request);
+        Ok(())
+    }
+
+    pub fn supports_feedback(&self, request: &Value) -> bool {
+        self.steering && self.foreground.lock().unwrap().accepts_feedback(&self.session, request)
+    }
+
+    /// The Claude ACP adapter accepts only an option id on rejection. While the permission
+    /// is open it delivers steering at low priority, after the denial, without starting a turn.
+    pub async fn permission_feedback(&self, request: &Value, text: &str) -> Result<(), String> {
+        self.policy.require_allowed_mode()?;
+        if !self.supports_feedback(request) {
+            return Err("The tool is no longer waiting for feedback.".into());
+        }
+        let params = json!({"sessionId":self.session,"prompt":[{"type":"text","text":text}],"_meta":{"steering":{"idleBehavior":"promptRequired"}}});
+        let reply = rpc::result(self.rpc.request("_session/steering", params)).await.map_err(|_| "Claude did not confirm delivery. Check the conversation before resending.")?;
+        if reply["outcome"] != "injected" {
+            return Err("Claude did not accept feedback for this turn. Review the current request.".into());
+        }
+        Ok(())
+    }
+
+    /// Local SDK and HTTP bridges dispatch steering directly to the active run.
+    pub async fn steer_provider(&self, text: &str) -> Result<bool, String> {
+        if self.kiro.is_some() {
+            let result = rpc::result(self.rpc.request("_session/steer", json!({"sessionId":self.session,"message":text}))).await?;
+            if result["queued"] != true || !result["messageId"].is_string() {
+                return Err("Kiro did not confirm the steering message.".into());
+            }
+            return Ok(true);
+        }
+        let params = json!({"sessionId":self.session,"prompt":[{"type":"text","text":text}]});
+        let reply = rpc::result(self.rpc.request("_session/steering", params)).await.map_err(|_| "The provider did not confirm delivery. Check the conversation before resending.")?;
+        match reply["outcome"].as_str() {
+            Some("injected") => Ok(true),
+            Some("promptRequired") => Ok(false),
+            _ => Err("Unknown provider steering result. Check the conversation before resending.".into()),
+        }
+    }
+
+    pub fn steer_target(&self) -> Option<(String, Instant)> {
+        if !self.steering {
+            return None;
+        }
+        self.foreground.lock().unwrap().target()
+    }
+
+    pub async fn steer_after(&self, target: (String, Instant), text: &str) -> Result<bool, String> {
+        self.policy.require_allowed_mode()?;
+        if self.steer_target().as_ref() != Some(&target) || target.1.elapsed() < Duration::from_secs(3) {
+            return Ok(false);
+        }
+        let params = json!({"sessionId":self.session,"prompt":[{"type":"text","text":text}],"_meta":{"steering":{"idleBehavior":"promptRequired"}}});
+        let reply = rpc::result(self.rpc.request("_session/steering", params)).await.map_err(|_| "Claude did not confirm delivery. Check the conversation before resending.")?;
+        match reply["outcome"].as_str() {
+            Some("injected") => Ok(true),
+            Some("promptRequired") => Ok(false),
+            _ => Err("Unknown steering response. Check whether Claude received your message.".into()),
+        }
     }
 
     /// Sets a picker; the answer is the agent's new list of options.
     pub async fn set_option(&self, option: &ConfigOption, value: &str) -> Result<Vec<ConfigOption>, String> {
+        if let Some(fx) = &self.fx {
+            return fx.set(&self.rpc, &self.session, &option.id, value, &self.capabilities).await;
+        }
+        if let Some(kiro) = &self.kiro {
+            return kiro.set(&self.rpc, &self.session, &option.id, value).await;
+        }
+        if self.policy.auto_blocked && (option.via_mode || option.category == "mode") && value.eq_ignore_ascii_case("auto") {
+            return Err("Claude settings disable Auto.".into());
+        }
         if option.via_mode {
             rpc::result(self.rpc.request("session/set_mode", json!({"sessionId": self.session, "modeId": value}))).await?;
             return Ok(Vec::new());
         }
         let result = rpc::result(self.rpc.request("session/set_config_option", json!({"sessionId": self.session, "configId": option.id, "value": value}))).await?;
-        Ok(config_options(&result))
+        let mut options = config_options(&result);
+        advertise_audio(&result, &mut options, self.capabilities["promptCapabilities"]["audio"] == true);
+        self.policy.filter(&mut options)?;
+        Ok(options)
     }
 
     /// The agent's stored sessions in `cwd`, newest first as the agent sends them.
@@ -160,6 +531,11 @@ impl Acp {
             return Err("The agent does not offer session/list.".into());
         }
         Ok(stored(&rpc::result(self.rpc.request("session/list", json!({"cwd": cwd}))).await?))
+    }
+
+    /// Bypass the protocol entirely: even writing session/close can block if a hung agent no longer reads stdin.
+    pub fn force_stop(&self) -> std::thread::JoinHandle<()> {
+        self.rpc.kill()
     }
 
     /// Sends `session/close` when the agent offers it, then stops the process once the agent answers or `CLOSE_GRACE`
@@ -182,7 +558,7 @@ impl Acp {
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(target_os = "linux", test, feature = "test-support"))]
     pub fn pid(&self) -> u32 {
         self.rpc.pid()
     }
@@ -190,6 +566,10 @@ impl Acp {
 
 /// One message from the agent: file requests are answered here, everything the thread shows becomes an event.
 pub fn handle(rpc: &Rpc, root: &Path, message: &Value) -> Option<Event> {
+    handle_with(rpc, root, message, None)
+}
+
+fn handle_with(rpc: &Rpc, root: &Path, message: &Value, journal: Option<&Mutex<undo::Journal>>) -> Option<Event> {
     let id = message.get("id");
     let params = &message["params"];
     match (message["method"].as_str().unwrap_or_default(), id) {
@@ -200,7 +580,7 @@ pub fn handle(rpc: &Rpc, root: &Path, message: &Value) -> Option<Event> {
             None
         }
         ("fs/write_text_file", Some(id)) => {
-            let written = write_text_file(root, params);
+            let written = write_text_file(root, params, journal);
             let _ = rpc.respond(id, written.clone().map(|_| Value::Null));
             written.ok()
         }
@@ -271,19 +651,23 @@ pub fn event(update: &Value) -> Option<Event> {
                     Command { name, description: text(&command["description"]), hint: text(&command["input"]["hint"]), wait_for_turn }
                 })
                 .collect();
-            Event::Commands { commands }
+            let transcript = serde_json::from_value(update["_meta"]["agent"]["transcript"].clone()).ok();
+            Event::Commands { commands, transcript }
         }
         "config_option_update" => Event::Config { options: config_options(update) },
         "usage_update" => Event::Usage { used: update["used"].as_u64().unwrap_or_default(), size: update["size"].as_u64().unwrap_or_default(), cost: update["cost"]["amount"].as_f64() },
         "session_info_update" => Event::Title { title: update["title"].as_str()?.to_string() },
         "notice" if update["_meta"]["agent"]["compaction"] == true => Event::Compacted,
+        "notice" if update["_meta"]["agent"]["followUp"].is_string() => {
+            Event::Woke { kind: format!("cli:{}", text(&update["_meta"]["agent"]["followUp"])), text: text(&update["title"]), context: true }
+        }
         "notice" => Event::Notice { text: text(&update["title"]) },
         _ => return None,
     })
 }
 
 /// `_claude/rateLimit` in a `usage_update`: one window per entry of `unifiedWindows`, `seven_day` as `7d`.
-fn claude_limits(update: &Value) -> Option<Limits> {
+pub(super) fn claude_limits(update: &Value) -> Option<Limits> {
     let limit = update["_meta"].get("_claude/rateLimit").filter(|_| update["sessionUpdate"] == "usage_update")?;
     let windows = limit["unifiedWindows"].as_object().into_iter().flatten().map(|(name, window)| {
         let label = match name.as_str() {
@@ -296,6 +680,29 @@ fn claude_limits(update: &Value) -> Option<Limits> {
     Some(Limits { windows: windows.collect(), credits: String::new(), reached: limit["status"] == "rejected" })
 }
 
+/// A provider may expose many models. Its transport capability alone says nothing
+/// about the selected one, so only explicit model metadata enables recording.
+fn advertise_audio(result: &Value, options: &mut [ConfigOption], allowed: bool) {
+    if !allowed {
+        return;
+    }
+    for model in options.iter_mut().filter(|o| o.category == "model") {
+        let Some(option) = result["configOptions"].as_array().into_iter().flatten().find(|o| o["id"] == model.id) else {
+            continue;
+        };
+        for group in option["options"].as_array().into_iter().flatten() {
+            let nested = group["options"].as_array();
+            for choice in nested.into_iter().flatten().chain(nested.is_none().then_some(group)) {
+                if (choice["_meta"]["supportsAudioInput"] == true || choice["supportsAudioInput"] == true || choice["inputModalities"].as_array().is_some_and(|a| a.iter().any(|m| m == "audio")))
+                    && let Some(item) = model.choices.iter_mut().find(|i| i.value == choice["value"])
+                {
+                    item.audio_input = Some(true);
+                }
+            }
+        }
+    }
+}
+
 /// The pickers in a `session/new` answer or a config update: the select options, grouped ones flattened, and the
 /// modes as one more picker when no option already has the mode category.
 fn config_options(result: &Value) -> Vec<ConfigOption> {
@@ -305,7 +712,7 @@ fn config_options(result: &Value) -> Vec<ConfigOption> {
         for choice in option["options"].as_array().into_iter().flatten() {
             let grouped = choice["options"].as_array();
             for choice in grouped.into_iter().flatten().chain(grouped.is_none().then_some(choice)) {
-                choices.push(Choice { value: text(&choice["value"]), name: text(&choice["name"]), description: text(&choice["description"]) });
+                choices.push(Choice { value: text(&choice["value"]), name: text(&choice["name"]), description: text(&choice["description"]), audio_input: None });
             }
         }
         options.push(ConfigOption {
@@ -320,8 +727,12 @@ fn config_options(result: &Value) -> Vec<ConfigOption> {
     }
     let modes = &result["modes"];
     if modes.is_object() && !options.iter().any(|option| option.category == "mode") {
-        let choices =
-            modes["availableModes"].as_array().into_iter().flatten().map(|mode| Choice { value: text(&mode["id"]), name: text(&mode["name"]), description: text(&mode["description"]) }).collect();
+        let choices = modes["availableModes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|mode| Choice { value: text(&mode["id"]), name: text(&mode["name"]), description: text(&mode["description"]), audio_input: None })
+            .collect();
         options.push(ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: text(&modes["currentModeId"]), choices, via_mode: true, mode_revision: None });
     }
     options
@@ -451,13 +862,22 @@ fn write_path(mark: &Value) -> Option<&str> {
 }
 
 /// The write as an `Event::Wrote`, the agent mark of the review's attribution gutter.
-fn write_text_file(root: &Path, params: &Value) -> Result<Event, (i64, String)> {
+fn write_text_file(root: &Path, params: &Value, journal: Option<&Mutex<undo::Journal>>) -> Result<Event, (i64, String)> {
     let path = inside(root, params)?;
     let content = params["content"].as_str().unwrap_or_default();
     // Lossy, so a file in another encoding keeps its unchanged lines unmarked; a missing file is empty.
-    let before = std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+    let mut journal = journal.map(|j| j.lock().unwrap());
+    let before = match std::fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err((INVALID_PARAMS, format!("Cannot read {} before writing: {error}", path.display()))),
+    };
     std::fs::write(&path, content).map_err(|error| (INVALID_PARAMS, format!("Cannot write {}: {error}", path.display())))?;
-    Ok(crate::review::wrote(&path, &before, content))
+    let event = crate::review::wrote(&path, &String::from_utf8_lossy(before.as_deref().unwrap_or_default()), content);
+    if let Some(ref mut journal) = journal {
+        journal.record(path, before, content.as_bytes());
+    }
+    Ok(event)
 }
 
 #[cfg(test)]
@@ -477,7 +897,7 @@ mod tests {
             "availableCommands": [{"name": "help"}, {"name": "rename-title-ai"}, {"name":"skill:build"}]
         });
         let properties = |value: &Value| {
-            let Event::Commands { commands } = event(value).unwrap() else { panic!("no command list") };
+            let Event::Commands { commands, .. } = event(value).unwrap() else { panic!("no command list") };
             commands.iter().map(|command| serde_json::to_value(command).unwrap()["wait_for_turn"].clone()).collect::<Vec<_>>()
         };
         assert_eq!(properties(&update), [Value::Null, Value::Null, Value::Null]);
@@ -485,6 +905,30 @@ mod tests {
         assert_eq!(properties(&update), [json!(false), json!(true), json!(true)]);
         update["_meta"]["agent"]["waitCommands"] = json!([]);
         assert_eq!(properties(&update), [json!(false), json!(false), json!(false)]);
+    }
+
+    #[test]
+    fn transcript_preferences_are_optional_and_replaced_as_a_unit() {
+        let mut update = json!({"sessionUpdate":"available_commands_update","_meta":{"agent":{"transcript":{
+            "scroll_lines":7,"expand_tools":true,"expand_thinking":false,"copy_on_select":true
+        }}}});
+        let Some(Event::Commands { transcript: Some(prefs), .. }) = event(&update) else { panic!("no preferences") };
+        assert_eq!(prefs.scroll_lines, 7);
+        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select);
+        update["_meta"]["agent"]["transcript"]["scroll_lines"] = json!(-1);
+        assert!(matches!(event(&update), Some(Event::Commands { transcript: None, .. })));
+        assert!(matches!(serde_json::from_value::<Event>(json!({"type":"commands"})), Ok(Event::Commands { transcript: None, .. })));
+    }
+
+    #[test]
+    fn audio_requires_model_and_transport_support() {
+        let result = json!({"configOptions":[{"type":"select","id":"models","category":"model","options":[{"options":[{"value":"raw","_meta":{"supportsAudioInput":true}},{"value":"plain"}]}]}]});
+        let mut options = config_options(&result);
+        advertise_audio(&result, &mut options, false);
+        assert!(options[0].choices.iter().all(|c| c.audio_input.is_none()));
+        advertise_audio(&result, &mut options, true);
+        assert_eq!(options[0].choices[0].audio_input, Some(true));
+        assert_eq!(options[0].choices[1].audio_input, None);
     }
 
     fn events(transcript: &str) -> Vec<Event> {
@@ -585,7 +1029,20 @@ mod tests {
     #[test]
     fn close_sends_session_close_and_stops_an_agent_that_never_answers() {
         let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
-        let acp = Acp { rpc: Arc::new(rpc), session: "s1".into(), capabilities: json!({"sessionCapabilities": {"close": {}}}) };
+        let acp = Acp {
+            journal: Arc::default(),
+            fx: None,
+            kiro: None,
+            checkpoint: Mutex::default(),
+            steering: false,
+            foreground: Arc::default(),
+            policy: Arc::default(),
+            suggestions: None,
+            rpc: Arc::new(rpc),
+            session: "s1".into(),
+            produced: Arc::default(),
+            capabilities: json!({"sessionCapabilities": {"close": {}}}),
+        };
         acp.close();
         assert!(acp.rpc.killed(), "the exit is not reported as a crash");
         let mut lines = BufReader::new(stdout).lines();
@@ -598,7 +1055,20 @@ mod tests {
     #[test]
     fn close_without_the_capability_sends_nothing_and_stops_the_agent_at_once() {
         let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
-        let acp = Acp { rpc: Arc::new(rpc), session: "s1".into(), capabilities: json!({}) };
+        let acp = Acp {
+            journal: Arc::default(),
+            fx: None,
+            kiro: None,
+            checkpoint: Mutex::default(),
+            steering: false,
+            foreground: Arc::default(),
+            policy: Arc::default(),
+            suggestions: None,
+            rpc: Arc::new(rpc),
+            session: "s1".into(),
+            produced: Arc::default(),
+            capabilities: json!({}),
+        };
         let started = Instant::now();
         acp.close().join().unwrap();
         assert!(started.elapsed() < CLOSE_GRACE, "{:?}", started.elapsed());
@@ -636,10 +1106,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ade-acp-fs-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let file = root.join("a.txt");
-        write_text_file(&root, &json!({"path": file, "content": "one\ntwo\nthree\n"})).unwrap();
+        write_text_file(&root, &json!({"path": file, "content": "one\ntwo\nthree\n"}), None).unwrap();
         assert_eq!(read_text_file(&root, &json!({"path": file, "line": 2, "limit": 1})).unwrap(), "two\n");
         assert!(read_text_file(&root, &json!({"path": root.join("../etc-passwd")})).is_err());
-        assert!(write_text_file(&root, &json!({"path": "relative.txt", "content": ""})).is_err());
+        assert!(write_text_file(&root, &json!({"path": "relative.txt", "content": ""}), None).is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 // change it found, to show it. The event wakes nobody, so nothing here sends a prompt.
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { forgeWatch, forgeWatches, onForgeWatch, type ForgeWatchEvent } from "./forge-ipc";
+import { forgeWatch, forgeWatches, onForgeLinksChanged, onForgeWatch, type ForgeWatchEvent } from "./forge-ipc";
 import { watchKey, watchNote } from "./forge-model";
 
 const WATCHES = ["forge-watches"] as const;
@@ -48,6 +48,14 @@ export const notStarted = (on: boolean, result: { watching: boolean; status: str
 export function useForgeWatches() {
   const client = useQueryClient();
   useEffect(() => onForgeWatch((event) => heardWatch(client, event)), [client]);
+  useEffect(
+    () =>
+      onForgeLinksChanged((session) => {
+        void client.invalidateQueries({ queryKey: ["forge-links", session] });
+        void client.invalidateQueries({ queryKey: ["forge-item", session, "issues"] });
+      }),
+    [client],
+  );
   // Asking also brings the saved watches back once per run, for an app whose start did not.
   const running = useQuery({ queryKey: WATCHES, queryFn: forgeWatches, refetchInterval: 60_000 });
   const ended = useQuery({

@@ -71,10 +71,11 @@ export function diffBlocks(
   files: readonly ReviewFile[],
   view: DiffView,
   open: ReadonlyMap<string, boolean>,
+  collapsed = false,
 ): DiffBlock[] {
   const blocks: DiffBlock[] = [];
   for (const file of files) {
-    const expanded = open.get(file.id) ?? file.status !== "deleted";
+    const expanded = open.get(file.id) ?? (!collapsed && file.status !== "deleted");
     if (!expanded || !file.hunks.length) {
       blocks.push({
         key: JSON.stringify([file.id, expanded]),

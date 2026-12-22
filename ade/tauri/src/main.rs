@@ -14,6 +14,7 @@ mod diagnostics;
 mod doctor;
 mod environments;
 mod external_mcp;
+mod features;
 mod file_preview;
 mod files;
 mod folder_dialog;
@@ -24,17 +25,22 @@ mod linked_hosts;
 #[cfg(target_os = "linux")]
 mod linux_window;
 mod local_page;
+mod loopback_frames;
+mod mcp_apps;
 mod media;
 mod mobile_terminal;
 mod onboarding;
 mod os;
+mod pasted_keys;
 #[cfg(test)]
 mod permissions;
+mod policy_cli;
 mod project_settings;
 mod project_sources;
 mod projects;
 mod providers;
 mod review;
+mod secret_provider;
 mod settings;
 mod sidebar;
 mod speech;
@@ -43,6 +49,7 @@ mod thread;
 mod tool_settings;
 mod updates;
 mod usage;
+mod visual_mcp;
 mod widgets;
 mod window;
 mod worktrees;
@@ -78,6 +85,8 @@ pub struct LaunchInfo {
     bench: Option<Bench>,
     /// This app as a fake ACP agent, for the benches and tests.
     fake_agent: Vec<String>,
+    /// The phone options are on (`features::phones`).
+    phones: bool,
 }
 
 #[tauri::command]
@@ -88,7 +97,8 @@ fn version() -> &'static str {
 #[tauri::command]
 fn launch(launch: State<Launch>) -> Result<LaunchInfo, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    Ok(LaunchInfo { bench: launch.bench, fake_agent: vec![exe.to_string_lossy().into_owned(), "--fake-agent".into()] })
+    let fake_agent = vec![exe.to_string_lossy().into_owned(), "--fake-agent".into()];
+    Ok(LaunchInfo { bench: launch.bench, fake_agent, phones: features::phones() })
 }
 
 /// The page calls this on its first frame on screen.
@@ -135,12 +145,28 @@ fn main() {
     #[cfg(target_os = "macos")]
     ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "linux")]
+    if matches!(args.as_slice(), [_, command, action, ..] if command == "browser" && action == "open") {
+        std::process::exit(if term::open_browser(&args[3..]) { 0 } else { 1 });
+    }
     let arg = |name: &str| args.iter().any(|arg| arg == name);
+    if args.get(1).is_some_and(|argument| argument == ipc::pull_requests::FLAG) {
+        return ipc::pull_requests::run();
+    }
     if args.get(1).is_some_and(|argument| argument == "--device-mcp") {
         return devices::mcp::run();
     }
     if args.get(1).is_some_and(|argument| argument == linked_hosts::mcp::FLAG) {
         return linked_hosts::mcp::run();
+    }
+    if args.get(1).is_some_and(|argument| argument == visual_mcp::FLAG) {
+        return visual_mcp::run();
+    }
+    if let Some(code) = linked_hosts::acp_bridge::cli(&args) {
+        std::process::exit(code);
+    }
+    if let Some(code) = desktop::auth_cli(&args).or_else(|| desktop::link_cli(&args)).or_else(|| desktop::workflow_cli(&args)).or_else(|| linked_hosts::name::cli(&args)) {
+        std::process::exit(code);
     }
     if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
         return bots::mcp::run();
@@ -148,7 +174,7 @@ fn main() {
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
-    if let Some(code) = doctor::cli::run(&args).or_else(|| diagnostics::cli::run(&args)) {
+    if let Some(code) = policy_cli::run(&args).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
         std::process::exit(code);
     }
     let bench = if arg("--bench-start") {
@@ -160,6 +186,11 @@ fn main() {
     } else {
         None
     };
+    let bench_home = bench.map(|_| ade_core::fake::bench_home());
+    if let Some(home) = &bench_home {
+        // SAFETY: startup is still single-threaded. This also isolates agent serve's peer registry.
+        unsafe { std::env::set_var("HOME", home.path()) };
+    }
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
     let mut context = tauri::generate_context!();
@@ -176,14 +207,17 @@ fn main() {
         // its own cache root, away from the user's profile and its lock.
         cef = cef.remote_debugging(RemoteDebugging::Port { port, allowed_origins: Vec::new() }).root_cache_path(cache);
     }
+    if let Some(home) = &bench_home {
+        cef = cef.root_cache_path(home.path().join("cef"));
+    }
     if bench.is_some() || debugging_port.is_some() {
         // A bench or test must not wait on a keychain prompt: macOS asks when another Chromium app owns "Chromium Safe Storage".
         cef = cef.secret_storage(tauri_runtime_cef::SecretStorage::Mock);
     }
     // Benches run on a store of their own, so they neither read the user's sessions nor write its layout. The end to
     // end tests give the app a home of their own.
-    let root = match bench {
-        Some(_) => std::env::temp_dir().join(format!("ade-bench-{}", std::process::id())),
+    let root = match &bench_home {
+        Some(home) => home.path().join(".agents/app"),
         None => std::env::home_dir().expect("a home directory").join(".agents").join("app"),
     };
     let instance = ade_core::instance::Launch { args: args[1..].to_vec(), cwd: std::env::current_dir().unwrap_or_default() };
@@ -211,6 +245,8 @@ fn main() {
     // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
     // Safe: as for PATH above. Children inherit it: the agent and the terminal see no repo either.
     unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", ade_core::workspace::git_ceiling(&root)) };
+    #[cfg(target_os = "linux")]
+    linux_window::load_fonts();
     #[cfg(target_os = "macos")]
     os::skip_window_restoration();
     if let Err(error) = std::fs::create_dir_all(&root) {
@@ -229,7 +265,20 @@ fn main() {
     let store = match ade_core::store::Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("ade: {error}");
+            eprintln!("ade: {}", ade_core::log::redact(&error));
+            if bench.is_none() && error.starts_with("Unrecognized or incomplete log ") {
+                // Do not initialise a replacement store, agents, integrations or
+                // the normal IPC surface when the index cannot be understood.
+                let window = &mut context.config_mut().app.windows[0];
+                window.url = tauri::WebviewUrl::App("startup-recovery.html".into());
+                window.width = 560.0;
+                window.height = 390.0;
+                window.title = "Agent recovery".into();
+                let result = tauri::Builder::default().runtime(cef).invoke_handler(tauri::generate_handler![window::quit]).run(context);
+                if result.is_ok() {
+                    return;
+                }
+            }
             std::process::exit(1);
         }
     };
@@ -243,6 +292,17 @@ fn main() {
         cef = cef.root_cache_path(cache);
     }
     let desktop = desktop::Desktop::new(desktop::Env::detect(&root), &instance.args, &instance.cwd);
+    if !store.policy.allows("desktop") {
+        eprintln!("Agent desktop is disabled by managed policy.");
+        std::process::exit(1);
+    }
+    secret_provider::configure(&store);
+    let clients = client_access::ClientAccess::open(&root);
+    if let Err(error) = clients.apply_policy(&store.policy) {
+        eprintln!("Cannot enforce managed client policy: {}", ade_core::log::redact(&error));
+        std::process::exit(1);
+    }
+    let automations = automations::Automations::open(&root, &store.policy);
     let linked_hosts = linked_hosts::LinkedHosts::open(&root, &store.policy);
     let builder = tauri::Builder::default().runtime(cef);
     #[cfg(target_os = "linux")]
@@ -250,6 +310,8 @@ fn main() {
     let app = builder
         .enable_macos_default_menu(false)
         .on_menu_event(desktop::menu_event)
+        .on_page_load(loopback_frames::on_page_load)
+        .on_permission_request(|webview, kind| window::permission(webview.label(), kind))
         .manage(desktop)
         .manage(linked_hosts)
         .manage(background::Background::default())
@@ -262,10 +324,10 @@ fn main() {
         .manage(ipc::Sessions::default())
         .manage(term::Terminals::default())
         .manage(files::Watches::default())
-        .manage(client_access::ClientAccess::open(&root))
+        .manage(clients)
         .manage(onboarding::Onboarding::default())
         .manage(devices::Devices::default())
-        .manage(automations::Automations::open(&root))
+        .manage(automations)
         .manage(bots::Bots::open(&root))
         .manage(file_preview::Editors::default())
         .manage(environments::Environments::default())
@@ -284,8 +346,10 @@ fn main() {
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
             os::on_notification_click(&handle)?;
             if bench.is_none() {
+                pasted_keys::start(root.clone());
                 browser::sweep_profiles(&handle);
                 desktop::start(&handle);
+                term::listen(&handle, &root);
                 if let Err(error) = widgets::register(&handle) {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
                 }
@@ -300,7 +364,9 @@ fn main() {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
                 }
                 forge::resume(&handle);
-                if let Err(error) = devices::listen_agents(&handle) {
+                if features::phones()
+                    && let Err(error) = devices::listen_agents(&handle)
+                {
                     eprintln!("ade: device tools unavailable: {}", ade_core::log::redact(&error.to_string()));
                 }
                 if let Err(error) = automations::start(&handle) {
@@ -362,6 +428,7 @@ fn main() {
                 client_access::stop(app);
                 onboarding::stop_all(app);
                 ade_core::store::settle();
+                window::settle();
             }
             _ => {}
         }),

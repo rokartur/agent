@@ -167,6 +167,30 @@ pub fn command(home: &Path, target: &str, asks: bool) -> Result<Command, String>
     Ok(command)
 }
 
+/// A preview is an explicit, separate action. No shell, configured forwards, interactive authentication or
+/// connection sharing. OpenSSH's stdio mode connects only to the loopback port selected by the owner.
+pub(crate) fn preview(home: &Path, target: &str, port: u16) -> Result<Command, String> {
+    valid_target(target)?;
+    let mut command = attach::isolated("ssh");
+    command.args(home_options(home, own_ssh_dir().map(PathBuf::as_path)));
+    for option in [
+        "BatchMode=yes",
+        "StrictHostKeyChecking=yes",
+        "ControlPath=none",
+        "ClearAllForwardings=yes",
+        "ForwardAgent=no",
+        "ForwardX11=no",
+        "PermitLocalCommand=no",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=10",
+        "ServerAliveCountMax=2",
+    ] {
+        command.args(["-o", option]);
+    }
+    command.args(["-T", "-W", &format!("127.0.0.1:{port}"), "--", target]);
+    Ok(command)
+}
+
 /// Why a run of `ssh` itself failed (it exits 255), in words that say what to do.
 pub fn failure(target: &str, reason: &str) -> String {
     let advice = if reason.contains("Host key verification failed") || reason.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
@@ -220,6 +244,12 @@ main </dev/null
 pub fn install_script() -> String {
     format!(
         r#"{FIND}main() {{
+  os=$(uname -s 2>/dev/null)
+  arch=$(uname -m 2>/dev/null)
+  case "$os:$arch" in
+    Linux:x86_64|Linux:aarch64|Linux:arm64|Darwin:arm64|Darwin:aarch64|Darwin:x86_64) ;;
+    *) echo "Unsupported Agent host ($os $arch). Choose macOS or Linux on arm64 or x86_64. Nothing was downloaded." >&2; exit 1 ;;
+  esac
   find_agent
   if [ ! -x "$bin" ]; then
     echo "Installing agent..."
@@ -329,6 +359,34 @@ mod tests {
             ]
         );
         assert!(discover(Path::new("/nonexistent")).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unsupported_hosts_are_rejected_before_download() {
+        let home = std::env::temp_dir().join(format!("ade-env-platform-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        for (name, script) in [("uname", r#"case "$1" in -s) echo "$OS_TEST";; -m) echo "$ARCH_TEST";; esac"#), ("curl", r#"echo attempted > "$HOME/download"; exit 1"#)] {
+            let path = home.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        for (os, arch) in [("FreeBSD", "x86_64"), ("Linux", "riscv64"), ("Darwin", "unknown")] {
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", &install_script()])
+                .env_clear()
+                .env("PATH", &home)
+                .env("HOME", &home)
+                .env("SHELL", "/bin/false")
+                .env("OS_TEST", os)
+                .env("ARCH_TEST", arch)
+                .output()
+                .unwrap();
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("Unsupported Agent host ({os} {arch})")));
+            assert!(!home.join("download").exists());
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -5,11 +5,13 @@
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Textarea } from "@rokartur/ui/textarea";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useHotkey } from "@tanstack/react-hotkeys";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Detail, type PullRequestRef } from "./forge-detail";
 import {
   forgeAct,
+  linkSession,
   forgeIssueCreate,
   forgeIssueTemplates,
   forgeQuery,
@@ -25,10 +27,12 @@ import {
   GROUPS,
   dragSelection,
   filterRows,
+  forgeOpensInApp,
   groupRows,
   isWeb,
   parseItemUrl,
   sortRows,
+  restoreView,
   viewOf,
   type Grouping,
   type Sorting,
@@ -36,7 +40,7 @@ import {
 import { ForgeLinkedItems } from "./forge-links";
 import { ConfirmBar, KindTab, Pick, useConfirmed } from "./forge-parts";
 import { TrackerPage, type Tracker } from "./forge-tracker";
-import { openLink } from "./ipc";
+import { openLink, projects as loadProjects, sessions, saveDraft, startInWorktree, startSession } from "./ipc";
 
 export type { PullRequestRef } from "./forge-detail";
 /** A pull request with the checkout it belongs to: the session's own when `dir` is empty. */
@@ -50,29 +54,44 @@ const STATES: [string, string][] = [
   ["all", "All"],
 ];
 
+// Reopening reuses the same tab object. Once it leaves the bounded history, its selection can be reclaimed.
+// A new tab for the same conversation starts at the list. Never put PR numbers into the saved layout.
+const selections = new WeakMap<object, { kind: ForgeKind; number: number }>();
+
 export function ForgePage({
   session,
   kind: first,
+  initialNumber,
+  historyKey,
+  active = true,
   close,
   project = "",
-  projects = [],
-  onWorkOn,
-  onExplain,
+  openSession,
 }: {
   session: string;
   kind: ForgeKind;
+  initialNumber?: number;
+  historyKey?: object;
+  active?: boolean;
   close: () => void;
   /** The session's project, which Linear teams and Jira projects are bound to. */
   project?: string;
-  /** Other projects whose pull requests and issues the list can show. */
-  projects?: string[];
-  onWorkOn?: (pr: WorkOn) => void;
-  onExplain?: (pr: WorkOn) => void;
+  openSession?: (id: string) => void;
 }) {
   const client = useQueryClient();
-  const [kind, setKind] = useState(first);
+  const [restore] = useState(() => historyKey && selections.get(historyKey));
+  const [kind, setKind] = useState(restore?.kind ?? first);
   const [source, setSource] = useState<Source>({ type: "host" });
   const [dir, setDir] = useState("");
+  const folders = useQuery({ queryKey: ["projects"], queryFn: loadProjects, enabled: !!openSession });
+  const threads = useQuery({ queryKey: ["sessions"], queryFn: sessions, enabled: !!openSession });
+  const local = (threads.data ?? []).filter((row) => !row.remote_cwd && !row.remote_host && row.project);
+  const projects = openSession
+    ? [...new Set([...(folders.data ?? []).map((entry) => entry.path), ...local.map((row) => row.project)])].filter(
+        (path) => path && path !== project,
+      )
+    : [];
+  const owner = dir ? local.find((row) => row.project === dir)?.id : session;
   const [text, setText] = useState("");
   const [state, setState] = useState("open");
   const [group, setGroup] = useState("");
@@ -80,10 +99,18 @@ export function ForgePage({
   const [label, setLabel] = useState("");
   const [grouping, setGrouping] = useState<Grouping>("review");
   const [sorting, setSorting] = useState<Sorting>("updated");
-  const [shown, setShown] = useState<number>();
+  const [shown, setShown] = useState<number | undefined>(restore?.number ?? initialNumber);
+  useEffect(() => {
+    if (!historyKey) return;
+    if (shown === undefined || source.type !== "host" || dir) selections.delete(historyKey);
+    else selections.set(historyKey, { kind, number: shown });
+  }, [historyKey, kind, shown, source.type, dir]);
   const [picked, setPicked] = useState<number[]>([]);
   const [filing, setFiling] = useState(false);
   const [viewName, setViewName] = useState("");
+  const [viewNote, setViewNote] = useState("");
+  const [pendingView, setPendingView] = useState<ForgeView>();
+  const [saving, setSaving] = useState(false);
   const drag = useRef<number | null>(null);
   const bulk = useConfirmed();
   const scope: ForgeScope = useMemo(() => (dir ? { project: dir } : { session }), [dir, session]);
@@ -103,6 +130,9 @@ export function ForgePage({
   const groups = groupRows(rows, prs ? grouping : "none");
   const order = groups.flatMap((each) => each.rows.map((row) => row.number));
   const pick = (next: ForgeKind) => {
+    setViewName("");
+    setViewNote("");
+    setPendingView(undefined);
     setKind(next);
     setSource({ type: "host" });
     setShown(undefined);
@@ -111,17 +141,20 @@ export function ForgePage({
   };
   const term = repo.data?.term || "pull request";
 
+  const copyNumber = () => {
+    if (shown !== undefined) void navigator.clipboard.writeText(`#${shown}`);
+  };
+  useHotkey("Mod+Shift+K", copyNumber, {
+    enabled: active && shown !== undefined,
+    ignoreInputs: false,
+    conflictBehavior: "allow",
+  });
   // Escape drops the selection; mod+shift+K, or the command behind `ade:forge-copy-number`, copies the open number.
   useEffect(() => {
-    const copy = () => {
-      if (shown !== undefined) void navigator.clipboard.writeText(`#${shown}`);
-    };
+    if (!active) return;
+    const copy = copyNumber;
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") setPicked([]);
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        copy();
-      }
     };
     const up = () => {
       drag.current = null;
@@ -134,28 +167,54 @@ export function ForgePage({
       window.removeEventListener("pointerup", up);
       window.removeEventListener("ade:forge-copy-number", copy);
     };
-  }, [shown]);
+  }, [active, shown]);
 
   const views = (settings.data?.views ?? []).filter((view) => view.kind === kind);
+  const selectedView = views.find((view) => view.name === viewName.trim());
   const apply = (view: ForgeView) => {
-    setState(view.state || "open");
-    setText(view.search);
-    setAuthor(view.author);
-    setLabel(view.label);
-    setGroup(GROUPS.includes(view.group) ? view.group : "");
-    setGrouping(view.group === "author" || view.group === "none" ? view.group : "review");
-    setSorting((["updated", "number", "title"] as const).find((each) => each === view.sort) ?? "updated");
+    const available = STATES.some(([value]) => value === view.state && (prs || value !== "merged"));
+    setState(available ? view.state : "open");
+    setViewName(view.name);
+    setViewNote("");
+    setPicked([]);
+    setShown(undefined);
+    setPendingView(view);
   };
-  const saveViews = async (next: ForgeView[]) => {
-    if (!settings.data) return;
-    client.setQueryData(["forge-settings"], await forgeSettingsSave({ ...settings.data, views: next }));
-  };
-  const saveView = async () => {
+  // State selects a different server query. Check author and label against the
+  // requested list, never the state the user just left or an empty loading page.
+  useEffect(() => {
+    if (!pendingView || list.isFetching) return;
+    setPendingView(undefined);
+    if (!list.data) {
+      setViewNote("Could not check the saved filters. Refresh the list and choose the view again.");
+      return;
+    }
+    const restored = restoreView(pendingView, list.data);
+    if (pendingView.state && pendingView.state !== state) restored.dropped.unshift("state");
+    setText(pendingView.search);
+    setAuthor(restored.author);
+    setLabel(restored.label);
+    setGroup(restored.group);
+    setGrouping(restored.grouping);
+    setSorting(restored.sort);
+    setViewNote(restored.dropped.length ? "Skipped unavailable filters: " + restored.dropped.join(", ") + "." : "");
+  }, [pendingView, list.data, list.isFetching, state]);
+  const saveView = async (remove = false) => {
+    if (!settings.data || saving) return;
     const view = viewOf(viewName, kind, { text, state, author, label, group }, grouping, sorting);
     if (!view.name) return;
-    const others = (settings.data?.views ?? []).filter((each) => !(each.kind === kind && each.name === view.name));
-    await saveViews([...others, view]);
-    setViewName("");
+    const others = settings.data.views.filter((each) => !(each.kind === kind && each.name === view.name));
+    setSaving(true);
+    try {
+      const updated = await forgeSettingsSave({ ...settings.data, views: remove ? others : [...others, view] });
+      client.setQueryData(["forge-settings"], updated);
+      setViewName("");
+      setViewNote(remove ? "View deleted." : selectedView ? "View updated." : "View saved.");
+    } catch (error) {
+      setViewNote(String(error));
+    } finally {
+      setSaving(false);
+    }
   };
 
   // One question for the whole selection: Rust asks for each row, and each row closes with its own token.
@@ -201,8 +260,7 @@ export function ForgePage({
     picked: picked.includes(row.number),
     open: (event: React.MouseEvent) => {
       if (event.shiftKey) return;
-      if (dir) {
-        // Another project's row has no session to read it in: it opens on its host, or starts work on it.
+      if (!owner || (prs && !forgeOpensInApp(event, settings.data ?? { pr_links_open_in_app: true }))) {
         if (isWeb(row.url)) void openLink(session, row.url);
         return;
       }
@@ -219,7 +277,28 @@ export function ForgePage({
       if (drag.current !== null) setPicked(dragSelection(order, drag.current, row.number));
     },
   });
-  const withDir = (send?: (pr: WorkOn) => void) => send && ((pr: PullRequestRef) => send({ ...pr, dir }));
+  const handoff = useMutation({
+    mutationFn: async ({ pr, work }: { pr: WorkOn; work: boolean }) => {
+      const target = pr.dir || project;
+      if (!target) throw new Error("Open a local project first.");
+      if (work && !pr.revision) throw new Error("Reload the pull request to get its head commit.");
+      const id = work ? await startInWorktree(target, null, pr.revision) : await startSession([], target);
+      const text = work
+        ? `Work on pull request #${pr.number}: ${pr.title}`
+        : `Explain pull request #${pr.number}: ${pr.title}. Summarize the changes and flag risks. Do not edit files.`;
+      await saveDraft(id, [text, pr.url, `Branch ${pr.head} into ${pr.base}.`].join("\n"));
+      await linkSession(id, "pull_requests", pr.number);
+      return id;
+    },
+    onSuccess: (id) => openSession?.(id),
+    onSettled: async () => {
+      await Promise.all(["sidebar", "sessions"].map((key) => client.invalidateQueries({ queryKey: [key] })));
+    },
+  });
+  const start = (work: boolean) =>
+    openSession && !handoff.isPending
+      ? (pr: PullRequestRef) => handoff.mutate({ work, pr: { ...pr, dir } })
+      : undefined;
   const authors = [...new Set(all.map((row) => row.author))].filter(Boolean).sort();
   const labels = [...new Set(all.flatMap((row) => row.labels))].sort();
   const trackers: Tracker[] = [
@@ -358,23 +437,19 @@ export function ForgePage({
               value={viewName}
               onChange={(event) => setViewName(event.target.value)}
             />
-            <Button variant="ghost" disabled={!viewName.trim() || !settings.data} onClick={() => void saveView()}>
-              Save view
+            <Button
+              variant="ghost"
+              disabled={!viewName.trim() || !settings.data || saving || !!pendingView}
+              onClick={() => void saveView()}
+            >
+              {selectedView ? "Update view" : "Save view"}
             </Button>
-            {views.some((view) => view.name === viewName.trim()) && (
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  void saveViews(
-                    (settings.data?.views ?? []).filter(
-                      (view) => !(view.kind === kind && view.name === viewName.trim()),
-                    ),
-                  )
-                }
-              >
+            {selectedView && (
+              <Button variant="ghost" disabled={saving || !!pendingView} onClick={() => void saveView(true)}>
                 Delete view
               </Button>
             )}
+            {viewNote && <span role="status">{viewNote}</span>}
             {repo.data?.blocked && <span className="text-warning">{repo.data.blocked}</span>}
             {picked.length > 0 && (
               <span role="group" aria-label="Selection" className="ml-auto flex items-center gap-2">
@@ -389,6 +464,12 @@ export function ForgePage({
             )}
           </div>
           <ConfirmBar state={bulk} />
+          {handoff.isPending && <p role="status">Preparing the pull request thread…</p>}
+          {handoff.isError && (
+            <p role="alert" className="text-sm text-danger">
+              {String(handoff.error)}
+            </p>
+          )}
           {/* The session's own links, with the watch on each pull request; another repository's rows have none. */}
           {!dir && (
             <ForgeLinkedItems
@@ -437,17 +518,17 @@ export function ForgePage({
                   </div>
                 ))}
               </nav>
-              {shown !== undefined && (
+              {shown !== undefined && owner && (
                 <Detail
-                  key={`${kind}-${shown}`}
-                  session={session}
+                  key={`${owner}-${kind}-${shown}`}
+                  session={owner}
                   kind={kind}
                   number={shown}
                   rows={all}
                   settings={settings.data}
                   open={setShown}
-                  onWorkOn={withDir(onWorkOn)}
-                  onExplain={withDir(onExplain)}
+                  onWorkOn={start(true)}
+                  onExplain={start(false)}
                 />
               )}
             </div>
