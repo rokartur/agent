@@ -98,6 +98,14 @@ test("Antigravity takes several accounts, and Agent's CLI reads them in their or
     await region.getByRole("button", { name: "Add account", exact: true }).click();
     await expect(region.getByRole("button", { name: `Show ${name}`, exact: true })).toBeVisible();
   }
+  // Nobody signed in to them yet, so Agent's CLI keeps to agy's own sign-in.
+  expect(existsSync(join(home, ".agents", "antigravity.json"))).toBe(false);
+  for (const name of ["work", "home"]) {
+    const profile = join(home, ".agents", "app", "accounts", "Antigravity", name, "antigravity-acp");
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(join(profile, "antigravity-oauth-token"), "fixture");
+  }
+  await invoke(page, "provider_status", { id: "antigravity", account: "work", refresh: true, loadModels: false });
   const names = () => json("antigravity.json").accounts.map((account: { name: string }) => account.name);
   await expect.poll(() => names().slice(0, 2)).toEqual(["work", "home"]);
 

@@ -212,7 +212,7 @@ fn shared(store: &Store) -> Vec<Value> {
         }
         let Ok(selected) = profile(store, name) else { continue };
         // Neither a sign-in Antigravity refused nor one the user left halfway may take the place of agy's own.
-        if refused(&root, &selected.method) || name.is_empty() && personal(&selected.method) && !signed_in(&root) {
+        if refused(&root, &selected.method) || personal(&selected.method) && !signed_in(&root) {
             continue;
         }
         // A key account without its key cannot answer.
@@ -336,6 +336,13 @@ mod tests {
         store.set_key(None, &["providers", ID, "account:key"], Some(json!({"method": GEMINI, "key": "keychain:gemini-two"}))).unwrap();
         store.set_key(None, &["providers", ID, "account:bare"], Some(json!({"method": GEMINI}))).unwrap();
         sync(&store);
+        assert_eq!(names(&read()), ["key", "agy"], "an account nobody signed in to cannot answer");
+        for name in ["home", "work"] {
+            let root = directory(&store, name).unwrap();
+            profile(&store, name).unwrap().write_settings(&root).unwrap();
+            std::fs::write(root.join("antigravity-acp/antigravity-oauth-token"), "fixture").unwrap();
+        }
+        sync(&store);
         let file = read();
         assert_eq!(names(&file), ["work", "home", "key", "agy"]);
         assert_eq!((&file["accounts"][0]["personal"], &file["accounts"][2]["key"]), (&json!(true), &json!("keychain:gemini-two")));
@@ -358,7 +365,6 @@ mod tests {
         verified(&store, "", Some("a later sign-in"));
         assert!(unproven(&store, "").is_none());
         // Nor does a named account whose sign-in was refused.
-        profile(&store, "work").unwrap().write_settings(&directory(&store, "work").unwrap()).unwrap();
         unverified(&store, "work").unwrap();
         sync(&store);
         assert_eq!(names(&read()), ["home", "key", "Default", "agy"]);

@@ -10,7 +10,9 @@ impl Client {
 
     /// The live catalog and one error per list that failed, saved to the cache when complete; the catalog in use stays as it is.
     pub fn fetch_catalog(&self) -> (Vec<Model>, Vec<String>) {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        // An account removed in the app must not start agy once more to list its models.
+        self.load_antigravity(&mut state);
         let show_router = state.accounts.iter().any(|a| a.provider == "openrouter");
         let mut custom_providers = state.custom_providers.clone();
         // A saved key is enough to use a preset; `custom_providers` need not name it.

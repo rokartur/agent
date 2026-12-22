@@ -175,8 +175,8 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `uiblock` | elementy bloku ```ui | 16 |
 | `harness` | API skryptów Workflow i Code | 19 |
 | `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 105 |
-| `doc` | sekcje dokumentacji CLI | 131 |
-| razem | wszystkie klucze | 2211 |
+| `doc` | sekcje dokumentacji CLI | 132 |
+| razem | wszystkie klucze | 2212 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)

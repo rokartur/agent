@@ -117,6 +117,8 @@ export function useVisits(list: SessionInfo[] | undefined) {
     queryFn: () => archivedSession(current!),
     enabled: fromArchive,
     retry: false,
+    // Rust answers it, so it runs offline too.
+    networkMode: "always",
   });
   const last = useRef<SessionInfo>(undefined);
   const found = selected ?? (fromArchive ? archived.data : undefined);

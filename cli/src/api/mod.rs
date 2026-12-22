@@ -752,7 +752,10 @@ impl Client {
     /// would happen twice, so only the next turn moves.
     fn send_to_agy(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
         let profile = if let Secret::Agy(profile) = &account.secret { profile.clone() } else { antigravity::Profile::default() };
+        let used: Vec<_> = self.state.lock().unwrap().accounts.iter().filter_map(|a| if let Secret::Agy(profile) = &a.secret { Some(profile.clone()) } else { None }).collect();
         let mut agy = self.agy.lock().unwrap();
+        // A process of a removed account ends here; the others keep their conversations.
+        agy.retain(|(running, _)| *running == profile || used.contains(running));
         let at = match agy.iter().position(|(running, _)| *running == profile) {
             Some(at) => at,
             None => {
