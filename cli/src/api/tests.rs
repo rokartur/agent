@@ -1606,10 +1606,10 @@ fn antigravity_accounts_come_from_their_own_file_and_never_reach_accounts_json()
     let rows: Vec<_> = client.accounts().into_iter().map(|a| (a.provider, a.name, a.oauth)).collect();
     let saved = std::fs::read_to_string(accounts::path(&home)).unwrap();
     std::fs::write(accounts::antigravity_path(&home), json!({"enabled": false, "accounts": file["accounts"]}).to_string()).unwrap();
-    client.reload_device_accounts().unwrap();
-    let off = client.accounts();
+    // The next request already heeds the app's switch, without a sync.
     let gem = Model { id: "antigravity/gem".into(), provider: "antigravity".into(), ..Model::default() };
     let refused = client.choose(&gem, false, &mut |_| {}).err().unwrap();
+    let off = client.accounts();
     let unmovable = [client.remove("antigravity", "Work"), client.move_account("antigravity", "Work", false)];
     std::fs::remove_dir_all(&home).ok();
     assert!(refused.contains("turned off"), "{refused}");
@@ -1619,6 +1619,49 @@ fn antigravity_accounts_come_from_their_own_file_and_never_reach_accounts_json()
     let row = |provider: &str, name: &str, oauth| (provider.to_string(), name.to_string(), oauth);
     assert_eq!(rows, [row("antigravity", "Work", true), row("antigravity", "agy", true), row("groq", "groq", false), row("antigravity", "Key", false)]);
     assert!(!saved.contains("antigravity"), "{saved}");
+}
+
+#[test]
+fn an_antigravity_account_removed_in_the_app_gets_no_further_request() {
+    let home = std::env::temp_dir().join(format!("agent-agy-removed-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    let write = |names: &[&str]| {
+        let accounts: Vec<_> = names.iter().map(|name| json!({"name": name, "home": format!("/profiles/{name}")})).collect();
+        std::fs::write(accounts::antigravity_path(&home), json!({"enabled": true, "accounts": accounts}).to_string()).unwrap();
+    };
+    write(&["work", "home"]);
+    let client = Client::new(&home).unwrap();
+    let gem = Model { id: "antigravity/gem".into(), provider: "antigravity".into(), ..Model::default() };
+    let next = || match client.choose(&gem, false, &mut |_| {}) {
+        Ok(Choice::Use(account)) => account.name,
+        _ => panic!("expected an account"),
+    };
+    let before = next();
+    write(&["home"]);
+    let after = next();
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!((before.as_str(), after.as_str()), ("work", "home"));
+}
+
+#[test]
+fn a_limit_of_a_replaced_login_does_not_count_for_the_new_one() {
+    let home = std::env::temp_dir().join(format!("agent-replaced-login-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    std::fs::remove_dir_all(&home).ok();
+    let keyed = |key: &str| Account { provider: "groq".into(), name: "work".into(), secret: Secret::ApiKey(key.into()) };
+    let signed = |access: &str, id: &str| {
+        let tokens = oauth::Tokens { access: access.into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(id.into()) };
+        Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }
+    };
+    let limited = || client.state.lock().unwrap().limited.len();
+    client.reload(vec![keyed("new"), signed("fresh", "uuid-b")]);
+    client.limit(&keyed("old"), LIMITED_FOR);
+    client.limit(&signed("a", "uuid-a"), LIMITED_FOR);
+    assert_eq!(limited(), 0);
+    client.limit(&keyed("new"), LIMITED_FOR);
+    // Tokens refreshed during the request are the same login.
+    client.limit(&signed("stale", "uuid-b"), LIMITED_FOR);
+    assert_eq!(limited(), 2);
 }
 
 #[test]

@@ -488,3 +488,14 @@ fn the_skill_list_distinguishes_plugin_and_directory_namespaces() {
     write(&settings_path(&dirs.home), r#"{"disabled_plugins":["ledger"]}"#);
     assert_eq!(names(), ["billing:check"]);
 }
+
+#[test]
+fn antigravity_counts_as_an_account_source_only_while_it_is_on() {
+    let dirs = dirs();
+    let path = dirs.home.join(".agents/antigravity.json");
+    assert!(!super::antigravity_shared(&dirs.home));
+    write(&path, r#"{"enabled": false, "accounts": [{"name": "work"}]}"#);
+    assert!(!super::antigravity_shared(&dirs.home));
+    write(&path, r#"{"enabled": true, "accounts": [{"name": "work"}]}"#);
+    assert!(super::antigravity_shared(&dirs.home));
+}

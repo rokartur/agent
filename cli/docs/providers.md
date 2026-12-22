@@ -18,7 +18,7 @@ See `PROVIDERS` and `PRESETS` in `api/models.rs` for the live built-in provider 
 
 `~/.agents/accounts.json` (`api/accounts.rs`): every saved account in priority order per provider, with its secret. `/account` lists them in that order and Shift+↑↓ moves the selected one (`Client::move_account`). Writes go through a 0600 temp file and a rename, under `<path>.lock`, so two agent processes saving at once keep each other's accounts. OpenRouter and the custom providers fall back to their environment key when no key is saved. OpenRouter's models appear only with a key. Anthropic uses accounts saved through `/login`.
 
-An API key saved under a `PRESETS` name, such as `"openai": [{"name": "work", "type": "api_key", "key": "…"}]`, turns that provider on without a `custom_providers` entry. `/login` and ADE's Settings → Providers write these. Several keys of one provider fail over in order like other accounts, and each lists its own models.
+An API key saved under a `PRESETS` name, such as `"openai": [{"name": "work", "type": "api_key", "key": "…"}]`, turns that provider on without a `custom_providers` entry. `/login` and ADE's Settings → Providers write these. Several keys of one provider fail over in order like other accounts, and each lists its own models. A `custom_providers` entry of the same name keeps its own `base_url`, and the saved keys go there.
 
 OAuth accounts report subscription windows (5h, 7d) in percent; `/usage` and `/account` show them. API keys have none.
 
@@ -37,6 +37,8 @@ Antigravity's models run through Google's `agy acp` (`api/antigravity.rs`), neve
 - `home` is the account's own profile folder. An entry without it is the sign-in of `agy` itself.
 - `key` is a `keychain:<service>` or `op://…` reference, never a key. The CLI reads it when it starts `agy` and gives it to that process only.
 - `"enabled": false` hides Antigravity's models.
+
+The CLI reads the file again before each Antigravity request, so a removed account or a turned-off provider counts from the next one.
 
 A turn that runs out of quota before it streamed or ran anything continues on the next account. Otherwise the account counts as limited for `AGY_LIMITED_FOR` and the next message goes to another one.
 

@@ -250,11 +250,11 @@ impl Probe {
             return;
         }
         if let Some(Ok(method)) = &self.target.antigravity_auth
-            && super::antigravity_auth::personal(method)
+            && let root = self.target.env.iter().find(|(name, _)| name == "GEMINI_HOME").map(|(_, root)| PathBuf::from(root))
+            && (super::antigravity_auth::personal(method) || root.as_ref().is_some_and(|root| super::antigravity_auth::refused(root, method)))
         {
             // As in T3 Code: without a sign-in in the profile, the account is not checked rather than signed out.
-            let root = self.target.env.iter().find(|(name, _)| name == "GEMINI_HOME").map(|(_, root)| PathBuf::from(root));
-            if root.is_some_and(|root| super::antigravity_auth::signed_in(&root)) {
+            if super::antigravity_auth::personal(method) && root.is_some_and(|root| super::antigravity_auth::signed_in(&root)) {
                 return self.signed(Ok(Auth { state: AuthState::SignedIn, method: "Google account".into(), ..Auth::default() }), "");
             }
             self.unchecked = true;

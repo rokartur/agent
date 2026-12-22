@@ -397,6 +397,11 @@ pub async fn provider_routing(store: tauri::State<'_, std::sync::Mutex<ade_core:
     Ok(view)
 }
 
+/// Whether the app shares Antigravity accounts with Agent CLI; turned off, its file still lists them.
+fn antigravity_shared(home: &std::path::Path) -> bool {
+    files::read(&home.join(".agents/antigravity.json")).is_ok_and(|file| file["enabled"] == true && file["accounts"].as_array().is_some_and(|list| !list.is_empty()))
+}
+
 /// Whether Agent CLI has an account to run on: a saved one, or, when it has none, a provider that takes its key from
 /// the environment, which only the CLI can check.
 pub(crate) fn saved_sign_in() -> crate::providers::Auth {
@@ -407,7 +412,7 @@ pub(crate) fn saved_sign_in() -> crate::providers::Auth {
     let accounts = view.accounts.len();
     let elsewhere = || {
         let custom = files::read(&settings_path(&home)).is_ok_and(|settings| settings["custom_providers"].as_array().is_some_and(|list| !list.is_empty()));
-        custom || std::env::var_os("OPENROUTER_API_KEY").is_some_and(|key| !key.is_empty()) || home.join(".agents/antigravity.json").is_file()
+        custom || std::env::var_os("OPENROUTER_API_KEY").is_some_and(|key| !key.is_empty()) || antigravity_shared(&home)
     };
     match accounts {
         0 if elsewhere() => Auth::default(),

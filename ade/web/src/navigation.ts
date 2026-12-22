@@ -121,7 +121,9 @@ export function useVisits(list: SessionInfo[] | undefined) {
   const last = useRef<SessionInfo>(undefined);
   const found = selected ?? (fromArchive ? archived.data : undefined);
   // Until the archive answers, the session on screen stays there.
-  const waiting = fromArchive && archived.isPending ? last.current : undefined;
+  // An empty answer kept from an earlier look does not count while a new one runs.
+  const missing = archived.data === null && !archived.isFetching;
+  const waiting = fromArchive && !archived.data && !missing && !archived.isError ? last.current : undefined;
   const session = current === null ? undefined : (found ?? waiting ?? list?.find(restorable));
   useEffect(() => {
     last.current = session;
@@ -140,7 +142,7 @@ export function useVisits(list: SessionInfo[] | undefined) {
     drop(selected.id);
   }, [selected, drop]);
   // Deleted, or no longer archived: Back passes over it.
-  const gone = fromArchive && archived.data === null ? current : undefined;
+  const gone = fromArchive && missing ? current : undefined;
   useEffect(() => {
     if (gone) drop(gone);
   }, [gone, drop]);

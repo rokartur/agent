@@ -97,18 +97,37 @@ impl Profile {
     }
 }
 
-/// In a profile while no session has answered since its last sign-in on the welcome page.
+/// In a profile while no session has answered since its last sign-in on the welcome page; it holds when that was.
 const UNVERIFIED: &str = "ade-unverified";
 
 /// Marks `account`'s new sign-in as unproven until `verified`: Google can accept an account Antigravity refuses.
 pub(crate) fn unverified(store: &Store, account: &str) -> Result<(), String> {
-    std::fs::write(directory(store, account)?.join(UNVERIFIED), "").map_err(|e| format!("Cannot write the Antigravity profile: {e}"))
+    std::fs::write(directory(store, account)?.join(UNVERIFIED), ade_core::store::now_ms().to_string()).map_err(|e| format!("Cannot write the Antigravity profile: {e}"))
 }
 
-pub(super) fn verified(store: &Store, account: &str) {
-    if let Ok(root) = directory(store, account) {
+/// The sign-in of `account` that no session has answered yet, None when there is none.
+pub(super) fn unproven(store: &Store, account: &str) -> Option<String> {
+    let method = profile(store, account).ok()?.method;
+    std::fs::read_to_string(directory(store, account).ok()?.join(UNVERIFIED)).ok().filter(|_| signs_in(&method))
+}
+
+/// A session answered that started while `sign_in` was the unproven one: a later sign-in stays unproven.
+pub(super) fn verified(store: &Store, account: &str, sign_in: Option<&str>) {
+    if sign_in.is_some()
+        && unproven(store, account).as_deref() == sign_in
+        && let Ok(root) = directory(store, account)
+    {
         let _ = std::fs::remove_file(root.join(UNVERIFIED));
     }
+}
+
+fn signs_in(method: &str) -> bool {
+    matches!(method, PERSONAL | ENTERPRISE)
+}
+
+/// Whether the profile at `root` holds a sign-in of `method` that no session has answered yet.
+pub(super) fn refused(root: &std::path::Path, method: &str) -> bool {
+    signs_in(method) && root.join(UNVERIFIED).exists()
 }
 
 /// Whether agy keeps a Google sign-in in the profile at `root`, the token files its versions write there, and no
@@ -192,8 +211,8 @@ fn shared(store: &Store) -> Vec<Value> {
             continue;
         }
         let Ok(selected) = profile(store, name) else { continue };
-        // A sign-in the user left halfway must not take the place of agy's own.
-        if name.is_empty() && personal(&selected.method) && !signed_in(&root) {
+        // Neither a sign-in Antigravity refused nor one the user left halfway may take the place of agy's own.
+        if refused(&root, &selected.method) || name.is_empty() && personal(&selected.method) && !signed_in(&root) {
             continue;
         }
         // A key account without its key cannot answer.
@@ -219,7 +238,7 @@ pub(super) fn sign_in(store: &Store, account: &str, action: AuthAction) -> Resul
         return Err("Enable Antigravity first.".into());
     }
     let selected = profile(store, account)?;
-    if !matches!(selected.method.as_str(), PERSONAL | ENTERPRISE) {
+    if !signs_in(&selected.method) {
         return Err("This method uses the configured key or application default credentials at session start.".into());
     }
     let (mut cmd, mut launch) = agents::launch(&store.settings(None), &["agy".into(), "acp".into()], Some(account), &store.accounts());
@@ -331,7 +350,19 @@ mod tests {
         unverified(&store, "").unwrap();
         sync(&store);
         assert_eq!(names(&read()), ["work", "home", "key", "agy"], "nor does one no session answered");
-        verified(&store, "");
+        let first = unproven(&store, "");
+        std::fs::write(default.join(UNVERIFIED), "a later sign-in").unwrap();
+        verified(&store, "", first.as_deref());
+        verified(&store, "", None);
+        assert!(unproven(&store, "").is_some(), "an answer to an earlier sign-in proves nothing about this one");
+        verified(&store, "", Some("a later sign-in"));
+        assert!(unproven(&store, "").is_none());
+        // Nor does a named account whose sign-in was refused.
+        profile(&store, "work").unwrap().write_settings(&directory(&store, "work").unwrap()).unwrap();
+        unverified(&store, "work").unwrap();
+        sync(&store);
+        assert_eq!(names(&read()), ["home", "key", "Default", "agy"]);
+        verified(&store, "work", unproven(&store, "work").as_deref());
         store.set_key(None, &["providers", "disabled"], Some(json!([ID]))).unwrap();
         sync(&store);
         assert_eq!((names(&read()), read()["enabled"] == false), (["work", "home", "key", "bare", "Default", "agy"].iter().filter(|n| **n != "bare").map(|n| n.to_string()).collect(), true));
