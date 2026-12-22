@@ -174,6 +174,8 @@ function analysis(prompt) {
   return { findings, routines: [], summary: "Notes for Lighthouse." };
 }
 
+// The app is gone: the tools' server must not keep this alive.
+process.stdin.once("end", () => process.exit());
 createInterface({ input: process.stdin }).on("line", (line) => {
   let message;
   try {
