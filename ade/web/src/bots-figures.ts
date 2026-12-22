@@ -1,52 +1,154 @@
-// The bots' figures: ADE's own drawings, one family made of Agent's mark. The mark is a head with three bars that fade
-// behind it; a bot is that head stood upright, with a face, and the bars fade under it as its body. Every figure has
-// the same body, so its head and face tell it apart at 14 px. A bot's `avatar` number picks the head and the color.
+// The bots' figures: ADE's own drawings. A bot is one soft body in one color with two eyes, so it reads at 14 px. A
+// body is kept as its distance from the middle in every direction, which lets any body flow into any other: a bot
+// that works becomes Agent's mark, one that asks a speech bubble, one that failed a puddle (`bots-motion.ts`). A
+// bot's `avatar` number picks the body it has at rest and the color.
 
-/** The part of the drawing a figure shows, tight around it, so a small one loses no room. */
-export const VIEW = "1.5 1.75 21 21";
-/** The bars of the body, under a head that ends at 15. Each fades as in the mark. */
-export const BARS = [
-  { y: 15, opacity: 0.75 },
-  { y: 17.5, opacity: 0.5 },
-  { y: 20, opacity: 0.25 },
-] as const;
+/** The drawing's box. A move may leave it for a moment. */
+export const VIEW = "0 0 24 24";
+/** Where the distances are measured from. */
+export const MIDDLE = 12;
+/** One distance every 3 degrees, clockwise from the top. */
+const RAYS = 120;
 
-/** Faces look a little to the right, where the mark points and where a bot's name stands. */
-const FACES = {
-  tall: "M8.6 8.9a1.2 1.2 0 0 1 2.4 0v2.7a1.2 1.2 0 0 1-2.4 0zM13.8 8.9a1.2 1.2 0 0 1 2.4 0v2.7a1.2 1.2 0 0 1-2.4 0z",
-  round: "M8 10.5a1.7 1.7 0 0 1 3.4 0a1.7 1.7 0 0 1-3.4 0zM13.6 10.5a1.7 1.7 0 0 1 3.4 0a1.7 1.7 0 0 1-3.4 0z",
-  visor: "M8.7 9h7.6a1.5 1.5 0 0 1 0 3h-7.6a1.5 1.5 0 0 1 0-3z",
-  one: "M10.3 10.3a2.5 2.5 0 0 1 5 0a2.5 2.5 0 0 1-5 0z",
-  /** A shell's prompt. */
-  prompt: "M7.7 7.4 9.1 6.1 13 9.9 9.1 13.7 7.7 12.4 10.2 9.9zM13.2 11.8h4v1.9h-4z",
-} as const;
-/** The eyes of a paused bot. */
-export const ASLEEP = "M8 10.2h3.4v1.5h-3.4zM13.4 10.2h3.4v1.5h-3.4z";
+type Point = readonly [x: number, y: number];
+/** Distances from the middle to the edge. */
+export type Body = readonly number[];
 
-const DRAWINGS = {
-  agent: { head: "M4.5 9.5 12 3l7.5 6.5V15h-15z", face: "tall" },
-  ghost: { head: "M4.5 11a7.5 7.5 0 0 1 15 0v4h-15z", face: "tall" },
-  terminal: { head: "M4.5 4.5h15V15h-15z", face: "prompt" },
-  cat: { head: "M4.5 3 9 6.5h6L19.5 3v12h-15z", face: "tall" },
-  robot: { head: "M4.5 6.5h6.5v-3h2v3h6.5V15h-15z", face: "round" },
-  bull: {
-    head: "M2.5 3.5C3 6 4.5 6.5 6.5 6.5h11c2 0 3.5-.5 4-3 .8 3.2-.3 5-2 5.7V15h-15V9.2c-1.7-.7-2.8-2.5-2-5.7z",
-    face: "round",
-  },
-  hat: { head: "M7.5 3h9v3.5h4.5v2h-1.5V15h-15V8.5H3v-2h4.5z", face: "tall" },
-  bunny: { head: "M6 2.5h3v4.5h6V2.5h3v4.5l1.5 1.5V15h-15V8.5L6 7z", face: "tall" },
-  crown: { head: "M4.5 4 8.25 7 12 3.5 15.75 7l3.75-3v11h-15z", face: "round" },
-  visor: { head: "M8.5 4h7l4 4.5V15h-15V8.5z", face: "visor" },
-  fin: { head: "M4.5 10C6 5.5 11 3 19.5 3v12h-15z", face: "one" },
-  cloud: {
-    head: "M4.5 9.5a3.7 3.7 0 0 1 4-3.8 4.2 4.2 0 0 1 7.4.3 3.7 3.7 0 0 1 3.6 3.7V15h-15z",
-    face: "tall",
-  },
-} as const satisfies Record<string, { head: string; face: keyof typeof FACES }>;
+const turn = (index: number, of: number) => (index / of) * 2 * Math.PI;
 
-export type Drawing = keyof typeof DRAWINGS;
-export const DRAWING_NAMES = Object.keys(DRAWINGS) as Drawing[];
-/** By name, in both themes: enough contrast for the white face, and with a white and a near-black panel. */
+/** An ellipse; above 2, `square` flattens its sides towards a box with round corners. */
+function oval(x: number, y: number, width: number, height = width, square = 2): Point[] {
+  const bend = (value: number) => Math.sign(value) * Math.abs(value) ** (2 / square);
+  return Array.from({ length: 72 }, (_, index) => {
+    const at = turn(index, 72);
+    return [x + width * bend(Math.sin(at)), y - height * bend(Math.cos(at))];
+  });
+}
+
+/** How far the ray at `angle` goes until it leaves the outline for good; 0 when it never meets it. */
+function reach(outline: readonly Point[], angle: number): number {
+  const [dx, dy] = [Math.sin(angle), -Math.cos(angle)];
+  let far = 0;
+  for (const [index, [ax, ay]] of outline.entries()) {
+    const [bx, by] = outline[(index + 1) % outline.length]!;
+    const [ex, ey] = [bx - ax, by - ay];
+    const cross = dx * ey - dy * ex;
+    if (Math.abs(cross) < 1e-9) continue;
+    const [px, py] = [ax - MIDDLE, ay - MIDDLE];
+    const along = (px * ey - py * ex) / cross;
+    const between = (px * dy - py * dx) / cross;
+    if (between >= -1e-9 && between <= 1 + 1e-9) far = Math.max(far, along);
+  }
+  return far;
+}
+
+/** The parts as one body, its corners rounded `soft` times. */
+function body(soft: number, ...parts: Point[][]): Body {
+  let rays = Array.from({ length: RAYS }, (_, index) =>
+    Math.max(...parts.map((outline) => reach(outline, turn(index, RAYS)))),
+  );
+  for (let round = 0; round < soft; round++)
+    rays = rays.map((ray, index) => (rays[(index + RAYS - 1) % RAYS]! + 2 * ray + rays[(index + 1) % RAYS]!) / 4);
+  return rays;
+}
+
+/** A body with `count` round bumps. */
+const bumps = (count: number, deep: number, wide: number): Point[] =>
+  Array.from({ length: 180 }, (_, index) => {
+    const at = turn(index, 180);
+    const far = wide - deep + deep * Math.cos(at * count);
+    return [MIDDLE + far * Math.sin(at), MIDDLE - far * Math.cos(at)];
+  });
+
+const BODIES = {
+  pebble: body(0, oval(12, 12, 10.2, 9.8, 2.5)),
+  ghost: body(
+    1,
+    oval(12, 11.2, 9, 9.4),
+    oval(12, 14, 9, 6, 6),
+    oval(5.9, 19.6, 2.9),
+    oval(12, 19.6, 2.9),
+    oval(18.1, 19.6, 2.9),
+  ),
+  cat: body(
+    2,
+    oval(12, 13.4, 10, 8.6, 2.6),
+    [
+      [2.4, 14],
+      [2.4, 1.2],
+      [12, 7.5],
+    ],
+    [
+      [21.6, 14],
+      [21.6, 1.2],
+      [12, 7.5],
+    ],
+  ),
+  bear: body(2, oval(12, 13.3, 9.8, 8.7, 2.3), oval(4.7, 5, 3.6), oval(19.3, 5, 3.6)),
+  bunny: body(1, oval(12, 15, 9.6, 7.2, 2.4), oval(7.2, 6.2, 2.7, 6), oval(16.8, 6.2, 2.7, 6)),
+  bull: body(
+    2,
+    oval(12, 13.8, 9, 8.2, 2.7),
+    [
+      [4, 13],
+      [0.4, 2.2],
+      [8.5, 7],
+    ],
+    [
+      [20, 13],
+      [23.6, 2.2],
+      [15.5, 7],
+    ],
+  ),
+  sprout: body(1, oval(12, 14.4, 9.6, 7.7, 2.3), oval(16, 3.9, 4, 2.3), [
+    [10.9, 2.6],
+    [13.2, 2.6],
+    [13.6, 9],
+    [10.4, 9],
+  ]),
+  drop: body(3, oval(12, 14.4, 8.8, 7.9), [
+    [3.7, 12],
+    [12, -0.6],
+    [20.3, 12],
+  ]),
+  gem: body(
+    2,
+    Array.from({ length: 6 }, (_, index): Point => [
+      12 + 11.2 * Math.sin(turn(index, 6)),
+      12 - 11.2 * Math.cos(turn(index, 6)),
+    ]),
+  ),
+  cloud: body(1, oval(12, 15.2, 10.8, 5.8, 3), oval(9, 9.4, 5.6), oval(16, 10.8, 4.8)),
+  star: body(2, bumps(5, 2.1, 11.4)),
+  flower: body(
+    1,
+    ...Array.from({ length: 6 }, (_, index) =>
+      oval(12 + 6.4 * Math.sin(turn(index, 6)), 12 - 6.4 * Math.cos(turn(index, 6)), 4.4),
+    ),
+  ),
+} as const satisfies Record<string, Body>;
+
+/** What a figure turns into for what its bot does. */
+export const POSES = {
+  /** The head of Agent's mark, pointing up until the pose turns it right; the mark's bars stream from behind it. */
+  mark: body(1, [
+    [2.6, 9.6],
+    [12, 1],
+    [21.4, 9.6],
+    [21.4, 15.6],
+    [2.6, 15.6],
+  ]),
+  bubble: body(1, oval(12, 11, 10.8, 8.6, 3.4), [
+    [3.4, 13],
+    [4.2, 23.4],
+    [13, 18],
+  ]),
+  puddle: body(1, oval(12, 16.6, 11.4, 5.4, 2.7), oval(12, 14, 6.5, 5)),
+} as const satisfies Record<string, Body>;
+
+export type Drawing = keyof typeof BODIES;
+export const DRAWING_NAMES = Object.keys(BODIES) as Drawing[];
+/** By name, in both themes: enough contrast for the white eyes, and with a white and a near-black panel. */
 export const FIGURE_COLORS = {
   violet: "#7257e8",
   pink: "#db3f86",
@@ -77,5 +179,25 @@ export function avatarOf(drawing: Drawing, color: FigureColor): number {
   return number || DRAWING_NAMES.length * COLOR_NAMES.length;
 }
 
-export const headOf = (drawing: Drawing) => DRAWINGS[drawing].head;
-export const faceOf = (drawing: Drawing) => FACES[DRAWINGS[drawing].face];
+export const bodyOf = (drawing: Drawing): Body => BODIES[drawing];
+/** The height of the eyes, lower where something stands on the head. */
+export const eyesOf = (drawing: Drawing): number =>
+  (
+    { cat: 13, bear: 12.6, bunny: 14.4, bull: 13.4, sprout: 13.8, drop: 13.6, cloud: 12.6 } as Partial<
+      Record<Drawing, number>
+    >
+  )[drawing] ?? 11.2;
+
+/** The outline as a path, its points joined by curves. */
+export function outline(rays: Body): string {
+  const points = rays.map((ray, index): Point => {
+    const at = turn(index, rays.length);
+    return [MIDDLE + ray * Math.sin(at), MIDDLE - ray * Math.cos(at)];
+  });
+  const half = ([ax, ay]: Point, [bx, by]: Point) => `${((ax + bx) / 2).toFixed(2)} ${((ay + by) / 2).toFixed(2)}`;
+  const curves = points.map(
+    (point, index) =>
+      `Q${point[0].toFixed(2)} ${point[1].toFixed(2)} ${half(point, points[(index + 1) % points.length]!)}`,
+  );
+  return `M${half(points.at(-1)!, points[0]!)}${curves.join("")}Z`;
+}

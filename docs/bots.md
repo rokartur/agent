@@ -15,7 +15,7 @@ Bots and sessions share one list. **Unread** above it leaves only the sessions a
 
 A bot's row says what it asks you, what it works on, or what it said last. Until it said something, the row shows its role. Captains carry a tag and lead wherever they stand.
 
-The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. A working bot's figure bobs and reads, one with a question hops now and then, one with an error hangs its head, and a paused one sleeps. A bot that finishes jumps once. With reduced motion, the figures stand still.
+The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. The figure shows the same: at work it turns into Agent's mark and flies, with a question it becomes a speech bubble, after an error a puddle. A new result makes it jump and smile, and a paused bot sleeps. At rest it blinks, looks around and follows the pointer with its eyes. With reduced motion it only takes the shape.
 
 Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
 

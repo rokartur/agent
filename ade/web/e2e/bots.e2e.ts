@@ -88,11 +88,11 @@ async function shot(page: Page, name: string) {
 
 /** The reference picture's team, under its own names. */
 const TEAM = [
-  { id: "otto", name: "otto", role: "Plans the week", avatar: avatarOf("hat", "violet"), captain: true },
-  { id: "content", name: "content", role: "Leads content", avatar: avatarOf("crown", "pink"), captain: true },
+  { id: "otto", name: "otto", role: "Plans the week", avatar: avatarOf("star", "violet"), captain: true },
+  { id: "content", name: "content", role: "Leads content", avatar: avatarOf("flower", "pink"), captain: true },
   { id: "instabox", name: "instabox", role: "Leads support", avatar: avatarOf("bull", "orange"), captain: true },
   { id: "studio", name: "content studio", role: "Edits, sound and production", avatar: avatarOf("cat", "purple") },
-  { id: "scout", name: "scout", role: "Finds ideas", avatar: avatarOf("robot", "teal"), group: "Discovery" },
+  { id: "scout", name: "scout", role: "Finds ideas", avatar: avatarOf("bear", "teal"), group: "Discovery" },
   { id: "radar", name: "radar", role: "Watches numbers", avatar: avatarOf("ghost", "red"), group: "Discovery" },
   {
     id: "marketing",
@@ -105,14 +105,14 @@ const TEAM = [
     id: "outreach",
     name: "outreach",
     role: "Listings and follow-ups",
-    avatar: avatarOf("agent", "blue"),
+    avatar: avatarOf("gem", "blue"),
     group: "Partnerships",
   },
   {
     id: "ambassadors",
     name: "ambassadors",
     role: "Partner program",
-    avatar: avatarOf("fin", "amber"),
+    avatar: avatarOf("drop", "amber"),
     group: "Partnerships",
   },
 ];
@@ -141,7 +141,7 @@ test("bots are small rows with what they say, in one list with the sessions, pin
           id: "docs",
           name: "docs",
           role: "Writes the notes",
-          avatar: avatarOf("terminal", "blue"),
+          avatar: avatarOf("pebble", "blue"),
           project: lighthouse,
         },
         { id: "tests", name: "tests", role: "Runs the suites", avatar: avatarOf("cat", "teal"), project: lighthouse },
@@ -1125,23 +1125,25 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   await showBots(page);
   const threads = page.getByRole("complementary", { name: "Sessions" });
   const row = panelOf(page).getByRole("button", { name: /docs/ });
-  /** The names of the endless animations of the bot's figure. */
-  const moving = () =>
-    row.locator("svg").evaluate((svg) => [
-      ...new Set(
-        svg
-          .getAnimations({ subtree: true })
-          .filter((one) => one.effect?.getTiming().iterations === Infinity)
-          .map((one) => (one as CSSAnimation).animationName),
-      ),
-    ]);
-  expect(await moving(), "a bot at rest costs no frames").toEqual([]);
+  const svg = row.locator("svg");
+  /** How many different frames the figure showed in a second. */
+  const frames = () =>
+    svg.evaluate(async (figure) => {
+      const seen = new Set<string>();
+      for (const end = performance.now() + 1000; performance.now() < end;) {
+        seen.add(figure.innerHTML);
+        await new Promise(requestAnimationFrame);
+      }
+      return seen.size;
+    });
+  await expect(svg).toHaveAttribute("data-does", "idle");
 
   await invoke(page, "bots_change", {
     change: { type: "start", job: { bot: "docs", title: "Reads the notes", prompt: "%%wait 60000" } },
   });
   await expect(row.getByRole("img", { name: "Working" })).toBeVisible();
-  expect((await moving()).sort()).toEqual(["bots-nod", "bots-read", "bots-run"]);
+  await expect(svg).toHaveAttribute("data-does", "working");
+  expect(await frames(), "it flies as Agent's mark").toBeGreaterThan(10);
   await expect.poll(async () => (await view(page)).sessions.length).toBe(1);
   const session = (await view(page)).sessions[0]!.id;
   const listed = threads.locator(`[data-session="${session}"]`);
@@ -1158,7 +1160,7 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   await shot(page, "panel-hidden-session");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect.poll(moving, "reduced motion").toEqual([]);
+  await expect.poll(frames, "with reduced motion it only takes the pose").toBe(1);
   await quit();
 });
 

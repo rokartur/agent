@@ -283,7 +283,7 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
                 aria-checked={name === drawing}
                 onClick={() => set({ avatar: avatarOf(name, color) })}
               >
-                <Figure avatar={avatarOf(name, color)} size={28} />
+                <Figure avatar={avatarOf(name, color)} size={28} status="idle" />
               </button>
             ))}
           </div>

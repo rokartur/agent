@@ -1,17 +1,49 @@
 import { expect, test } from "vitest";
-import { avatarOf, BARS, COLOR_NAMES, DRAWING_NAMES, faceOf, FIGURE_COLORS, figureOf, headOf } from "./bots-figures";
+import {
+  avatarOf,
+  bodyOf,
+  COLOR_NAMES,
+  DRAWING_NAMES,
+  eyesOf,
+  FIGURE_COLORS,
+  figureOf,
+  MIDDLE,
+  outline,
+  POSES,
+} from "./bots-figures";
 
-test("every head is a drawing of its own that stands on the bars and has a face", () => {
-  expect(new Set(DRAWING_NAMES.map(headOf)).size).toBe(DRAWING_NAMES.length);
-  for (const name of DRAWING_NAMES) {
-    // Down to the first bar at the right edge, along it, and closed: no gap shows between head and body.
-    expect(headOf(name), name).toMatch(/(?:V15h-15(?:z|V)|v12h-15z|v11h-15z|v4h-15z)/);
-    expect(faceOf(name), name).toMatch(/^M.*z$/);
+test("every body is one of its own, fills its box and can flow into any other", () => {
+  expect(new Set(DRAWING_NAMES.map((name) => outline(bodyOf(name)))).size).toBe(DRAWING_NAMES.length);
+  const bodies = [...DRAWING_NAMES.map((name) => [name, bodyOf(name)] as const), ...Object.entries(POSES)];
+  for (const [name, rays] of bodies) {
+    expect(rays.length, name).toBe(120);
+    expect(Math.min(...rays), `${name} has its middle inside`).toBeGreaterThan(0.5);
+    const sides = rays.map((ray, index) => {
+      const at = (index / rays.length) * 2 * Math.PI;
+      return Math.max(Math.abs(ray * Math.sin(at)), Math.abs(ray * Math.cos(at)));
+    });
+    expect(Math.max(...sides), `${name} stays in the box`).toBeLessThan(12);
+    expect(Math.max(...sides), `${name} fills it`).toBeGreaterThan(9);
+    expect(outline(rays), name).toMatch(/^M[\d. ]+(?:Q[-\d. ]+)+Z$/);
   }
-  expect(BARS.map((bar) => bar.opacity)).toEqual([0.75, 0.5, 0.25]);
 });
 
-test("a white face stands out on every color", () => {
+test("both eyes at rest stand on the body", () => {
+  for (const name of DRAWING_NAMES)
+    for (const [x, y] of [
+      [10, eyesOf(name) - 3],
+      [18, eyesOf(name) - 1],
+      [10, eyesOf(name) + 3],
+      [17.5, eyesOf(name) + 2],
+    ] as const) {
+      const [dx, dy] = [x - MIDDLE, y - MIDDLE];
+      const angle = (Math.atan2(dx, -dy) + 2 * Math.PI) % (2 * Math.PI);
+      const ray = bodyOf(name)[Math.round((angle / (2 * Math.PI)) * 120) % 120]!;
+      expect(Math.hypot(dx, dy), `${name} at ${x} ${y}`).toBeLessThan(ray);
+    }
+});
+
+test("white eyes stand out on every color", () => {
   const channel = (value: number) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
   for (const color of COLOR_NAMES) {
     const [red, green, blue] = [1, 3, 5].map((at) =>

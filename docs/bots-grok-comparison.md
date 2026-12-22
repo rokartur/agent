@@ -38,7 +38,7 @@ The panel does not copy the [reference picture](https://pbs.twimg.com/media/HaEI
 - There are no tiles. A captain is a row with a tag, at the top of its place.
 - Rows are 44 px with 22 px figures, where the picture has 55 px with 28 px. Their second line is what the bot asks, does or said last, not its role.
 - Inbox and Calendar are icons beside the heading, and Active work opens from the Inbox.
-- The figures are Agent's own. Each is the head of Agent's mark with a face, over the mark's three fading bars. There are 12 heads in 10 colors.
+- The figures are Agent's own drawings: 12 soft bodies in 10 colors with two eyes. As Grok Bot's do, they change their shape and look with the state. The shapes differ: a bot at work is Agent's mark in flight, a question is a speech bubble and an error a puddle.
 
 ## All deviations
 
