@@ -460,6 +460,28 @@ export function threadRows(groups: SidebarGroup[], infos: SessionView[]): Thread
   return out;
 }
 
+/**
+ * Core's groups without the bots' sessions under No project: the bot's own row leads to them. A pinned one stays, as
+ * the user put it there. What such a session started and is no bot's own stays too, as a row of its own.
+ */
+export function withoutBotSessions(groups: SidebarGroup[], ofBots: ReadonlySet<string>): SidebarGroup[] {
+  if (!ofBots.size) return groups;
+  return groups.flatMap((group) => {
+    // Core gives No project alone no letter.
+    if (group.kind.kind !== "project" || group.kind.monogram) return [group];
+    let hidden = false;
+    const rows = group.rows.flatMap((row) => {
+      if (ofBots.has(row.id) && row.section !== "pinned") {
+        if (!row.nested) hidden = true;
+        return [];
+      }
+      if (!row.nested) hidden = false;
+      return [hidden ? { ...row, nested: false } : row];
+    });
+    return rows.length ? [{ ...group, rows }] : [];
+  });
+}
+
 /** The machine an attached session's command names with `--on`, or null for this one. */
 export function environmentOf(command: string[]): string | null {
   const machine = (name: string | undefined) => (name && name !== LOCAL_ENVIRONMENT ? name : null);

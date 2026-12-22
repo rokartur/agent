@@ -11,11 +11,11 @@ Bots and sessions share one list. **Unread** above it leaves only the sessions a
 - The search is at the top. It finds sessions by their title and by the name of their bot, and bots by their name and role.
 - **Bots** comes next, with the Inbox, the calendar and a plus. A dot on the Inbox says that something waits for you. Active work opens from the Inbox.
 - Bots without a project follow, then your groups and group conversations.
-- Below the line are the projects. Each lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure.
+- Below the line are the projects. Each lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure. Sessions that a bot has without a project are not listed under **No project**: open them from the bot's page, or find them with the search. Pin one to keep it in the list.
 
 A bot's row says what it asks you, what it works on, or what it said last. Until it said something, the row shows its role. Captains carry a tag and lead wherever they stand.
 
-The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. The bars of a working bot's figure move, and a paused bot sleeps.
+The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. A working bot's figure bobs and reads, one with a question hops now and then, one with an error hangs its head, and a paused one sleeps. A bot that finishes jumps once. With reduced motion, the figures stand still.
 
 Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
 

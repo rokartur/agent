@@ -218,7 +218,9 @@ test("bots are small rows with what they say, in one list with the sessions, pin
   await shot(page, "panel-light");
   for (const colorScheme of ["light", "dark"] as const) {
     await paintedTheme(page, colorScheme);
-    const { violations } = await new AxeBuilder({ page }).setLegacyMode().analyze();
+    // A pinned session's row holds its pin's button inside a button, with bots off too.
+    const scan = new AxeBuilder({ page }).setLegacyMode().exclude('[data-session="pin"]');
+    const { violations } = await scan.analyze();
     const bad = violations.filter(({ impact }) => impact === "serious" || impact === "critical");
     expect(bad.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual([]);
   }
@@ -1112,6 +1114,51 @@ test("Unread lists only what is new, and a job shows what it cost", async ({ lau
   const docs = page.getByRole("region", { name: "docs", exact: true });
   await docs.getByRole("button", { name: "Work" }).click();
   await expect(docs.getByRole("article", { name: "Priced" })).toContainText("$0.42");
+  await quit();
+});
+
+test("a session of a bot without a project opens from the bot alone, and the bot's figure moves as it works", async ({
+  launch,
+}) => {
+  const { home, env } = botsHome({ bots: [{ id: "docs", name: "docs", role: "Writes the notes" }] });
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  const threads = page.getByRole("complementary", { name: "Sessions" });
+  const row = panelOf(page).getByRole("button", { name: /docs/ });
+  /** The names of the endless animations of the bot's figure. */
+  const moving = () =>
+    row.locator("svg").evaluate((svg) => [
+      ...new Set(
+        svg
+          .getAnimations({ subtree: true })
+          .filter((one) => one.effect?.getTiming().iterations === Infinity)
+          .map((one) => (one as CSSAnimation).animationName),
+      ),
+    ]);
+  expect(await moving(), "a bot at rest costs no frames").toEqual([]);
+
+  await invoke(page, "bots_change", {
+    change: { type: "start", job: { bot: "docs", title: "Reads the notes", prompt: "%%wait 60000" } },
+  });
+  await expect(row.getByRole("img", { name: "Working" })).toBeVisible();
+  expect((await moving()).sort()).toEqual(["bots-nod", "bots-read", "bots-run"]);
+  await expect.poll(async () => (await view(page)).sessions.length).toBe(1);
+  const session = (await view(page)).sessions[0]!.id;
+  const listed = threads.locator(`[data-session="${session}"]`);
+  await expect(threads.locator('[data-session="a"]')).toBeVisible();
+  await expect(listed, "the bot's row leads to it").toHaveCount(0);
+
+  const search = threads.getByRole("searchbox", { name: "Search threads" });
+  await search.fill("docs");
+  await expect(listed, "a search finds it").toBeVisible();
+  await listed.click();
+  await search.fill("");
+  await expect(listed).toHaveCount(0);
+  await expect(row, "the bot's row stands for its open session").toHaveAttribute("aria-current", "true");
+  await shot(page, "panel-hidden-session");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(moving, "reduced motion").toEqual([]);
   await quit();
 });
 

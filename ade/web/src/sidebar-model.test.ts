@@ -46,6 +46,7 @@ import {
   snoozePresetPreviews,
   threadMenu,
   threadRows,
+  withoutBotSessions,
   toggleEnvironment,
   traversalOrder,
   undoSummary,
@@ -1512,6 +1513,33 @@ describe("Group by project (ADE)", () => {
     info(id, id === "s" ? { sidebar: { snoozedUntil: INDEFINITE_SNOOZE_UNTIL } } : {}),
   );
   const keys = (items: Item[]) => items.map((item) => item.key);
+
+  it("leaves a bot's sessions out of No project alone, and keeps a pinned one and what is no bot's own", () => {
+    const loose: SidebarGroup = {
+      title: "/home/me/.agents/app/scratch",
+      kind: { kind: "project", label: "No project", monogram: null, pinned: false, hidden: false },
+      rows: [
+        row("mine"),
+        row("kept", { section: "pinned" }),
+        row("bots", { children: 2 }),
+        row("bots-1", { nested: true }),
+        row("started", { nested: true }),
+        row("last", { children: 1 }),
+        row("under", { nested: true }),
+      ],
+    };
+    const ofBots = new Set(["a", "kept", "bots", "bots-1"]);
+    const [repo, left] = withoutBotSessions([groups[1]!, loose], ofBots);
+    expect(repo, "a project lists its bots' sessions").toBe(groups[1]);
+    expect(ids(left!.rows)).toEqual(["mine", "kept", "started", "last", "under"]);
+    expect(ids(threadRows([left!], [])), "what a bot's session started is not put under the row before it").toEqual([
+      "mine",
+      "kept",
+      "started",
+      "last",
+    ]);
+    expect(withoutBotSessions([{ ...loose, rows: [row("bots")] }], ofBots), "no folder without a row").toEqual([]);
+  });
 
   it("lists core's folders in core's order with every row of every section, drafts first and the archive last", () => {
     const items = buildProjectItems(groups, infos, { prefs: DEFAULT_PREFS, current: undefined, now: NOW });

@@ -202,12 +202,14 @@ export function useBotsInList({
     onDragEnd: end,
   };
 
-  const botProps = (bot: Bot) => ({
+  /** `open` is the bot whose session is open without a row of its own; the bot's row stands for it. */
+  const botProps = (bot: Bot, open?: string) => ({
     "data-bot": bot.id,
     "data-drop": target === bot.id || undefined,
     draggable: true,
     "aria-current":
-      ((place?.page === "bot" || place?.page === "edit") && place.id === bot.id) || (undefined as true | undefined),
+      (place ? (place.page === "bot" || place.page === "edit") && place.id === bot.id : open === bot.id) ||
+      (undefined as true | undefined),
     onClick: () => go({ page: "bot", id: bot.id }),
     onContextMenu: (event: MouseEvent) => {
       event.preventDefault();
@@ -245,9 +247,9 @@ export function useBotsInList({
 }
 
 /** A bot among its project's sessions. */
-export function ProjectBot({ id, bots, now }: { id: string; bots: BotsInList; now: number }) {
+export function ProjectBot({ id, bots, now, open }: { id: string; bots: BotsInList; now: number; open?: string }) {
   const bot = bots.view?.bots.find((one) => one.id === id);
-  return bot ? <BotRow bot={bot} of={bots.of.get(id)} now={now} {...bots.botProps(bot)} /> : null;
+  return bot ? <BotRow bot={bot} of={bots.of.get(id)} now={now} {...bots.botProps(bot, open)} /> : null;
 }
 
 /** The bots of a folded project. */
@@ -301,6 +303,8 @@ type Props = {
   projects: boolean;
   /** The sidebar's search, which names bots too. */
   query: string;
+  /** The bot whose session is open without a row of its own. */
+  open?: string;
   /** The switch between everything and what is new, for the bots and the sessions under them. */
   seen: ReactNode;
 };
@@ -322,7 +326,7 @@ export function BotsPanel(props: Props) {
   );
 }
 
-export function Panel({ bots, view, width, scroll, projects, query, seen }: Props & { view: BotsView }) {
+export function Panel({ bots, view, width, scroll, projects, query, open, seen }: Props & { view: BotsView }) {
   const prefs = useBotPrefs();
   const client = useQueryClient();
   const now = useNow();
@@ -493,7 +497,7 @@ export function Panel({ bots, view, width, scroll, projects, query, seen }: Prop
                   of={of.get(item.bot.id)}
                   now={now}
                   {...rowProps(item.bot.id)}
-                  {...botProps(item.bot)}
+                  {...botProps(item.bot, open)}
                 />
               ) : item.kind === "group" ? (
                 <button
@@ -557,15 +561,11 @@ function BotRow({
   );
 }
 
-/** A bot's figure with a dot for its status. A working one's body moves and a paused one sleeps. */
+/** A bot's figure, which moves by its status, with a dot for it. */
 function Marked({ bot, size, status }: { bot: Bot; size: number; status: BotStatus }) {
   return (
-    <span
-      className="bots-marked"
-      data-working={status === "working" || undefined}
-      style={{ width: size, height: size }}
-    >
-      <Figure avatar={bot.avatar} size={size} asleep={bot.state === "paused"} />
+    <span className="bots-marked" style={{ width: size, height: size }}>
+      <Figure avatar={bot.avatar} size={size} status={status} asleep={bot.state === "paused"} />
       <Mark status={status} />
     </span>
   );
