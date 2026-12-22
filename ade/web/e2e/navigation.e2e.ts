@@ -60,9 +60,13 @@ test("the projectless workspace follows the desktop window and switches to an ov
   await size(1100);
   await expect.poll(async () => (await sidebar.boundingBox())?.width).toBe(257);
   await expect(page.getByRole("heading", { name: "What should we work on?" })).toBeVisible();
-  const center = await page.getByRole("heading", { name: "What should we work on?" }).boundingBox();
-  expect(center!.x + center!.width / 2).toBeCloseTo(678.5, 1);
-  expect(center!.y).toBe(360);
+  const heading = page.getByRole("heading", { name: "What should we work on?" });
+  // The chat follows the sidebar's new width some frames later.
+  await expect(async () => {
+    const center = (await heading.boundingBox())!;
+    expect(center.x + center.width / 2).toBeCloseTo(678.5, 1);
+    expect(center.y).toBe(360);
+  }).toPass({ timeout: 10_000 });
   expect((await start.boundingBox())?.y).toBe(444);
   const rail = page.getByRole("button", { name: "Resize Sidebar" });
   await rail.hover();

@@ -64,7 +64,9 @@ export async function openSource(
   shared.startCLI({ trustProject, noSession });
   const server = await shared.attach();
   server.terminal.prompt(original);
-  await expect.poll(() => server.observer.lines.some((line) => line.turn === "end")).toBe(true);
+  await expect
+    .poll(() => server.observer.lines.some((line) => line.turn === "end"), { message: "first turn", timeout: 15_000 })
+    .toBe(true);
   const relay = relayWindow || legacyAnswers ? await server.relayWindow(legacyAnswers) : undefined;
   const app = await shared.open();
   const { page } = app;

@@ -626,7 +626,15 @@ test("/memory approves only the reviewed instruction file and forgets the approv
   writeFileSync(parent, "@../external.md");
   // Keep the project trusted across both processes. Only approval for this particular import must expire.
   const settings = join(home, ".agents", "settings.json");
-  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), trusted_projects: [cwd] }));
+  // The start-up question about imports outside the project is answered no: this is about approving one of them.
+  writeFileSync(
+    settings,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(settings, "utf8")),
+      trusted_projects: [cwd],
+      external_imports: { [cwd]: false },
+    }),
+  );
   const { app, page, server, id } = await openSource(shared);
   const observer = await server.watch(undefined, ["events", "session_controls", "memory_documents"]);
   const panel = dialog(page, "/memory");

@@ -8,7 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, seedSession, test as base, type Launch } from "./app";
+import { expect, invoke, newHome, removeHome, seedIndex, seedSession, test as base, type Launch } from "./app";
 
 const H = 3_600_000;
 const DAY = 24 * H;
@@ -29,7 +29,7 @@ function usageHomeFixture(answered: "denied" | null) {
       } catch {
         // It was never made.
       }
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   };
 }

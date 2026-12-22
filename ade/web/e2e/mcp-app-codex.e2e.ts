@@ -201,8 +201,11 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
 
     // An app that leaves its page is stopped.
     await page.locator('iframe[title="demo app"]').scrollIntoViewIfNeeded();
-    await press("leave");
-    await expect(page.getByText("The app left its page.")).toBeVisible();
+    // Right after a scroll Chromium can still send a click to where the frame was.
+    await expect(async () => {
+      if (await inside.locator("#leave").isVisible()) await inside.locator("#leave").click({ timeout: 2_000 });
+      await expect(page.getByText("The app left its page.")).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
   } finally {
     await app.quit();
   }

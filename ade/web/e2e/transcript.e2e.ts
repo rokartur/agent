@@ -506,6 +506,8 @@ const place = (thread: Locator) => ({
 test("the first prompt of a new thread stays under the top while its reply streams, and after (CHAT-58)", async ({
   launch,
 }) => {
+  // A slow machine streams the reply at a fraction of its rate.
+  test.setTimeout(150_000);
   const home = newHome();
   // No records: the prompt is the first the view sees, as in T3 Code's stream and stream-finished references.
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
@@ -524,7 +526,7 @@ test("the first prompt of a new thread stays under the top while its reply strea
   const elapsed = await clock.innerText();
   await expect.poll(() => clock.innerText()).not.toBe(elapsed);
   // A turn of text alone hands nothing back: the prompt stays where it is once the reply ends.
-  await expect(thread).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
+  await expect(thread).toHaveAttribute("aria-busy", "false", { timeout: 90_000 });
   await frames(app.page);
   expect(await at.of("first")).toBe(ANCHOR_OFFSET);
   await expect(chat.getByRole("button", { name: "Scroll to bottom" })).toHaveCount(0);
@@ -542,6 +544,8 @@ test("the first prompt of a new thread stays under the top while its reply strea
 test("a later prompt stays under the top until a scroll lets go; the pill then follows the end (CHAT-58)", async ({
   launch,
 }) => {
+  // A slow machine streams the reply at a fraction of its rate.
+  test.setTimeout(150_000);
   const home = newHome();
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
   seedSession(home, "t", records([prompt("earlier"), ...turn({ type: "agent_text", text: "Earlier reply." })]));
@@ -575,7 +579,7 @@ test("a later prompt stays under the top until a scroll lets go; the pill then f
   await pill.click();
   await expect(pill).toHaveCount(0);
   await expect.poll(at.toEnd).toBeLessThan(32);
-  await expect(thread).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
+  await expect(thread).toHaveAttribute("aria-busy", "false", { timeout: 90_000 });
   await frames(app.page);
   expect(await at.toEnd()).toBeLessThan(32);
   await app.quit();

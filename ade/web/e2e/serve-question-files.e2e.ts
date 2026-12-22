@@ -212,8 +212,8 @@ test("CHAT-37: a connection loss keeps the file but invalidates its upload until
   relay!.drop();
   await expect.poll(() => relay!.greetings).toHaveLength(2);
   await expect(chat(page).getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
-  // The composer, and the question in it, is hidden until the connection is back.
-  await expect(form).toHaveCount(0);
+  // The question stays with what was written in it. Only the upload is gone.
+  await expect(own(form)).toHaveValue(text);
   await expect.poll(() => answerFiles(shared, server.session)).toHaveLength(0);
   relay!.resume();
   await expect(chat(page).getByRole("button", { name: "Reconnect", exact: true })).toHaveCount(0);

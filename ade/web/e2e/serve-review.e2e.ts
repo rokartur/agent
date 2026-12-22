@@ -114,7 +114,8 @@ test("/git follows edits across repositories and worktrees without changing the 
     .analyze();
   expect(violations).toEqual([]);
   unlinkSync(weight);
-  await expect(tree.getByRole("treeitem", { name: /weight\.txt/ })).toHaveCount(0);
+  // The list is read again after 20 times what the last read took: longer on a slow machine.
+  await expect(tree.getByRole("treeitem", { name: /weight\.txt/ })).toHaveCount(0, { timeout: 30_000 });
   await expect(preview).toHaveCount(0);
   await expect(tree.getByRole("treeitem", { name: /scales.*clean/i })).toBeVisible();
   await tree.dispatchEvent("keydown", { key: "q", code: "KeyQ", isComposing: true });

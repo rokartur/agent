@@ -26,6 +26,7 @@ test("PKEY-18: account priority, usage refresh, session selection and sign-out",
   await expect(row).toBeFocused();
   await page.keyboard.press("Shift+ArrowDown");
   await expect.poll(names).toEqual(["orchard-one", "orchard-two"]);
+  await expect(panel).toContainText("Account priority saved.");
   await expect(row).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(panel).toContainText("Account usage refreshed.");

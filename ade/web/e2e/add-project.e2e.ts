@@ -17,7 +17,7 @@ import {
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "@playwright/test";
-import { expect, invoke, readIndex, test } from "./app";
+import { expect, invoke, readIndex, removeHome, test } from "./app";
 import { seedSettings } from "./sidebar-helpers";
 
 test.skip(process.platform === "win32", "the fake git and gh are sh scripts");
@@ -28,7 +28,7 @@ const REAL_GIT =
 const homes: string[] = [];
 
 function removeHomes() {
-  for (const home of homes) rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  for (const home of homes) removeHome(home);
 }
 
 test.afterAll(async () => {
@@ -738,6 +738,7 @@ test("PRJ-22: cancelling the native chooser keeps the typed directory and adds n
   const app = await launch(home, { ...env, ADE_FAKE_PICKED_FOLDER: "" }, { inheritEnv: false });
   const { dialog, field, options } = await openFromHome(app.page);
   await options.filter({ hasText: "Local folder" }).click();
+  await expect(field).toHaveValue("~/");
   await field.fill("~/bin/");
   const chooser = dialog.getByRole("button", { name: /^Open in (Finder|Explorer|Files)$/ });
   await chooser.click();
@@ -864,6 +865,7 @@ test("PRJ-01: an unborn parent identifies its root before any folder or project 
   const app = await launch(home, env, { inheritEnv: false });
   const { field, options } = await openFromHome(app.page);
   await options.filter({ hasText: "Local folder" }).click();
+  await expect(field).toHaveValue("~/");
   await field.fill("~/unborn/child/");
   await field.press("ControlOrMeta+Enter");
   const error = toasts(app.page)

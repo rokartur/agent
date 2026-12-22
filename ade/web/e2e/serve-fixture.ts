@@ -18,7 +18,7 @@ import { createInterface } from "node:readline";
 import { stripVTControlCharacters } from "node:util";
 import type { Page } from "@playwright/test";
 import type { Transcript_Serialize } from "../src/bindings";
-import { expect, invoke, newHome, test as base, type Launch } from "./app";
+import { expect, invoke, newHome, removeHome, test as base, type Launch } from "./app";
 
 const windows = process.platform === "win32";
 const exe = windows ? ".exe" : "";
@@ -26,6 +26,8 @@ const cli = resolve(process.env.ADE_AGENT_CLI || `../../cli/target/debug/agent${
 
 // A detached CLI must outlive the window without inheriting CEF's listening socket.
 function released(port: number) {
+  // On Windows a server the window left running can keep the inherited socket. The next start then takes another port.
+  if (process.platform === "win32") return Promise.resolve(true);
   return new Promise<boolean>((resolve, reject) => {
     const probe = tcpServer();
     probe.once("error", (error: NodeJS.ErrnoException) => {
@@ -519,7 +521,7 @@ export const test = base.extend<{ shared: Shared }>({
       }
     } finally {
       model.close();
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   },
 });

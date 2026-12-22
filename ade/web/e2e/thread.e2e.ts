@@ -1013,10 +1013,14 @@ test("CHAT-06: scrolling up on a narrow thread leaves a single-line draft previe
   await field.fill(text);
   await page.setViewportSize({ width: 580, height: 600 });
   const dock = page.getByRole("dialog", { name: "Workspace panel", exact: true });
-  if (await dock.isVisible()) await page.keyboard.press("Escape");
   const drawer = page.getByRole("dialog", { name: "Threads", exact: true });
-  if (await drawer.isVisible()) await drawer.locator('[data-session="t"]').first().click();
   const log = thread.getByRole("log");
+  // The panels become sheets over the thread some frames after the window narrows.
+  await expect(async () => {
+    if (await dock.isVisible()) await page.keyboard.press("Escape");
+    if (await drawer.isVisible()) await drawer.locator('[data-session="t"]').first().click({ timeout: 2_000 });
+    await log.click({ position: { x: 260, y: 90 }, trial: true, timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
   await log.click({ position: { x: 260, y: 90 } });
   await page.mouse.wheel(0, -3000);
   await expect(thread.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();

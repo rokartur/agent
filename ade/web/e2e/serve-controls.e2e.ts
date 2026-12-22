@@ -641,6 +641,9 @@ test("PKEY-16: MCP review and toggle respect the server's transport and file con
     const attempts = () => paths.filter((path) => path === "/mcp").length;
     await expect.poll(attempts).toBeGreaterThan(0);
     const before = attempts();
+    // The panel takes no key until the server's reply replaced its rows.
+    await expect(pick("disable remote")).toBeEnabled();
+    await expect(pick("disable local")).toBeEnabled();
     await pick("disable remote").press("r");
     await expect.poll(attempts).toBeGreaterThan(before);
     await expect(panel.locator("pre")).toContainText("local · failed");

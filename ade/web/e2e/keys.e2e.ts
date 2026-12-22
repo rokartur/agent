@@ -348,8 +348,16 @@ test("T3 Code's keys run the same actions: mod-j and ctrl-` the terminal, mod-d 
   await app.page.keyboard.up("j");
   await app.page.keyboard.up("ControlOrMeta");
   await expect(bottom).toHaveAttribute("aria-pressed", flipped);
+  // Inside the terminal, which takes the focus once its shell runs, the same key splits it.
+  await expect(app.page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+  await app.page.getByTestId("chat").getByRole("textbox", { name: "Message" }).focus();
+  // A session opens with its changes beside it, so the key first puts them away.
+  const diff = app.page.locator('[data-tab="diff"]');
+  await expect(diff).toHaveAttribute("aria-selected", "true");
   await app.page.keyboard.press("ControlOrMeta+d");
-  await expect(app.page.locator('[data-tab="diff"]')).toHaveAttribute("aria-selected", "true");
+  await expect(diff).toHaveCount(0);
+  await app.page.keyboard.press("ControlOrMeta+d");
+  await expect(diff).toHaveAttribute("aria-selected", "true");
   await app.quit();
 });
 
@@ -594,13 +602,15 @@ test("NAV-18: session search ignores retired and corrupt entries and opens histo
   await expect(chat).toHaveAttribute("data-thread", "active");
   await page.keyboard.press("ControlOrMeta+Shift+j");
   const field = page.getByPlaceholder("Search the sessions...");
+  // The window behind the palette can have options of its own.
+  const options = page.getByRole("dialog", { name: "Search the sessions", exact: true });
   await field.fill("violet");
-  await expect(page.getByRole("option")).toHaveCount(1);
-  await expect(page.getByRole("option")).toContainText("keep violet");
+  await expect(options.getByRole("option")).toHaveCount(1);
+  await expect(options.getByRole("option")).toContainText("keep violet");
   await field.fill("remove violet");
-  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(options.getByRole("option")).toHaveCount(0);
   await field.fill("visible violet");
-  await page.getByRole("option", { name: /CLOSED/ }).click();
+  await options.getByRole("option", { name: /CLOSED/ }).click();
   await expect(chat).toHaveAttribute("data-thread", "closed");
   await expect(chat).toContainText("visible violet");
   await expect(chat).not.toContainText("remove violet");

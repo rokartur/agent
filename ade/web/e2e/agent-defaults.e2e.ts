@@ -330,6 +330,8 @@ test("SET-47 and SET-50: save startup commands, disable a built-in server and ad
     await expect(checks(name)).toBeChecked();
   await checks("rust").click();
   await expect.poll(() => read().lsp?.rust?.command).toBe("");
+  // The file is written before the switch shows it.
+  await expect(checks("rust")).not.toBeChecked();
   await checks("rust").click();
   await expect.poll(() => read().lsp?.rust).toBeUndefined();
   await page.getByRole("button", { name: "Add language", exact: true }).click();

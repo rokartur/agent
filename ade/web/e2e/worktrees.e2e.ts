@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, show, test as base } from "./app";
+import { expect, invoke, newHome, removeHome, seedIndex, show, test as base } from "./app";
 
 type Done = {
   kind: "done";
@@ -33,7 +33,7 @@ const test = base.extend<{ project: { home: string; repo: string } }>({
     try {
       await use({ home, repo });
     } finally {
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   },
 });

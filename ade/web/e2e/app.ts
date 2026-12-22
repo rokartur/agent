@@ -104,14 +104,24 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
 const homes = new Set<string>();
 
 function removeHomes() {
-  for (const path of homes) rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+  for (const path of homes) removeHome(path);
+}
+
+/** Removes a home once its test ended. Windows holds the folder while a helper still runs: the worker's exit tries again. */
+export function removeHome(home: string) {
+  try {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+  } catch (error) {
+    if (process.platform !== "win32") throw error;
+  }
 }
 
 /** A home for one app: its store lands in `.agents/app` there. */
 export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-") {
   const root = process.platform !== "win32" && Buffer.byteLength(tmpdir()) > 52 ? "/tmp" : tmpdir();
   // macOS aliases /tmp to /private/tmp. CEF, the CLI and the cleanup registry need one identity.
-  const home = realpathSync(mkdtempSync(join(root, prefix)));
+  // Windows gives the 8.3 name of the temporary folder, which only the native call spells out.
+  const home = realpathSync.native(mkdtempSync(join(root, prefix)));
   if (!homes.size) process.once("exit", removeHomes);
   homes.add(home);
   return home;
@@ -270,7 +280,12 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     async quit() {
       await invoke(page, "quit").catch(() => {});
       await browser.close();
+      const stuck = setTimeout(() => {
+        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit`);
+        child.kill("SIGKILL");
+      }, 30_000);
       const code = await exited;
+      clearTimeout(stuck);
       if (watchdog || code !== 0)
         throw new Error(
           `ADE ${child.pid} shutdown failed (${watchdog ? "teardown watchdog" : (child.signalCode ?? code)})`,
@@ -352,8 +367,20 @@ export function readSession(home: string, id: string) {
   return readLog(join(home, ".agents", "app", "sessions", `${id}.log`));
 }
 
+/** Reads a file the app may hold: a lock on Windows, unlike one elsewhere, also refuses other readers for its moment. */
+function readShared(path: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return readFileSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EBUSY" || attempt === 40) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 function readLog(path: string): Record<string, unknown>[] {
-  const bytes = readFileSync(path);
+  const bytes = readShared(path);
   const records = [];
   for (let at = 0; at + 8 <= bytes.length;) {
     const length = bytes.readUInt32LE(at);

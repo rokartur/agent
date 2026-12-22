@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process";
 import { paintedTheme } from "./theme";
 import AxeBuilder from "@axe-core/playwright";
 import type { CDPSession, Locator, Page } from "@playwright/test";
-import { appendFileSync, mkdirSync, rmSync, statSync, truncateSync } from "node:fs";
+import { appendFileSync, mkdirSync, statSync, truncateSync } from "node:fs";
 import { join } from "node:path";
 import {
   enableThreadWindows,
   expect,
   invoke,
   newHome,
+  removeHome,
   pageTargets,
   readIndex,
   seedIndex,
@@ -25,7 +26,7 @@ const test = base.extend<{ activityHome: string }>({
     try {
       await use(home);
     } finally {
-      rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+      removeHome(home);
     }
   },
 });
