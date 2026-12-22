@@ -27,7 +27,8 @@ env:
 
 jobs:
   tauri:
-    timeout-minutes: 60
+    # macOS builds the app twice, with and without the gallery: 56 minutes with a cold cache, which a cancelled job never fills.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
