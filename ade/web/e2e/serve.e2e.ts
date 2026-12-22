@@ -3,7 +3,7 @@ import { execFile, execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { enableThreadWindows, invoke, poppedTab, readIndex, seedIndex, withPopup } from "./app";
+import { enableThreadWindows, freeCliKeys, invoke, poppedTab, readIndex, seedIndex, withPopup } from "./app";
 import { expect, findExisting, openExisting, test, transcriptOf } from "./serve-fixture";
 import { paintedTheme } from "./theme";
 import { checkQuestionLayout } from "./serve-question";
@@ -1457,6 +1457,7 @@ test("KEY-25 KEY-26: page through a long answer and return to the end without lo
 
 for (const thinking of [true, false]) {
   test("KEY-21: Ctrl+O toggles tool details with expand_thinking=" + thinking, async ({ shared }) => {
+    freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
     const file = join(shared.home, ".agents", "settings.json");
     writeFileSync(
       file,

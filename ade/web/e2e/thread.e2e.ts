@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import { expect, freeCliKeys, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import { png, pngSize } from "./media-fixtures";
 import type { Page } from "@playwright/test";
 
@@ -1403,6 +1403,8 @@ test("CHAT-32: a dropped local folder stays a reference", async ({ launch }) => 
 test("KEY-03 KEY-10..14: CLI line editing stays within the current line and does not send", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
+  const mac = process.platform === "darwin";
+  freeCliKeys(home, "terminal::ToggleTerminal", "ade::CommandPalette", "ade::CloseTab", "ade::ShowUsage");
   const { page, quit } = await launch(home);
   const field = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
   const pos = () => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart);
@@ -1418,7 +1420,8 @@ test("KEY-03 KEY-10..14: CLI line editing stays within the current line and does
   await field.fill(sample);
   for (const [left, right] of [
     ["Home", "End"],
-    ["Control+a", "Control+e"],
+    // Off macOS Ctrl+A selects everything, checked below.
+    [mac ? "Control+a" : "Home", "Control+e"],
     ["Meta+ArrowLeft", "Meta+ArrowRight"],
   ]) {
     await move(9);
@@ -1426,6 +1429,13 @@ test("KEY-03 KEY-10..14: CLI line editing stays within the current line and does
     expect(await pos(), left).toBe(4);
     await field.press(right);
     expect(await pos(), right).toBe(15);
+  }
+  if (!mac) {
+    await field.press("Control+a");
+    expect(await field.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd])).toEqual([
+      0,
+      sample.length,
+    ]);
   }
   for (const [left, right] of [
     ["Alt+ArrowLeft", "Alt+ArrowRight"],

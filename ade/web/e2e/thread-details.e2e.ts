@@ -140,7 +140,7 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
   await expect
     .poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 3))
     .toEqual(["environment", "newer", "workspace"]);
-  expect(prefs(home).sidebar.threadDetailsItems).toMatchObject({
+  await expect.poll(() => prefs(home).sidebar.threadDetailsItems).toMatchObject({
     newer: false,
     environment: true,
     usage: false,

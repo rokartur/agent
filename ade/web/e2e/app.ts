@@ -315,6 +315,17 @@ export function seedIndex(home: string, records: unknown[]) {
 }
 
 /** Writes `records` as the log of session `id` in the store under `home`. */
+/**
+ * Off macOS the window's own shortcuts are on Ctrl, as in T3 Code, and come before the CLI's Ctrl keys. Takes those of
+ * `commands` away, as a user can in keybindings.json, so the CLI's key on the same press reaches the thread.
+ */
+export function freeCliKeys(home: string, ...commands: string[]) {
+  if (process.platform === "darwin") return;
+  const app = join(home, ".agents", "app");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "keybindings.json"), JSON.stringify(Object.fromEntries(commands.map((id) => [id, null]))));
+}
+
 export function seedSession(home: string, id: string, records: unknown[]) {
   writeLog(join(home, ".agents", "app", "sessions"), `${id}.log`, records);
 }

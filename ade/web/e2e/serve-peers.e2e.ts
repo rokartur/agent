@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readIndex } from "./app";
+import { freeCliKeys, readIndex } from "./app";
 import { chat, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 
@@ -14,6 +14,7 @@ function run(shared: Shared, status: number, ...args: string[]) {
 test("CLI-14: peer messages are queued behind a running turn, labelled as non-user input and preserve the draft", async ({
   shared,
 }) => {
+  freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page, id } = await openSource(shared);
   const send = (...args: string[]) => run(shared, 0, "message", id, ...args);
   expect(run(shared, 1, "message")).toContain("Usage: agent message <session> <text>");
@@ -126,6 +127,7 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
 test("EVT-07 CLI peer messages retain a separate sender and wait for the pending model response", async ({
   shared,
 }) => {
+  freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page, server } = await openSource(shared);
   const release = shared.model.pause({ text: "Orchard in progress." });
   try {

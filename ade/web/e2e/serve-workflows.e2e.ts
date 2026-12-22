@@ -45,7 +45,8 @@ async function begin(page: Page, shared: Shared, resumeFromRunId?: string) {
   const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
   await expect(allow).toBeVisible();
   await allow.click();
-  await expect(replies(page)).toContainText([label]);
+  // A resumed run can finish at once, and then its last reply folds this one away.
+  if (!resumeFromRunId) await expect(replies(page)).toContainText([label]);
 }
 
 test("/workflows shows phase progress, pauses with P, stops with X and resumes using only unfinished work", async ({

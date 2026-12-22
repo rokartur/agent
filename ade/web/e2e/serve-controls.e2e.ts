@@ -585,8 +585,11 @@ test("PKEY-16: typing filters skills, Space toggles one and Enter toggles its wh
   await expect(panel.getByRole("listitem")).toHaveCount(1);
   await page.keyboard.press("Space");
   await expect.poll(disabled).toEqual(["orchard"]);
+  // The panel takes no key until the server's reply replaced its rows.
+  await expect(orchard).toBeEnabled();
   await orchard.press("Enter");
   await expect.poll(() => [...disabled()].sort()).toEqual(["local-pear", "orchard"]);
+  await expect(orchard).toBeEnabled();
   await orchard.press("Enter");
   await expect.poll(disabled).toEqual([]);
   expect(shared.model.requests).toHaveLength(1);

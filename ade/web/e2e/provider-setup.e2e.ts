@@ -4,6 +4,8 @@ import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
 
 test.skip(process.platform === "win32", "The temporary npm and provider launchers are POSIX scripts.");
 
+const linux = process.platform === "linux";
+
 async function setup(launch: Launch, id: "codex" | "claudeAgent") {
   const home = newHome(),
     bin = join(home, "bin"),
@@ -42,7 +44,7 @@ esac`,
     "code-fixture",
     `case "$*" in
  'login') echo 'browser' >>"$HOME/calls";;
- 'login --device-auth') [ -z "$DISPLAY" ] || exit 3; echo 'device' >>"$HOME/calls";;
+ 'login --device-auth') ${linux ? "" : '[ -z "$DISPLAY" ] || exit 3; '}echo 'device' >>"$HOME/calls";;
  'login --with-api-key')
  [ -z "$OPENAI_API_KEY" ] && [ "$(/bin/cat)" = fixture-stdin ] || exit 4
  echo 'key via stdin' >>"$HOME/calls"
@@ -63,7 +65,14 @@ esac`,
   );
   const app = await launch(
     home,
-    { PATH: bin, SHELL: "/bin/sh", npm_config_offline: "true", npm_config_prefix: home, DISPLAY: "" },
+    {
+      PATH: bin,
+      SHELL: "/bin/sh",
+      npm_config_offline: "true",
+      npm_config_prefix: home,
+      // On Linux the window itself needs the display.
+      DISPLAY: linux ? process.env.DISPLAY! : "",
+    },
     { inheritEnv: false },
   );
   const { page } = app;

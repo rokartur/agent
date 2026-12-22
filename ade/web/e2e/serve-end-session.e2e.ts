@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { freeCliKeys } from "./app";
 import { input, openSource, replies } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
@@ -7,6 +8,7 @@ for (const shortcut of ["Control+c", "Control+d"]) {
   test(`${shortcut === "Control+c" ? "KEY-18" : "KEY-19"}: ${shortcut} stops only an exclusive local session`, async ({
     shared,
   }) => {
+    freeCliKeys(shared.home, "ade::ReviewChanges");
     const { page, server, app } = await openSource(shared);
     const field = input(page);
     const hint = page.getByText("Press Ctrl+C again to exit", { exact: true });

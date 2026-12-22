@@ -1,9 +1,11 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
+import { freeCliKeys } from "./app";
 import { expect, test } from "./serve-fixture";
 
 test("PKEY-08 and KEY-24: model filter, pins, effort and Ctrl+P reach the running agent", async ({ shared }) => {
+  freeCliKeys(shared.home, "ade::QuickOpen");
   const { page } = await openSource(shared);
   const settings = () => JSON.parse(readFileSync(join(shared.home, ".agents", "settings.json"), "utf8"));
   const model = (name: string) => chat(page).getByRole("button", { name: "Model: fixture/" + name, exact: true });

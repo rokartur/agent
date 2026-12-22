@@ -257,7 +257,7 @@ test("BAR-09 hidden projects keep their sessions and accept a new one from the p
   ]);
   const app = await launch(home);
   const { page } = app;
-  const folder = page.getByRole("button", { name: "two project", exact: true });
+  const folder = page.getByRole("button", { name: /^two project\b/ });
   await expect(row(page, "b")).toBeVisible();
   await folder.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Hide project", exact: true }).click();
@@ -273,7 +273,7 @@ test("BAR-09 hidden projects keep their sessions and accept a new one from the p
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByPlaceholder("Run a command...").fill("New session");
-  await palette.getByRole("option", { name: /^New session(?:$|\s+⌘)/ }).click();
+  await palette.getByRole("option", { name: /^New session(?:$|\s+(?:⌘|Ctrl))/ }).click();
   const menu = page.getByRole("dialog", { name: "New session in…" });
   await menu.getByRole("option").filter({ hasText: two }).click();
   const chat = page.getByTestId("chat");

@@ -466,7 +466,8 @@ test("AGT-40: refuse the first prompt if the agent does not offer the requested 
   try {
     await expect(
       invoke(app.page, "send_prompt", { id: "first", text: "Read orchard.", attachments: [] }),
-    ).rejects.toThrow(/did not offer this value/);
+      // The window may have warmed the agent already. Then this start resumes, and the fixture's resume names no modes.
+    ).rejects.toThrow(/did not offer (this value|a starting mode)/);
     expect(f.calls().some((call) => call.method === "session/new")).toBe(true);
     expect(f.calls().some((call) => call.method === "session/prompt")).toBe(false);
   } finally {

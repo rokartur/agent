@@ -479,7 +479,9 @@ test("a device that may operate sends a prompt and follows its turn, and runs no
   expect(paired.status).toBe(200);
   const token = (paired.result as { token: string }).token;
   const call = (method: string, body: unknown) => send(on.port, "POST", `/client/v1/call/${method}`, { token, body });
-  const sessionsBefore = readIndex(home).length;
+  // The index keeps one record per change, so the ids tell the sessions.
+  const sessions = () => new Set(readIndex(home).map((record) => record.id)).size;
+  const sessionsBefore = sessions();
 
   // No program of the device's choosing runs: not as a new session, and not as another agent for a session it sees.
   const ran = join(home, "ran-by-the-device");
@@ -508,7 +510,7 @@ test("a device that may operate sends a prompt and follows its turn, and runs no
     ]);
   }
   expect(existsSync(ran), "nothing the device named was run").toBe(false);
-  expect(readIndex(home).length, "and no session was made").toBe(sessionsBefore);
+  expect(sessions(), "and no session was made").toBe(sessionsBefore);
 
   // Its prompt runs a turn of the session's own agent, and the stream it follows carries the turn to its end.
   const stream = events(on.port, token, "?sessions=work");

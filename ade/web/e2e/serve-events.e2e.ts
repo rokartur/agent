@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { freeCliKeys } from "./app";
 import { browserSettings, nativePages } from "./browser-helpers";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { test, expect } from "./serve-fixture";
@@ -142,6 +143,7 @@ test("EVT-02 Code nests its tools and keeps success and failure details", async 
 });
 
 test("EVT-07 a Bash result is folded by sender and returns to the model", async ({ shared }) => {
+  freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page } = await openSource(shared);
   const runner = process.execPath.replaceAll("\\", "/").replaceAll("'", "'\\''");
   const command = `'${runner}' -e 'setTimeout(()=>console.log("Late blossom 719"),1200)'`;
@@ -161,6 +163,7 @@ test("EVT-07 a Bash result is folded by sender and returns to the model", async 
 });
 
 test("EVT-07 TOOL-18 a one-shot cron wakes the model and shows the job id", async ({ shared }) => {
+  freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page } = await openSource(shared);
   shared.model.replies.push(
     { tool: { id: "wake", name: "ScheduleWakeup", input: { delay_seconds: 2, prompt: "Inspect pear tree 243" } } },
@@ -178,6 +181,7 @@ test("EVT-07 TOOL-18 a one-shot cron wakes the model and shows the job id", asyn
 });
 
 test("EVT-07 a background agent sends a message and a final result under separate labels", async ({ shared }) => {
+  freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page } = await openSource(shared);
   const task = "Search orchard 332";
   let release!: () => void;
@@ -230,6 +234,7 @@ test("TOOL-30: a background Code script returns its value once as a message", as
       permission_mode: "ask",
     }),
   );
+  freeCliKeys(shared.home, "ade::OpenFavoriteEditor");
   const { page } = await openSource(shared, { trustProject: true });
   await submit(page, "/permissions full-access ");
   const panel = dialog(page, "/permissions");
