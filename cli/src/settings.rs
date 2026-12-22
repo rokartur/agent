@@ -746,6 +746,11 @@ fn string_list(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(|item| Some(item.as_str()?.to_string())).collect()
 }
 
+/// The provider a `custom_providers` entry with only this preset's name gives; None for a name that is no preset.
+pub fn preset(name: &str) -> Option<CustomProvider> {
+    models::PRESETS.iter().any(|preset| preset.name == name).then(|| custom_providers(&json!([{"name": name}])).pop()).flatten()
+}
+
 /// Entries without a name, with a built-in provider's name or without a base URL are left out.
 fn custom_providers(own: &Value) -> Vec<CustomProvider> {
     let mut providers = Vec::new();

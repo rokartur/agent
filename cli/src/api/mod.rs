@@ -49,8 +49,12 @@ const ANTHROPIC_API: &str = "https://api.anthropic.com";
 pub const CLAUDE_CODE_USER_AGENT: &str = "claude-cli/2.1.321";
 const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 const USAGE_TTL: Duration = Duration::from_secs(60);
+/// How long one model's weekly window stays before a window asks for it again.
+const SCOPED_TTL: Duration = Duration::from_secs(30 * 60);
 /// How long an account that answered 429 is skipped.
 const LIMITED_FOR: Duration = Duration::from_secs(60);
+/// An Antigravity plan refills in hours and gives no reset time, and each try at a spent one costs a new session.
+const AGY_LIMITED_FOR: Duration = Duration::from_secs(15 * 60);
 /// `headroom proxy`'s default address; it serves both /v1/messages and /backend-api/codex/responses.
 pub const HEADROOM_URL: &str = "http://127.0.0.1:8787";
 pub const LOCAL_SEARCH: &str = "Native WebSearch unavailable";
@@ -75,8 +79,8 @@ pub struct Client {
     /// Codex prompt_cache_key; one per process, like pi's session id.
     cache_key: String,
     state: Arc<Mutex<State>>,
-    /// The `agy acp` process Antigravity turns run in, started by the first one.
-    agy: Arc<Mutex<Option<antigravity::Agy>>>,
+    /// The `agy acp` processes Antigravity turns run in, one per sign-in, started by its first turn and kept, so a conversation that comes back to an account finds its session there.
+    agy: Arc<Mutex<Vec<(antigravity::Profile, antigravity::Agy)>>>,
     /// The `muse serve` process Muse Code turns run in, started by the first one.
     muse: Arc<Mutex<Option<muse::Muse>>>,
 }
@@ -87,6 +91,8 @@ struct State {
     usage: HashMap<String, (Instant, Option<Windows>)>,
     /// Why the last usage fetch failed, until one succeeds.
     usage_errors: HashMap<String, String>,
+    /// When `refresh_scoped_usage` last asked for an account's windows.
+    scoped_asked: HashMap<String, Instant>,
     /// The outcome of the last /account check, kept until the next one.
     checks: HashMap<String, AccountStatus>,
     limited: HashMap<String, Instant>,
@@ -101,6 +107,8 @@ struct State {
     headroom_token: String,
     provider_order: Vec<&'static str>,
     custom_providers: Vec<CustomProvider>,
+    /// The desktop app turned Antigravity off.
+    agy_off: bool,
     /// The setting is on and Anthropic requests go straight to its API, which a thread needs.
     message_threads: bool,
     /// The API refused async tools though the model lists them, as it does for a HIPAA organization.
@@ -182,7 +190,7 @@ impl Usage {
 pub struct AccountView {
     pub provider: String,
     pub name: String,
-    /// A subscription with usage windows: an OAuth account, or a usagefleet pool of them.
+    /// A subscription: an OAuth account, a usagefleet pool of them or an Antigravity plan. API keys are not.
     pub oauth: bool,
     pub account_id: Option<String>,
     pub usage: Option<Windows>,
@@ -289,7 +297,11 @@ impl Client {
         {
             saved.push(Account { provider: "openrouter".into(), name: "env".into(), secret: Secret::ApiKey(key) });
         }
-        self.state.lock().unwrap().accounts = saved;
+        let agy = accounts::antigravity(&self.home);
+        let mut state = self.state.lock().unwrap();
+        state.agy_off = agy.is_none();
+        saved.extend(agy.unwrap_or_default());
+        state.accounts = saved;
     }
 
     /// Streams one model turn into `on_delta` on a fitting account. Setting `abort` ends the stream with stop reason "aborted".
@@ -440,7 +452,8 @@ impl Client {
             let key = key(&account);
             // A quota error moves the same request to the next account once; a second one waits like any retry.
             if error.quota && !rate_limited.contains(&key) {
-                self.state.lock().unwrap().limited.insert(key.clone(), Instant::now() + LIMITED_FOR);
+                let pause = if account.provider == antigravity::PROVIDER { AGY_LIMITED_FOR } else { LIMITED_FOR };
+                self.state.lock().unwrap().limited.insert(key.clone(), Instant::now() + pause);
                 rate_limited.push(key);
                 continue;
             }
@@ -477,7 +490,9 @@ impl Client {
 
     fn custom_provider(&self, name: &str) -> Option<CustomProvider> {
         let configured = self.state.lock().unwrap().custom_providers.iter().find(|p| p.name == name).cloned();
-        configured.or_else(|| (name == OLLAMA).then(|| self.detected_ollama()))
+        // A saved key is enough to use a preset; without one it needs a `custom_providers` entry.
+        let keyed = || self.state.lock().unwrap().accounts.iter().any(|a| a.provider == name).then(|| crate::settings::preset(name)).flatten();
+        configured.or_else(|| (name == OLLAMA).then(|| self.detected_ollama())).or_else(keyed)
     }
 
     /// The local Ollama, used without a `custom_providers` entry when it answers.
@@ -494,19 +509,21 @@ impl Client {
     /// Picks the account for this request and reports a change of account as "Switched to <name>: <reason>".
     fn choose(&self, model: &Model, fell_back: bool, on_delta: &mut dyn FnMut(Delta)) -> Result<Choice, String> {
         let provider = model.provider.as_str();
-        // agy and muse sign in and keep their own quota, so there is no account to pick.
+        let saved: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| a.provider == provider).cloned().collect();
+        // agy and muse sign in and keep their own quota, so there is no account to pick; agy may have several sign-ins.
         let program = match provider {
-            antigravity::PROVIDER => Some(antigravity::PROGRAM),
+            antigravity::PROVIDER if saved.is_empty() => Some(antigravity::PROGRAM),
             muse::PROVIDER => Some(muse::PROGRAM),
             _ => None,
         };
         if let Some(program) = program {
             return Ok(Choice::Use(Account { provider: provider.into(), name: program.into(), secret: Secret::ApiKey(String::new()) }));
         }
-        if let Some(custom) = self.custom_provider(provider) {
+        if saved.is_empty()
+            && let Some(custom) = self.custom_provider(provider)
+        {
             return Ok(Choice::Use(Account { provider: custom.name.clone(), name: custom.name, secret: Secret::ApiKey(custom_key(&custom.api_key_env)?) }));
         }
-        let saved: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| a.provider == provider).cloned().collect();
         if saved.is_empty() {
             let hint = if provider == "openrouter" { " or set OPENROUTER_API_KEY" } else { "" };
             return Err(format!("No {provider} account. Use /login{hint}."));
@@ -694,18 +711,40 @@ impl Client {
         Ok(reply)
     }
 
-    /// A turn in the `agy acp` process; after an error the next turn starts a new one, since agy's state is then unknown.
-    fn send_to_agy(&self, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
+    /// A turn in the account's `agy acp` process; after an error the next turn starts a new one, since agy's state is
+    /// then unknown. Out of quota, the turn moves to the next account, unless agy already said or ran something: that
+    /// would happen twice, so only the next turn moves.
+    fn send_to_agy(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
+        let profile = if let Secret::Agy(profile) = &account.secret { profile.clone() } else { antigravity::Profile::default() };
         let mut agy = self.agy.lock().unwrap();
-        let running = match &mut *agy {
-            Some(running) => running,
-            None => agy.insert(antigravity::Agy::spawn().map_err(ApiError::fatal)?),
+        let at = match agy.iter().position(|(running, _)| *running == profile) {
+            Some(at) => at,
+            None => {
+                let started = antigravity::Agy::spawn(&profile).map_err(ApiError::fatal)?;
+                agy.push((profile, started));
+                agy.len() - 1
+            }
         };
-        let reply = running.send(request, abort, on_delta);
-        if reply.is_err() {
-            *agy = None;
+        let mut began = false;
+        let mut watched = |delta: Delta| {
+            began = true;
+            on_delta(delta);
+        };
+        let sent = agy[at].1.send(request, abort, &mut watched);
+        let Err(mut error) = sent else { return sent };
+        agy.remove(at);
+        drop(agy);
+        let mut state = self.state.lock().unwrap();
+        let several = state.accounts.iter().filter(|a| a.provider == antigravity::PROVIDER).count() > 1;
+        if several && antigravity::out_of_quota(&error.message) {
+            if began {
+                state.limited.insert(key(account), Instant::now() + AGY_LIMITED_FOR);
+                error.message = format!("{} The next message goes to another Antigravity account.", error.message);
+            } else {
+                error.quota = true;
+            }
         }
-        reply
+        Err(error)
     }
 
     /// A turn in the `muse serve` process; after an error the next turn starts a new one, since Muse's state is then unknown.
@@ -826,6 +865,7 @@ impl Client {
                             .header("anthropic-dangerous-direct-browser-access", "true");
                         (call, body, Parser::Messages)
                     }
+                    Secret::Agy(_) => unreachable!("try_send gives Antigravity turns to agy"),
                 }
             }
             ("openrouter", Secret::ApiKey(key)) => {
@@ -897,7 +937,7 @@ impl Client {
                     .header("x-grok-conv-id", &self.cache_key);
                 (call, xai::request(request, &self.cache_key), Parser::Codex)
             }
-            (provider, Secret::ApiKey(_) | Secret::Pool { .. }) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
+            (provider, Secret::ApiKey(_) | Secret::Pool { .. } | Secret::Agy(_)) => return Err(ApiError::fatal(format!("{provider} accounts need /login, not an API key."))),
             (provider, Secret::OAuth(_)) => return Err(ApiError::fatal(format!("{provider} accounts need an API key, not /login."))),
         };
         if parser == Parser::Messages {
@@ -912,7 +952,7 @@ impl Client {
 
     fn try_send(&self, account: &Account, request: &Value, abort: &AtomicBool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, ApiError> {
         if account.provider == antigravity::PROVIDER {
-            return self.send_to_agy(request, abort, on_delta);
+            return self.send_to_agy(account, request, abort, on_delta);
         }
         if account.provider == muse::PROVIDER {
             return self.send_to_muse(request, abort, on_delta);
@@ -933,9 +973,12 @@ impl Client {
         let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
         if ((account.provider == "anthropic" && account.is_oauth()) || account.is_pool())
-            && let Some(usage) = accounts::parse_claude_headers(response.headers())
+            && let Some(mut usage) = accounts::parse_claude_headers(response.headers())
         {
             let mut state = self.state.lock().unwrap();
+            if let Some((_, Some(known))) = state.usage.get(&key(account)) {
+                usage.keep_scoped(known, accounts::overage_header(response.headers()), crate::process::now_ms());
+            }
             state.usage.insert(key(account), (Instant::now(), Some(usage)));
             state.usage_errors.remove(&key(account));
         }
@@ -970,7 +1013,7 @@ impl Client {
             .map(|a| AccountView {
                 provider: a.provider.clone(),
                 name: a.name.clone(),
-                oauth: a.is_oauth() || a.is_pool(),
+                oauth: a.is_subscription(),
                 account_id: a.account_id().map(String::from),
                 usage: state.usage.get(&key(a)).and_then(|(_, u)| u.clone()),
                 current: state.current.get(&a.provider) == Some(&a.name),
@@ -1091,6 +1134,31 @@ impl Client {
         state.usage.get(&account).and_then(|(_, usage)| usage.clone())
     }
 
+    /// Claude's window of one model comes only from the usage endpoint, never with a reply, so an open window asks for it
+    /// here: rarely, because that endpoint allows a few calls per token. A failure leaves the known windows as they are.
+    pub fn refresh_scoped_usage(&self, model_id: &str, on_done: impl FnOnce() + Send + 'static) {
+        if !self.catalog().iter().any(|model| model.id == model_id && model.provider == "anthropic") {
+            return;
+        }
+        let account = {
+            let mut state = self.state.lock().unwrap();
+            let Some(account) = likely_account(&state, "anthropic").filter(|account| account.is_oauth()).cloned() else { return };
+            if state.scoped_asked.get(&key(&account)).is_some_and(|at| at.elapsed() < SCOPED_TTL) {
+                return;
+            }
+            state.scoped_asked.insert(key(&account), Instant::now());
+            account
+        };
+        let client = self.clone();
+        std::thread::spawn(move || {
+            let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base("anthropic")));
+            if let Ok(usage) = fetched {
+                client.state.lock().unwrap().usage.insert(key(&account), (Instant::now(), Some(usage)));
+                on_done();
+            }
+        });
+    }
+
     /// Provider to saved account name for each provider account id in `ids`; ids of accounts no longer saved drop out.
     pub fn account_names(&self, ids: &HashMap<String, String>) -> HashMap<String, String> {
         let state = self.state.lock().unwrap();
@@ -1135,6 +1203,11 @@ impl Client {
     /// Refreshes an expired token, lists models and sends a one-token ping on the cheapest one.
     fn check(&self, account: &Account) -> Result<String, String> {
         let account = self.fresh(account.clone())?;
+        if account.provider == antigravity::PROVIDER {
+            // agy lists models only when signed in; a ping would spend a turn of the plan.
+            let listed = self.list_models(&account)?;
+            return if listed.is_empty() { Err("Not signed in.".into()) } else { Ok(format!("{} models", listed.len())) };
+        }
         let request = match account.provider.as_str() {
             "openrouter" => {
                 // Every key may use the public list's free models, so the ping costs nothing; a rate-limited one moves on to the next.

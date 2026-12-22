@@ -123,7 +123,7 @@ fn parse_usage(data: &Value) -> Option<Usage> {
         let used = data["used"]["val"].as_f64()?;
         ("Current month", (used / limit * 100.0).min(100.0), data["billingPeriodEnd"].as_str().and_then(iso_ms))
     };
-    Some(Usage { five_hour: None, seven_day: used, resets_at, windows: vec![Window { title, used, resets_at }], accounts: 1 })
+    Some(Usage { five_hour: None, seven_day: used, resets_at, windows: vec![Window { title: title.into(), used, resets_at }], accounts: 1 })
 }
 
 #[cfg(test)]
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn usage_reads_weekly_credits_or_the_monthly_quota() {
         let weekly = parse_usage(&json!({"config": {"currentPeriod": {"start": "2026-12-07T00:00:00Z", "end": "2026-12-14T00:00:00Z", "type": "WEEKLY"}, "creditUsagePercent": 42.5}})).unwrap();
-        assert_eq!((weekly.seven_day, weekly.windows[0].title), (42.5, "Current week"));
+        assert_eq!((weekly.seven_day, &*weekly.windows[0].title), (42.5, "Current week"));
         assert_eq!(weekly.resets_at, iso_ms("2026-12-14T00:00:00Z"));
         // What a unified-billing X Premium account answered on 2026-12-11.
         let fresh = parse_usage(
@@ -166,7 +166,7 @@ mod tests {
         .unwrap();
         assert_eq!((fresh.seven_day, fresh.resets_at.is_some()), (0.0, true));
         let monthly = parse_usage(&json!({"config": {"billingPeriodEnd": "2027-01-01T00:00:00Z", "monthlyLimit": {"val": 200}, "used": {"val": 50}}})).unwrap();
-        assert_eq!((monthly.seven_day, monthly.windows[0].title), (25.0, "Current month"));
+        assert_eq!((monthly.seven_day, &*monthly.windows[0].title), (25.0, "Current month"));
         assert_eq!(parse_usage(&json!({"config": {"monthlyLimit": {"val": 0}, "used": {"val": 0}}})), None);
     }
 

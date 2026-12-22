@@ -578,7 +578,7 @@ pub(super) fn limits_body(accounts: &[AccountView], width: usize, now_ms: u64) -
             lines.extend([Vec::new(), vec![status]]);
             continue;
         };
-        let windows = usage.windows.iter().map(|w| (w.title, w.used, w.resets_at));
+        let windows = usage.windows.iter().map(|w| (&*w.title, w.used, w.resets_at));
         for (title, used, resets_at) in windows {
             let reset = resets_at.map(|at| format!("Resets {}", reset_time(at, now_ms)));
             let label = span(format!("{} used", usage.percent(used.floor())), PLAIN);
@@ -800,7 +800,7 @@ pub(super) fn account_detail(a: &AccountView, labels: &[(String, HashMap<String,
     }
     for (usage, window) in a.usage.iter().flat_map(|u| u.windows.iter().map(move |w| (u, w))) {
         let reset = window.resets_at.map(|at| format!(" · resets {}", reset_time(at, now_ms))).unwrap_or_default();
-        let row = [limit_bar(window.used, 20), span(format!(" {:>4}  ", usage.percent(window.used)), PLAIN), span(window.title, PLAIN), span(reset, MUTED)];
+        let row = [limit_bar(window.used, 20), span(format!(" {:>4}  ", usage.percent(window.used)), PLAIN), span(window.title.clone(), PLAIN), span(reset, MUTED)];
         lines.extend(wrap(&row, width, &Vec::new()));
     }
     lines

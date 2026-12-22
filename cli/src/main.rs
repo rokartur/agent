@@ -178,7 +178,7 @@ pub(crate) fn home() -> Result<PathBuf, String> {
 fn doctor_command(args: &[String]) -> Result<(), String> {
     let provider = match args {
         [] => None,
-        [flag, provider] if flag == "--provider" && api::models::PROVIDERS.contains(&provider.as_str()) => Some(provider.as_str()),
+        [flag, provider] if flag == "--provider" && (api::models::PROVIDERS.contains(&provider.as_str()) || settings::preset(provider).is_some()) => Some(provider.as_str()),
         _ => return Err(format!("Usage: agent doctor [--provider {}].", api::models::PROVIDERS.join("|"))),
     };
     let lines = Client::new(&home()?)?.doctor(provider);

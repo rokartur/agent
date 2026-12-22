@@ -73,6 +73,12 @@ impl App {
             });
         }
         if self.stream.controlling() {
+            if self.catalog_ready {
+                let events = self.events.clone();
+                self.client.refresh_scoped_usage(&self.settings.model, move || {
+                    let _ = events.send(Msg::UsageFetched);
+                });
+            }
             let updates = [self.command_update(), json!({"sessionUpdate": "config_option_update", "configOptions": self.window_options()})];
             self.stream.controls(joining, updates, self.window_sessions.mode_epoch);
             self.stream.plugin_status(joining, || status::snapshot(&self.plugins, &self.client.accounts()));

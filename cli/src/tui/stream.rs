@@ -706,7 +706,7 @@ mod tests {
         let (watcher, lines) = Watcher::fake(1);
         stream.watch(watcher, None);
         received(&lines);
-        let windows = vec![crate::api::accounts::Window { title: "Current session", used: 42.0, resets_at: Some(1_797_249_600_000) }];
+        let windows = vec![crate::api::accounts::Window { title: "Current session".into(), used: 42.0, resets_at: Some(1_797_249_600_000) }];
         let limits = crate::api::accounts::Usage { five_hour: Some(42.0), seven_day: 0.0, resets_at: None, windows, accounts: 1 }.rate_limit();
         stream.refresh_usage(|| (200_000, None, limits.clone()));
         stream.refresh_usage(|| (200_000, None, limits.clone()));
