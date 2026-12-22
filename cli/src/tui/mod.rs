@@ -921,8 +921,9 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         if app.stream.waiting.is_some() && !matches!(app.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
             app.stream.resolve();
         }
+        let drawn = Instant::now();
         app.draw();
-        let mut wait = app.next_frame();
+        let mut wait = app.next_frame(drawn);
         let unattended = app.clients.is_empty() && !app.stream.watching() && app.working.is_none() && !app.background_running();
         unattended_since = if unattended { unattended_since.or(Some(Instant::now())) } else { None };
         let unload_after = Duration::from_secs(app.settings.unload_idle_sessions_after_minutes.saturating_mul(60));
@@ -933,7 +934,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             if left.is_zero() {
                 return Ok(());
             }
-            wait = wait.min(left);
+            wait = wait.min(left.saturating_sub(drawn.elapsed()));
         }
         match inbox.recv_timeout(wait) {
             Ok(msg) => {
@@ -1011,8 +1012,8 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
 }
 
 impl App {
-    /// How long the event loop waits for a message before it draws again.
-    fn next_frame(&self) -> Duration {
+    /// How long the event loop waits for a message before it draws again; it began the last frame at `drawn`.
+    fn next_frame(&self, drawn: Instant) -> Duration {
         // A recording, a terminal, subagent or workflow that ends while idle, and a message from another session
         // queue work with nothing else to wake the loop.
         const IDLE: Duration = Duration::from_secs(1);
@@ -1037,7 +1038,9 @@ impl App {
         });
         // Each count has its own next second: one shared tick would now and then show a second twice and skip the next.
         for started in self.working.into_iter().chain(tools.filter(|_| self.working.is_some())) {
-            wait = wait.min(IDLE - Duration::from_nanos(started.elapsed().subsec_nanos().into()));
+            // Counted from `drawn`: a second that passed while the frame was built is not on the screen yet.
+            let left = IDLE - Duration::from_nanos(drawn.saturating_duration_since(started).subsec_nanos().into());
+            wait = wait.min(left.saturating_sub(drawn.elapsed()));
         }
         if let Some((_, at)) = &self.hint {
             // Past the lifetime by a moment: the loop drops the hint only then.

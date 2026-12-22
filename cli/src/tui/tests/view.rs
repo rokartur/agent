@@ -270,25 +270,41 @@ fn reduced_motion_wakes_a_working_session_once_a_second() {
     }
     let started = Instant::now();
     app.working = Some(started);
-    assert_eq!(app.next_frame(), ANIMATION_TICK);
+    assert_eq!(app.next_frame(Instant::now()), ANIMATION_TICK);
     app.clients[1].reduce_motion = true;
     assert!(app.reduced_motion(), "one terminal is enough");
     // The next frame lands on the second the elapsed time changes at.
-    let wait = app.next_frame();
+    let wait = app.next_frame(Instant::now());
     let left = Duration::from_secs(1) - Duration::from_nanos(started.elapsed().subsec_nanos().into());
     assert!(wait <= Duration::from_secs(1) && wait >= left, "{wait:?}, {left:?}");
     let tool = Instant::now() - Duration::from_millis(600);
     app.push(Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: None, started: Some(tool), calls: Vec::new() });
-    assert!(app.next_frame() <= Duration::from_millis(400) || tool.elapsed() > Duration::from_secs(1), "a tool's seconds count on their own");
+    assert!(app.next_frame(Instant::now()) <= Duration::from_millis(400) || tool.elapsed() > Duration::from_secs(1), "a tool's seconds count on their own");
     app.entries.clear();
     app.panel = Some(Panel::Effort { level: "max", ultracode: true, opened: started });
     app.transcribing = Some(started);
-    assert!(app.next_frame() > ANIMATION_TICK || started.elapsed() > Duration::from_millis(900));
+    assert!(app.next_frame(Instant::now()) > ANIMATION_TICK || started.elapsed() > Duration::from_millis(900));
     app.working = None;
     app.turn_ended = Some(Instant::now());
-    assert_eq!(app.next_frame(), Duration::from_secs(1));
+    assert_eq!(app.next_frame(Instant::now()), Duration::from_secs(1));
     app.hint = Some(("copied".into(), Instant::now() - HINT_LIFETIME));
-    assert_eq!(app.next_frame(), Duration::from_millis(1), "a hint still leaves on time");
+    assert_eq!(app.next_frame(Instant::now()), Duration::from_millis(1), "a hint still leaves on time");
+}
+
+#[test]
+fn reduced_motion_draws_again_at_once_when_a_second_passed_while_drawing() {
+    let home = std::env::temp_dir().join(format!("agent-tui-still-late-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (client, _) = server::Client::fake(1);
+    app.add_client(client);
+    app.settings.reduce_motion = "on".into();
+    // The frame showed the tool's 0 seconds, and its first one passed before the wait began.
+    let drawn = Instant::now() - Duration::from_millis(10);
+    app.working = Some(drawn);
+    let tool = drawn - Duration::from_millis(995);
+    app.push(Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: None, started: Some(tool), calls: Vec::new() });
+    assert_eq!(app.next_frame(drawn), Duration::ZERO);
 }
 
 #[test]
