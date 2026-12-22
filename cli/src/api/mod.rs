@@ -1195,17 +1195,14 @@ impl Client {
         };
         let client = self.clone();
         std::thread::spawn(move || {
-            let started = Instant::now();
+            let known = client.account_usage(&account.provider, &account.name);
             let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base("anthropic")));
             if let Ok(usage) = fetched {
                 let mut state = client.state.lock().unwrap();
                 if replaced(&state, &account) {
                     return;
                 }
-                let usage = match state.usage.get(&key(&account)) {
-                    Some((at, Some(newer))) if *at > started => newer.with_scoped_of(&usage, crate::process::now_ms()),
-                    _ => usage,
-                };
+                let usage = usage.after(known.as_ref(), state.usage.get(&key(&account)).and_then(|(_, now)| now.as_ref()));
                 state.usage.insert(key(&account), (Instant::now(), Some(usage)));
                 state.usage_errors.remove(&key(&account));
                 drop(state);
@@ -1243,11 +1240,14 @@ impl Client {
                     Err(error) => AccountStatus::Failed(error),
                 };
                 let mut state = client.state.lock().unwrap();
-                // A ping that went through outweighs an older 429.
-                if status == AccountStatus::Working {
-                    state.limited.remove(&key(&account));
+                // Not for another login saved under this name since the check began.
+                if !replaced(&state, &account) {
+                    // A ping that went through outweighs an older 429.
+                    if status == AccountStatus::Working {
+                        state.limited.remove(&key(&account));
+                    }
+                    state.checks.insert(key(&account), status);
                 }
-                state.checks.insert(key(&account), status);
                 drop(state);
                 on_done();
             });
