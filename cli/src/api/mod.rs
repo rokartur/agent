@@ -283,6 +283,7 @@ impl Client {
             state.usage.remove(&id);
             state.usage_errors.remove(&id);
             state.checks.remove(&id);
+            state.scoped_asked.remove(&id);
         }
         drop(state);
         self.reload(saved);
@@ -509,6 +510,10 @@ impl Client {
     /// Picks the account for this request and reports a change of account as "Switched to <name>: <reason>".
     fn choose(&self, model: &Model, fell_back: bool, on_delta: &mut dyn FnMut(Delta)) -> Result<Choice, String> {
         let provider = model.provider.as_str();
+        // The catalog in memory may be older than the switch in the app.
+        if provider == antigravity::PROVIDER && self.state.lock().unwrap().agy_off {
+            return Err("Antigravity is turned off in ADE. Turn it on in Settings → Providers, or choose another model with /model.".into());
+        }
         let saved: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| a.provider == provider).cloned().collect();
         // agy and muse sign in and keep their own quota, so there is no account to pick; agy may have several sign-ins.
         let program = match provider {
@@ -1069,11 +1074,13 @@ impl Client {
         state.usage.remove(&usage_key);
         state.usage_errors.remove(&usage_key);
         state.checks.remove(&usage_key);
+        state.scoped_asked.remove(&usage_key);
         drop(state);
         self.reload(saved);
     }
 
     pub fn remove(&self, provider: &str, name: &str) -> Result<(), String> {
+        kept_by_app(provider)?;
         let saved = accounts::update(&self.home, |list| {
             let before = list.len();
             list.retain(|a| a.provider != provider || a.name != name);
@@ -1085,6 +1092,7 @@ impl Client {
 
     /// Swaps the account with the one before (`up`) or after it among its provider's accounts; at either end nothing moves.
     pub fn move_account(&self, provider: &str, name: &str, up: bool) -> Result<(), String> {
+        kept_by_app(provider)?;
         let saved = accounts::update(&self.home, |list| {
             let same: Vec<usize> = (0..list.len()).filter(|i| list[*i].provider == provider).collect();
             let at = same.iter().position(|i| list[*i].name == name).ok_or(format!("{name} is not a saved account."))?;
@@ -1137,12 +1145,11 @@ impl Client {
     /// Claude's window of one model comes only from the usage endpoint, never with a reply, so an open window asks for it
     /// here: rarely, because that endpoint allows a few calls per token. A failure leaves the known windows as they are.
     pub fn refresh_scoped_usage(&self, model_id: &str, on_done: impl FnOnce() + Send + 'static) {
-        if !self.catalog().iter().any(|model| model.id == model_id && model.provider == "anthropic") {
-            return;
-        }
+        let catalog = self.catalog();
+        let Some(model) = catalog.iter().find(|model| model.id == model_id && model.provider == "anthropic") else { return };
         let account = {
             let mut state = self.state.lock().unwrap();
-            let Some(account) = likely_account(&state, "anthropic").filter(|account| account.is_oauth()).cloned() else { return };
+            let Some(account) = account_for(&state, &catalog, model).filter(|account| account.is_oauth()).cloned() else { return };
             if state.scoped_asked.get(&key(&account)).is_some_and(|at| at.elapsed() < SCOPED_TTL) {
                 return;
             }
@@ -1153,7 +1160,10 @@ impl Client {
         std::thread::spawn(move || {
             let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base("anthropic")));
             if let Ok(usage) = fetched {
-                client.state.lock().unwrap().usage.insert(key(&account), (Instant::now(), Some(usage)));
+                let mut state = client.state.lock().unwrap();
+                state.usage.insert(key(&account), (Instant::now(), Some(usage)));
+                state.usage_errors.remove(&key(&account));
+                drop(state);
                 on_done();
             }
         });
@@ -1292,6 +1302,11 @@ fn likely_account<'a>(state: &'a State, provider: &str) -> Option<&'a Account> {
 /// As `likely_account`, among the accounts `choose` would let serve `model`.
 fn account_for<'a>(state: &'a State, catalog: &[Model], model: &Model) -> Option<&'a Account> {
     likely_among(state, &model.provider, |account| models::serves(catalog, model, &account.name))
+}
+
+/// `antigravity.json` is the desktop app's: a change made here would not outlast its next write.
+fn kept_by_app(provider: &str) -> Result<(), String> {
+    if provider == antigravity::PROVIDER { Err("Change Antigravity accounts in ADE, under Settings → Providers.".into()) } else { Ok(()) }
 }
 
 fn likely_among<'a>(state: &'a State, provider: &str, usable: impl Fn(&Account) -> bool) -> Option<&'a Account> {

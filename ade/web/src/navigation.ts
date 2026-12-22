@@ -107,10 +107,10 @@ export function useVisits(list: SessionInfo[] | undefined) {
   }, [list]);
   const current = state.path[state.at];
   // An archived session opens only when the user picks it: archiving the open one still leaves it.
-  const [picked, pick] = useState<string>();
-  const known = new Set(list?.map((s) => s.id));
+  const [picked, pick] = useState<ReadonlySet<string>>(() => new Set());
+  const known = new Set([...(list?.map((s) => s.id) ?? []), ...picked]);
   const selected = list?.find((item) => item.id === current);
-  const fromArchive = !!current && current === picked && !!list && !selected;
+  const fromArchive = !!current && picked.has(current) && !!list && !selected;
   const archived = useQuery({
     // Under "sessions", so whatever changes the list reads this one again too.
     queryKey: ["sessions", "archived", current],
@@ -118,15 +118,18 @@ export function useVisits(list: SessionInfo[] | undefined) {
     enabled: fromArchive,
     retry: false,
   });
-  if (fromArchive && archived.data) known.add(archived.data.id);
-  const last = useRef<string>(undefined);
+  const last = useRef<SessionInfo>(undefined);
   const found = selected ?? (fromArchive ? archived.data : undefined);
   // Until the archive answers, the session on screen stays there.
-  const waiting = fromArchive && archived.isPending ? list?.find((item) => item.id === last.current) : undefined;
+  const waiting = fromArchive && archived.isPending ? last.current : undefined;
   const session = current === null ? undefined : (found ?? waiting ?? list?.find(restorable));
   useEffect(() => {
-    last.current = session?.id;
-  }, [session?.id]);
+    last.current = session;
+  }, [session]);
+  const drop = useCallback(
+    (id: string) => pick((old) => (old.has(id) ? new Set([...old].filter((other) => other !== id)) : old)),
+    [],
+  );
   const listed = useRef(known);
   useEffect(() => {
     listed.current = known;
@@ -134,10 +137,15 @@ export function useVisits(list: SessionInfo[] | undefined) {
   useLayoutEffect(() => {
     if (!selected) return;
     rememberSession(selected);
-    pick(undefined);
-  }, [selected]);
+    drop(selected.id);
+  }, [selected, drop]);
+  // Deleted, or no longer archived: Back passes over it.
+  const gone = fromArchive && archived.data === null ? current : undefined;
+  useEffect(() => {
+    if (gone) drop(gone);
+  }, [gone, drop]);
   const open = useCallback((id: string) => {
-    if (!listed.current.has(id)) pick(id);
+    if (!listed.current.has(id)) pick((old) => new Set(old).add(id));
     setState((old) => visit(old, id));
   }, []);
   const back = destination(state, -1, known);

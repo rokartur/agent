@@ -154,12 +154,12 @@ const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...messag
 if(process.argv.includes("--version")){console.log("agy 9.9.9");process.exit(0);}
 if(process.argv.includes("--login")){
   console.log("Open this link:\n"+GOOGLE);
-  lines.once("line",code=>{if(code!=="good/code")process.exit(1);fs.writeFileSync(token,"fixture");process.exit(0);});
+  lines.once("line",code=>{if(code!=="good/code"&&code!=="refused/code")process.exit(1);fs.writeFileSync(token,code);process.exit(0);});
 }else lines.on("line",line=>{
   const {id,method}=JSON.parse(line);
   if(method==="initialize")return send({id,result:{protocolVersion:1,agentCapabilities:{},authMethods:[{id:"oauth-personal"}]}});
   if(method==="session/new"){
-    if(!fs.existsSync(token))return send({id,error:{code:-32000,message:"Sign in"}});
+    if(!fs.existsSync(token)||fs.readFileSync(token,"utf8")!=="good/code")return send({id,error:{code:-32000,message:"Sign in"}});
     return send({id,result:{sessionId:"s",configOptions:[{id:"model",category:"model",name:"Model",type:"select",currentValue:"g",options:[{name:"Gemini",value:"g"}]}]}});
   }
   send({id,result:{}});
@@ -200,5 +200,55 @@ test("As in T3 Code, Antigravity is ready only after Google's code and a session
     "Default",
     "agy",
   ]);
+  await quit();
+});
+
+test("An account Google accepts and Antigravity refuses is not ready, also after a restart", async ({ launch }) => {
+  const { home, env } = setUp();
+  const program = join(home, "agy.cjs");
+  writeFileSync(program, `const GOOGLE=${JSON.stringify(GOOGLE)};${AGY}`);
+  writeFileSync(join(home, "fake-bin", "agy"), `#!/bin/sh\nexec "${process.execPath}" "${program}" "$@"\n`);
+  const start = () => launch(home, { ...env, ADE_ONBOARDING: "on", ADE_FAKE_BROWSER: join(home, "browser.log") });
+  const list = (page: Page) => page.getByRole("main", { name: "Welcome" }).getByRole("region", { name: "Agents" });
+  const first = await start();
+  const agents = list(first.page);
+  await agents.getByRole("button", { name: "Set up Antigravity" }).click({ timeout: 20_000 });
+  await agents.getByRole("button", { name: "Open accounts.google.com" }).click();
+  const code = agents.getByPlaceholder("Code from accounts.google.com");
+  await code.fill("refused/code");
+  await code.press("Enter");
+  await expect(agents.getByText("could not initialize a session")).toBeVisible({ timeout: 20_000 });
+  expect(existsSync(join(home, ".agents", "antigravity.json"))).toBe(false);
+  await first.quit();
+
+  const second = await start();
+  await expect(list(second.page).getByRole("button", { name: "Set up Antigravity" })).toBeVisible({ timeout: 20_000 });
+  await expect(list(second.page).getByText("Ready", { exact: true })).toHaveCount(0);
+  await second.quit();
+});
+
+test("Back returns to an archived thread that was opened, though the list leaves it out", async ({ launch }) => {
+  const { home, env } = setUp();
+  const thread = (id: string, title: string, more = {}) => ({
+    id,
+    title,
+    cwd: home,
+    command: ["codex", "app-server"],
+    updated: 1,
+    ...more,
+  });
+  seedIndex(home, [thread("open", "Listed thread"), thread("kept", "Kept thread", { archived: true })]);
+  const { page, quit } = await launch(home, env);
+  const chat = page.getByTestId("chat");
+  const open = (id: string) => page.locator(`[data-session="${id}"]`).click();
+  await expect(chat).toHaveAttribute("data-thread", "open", { timeout: 20_000 });
+  await page.locator(".sidebar-tools").hover();
+  await page.getByRole("button", { name: "Show archived", exact: true }).click();
+  await open("kept");
+  await expect(chat).toHaveAttribute("data-thread", "kept");
+  await open("open");
+  await expect(chat).toHaveAttribute("data-thread", "open");
+  await page.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(chat).toHaveAttribute("data-thread", "kept");
   await quit();
 });

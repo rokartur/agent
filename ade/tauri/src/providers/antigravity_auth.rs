@@ -59,6 +59,7 @@ impl Profile {
         let no_pair = self.project.is_empty() && self.location.is_empty();
         let key = match self.method.as_str() {
             PERSONAL if no_pair => return Ok(None),
+            VERTEX if pair && !self.key.is_empty() => return Err("Vertex AI takes either a project and location or an API key. Clear one of them.".into()),
             ENTERPRISE | VERTEX if pair => return Ok(None),
             GEMINI if no_pair => "GEMINI_API_KEY",
             VERTEX if no_pair => "GOOGLE_API_KEY",
@@ -96,8 +97,26 @@ impl Profile {
     }
 }
 
-/// Whether agy keeps a Google sign-in in the profile at `root`: the token files its versions write there.
+/// In a profile while no session has answered since its last sign-in on the welcome page.
+const UNVERIFIED: &str = "ade-unverified";
+
+/// Marks `account`'s new sign-in as unproven until `verified`: Google can accept an account Antigravity refuses.
+pub(crate) fn unverified(store: &Store, account: &str) -> Result<(), String> {
+    std::fs::write(directory(store, account)?.join(UNVERIFIED), "").map_err(|e| format!("Cannot write the Antigravity profile: {e}"))
+}
+
+pub(super) fn verified(store: &Store, account: &str) {
+    if let Ok(root) = directory(store, account) {
+        let _ = std::fs::remove_file(root.join(UNVERIFIED));
+    }
+}
+
+/// Whether agy keeps a Google sign-in in the profile at `root`, the token files its versions write there, and no
+/// session refused it.
 pub(super) fn signed_in(root: &std::path::Path) -> bool {
+    if root.join(UNVERIFIED).exists() {
+        return false;
+    }
     ["antigravity-oauth-token", "antigravity-oauth-token-unified", "acp_token.json"].iter().any(|name| root.join("antigravity-acp").join(name).is_file())
 }
 
@@ -268,6 +287,9 @@ mod tests {
         method.project = "demo".into();
         method.location = "global".into();
         assert!(method.key(&store).unwrap().is_none());
+        method.key = "keychain:one-too-many".into();
+        assert!(method.key(&store).unwrap_err().contains("either"));
+        method.key.clear();
         method.method = ENTERPRISE.into();
         assert!(method.key(&store).unwrap().is_none());
         method.location.clear();
@@ -306,6 +328,10 @@ mod tests {
         sync(&store);
         assert_eq!(names(&read()), ["work", "home", "key", "agy"], "a sign-in left halfway does not count");
         std::fs::write(default.join("antigravity-acp/antigravity-oauth-token"), "fixture").unwrap();
+        unverified(&store, "").unwrap();
+        sync(&store);
+        assert_eq!(names(&read()), ["work", "home", "key", "agy"], "nor does one no session answered");
+        verified(&store, "");
         store.set_key(None, &["providers", "disabled"], Some(json!([ID]))).unwrap();
         sync(&store);
         assert_eq!((names(&read()), read()["enabled"] == false), (["work", "home", "key", "bare", "Default", "agy"].iter().filter(|n| **n != "bare").map(|n| n.to_string()).collect(), true));

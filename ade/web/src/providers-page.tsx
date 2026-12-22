@@ -317,8 +317,10 @@ export function ProvidersPage({
     // The CLI may have signed in or out: check again rather than show what was.
     if (ended) {
       void client.invalidateQueries({ queryKey: ["providers"] });
-      void check(ended.id, ended.account);
-      if (ended.id === "antigravity") syncThread();
+      // The check writes the account file the thread then reads.
+      void check(ended.id, ended.account).then(() => {
+        if (ended.id === "antigravity") syncThread();
+      });
     }
   };
   const switchSession = async (to: string) => {

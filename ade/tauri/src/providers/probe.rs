@@ -402,6 +402,10 @@ impl Probe {
 
     /// The status with its health and the line the list shows.
     fn finish(mut self) -> ProviderStatus {
+        // A session that answered is the check the account was waiting for.
+        if self.unchecked && self.status.steps.iter().any(|step| step.name == "Models" && step.ok) {
+            self.status.auth = Auth { state: AuthState::SignedIn, method: "Google account".into(), ..Auth::default() };
+        }
         let failed = self.status.steps.iter().find(|step| !step.ok).map(|step| step.detail.clone());
         let broken = self.status.steps.iter().any(|step| !step.ok && matches!(step.name.as_str(), "Account" | "Version" | "Start"));
         let auth = &self.status.auth;

@@ -56,14 +56,16 @@ impl Profile {
     fn command(&self) -> Result<Command, String> {
         let mut command = crate::process::command(PROGRAM);
         command.arg("acp");
-        if self.home.is_empty() {
+        if self.home.is_empty() && self.key.is_empty() {
             return Ok(command);
         }
-        command.args(["--gemini-dir", &self.home, "--app-data-dir", "antigravity-acp"]);
         for name in FOREIGN_ENV {
             command.env_remove(name);
         }
-        command.env("GEMINI_HOME", &self.home).env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+        if !self.home.is_empty() {
+            command.args(["--gemini-dir", &self.home, "--app-data-dir", "antigravity-acp"]);
+            command.env("GEMINI_HOME", &self.home).env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+        }
         if self.personal {
             // Older agy versions keep the tokens in files only on a remote host, which SSH_CONNECTION tells them.
             command.env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1").env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
@@ -447,6 +449,15 @@ fn reply(result: &Value, text: String, context_tokens: u64) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_without_a_folder_still_uses_its_key() {
+        // No such reference: reading it is what fails, so the key was asked for.
+        let keyed = Profile { key: "op://agent-test/no-such-item/key".into(), ..Profile::default() };
+        assert!(keyed.command().unwrap_err().contains("API key"));
+        let own = Profile::default().command().unwrap();
+        assert_eq!((own.get_args().collect::<Vec<_>>(), own.get_envs().any(|(name, _)| name == "GEMINI_HOME")), (vec![std::ffi::OsStr::new("acp")], false));
+    }
 
     fn user(text: &str) -> Value {
         json!({"role": "user", "content": [{"type": "text", "text": text}]})

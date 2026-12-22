@@ -181,7 +181,10 @@ fn doctor_command(args: &[String]) -> Result<(), String> {
         [flag, provider] if flag == "--provider" && (api::models::PROVIDERS.contains(&provider.as_str()) || settings::preset(provider).is_some()) => Some(provider.as_str()),
         _ => return Err(format!("Usage: agent doctor [--provider {}].", api::models::PROVIDERS.join("|"))),
     };
-    let lines = Client::new(&home()?)?.doctor(provider);
+    let home = home()?;
+    let client = Client::new(&home)?;
+    client.configure(&settings::load(&home)?);
+    let lines = client.doctor(provider);
     if lines.is_empty() {
         return Err("No saved account. Use /login.".into());
     }

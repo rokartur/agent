@@ -523,7 +523,12 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
     }
     if id == "antigravity" {
         // A sign-in that finished since the last check joins Agent CLI's accounts.
-        antigravity_auth::sync(&app.state::<Mutex<Store>>().lock().unwrap());
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        if status.as_ref().is_ok_and(|status| status.steps.iter().any(|step| step.name == "Models" && step.ok)) {
+            antigravity_auth::verified(&store, &account);
+        }
+        antigravity_auth::sync(&store);
     }
     if let Ok(status) = &status {
         probes.statuses.lock().unwrap().insert(key.clone(), status.clone());

@@ -1608,7 +1608,12 @@ fn antigravity_accounts_come_from_their_own_file_and_never_reach_accounts_json()
     std::fs::write(accounts::antigravity_path(&home), json!({"enabled": false, "accounts": file["accounts"]}).to_string()).unwrap();
     client.reload_device_accounts().unwrap();
     let off = client.accounts();
+    let gem = Model { id: "antigravity/gem".into(), provider: "antigravity".into(), ..Model::default() };
+    let refused = client.choose(&gem, false, &mut |_| {}).err().unwrap();
+    let unmovable = [client.remove("antigravity", "Work"), client.move_account("antigravity", "Work", false)];
     std::fs::remove_dir_all(&home).ok();
+    assert!(refused.contains("turned off"), "{refused}");
+    assert!(unmovable.iter().all(|result| result.as_ref().unwrap_err().contains("Settings → Providers")), "{unmovable:?}");
     assert_eq!(off.iter().map(|a| a.provider.as_str()).collect::<Vec<_>>(), ["groq"]);
 
     let row = |provider: &str, name: &str, oauth| (provider.to_string(), name.to_string(), oauth);

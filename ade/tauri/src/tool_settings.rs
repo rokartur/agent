@@ -402,7 +402,9 @@ pub async fn provider_routing(store: tauri::State<'_, std::sync::Mutex<ade_core:
 pub(crate) fn saved_sign_in() -> crate::providers::Auth {
     use crate::providers::{Auth, AuthState};
     let Ok(home) = home() else { return Auth::default() };
-    let accounts = device_accounts::edit(&home, None).map_or(0, |view| view.accounts.len());
+    // Unreadable is not empty: the account may well be there.
+    let Ok(view) = device_accounts::edit(&home, None) else { return Auth::default() };
+    let accounts = view.accounts.len();
     let elsewhere = || {
         let custom = files::read(&settings_path(&home)).is_ok_and(|settings| settings["custom_providers"].as_array().is_some_and(|list| !list.is_empty()));
         custom || std::env::var_os("OPENROUTER_API_KEY").is_some_and(|key| !key.is_empty()) || home.join(".agents/antigravity.json").is_file()

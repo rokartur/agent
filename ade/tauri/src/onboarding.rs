@@ -336,10 +336,12 @@ pub fn onboarding_install_cancel(app: AppHandle, id: String) -> Option<InstallSt
 /// Starts one Antigravity session after its sign-in, as T3 Code does: Google can accept an account that Antigravity
 /// then refuses.
 fn antigravity_answers(app: &AppHandle, account: &str) -> Result<(), String> {
+    crate::providers::antigravity_auth::unverified(&app.state::<Mutex<Store>>().lock().unwrap(), account)?;
     let status = tauri::async_runtime::block_on(crate::providers::provider_status(app.clone(), auth::ANTIGRAVITY.into(), account.into(), true, true))?;
-    match status.steps.iter().find(|step| step.name == "Models" && !step.ok) {
+    match status.steps.iter().find(|step| step.name == "Models") {
+        Some(step) if step.ok => Ok(()),
         Some(failed) => Err(format!("Antigravity authenticated, but could not initialize a session or load models: {}", failed.detail)),
-        None => Ok(()),
+        None => Err("Antigravity authenticated, but its access was not checked. Turn on Provider update checks in Settings → Providers, then sign in again.".into()),
     }
 }
 

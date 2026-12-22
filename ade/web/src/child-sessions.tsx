@@ -116,13 +116,21 @@ export function ChildSessions({
             >
               <option value="">{t("Same provider")}</option>
               {offeredProviders(providers.data)
-                .filter((p) => p.enabled && p.path && p.run !== "terminal")
                 // A subagent runs a process of its own: Agent over ACP, not a second view of its session server.
-                .map((p) => (
-                  <option key={p.id} value={p.run === "agent_serve" ? "agent" : p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                .map((p) => ({
+                  name: p.name,
+                  runs: p.run === "agent_serve" ? providers.data?.providers.find((other) => other.id === "agent") : p,
+                }))
+                .map(
+                  ({ name, runs }) =>
+                    runs?.enabled &&
+                    runs.path &&
+                    runs.run !== "terminal" && (
+                      <option key={runs.id} value={runs.id}>
+                        {name}
+                      </option>
+                    ),
+                )}
             </select>
           </label>
           <label>
