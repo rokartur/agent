@@ -63,6 +63,7 @@ import { LinkRequestsGate } from "./linked-hosts-request-gate";
 import { SubagentBar } from "./subagent-bar";
 import { ThreadView, type ThreadViewHandle } from "./thread-view";
 import { NoActiveThreadState, NoProjects } from "./window-controls";
+import { ChatBackdrop } from "./backdrop";
 import { isTriagePrompt, TriageHero } from "./diagnostics-triage";
 
 export const DevicePanel = lazy(async () => ({ default: (await import("./device-panel")).DevicePanel }));
@@ -199,7 +200,11 @@ function TabBody({
         data-testid={label}
         data-thread={session.id}
         className="h-full"
-        style={chatInset ? { paddingInlineEnd: chatInset } : undefined}
+        style={
+          chatInset
+            ? ({ paddingInlineEnd: chatInset, "--chat-inset": `${chatInset}px` } as React.CSSProperties)
+            : undefined
+        }
       >
         {tab.kind === "chat" && <h1 className="sr-only">{session.title || "Agent"}</h1>}
         <SessionThread
@@ -335,7 +340,8 @@ function TabBody({
     );
   }
   return (
-    <div data-testid={label} className="grid h-full place-items-center">
+    <div data-testid={label} className="relative isolate grid h-full place-items-center">
+      {tab.kind === "chat" && <ChatBackdrop />}
       {tab.kind === "chat" && hasThreads ? (
         <NoActiveThreadState />
       ) : tab.kind === "chat" && actions.start && actions.projects ? (
@@ -839,6 +845,7 @@ function SessionThread({
         escapeAt.current = null;
       }}
     >
+      {blank && <ChatBackdrop />}
       {rewindOptions && (
         <RewindPicker
           prompts={rewindOptions}

@@ -21,6 +21,7 @@ import {
   type Env,
   type Rgba,
 } from "./appearance-model";
+import { SCENE_IDS } from "./backdrops";
 
 const env = (patch: Partial<Env> = {}): Env => ({
   systemDark: false,
@@ -56,6 +57,22 @@ describe("A-01 defaults", () => {
   });
 });
 
+describe("the background of an empty session", () => {
+  test("a save from before the setting, or one that names no background there is, has the horizon", () => {
+    expect(DEFAULT_SETTINGS.backdrop).toBe("horizon");
+    expect(normalizeSettings({ glass: 60 }).backdrop).toBe("horizon");
+    for (const bad of ["", "Horizon", "constructor", 1, null, {}, []])
+      expect(normalizeSettings({ backdrop: bad }).backdrop).toBe("horizon");
+  });
+
+  test("every background and none are written and read back", () => {
+    for (const backdrop of ["none", ...SCENE_IDS] as const) {
+      const text = writeStored({ settings: { ...DEFAULT_SETTINGS, backdrop }, themes: [] }, {});
+      expect(readStored(text).settings).toEqual({ ...DEFAULT_SETTINGS, backdrop });
+    }
+  });
+});
+
 describe("A-11 composer context", () => {
   test("the branch and worktree controls stay under a started thread's composer only when the save says so", () => {
     expect(normalizeSettings({ persistComposerContextStrip: true }).persistComposerContextStrip).toBe(true);
@@ -74,7 +91,7 @@ describe("A-11 composer context", () => {
 });
 
 describe("the rows a link or a settings search result asks for", () => {
-  test("they carry the ids T3 Code's settings search names the same settings with", () => {
+  test("they carry the ids T3 Code's settings search names the same settings with, and our own for the background", () => {
     expect(Object.values(ROWS).toSorted()).toEqual(
       [
         "chat-width",
@@ -85,6 +102,7 @@ describe("the rows a link or a settings search result asks for", () => {
         "environment-identification",
         "font-smoothing",
         "interface-font",
+        "new-session-background",
         "panel-animations",
         "prompt-font",
         "separate-fonts",
@@ -105,7 +123,15 @@ describe("the rows a link or a settings search result asks for", () => {
     for (const row of [ROWS.promptFont, ROWS.terminalFont])
       expect(revealOf(row)).toEqual({ fold: "typography", separateFonts: true });
     // A row that is always on the page, no row at all, and a name the page does not know.
-    for (const row of [ROWS.chatWidth, ROWS.scheme, ROWS.interfaceFont, ROWS.codeFont, "", "settings-page-appearance"])
+    for (const row of [
+      ROWS.chatWidth,
+      ROWS.scheme,
+      ROWS.interfaceFont,
+      ROWS.codeFont,
+      ROWS.backdrop,
+      "",
+      "settings-page-appearance",
+    ])
       expect(revealOf(row)).toEqual({ fold: null, separateFonts: false });
   });
 });

@@ -68,6 +68,10 @@ Automatic mode also saves reports you didn't ask for, without conversation text.
 
 Use the clock on a conversation to move it to **Snoozed**. Choose **Wake** to bring it back early. A new unread reply, a question, an approval request or a failed turn can also bring it back. A reply that was already unread when you chose Snooze stays deferred.
 
+## Choose a background for new sessions
+
+An empty session has a dotted picture behind it until its first message. In **Settings → Appearance → New session background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
+
 ## Read math in replies
 
 In Settings, open Appearance and turn on **Render math**. Agent draws inline and display formulas and fenced math blocks locally. Copy a formula from a reply to get its TeX source. Prices such as $5 and $10 stay in plain text. If a formula cannot be rendered, you can still read its source.
