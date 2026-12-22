@@ -27,8 +27,8 @@ pub fn state(store: &Store) -> Stay {
     Stay { enabled: store.settings(None).run_in_background, locked: store.locked(&["run_in_background"]), at_login: at_login() }
 }
 
-/// What the login item starts: the app's bundle on macOS, the AppImage's own file, else this executable.
-fn program() -> Result<PathBuf, String> {
+/// What the login item and, off macOS, an `agent://` link start: the app's bundle on macOS, the AppImage's own file, else this executable.
+pub(crate) fn program() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
     return bundle(&exe).ok_or_else(|| "Agent does not run from an app here, so it cannot start at login.".to_string());
@@ -70,20 +70,27 @@ fn launch_agent(label: &str, app: &Path) -> String {
     )
 }
 
-/// A desktop entry in the autostart folder; its `Exec` quotes the path as the Desktop Entry specification says.
+/// `path` as one quoted word of a desktop entry's `Exec`, as the Desktop Entry specification says.
 #[cfg(any(target_os = "linux", test))]
-fn autostart(exe: &Path) -> String {
-    let mut path = String::new();
-    for letter in exe.to_string_lossy().chars() {
+pub(crate) fn exec_word(path: &Path) -> String {
+    let mut word = String::new();
+    for letter in path.to_string_lossy().chars() {
         match letter {
             // Once for the quoted argument and once for the file's own escapes.
-            '\\' => path.push_str(r"\\\\"),
-            '"' | '`' | '$' => path.extend(['\\', '\\', letter]),
-            '%' => path.push_str("%%"),
-            letter => path.push(letter),
+            '\\' => word.push_str(r"\\\\"),
+            '"' | '`' | '$' => word.extend(['\\', '\\', letter]),
+            '%' => word.push_str("%%"),
+            '\n' => word.push_str(r"\n"),
+            letter => word.push(letter),
         }
     }
-    format!("[Desktop Entry]\nType=Application\nName=Agent\nExec=\"{path}\" {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+    format!("\"{word}\"")
+}
+
+/// A desktop entry in the autostart folder.
+#[cfg(any(target_os = "linux", test))]
+fn autostart(exe: &Path) -> String {
+    format!("[Desktop Entry]\nType=Application\nName=Agent\nExec={} {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", exec_word(exe))
 }
 
 #[cfg(target_os = "macos")]

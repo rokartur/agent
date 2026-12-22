@@ -12,16 +12,20 @@ pub fn draft(url: &str) -> Option<String> {
     Some(decode(prompt))
 }
 
-/// Makes `agent://` links start `exe` with the link as its argument, for this Windows user; macOS reads the scheme from
-/// Info.plist.
-// shortcut: a link starts a second window when ADE runs already; pass it to the first over ade.sock if that bothers.
+/// Makes `agent://` links start `exe` with `args` and the link after them, for this Windows user; macOS reads the scheme
+/// from Info.plist. An ADE that already runs gets the link from that start (`instance::hand_off`).
 #[cfg(windows)]
-pub fn register(exe: &std::path::Path) -> Result<(), String> {
-    let classes = windows_registry::CURRENT_USER;
-    let written = classes.create(r"Software\Classes\agent").and_then(|scheme| {
+pub fn register(exe: &std::path::Path, args: &[String]) -> Result<(), String> {
+    register_scheme("agent", exe, args)
+}
+
+#[cfg(windows)]
+fn register_scheme(name: &str, exe: &std::path::Path, args: &[String]) -> Result<(), String> {
+    let args: String = args.iter().map(|arg| format!("{arg} ")).collect();
+    let written = windows_registry::CURRENT_USER.create(format!(r"Software\Classes\{name}")).and_then(|scheme| {
         scheme.set_string("", "URL:Agent")?;
         scheme.set_string("URL Protocol", "")?;
-        scheme.create(r"shell\open\command")?.set_string("", format!("\"{}\" \"%1\"", exe.display()))
+        scheme.create(r"shell\open\command")?.set_string("", format!("\"{}\" {args}\"%1\"", exe.display()))
     });
     written.map_err(|error| format!("Cannot register agent:// links: {error}"))
 }
@@ -59,5 +63,21 @@ mod tests {
         assert_eq!(draft("agent://new").as_deref(), Some(""));
         assert_eq!(draft("agent://newer?prompt=hi"), None);
         assert_eq!(draft("agent://settings?prompt=hi"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_starts_the_app_with_the_link_and_follows_it_when_it_moves() {
+        use windows_registry::CURRENT_USER;
+        // A scheme of the test's own: the user's agent:// links stay as they are.
+        let name = format!("agent-test-{}", std::process::id());
+        let key = format!(r"Software\Classes\{name}");
+        let command = || CURRENT_USER.open(format!(r"{key}\shell\open\command")).unwrap().get_string("").unwrap();
+        super::register_scheme(&name, std::path::Path::new(r"C:\Program Files\ADE\ade-tauri.exe"), &[]).unwrap();
+        assert_eq!(command(), r#""C:\Program Files\ADE\ade-tauri.exe" "%1""#);
+        assert_eq!(CURRENT_USER.open(&key).unwrap().get_string("URL Protocol").unwrap(), "", "what makes the class a scheme");
+        super::register_scheme(&name, std::path::Path::new(r"D:\ADE\ade-tauri.exe"), &["--remote-debugging-port=9333".into()]).unwrap();
+        assert_eq!(command(), r#""D:\ADE\ade-tauri.exe" --remote-debugging-port=9333 "%1""#);
+        CURRENT_USER.remove_tree(&key).unwrap();
     }
 }
