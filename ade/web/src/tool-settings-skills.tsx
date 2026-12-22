@@ -465,7 +465,6 @@ function SkillSuggestions({ scope, view, query }: { scope?: SkillScope; view: Sk
       variant="ghost"
       size="sm"
       aria-label={`${hidden ? "Show" : "Hide"} in ${where}: ${name}`}
-      aria-pressed={hidden}
       onClick={() => {
         try {
           setSkillHidden(key, name, !hidden);

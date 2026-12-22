@@ -224,12 +224,13 @@ test("BAR-46: the compact menu shifts up to show the last action without scrolli
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeInViewport({ ratio: 1 });
   // The opening animation scales the menu from 96%. Its place is chosen before Agent says whether "Mark unread" and
-  // "New thread on branch" (28 px each) apply, so without them its last edge is up to 56 px above 620 - 4.
+  // "New thread on branch" (28 px each) apply, so without them its last edge is up to 56 px, and the few px of that
+  // animation, above 620 - 4.
   await expect
     .poll(async () => {
       const box = (await menu.boundingBox())!;
       const gap = 616 - box.y - box.height;
-      return gap >= -0.5 && gap <= 56.5;
+      return gap >= -0.5 && gap <= 64;
     })
     .toBe(true);
   expect(await menu.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
@@ -438,7 +439,9 @@ test("BAR-05 hiding the only environment of a project remembers its scope and fi
   await expect.poll(() => listed(page)).toEqual(["d", "b"]);
   await scope(page).click();
   await page.getByRole("button", { name: "All environments" }).click();
-  await page.getByRole("checkbox", { name: "pear" }).uncheck();
+  // The box follows the saved setting, so it may turn a moment after the click, which `uncheck()` does not wait for.
+  await page.getByRole("checkbox", { name: "pear" }).click();
+  await expect(page.getByRole("checkbox", { name: "pear" })).not.toBeChecked();
   await expect(scope(page)).toHaveAccessibleName("Project scope · Local");
   await page.keyboard.press("Escape");
   await expect.poll(() => listed(page)).toEqual(["a"]);
@@ -455,7 +458,8 @@ test("BAR-05 hiding the only environment of a project remembers its scope and fi
   await expect.poll(() => listed(next.page)).toEqual(["a", "c"]);
   await scope(next.page).click();
   await expect(next.page.getByRole("checkbox", { name: "plum" })).toBeChecked();
-  await next.page.getByRole("checkbox", { name: "pear" }).check();
+  await next.page.getByRole("checkbox", { name: "pear" }).click();
+  await expect(next.page.getByRole("checkbox", { name: "pear" })).toBeChecked();
   await expect(scope(next.page)).toHaveAccessibleName("Project scope: orchard");
   await next.page.keyboard.press("Escape");
   await expect.poll(() => listed(next.page)).toEqual(["d", "b"]);

@@ -25,10 +25,10 @@ test("CMD-34: project and environment suggestion filters compose without disabli
     await page.keyboard.press("ControlOrMeta+Comma");
     const nav = page.getByRole("navigation", { name: "Settings pages" });
     await nav.getByRole("button", { name: "Tools", exact: true }).click();
-    const button = page.getByRole("button", { name: "Hide orchard in this " + where, exact: true });
-    await expect(button).toHaveAttribute("aria-pressed", String(!hidden));
-    await button.click();
-    await expect(button).toHaveAttribute("aria-pressed", String(hidden));
+    const button = (action: string) =>
+      page.getByRole("button", { name: `${action} in this ${where}: orchard`, exact: true });
+    await button(hidden ? "Hide" : "Show").click();
+    await expect(button(hidden ? "Show" : "Hide")).toBeVisible();
     await expect(page.getByRole("switch", { name: "Show orchard", exact: true })).toBeChecked();
     await page.keyboard.press("Escape");
     await expect(nav).toHaveCount(0);
