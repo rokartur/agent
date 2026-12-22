@@ -11,3 +11,5 @@ Test: `bun run e2e e2e/antigravity-runtime.e2e.ts --workers=1 --timeout=29000`, 
 Wynik: 1/1 E2E i 39/39 testów interfejsu. E2E odrzuciło operacje bez potwierdzenia, sprawdziło blokadę usuwania przed wyłączeniem dostawcy i anulowanie obu operacji. Po potwierdzeniu usunięcia wspólnego środowiska historia rozmowy oraz oddzielny profil zostały zachowane. Testy Rust sprawdziły źródło manifestu, wersję, platformę, SHA-512, odmowę instalacji archiwum zawierającego dowiązanie lub wiele plików i ochronę obcych plików podczas usuwania.
 
 Zakres: instalacja zarządzana, z pierwszeństwem lokalnego `agy` w PATH. Użyto tymczasowego profilu, lokalnego archiwum i symulatora CLI. Bez pobierania lub uruchamiania rzeczywistych instalatorów i bez kont użytkowników.
+
+AGT-10 pozostaje do sprawdzenia: brakuje ukończonej instalacji prawdziwego środowiska.

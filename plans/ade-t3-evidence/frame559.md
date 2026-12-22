@@ -10,4 +10,4 @@ Wcześniejsza ramka w dwóch z pięciu przebiegów pozostała bez obrazu po zbyt
 
 Agent obsługuje maksymalnie 12 ścieżek do PNG, JPEG, GIF i WebP w katalogu sesji, łącznie 4 MiB na podgląd. Sesje zdalne i prywatne nie czytają tych plików. Ramka nadal blokuje skrypty i wszystkie połączenia sieciowe.
 
-W linii sprawdzono wysyłanie do następnej i nowej sesji bez przełączania głównej rozmowy, pierwszy prompt w nowym worktree oraz aktualizację ustawień przez drugie okno.
+W linii sprawdzono wysyłanie do następnej i nowej sesji bez przełączania głównej rozmowy, pierwszy prompt w nowym worktree po ręcznym wyborze New worktree i Create session oraz aktualizację ustawień przez drugie okno.

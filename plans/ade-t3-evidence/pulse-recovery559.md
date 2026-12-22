@@ -11,3 +11,5 @@ Test: cargo test -p ade-tauri --locked --bin ade-tauri -- speech::whisper::tests
 Wynik: 1207/1207 wybranych testów Tauri. Podproces testowy odmówił połączenia i zakończył się. Drugi otrzymał to samo urządzenie i zwrócił prawidłowy WAV. Ponowny błąd zakończył próbę. Anulowanie, dane w nagraniu oraz odmowa uprawnień wykluczyły ponowienie. Odmowa zwróciła błąd z instrukcją, potem zdarzenie Stopped. Pliki robocze zniknęły.
 
 W T3 Code 0.1.18-nightly.20261220.6517 pliki ElectronAudio.ts i web/src/speech/requestMicrophone.ts ograniczają odzyskiwanie do własnego procesu audio na Linuksie. Nie ma podnoszenia uprawnień ani restartowania systemowego audio macOS. W ADE procesem przechwytującym jest ffmpeg. Na Studio użyto skryptów zamiast ffmpeg i wstrzyknięto ścieżkę ponowienia jak na Linuksie. Próba nie obejmuje fizycznego mikrofonu ani rzeczywistego serwera PulseAudio.
+
+WIN-29 pozostaje do sprawdzenia: brakuje próby na Linuksie z prawdziwym serwerem dźwięku i mikrofonem.

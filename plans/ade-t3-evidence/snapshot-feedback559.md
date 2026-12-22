@@ -10,3 +10,5 @@ Rewizja: Studio macOS ARM64. Podpisana Market559.app, SHA-256 ade-tauri `09682d8
 * Monitorowano rzeczywisty element miniatury i jego usunięcie po animacji. Gdy system prosi o ograniczenie ruchu oraz po wyłączeniu animacji, miniatura nie pojawiła się. Osobno wyłączono dołączanie tekstu dostępności i potwierdzono, że notatka zawiera wyłącznie etykietę okna.
 * Flaga błysku wskazała wybrane okno 42, po jej wyłączeniu kolejny zrzut nie wywołał błysku. Kontrolowana atrapa ADE_MEDIA_TOOLS zapisuje żądanie błysku zamiast odczytywać pulpit i wyświetlać panel. Rzeczywistej pozycji i jasności panelu NSPanel nie oceniano. Na macOS panel jest nieaktywny, przepuszcza kliknięcia i znika po 135 ms.
 * 74/74 Vitest ustawień, tłumaczeń, modeli, preferencji i wyciszenia. tsc i oxlint bez błędów. 930/930 testów Tauri w snapTestsB559.log. Kamera pochodzi z przypiętego submodułu Iconly.
+
+VOX-15 pozostaje do sprawdzenia: brakuje próby prawdziwego błysku na ekranie.

@@ -20,3 +20,5 @@ Wynik: 108 testów rdzenia zaliczonych, 4 celowo pominięte (nagrywanie lub rege
 Częściowo sprawdzono też AGT-40. Zadziałały argumenty, zmienne, polecenie, ochrona przed konfiguracją z repozytorium i test odczytu odwołań do sekretów na podstawionym procesie. Te pomiary nie potwierdzają domyślnego trybu ani akcentu agenta.
 
 AGT-43. Na Closing559.app (SHA-256 ade-tauri `765bef7ae14e71a03e027e2c33b48b01d25c3b42bb7f343abe6766fdc7b6db4a`) E2E oznaczył niedokończoną turę jako aborted. Zamknięcie aktywnej sesji wysłało do procesu odpowiedź cancelled na pytanie o uprawnienia, zachowało wynik w dzienniku i poczekało na zakończenie procesu. Na IdleApp559 przeszły także 3/3 próby OPS-05 w `e2e/background.e2e.ts`, w tym domyślnie wyłączone wznawianie, pojedyncze wznowienie kwalifikującej się sesji i granica kolejnych przerwanych prób.
+
+AGT-41 pozostaje do sprawdzenia: brakuje startu z Findera.

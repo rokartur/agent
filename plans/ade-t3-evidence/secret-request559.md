@@ -8,7 +8,7 @@ Rewizja: 31d2733e ze zmianami roboczymi. macOS ARM64, MacLna559.app, SHA-256 `0e
 
 ## Co zmieniono
 
-Agenci ACP i Codex mają narzędzie `request_secret`. Karta nad polem wiadomości pokazuje tytuł, powód, odnośnik do strony, od jednego do ośmiu pól, „Save securely” i „Decline”. Pola są zamaskowane, z przyciskiem podglądu. Wartości trafiają do prywatnych plików (0600), usuwanych po około 24 godzinach, a agent dostaje tylko ich ścieżki. Jeżeli zapis się nie uda, karta zostaje otwarta. Pojedynczą wartość można podać jako odwołanie 1Password, o ile jest ono skonfigurowane.
+Agenci ACP i Codex mają narzędzie `request_secret`. Karta nad polem wiadomości pokazuje tytuł, powód, odnośnik do strony, od jednego do ośmiu pól, „Save securely” i „Decline”. Pola są zamaskowane, z przyciskiem podglądu. Wartości trafiają do prywatnych plików (0600), usuwanych po około 24 godzinach, jeśli ADE wtedy działa, a agent dostaje tylko ich ścieżki. Jeżeli zapis się nie uda, karta zostaje otwarta. Pojedynczą wartość można podać jako odwołanie 1Password, o ile jest ono skonfigurowane.
 
 ## Testy
 

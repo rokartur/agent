@@ -87,7 +87,7 @@ Test `ade/web/e2e/mcp-app-codex.e2e.ts` korzysta z testowego app-servera Codeksa
 - zatrzymanie aplikacji, która opuszcza własną stronę;
 - otwarcie zapisanej strony po ponownym uruchomieniu okna.
 
-Drugi test w tym pliku używa zainstalowanego `codex-cli` 0.179.0 i osobnego procesu serwera MCP. Atrapą jest tylko model, więc konto nie jest potrzebne. Na macOS strona pojawiła się w rozmowie, a wywołania narzędzi, odczyt zasobu i kontekst następnej tury dotarły do serwera i modelu. Test uruchamia się tylko z `ADE_REAL_CODEX=<ścieżka do codex>`.
+Drugi test w tym pliku używa zainstalowanego `codex-cli` 0.179.0 i osobnego procesu serwera MCP. Prawdziwy jest serwer aplikacji Codex. Model i serwer MCP to skryptowe atrapy, więc konto nie jest potrzebne. Na macOS strona pojawiła się w rozmowie, a wywołania narzędzi, odczyt zasobu i kontekst następnej tury dotarły do serwera i modelu. Test uruchamia się tylko z `ADE_REAL_CODEX=<ścieżka do codex>`.
 
 Wynik: 3/3 na Ubuntu ARM64 (SHA-256 `1885405838bc0f4c90d7b2848a4c898560f6fa3aa61416bfb2e8dd61f90ba52b`) i 2/2 na macOS (SHA-256 `8c1b7ba7a4afe283787ec0428819ecc0f7124c1471fd606c502465fc4b174182`). Na macOS przeszło 481 testów rdzenia. W powłoce przeszło 1545 z 1557, a pozostałe 12 dotyczyło nagrywania i zależało od sygnału SIGINT, ignorowanego w procesie uruchomionym w tle. Po powtórzeniu na pierwszym planie cała grupa `media::` przeszła 34/34. Przeszło też 2775 testów frontendu (2 pominięte), a Clippy na Linuksie nie zgłosił uwag.
 

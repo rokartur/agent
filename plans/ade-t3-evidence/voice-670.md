@@ -15,3 +15,5 @@ Wynik: Przeszło 14 prób w cfg683-voice2.log, po jednej w cfg683-engines.log i 
 - VOX-18. [Testy kompozytora](../../ade/web/e2e/dictation.e2e.ts) porównują voice_status z dictation_available i widocznością przycisku. Aplikacja zwraca apple z wynikami na żywo i whisper bez nich. [Odczyt stanu Apple](../../ade/tauri/src/speech/apple.rs) sprawdza istniejącą zgodę, a o autoryzację prosi dopiero przy uruchomieniu. Próba odmowy potwierdza pełny błąd „microphone-blocked: Allow Microphone for Agent in System Settings, Privacy & Security.” oraz zachowanie szkicu.
 
 Dodatkowo próba VOX-16 potwierdza przerwanie pierwszej sesji dyktowania po ponownym starcie i drugiej po anulowaniu. Obie kończą się bez wyniku. Nie oznaczono całego VOX-16, ponieważ próba nie rozpoznawała rzeczywistej mowy na urządzeniu Apple.
+
+SET-14 pozostaje do sprawdzenia: brakuje pomiaru czasu i trafności automatycznego wykrywania języka.

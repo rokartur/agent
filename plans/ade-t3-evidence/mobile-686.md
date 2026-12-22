@@ -12,3 +12,5 @@ Wynik: Przeszło 30 testów przeglądarkowych, 13 jednostkowych klienta, 14 test
 
 - MOB-06. Nowa rozmowa użyła ostatniego projektu na danym komputerze. Symulacja zmiany widoczności i syntezatora mowy sprawdziła działanie w tle oraz pauzę po wyłączeniu tej opcji i przeładowaniu. Próba nie mierzy czasu odtwarzania na urządzeniu fizycznym. Dziennik usuwa treść błędów także ze starszych wpisów. Próba z niecytowaną treścią nie przeszła przed zmianą. Po poprawce objęto też odrzucenie obietnicy, upływ siedmiu dni i czyszczenie listy.
 - MOB-07. CLI z funkcją `home_widgets` obsługuje odpowiedniki narzędzi T3 pod nazwami `WidgetSet`, `WidgetList` i `WidgetDelete`. Testy obejmują tworzenie, podmianę, listę, usuwanie i obsługiwane typy elementów. Karta w rozmowie pokazała listę bez możliwości odhaczania. Po dodaniu do Home zmiany offline dotarły do hosta. W próbie magazynu hosta po zmianie nazwy lub pozycji odrzucono nieaktualne operacje. Zastosowano wyłącznie pasujący wpis listy i licznik.
+
+MOB-06 pozostaje do sprawdzenia: brakuje czytania w tle na fizycznym urządzeniu.
