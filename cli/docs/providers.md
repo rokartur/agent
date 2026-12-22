@@ -12,7 +12,7 @@
 | `usagefleet` | Usagefleet pool device token | `api/accounts.rs`, `api/mod.rs` |
 | custom | `custom_providers` in settings: a `PRESETS` name, or `base_url` plus `api_key_env` | `api/models.rs`, `api/openai_chat.rs` |
 
-See `PROVIDERS` and `PRESETS` in `api/models.rs` for the live built-in provider list and OpenAI-compatible custom-provider presets.
+See `PROVIDERS` and `PRESETS` in `api/models.rs` for the live built-in provider list and OpenAI-compatible custom-provider presets. Ollama and LM Studio need no API key. The 302.ai variable starts with a digit. In bash and zsh pass it to the process with `env 302AI_API_KEY=… agent`.
 
 ## Accounts
 

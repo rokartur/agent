@@ -36,7 +36,7 @@ A trusted project also layers `settings.json` and `settings.local.json` (yours, 
 - `/mcp import global` copies user servers from `~/.claude.json` and `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) into `~/.agents/mcp.json`. Enabled servers can start immediately.
 - `/mcp import project` copies the current directory’s local servers from `~/.claude.json` and `.codex/config.toml` into `.agents/mcp.json`. Agent already reads `.mcp.json` directly. Open `/mcp` and press space to approve each project server.
 
-Both commands open a list with nothing selected. Move with ↑/↓, press space to toggle a server or `a` to select or clear all available servers. Enter imports the selection. Esc cancels without writing.
+Both commands open a list with nothing selected. Move with ↑/↓, press space to toggle a server or `a` to select or clear all available servers. Enter imports the selection. Esc cancels without writing. In a session window, select the server names and choose **Import selected**.
 
 Existing entries in the selected scope win. For new names, Claude Code takes precedence over Codex. Import supports stdio and streamable HTTP. Environment references stay as references. Literal credentials are copied with the configuration, so check the project file before committing it. OAuth sessions stay with the original client. Press `l` in `/mcp` to sign in again.
 

@@ -27,6 +27,36 @@ Sessions get the listener's environment, and `install` gives it the `PATH` of th
 
 To run the listener without the service, for example to watch its output, run `agent service uninstall` first, then `agent serve --tailnet` in a terminal; two listeners cannot share the port.
 
+### Configure the listener
+
+Put one literal `KEY=VALUE` per line in `~/.agents/service.env` and run `agent service restart`. The service reads the file without expanding shell expressions. It ignores changes to `HOME`, `PATH` and `AGENT_SERVICE_UNIT`. Run `agent service status` to see which names it accepted and which lines it skipped. A listener you start in a terminal uses your shell environment.
+
+On Linux, an absolute `XDG_CONFIG_HOME` moves the user unit to `$XDG_CONFIG_HOME/systemd/user/agent-tailnet.service`. Otherwise it lives under `~/.config/systemd/user`. If status reports `linger-disabled`, the service may stop at logout. Follow the advice shown by `status` and check again.
+
+### Keep the host reachable under memory pressure
+
+On Linux with systemd, run `agent service protect` after installing the service. It asks whether to include loaded SSH and Tailscale services and shows the files it would write. Review the plan before confirming. The system files require sudo. The `--yes` option accepts both prompts, including remote access protection.
+
+Run `agent service protect --undo` to remove those settings. Shared settings stay in place while another user needs them. If a file differs from the generated version, the command stops before changing the plan. Review the named file and preserve any local edits before retrying. Uninstalling the listener leaves memory protection in place.
+
+### Editing files from another computer
+
+The desktop file viewer opens remote files read-only by default. To allow edits, use a terminal **on the host**, in the trusted project directory of an active, saved session. Run `agent connect --sessions` and check the full session id, server pid and directory. Replace the example values below with that session's identifiers.
+
+```sh
+agent connect --workspace-write grant --session a12b34cd --server 12345
+```
+
+This grants `filesystem:write` to **all eligible desktop windows of this session** in this process and project. Only grant it while you trust every computer on your account. Reopen the file after granting access. The editor can replace existing, permitted UTF-8 files up to 1 MiB. It asks before loading more than 256 KiB. Private files, links, credentials, denied edits, edits that require a tool prompt or hook, private sessions, planning and managed sessions stay read-only. These controls do not grant any access to a paired web client or external MCP application.
+
+To withdraw access, run this command on the same host with the same identifiers.
+
+```sh
+agent connect --workspace-write revoke --session a12b34cd --server 12345
+```
+
+The next save checks the host's decision again. A switch of directory or conversation, a server restart or a closed session also ends the grant. If the file changed on the host, keep a copy of your draft and reload the file before merging your edits. Older hosts support no remote saves. Update the CLI there and restart the session to enable the option.
+
 ## On the computer you type on
 
 Your other computers online on the tailnet show up as environments by their Tailscale name: untagged macOS, Linux and Windows devices logged in as you, as `tailscale status` lists them. To keep a host offered while it is offline, so `agent attach` shows the sessions it last had, list it in `~/.agents/settings.json`:
