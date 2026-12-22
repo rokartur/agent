@@ -431,5 +431,15 @@
   "{time} observed CPU time": "관측된 CPU 시간 {time}",
   "{value}h": "{value}시간",
   "{value}m": "{value}분",
-  "{value}s": "{value}초"
+  "{value}s": "{value}초",
+  "Link the computer at {origin}?": "{origin}의 컴퓨터를 연결할까요?",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "여기의 에이전트가 그 컴퓨터에서 세션을 시작할 수 있으며, 세션은 명령과 파일 변경 전에 묻습니다. 링크의 코드는 한 번만 사용할 수 있습니다. 만든 사람을 신뢰할 때만 계속하세요.",
+  "Linked environments are off on this computer. Continuing turns them on.": "이 컴퓨터에서 연결된 환경이 꺼져 있습니다. 계속하면 켜집니다.",
+  "Link computer": "컴퓨터 연결",
+  "Could not link the computer": "컴퓨터를 연결하지 못했습니다",
+  "Computer linked": "컴퓨터 연결됨",
+  "{name} is in Settings → Environments → Linked environments.": "{name}은(는) 설정 → 환경 → 연결된 환경에 있습니다.",
+  "This link's pairing code does not read. Make a new link on that computer.": "이 링크의 페어링 코드를 읽을 수 없습니다. 그 컴퓨터에서 새 링크를 만드세요.",
+  "Copy pairing link": "페어링 링크 복사",
+  "Open it on the other computer: its Agent links to this one.": "다른 컴퓨터에서 열면 그곳의 Agent가 이 컴퓨터에 연결됩니다."
 }

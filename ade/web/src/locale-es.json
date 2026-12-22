@@ -431,5 +431,15 @@
   "{time} observed CPU time": "{time} de tiempo de CPU observado",
   "{value}h": "{value} h",
   "{value}m": "{value} min",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "Link the computer at {origin}?": "¿Vincular el equipo en {origin}?",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "Los agentes de aquí podrán iniciar sesiones allí, que preguntan antes de ejecutar comandos y cambiar archivos. El código del enlace funciona una vez: continúa solo si confías en quien lo creó.",
+  "Linked environments are off on this computer. Continuing turns them on.": "Los entornos vinculados están desactivados en este equipo. Al continuar se activan.",
+  "Link computer": "Vincular equipo",
+  "Could not link the computer": "No se pudo vincular el equipo",
+  "Computer linked": "Equipo vinculado",
+  "{name} is in Settings → Environments → Linked environments.": "{name} está en Ajustes → Entornos → Entornos vinculados.",
+  "This link's pairing code does not read. Make a new link on that computer.": "El código de emparejamiento de este enlace no se puede leer. Crea un enlace nuevo en ese equipo.",
+  "Copy pairing link": "Copiar enlace de emparejamiento",
+  "Open it on the other computer: its Agent links to this one.": "Ábrelo en el otro equipo: su Agent se vincula a este."
 }

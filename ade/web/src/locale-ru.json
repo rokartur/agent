@@ -431,5 +431,15 @@
   "{time} observed CPU time": "{time} наблюдаемого времени CPU",
   "{value}h": "{value} ч",
   "{value}m": "{value} мин",
-  "{value}s": "{value} с"
+  "{value}s": "{value} с",
+  "Link the computer at {origin}?": "Привязать компьютер по адресу {origin}?",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "Агенты отсюда смогут запускать там сеансы, которые спрашивают перед командами и изменением файлов. Код ссылки действует один раз: продолжайте, только если доверяете тому, кто её создал.",
+  "Linked environments are off on this computer. Continuing turns them on.": "Привязанные окружения на этом компьютере выключены. Если продолжить, они включатся.",
+  "Link computer": "Привязать компьютер",
+  "Could not link the computer": "Не удалось привязать компьютер",
+  "Computer linked": "Компьютер привязан",
+  "{name} is in Settings → Environments → Linked environments.": "{name} находится в разделе Настройки → Окружения → Привязанные окружения.",
+  "This link's pairing code does not read. Make a new link on that computer.": "Не удалось прочитать код сопряжения из этой ссылки. Создайте новую ссылку на том компьютере.",
+  "Copy pairing link": "Копировать ссылку сопряжения",
+  "Open it on the other computer: its Agent links to this one.": "Откройте её на другом компьютере: его Agent привяжется к этому."
 }

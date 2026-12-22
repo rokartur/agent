@@ -156,7 +156,7 @@ export function LinkedHostsSettings() {
   const [focus, setFocus] = useState<string | null>(null);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [askedError, setAskedError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState("");
   const placement = useQuery({
     queryKey: [...LINKED_HOSTS_QUERY, "place", state.dataUpdatedAt],
     queryFn: linkedHostsPlace,
@@ -199,7 +199,7 @@ export function LinkedHostsSettings() {
   const open = (next: Asked | null) => {
     setAsked(next);
     setAskedError("");
-    setCopied(false);
+    setCopied("");
   };
   const close = () => {
     if (!busy) open(null);
@@ -699,10 +699,10 @@ export function LinkedHostsSettings() {
   );
 }
 
-async function copyCode(text: string, copied: (done: boolean) => void, fail: (message: string) => void) {
+async function copyCode(text: string, copied: (text: string) => void, fail: (message: string) => void) {
   try {
     await navigator.clipboard.writeText(text);
-    copied(true);
+    copied(text);
     fail("");
   } catch {
     fail("Could not copy. Select the code and copy it yourself.");

@@ -431,5 +431,15 @@
   "{time} observed CPU time": "観測された CPU 時間 {time}",
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
-  "{value}s": "{value}秒"
+  "{value}s": "{value}秒",
+  "Link the computer at {origin}?": "{origin} のコンピューターをリンクしますか？",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "ここのエージェントがそのコンピューターでセッションを開始できるようになります。セッションはコマンドとファイル変更の前に確認します。リンクのコードは 1 回だけ使えます。作成者を信頼できる場合だけ続けてください。",
+  "Linked environments are off on this computer. Continuing turns them on.": "このコンピューターではリンクされた環境がオフです。続けるとオンになります。",
+  "Link computer": "コンピューターをリンク",
+  "Could not link the computer": "コンピューターをリンクできませんでした",
+  "Computer linked": "コンピューターをリンクしました",
+  "{name} is in Settings → Environments → Linked environments.": "{name} は 設定 → 環境 → リンクされた環境 にあります。",
+  "This link's pairing code does not read. Make a new link on that computer.": "このリンクのペアリングコードを読み取れません。そのコンピューターで新しいリンクを作成してください。",
+  "Copy pairing link": "ペアリングリンクをコピー",
+  "Open it on the other computer: its Agent links to this one.": "もう一方のコンピューターで開くと、そこの Agent がこのコンピューターにリンクします。"
 }

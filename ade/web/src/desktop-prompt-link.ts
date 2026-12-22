@@ -353,3 +353,13 @@ export function pairingOrigin(pairingUrl: string): string | null {
     return null;
   }
 }
+
+/** The one-time code a pairing link carries as T3 Code's does, `#token=` or `?token=`; null when it has none. */
+export function pairingCode(pairingUrl: string): string | null {
+  const url = new URL(pairingUrl);
+  return new URLSearchParams(url.hash.slice(1)).get("token")?.trim() || url.searchParams.get("token")?.trim() || null;
+}
+
+/** The link that pairs another computer's Agent with the one at `address`, by a code made there. */
+export const pairingLink = (address: string, code: string): string =>
+  `agent://pair?${new URLSearchParams({ url: `${address}/pair#token=${code.replaceAll("-", "")}` })}`;

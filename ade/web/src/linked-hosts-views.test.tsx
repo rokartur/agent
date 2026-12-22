@@ -320,7 +320,7 @@ describe("linking", () => {
 
 describe("an invitation's code", () => {
   const shown = (view = linked({ invitations: [invitation()] }), made = ticket()) =>
-    text(html(<InvitationCode ticket={made} view={view} copied={false} onCopy={noop} onDone={noop} />));
+    text(html(<InvitationCode ticket={made} view={view} copied="" onCopy={noop} onDone={noop} />));
 
   test("while it waits, the code once, the addresses to give with it, and who may use it", () => {
     const words = shown();
@@ -328,6 +328,7 @@ describe("an invitation's code", () => {
     expect(words).toContain("https://desk.example.ts.net");
     expect(words).toContain("share it only with your own computer");
     expect(words).toContain("At most Supervised");
+    expect(words).toContain("Copy pairing link");
   });
 
   test("used or expired, the code is gone", () => {
