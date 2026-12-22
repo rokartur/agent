@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -116,6 +117,32 @@ export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-")
   return home;
 }
 
+// Tools of the user's accounts, which a GitHub runner has in /usr/bin and a test that names only system folders does not expect.
+const ACCOUNT_TOOLS = new Set(["gh", "glab", "az", "fj", "gt", "cafe"]);
+let system: string | undefined;
+
+/** `path` with Linux's system folders replaced by links to the same programs, less the account tools. */
+function systemPath(path: string) {
+  if (process.platform !== "linux" || ![...ACCOUNT_TOOLS].some((tool) => existsSync(join("/usr/bin", tool))))
+    return path;
+  if (!system) {
+    const folder = mkdtempSync(join(tmpdir(), "ade-t3-system-"));
+    process.once("exit", () => rmSync(folder, { recursive: true, force: true }));
+    for (const from of ["/usr/bin", "/bin"])
+      for (const name of readdirSync(from))
+        if (!ACCOUNT_TOOLS.has(name) && !existsSync(join(folder, name))) {
+          rmSync(join(folder, name), { force: true });
+          symlinkSync(join(from, name), join(folder, name));
+        }
+    system = folder;
+  }
+  const folder = system;
+  return path
+    .split(delimiter)
+    .map((dir) => (dir === "/usr/bin" || dir === "/bin" ? folder : dir))
+    .join(delimiter);
+}
+
 type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number };
 
 function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchOptions) {
@@ -162,6 +189,7 @@ function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchO
     // onboarding explicitly. Agent reads this override only in a CDP run.
     ADE_ONBOARDING: "off",
     ...env,
+    ...(env.PATH ? { PATH: systemPath(env.PATH) } : {}),
   };
 }
 
