@@ -174,9 +174,8 @@ jobs:
         working-directory: cli
         run: cargo build --locked
       # --bench-start prints the milliseconds to the first painted frame and the user agent, then quits, so a window that
-      # never paints fails here. Then the end to end suite drives the packaged app's window over CDP: one engine, one suite.
-      - name: First paint and end to end tests
-        id: window-tests
+      # never paints fails here.
+      - name: First paint
         working-directory: ade
         run: |
           case "${{ runner.os }}" in
@@ -187,7 +186,6 @@ jobs:
               sudo chown root:root dist/tauri/ADE/chrome-sandbox
               sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
               exe=$PWD/dist/tauri/ADE/ade-tauri
-              # Keep Xvfb ready when the last CEF client exits just as the next test opens its window.
               display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
               export HOME=$(mktemp -d)
               ;;
@@ -195,16 +193,21 @@ jobs:
           # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
           "${display[@]}" "$exe" --bench-start | tee first-paint.json
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
-          cd web
-          ADE_APP=$exe "${display[@]}" bun run e2e
-      - name: Window state from failed end to end tests
-        if: failure() && steps.window-tests.outcome == 'failure'
-        uses: actions/upload-artifact@v7
+      # The end to end jobs below run this package and CLI. tar keeps the links and modes an artifact's zip drops.
+      - name: Pack the app for the end to end tests
+        working-directory: .
+        run: |
+          app=ADE
+          cli=agent
+          if [ "$RUNNER_OS" = macOS ]; then app=Agent.app; fi
+          if [ "$RUNNER_OS" = Windows ]; then cli=agent.exe; fi
+          tar -czf e2e-app.tar.gz "ade/dist/tauri/$app" "cli/target/debug/$cli"
+      - uses: actions/upload-artifact@v7
         with:
-          name: ade-window-errors-${{ matrix.os }}
-          path: ade/web/test-results/**/error-context.md
-          if-no-files-found: ignore
-          retention-days: 7
+          name: e2e-app-${{ matrix.os }}
+          path: e2e-app.tar.gz
+          compression-level: 0
+          retention-days: 1
       - if: steps.signing.outputs.identity
         working-directory: ade
         run: scripts/notarize.sh dist/tauri/Agent.app dist/tauri/ADE-macos-arm64.zip
@@ -229,4 +232,67 @@ jobs:
         with:
           name: ade-tauri-${{ matrix.os }}
           path: ade/dist/tauri/ADE-*
+          retention-days: 7
+
+  # The end to end suite drives the packaged app's window over CDP. One app runs at a time, which takes over an hour for
+  # the whole suite, so each system's is split.
+  e2e:
+    needs: tauri
+    # One system's failed build does not hold back the others' tests.
+    if: ${{ !cancelled() }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+        shard: [1, 2, 3]
+    name: e2e-${{ matrix.os }}-${{ matrix.shard }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ade/web
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-app-${{ matrix.os }}
+      - working-directory: .
+        run: tar -xzf e2e-app.tar.gz && rm e2e-app.tar.gz
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - run: bun install --frozen-lockfile
+      - name: End to end tests
+        working-directory: ade
+        run: |
+          case "${{ runner.os }}" in
+            macOS) exe=$PWD/dist/tauri/Agent.app/Contents/MacOS/ade-tauri ;;
+            Windows) exe=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe") ;;
+            Linux)
+              sudo chown root:root dist/tauri/ADE/chrome-sandbox
+              sudo chmod 4755 dist/tauri/ADE/chrome-sandbox
+              exe=$PWD/dist/tauri/ADE/ade-tauri
+              # Keep Xvfb ready when the last CEF client exits just as the next test opens its window.
+              display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
+              export HOME=$(mktemp -d)
+              ;;
+          esac
+          cd web
+          ADE_APP=$exe "${display[@]}" bun run e2e --shard=${{ matrix.shard }}/3
+      - name: Window state from failed end to end tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ade-window-errors-${{ matrix.os }}-${{ matrix.shard }}
+          path: ade/web/test-results/**/error-context.md
+          if-no-files-found: ignore
           retention-days: 7
