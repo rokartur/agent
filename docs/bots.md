@@ -57,7 +57,7 @@ An agent you keep in the [OpenBot](https://github.com/openbot-hub/openbot) app c
 
 1. In OpenBot, turn on its MCP server and make a key under **Server Settings → MCP access**. Allow it to list agents and to start, follow and stop tasks, and choose the agents it reaches.
 2. Keep the key in the keychain or 1Password.
-3. Open **Settings → Labs → Bot channels and import → Channels**, enter the reference to the key under **OpenBot**, and connect.
+3. Open **Settings → Labs → OpenBot and import → OpenBot**, enter the reference to the key, and connect.
 4. Choose **Add as a bot** beside an agent.
 
 The work runs in OpenBot, in that agent's own folder and with the model, tools and rights it has there. It gets none of the bots' tools here, so it cannot be a captain and does not see your sessions. When OpenBot asks you something, the session here says so and goes on after you answer there. Pictures are not sent.
@@ -92,7 +92,7 @@ Routines run on this computer while Agent runs. For each one, choose what happen
 
 ### Without the window
 
-Two switches in **Settings → Background activity** keep bots, scheduled tasks and channels at work:
+Two switches in **Settings → Background activity** keep bots and scheduled tasks at work:
 
 - **Keep working after the window closes** hides the window instead of ending Agent. Open Agent again to bring it back. Quitting still ends the work.
 - **Start Agent at login** starts it without its window when you log in.
@@ -110,20 +110,6 @@ Merging and approving always need your yes in the Inbox. A yes covers one commit
 Every bot has a browser profile of its own, on this computer. You can also give it a simulator, an emulator or a phone from Settings → Devices, and no two bots share one. Watch both on the **Computer** tab. **Take over** stops the bot's tools until you hand them back. The bot is refused on password fields, so sign in for it yourself.
 
 A bot has no virtual machine. Its sessions run under your user account, with the agent's own permission rules.
-
-## Channels
-
-Open **Settings → Labs → Bot channels and import**. Agent reads each channel every 30 seconds while it runs.
-
-| Channel | What it needs | Limits |
-| --- | --- | --- |
-| Slack | A token with `channels:history` (`groups:history` for a private channel) and `chat:write`, and the app in the channel | It reads replies in threads that began in the last week, in up to 30 of them at a time |
-| Microsoft Teams | A token with `ChannelMessage.Read.All` and `ChannelMessage.Send` | It reads up to 200 replies under a message |
-| Email | IMAP and SMTP hosts and a password | Only senders that pass DMARC count. A message it takes is marked as read |
-| Calendar | The calendar's ICS address | Read only. Each time a repeating event comes is an order of its own. A rule it cannot read is named on the card |
-| Meetings (Meet, Zoom, Teams) | A folder where the meeting app saves transcripts | The bot does not join the call. Ask everyone in the meeting before you record it |
-
-A reply in the thread of an order goes on in the same session, and needs no word of its own. Only people on the channel's list can give orders. Secrets are references to the keychain or 1Password, never the value. When a service refuses the sign-in, the channel stops until you save it again. **Test** on the channel's card checks the sign-in. To check the whole way, write a message from an account on the list and wait for the answer in the same channel.
 
 ## Import from Grok Bot
 

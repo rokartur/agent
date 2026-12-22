@@ -232,8 +232,8 @@ pub fn take(import: &mut Import, history: &mut Vec<Conversation>, package: &Pack
 }
 
 impl Import {
-    /// The source's setup first; what the conversations say fills what it leaves open. `channels` are connected here.
-    pub fn all_routines(&self, channels: &[String]) -> Vec<Routine> {
+    /// The source's setup first; what the conversations say fills what it leaves open.
+    pub fn all_routines(&self) -> Vec<Routine> {
         let mut all = self.routines.clone();
         for told in &self.analysis.routines {
             match all.iter_mut().find(|routine| routine.name.eq_ignore_ascii_case(&told.name)) {
@@ -259,7 +259,7 @@ impl Import {
             }
         }
         for routine in &mut all {
-            routine.judge(channels);
+            routine.judge();
         }
         all
     }
@@ -270,7 +270,7 @@ impl Import {
 
     /// What applying it to `bot` would change; `None` for a new one. `tasks` are the texts of this import's scheduled
     /// tasks as they are now, by routine.
-    pub fn plan(&self, bots: &Bots, bot: Option<&str>, channels: &[String], tasks: &HashMap<String, String>) -> Result<Vec<Item>, String> {
+    pub fn plan(&self, bots: &Bots, bot: Option<&str>, tasks: &HashMap<String, String>) -> Result<Vec<Item>, String> {
         let bot = bot.map(|id| bots.bot(id)).transpose()?;
         let mut items = Vec::new();
         let applied = self.applied.as_ref().filter(|applied| !applied.undone);
@@ -375,7 +375,7 @@ impl Import {
                 chosen: !version.by_user,
             });
         }
-        for routine in self.all_routines(channels) {
+        for routine in self.all_routines() {
             let new = routine.prompt();
             let (change, old) = match applied.and_then(|applied| applied.tasks.get(&routine.id)) {
                 None => (Change::Add, String::new()),
@@ -451,7 +451,7 @@ impl Import {
 
     /// Writes the chosen items to `bot`, which is made when it does not exist, and returns the chosen routines for the
     /// caller to make tasks of, switched off. The state is the caller's to save.
-    pub fn apply(&mut self, bots: &mut Bots, bot: &str, chosen: &[String], channels: &[String], now: u64) -> Result<Vec<Routine>, String> {
+    pub fn apply(&mut self, bots: &mut Bots, bot: &str, chosen: &[String], now: u64) -> Result<Vec<Routine>, String> {
         if self.running {
             return Err("The history is still being read. Pause the reading or wait for it.".into());
         }
@@ -499,7 +499,7 @@ impl Import {
         }
         applied.at = now;
         (self.bot, self.updated, self.applied) = (bot.into(), now, Some(applied));
-        Ok(self.all_routines(channels).into_iter().filter(|routine| picked(&format!("routine:{}", routine.id)) && routine.status == Status::Restored).collect())
+        Ok(self.all_routines().into_iter().filter(|routine| picked(&format!("routine:{}", routine.id)) && routine.status == Status::Restored).collect())
     }
 
     /// Takes the import back: what the user wrote or changed since stays, and so does all history. Returns the
@@ -616,11 +616,11 @@ mod tests {
     fn a_new_bot_goes_by_what_was_accepted_and_names_the_original_message() {
         let (mut import, _) = imported();
         let mut bots = Bots::default();
-        let items = import.plan(&bots, None, &[], &none()).unwrap();
+        let items = import.plan(&bots, None, &none()).unwrap();
         assert!(bots == Bots::default(), "a preview changes nothing");
         let idea = items.iter().find(|item| item.new.contains("public blog")).unwrap();
         assert!(!idea.chosen && idea.why.contains("did not confirm"));
-        let routines = import.apply(&mut bots, "b1", &chosen(&items), &[], 5).unwrap();
+        let routines = import.apply(&mut bots, "b1", &chosen(&items), 5).unwrap();
         let names: Vec<_> = routines.iter().map(|routine| (routine.name.as_str(), routine.status)).collect();
         assert_eq!(names, [("Friday report", Status::Restored)], "one without a zone waits for it, one this app cannot run stays out");
         assert!(routines[0].schedule == "0 15 * * 5" && routines[0].output == "Three parts", "the setup's schedule holds; the messages add what it leaves open");
@@ -635,13 +635,13 @@ mod tests {
     fn a_second_import_keeps_local_edits_and_adds_nothing_twice() {
         let (mut import, _) = imported();
         let mut bots = Bots::default();
-        let items = import.plan(&bots, None, &[], &none()).unwrap();
-        let routines = import.apply(&mut bots, "b1", &chosen(&items), &[], 5).unwrap();
+        let items = import.plan(&bots, None, &none()).unwrap();
+        let routines = import.apply(&mut bots, "b1", &chosen(&items), 5).unwrap();
         for routine in &routines {
             import.applied.as_mut().unwrap().tasks.insert(routine.id.clone(), Placed { task: format!("t-{}", routine.id), wrote: routine.text(), from: routine.text() });
         }
         let mut tasks: HashMap<String, String> = routines.iter().map(|routine| (routine.id.clone(), routine.text())).collect();
-        let again = import.plan(&bots, Some("b1"), &[], &tasks).unwrap();
+        let again = import.plan(&bots, Some("b1"), &tasks).unwrap();
         assert!(chosen(&again).is_empty(), "{again:#?}");
         let friday = bots.memories.iter().find(|memory| memory.current().unwrap().text.contains("Friday")).unwrap().clone();
         bots.remember(friday.clone(), Version { text: "Send it on Thursday.".into(), by_user: true, ..Version::default() }).unwrap();
@@ -649,11 +649,11 @@ mod tests {
         profile.instructions = "Mine.".into();
         bots.save(profile, 6).unwrap();
         tasks.insert(routines[0].id.clone(), "changed by hand".into());
-        let again = import.plan(&bots, Some("b1"), &[], &tasks).unwrap();
+        let again = import.plan(&bots, Some("b1"), &tasks).unwrap();
         let conflicts: Vec<_> = again.iter().filter(|item| item.change == Change::Conflict).map(|item| item.id.clone()).collect();
         assert_eq!(conflicts, ["instructions".to_string(), friday.id.clone(), format!("routine:{}", routines[0].id)]);
         let count = bots.memories.len();
-        import.apply(&mut bots, "b1", &chosen(&again), &[], 7).unwrap();
+        import.apply(&mut bots, "b1", &chosen(&again), 7).unwrap();
         assert_eq!((bots.memories.len(), bots.bot("b1").unwrap().instructions.as_str()), (count, "Mine."));
         assert!(bots.brief("b1", "").unwrap().contains("Thursday"));
     }
@@ -662,13 +662,13 @@ mod tests {
     fn a_rule_the_source_took_back_later_is_offered_for_removal() {
         let (mut import, _) = imported();
         let mut bots = Bots::default();
-        let items = import.plan(&bots, None, &[], &none()).unwrap();
-        import.apply(&mut bots, "b1", &chosen(&items), &[], 5).unwrap();
+        let items = import.plan(&bots, None, &none()).unwrap();
+        import.apply(&mut bots, "b1", &chosen(&items), 5).unwrap();
         import.analysis.findings.iter_mut().find(|finding| finding.text.contains("Never merge")).unwrap().standing = Standing::Withdrawn;
-        let items = import.plan(&bots, Some("b1"), &[], &none()).unwrap();
+        let items = import.plan(&bots, Some("b1"), &none()).unwrap();
         let gone = items.iter().find(|item| item.change == Change::Remove).unwrap();
         assert!(gone.old.contains("Never merge") && gone.why.contains("taken back"));
-        import.apply(&mut bots, "b1", std::slice::from_ref(&gone.id), &[], 6).unwrap();
+        import.apply(&mut bots, "b1", std::slice::from_ref(&gone.id), 6).unwrap();
         assert!(!bots.brief("b1", "").unwrap().contains("Never merge"));
     }
 
@@ -681,10 +681,10 @@ mod tests {
         bots.save(Bot { id: "b1".into(), name: "Mine".into(), instructions: "Before.".into(), ..Bot::default() }, 1).unwrap();
         let own = Memory { id: "own".into(), bot: "b1".into(), ..Memory::default() };
         bots.remember(own, Version { text: "Own rule.".into(), by_user: true, ..Version::default() }).unwrap();
-        let mut picked = chosen(&import.plan(&bots, Some("b1"), &[], &none()).unwrap());
+        let mut picked = chosen(&import.plan(&bots, Some("b1"), &none()).unwrap());
         assert!(!picked.contains(&"instructions".to_string()), "the bot has its own");
         picked.push("instructions".into());
-        import.apply(&mut bots, "b1", &picked, &[], 5).unwrap();
+        import.apply(&mut bots, "b1", &picked, 5).unwrap();
         import.applied.as_mut().unwrap().tasks.insert("a1".into(), Placed { task: "t1".into(), ..Placed::default() });
         save(&root, &import).unwrap();
         let mut import = load(&root, "i1").unwrap();

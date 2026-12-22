@@ -73,7 +73,6 @@ export const view = (patch: Partial<BotsView> = {}): BotsView => ({
   approvals: [],
   sessions: [],
   imports: [],
-  channels: [],
   revision: 1,
   ...patch,
 });

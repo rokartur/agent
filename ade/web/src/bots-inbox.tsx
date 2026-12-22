@@ -248,11 +248,6 @@ function Entry({ entry, view, now, go, openSession, acts }: PageProps & { entry:
               Mark as read
             </Button>
           )}
-        {entry.channel && (
-          <Button size="sm" variant="secondary" onClick={() => go({ page: "channels" })}>
-            Open channels
-          </Button>
-        )}
         {entry.import && (
           <Button size="sm" variant="secondary" onClick={() => go({ page: "import", id: entry.import!.id })}>
             Open the import

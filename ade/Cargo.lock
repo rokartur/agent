@@ -243,7 +243,6 @@ dependencies = [
  "cpal",
  "dirs 6.0.0",
  "glib-sys 0.22.11",
- "jiff 1.1.1",
  "libc",
  "objc2 0.6.5",
  "objc2-av-foundation",

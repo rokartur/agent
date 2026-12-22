@@ -604,7 +604,7 @@ pub fn agent_env(store_root: &Path, cwd: &Path) -> Vec<(String, String)> {
     settings::load(store_root).map(|settings| host::agent_env(&Cli::default(), cwd, &settings)).unwrap_or_default()
 }
 
-/// The value a `keychain:` or `op://` reference names, for the bots' channels.
+/// The value a `keychain:` or `op://` reference names, for the OpenBot connection.
 pub fn secret(reference: &str) -> Result<String, String> {
     settings::secret(&Cli::default(), reference)
 }

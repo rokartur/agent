@@ -108,7 +108,7 @@ export const backgroundSection: SettingsSectionDefinition = {
     {
       id: STAY_ROW,
       title: msg("Keep working after the window closes"),
-      searchTerms: [msg("background hide close window bots routines scheduled tasks channels tray")],
+      searchTerms: [msg("background hide close window bots routines scheduled tasks tray")],
     },
     {
       id: LOGIN_ROW,
@@ -409,7 +409,7 @@ export function BackgroundSettingsFace({
             title={t("Keep working after the window closes")}
             titleId={stayTitle}
             description={t(
-              "Closing the window hides it. Bots, scheduled tasks and channels go on until you quit Agent. Open Agent again to bring the window back. Nothing runs while the computer sleeps.",
+              "Closing the window hides it. Bots and scheduled tasks go on until you quit Agent. Open Agent again to bring the window back. Nothing runs while the computer sleeps.",
             )}
             status={failed("stay")}
             control={guarded(

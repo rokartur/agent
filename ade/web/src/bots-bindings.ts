@@ -375,88 +375,6 @@ export type Changed_Serialize = {
 	made: string,
 };
 
-export type Channel = Channel_Serialize | Channel_Deserialize;
-
-export type ChannelKind = "slack" | "teams" | "email" | "calendar" | 
-/**  Transcripts of Google Meet, Zoom or Teams meetings, as files in a folder. */
-"meetings";
-
-export type ChannelView = ChannelView_Serialize | ChannelView_Deserialize;
-
-export type ChannelView_Deserialize = {
-	channel: Channel_Deserialize,
-	seen: number,
-	problem: string,
-	stopped: boolean,
-	waiting: number,
-};
-
-export type ChannelView_Serialize = {
-	channel: Channel_Serialize,
-	seen: number,
-	problem: string,
-	stopped: boolean,
-	waiting: number,
-};
-
-export type Channel_Deserialize = {
-	id?: string,
-	kind?: ChannelKind,
-	name?: string,
-	on?: boolean,
-	/**  The bot that gets what comes in; best a captain, who gives it to the right one of the team. */
-	bot?: string,
-	/**
-	 *  Slack: the channel's id. Teams: `<team id>/<channel id>`. Email: the folder, `INBOX` when empty. Meetings: the
-	 *  folder on this computer.
-	 */
-	target?: string,
-	/**  Email: the address. Teams: `<tenant>/<client id>` when the secret is a refresh token. */
-	account?: string,
-	/**  Email: the IMAP and the SMTP host. */
-	imap?: string,
-	smtp?: string,
-	/**  `keychain:<service>` or `op://...`: a token, a password, or a calendar's private address. Never the value. */
-	secret?: string,
-	/**  Whose messages are orders: Slack and Teams user ids, or email addresses. */
-	allow?: string[],
-	/**  Only messages with this word; every one when empty. */
-	word?: string,
-	/**  The result goes back to where the message came from. */
-	post?: boolean,
-	/**  Another channel the results go to, for a calendar and for meetings. */
-	report?: string,
-};
-
-export type Channel_Serialize = {
-	id: string,
-	kind: ChannelKind,
-	name: string,
-	on: boolean,
-	/**  The bot that gets what comes in; best a captain, who gives it to the right one of the team. */
-	bot: string,
-	/**
-	 *  Slack: the channel's id. Teams: `<team id>/<channel id>`. Email: the folder, `INBOX` when empty. Meetings: the
-	 *  folder on this computer.
-	 */
-	target: string,
-	/**  Email: the address. Teams: `<tenant>/<client id>` when the secret is a refresh token. */
-	account: string,
-	/**  Email: the IMAP and the SMTP host. */
-	imap: string,
-	smtp: string,
-	/**  `keychain:<service>` or `op://...`: a token, a password, or a calendar's private address. Never the value. */
-	secret: string,
-	/**  Whose messages are orders: Slack and Teams user ids, or email addresses. */
-	allow: string[],
-	/**  Only messages with this word; every one when empty. */
-	word: string,
-	/**  The result goes back to where the message came from. */
-	post: boolean,
-	/**  Another channel the results go to, for a calendar and for meetings. */
-	report: string,
-};
-
 export type Completeness = 
 /**  The source says how many messages there are, and they are all here. */
 "complete" | 
@@ -1236,7 +1154,6 @@ export type View_Deserialize = {
 	approvals: Approval_Deserialize[],
 	sessions: BotSession[],
 	imports: Import_Deserialize[],
-	channels: ChannelView_Deserialize[],
 	revision: number,
 };
 
@@ -1250,7 +1167,6 @@ export type View_Serialize = {
 	approvals: Approval_Serialize[],
 	sessions: BotSession[],
 	imports: Import_Serialize[],
-	channels: ChannelView_Serialize[],
 	revision: number,
 };
 

@@ -14,11 +14,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ade_core::log::redact;
 use ade_core::store::{read_json, write_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::channels::source::{Real, Trouble, Wire};
+use crate::forge::{curl, secret};
 
 /// The first word of such an agent's command line; `ade_core` starts this app for it.
 pub const FLAG: &str = ade_core::agents::OPENBOT_FLAG;
@@ -107,6 +108,52 @@ fn quoted(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum Trouble {
+    /// The other side refused the key: asking again changes nothing.
+    Access(String),
+    Other(String),
+}
+
+impl Trouble {
+    fn text(&self) -> String {
+        match self {
+            Trouble::Access(why) => format!("Access was refused: {}", redact(why)),
+            Trouble::Other(why) => redact(why),
+        }
+    }
+}
+
+/// The way out of this process; the tests have another.
+trait Wire {
+    fn secret(&self, reference: &str) -> Result<String, Trouble>;
+    /// Runs curl with `config` on its stdin.
+    fn call(&self, config: &str) -> Result<String, Trouble>;
+}
+
+struct Real;
+
+impl Wire for Real {
+    fn secret(&self, reference: &str) -> Result<String, Trouble> {
+        secret(reference).map_err(Trouble::Other)
+    }
+
+    fn call(&self, config: &str) -> Result<String, Trouble> {
+        let output = curl(config).map_err(Trouble::Other)?;
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        if !output.status.success() {
+            return Err(Trouble::Other(format!("It could not be reached: {}", String::from_utf8_lossy(&output.stderr).trim())));
+        }
+        let (body, code) = said.rsplit_once("\nADE_HTTP=").unwrap_or((&said, "0"));
+        match code.trim().parse::<u16>().unwrap_or(0) {
+            200..=399 => Ok(body.into()),
+            status @ (401 | 403) => Err(Trouble::Access(format!("the server answered {status}."))),
+            429 => Err(Trouble::Other("It asked to be left alone for a while.".into())),
+            status => Err(Trouble::Other(format!("It answered {status}: {}", body.chars().take(200).collect::<String>()))),
+        }
+    }
+}
+
 /// OpenBot's MCP server over Streamable HTTP.
 struct Client<'a> {
     wire: &'a dyn Wire,
@@ -142,7 +189,7 @@ impl Client<'_> {
             config.push_str(&format!("header = \"Mcp-Session-Id: {}\"\n", quoted(&self.session)));
         }
         config.push_str(&format!("write-out = \"\\nADE_HTTP=%{{http_code}}\"\ndata-raw = \"{}\"\n", quoted(&message.to_string())));
-        let answer = self.wire.call(&config, None)?.replace("\r\n", "\n");
+        let answer = self.wire.call(&config)?.replace("\r\n", "\n");
         let (head, body) = answer.split_once("\n\n").unwrap_or(("", &answer));
         // One JSON message, or a stream of events of which the last answers.
         let body = body.trim();
@@ -366,7 +413,7 @@ mod tests {
         fn secret(&self, _: &str) -> Result<String, Trouble> {
             Ok("key".into())
         }
-        fn call(&self, config: &str, _: Option<&[u8]>) -> Result<String, Trouble> {
+        fn call(&self, config: &str) -> Result<String, Trouble> {
             assert!(config.contains("Authorization: Bearer key"));
             if config.contains("\\\"initialize\\\"") {
                 return Ok("HTTP/1.1 200 OK\r\nMcp-Session-Id: s-1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}".into());

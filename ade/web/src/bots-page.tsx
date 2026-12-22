@@ -3,12 +3,12 @@ import { Button } from "@rokartur/ui/button";
 import { useNow } from "./automations-tasks";
 import { BotPage } from "./bots-bot";
 import { CalendarPage } from "./bots-calendar";
-import { ChannelsPage } from "./bots-channels";
 import { BotForm } from "./bots-form";
 import { ImportPage } from "./bots-import";
 import { InboxPage, WorkPage } from "./bots-inbox";
 import { useBots } from "./bots-ipc";
 import type { BotPlace } from "./bots-model";
+import { OpenBotPage } from "./bots-openbot";
 import { useActs, type PageProps } from "./bots-parts";
 import { RoomPage } from "./bots-room";
 import { IconButton } from "./icon";
@@ -86,7 +86,7 @@ function Page({ place, ...rest }: Omit<PageProps, "acts"> & { place: BotPlace })
       return <RoomPage {...props} id={place.id} />;
     case "import":
       return <ImportPage {...props} id={place.id} />;
-    case "channels":
-      return <ChannelsPage {...props} />;
+    case "openbot":
+      return <OpenBotPage {...props} />;
   }
 }

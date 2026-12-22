@@ -436,11 +436,11 @@ impl Analysis {
                 }
                 read.sources = known.sources.iter().cloned().chain(read.sources).collect();
                 read.sources.dedup();
-                read.judge(&[]);
+                read.judge();
                 *known = read;
             }
             None => {
-                read.judge(&[]);
+                read.judge();
                 self.routines.push(read);
             }
         }

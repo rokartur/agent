@@ -1,6 +1,5 @@
-//! Agent without its window: `run_in_background` keeps it at work when the main window closes, so jobs, routines and
-//! channels go on, and a login item starts it hidden. The item is one small file of the user's own, or one value under
-//! `Run` on Windows; its being there is the setting. macOS and Linux read it at the next login.
+//! Agent without its window: `run_in_background` keeps it at work when the main window closes, so jobs and routines
+//! go on, and a login item starts it hidden. The item is one small file of the user's own, or one value under `Run` on Windows; its being there is the setting. macOS and Linux read it at the next login.
 
 use std::path::{Path, PathBuf};
 

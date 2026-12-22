@@ -16,7 +16,7 @@ use ade_core::store::{SessionMeta, Store, now_ms};
 use serde::Serialize;
 use tauri::{AppHandle, Manager as _};
 
-use super::{PlanView, RoutineView, channels, report, state};
+use super::{PlanView, RoutineView, report, state};
 use crate::automations::Automations;
 use crate::automations::model::{Task, TaskDraft, Trigger};
 use crate::ipc;
@@ -304,9 +304,8 @@ fn tasks(app: &AppHandle, import: &Import) -> HashMap<String, String> {
 pub fn plan(app: &AppHandle, id: &str, bot: &str) -> Result<PlanView, String> {
     let bots = state(app);
     let import = plan::load(&bots.root, id)?;
-    let kinds = channels::kinds(app)?;
-    let items = import.plan(&bots.load()?, (!bot.is_empty()).then_some(bot), &kinds, &tasks(app, &import))?;
-    let routines = import.all_routines(&kinds).into_iter().map(|routine| RoutineView { next: routine.simulate(now_ms(), SHOWN_RUNS), routine }).collect();
+    let items = import.plan(&bots.load()?, (!bot.is_empty()).then_some(bot), &tasks(app, &import))?;
+    let routines = import.all_routines().into_iter().map(|routine| RoutineView { next: routine.simulate(now_ms(), SHOWN_RUNS), routine }).collect();
     Ok(PlanView { items, routines })
 }
 
@@ -343,7 +342,6 @@ fn draft(routine: &Routine, bot: &str, project: &str, source: String, known: Opt
 /// Writes the chosen items to `bot`, or to a new one, and returns its id. Its routines become tasks, switched off
 /// unless `enable`: nothing of the source runs twice before the user stopped it there.
 pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bool) -> Result<String, String> {
-    let kinds = channels::kinds(app)?;
     let bots = state(app);
     bots.load()?.writable()?;
     let bot = if bot.is_empty() { ipc::new_id() } else { bot.to_string() };
@@ -352,7 +350,7 @@ pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bo
             return Err("The history is not read to its end yet. Go on with the reading first.".into());
         }
         let now = now_ms();
-        let routines = bots.change(app, |file| import.apply(file, &bot, chosen, &kinds, now))?;
+        let routines = bots.change(app, |file| import.apply(file, &bot, chosen, now))?;
         // Saved before the tasks are made: a failure below leaves an import that can be undone or applied again.
         plan::save(&bots.root, import)?;
         let project = bots.load()?.bot(&bot)?.project.clone();

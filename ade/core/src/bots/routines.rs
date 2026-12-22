@@ -106,7 +106,7 @@ pub fn configured(value: &Value) -> Routine {
     {
         routine.conditions = format!("Grok Bot could start it {early} minutes early to {late} minutes late. Here it starts on time.");
     }
-    routine.judge(&[]);
+    routine.judge();
     routine
 }
 
@@ -130,8 +130,8 @@ impl Routine {
         u64::try_from(at.timestamp().as_millisecond()).ok()
     }
 
-    /// Sets the status and its reasons. `channels` are the kinds of channel connected here, such as `slack`.
-    pub fn judge(&mut self, channels: &[String]) {
+    /// Sets the status and its reasons.
+    pub fn judge(&mut self) {
         let mut needs = Vec::new();
         let mut never = Vec::new();
         match self.when {
@@ -146,10 +146,9 @@ impl Routine {
             When::Once => needs.push("Say the day and the time it runs at.".into()),
             When::Event => {
                 let event = self.schedule.to_lowercase();
-                let known = ["slack", "teams", "email", "mail", "calendar", "meeting"].into_iter().find(|kind| event.contains(kind));
-                match known.map(|kind| if kind == "mail" { "email" } else { kind }) {
-                    Some(kind) if channels.iter().any(|channel| channel == kind) => {}
-                    Some(kind) => needs.push(format!("It starts on {kind}. Connect that channel, or give it a webhook.")),
+                let known = ["slack", "teams", "mail", "calendar", "meeting"].into_iter().find(|kind| event.contains(kind));
+                match known {
+                    Some(kind) => needs.push(format!("It starts on {kind}, which Agent does not read. Give it a time, or a webhook the other side calls.")),
                     None if ["webhook", "github", "gitlab", "http", "linear", "jira"].iter().any(|kind| event.contains(kind)) => {
                         needs.push("It starts on an outside event. It gets a webhook address here, which the sender must be given.".into())
                     }
@@ -169,10 +168,7 @@ impl Routine {
             needs.push("The source does not say what it does.".into());
         }
         for target in self.recipients.iter().filter(|target| !own_chat(target)) {
-            let lower = target.to_lowercase();
-            if !channels.iter().any(|channel| lower.contains(channel.as_str())) {
-                needs.push(format!("It reported to {target}, which is not connected here."));
-            }
+            needs.push(format!("It reported to {target}, which Agent cannot write to. Change where it reports."));
         }
         self.status = if !never.is_empty() {
             Status::Unsupported
@@ -250,21 +246,22 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_zone_an_unconnected_channel_and_an_unknown_event_are_told_apart() {
+    fn an_unknown_zone_a_channel_outside_and_an_unknown_event_are_told_apart() {
         let mut routine = Routine { when: When::Cron, schedule: "0 9 * * *".into(), steps: "x".into(), ..Routine::default() };
-        routine.judge(&[]);
+        routine.judge();
         assert!(routine.status == Status::NeedsInput && routine.why[0].contains("no time zone"));
         assert!(routine.simulate(MONDAY, 3).is_empty(), "no zone, no times");
         routine.time_zone = "UTC".into();
         routine.recipients = vec!["Slack #team".into()];
-        routine.judge(&[]);
+        routine.judge();
         assert!(routine.status == Status::NeedsInput && routine.why[0].contains("Slack #team"));
-        routine.judge(&["slack".into()]);
+        routine.recipients.clear();
+        routine.judge();
         assert_eq!(routine.status, Status::Restored);
         let mut strange = configured(&json!({"name": "s", "prompt": "x", "trigger": {"type": "doorbell"}}));
         assert_eq!(strange.status, Status::Unsupported);
         strange.schedule = "github: push".into();
-        strange.judge(&[]);
+        strange.judge();
         assert_eq!(strange.status, Status::NeedsInput);
     }
 }

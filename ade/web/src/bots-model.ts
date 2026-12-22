@@ -13,7 +13,7 @@ export type BotPlace =
   | { page: "edit"; id: string; project?: string }
   | { page: "room"; id: string }
   | { page: "import"; id: string }
-  | { page: "channels" };
+  | { page: "openbot" };
 export type BotTab = "chats" | "work" | "memory" | "routines" | "computer" | "activity";
 
 // The most urgent first: a question or an error stands before running work, and that before a result.
@@ -254,7 +254,6 @@ export type InboxEntry = {
   approval?: Approval;
   memory?: Memory;
   import?: Import;
-  channel?: string;
 };
 
 /** What waits for the user or was not looked at yet, the newest first. */
@@ -325,17 +324,6 @@ export function inbox(view: BotsView): InboxEntry[] {
         session: session.id,
       });
   }
-  for (const { channel, problem, stopped } of view.channels)
-    if (stopped && channel.on)
-      entries.push({
-        key: `channel:${channel.id}`,
-        kind: "error",
-        bot: channel.bot,
-        at: 0,
-        title: channel.name,
-        text: problem,
-        channel: channel.id,
-      });
   for (const one of view.imports)
     if (one.analysis.stopped && !one.running)
       entries.push({

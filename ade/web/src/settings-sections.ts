@@ -582,7 +582,7 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
       {
         id: "bots",
         title: msg("Bots"),
-        searchTerms: [msg("captains team inbox calendar active work grok import slack teams channels read-only")],
+        searchTerms: [msg("captains team inbox calendar active work grok import openbot read-only")],
       },
       {
         id: "broadcast-mode",

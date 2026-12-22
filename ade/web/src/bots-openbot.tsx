@@ -6,11 +6,23 @@ import { Input } from "@rokartur/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { changeBots, isOpenBot, NEW_BOT, openBot, openBotCommand, openBotSave, type OpenBot } from "./bots-ipc";
-import type { PageProps } from "./bots-parts";
+import { Notices, PageHead, type PageProps } from "./bots-parts";
 
 const KEY = ["bots-openbot"] as const;
 
-export function OpenBotCard(props: PageProps) {
+export function OpenBotPage(props: PageProps) {
+  return (
+    <section aria-label="OpenBot" className="bots-page">
+      <PageHead title="OpenBot" note="The agents of the OpenBot app, as bots here. The work itself runs in OpenBot." />
+      <Notices acts={props.acts} />
+      <div className="bots-scroll">
+        <OpenBotCard {...props} />
+      </div>
+    </section>
+  );
+}
+
+function OpenBotCard(props: PageProps) {
   const found = useQuery({ queryKey: KEY, queryFn: openBot, retry: false });
   if (found.isError)
     return (

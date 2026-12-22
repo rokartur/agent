@@ -2,12 +2,11 @@
 //! (`ade_core::bots`, one file under the app's data). This module gives them hands: `engine` starts and follows the
 //! jobs in ordinary sessions, `tools` is what a bot may do through its MCP server (`mcp`) and what the user's buttons
 //! do on its behalf, with the same rights, confirmations and history for both, `importer` reads what came out of Grok
-//! Bot, `channels` brings messages from outside and `computer` is the browser and the device a bot has to itself.
+//! Bot and `computer` is the browser and the device a bot has to itself.
 //!
 //! A bot's session is an ordinary session with `SessionMeta::bot` set. It must run an ACP agent on this computer: only
 //! that one takes the bots' MCP server.
 
-mod channels;
 mod computer;
 mod engine;
 mod importer;
@@ -51,7 +50,6 @@ pub struct Bots {
     reading: Mutex<HashSet<String>>,
     poked: Mutex<bool>,
     wake: Condvar,
-    channels: channels::Live,
 }
 
 impl Bots {
@@ -67,7 +65,6 @@ impl Bots {
             reading: Mutex::default(),
             poked: Mutex::new(false),
             wake: Condvar::new(),
-            channels: channels::Live::default(),
         }
     }
 
@@ -119,7 +116,7 @@ fn report(error: &str) {
     eprintln!("ade: bots: {}", redact(error));
 }
 
-/// Opens the bots' socket, starts the engine, the channels and the readings a quit cut off. Called once, from setup.
+/// Opens the bots' socket, starts the engine and the readings a quit cut off. Called once, from setup.
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     crate::linked_hosts::mcp::listen(&mcp::socket_path(&state(app).root), move |token, tool, input| {
@@ -129,7 +126,6 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     .map_err(|error| format!("bot tools unavailable: {error}"))?;
     engine::start(app)?;
     importer::resume(app);
-    channels::start(app);
     Ok(())
 }
 
@@ -212,7 +208,6 @@ pub struct View {
     pub approvals: Vec<Approval>,
     pub sessions: Vec<BotSession>,
     pub imports: Vec<Import>,
-    pub channels: Vec<channels::ChannelView>,
     pub revision: u64,
 }
 
@@ -242,8 +237,7 @@ fn view(app: &AppHandle) -> Result<View, String> {
             })
             .collect()
     };
-    let channels = channels::views(app)?;
-    Ok(View { read_only, bots: profiles, memories, jobs, rooms, approvals, sessions, imports: core::plan::all(&bots.root), channels, revision })
+    Ok(View { read_only, bots: profiles, memories, jobs, rooms, approvals, sessions, imports: core::plan::all(&bots.root), revision })
 }
 
 /// A change the user makes to the bots. Everything goes through one command, so the window's permission list and the
@@ -732,23 +726,6 @@ pub async fn bots_import_history(app: AppHandle, id: String, conversation: Strin
 #[tauri::command]
 pub fn bots_import_prompt() -> String {
     core::import::EXPORT_PROMPT.into()
-}
-
-#[tauri::command]
-pub async fn bots_channel_save(app: AppHandle, channel: channels::Channel) -> Result<View, String> {
-    work(app, move |app| channels::save(app, channel).and_then(|()| view(app))).await
-}
-
-/// Forgets the channel: it is not read or written from here on.
-#[tauri::command]
-pub async fn bots_channel_remove(app: AppHandle, id: String) -> Result<View, String> {
-    work(app, move |app| channels::remove(app, &id).and_then(|()| view(app))).await
-}
-
-/// Reads the channel once and says what came of it, without starting any work.
-#[tauri::command]
-pub async fn bots_channel_test(app: AppHandle, id: String) -> Result<String, String> {
-    work(app, move |app| channels::test(app, &id)).await
 }
 
 /// The connection to the OpenBot app and the agents it shares now.

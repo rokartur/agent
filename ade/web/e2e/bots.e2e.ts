@@ -1182,7 +1182,7 @@ test("an agent of OpenBot becomes a bot here, and its task runs there", async ({
   chmodSync(join(bin, "security"), 0o755);
   const { page, quit } = await launch(home, env);
   await showBots(page);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent("bots:open", { detail: { page: "channels" } })));
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("bots:open", { detail: { page: "openbot" } })));
   const card = page.getByRole("form", { name: "OpenBot" });
   await card.getByRole("textbox", { name: "Address" }).fill(`http://127.0.0.1:${port}/mcp`);
   await card.getByRole("textbox", { name: "Key" }).fill("keychain:openbot");

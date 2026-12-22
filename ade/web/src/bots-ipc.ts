@@ -14,9 +14,6 @@ import type {
   BotState,
   Bot_Serialize,
   Changed_Serialize,
-  ChannelKind,
-  ChannelView_Serialize,
-  Channel_Serialize,
   Completeness,
   Connection_Serialize,
   Conversation_Serialize,
@@ -47,8 +44,6 @@ export type Approval = Approval_Serialize;
 export type Bot = Bot_Serialize;
 export type BotChange = BotChange_Serialize;
 export type BotsView = View_Serialize;
-export type Channel = Channel_Serialize;
-export type ChannelView = ChannelView_Serialize;
 export type Finding = Finding_Serialize;
 export type Found = Found_Serialize;
 export type Import = Import_Serialize;
@@ -63,7 +58,7 @@ export type PlanView = PlanView_Serialize;
 export type Room = Room_Serialize;
 export type Routine = Routine_Serialize;
 export type Version = Version_Serialize;
-export type { Access, BotSession, BotState, ChannelKind, Completeness, JobState, Kind, Link, Scope };
+export type { Access, BotSession, BotState, Completeness, JobState, Kind, Link, Scope };
 
 export const BOTS_KEY = ["bots"] as const;
 
@@ -96,10 +91,6 @@ export const importUndo = (id: string) => invoke<BotsView>("bots_import_undo", {
 export const importHistory = (id: string, conversation: string) =>
   invoke<Conversation_Serialize>("bots_import_history", { id, conversation });
 export const importPrompt = () => invoke<string>("bots_import_prompt");
-
-export const channelSave = (channel: Channel) => invoke<BotsView>("bots_channel_save", { channel });
-export const channelRemove = (id: string) => invoke<BotsView>("bots_channel_remove", { id });
-export const channelTest = (id: string) => invoke<string>("bots_channel_test", { id });
 
 /** The connection to the OpenBot app, and the agents its key reaches now. */
 export const openBot = () => invoke<OpenBot>("bots_openbot");
@@ -200,23 +191,6 @@ export const NEW_JOB: Job = {
   resumed: 0,
   created: 0,
   updated: 0,
-};
-
-export const NEW_CHANNEL: Channel = {
-  id: "",
-  kind: "slack",
-  name: "",
-  on: true,
-  bot: "",
-  target: "",
-  account: "",
-  imap: "",
-  smtp: "",
-  secret: "",
-  allow: [],
-  word: "",
-  post: true,
-  report: "",
 };
 
 export const newMemory = (bot: string, kind: Kind, title = ""): Memory => ({
