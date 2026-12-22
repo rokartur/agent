@@ -196,6 +196,16 @@ A terminal can run programs and change files with your operating system privileg
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
 
+## Link two of your computers
+
+Both computers need Agent. On the one to link to, turn on client access and add an address the other can reach. Then open **Settings → Environments → Linked environments**, turn it on and choose **Invite…** and **Create code**. **Copy pairing link** beside the address gives you an `agent://pair` link. Open it on the other computer within five minutes and choose **Link computer**. The code in the link works once, so keep the link private. If linked environments are off there, the question says so and your answer turns them on. Agents then start sessions on the linked computer that ask before commands and file changes. You can change this access in the same settings.
+
+You can also enter the address and the code by hand under **Link…**.
+
+## Open Agent from a link
+
+`agent://` links open in the running window, or start Agent when it is closed. `agent://threads/<id>` opens a conversation. `agent://new?prompt=<text>` puts the text in the draft of a new conversation and sends nothing. The link belongs to the installed app: macOS reads it from the app, and on Windows and Linux Agent registers it at each start. On Linux this needs `xdg-mime` from xdg-utils.
+
 ## Use Agent in another app
 
 Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.
