@@ -109,7 +109,7 @@ fn a_scripts_calls_show_under_its_code_row_between_its_code_and_its_result() {
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     let start = |id: &str, name: &str, input| Event::ToolStart { id: id.into(), name: name.into(), input };
-    let end = |id: &str, output: &str| Event::ToolEnd { id: id.into(), output: output.into(), is_error: false };
+    let end = |id: &str, output: &str| Event::ToolEnd { id: id.into(), output: output.into(), is_error: false, wrote: None };
     app.agent_event(start("c1", "Code", json!({"code": "await $`ls`;\nreturn 1;"})));
     app.agent_event(start("c1-1", "Bash", json!({"command": "ls"})));
     app.agent_event(end("c1-1", "a.txt"));

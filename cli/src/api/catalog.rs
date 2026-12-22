@@ -113,7 +113,13 @@ impl Client {
     pub fn load_cached_catalog(&self, model: &str) -> bool {
         let Some(mut catalog) = std::fs::read_to_string(self.catalog_cache()).ok().and_then(|text| models::from_cache(&text)) else { return false };
         let state = self.state.lock().unwrap();
+        // A catalog can outlive an installed CLI. Check PATH once per program,
+        // without spawning either one on the cached one-shot path.
+        let mut agy = None;
+        let mut muse = None;
         catalog.retain(|m| match m.provider.as_str() {
+            antigravity::PROVIDER => *agy.get_or_insert_with(|| crate::process::installed(antigravity::PROGRAM)),
+            muse::PROVIDER => *muse.get_or_insert_with(|| crate::process::installed(muse::PROGRAM)),
             "openrouter" => state.accounts.iter().any(|a| a.provider == "openrouter"),
             "anthropic" => !m.accounts.iter().any(|name| name == "env") || state.accounts.iter().any(|a| a.provider == "anthropic" && a.name == "env"),
             accounts::POOL => m.id.matches('/').count() >= 2,

@@ -110,6 +110,10 @@ impl Agent {
 
     /// StartSession: a whole interactive session, here or on another computer, that reports each answer back (ADR 0004).
     pub(super) fn start_session(&mut self, input: &Value) -> Result<String, String> {
+        self.launch_session(input, false)
+    }
+
+    pub(super) fn launch_session(&mut self, input: &Value, delegated: bool) -> Result<String, String> {
         // The tool is not offered to a managed session; a model that names it anyway starts nothing (ADR 0004).
         if self.started_by.is_some() {
             return Err("A session that StartSession started starts no sessions itself.".into());
@@ -125,7 +129,8 @@ impl Agent {
             return Err("Only an interactive session can start sessions: their answers arrive as messages.".into());
         }
         let text = |key: &str| input[key].as_str().map(str::trim).filter(|value| !value.is_empty());
-        let title = text("title").ok_or("StartSession needs `title`.")?;
+        let title = text("title").ok_or("A session needs `title`.")?;
+        let parent = *self.permission_mode.lock().unwrap();
         let cwd = match input["cwd"].as_str() {
             Some(dir) => tools::hashline::resolve(&self.cwd, dir),
             None => self.cwd.clone(),
@@ -139,9 +144,10 @@ impl Agent {
             model: &model,
             thinking: &thinking,
             // The model does not pick it.
-            full_access: *self.permission_mode.lock().unwrap() == Mode::FullAccess,
+            mode: if delegated || parent == Mode::FullAccess { parent } else { Mode::Auto },
+            private: self.session.path.is_none(),
             started_by: &self.first_session,
-            prompt: text("prompt").ok_or("StartSession needs `prompt`.")?,
+            prompt: if delegated { text("task").ok_or("delegate_task needs `task`.")? } else { text("prompt").ok_or("StartSession needs `prompt`.")? },
         };
         crate::serve::check_request(&managed)?;
         let (address, started_in) = match self.placed_on(input, &cwd)? {
@@ -246,7 +252,8 @@ impl Agent {
         let mut sections = Vec::new();
         let subagents: Vec<String> = self.subagents.lock().unwrap().list.iter().filter(|run| run.workflow.is_none()).map(|run| format!("- {} ({}), {}", run.id, run.label, run.status())).collect();
         if !subagents.is_empty() {
-            sections.push(format!("Subagents (`to`: id or label; a finished one resumes in the background):\n{}", subagents.join("\n")));
+            let note = if self.session.path.is_none() { "--no-session keeps no transcript to resume a finished child" } else { "a finished one resumes in the background" };
+            sections.push(format!("Subagents (`to`: id or label; {note}):\n{}", subagents.join("\n")));
         }
         let started = |peer: &peers::Peer| if peer.started_by == self.first_session { ", started by you" } else { "" };
         let sessions: Vec<String> = peers::list(&self.home).iter().map(|peer| format!("{}{}", peer.line(), started(peer))).collect();
@@ -349,6 +356,7 @@ impl Agent {
                     thinking,
                     mode,
                     parent_session: self.session.id.clone(),
+                    private: self.session.path.is_none(),
                     explore: task.explore,
                     account,
                     extra_dirs: self.extra_dirs.clone(),
@@ -424,6 +432,7 @@ impl Agent {
             thinking: self.effort.clone(),
             mode,
             parent_session: self.session.id.clone(),
+            private: self.session.path.is_none(),
             explore: false,
             account,
             extra_dirs: self.extra_dirs.clone(),
@@ -502,7 +511,7 @@ impl Agent {
             ]
         }]}))?;
         let (reply, answers) = mpsc::channel();
-        emit(Event::Ask { questions, reply });
+        emit(Event::Ask { questions, files: None, reply });
         self.report_wait("answer a question", "Enter plan mode?", emit);
         match answers.recv().unwrap_or_default().0.first() {
             Some(Some(ask::Answer::Picked(0))) => {}
@@ -600,38 +609,68 @@ impl Agent {
         }
     }
 
-    pub(super) fn goal_tool(&mut self, input: &Value) -> Result<String, String> {
+    pub(super) fn goal_tool(&mut self, input: &Value, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
         let mut goal = self.goal.lock().unwrap();
-        let text = match input["action"].as_str().unwrap_or_default() {
+        let (next, text) = match input["action"].as_str().unwrap_or_default() {
             "create" => {
                 let objective = input["objective"].as_str().filter(|o| !o.trim().is_empty()).ok_or("Objective required.")?;
-                *goal = Some(Goal::new(objective, input["token_budget"].as_u64()));
-                format!("Goal created: {objective}")
+                let budget = input.get("token_budget").map(|v| v.as_u64().filter(|&n| n > 0).ok_or("Expected a positive whole-token budget.")).transpose()?;
+                if !self.asks {
+                    return Err(ask::NO_UI.into());
+                }
+                // A provider cannot authorize its own continuing turns. Do not hold the goal lock while the user decides.
+                let previous = goal.clone();
+                drop(goal);
+                let verb = if previous.is_some() { "Replace the current goal" } else { "Create a goal" };
+                let limit = budget.map_or_else(|| "no token budget".into(), |n| format!("{n} tokens"));
+                let question = format!("{verb} ({limit})? The agent will keep working toward this objective:\n{objective}");
+                let questions = ask::parse(&json!({"questions": [{
+                    "header": "Goal", "question": question,
+                    "options": [{"label": "Cancel"}, {"label": "Set goal"}]
+                }]}))?;
+                let (reply, answers) = mpsc::channel();
+                let asked = Instant::now();
+                emit(Event::Ask { questions, files: None, reply });
+                self.report_wait("confirm a goal", &question, emit);
+                let answers = answers.recv().unwrap_or_default().0;
+                self.waited_on_user += asked.elapsed();
+                if !matches!(answers.as_slice(), [Some(ask::Answer::Picked(1))]) || self.abort.load(Ordering::Relaxed) {
+                    return Err("Goal creation declined.".into());
+                }
+                goal = self.goal.lock().unwrap();
+                if *goal != previous {
+                    return Err("The goal changed during confirmation.".into());
+                }
+                (Goal::new(objective, budget), format!("Goal created: {objective}"))
             }
             "complete" => {
-                let goal = goal.as_mut().ok_or("No goal.")?;
-                goal.complete_by_model(input["evidence"].as_str())?;
-                "Goal marked complete (acting model, evidence recorded).".into()
+                let mut next = goal.clone().ok_or("No goal.")?;
+                next.complete_by_model(input["evidence"].as_str())?;
+                (next, "Goal marked complete (acting model, evidence recorded).".into())
             }
             "impossible" => {
-                let goal = goal.as_mut().ok_or("No goal.")?;
-                goal.mark_impossible_by_model(input["evidence"].as_str())?;
-                "Goal marked impossible (acting model, reason recorded).".into()
+                let mut next = goal.clone().ok_or("No goal.")?;
+                next.mark_impossible_by_model(input["evidence"].as_str())?;
+                (next, "Goal marked impossible (acting model, reason recorded).".into())
             }
             "get" => return Ok(goal.as_ref().map_or("No goal.".into(), Goal::summary)),
             other => return Err(format!("Unknown action {other:?}; use create, get, complete or impossible.")),
         };
-        self.session.append(&Goal::entry(goal.as_ref()))?;
+        self.session.append(&Goal::entry(Some(&next)))?;
+        *goal = Some(next);
         Ok(text)
     }
 
     /// Runs `text`, then keeps prompting while an active goal is not complete; Esc or a spent budget pause it.
     pub fn pursue(&mut self, text: &str, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
-        self.abort.store(false, Ordering::Relaxed);
+        // The interactive caller clears it before enqueueing. Stop may have arrived in the meantime.
+        if !self.interactive {
+            self.abort.store(false, Ordering::Relaxed);
+        }
         let mut answer = self.prompt(text, emit)?;
         loop {
             // A finished run queues a follow-up, and the idle TUI turns it into a turn that pursues the goal again.
-            let background_running = self.has_background_work() || self.terminals.lock().unwrap().running() > 0;
+            let background_running = self.yielded_to_wakeup || self.has_background_work() || self.terminals.lock().unwrap().running() > 0;
             let next = match self.goal.lock().unwrap().as_mut() {
                 Some(goal) => goal.after_turn(self.abort.load(Ordering::Relaxed), background_running),
                 None => AfterTurn::Idle,
@@ -707,11 +746,12 @@ impl Agent {
         let questions = ask::parse(input)?;
         let (reply, answers) = mpsc::channel();
         let asked = std::time::Instant::now();
-        emit(Event::Ask { questions: questions.clone(), reply });
+        let files = answer_files::Target { journal: self.session.path.clone(), at: self.history.messages.len() };
+        emit(Event::Ask { questions: questions.clone(), files: Some(files), reply });
         self.report_wait("answer a question", &input["questions"].to_string(), emit);
-        let (answers, images) = answers.recv().unwrap_or_default();
+        let (answers, blocks) = answers.recv().unwrap_or_default();
         self.waited_on_user += asked.elapsed();
-        self.result_blocks = images;
+        self.result_blocks = blocks;
         Ok(ask::response(&questions, &answers))
     }
 

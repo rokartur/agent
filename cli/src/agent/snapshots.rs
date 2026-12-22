@@ -22,17 +22,34 @@ pub struct Snapshots {
     files_git_dir: PathBuf,
 }
 
+/// The directory under ~/.agents/snapshots that holds the store of `work_tree`.
+pub(crate) fn store_name(work_tree: &Path) -> String {
+    let name = work_tree.to_string_lossy().replace('/', "-");
+    // git prints C:/Users/... on Windows, and joining "C:-Users-..." would resolve against drive C instead.
+    #[cfg(windows)]
+    let name = name.replace([':', '\\'], "-");
+    name
+}
+
 impl Snapshots {
+    pub(crate) fn contains_checkout(&self, cwd: &Path) -> bool {
+        let Ok(path) = crate::process::canonicalize(cwd) else { return false };
+        let root = crate::process::canonicalize(&self.work_tree).unwrap_or_else(|_| self.work_tree.clone());
+        path.starts_with(&root) && !path.ancestors().take_while(|dir| *dir != root).any(|dir| dir.join(".git").exists())
+    }
+
+    /// Name of the existing private store. A historical view must not
+    /// initialize a new store or inspect the current checkout after /clear.
+    pub(crate) fn archive_name(&self) -> Option<&str> {
+        self.git_dir.file_name()?.to_str()
+    }
+
     /// None outside a git work tree: snapshotting any directory (say ~) could copy gigabytes.
     pub fn open(home: &Path, cwd: &Path) -> Option<Snapshots> {
         let paths = run(crate::process::command("git").arg("-C").arg(cwd).args(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-path", "info/exclude"])).ok()?;
         let (top, exclude) = paths.split_once('\n')?;
         let (work_tree, exclude) = (PathBuf::from(top), PathBuf::from(exclude));
-        let name = work_tree.to_string_lossy().replace('/', "-");
-        // git prints C:/Users/... on Windows, and joining "C:-Users-..." would resolve against drive C instead.
-        #[cfg(windows)]
-        let name = name.replace([':', '\\'], "-");
-        let git_dir = home.join(".agents/snapshots").join(name);
+        let git_dir = home.join(".agents/snapshots").join(store_name(&work_tree));
         // One index per process, so two agents in the same repo do not fight over index.lock; the private
         // spill dir keeps other local users from locking or planting it, and quitting removes it.
         let spills = crate::tools::spill_dir();

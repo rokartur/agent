@@ -95,7 +95,8 @@ impl App {
             self.push(Item::Error(error));
             return;
         }
-        self.release_typing_client(|client| client.switch(name));
+        let private = self.session_path.is_none();
+        self.release_typing_client(|client| client.switch(name, private));
     }
 
     /// /move: packs the thread and its checkout off the UI thread, since ssh and rsync take seconds.
@@ -251,6 +252,9 @@ impl App {
             },
         };
         let last = &self.shown;
+        // The card is written to disk and cached on other computers. A question or task
+        // description can repeat a private prompt verbatim.
+        let detail = if self.session_path.is_none() { String::new() } else { detail };
         let seen = self.clients.iter().any(|client| client.focused != Some(false));
         let unseen = match (last.state, state) {
             (State::Working | State::Waiting, State::Ready | State::Background) => !seen,
@@ -259,6 +263,10 @@ impl App {
         let now_ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
         let since = if state == last.state && last.since > 0 { last.since } else { now_ms };
         let shown = Shown { state, detail, unseen, added: self.git.added, removed: self.git.removed, since };
+        // The work can also end after the turn's last line named it and before a card showed it.
+        if (last.state == State::Background || self.stream.background) && state == State::Ready {
+            self.stream.background_finished();
+        }
         if shown != *last {
             crate::serve::write_shown(&self.home, &shown);
             self.shown = shown;

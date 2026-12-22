@@ -14,7 +14,17 @@ pub struct Session {
     /// The session this one copies because another process had it open.
     pub forked_from: Option<String>,
     /// Held while the session is open, so a second process copies the session instead of interleaving its entries.
-    lock: Option<Arc<File>>,
+    lock: Option<Arc<SessionLock>>,
+}
+
+struct SessionLock(File);
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can briefly own a duplicate of this descriptor. Closing
+        // our handle alone leaves the journal busy and an immediate resume would fork a copy.
+        let _ = self.0.unlock();
+    }
 }
 
 impl Agent {
@@ -35,16 +45,69 @@ impl Agent {
 
     /// Names a fresh session from its first prompt on a background thread; `prompt` emits the title once it is ready.
     pub fn start_naming(&mut self, text: &str) {
+        let text = self.prompt_display.as_ref().map_or(text, PromptDisplay::label);
         let request = self.naming_request(text);
         let (client, session, cwd) = (self.client.clone(), self.session.clone(), self.cwd.clone());
-        self.pending_title = Some(std::thread::spawn(move || name_session(&client, &session, &cwd, &request)));
+        let publish = Arc::new(Mutex::new(true));
+        let permission = publish.clone();
+        let job = std::thread::spawn(move || {
+            let title = name_session(&client, &cwd, &request)?;
+            // Hold the lock only for the append. A rename never waits for the model.
+            let permitted = permission.lock().unwrap();
+            if *permitted {
+                session.rename(&title)?;
+            }
+            Ok(title)
+        });
+        self.pending_title = Some(PendingTitle { session: self.session.id.clone(), publish, job });
+    }
+
+    pub fn naming(&self) -> bool {
+        self.pending_title.is_some()
+    }
+
+    /// A slow title can arrive after the first turn. Consume it once, either at the end of a
+    /// turn or when the interactive worker is idle. A manual rename already retired its job.
+    pub fn finished_title(&mut self) -> Option<String> {
+        let pending = self.pending_title.take_if(|naming| naming.job.is_finished())?;
+        let title = pending.job.join().ok()?.ok()?;
+        if pending.session != self.session.id {
+            // /clone and /worktree retain the conversation but fork the journal.
+            self.session.rename(&title).ok()?;
+        }
+        self.title = title.clone();
+        Some(title)
+    }
+
+    /// Both pickers read the live card until the session closes, then the saved name.
+    pub fn rename_session(&mut self, name: Option<String>) -> Result<String, String> {
+        let title = match name {
+            Some(title) => title,
+            None => self.rename_title()?,
+        };
+        if let Some(naming) = &self.pending_title {
+            let mut publish = naming.publish.lock().unwrap();
+            self.session.rename(&title)?;
+            *publish = false;
+        } else {
+            self.session.rename(&title)?;
+        }
+        self.pending_title = None;
+        self.title = title.clone();
+        self.describe_to_peers(false);
+        Ok(title)
     }
 
     /// /rename-title-ai: names the session again from its first prompt.
-    pub fn rename_title(&self) -> Result<String, String> {
-        let first = self.history.messages.iter().find(|m| m["role"] == "user" && m["content"][0]["type"] == "text");
-        let Some(text) = first.and_then(|m| m["content"][0]["text"].as_str()) else { return Err("Nothing to name yet.".into()) };
-        name_session(&self.client, &self.session, &self.cwd, &self.naming_request(text))
+    fn rename_title(&self) -> Result<String, String> {
+        let first = self.history.messages.iter().enumerate().find_map(|(i, m)| {
+            if m["role"] != "user" || self.history.steering.contains_key(&i) {
+                return None;
+            }
+            self.history.prompt_displays.get(&i).map(PromptDisplay::label).or_else(|| m["content"][0]["text"].as_str())
+        });
+        let Some(text) = first else { return Err("Nothing to name yet.".into()) };
+        name_session(&self.client, &self.cwd, &self.naming_request(text))
     }
 
     fn naming_request(&self, text: &str) -> Value {
@@ -67,6 +130,11 @@ impl Agent {
     /// Switches to the saved session `id`.
     pub fn open_session(&mut self, id: &str) -> Result<Opened, String> {
         let (session, mut saved) = Session::resume(&self.sessions_dir, id)?;
+        if let Some(path) = session.path.as_deref()
+            && crate::move_thread::constrained(path)?
+        {
+            return Err(format!("This transferred session has its own access rules. Open it separately with agent --resume {} or in the window.", session.id));
+        }
         self.session = session;
         if self.parent.is_none() {
             self.searches.switch(self.session.id.clone());
@@ -114,8 +182,8 @@ impl Agent {
 
     /// Saves the mode, model and effort, so `open_session` returns them as a `SessionConfig`.
     pub fn save_session_config(&self) -> Result<(), String> {
-        let mode = self.permission_mode.lock().unwrap().label();
-        self.session.append(&json!({"type": "config", "mode": mode, "model": self.model, "effort": self.effort}))
+        let mode = *self.permission_mode.lock().unwrap();
+        self.session.save_options(mode, &self.model, &self.effort, None)
     }
 
     /// `cd DIR` typed after `!` or sent as the model's whole Bash command: the session moves to DIR, like /worktree.
@@ -148,7 +216,11 @@ impl Agent {
         self.context_source = settings.context_source;
         self.permission_rules = settings.permissions.clone();
         self.before_tool = settings.before_tool.clone();
-        self.system = prompt::system_prompt(&self.agent_dir, &cwd, settings.trusts(&cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source);
+        {
+            let mut trace = self.instructions.lock().unwrap();
+            trace.reset_workspace();
+            self.system = trace.build(&self.agent_dir, &cwd, &settings);
+        }
         let editor = self.anchors.editor.take();
         self.anchors = Anchors::new(&session.id);
         self.anchors.editor = editor;
@@ -159,6 +231,7 @@ impl Agent {
             self.snapshots = Snapshots::open(&self.home, &cwd);
         }
         self.cwd = cwd.clone();
+        answer_files::relocate(&mut self.history.messages, self.session.path.as_deref(), session.path.as_deref());
         self.session = session;
         self.announce_session();
         emit(Event::Moved { id: self.session.id.clone(), path: self.session.display_path(), cwd });
@@ -167,7 +240,9 @@ impl Agent {
 
     /// /clone: continues in a copy of this session, so the original stays as it was.
     pub fn clone_session(&mut self) -> Result<(), String> {
-        self.session = self.copy_session(&self.cwd)?;
+        let session = self.copy_session(&self.cwd)?;
+        answer_files::relocate(&mut self.history.messages, self.session.path.as_deref(), session.path.as_deref());
+        self.session = session;
         self.announce_session();
         Ok(())
     }
@@ -207,8 +282,7 @@ impl Agent {
     /// Replaces the conversation state with a saved (or empty) session's.
     pub fn load(&mut self, saved: Saved) {
         *self.grants.lock().unwrap() = Grants::default();
-        // The title named the session before this one: an empty one lets the first prompt name this one.
-        self.title.clear();
+        self.title = saved.name;
         self.history = saved.history;
         self.stop_precompute();
         self.cleared_through = None;
@@ -224,6 +298,7 @@ impl Agent {
         self.pending_title = None;
         self.nested_instructions.clear();
         self.memory_notes.clear();
+        self.instructions.lock().unwrap().restore(saved.nested_sources);
         self.extra_dirs = saved.extra_dirs;
         self.message_thread = api::MessageThread::default();
         self.estimate_context_tokens();
@@ -252,7 +327,7 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
-    /// None for the null summary of a session without a prompt yet.
+    /// None for an unstarted session without a window destination.
     fn from_summary(id: &str, summary: &Value, modified: std::time::SystemTime) -> Option<SessionInfo> {
         Some(SessionInfo {
             id: id.to_string(),
@@ -294,7 +369,7 @@ impl Session {
         if let Some(path) = &session.path {
             let file = lock_file(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
             file.try_lock().map_err(|e| format!("Cannot lock {}: {e}", path.display()))?;
-            session.lock = Some(Arc::new(file));
+            session.lock = Some(Arc::new(SessionLock(file)));
         }
         Ok(session)
     }
@@ -304,11 +379,31 @@ impl Session {
     pub fn resume(dir: &Path, id: &str) -> Result<(Session, Saved), String> {
         let id = resolve_id(dir, id)?;
         let path = dir.join(format!("{id}.jsonl"));
-        let saved = Session::history(&path)?;
         let file = lock_file(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
-        match file.try_lock() {
-            Ok(()) => Ok((Session { id, path: Some(path), forked_from: None, lock: Some(Arc::new(file)) }, saved)),
-            Err(TryLockError::WouldBlock) => Ok((Session::fork(dir, &path, id)?, saved)),
+        let mut locked = file.try_lock();
+        if crate::handover::pending() {
+            // A child the old server forked right before its exec still holds the lock until its own exec.
+            // A copy here would move the windows to another session.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while matches!(locked, Err(TryLockError::WouldBlock)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+                locked = file.try_lock();
+            }
+        }
+        match locked {
+            Ok(()) => {
+                // Read under the journal lock. A stale message count could
+                // remove a file accepted just before the old process closed.
+                let saved = Session::history(&path)?;
+                answer_files::clean(&path, saved.history.messages.len());
+                Ok((Session { id, path: Some(path), forked_from: None, lock: Some(Arc::new(SessionLock(file))) }, saved))
+            }
+            Err(TryLockError::WouldBlock) if crate::move_thread::constrained(&path)? => Err(format!("This transferred thread is already open. Use agent attach {id} to see it.")),
+            Err(TryLockError::WouldBlock) => {
+                let copy = Session::fork(dir, &path, id)?;
+                let saved = Session::history(copy.path.as_deref().expect("a saved fork"))?;
+                Ok((copy, saved))
+            }
             Err(TryLockError::Error(e)) => Err(format!("Cannot lock {}: {e}", path.display())),
         }
     }
@@ -331,16 +426,46 @@ impl Session {
     }
 
     /// A new saved session holding every entry of `from` after its header, and the pages it published.
-    pub(super) fn copy(dir: &Path, from: &Path, cwd: &Path, model: &str) -> Result<Session, String> {
-        let session = Session::start(dir, true, cwd, model)?;
-        let text = std::fs::read_to_string(from).map_err(|e| format!("Cannot read {}: {e}", from.display()))?;
-        for line in complete_lines(&text).lines().skip(1) {
-            let entry: Value = serde_json::from_str(line).map_err(|e| format!("{}: {e}", from.display()))?;
-            session.append(&entry)?;
+    pub(crate) fn copy(dir: &Path, from: &Path, cwd: &Path, model: &str) -> Result<Session, String> {
+        if crate::move_thread::constrained(from)? {
+            return Err("A moved or limited session cannot be cloned. Open the destination thread and review /move normal first.".into());
         }
+        let text = std::fs::read_to_string(from).map_err(|e| format!("Cannot read {}: {e}", from.display()))?;
+        let session = Session::start(dir, true, cwd, model)?;
+        // A transfer uses its own staging directory. Its projection contains
+        // neither tool results nor any of their private file contents.
+        let local = from.parent() == Some(dir);
+        session.copy_entries(from, &text, local).inspect_err(|_| {
+            let to = session.path.as_deref().expect("saved above");
+            answer_files::clean(to, 0);
+            let _ = std::fs::remove_dir(to.with_extension("").join("answers"));
+            let _ = std::fs::remove_dir(to.with_extension(""));
+            let _ = std::fs::remove_file(to);
+        })?;
+        Ok(session)
+    }
+
+    fn copy_entries(&self, from: &Path, text: &str, local: bool) -> Result<(), String> {
+        let to = self.path.as_deref().expect("a saved destination");
+        let mut answers = answer_files::Snapshot::default();
+        for (number, line) in complete_lines(text).lines().enumerate().skip(1) {
+            let mut entry: Value = serde_json::from_str(line).map_err(|e| format!("{}:{}: {e}", from.display(), number + 1))?;
+            let mut names = Vec::new();
+            if local
+                && entry["type"] == "message"
+                && let Some(message) = entry.get_mut("message")
+            {
+                names = answer_files::relocate(std::slice::from_mut(message), Some(from), Some(to));
+            }
+            self.append(&entry)?;
+            if local {
+                answers.record(entry, names).map_err(|e| format!("{}:{}: {e}", from.display(), number + 1))?;
+            }
+        }
+        answers.copy(from, to)?;
         let pages = from.with_extension("").join("pages");
         if let Ok(files) = std::fs::read_dir(&pages) {
-            let copied = session.path.as_ref().expect("saved above").with_extension("").join("pages");
+            let copied = to.with_extension("").join("pages");
             std::fs::create_dir_all(copied.parent().expect("a session file has a folder")).map_err(|e| format!("Cannot create {}: {e}", copied.display()))?;
             crate::process::private_dir(&copied)?;
             for file in files.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())) {
@@ -348,22 +473,43 @@ impl Session {
                 std::fs::copy(file.path(), copied.join(file.file_name())).map_err(|e| format!("Cannot copy {}: {e}", file.path().display()))?;
             }
         }
-        Ok(session)
+        Ok(())
     }
 
     /// Replays a session file without opening the session, e.g. to show a subagent's transcript.
     pub fn history(path: &Path) -> Result<Saved, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        Self::decode_history(path, &text)
+    }
+
+    /// Also used for the immutable prefix linked by a saved /clear. Never open
+    /// a live session or publish a stale prefix back into its journal.
+    pub(crate) fn decode_history(path: &Path, text: &str) -> Result<Saved, String> {
         let mut saved = Saved::default();
-        for (number, line) in complete_lines(&text).lines().enumerate() {
+        for (number, line) in complete_lines(text).lines().enumerate() {
             let at = format!("{}:{}", path.display(), number + 1);
             let entry: Value = serde_json::from_str(line).map_err(|e| format!("{at}: {e}"))?;
             let missing = |field: &str| format!("{at}: {} without {field}", entry["type"].as_str().unwrap_or_default());
             match entry["type"].as_str() {
+                Some("session_info") => saved.name = entry["name"].as_str().unwrap_or_default().into(),
                 Some("goal") => saved.goal = Goal::from_entry(&entry),
                 Some("plan") => saved.plan = Plan::from_entry(&entry),
                 Some("todo") => saved.todos = Todos::from_entry(&entry),
                 Some("spent") => saved.spent.add(Spent::from_entry(&entry)),
+                Some("message") => {
+                    let index = saved.history.messages.len();
+                    saved.nested_sources.extend(entry["instruction_sources"].as_array().into_iter().flatten().filter_map(prompt::Source::from_entry).map(|row| (index, row)));
+                    saved.history.apply(entry).map_err(|e| format!("{at}: {e}"))?;
+                }
+                Some("rewind" | "checkpoints_reset") => {
+                    let entry_type_reset = entry["type"] == "checkpoints_reset";
+                    saved.history.apply(entry).map_err(|e| format!("{at}: {e}"))?;
+                    if entry_type_reset {
+                        saved.nested_sources.clear();
+                    } else {
+                        saved.nested_sources.retain(|(index, _)| *index < saved.history.messages.len());
+                    }
+                }
                 Some("extra_dirs") => saved.extra_dirs = serde_json::from_value(entry["dirs"].clone()).map_err(|_| missing("dirs"))?,
                 Some("config") => {
                     let text = |field: &str| entry[field].as_str().map(String::from).ok_or_else(|| missing(field));
@@ -388,8 +534,18 @@ impl Session {
     }
 
     /// Saved sessions in `dir` with subagents' sessions, newest first.
-    /// Reads only the files changed since the last list; `dir/index.json` keeps the summary of the rest by size and mtime.
     pub fn list_all(dir: &Path) -> Vec<SessionInfo> {
+        Self::indexed(dir).into_iter().filter(|s| s.turns > 0).collect()
+    }
+
+    /// The window verifies a new tab against the index before it sends its first prompt. Keep
+    /// explicit destinations visible there without changing what /resume and -c consider a thread.
+    pub fn window_list(dir: &Path) -> Vec<SessionInfo> {
+        Self::indexed(dir).into_iter().filter(|s| s.parent.is_none()).collect()
+    }
+
+    /// Reads only the files changed since the last list; `dir/index.json` keeps the summary of the rest by size and mtime.
+    fn indexed(dir: &Path) -> Vec<SessionInfo> {
         let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
         let index_path = dir.join("index.json");
         let old_index = read_session_index(&index_path);
@@ -433,7 +589,7 @@ impl Session {
         let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
         let text = std::fs::read_to_string(path).ok()?;
         let modified = path.metadata().and_then(|m| m.modified()).ok()?;
-        SessionInfo::from_summary(id, &summarize(&text), modified).filter(|s| s.parent.is_none())
+        SessionInfo::from_summary(id, &summarize(&text), modified).filter(|s| s.parent.is_none() && s.turns > 0)
     }
 
     /// Deletes saved sessions untouched for longer than `max_age`. A session open in any process, this one included, holds its lock and stays.
@@ -450,9 +606,13 @@ impl Session {
             }
             let Ok(file) = lock_file(&path) else { continue };
             if file.try_lock().is_ok() {
+                crate::move_thread::keep_receipt(&path);
                 // A file that cannot be removed now is tried again at the next start.
-                let _ = std::fs::remove_file(&path);
-                // The session's folder: its pages and workflow runs.
+                if std::fs::remove_file(&path).is_err() {
+                    continue;
+                }
+                // Only discard the session's answers, pages and workflows
+                // once its journal really has been removed.
                 let _ = std::fs::remove_dir_all(path.with_extension(""));
                 // Removed while still locked, so no resume can lock a session whose transcript is gone.
                 #[cfg(windows)]
@@ -475,10 +635,19 @@ impl Session {
 
     /// Names the saved session at `path`. One appended line, like every entry, so also while another process has it open.
     pub fn rename_at(path: PathBuf, name: &str) -> Result<(), String> {
-        if !path.exists() {
+        Self::existing(path)?.rename(name)
+    }
+
+    /// Like a rename, a manual edit is saved immediately, even while the worker is waiting for input.
+    pub(crate) fn save_todos_at(path: PathBuf, todos: &Todos) -> Result<(), String> {
+        Self::existing(path)?.append(&todos.entry())
+    }
+
+    fn existing(path: PathBuf) -> Result<Self, String> {
+        if !path.is_file() {
             return Err(format!("No saved session {}.", path.display()));
         }
-        Session { id: String::new(), path: Some(path), forked_from: None, lock: None }.rename(name)
+        Ok(Session { id: String::new(), path: Some(path), forked_from: None, lock: None })
     }
 
     /// Deletes a saved session if no process holds its lock; refuses open sessions cleanly.
@@ -488,6 +657,7 @@ impl Session {
         let file = lock_file(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         match file.try_lock() {
             Ok(()) => {
+                crate::move_thread::keep_receipt(&path);
                 std::fs::remove_file(&path).map_err(|e| format!("Cannot delete {}: {e}", path.display()))?;
                 let _ = std::fs::remove_dir_all(path.with_extension(""));
                 #[cfg(windows)]
@@ -528,11 +698,42 @@ impl Session {
     }
 
     pub fn append(&self, entry: &Value) -> Result<(), String> {
+        self.append_after(entry, None)
+    }
+
+    /// Keep the existing plan and config records together, before the worker applies the change in memory.
+    pub(crate) fn save_options(&self, mode: Mode, model: &str, effort: &str, plan: Option<&Plan>) -> Result<(), String> {
+        let entry = json!({"type":"config", "mode":mode.label(), "model":model, "effort":effort});
+        // A torn final line is ignored on resume. Enter a read-only plan first, but persist
+        // the new permissions before leaving it so an earlier grant cannot become active.
+        match plan {
+            Some(Plan::Off) => self.append_after(&Plan::Off.entry(), Some(&entry)),
+            _ => self.append_after(&entry, plan.map(Plan::entry).as_ref()),
+        }
+    }
+
+    pub(super) fn check_writable(&self) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
+        if path.with_extension("move").try_exists().map_err(|error| error.to_string())? {
+            let status = crate::move_thread::state(path)?;
+            if status["moved"].is_object() || status["pending"].is_object() {
+                return Err("This transferred conversation is read-only. Open its destination to continue.".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn append_after(&self, entry: &Value, before: Option<&Value>) -> Result<(), String> {
+        let Some(path) = &self.path else { return Ok(()) };
+        self.check_writable()?;
         let mut file = crate::process::private_file().create(true).read(true).append(true).open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         drop_torn_tail(&mut file, path)?;
         // One write call, so a signal exit on another thread cannot leave half a line; writeln! on a File writes piecewise.
-        file.write_all(format!("{entry}\n").as_bytes()).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+        let lines = match before {
+            Some(before) => format!("{before}\n{entry}\n"),
+            None => format!("{entry}\n"),
+        };
+        file.write_all(lines.as_bytes()).map_err(|e| format!("Cannot write {}: {e}", path.display()))
     }
 
     /// /import: copies an exported session file into `dir` and returns its id for `resume`. A refused file leaves `dir` as it was.
@@ -572,7 +773,7 @@ fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Bump when `summarize` changes what it keeps, so `Session::list` reads every file again instead of trusting an older index.
-const SESSION_INDEX_VERSION: u64 = 5;
+const SESSION_INDEX_VERSION: u64 = 7;
 
 /// Reads the current git branch from `.git/HEAD` without spawning a subprocess; empty outside git or detached.
 fn current_git_branch(cwd: &Path) -> String {
@@ -597,10 +798,11 @@ fn current_git_branch(cwd: &Path) -> String {
     String::new()
 }
 
-/// What /resume shows of one session file; null for one without a prompt yet.
+/// What a picker shows of one session file. A header left behind by a failed prompt is not a thread.
 fn summarize(text: &str) -> Value {
     let (mut cwd, mut name, mut title, mut model, mut branch, mut turns) = (String::new(), None, String::new(), String::new(), String::new(), 0);
     let mut parent = None;
+    let mut window_target = false;
     // Tool results and replies are about 95% of the bytes and never count here: skipped before parsing, the first list of 1.3 GB took 13 s.
     let kept = text.lines().filter(|line| !line.contains(r#""type":"tool_result""#) && !line.contains(r#""role":"assistant""#));
     for entry in kept.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
@@ -610,20 +812,25 @@ fn summarize(text: &str) -> Value {
                 model = entry["model"].as_str().unwrap_or_default().to_string();
                 branch = entry["branch"].as_str().unwrap_or_default().to_string();
             }
+            Some("config") if entry["window_target"] == true => window_target = true,
             Some("session_info") => name = entry["name"].as_str().map(String::from),
             // `Session::list` leaves subagent sessions out of /resume and --continue; /tasks opens them.
             Some("parent") => parent = Some(entry["session"].as_str().unwrap_or_default().to_string()),
-            Some("message") if entry["message"]["role"] == "user" && entry["message"]["content"][0]["type"] == "text" => {
+            Some("message") if entry["message"]["role"] == "user" && !entry["steered"].is_array() && (entry["display"]["text"].is_string() || entry["message"]["content"][0]["type"] == "text") => {
                 turns += 1;
                 if turns == 1 {
-                    let text = entry["message"]["content"][0]["text"].as_str().unwrap_or_default();
-                    title = text.lines().next().unwrap_or_default().to_string();
+                    let text = entry["display"]["text"].as_str().or_else(|| entry["message"]["content"][0]["text"].as_str()).unwrap_or_default();
+                    title = if text.trim().is_empty() && entry["display"].is_object() {
+                        entry["display"]["attachments"][0].as_str().and_then(PromptDisplay::filename).unwrap_or_else(|| "Attachment".into())
+                    } else {
+                        text.lines().next().unwrap_or_default().to_string()
+                    };
                 }
             }
             _ => {}
         }
     }
-    if turns == 0 {
+    if turns == 0 && !window_target {
         return Value::Null;
     }
     json!({"cwd": cwd, "name": name, "title": title, "model": model, "branch": branch, "turns": turns, "parent": parent})
@@ -701,20 +908,39 @@ fn drop_torn_tail(file: &mut File, path: &Path) -> Result<(), String> {
     std::fs::OpenOptions::new().write(true).open(path).and_then(|file| file.set_len(complete as u64)).map_err(failed)
 }
 
-/// Asks `request`'s model for a topic and saves `project｜topic` as the session name.
-fn name_session(client: &Client, session: &Session, cwd: &Path, request: &Value) -> Result<String, String> {
+/// Asks `request`'s model for a topic and returns the `project｜topic` session name.
+fn name_session(client: &Client, cwd: &Path, request: &Value) -> Result<String, String> {
     let reply = client.send_quiet(request, &AtomicBool::new(false))?;
     let text = text_of(&reply.message);
     let topic = text.lines().next().unwrap_or_default().trim().trim_matches('"');
     if topic.is_empty() {
         return Err("The model gave no title.".into());
     }
-    let title = session_title(cwd, topic);
-    session.rename(&title)?;
-    Ok(title)
+    Ok(session_title(cwd, topic))
 }
 
 pub(super) fn session_title(cwd: &Path, topic: &str) -> String {
     let project = cwd.file_name().unwrap_or_default().to_string_lossy();
     format!("{project}｜{topic}").chars().take(TITLE_CHARS).collect()
+}
+
+#[test]
+#[cfg(unix)]
+fn an_inherited_descriptor_never_keeps_a_closed_session_locked() {
+    let dir = std::env::temp_dir().join(format!("agent-session-inherited-{}", std::process::id()));
+    let session = Session::start(&dir, true, &dir, "m").unwrap();
+    let id = session.id.clone();
+    let owner = session.clone();
+    // dup holds the same open-file description as a child between fork and exec.
+    let inherited = session.lock.as_ref().unwrap().0.try_clone().unwrap();
+    let other = lock_file(session.path.as_deref().unwrap()).unwrap();
+    drop(session);
+    assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+    drop(owner);
+    let (active, _) = Session::resume(&dir, &id).unwrap();
+    assert_eq!(active.id, id, "the only remaining reference is a pending exec");
+    drop(inherited);
+    assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+    drop(active);
+    std::fs::remove_dir_all(dir).unwrap();
 }

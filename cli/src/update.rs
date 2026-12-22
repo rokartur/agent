@@ -109,8 +109,12 @@ fn mark_checked(stamp: &Path, channel: &str) -> Result<(), String> {
 
 /// Offline start is normal, so a network failure means no update; an HTTP error such as a 403 rate limit is reported.
 fn latest_version(include_prereleases: bool) -> Result<Option<String>, String> {
+    latest_version_from(RELEASES_API, include_prereleases)
+}
+
+fn latest_version_from(api: &str, include_prereleases: bool) -> Result<Option<String>, String> {
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-    let mut request = http.get(RELEASES_API);
+    let mut request = http.get(api);
     if let Some(token) = github_token() {
         request = request.header("Authorization", format!("Bearer {token}"));
     }
@@ -239,6 +243,93 @@ fn precedence(version: &str) -> Option<(Vec<u64>, bool, Vec<Identifier>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn release_checks_pick_the_first_available_credential_and_never_select_a_draft() {
+        use std::fs;
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::os::unix::fs::PermissionsExt;
+
+        // Each case runs in a separate process with an empty environment and only a fixture gh
+        // on PATH. The listener and its URL never leave that process.
+        if let Ok(expected) = std::env::var("AGENT_TEST_RELEASE_HEADER") {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/releases", listener.local_addr().unwrap());
+            let status = std::env::var("TEST_HTTP_STATUS").unwrap();
+            let code = status.clone();
+            let server = std::thread::spawn(move || {
+                let mut stream = listener.accept().unwrap().0;
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut headers = BufReader::new(&stream).lines().map(Result::unwrap).take_while(|line| !line.is_empty());
+                assert_eq!(headers.next().unwrap(), "GET /releases HTTP/1.1");
+                let auth = headers
+                    .filter_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("authorization").then(|| value.trim().to_owned())
+                    })
+                    .collect::<Vec<_>>();
+                let body = if code == "200" { r#"[{"tag_name":"v9.0.0","draft":true,"prerelease":false},{"tag_name":"v0.1.1","draft":false,"prerelease":false}]"# } else { "private server detail" };
+                write!(stream, "HTTP/1.1 {code} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                auth
+            });
+            let checked = latest_version_from(&url, false);
+            if status == "200" {
+                assert_eq!(checked, Ok(Some("0.1.1".into())));
+            } else {
+                assert_eq!(checked, Err(format!("Cannot check for updates: GitHub answered {status}.")));
+            }
+            let headers = server.join().unwrap();
+            assert_eq!(headers, if expected.is_empty() { Vec::new() } else { vec![format!("Bearer {expected}")] });
+            return;
+        }
+
+        let home = std::env::temp_dir().join(format!("agent-release-fixture-{}-{}", std::process::id(), process::now_ms()));
+        process::private_dir(&home).unwrap();
+        let settings = home.join(".agents/settings.json");
+        fs::create_dir(settings.parent().unwrap()).unwrap();
+        let old = r#"{"trusted_projects":["/already-trusted"],"other":"preserve"}"#;
+        fs::write(&settings, old).unwrap();
+        let helper = home.join("gh");
+        for (first, second, output, expected, status) in [
+            ("fixture-a", "fixture-b", Some("fixture-c"), "fixture-a", "200"),
+            ("  ", "fixture-b", Some("fixture-c"), "fixture-b", "200"),
+            ("", "  ", Some("  fixture-c  "), "fixture-c", "200"),
+            ("", "", Some(" "), "", "200"),
+            ("", "", Some("failed-helper-output"), "", "200"),
+            ("", "", None, "", "200"),
+            ("fixture-invalid", "", None, "fixture-invalid", "401"),
+            ("", "", None, "", "403"),
+        ] {
+            if let Some(output) = output {
+                let exit = u8::from(output == "failed-helper-output");
+                let script = format!("#!/bin/sh\n[ \"$*\" = \"auth token\" ] || exit 1\n: > invoked\nprintf '%s\\n' '{output}'\nexit {exit}\n");
+                fs::write(&helper, script).unwrap();
+                fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+            } else if helper.exists() {
+                fs::remove_file(&helper).unwrap();
+            }
+            let mut probe = process::command(std::env::current_exe().unwrap());
+            probe
+                .current_dir(&home)
+                .args(["--exact", "update::tests::release_checks_pick_the_first_available_credential_and_never_select_a_draft"])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", &home)
+                .env("AGENT_TEST_RELEASE_HEADER", expected)
+                .env("TEST_HTTP_STATUS", status);
+            if output.is_some() || !first.is_empty() || !second.is_empty() {
+                probe.env("GH_TOKEN", first).env("GITHUB_TOKEN", second);
+            }
+            let result = process::output_within(&mut probe, Duration::from_secs(20)).unwrap().expect("timely check");
+            let printed = String::from_utf8_lossy(&result.stdout);
+            assert!(result.status.success() && printed.contains("1 passed"), "{result:?}");
+            assert_eq!(fs::remove_file(home.join("invoked")).is_ok(), output.is_some() && first.trim().is_empty() && second.trim().is_empty());
+            assert_eq!(fs::read_to_string(&settings).unwrap(), old);
+        }
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     #[cfg(windows)]

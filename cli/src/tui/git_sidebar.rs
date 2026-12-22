@@ -148,7 +148,7 @@ fn git_output(cwd: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// `file`'s diff against HEAD in `checkout`; an untracked file shows as all added.
-fn file_diff(checkout: &Path, file: &Changed) -> FileChange {
+pub(super) fn file_diff(checkout: &Path, file: &Changed) -> FileChange {
     let args: &[&str] = if file.status == "??" {
         &["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &file.path]
     } else {

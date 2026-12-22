@@ -6,6 +6,241 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceStatus {
+    Loaded,
+    Imported,
+    Pending,
+    Excluded,
+    Unreadable,
+    Missing,
+    Nested,
+    Manual,
+    Available,
+    DepthLimit,
+    SizeLimit,
+    Cycle,
+    Duplicate,
+}
+
+impl SourceStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Loaded => "loaded",
+            Self::Imported => "imported",
+            Self::Pending => "needs approval",
+            Self::Excluded => "excluded",
+            Self::Unreadable => "unreadable",
+            Self::Missing => "missing",
+            Self::Nested => "nested",
+            Self::Manual => "manual read",
+            Self::Available => "available",
+            Self::DepthLimit => "depth limit",
+            Self::SizeLimit => "size limit",
+            Self::Cycle => "cycle",
+            Self::Duplicate => "duplicate",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub path: PathBuf,
+    pub parent: Option<PathBuf>,
+    pub depth: usize,
+    pub status: SourceStatus,
+}
+
+#[derive(Default)]
+pub struct Instructions {
+    pub sources: Vec<Source>,
+    pub nested: Vec<Source>,
+    /// Nested rows by the message they went out with, so a rewind drops the ones it removes.
+    delivered: Vec<(usize, Source)>,
+    pub available: Vec<(String, PathBuf)>,
+    approved: HashSet<(PathBuf, PathBuf)>,
+    // Calls in one model response run sequentially, but their results arrive together.
+    batch_start: Option<usize>,
+    pub excludes: Vec<String>,
+    pub claude_excludes: Vec<String>,
+}
+
+impl Source {
+    pub fn pending_import(&self) -> Option<(&Path, &Path)> {
+        if self.status != SourceStatus::Pending {
+            return None;
+        }
+        Some((self.parent.as_deref()?, &self.path))
+    }
+
+    pub fn skipped_notice(&self) -> Option<String> {
+        let (parent, target) = self.pending_import()?;
+        Some(format!("Skipped external import {} → {} (approval required)", parent.display(), target.display()))
+    }
+
+    pub fn entry(&self) -> Value {
+        serde_json::json!({"path":self.path.to_string_lossy(),"parent":self.parent.as_ref().map(|p|p.to_string_lossy()),"depth":self.depth,"status":self.status.label()})
+    }
+
+    pub fn from_entry(v: &Value) -> Option<Self> {
+        use SourceStatus::*;
+        let label = v["status"].as_str()?;
+        let status = [Imported, Pending, Excluded, Unreadable, Missing, Nested, Manual, DepthLimit, SizeLimit, Cycle, Duplicate].into_iter().find(|s| s.label() == label)?;
+        let depth = v["depth"].as_u64()?;
+        if depth > 6 {
+            return None;
+        }
+        Some(Self { path: v["path"].as_str()?.into(), parent: v["parent"].as_str().map(PathBuf::from), depth: depth as usize, status })
+    }
+}
+
+impl Instructions {
+    pub fn approve(&mut self, source: &Source) -> bool {
+        let Some((parent, target)) = source.pending_import() else { return false };
+        if !self.sources.iter().chain(&self.nested).any(|s| s.pending_import() == Some((parent, target))) {
+            return false;
+        }
+        self.approved.insert((parent.into(), target.into()))
+    }
+
+    #[cfg(test)]
+    pub fn approval_count(&self) -> usize {
+        self.approved.len()
+    }
+
+    pub fn reset_workspace(&mut self) {
+        self.approved.clear();
+        // A `cd` moves the session in the middle of a tool batch; the calls after it still wait for new instructions.
+        let in_batch = self.batch_start.is_some();
+        self.restore(Vec::new());
+        if in_batch {
+            self.begin_batch();
+        }
+    }
+
+    pub fn restore(&mut self, rows: Vec<(usize, Source)>) {
+        self.batch_start = None;
+        self.nested = rows.iter().map(|(_, row)| row.clone()).collect();
+        self.delivered = rows;
+        self.keep_latest_sources();
+    }
+
+    /// Notes that `rows` go out with message `at`.
+    pub fn deliver(&mut self, at: usize, rows: &[Source]) {
+        self.delivered.extend(rows.iter().map(|row| (at, row.clone())));
+    }
+
+    /// Keeps the rows of the first `messages` messages, as a resume does.
+    pub fn rewind(&mut self, messages: usize) {
+        let mut rows = std::mem::take(&mut self.delivered);
+        rows.retain(|(at, _)| *at < messages);
+        self.restore(rows);
+    }
+
+    // A retry can replace a pending import with a successful one. Keep the entire
+    // latest tree for each instruction file, including its import order.
+    pub fn keep_latest_sources(&mut self) {
+        let latest: HashMap<_, _> = self.nested.iter().enumerate().filter(|(_, r)| r.depth == 0).map(|(i, r)| ((r.path.clone(), r.status == SourceStatus::Manual), i)).collect();
+        let mut keep = false;
+        let mut index = 0;
+        self.nested.retain(|row| {
+            if row.depth == 0 {
+                keep = latest.get(&(row.path.clone(), row.status == SourceStatus::Manual)) == Some(&index);
+            }
+            index += 1;
+            keep
+        });
+    }
+
+    pub fn invalidate_nested(&mut self, source_changed: bool, settings: &crate::settings::Settings) -> bool {
+        let retry = self.nested.iter().filter_map(Source::pending_import).any(|(parent, path)| self.approved.contains(&(parent.into(), path.into())));
+        let reset = retry || source_changed || self.excludes != settings.instruction_excludes || self.claude_excludes != settings.claude_md_excludes;
+        if reset {
+            // `delivered` stays: it follows the messages, which are still there.
+            self.batch_start = None;
+            self.nested.clear();
+        }
+        reset
+    }
+
+    pub fn begin_batch(&mut self) {
+        self.batch_start = Some(self.nested.len());
+    }
+
+    pub fn finish_batch(&mut self) -> &[Source] {
+        let start = self.batch_start.take().unwrap_or(self.nested.len());
+        &self.nested[start..]
+    }
+
+    pub fn awaiting_delivery(&self, file: &Path) -> bool {
+        let Some(start) = self.batch_start else { return false };
+        let Some(parent) = file.parent() else { return false };
+        let rules = &self.nested[start..];
+        if rules.is_empty() {
+            return false;
+        }
+        let real = super::permissions::real_path(parent);
+        rules.iter().filter(|s| s.status == SourceStatus::Nested).any(|s| {
+            let scope = if s.path.ends_with(".claude/CLAUDE.md") { s.path.ancestors().nth(2) } else { s.path.parent() };
+            scope.is_some_and(|dir| parent.starts_with(dir) || real.as_ref().is_some_and(|p| p.starts_with(instruction_key(dir))))
+        })
+    }
+
+    pub fn build(&mut self, agent_dir: &Path, cwd: &Path, settings: &crate::settings::Settings) -> String {
+        self.sources.clear();
+        self.excludes.clone_from(&settings.instruction_excludes);
+        self.claude_excludes.clone_from(&settings.claude_md_excludes);
+        build_prompt(agent_dir, cwd, settings.trusts(cwd), |s| settings.skill_enabled(s), settings.prefer_global(), settings.context_source, self)
+    }
+
+    fn excluded(&self, path: &Path, root: &Path, claude: bool) -> bool {
+        if self.excludes.is_empty() && (!claude || self.claude_excludes.is_empty()) {
+            return false;
+        }
+        let normalize = |s: &str| {
+            let s = s.replace('\\', "/");
+            if cfg!(windows) { s.to_lowercase() } else { s }
+        };
+        let full = normalize(&path.to_string_lossy());
+        let relative = path.strip_prefix(root).ok().map(|p| normalize(&p.to_string_lossy()));
+        self.excludes.iter().chain(self.claude_excludes.iter().filter(|_| claude)).any(|pattern| {
+            let pattern = normalize(pattern);
+            let pattern = pattern.strip_prefix("./").unwrap_or(&pattern);
+            super::edit_hooks::matches(pattern, &full) || relative.as_ref().is_some_and(|s| super::edit_hooks::matches(pattern, s))
+        })
+    }
+
+    fn block(&mut self, path: &Path, root: &Path, nested: bool) -> Option<String> {
+        let claude = path.ends_with("CLAUDE.md");
+        let excluded = self.excluded(path, root, claude) || self.excluded(&instruction_key(path), &instruction_key(root), claude);
+        let content = if excluded { None } else { read_text(path) };
+        let status = match (excluded, content.is_some(), nested) {
+            (true, _, _) => SourceStatus::Excluded,
+            (_, false, _) => SourceStatus::Unreadable,
+            (_, _, true) => SourceStatus::Nested,
+            _ => SourceStatus::Loaded,
+        };
+        let mut rows = vec![Source { path: path.into(), parent: None, depth: 0, status }];
+        let block = content.map(|content| {
+            let content = imports::expand(path, content, root, self, claude, &mut rows);
+            format!("<project_instructions path=\"{}\">\n{content}\n</project_instructions>", path.display())
+        });
+        if nested {
+            self.nested.extend(rows);
+        } else {
+            self.sources.extend(rows);
+        }
+        // Keep the failed candidate in /memory, then try the next native spelling.
+        if status == SourceStatus::Unreadable
+            && let Some(index) = CONTEXT_FILES.iter().position(|name| path.ends_with(name))
+            && let Some(next) = CONTEXT_FILES[index + 1..].iter().map(|name| path.with_file_name(name)).find(|p| p.is_file())
+        {
+            return self.block(&next, root, nested);
+        }
+        block
+    }
+}
+
 const DEFAULT_PREAMBLE: &str = "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.
 
 <rules>
@@ -31,7 +266,12 @@ pub(crate) const CONTEXT_FILES: [&str; 3] = ["AGENTS.override.md", "AGENTS.md", 
 /// Preamble, addendum, project context, skills, cwd. ponytail and caveman come from `modes`.
 /// The project's `.agents/` SYSTEM.md wins over the agent dir's (`~/.agents`); skills follow `prefer_global`.
 /// An untrusted project gives only its instruction files.
-pub fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource) -> String {
+#[cfg(test)]
+fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource) -> String {
+    build_prompt(agent_dir, cwd, trusted, skill_enabled, prefer_global, source, &mut Instructions::default())
+}
+
+fn build_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource, trace: &mut Instructions) -> String {
     let mut sections = vec![override_file(agent_dir, cwd, trusted, "SYSTEM.md").unwrap_or_else(|| DEFAULT_PREAMBLE.into())];
     if let Some(addendum) = override_file(agent_dir, cwd, trusted, "APPEND_SYSTEM.md") {
         sections.push(tag("addendum", &addendum));
@@ -41,13 +281,14 @@ pub fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled:
         let instructions = if source.claude() { "CLAUDE.md" } else { "AGENTS.md" };
         sections.push(format!("Use the {} layout when creating or editing skills and {instructions} instructions. Store skills in its skills/ directory.", source.label()));
     }
-    let context = project_context(agent_dir, cwd, source);
+    let context = project_context(agent_dir, cwd, source, trace);
     if !context.is_empty() {
         sections.push(tag("project_context", &context));
     }
     // The host injects ponytail and caveman natively, so their skills would only duplicate the rules.
     let skills: Vec<Skill> =
         load_skills(agent_dir, cwd, trusted, skill_enabled, prefer_global, source).into_iter().filter(|s| s.model_invocable && s.name != "ponytail" && s.name != "caveman").collect();
+    trace.available = skills.iter().map(|skill| (skill.name.clone(), skill.path.clone())).collect();
     if !skills.is_empty() {
         sections.push(tag("skills", &format_skills(skills)));
     }
@@ -156,33 +397,33 @@ fn override_file(agent_dir: &Path, cwd: &Path, trusted: bool, name: &str) -> Opt
     project_agents_dirs(cwd, trusted).iter().chain([&agent_dir.to_path_buf()]).find_map(|dir| read_text(&dir.join(name)))
 }
 
-fn context_file(dir: &Path) -> Option<(PathBuf, String)> {
-    CONTEXT_FILES.iter().map(|name| dir.join(name)).find_map(|path| read_text(&path).map(|text| (path, text)))
+fn context_file(dir: &Path) -> Option<PathBuf> {
+    CONTEXT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file())
 }
 
-fn context_files(dir: &Path, source: ContextSource) -> Vec<(PathBuf, String)> {
+fn context_files(dir: &Path, source: ContextSource, cwd: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if source.agents() {
         files.extend(context_file(dir));
     }
-    if source.claude() {
+    if source.claude() && (dir == cwd || dir.parent().is_some()) {
         for path in [dir.join("CLAUDE.md"), dir.join(".claude/CLAUDE.md")] {
-            if let Some(text) = read_text(&path) {
-                files.push((path, text));
+            if path.is_file() {
+                files.push(path);
             }
         }
     }
     files
 }
 
-fn instructions_block(path: &Path, content: String, root: &Path) -> String {
-    let content = imports::expand(path, content, root);
-    format!("<project_instructions path=\"{}\">\n{content}\n</project_instructions>", path.display())
-}
-
 /// Instruction files on the way to `file`: below `cwd`, or from an extra dir down, skipping those in `loaded`.
 /// The agents.md convention: the file closest to the code being touched applies to it.
-pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>, source: ContextSource) -> String {
+#[cfg(test)]
+fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>, source: ContextSource) -> String {
+    nested_with_sources(cwd, extra_dirs, file, loaded, source, &mut Instructions::default())
+}
+
+pub fn nested_with_sources(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>, source: ContextSource, trace: &mut Instructions) -> String {
     let Some(parent) = file.parent() else { return String::new() };
     let below_cwd = parent.strip_prefix(cwd).ok().filter(|relative| relative.components().all(|component| matches!(component, Component::Normal(_))));
     let mut dirs = Vec::new();
@@ -194,17 +435,17 @@ pub fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &
         }
     } else {
         // Extra dirs are canonical, so `../api/x.rs` and symlinks must resolve before they match.
-        let Ok(parent) = crate::process::canonicalize(parent) else { return String::new() };
+        let Some(parent) = super::permissions::real_path(parent) else { return String::new() };
         let Some(extra) = extra_dirs.iter().find(|extra| parent.starts_with(extra)) else { return String::new() };
         // The context for cwd is in the system prompt, an extra dir's is not.
         dirs.extend(parent.ancestors().take_while(|ancestor| ancestor.starts_with(extra)).map(Path::to_path_buf));
         dirs.reverse();
     }
     let mut blocks = Vec::new();
-    for (path, content) in dirs.iter().flat_map(|dir| context_files(dir, source)) {
+    for path in dirs.iter().flat_map(|dir| context_files(dir, source, cwd)) {
         if loaded.insert(instruction_key(&path)) {
             let root = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned().unwrap_or_else(|| project_root(cwd));
-            blocks.push(instructions_block(&path, content, &root));
+            blocks.extend(trace.block(&path, &root, true));
         }
     }
     blocks.join("\n\n")
@@ -215,32 +456,35 @@ fn instruction_key(path: &Path) -> PathBuf {
     crate::process::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn project_context(agent_dir: &Path, cwd: &Path, source: ContextSource) -> String {
+fn project_context(agent_dir: &Path, cwd: &Path, source: ContextSource, trace: &mut Instructions) -> String {
     let mut global = Vec::new();
     if source.agents() {
         global.extend(context_file(agent_dir));
     }
     if source.claude() {
         let path = claude_dir(agent_dir).join("CLAUDE.md");
-        if let Some(text) = read_text(&path) {
-            global.push((path, text));
+        if path.is_file() {
+            global.push(path);
         }
     }
     let ancestors: Vec<_> = cwd.ancestors().collect();
     let mut seen = HashSet::new();
-    let files: Vec<_> = global.into_iter().chain(ancestors.into_iter().rev().flat_map(|dir| context_files(dir, source))).filter(|(path, _)| seen.insert(instruction_key(path))).collect();
+    let files: Vec<_> = global.into_iter().chain(ancestors.into_iter().rev().flat_map(|dir| context_files(dir, source, cwd))).filter(|path| seen.insert(instruction_key(path))).collect();
     if files.is_empty() {
         return String::new();
     }
-    let mut parts = vec!["Project-specific instructions and guidelines:".to_string()];
+    let mut parts = Vec::new();
     let root = project_root(cwd);
     let claude = claude_dir(agent_dir);
-    for (path, content) in files {
+    for path in files {
         let global = path.parent() == Some(agent_dir) || path.parent() == Some(&claude);
         let scope = if global { agent_dir.parent().unwrap_or(agent_dir) } else { &root };
-        parts.push(instructions_block(&path, content, scope));
+        parts.extend(trace.block(&path, scope, false));
     }
-    parts.join("\n\n")
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!("Project-specific instructions and guidelines:\n\n{}", parts.join("\n\n"))
 }
 
 pub struct Skill {
@@ -262,7 +506,7 @@ pub struct Skill {
 impl Skill {
     /// A `SKILL.md` nested in another skill's directory is named `parent:child` and listed under its parent.
     pub fn is_sub_skill(&self) -> bool {
-        self.name.contains(':')
+        self.path.parent().and_then(Path::parent).is_some_and(|parent| parent.join("SKILL.md").is_file())
     }
 }
 
@@ -282,9 +526,14 @@ fn agents_dirs(agent_dir: &Path, cwd: &Path, trusted: bool, prefer_global: bool,
 pub fn load_skills(agent_dir: &Path, cwd: &Path, trusted: bool, enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource) -> Vec<Skill> {
     let mut found: Vec<(Skill, bool)> = Vec::new();
     let mut seen = HashSet::new();
-    for (dir, global) in agents_dirs(agent_dir, cwd, trusted, prefer_global, source) {
+    let mut roots = agents_dirs(agent_dir, cwd, trusted, prefer_global, source);
+    if source.agents() {
+        let plugins = agent_dir.join("plugins");
+        roots.extend(crate::plugins::installed(&plugins).into_iter().map(|name| (plugins.join(name), true)));
+    }
+    for (dir, global) in roots {
         let mut files = Vec::new();
-        collect_skill_files(&dir.join("skills"), true, &mut files);
+        collect_skill_files(&dir.join("skills"), true, &mut files, &mut HashSet::new());
         let sources = skill_sources(&dir);
         for path in files {
             if !seen.insert(crate::process::canonicalize(&path).unwrap_or_else(|_| path.clone())) {
@@ -313,7 +562,11 @@ fn skill_sources(agents_dir: &Path) -> HashMap<String, String> {
     skills.iter().filter_map(|(name, entry)| Some((name.clone(), entry["source"].as_str()?.to_string()))).collect()
 }
 
-fn collect_skill_files(dir: &Path, root: bool, out: &mut Vec<PathBuf>) {
+fn collect_skill_files(dir: &Path, root: bool, out: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) {
+    let Ok(real) = crate::process::canonicalize(dir) else { return };
+    if !visited.insert(real) {
+        return;
+    }
     let skill = dir.join("SKILL.md");
     let in_skill = skill.is_file();
     if in_skill {
@@ -329,7 +582,7 @@ fn collect_skill_files(dir: &Path, root: bool, out: &mut Vec<PathBuf>) {
         }
         // Inside a skill only sub-skill folders count, so its references and scripts stay unscanned.
         if path.is_dir() && (!in_skill || path.join("SKILL.md").is_file()) {
-            collect_skill_files(&path, false, out);
+            collect_skill_files(&path, false, out, visited);
         } else if root && !in_skill && name.ends_with(".md") {
             out.push(path);
         }
@@ -349,6 +602,18 @@ pub fn parse_skill(path: &Path) -> Option<Skill> {
         && let Some(parent) = dir.parent().map(|parent| parent.join("SKILL.md")).filter(|parent| parent.is_file()).and_then(|parent| parse_skill(&parent))
     {
         name = format!("{}:{name}", parent.name);
+    } else if let Some(root) = dir.ancestors().find(|p| p.file_name().is_some_and(|n| n == "skills")) {
+        // Group folders have no SKILL.md. Keep their namespace visible in the list and at invocation time.
+        let mut parts = Vec::new();
+        if let Some(plugin) = root.parent().filter(|p| p.parent().is_some_and(|d| d.ends_with("plugins"))) {
+            parts.push(plugin.file_name()?.to_str()?);
+        }
+        if let Some(scope) = dir.parent().and_then(|d| d.strip_prefix(root).ok()) {
+            parts.extend(scope.iter().filter_map(|part| part.to_str()));
+        }
+        if !parts.is_empty() {
+            name = format!("{}:{name}", parts.join(":"));
+        }
     }
     let arguments: Vec<String> = field("arguments").unwrap_or_default().split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|n| !n.is_empty()).map(String::from).collect();
     let argument_hint = field("argument-hint").filter(|h| !h.is_empty()).or_else(|| (!arguments.is_empty()).then(|| arguments.iter().map(|a| format!("[{a}]")).collect::<Vec<_>>().join(" ")));
@@ -700,6 +965,33 @@ mod tests {
     }
 
     #[test]
+    fn project_prompt_overrides_and_addenda_follow_trust_and_instruction_priority() {
+        let root = std::env::temp_dir().join(format!("agent-prompt-priority-{}", std::process::id()));
+        let home = root.join("home/.agents");
+        let project = root.join("project");
+        for dir in [home.clone(), project.join(".git"), project.join(".agents")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for (dir, label) in [(&home, "global"), (&project.join(".agents"), "project")] {
+            std::fs::write(dir.join("SYSTEM.md"), format!("{label} preamble")).unwrap();
+            std::fs::write(dir.join("APPEND_SYSTEM.md"), format!("{label} appendix")).unwrap();
+        }
+        std::fs::write(project.join("AGENTS.MD"), "fallback rules").unwrap();
+        std::fs::write(project.join("AGENTS.override.md"), "override rules").unwrap();
+        let build = |trusted| system_prompt(&home, &project, trusted, |_| true, false, ContextSource::Both);
+        let before = build(false);
+        let after = build(true);
+        assert!(before.starts_with("global preamble") && before.contains("global appendix") && !before.contains("project appendix"));
+        assert!(after.starts_with("project preamble") && after.contains("project appendix") && !after.contains("global appendix"));
+        for text in [before, after] {
+            assert!(text.contains("override rules") && !text.contains("fallback rules"));
+        }
+        std::fs::remove_file(project.join("AGENTS.override.md")).unwrap();
+        assert!(build(true).contains("fallback rules"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn system_prompt_is_the_same_in_every_directory_so_it_stays_cached() {
         let root = std::env::temp_dir().join(format!("agent-stable-{}", std::process::id()));
         std::fs::create_dir_all(root.join("a")).unwrap();
@@ -751,7 +1043,7 @@ mod tests {
         let literal = "@missing @../../private user@example.org `@../rules.md`\n```\n@../rules.md\n```";
         std::fs::write(repo.join("sub/CLAUDE.md"), format!("{literal}\nSee @../rules.md.")).unwrap();
         let context = nested_context(&repo, &[], &repo.join("sub/file.rs"), &mut HashSet::new(), ContextSource::Both);
-        assert!(context.contains(&format!("{literal}\nSee rules.")), "{context}");
+        assert!(context.contains(&format!("{}\nSee rules.", literal.replace("@../../private", ""))), "{context}");
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -1061,13 +1353,65 @@ mod tests {
         std::fs::write(repo.join("AGENTS.md"), "base-agents").unwrap();
         std::fs::write(repo.join("AGENTS.override.md"), "override-agents").unwrap();
         std::fs::write(repo.join("CLAUDE.md"), "claude-project").unwrap();
-        let both = project_context(&home, &repo, ContextSource::Both);
+        let both = project_context(&home, &repo, ContextSource::Both, &mut Instructions::default());
         assert!(both.contains("override-agents") && !both.contains("base-agents") && both.contains("claude-project"), "{both}");
-        let agents_only = project_context(&home, &repo, ContextSource::Agents);
+        let agents_only = project_context(&home, &repo, ContextSource::Agents, &mut Instructions::default());
         assert!(agents_only.contains("override-agents") && !agents_only.contains("claude-project"), "{agents_only}");
-        let claude_only = project_context(&home, &repo, ContextSource::Claude);
+        let claude_only = project_context(&home, &repo, ContextSource::Claude, &mut Instructions::default());
         assert!(claude_only.contains("claude-project") && !claude_only.contains("override-agents"), "{claude_only}");
 
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[test]
+fn parent_imports_follow_the_project_boundary_and_exact_approval() {
+    use std::fs;
+    let home = std::env::temp_dir().join(format!("agent-parent-{}", std::process::id()));
+    let jj = home.join("JJ");
+    let project = jj.join("Projekty AI/3D");
+    let cwd = project.join("tablet");
+    let skill = project.join(".claude/skills/projekt-3d/SKILL.md");
+    for dir in [cwd.as_path(), &home.join(".claude"), skill.parent().unwrap()] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(home.join(".claude/CLAUDE.md"), "global-marker").unwrap();
+    fs::write(jj.join("CLAUDE.md"), "jj-marker").unwrap();
+    fs::write(project.join("CLAUDE.md"), "3d-marker\n@.claude/skills/projekt-3d/SKILL.md").unwrap();
+    fs::write(&skill, "skill-marker\n@other.md").unwrap();
+    fs::write(skill.with_file_name("other.md"), "second-marker").unwrap();
+    let agent_dir = home.join(".agents");
+    let mut trace = Instructions::default();
+    let mut settings = crate::settings::load(&home).unwrap();
+    let system = trace.build(&agent_dir, &cwd, &settings);
+    assert!(system.contains("global-marker") && system.contains("jj-marker") && system.contains("3d-marker"));
+    assert!(!system.contains("skill-marker") && !system.contains("@.claude"));
+    let pending = trace.sources.iter().find(|r| r.status == SourceStatus::Pending).unwrap();
+    trace.approved.insert((pending.parent.clone().unwrap(), pending.path.clone()));
+    let approved = trace.build(&agent_dir, &cwd, &settings);
+    assert_eq!(approved.matches("skill-marker").count(), 1);
+    assert!(!approved.contains("second-marker"));
+    trace.approved.clear();
+    assert!(trace.build(&agent_dir, &project, &settings).contains("second-marker"));
+    fs::create_dir(cwd.join(".git")).unwrap();
+    assert!(!trace.build(&agent_dir, &cwd, &settings).contains("skill-marker"));
+    fs::rename(cwd.join(".git"), project.join(".git")).unwrap();
+    assert!(trace.build(&agent_dir, &cwd, &settings).contains("second-marker"));
+    settings.claude_md_excludes = vec![r".claude\skills\**\SKILL.md".into()];
+    assert!(!trace.build(&agent_dir, &cwd, &settings).contains("skill-marker"));
+    assert!(trace.sources.iter().any(|r| r.status == SourceStatus::Excluded));
+    fs::write(project.join("AGENTS.md"), "native-marker").unwrap();
+    settings.context_source = ContextSource::Agents;
+    let native = trace.build(&agent_dir, &cwd, &settings);
+    assert!(native.contains("native-marker") && !native.contains("jj-marker"));
+    settings.context_source = ContextSource::Both;
+    settings.claude_md_excludes = vec!["AGENTS.md".into()];
+    assert!(trace.build(&agent_dir, &cwd, &settings).contains("native-marker"));
+    settings.instruction_excludes = vec![skill.to_string_lossy().to_string()];
+    let filtered = trace.build(&agent_dir, &cwd, &settings);
+    assert!(!filtered.contains("skill-marker") && filtered.contains("3d-marker"));
+    assert!(trace.sources.iter().any(|r| r.status == SourceStatus::Excluded && r.path.ends_with("projekt-3d/SKILL.md")));
+    settings.instruction_excludes = vec!["AGENTS.md".into()];
+    assert!(!trace.build(&agent_dir, &cwd, &settings).contains("native-marker"));
+    fs::remove_dir_all(home).unwrap();
 }

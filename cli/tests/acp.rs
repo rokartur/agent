@@ -56,25 +56,45 @@ struct FakeApi {
 }
 
 fn fake_api(replies: Vec<String>) -> FakeApi {
-    let mut replies = replies.into_iter();
-    fake_api_for(move |_| replies.next())
+    api_with_title_gate(replies, None)
 }
 
-fn fake_api_for(mut respond: impl FnMut(&Value) -> Option<String> + Send + 'static) -> FakeApi {
+fn fake_api_for(respond: impl FnMut(&Value) -> Option<String> + Send + 'static) -> FakeApi {
+    serve_api(respond, None, None)
+}
+
+/// When supplied, the test responds to the title request after the model's normal turn ends.
+fn api_with_title_gate(replies: Vec<String>, titles: Option<Sender<TcpStream>>) -> FakeApi {
+    api_with_gates(replies, titles, None)
+}
+
+/// Keep a child request open across a session restart without delaying its parent's replies.
+fn api_with_gates(replies: Vec<String>, titles: Option<Sender<TcpStream>>, children: Option<Sender<(TcpStream, Value)>>) -> FakeApi {
+    let mut replies = replies.into_iter();
+    serve_api(move |_| replies.next(), titles, children)
+}
+
+fn serve_api(mut respond: impl FnMut(&Value) -> Option<String> + Send + 'static, titles: Option<Sender<TcpStream>>, children: Option<Sender<(TcpStream, Value)>>) -> FakeApi {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (sent, requests) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             // A session process that exits with its title request in flight drops the connection, on Windows as a reset (os error 10054).
-            let _ = answer(stream.unwrap(), &mut respond, &sent);
+            let _ = answer(stream.unwrap(), &mut respond, &sent, titles.as_ref(), children.as_ref());
         }
     });
     FakeApi { base, requests }
 }
 
 /// An error when the client went away before its whole request arrived; no reply is used up then.
-fn answer(mut stream: TcpStream, respond: &mut impl FnMut(&Value) -> Option<String>, sent: &Sender<Value>) -> std::io::Result<()> {
+fn answer(
+    mut stream: TcpStream,
+    respond: &mut impl FnMut(&Value) -> Option<String>,
+    sent: &Sender<Value>,
+    titles: Option<&Sender<TcpStream>>,
+    children: Option<&Sender<(TcpStream, Value)>>,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line)? == 0 {
@@ -98,7 +118,16 @@ fn answer(mut stream: TcpStream, respond: &mut impl FnMut(&Value) -> Option<Stri
         let request: Value = serde_json::from_slice(&body).unwrap();
         if request["tools"].as_array().is_none_or(Vec::is_empty) {
             let reviews = request["system"][0]["text"].as_str().is_some_and(|system| system.starts_with("You review tool calls"));
+            if !reviews && let Some(delayed) = titles {
+                let _ = delayed.send(stream);
+                return Ok(());
+            }
             (200, reply(&[text(if reviews { "ALLOW the fake reviewer allows every call" } else { "Fake title" })], "end_turn"))
+        } else if let Some(delayed) = children
+            && request["messages"].to_string().contains("You are a subagent.")
+        {
+            let _ = delayed.send((stream, request));
+            return Ok(());
         } else {
             let response = respond(&request);
             let _ = sent.send(request);
@@ -109,7 +138,9 @@ fn answer(mut stream: TcpStream, respond: &mut impl FnMut(&Value) -> Option<Stri
             }
         }
     };
-    write!(stream, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+    // Only subscriptions consume these windows. The same replies exercise the API-key path too.
+    let quota = "anthropic-ratelimit-unified-5h-utilization: 0.26\r\nanthropic-ratelimit-unified-7d-utilization: 0.91\r\n";
+    write!(stream, "HTTP/1.1 {status} X\r\n{quota}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
 }
 
 #[test]
@@ -182,6 +213,10 @@ impl Editor {
 
     /// An empty `api_key` starts it with no account.
     fn start_with(home: &Home, api: &FakeApi, capabilities: Value, api_key: &str) -> Editor {
+        Self::start_with_args(home, api, capabilities, api_key, &[])
+    }
+
+    fn start_with_args(home: &Home, api: &FakeApi, capabilities: Value, api_key: &str, args: &[&str]) -> Editor {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent"));
         if !api_key.is_empty() {
             home.save_key(api_key);
@@ -191,6 +226,7 @@ impl Editor {
             .env("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION", "2")
             .env("CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR", "1")
             .arg("acp")
+            .args(args)
             .current_dir(home.project())
             .env("HOME", &home.dir)
             .env("ANTHROPIC_BASE_URL", &api.base)
@@ -615,6 +651,27 @@ fn a_closed_session_is_listed_and_loads_with_its_history_replayed() {
 }
 
 #[test]
+fn resuming_a_closed_session_skips_replay_and_unknown_routes_are_invalid_params() {
+    let home = Home::new("resume-no-replay");
+    let api = fake_api(vec![reply(&[text("Saved answer")], "end_turn"), reply(&[text("Resumed answer")], "end_turn")]);
+    let mut editor = Editor::start(&home, &api);
+    let id = editor.new_session(&home.project());
+    editor.prompt(&id, "First question").unwrap();
+    editor.request("session/close", json!({"sessionId": id})).unwrap();
+    let pending = editor.start_request("session/prompt", json!({"sessionId": "missing", "prompt": [{"type":"text","text":"ignored"}]}));
+    let answer = editor.answer(pending, "session/prompt");
+    assert_eq!(answer["error"]["code"], -32602);
+    assert_eq!(answer["error"]["message"], "Unknown session missing.");
+    editor.seen.clear();
+    editor.request("session/resume", json!({"sessionId": id, "cwd": home.project(), "mcpServers": []})).unwrap();
+    assert!(editor.updates("user_message_chunk").is_empty());
+    assert!(editor.updates("agent_message_chunk").is_empty());
+    editor.prompt(&id, "Second question").unwrap();
+    assert_eq!(editor.updates("agent_message_chunk")[0]["content"]["text"], "Resumed answer");
+    editor.request("session/close", json!({"sessionId": id})).unwrap();
+}
+
+#[test]
 fn a_session_loaded_closed_or_open_keeps_the_editors_directories_and_makes_no_copy() {
     let home = Home::new("reload");
     let other = home.dir.join("other");
@@ -986,6 +1043,29 @@ fn an_editor_with_fs_serves_reads_and_takes_edits_of_its_buffers() {
 }
 
 #[test]
+fn disk_edits_keep_their_attribution_on_session_load_without_reopening_the_file() {
+    let home = Home::new("disk-mark");
+    let file = home.project().join("note.txt");
+    std::fs::write(&file, "first\nold\n").unwrap();
+    let api = fake_api(vec![reply(&[tool_use("edit", "Edit", json!({"file_path":"note.txt","old_string":"old","new_string":"123456789"}))], "tool_use"), reply(&[text("Edited.")], "end_turn")]);
+    let mut editor = Editor::start(&home, &api);
+    let id = editor.new_session(&home.project());
+    editor.prompt(&id, "Edit the second line.").unwrap();
+    let mark = json!({"path":file,"first":1,"added":1,"removed":1,"hashes":[0xcbf43926u32]});
+    let result = |client: &Editor| client.updates("tool_call_update").into_iter().find(|row| row["status"] == "completed" && row["toolCallId"] == "edit").unwrap().clone();
+    let live = result(&editor);
+    assert_eq!(live["_meta"]["agent"]["wrote"], mark, "{live}");
+    assert_eq!(live["content"][0]["type"], "diff");
+    editor.request("session/close", json!({"sessionId":id})).unwrap();
+    std::fs::remove_file(file).unwrap();
+    editor.seen.clear();
+    editor.request("session/load", json!({"sessionId":id, "cwd":home.project(),"mcpServers":[]})).unwrap();
+    let restored = result(&editor);
+    assert_eq!(restored["_meta"]["agent"]["wrote"], mark);
+    assert!(restored["content"].as_array().unwrap().iter().all(|block| block["type"] != "diff"));
+}
+
+#[test]
 fn a_file_outside_the_editors_project_is_read_and_edited_on_disk() {
     let home = Home::new("fs-outside");
     let file = home.dir.join("notes.txt");
@@ -1141,7 +1221,15 @@ impl Window {
     /// Every line up to and including the first `wanted` takes; pings are left out.
     fn until(&mut self, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
         let mut seen = Vec::new();
+        let started = std::time::Instant::now();
         loop {
+            // Pings keep the socket alive even when a reply or the end of a turn never arrives.
+            let remaining = WAIT.checked_sub(started.elapsed()).expect("the session did not send the expected event");
+            if let Err(error) = self.writer.set_read_timeout(Some(remaining)) {
+                // After a fast exec, Darwin refuses SO_RCVTIMEO on a closed peer even though its
+                // last events are already buffered. Reading them cannot block once the peer is gone.
+                assert!(cfg!(target_os = "macos") && error.kind() == std::io::ErrorKind::InvalidInput && self.writer.peer_addr().is_err(), "{error}");
+            }
             let line: Value = serde_json::from_str(&self.lines.next().expect("the server closed the window").unwrap()).unwrap();
             if line["ping"] == true {
                 continue;
@@ -1253,3 +1341,103 @@ fn web_search_has_eight_uses_per_call_and_a_shared_turn_limit() {
         assert!(last.contains("WebSearch limit reached"));
     }
 }
+
+fn run_cli(home: &Home, api: &FakeApi, mode: &str) -> std::process::Output {
+    home.save_key("sk-fake");
+    let output = Command::new(env!("CARGO_BIN_EXE_agent"))
+        .args([mode, "--full-access", "--model", "claude-sonnet-9", "test"])
+        .current_dir(home.project())
+        .env("HOME", &home.dir)
+        .env("USERPROFILE", &home.dir)
+        .env("ANTHROPIC_BASE_URL", &api.base)
+        .env("OPENROUTER_BASE_URL", &api.base)
+        .env("CHATGPT_BASE_URL", &api.base)
+        .env("OLLAMA_BASE_URL", "http://127.0.0.1:1/v1")
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    output
+}
+
+#[test]
+fn nested_rules_block_the_whole_batch_until_the_model_sees_them() {
+    for first in ["Read", "Write"] {
+        let home = Home::new(&format!("batch-{first}"));
+        let dir = home.project().join("nested");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(dir.join(".claude")).unwrap();
+        let rules = if first == "Read" { ".claude/CLAUDE.md" } else { "AGENTS.md" };
+        std::fs::write(dir.join(rules), "nested-marker").unwrap();
+        std::fs::write(dir.join("a"), "before").unwrap();
+        let input = if first == "Read" { json!({"file_path":"nested/a"}) } else { json!({"file_path":"nested/a","content":"early"}) };
+        let api = fake_api(vec![
+            reply(&[tool_use("t1", first, input), tool_use("t2", "Write", json!({"file_path":"nested/b","content":"early"}))], "tool_use"),
+            reply(&[tool_use("t3", "Write", json!({"file_path":"nested/c","content":"after"}))], "tool_use"),
+            reply(&[text("done")], "end_turn"),
+        ]);
+        run_cli(&home, &api, "--json");
+        let second = api.requests.try_iter().nth(1).unwrap();
+        assert!(second["messages"].to_string().contains("nested-marker"));
+        assert_eq!(std::fs::read_to_string(dir.join("a")).unwrap(), "before");
+        assert!(!dir.join("b").exists(), "{first} + Write");
+        assert_eq!(std::fs::read_to_string(dir.join("c")).unwrap(), "after");
+    }
+}
+
+#[test]
+fn skipped_imports_go_to_stderr_for_startup_and_nested_reads() {
+    for mode in ["--headless", "--json"] {
+        let home = Home::new(&format!("import-{mode}"));
+        let dir = home.project().join("nested");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(home.dir.join("external.md"), "external-marker").unwrap();
+        std::fs::write(home.project().join("AGENTS.md"), "@../external.md").unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), "@../../external.md").unwrap();
+        std::fs::write(dir.join("x"), "ok").unwrap();
+        let api = fake_api(vec![reply(&[tool_use("t", "Read", json!({"file_path":"nested/x"}))], "tool_use"), reply(&[text("done")], "end_turn")]);
+        let out = run_cli(&home, &api, mode);
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("AGENTS.md") && err.contains("CLAUDE.md") && err.matches("external.md").count() == 2, "{err}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(!stdout.is_empty() && !stdout.contains("Skipped external import"));
+        for line in stdout.lines() {
+            serde_json::from_str::<Value>(line).unwrap();
+        }
+        assert!(api.requests.try_iter().all(|q| !q.to_string().contains("external-marker")));
+    }
+}
+
+#[test]
+fn the_window_can_list_local_cli_sessions_without_receiving_conversation_contents() {
+    let home = Home::new("connect-list");
+    let dir = home.dir.join(".agents/sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let entries = [
+        json!({"type":"session","cwd":home.project()}),
+        json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":"old title\nprivate content"}]}}),
+        json!({"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"private reply"}]}}),
+        json!({"type":"session_info","name":"Renamed session"}),
+    ];
+    let text = entries.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    std::fs::write(dir.join("abc12345.jsonl"), &text).unwrap();
+    std::fs::write(dir.join("child.jsonl"), format!("{text}\n{}", json!({"type":"parent","session":"abc12345"}))).unwrap();
+    let list = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_agent")).args(args).current_dir(home.project()).env("HOME", &home.dir).output().unwrap();
+    let output = list(&["connect", "--sessions"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let sessions: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(sessions.as_array().unwrap().len(), 1);
+    let first = &sessions[0];
+    assert_eq!(first["session"], "abc12345");
+    assert_eq!(first["title"], "Renamed session");
+    assert_eq!(first["cwd"], json!(home.project()));
+    assert_eq!(first["running"], false);
+    assert!(!sessions.to_string().contains("private content"));
+    assert!(!sessions.to_string().contains("private reply"));
+    assert_eq!(std::fs::read_to_string(dir.join("abc12345.jsonl")).unwrap(), text);
+    assert!(!list(&["connect", "--sessions", "--on"]).status.success());
+}
+
+#[cfg(unix)]
+mod serve;

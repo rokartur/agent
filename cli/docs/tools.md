@@ -6,9 +6,10 @@ Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `sch
 |---|---|---|
 | Files | `Read`, `Write`, `Edit`, `ReplaceLines`, `InsertLines`, `NotebookEdit`, `Grep`, `Glob`, `LSP` | `tools/mod.rs`, `tools/notebook.rs`, `agent/lsp.rs`, anchors in `tools/hashline.rs` |
 | Shell | `Bash`, `TaskOutput`, `TaskStop` | `tools/bg.rs`, `tools/rtk.rs`, `tools/guard.rs` |
-| Agents | `Agent`, `WaitForAgents`, `SendMessage`, `ListAgents`, `StartSession`, `Workflow` | `agent/subagent.rs`, `agent/workflow.rs`, `agent/peers.rs`, `serve.rs` |
+| Agents | `Agent`, `WaitForAgents`, `SendMessage`, `ListAgents`, `StartSession`, `delegate_task`, `Workflow` | `agent/subagent.rs`, `agent/workflow.rs`, `agent/peers.rs`, `serve.rs` |
 | Planning | `Todo`, `Goal`, `EnterPlanMode`, `ExitPlanMode`, `Skill` | `tools/todo.rs`, `tools/goal.rs`, `tools/plan.rs` |
 | User | `AskUserQuestion`, `PushNotification`, `Page` | `tools/ask.rs`, `tui/notify.rs`, `tools/page.rs` |
+| Devices | `WidgetSet`, `WidgetList`, `WidgetDelete` | `tools/widgets.rs` |
 | Time | `ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList` | `tools/cron.rs` |
 | Web | `WebSearch`, `WebFetch`, `GetSearchContent` | `tools/web/` |
 | Media | `Video`, `ImageGenerate` | `tools/video.rs`, `tools/image.rs` |
@@ -28,6 +29,10 @@ Each `WebSearch` call can run up to eight backend searches. The model can call i
 Set `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION` and `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` to positive integers before launching Agent. Invalid values and zero select the defaults. At the limit Agent skips the search and asks the model to disclose the limit and continue with available results. A fresh conversation or `/clear` starts with a full allowance unless a workflow or worker is still running. In print, JSON, headless and ACP modes the allowance starts over for each user prompt, including after resume.
 
 Simple queries use a separate model request on supported Anthropic and Codex routes. This can add token and search charges. Provider restrictions still apply. Local search options such as `domainFilter`, `includeContent` and explicit providers use the local search chain. The counter stores a timestamp and refill balance under `~/.agents/search-usage/`. It contains no query text.
+
+Set `native_web_search` to `false` to keep every search on the local chain. `web_search_max_uses` lowers or raises the eight paid Anthropic searches one call may make.
+
+`delegate_task` starts an interactive child with a `title` and a self-contained `task`. It inherits the current permission mode at launch. Optional `model`, `effort`, `worktree`, `cwd` and `on` select the model, reasoning effort, Git checkout, directory and linked computer. Hosts that cannot honor ask or accept-edits must reject the launch. The child reports back and cannot start another session. Use `agent attach` to answer a pending approval.
 
 ## Line anchors
 
@@ -60,6 +65,10 @@ A script's `Bash` calls run as written, because the script parses their output: 
 Limits: 10 minutes of the script's own work, its JavaScript and its tool calls, not counting the time a permission prompt or `AskUserQuestion` waits for the user; 512 MB of JavaScript memory; no state kept between scripts; the session history holds only the `Code` call and its result, so a resumed transcript shows the script's row without its calls, as it shows an `Agent` row without the subagent's. The row is headed by the script's first line and, expanded, shows the whole script.
 
 `run_in_background` starts the script in a child process, `agent --headless --parent <id> --script`, with the script on stdin where a subagent gets its task (`Agent::script_in_background`, `Agent::background_script`). The `Code` call returns the run's id (`sa-N`) at once, so the model answers the user while the script's commands run; the value arrives as a follow-up message when the script ends, `WaitForAgents` waits for it, `TaskStop` stops it, and `/tasks` lists it with its call count. The limit there is 2 hours. Nobody answers a prompt in the child, so the whole script is allowed first: full access, or `Auto` with the reviewer's one verdict; `Ask`, accept edits, plan mode, `--tools` and a script too long to review refuse `run_in_background`. Deny rules, ask rules and `before_tool` hooks still see each call, and a call an ask rule matches ends the script. A mode or plan change after the start does not reach the child. The child has a subagent's tools plus the web tools, runs the edit hooks itself and adds their failures to the value, and writes no rewind checkpoints, as a background subagent writes none. shortcut: the model picks the background when it writes the script; a script already running in the foreground cannot move there, so a message typed meanwhile waits for it.
+
+## Home Screen widgets
+
+`WidgetSet`, `WidgetList` and `WidgetDelete` keep small cards for the user's paired phone or tablet in `~/.agents/widgets.json` (`tools/widgets.rs`), with T3 Code's elements and limits: text, gauge, list, row, button and counter, 1 to 12 per widget, at most 50 widgets. `WidgetSet` without `id` creates a widget, with `id` replaces its title and elements; every change moves its `updatedAt` forward, and the widget links to the session that wrote it last. Agent's app serves the file to paired devices and writes their taps on toggleable lists and counters back into it, under the same lock (`widgets.json.lock`). The tools are offered only when `AGENT_FEATURE_FLAGS` names `home_widgets`, never to subagents, and never to a private session (`--no-session`), which cannot call them either. A file written by a newer version, or one that is not valid JSON, is never overwritten.
 
 ## Permissions
 

@@ -1,0 +1,307 @@
+//! Run one deterministic slice of a saved TypeScript workflow. The app supplies
+//! already completed checkpoints over stdin. No host capabilities are installed.
+use super::*;
+use oxc::{
+    allocator::Allocator,
+    codegen::Codegen,
+    parser::Parser,
+    semantic::SemanticBuilder,
+    span::SourceType,
+    transformer::{TransformOptions, Transformer},
+};
+use std::io::Read;
+
+const MIB: u64 = 1 << 20;
+pub fn command() -> Result<(), String> {
+    let mut body = String::new();
+    std::io::stdin().lock().take(4 * MIB + 1).read_to_string(&mut body).map_err(|e| e.to_string())?;
+    if body.len() as u64 > 4 * MIB {
+        return Err("The workflow request exceeds 4 MiB.".into());
+    }
+    let request: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    println!("{}", evaluate(request)?);
+    Ok(())
+}
+
+fn compile(source: &str) -> Result<String, String> {
+    if source.len() > 512 * 1024 {
+        return Err("The workflow exceeds 512 KiB.".into());
+    }
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
+    if let Some(e) = parsed.errors.first() {
+        return Err(e.to_string());
+    }
+    let mut program = parsed.program;
+    let semantic = SemanticBuilder::new().with_check_syntax_error(true).build(&program);
+    if let Some(e) = semantic.errors.first() {
+        return Err(e.to_string());
+    }
+    let result = Transformer::new(&arena, Path::new("workflow.ts"), &TransformOptions::default()).build_with_scoping(semantic.semantic.into_scoping(), &mut program);
+    if let Some(e) = result.errors.first() {
+        return Err(e.to_string());
+    }
+    let js = Codegen::new().build(&program).code;
+    use oxc::{ast::ast::Statement, span::GetSpan};
+    // Replace the export syntax only. A payload or template string can contain those words too.
+    let parsed = Parser::new(&arena, &js, SourceType::mjs()).parse();
+    if let Some(e) = parsed.errors.first() {
+        return Err(e.to_string());
+    }
+    if !parsed.module_record.dynamic_imports.is_empty() {
+        return Err("Workflow scripts cannot load modules.".into());
+    }
+    let mut export = None;
+    for statement in parsed.program.body.iter() {
+        match statement {
+            Statement::ExportDefaultDeclaration(item) => export = Some(item.span.start as usize..item.declaration.span().start as usize),
+            Statement::ImportDeclaration(_) | Statement::ExportAllDeclaration(_) | Statement::ExportNamedDeclaration(_) => {
+                return Err("A workflow must be self-contained.".into());
+            }
+            _ => {}
+        }
+    }
+    let mut output = js.clone();
+    if let Some(span) = export {
+        output.replace_range(span, "const __definition = ");
+    } else {
+        output.push_str("\nconst __definition = registered;");
+    }
+    Ok(output)
+}
+
+fn evaluate(mut request: Value) -> Result<Value, String> {
+    let source = request.get_mut("source").ok_or("Missing workflow source.")?.take();
+    let compiled = compile(source.as_str().ok_or("Expected a TypeScript workflow.")?)?;
+    with_context(|ctx| {
+        let js = format!(
+            "(function(){{'use strict';\n{}\n{}\nreturn JSON.stringify(__advance(__definition,JSON.parse({})));}})()",
+            include_str!("durable.js"),
+            compiled,
+            serde_json::to_string(&request.to_string()).map_err(|e| e.to_string())?
+        );
+        let text = ctx.eval::<String, _>(js).catch(&ctx).map_err(|error| format!("Cannot advance workflow: {error}"))?;
+        if text.len() as u64 > MIB {
+            return Err("The workflow checkpoint exceeds 1 MiB.".into());
+        }
+        serde_json::from_str(&text).map_err(|e| e.to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn replay_skips_completed_code_and_holds_a_nested_pool_for_a_question() {
+        let source = r#"
+        type Input={name:string};
+        const {workflow,step,within,ask,title,tags,subject,agent}=T3;
+        export default workflow("release",{version:1,payload:Schema.Struct({name:Schema.String}),triggers:[T3.every("10 minutes")]},
+        Effect.fn(function*(payload: Input){
+            yield* title("Release "+payload.name);
+            yield* tags(["delivery"]);yield* subject("issue/1");
+            const note:string=yield* step("notes",{returns:Schema.String},Effect.succeed("ready"));
+            const reply=yield* within("review",{limit:1},ask("ship",{title:note,choices:["Ship","Hold"]}));
+            if(Option.isNone(reply))return yield* T3.stop("withdrawn");
+            const review=yield* agent("review",{brief:"Check "+reply.value.choice});
+            return review.value;
+        }));"#;
+        let run = |history: Value| evaluate(json!({"source":source,"payload":{"name":"x"},"history":history})).unwrap();
+        let initial = run(json!({}));
+        assert_eq!(initial["title"], "Release x");
+        assert_eq!(initial["question"]["title"], "ready");
+        assert_eq!(initial["pools"]["review"], 1);
+        assert_eq!(initial["history"]["notes"], "ready");
+        let next = run(json!({"notes":"retained","ship":{"choice":"Ship"}}));
+        assert_eq!(next["agent"]["brief"], "Check Ship");
+        assert_eq!(next["history"]["notes"], "retained");
+        assert_eq!(run(json!({"ship":null}))["stopped"], "withdrawn");
+        assert_eq!(run(json!({"ship":{"choice":"Ship"},"review":{"value":"OK"}}))["result"], "OK");
+        assert!(evaluate(json!({"source":source,"payload":{"name":1}})).is_err());
+        assert!(evaluate(json!({"source":source.replace("\"notes\"","\"@pool:notes\""),"payload":{"name":"x"}})).is_err());
+    }
+
+    #[test]
+    fn replay_gets_its_own_copy_of_the_history_and_no_clock_outside_a_step() {
+        let source = r#"export default T3.workflow("copy",{version:1},Effect.fn(function*(){
+            const items=yield* T3.step("items",{},Effect.succeed([]));
+            items.push("x");
+            yield* T3.ask("confirm",{title:"Go?"});
+            return items;
+        }));"#;
+        let first = evaluate(json!({"source":source})).unwrap();
+        assert_eq!(first["history"]["items"], json!([]));
+        let done = evaluate(json!({"source":source,"history":{"items":[],"confirm":"yes"}})).unwrap();
+        assert_eq!((&done["result"], &done["history"]["items"]), (&json!(["x"]), &json!([])));
+
+        let timed = |body: &str| evaluate(json!({"source":format!("export default T3.workflow(\"clock\",{{version:1}},Effect.fn(function*(){{{body}}}));")}));
+        for read in ["Date.now()", "new Date()", "Math.random()", "(D => new D())(new Date(0).constructor)"] {
+            let error = timed(&format!("return String({read});")).unwrap_err();
+            assert!(error.contains("changes on every replay"), "{read}: {error}");
+        }
+        let saved = timed(r#"return yield* T3.step("now",{},Effect.sync(()=>[Date.now(),new Date().getTime(),Math.random()].every(Number.isFinite)));"#).unwrap();
+        assert_eq!(saved["result"], true);
+        assert_eq!(timed("return new Date(0).toISOString();").unwrap()["result"], "1970-01-01T00:00:00.000Z");
+    }
+
+    #[test]
+    fn rejects_modules_and_enforces_code_limits_before_any_action() {
+        for source in ["import './bad.js';export default 1;", "export default import('file.js')", "export default x; export const secret=0;"] {
+            assert!(compile(source).is_err());
+        }
+        assert!(compile(&"a".repeat(512 * 1024 + 1)).is_err());
+        let source = r#"export default T3.workflow("bounded",{version:1},Effect.fn(function*(){
+       yield* T3.step("broken",{returns:Schema.Number},Effect.succeed("bad"));
+    }));"#;
+        let result = evaluate(json!({"source":source})).unwrap();
+        assert_eq!(result["name"], "broken");
+        assert!(result["failure"].as_str().unwrap().contains("Invalid workflow data"));
+        assert!(result["history"]["broken"].is_null());
+        let exposed = source.replace(r#"Effect.succeed("bad")"#, r#"Effect.succeed(typeof process==="undefined" && typeof require==="undefined" ? 1:0)"#);
+        assert_eq!(evaluate(json!({"source":exposed})).unwrap()["history"]["broken"], 1);
+        assert!(evaluate(json!({"source":"while (true) {} export default 1;"})).is_err());
+    }
+
+    #[test]
+    fn a_mistyped_signal_or_reply_does_not_poison_future_checkpoints() {
+        let source = r#"export default T3.workflow("sample",{version:1},Effect.fn(function*(){
+        yield* T3.wait("ready",{channel:"build",returns:Schema.Boolean});
+        const answer=yield* T3.agent("answer",{brief:"Summarize",returns:Schema.Number});
+        return answer.value;
+    }));"#;
+        let run = |history: Value| evaluate(json!({"source":source,"history":history})).unwrap();
+        let wrong = run(json!({"ready":"yes"}));
+        assert!(wrong["invalidSignal"].is_string());
+        assert_eq!(wrong["wait"]["channel"], "build");
+        assert_eq!(wrong["history"], json!({}));
+        let wrong = run(json!({"ready":true,"answer":{"value":"seven"}}));
+        assert!(wrong["invalidAgent"].is_string());
+        assert_eq!(wrong["history"], json!({"ready":true}));
+        assert!(run(wrong["history"].clone())["agent"].is_object());
+        assert_eq!(run(json!({"ready":true,"answer":{"value":7}}))["result"], 7);
+    }
+
+    #[test]
+    fn release_from_workflows_guide_and_opened_triggers() {
+        let source = r#"const { workflow, step, ask, stop, title } = T3;
+
+export default workflow(
+  "release",
+  { version: 1, payload: Schema.Struct({ name: Schema.String }) },
+  Effect.fn(function* (payload) {
+    yield* title(`Release ${payload.name}`);
+    const notes = yield* step("notes", { returns: Schema.String }, Effect.succeed("3 fixes"));
+    const answer = yield* ask("ship", {
+      title: `Ship ${payload.name}? ${notes}`,
+      choices: ["Ship", "Hold"],
+    });
+    if (Option.isNone(answer) || answer.value.choice !== "Ship") return yield* stop("held back");
+    return { shipped: payload.name };
+  }),
+);
+"#;
+        let release = |history| evaluate(json!({"source":source,"history":history,"payload":{"name":"v1"}})).unwrap();
+        let start = release(json!({}));
+        assert_eq!(start["question"]["title"], "Ship v1? 3 fixes");
+        assert_eq!(release(json!({"ship":{"choice":"Ship"}}))["result"]["shipped"], "v1");
+        assert_eq!(release(json!({"ship":null}))["stopped"], "held back");
+        let source = r#"const {workflow,Issue,issues,pullRequests,title,subject,tags,agent,within}=T3;
+        export default workflow("triage",{version:1,payload:Issue,triggers:[issues.opened({project:"/demo",labels:["bug"]}),pullRequests.opened({project:"/demo",query:"draft:false"})]},
+        Effect.fn(function*(issue){
+          yield* title(issue.displayKey+" "+issue.title);
+          yield* subject(issue);
+          yield* tags(issue.labels);
+          return yield* within("builders",{limit:1},agent("review",{brief:"Review "+issue.url}));
+        }));"#;
+        let result = evaluate(json!({"source":source,"payload":{"title":"First","projectId":"/demo","url":"https://example.test/1","labels":["bug"],"displayKey":"#1"}})).unwrap();
+        assert_eq!(result["triggers"][0]["labels"], json!(["bug"]));
+        assert_eq!(result["triggers"][1]["query"], "draft:false");
+        assert_eq!(result["title"], "#1 First");
+        assert_eq!(result["subject"]["projectId"], "/demo");
+        assert_eq!(result["tags"], json!(["bug"]));
+        assert_eq!(result["pools"]["builders"], 1);
+        assert_eq!(result["agent"]["brief"], "Review https://example.test/1");
+        assert!(evaluate(json!({"source":source.replace("issues.opened","pullRequests.opened"),"inspect":true})).is_err());
+        let tick = r#"export default T3.workflow("clock",{version:1,payload:T3.Tick},Effect.fn(function*(tick){return tick.scheduledAt}));"#;
+        assert_eq!(evaluate(json!({"source":tick,"scheduled":true,"payload":{"scheduledAt":1000}})).unwrap()["result"], "1970-01-01T00:00:01.000Z");
+    }
+
+    #[test]
+    fn one_bare_workflow_can_use_the_run_id_and_tracker_entry() {
+        let source = r#"const {workflow,issues,Issue,subject,tags}=T3;
+        workflow("dependencies",{version:1,payload:Issue,returns:Schema.String,triggers:[issues.opened({project:"/demo"})]},
+          Effect.fn(function*(item,run){
+            yield* subject(item);
+            yield* tags(item.labels.map(label=>label.name));
+            return run.id + "/" + item.author.login + "/" + item.host;
+          }));"#;
+        let run = |source: &str, url: &str| {
+            evaluate(json!({"source":source,"opened":true,"runId":"r1","payload":{"title":"First","projectId":"/demo","url":url,"host":"github","author":"sample","labels":["bug"],"number":7}}))
+        };
+        let issue = "https://example.test/team/repo/issues/7";
+        let result = run(source, issue).unwrap();
+        assert_eq!(result["subject"]["state"]["category"], "open");
+        assert_eq!(result["subject"]["scope"], "team/repo");
+        assert_eq!(result["subject"]["key"], "7");
+        assert_eq!(result["result"], "r1/sample/example.test");
+        assert_eq!(result["tags"], json!(["bug"]));
+        let pr = run(&source.replace("payload:Issue", "payload:T3.PullRequest"), "https://example.test/team/repo/-/merge_requests/7").unwrap();
+        assert_eq!(pr["subject"]["repository"], "team/repo");
+        assert!(run(&source.replace("returns:Schema.String", "returns:Schema.Boolean"), issue).is_err());
+        assert!(run(&format!("{source}\nT3.workflow('other',{{version:1}},()=>{{}});"), issue).is_err());
+        assert!(evaluate(json!({"source":"const nothing=1;","inspect":true})).is_err());
+    }
+
+    #[test]
+    fn dependency_report_only_runs_in_the_selected_project_and_thread() {
+        let source = r#"const { workflow, agent, ask, stop, title, every, Tick } = T3;
+
+workflow(
+  "dependency-report",
+  { version: 1, payload: Tick, triggers: [every("1 day")] },
+  Effect.fn(function* (tick) {
+    yield* title(`Dependencies ${tick.scheduledAt.slice(0, 10)}`);
+
+    const audit = yield* agent("audit", {
+      project: "/home/me/app", // the project's folder, or its id
+      brief: "List this repository's outdated dependencies. Do not change any file.",
+      returns: Schema.Struct({
+        outdated: Schema.Array(Schema.Struct({ name: Schema.String, latest: Schema.String })),
+      }),
+    });
+    if (audit.value.outdated.length === 0) return yield* stop("nothing is outdated");
+
+    const answer = yield* ask("approve-upgrade", {
+      title: `Upgrade ${audit.value.outdated.length} dependencies?`,
+      choices: ["upgrade", "skip"],
+      data: audit.value,
+      timeout: "2 days",
+    });
+    if (Option.isNone(answer) || answer.value.choice === "skip") {
+      return yield* stop("not approved");
+    }
+
+    yield* agent("upgrade", {
+      thread: audit.thread,
+      brief: "Upgrade the dependencies you listed, run the tests, and say what changed.",
+    });
+  }),
+);
+"#;
+        let run = |source: &str, project: &str, history: Value| evaluate(json!({"source":source,"payload":{"scheduledAt":"2026-01-02T00:00:00Z"},"project":project,"history":history}));
+        let project = "/home/me/app";
+        let initial = run(source, project, json!({})).unwrap();
+        assert_eq!(initial["title"], "Dependencies 2026-01-02");
+        assert_eq!(initial["name"], "audit");
+        let mut history = json!({"audit":{"thread":"s1","value":{"outdated":[{"name":"demo","latest":"1"}]}}});
+        assert_eq!(run(source, project, history.clone()).unwrap()["question"]["title"], "Upgrade 1 dependencies?");
+        history["approve-upgrade"] = json!({"choice":"upgrade"});
+        assert_eq!(run(source, project, history.clone()).unwrap()["name"], "upgrade");
+        assert!(run(&source.replace("thread: audit.thread", "thread: {threadId:'other'}"), project, history).is_err());
+        assert!(run(source, "/other", json!({})).is_err());
+        for option in ["environment", "model", "runtimeMode", "interactionMode", "workspace", "timeout", "quiet"] {
+            let modified = source.replace("project:", &format!("{option}:'other', project:"));
+            assert!(run(&modified, project, json!({})).is_err(), "{option}");
+        }
+    }
+}

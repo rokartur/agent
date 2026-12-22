@@ -50,10 +50,17 @@ Usage:
 Commands:
   attach [id]                 Return to a running session, or open a saved one; lists the running ones without an id
   connect --on host ...       Relay stdin and stdout to a session server on another computer, for ADE's window
+  connect --sessions [--on host]  List this computer's or the selected host's running and saved sessions as JSON
+  connect --workspace-write grant|revoke --session id --server pid
+                              Grant or revoke filesystem:write here for the entire running session and current project
   serve --tailnet             Accept sessions from your other computers over Tailscale; needs "serve_tailnet": true,
                               which service install sets
-  service install [--on host] Run serve --tailnet now and after every login, here or over ssh on host; status,
-                              restart and uninstall manage it
+  service install [--on host] Run serve --tailnet now and after every login, here or over ssh on host.
+                              Set listener variables in ~/.agents/service.env, one KEY=VALUE per line.
+                              Use service status, restart or uninstall to manage the listener.
+  service protect [--undo] [--yes]
+                              Protect the listener's manager from memory pressure on Linux with systemd.
+                              --undo removes the protection. --yes confirms every proposed change.
   plugin install <name|path>  Copy a bundled plugin or a plugin directory into ~/.agents/plugins
   plugin update [name...]     Copy installed plugins again from their directories, or update bundled ones; all
                               when no name is given
@@ -311,7 +318,7 @@ fn plugin_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn main() {
+fn initialize_runtime() {
     // Windows sets no HOME outside Git Bash, and the tools and the bash they start read it.
     #[cfg(windows)]
     if std::env::var_os("HOME").is_none()
@@ -324,14 +331,26 @@ fn main() {
     #[allow(deprecated)]
     rustls::crypto::ring::default_provider().install_default().expect("no crypto provider is installed yet");
     process::exit_on_signal(clean_up_on_signal);
-    // An earlier agent with this pid that crashed left files that the spill and bg log `create_new` would refuse.
+    // A previous process may have crashed with this pid. On /reload exec keeps our pid and the
+    // handover file lives alongside the logs of the terminals the new server is about to adopt.
+    #[cfg(unix)]
+    if std::env::var_os(handover::ENV).is_none() {
+        tools::remove_spills();
+    }
+    #[cfg(windows)]
     tools::remove_spills();
     #[cfg(windows)]
     tools::remove_dead_agents_spills();
     #[cfg(windows)]
     handover::wait_for_previous_server();
+}
+
+fn main() {
+    initialize_runtime();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = match args.first().map(String::as_str) {
+        Some("--mcp-gateway-stdio") if args.len() == 2 => Some(mcp::gateway::serve(&args[1])),
+        Some("--mcp-oauth-stdio") if args.len() == 1 => Some(mcp::login_stdio()),
         Some("plugin") => Some(plugin_command(&args[1..])),
         Some("doctor") => Some(doctor_command(&args[1..])),
         Some("update") => Some(update_command(&args[1..])),
@@ -341,6 +360,7 @@ fn main() {
         Some("status") => Some(status::command(&args[1..])),
         Some("message") => Some(message::command(&args[1..])),
         Some("crew") => Some(crew::command(&args[1..])),
+        Some("--workflow-evaluate") if args.len() == 1 => Some(agent::workflow::durable::command()),
         Some("eval-reviewer") => Some(eval_reviewer::command(&args[1..])),
         Some("connect") => Some(tailnet::connect_command(&args[1..])),
         Some("serve") if args.get(1).is_some_and(|arg| arg == "--tailnet") => Some(tailnet::serve_command(&args[2..])),
@@ -639,15 +659,55 @@ fn run(options: Options) -> Result<(), String> {
     if let Some(mode) = options.permission_mode {
         settings.permission_mode = mode;
     }
-    if options.trust {
-        settings.trusted_projects.push(prompt::trust_root(&cwd).display().to_string());
+    let trust_for_run = (options.trust && !settings.trusts(&cwd)).then(|| prompt::trust_root(&cwd));
+    if let Some(root) = &trust_for_run {
+        settings.trusted_projects.push(root.display().to_string());
     }
     let sessions_dir = home.join(".agents/sessions");
-    let (session, saved) = match &options.resume {
+    let (session, mut saved) = match &options.resume {
         Some(Resume::Id(id)) => Session::resume(&sessions_dir, id)?,
         Some(Resume::Latest) => Session::resume(&sessions_dir, &Session::latest(&sessions_dir, &cwd)?)?,
         Some(Resume::Pick) | None => (Session::start(&sessions_dir, options.save, &cwd, &settings.model)?, Saved::default()),
     };
+    // Per-session choices never change settings.json. A copied, imported or old session must not grant
+    // permission the current host did not grant. Explicit command-line choices always take precedence.
+    let mut resume = tui::ResumeOptions::default();
+    if options.serve
+        && let Some(config) = &saved.config
+    {
+        if model_flag.is_none() {
+            resume.model = Some(config.model.clone());
+        }
+        if !thinking_flag {
+            resume.effort = Some(config.effort.clone());
+        }
+        let rank = |mode: Mode| agent::permissions::MODES.iter().position(|m| *m == mode);
+        if options.permission_mode.is_none() && rank(config.mode) < rank(settings.permission_mode) {
+            settings.permission_mode = config.mode;
+        }
+    }
+    if let Some(path) = session.path.as_deref().filter(|_| options.resume.is_some()) {
+        let transfer = move_thread::state(path)?;
+        let readonly = transfer["moved"].is_object() || transfer["pending"].is_object();
+        if readonly || transfer["maxMode"].is_string() {
+            if !options.serve || options.parent.is_some() || !options.add_dirs.is_empty() || readonly && options.prompt.is_some() {
+                return Err(format!("This transferred thread cannot run with these options. Open it with agent --resume {} or in the window to review its status.", session.id));
+            }
+            if readonly {
+                saved.goal = None;
+            }
+            if let Some(limit) = transfer["maxMode"].as_str() {
+                let rank = |mode: Mode| agent::permissions::MODES.iter().position(|m| *m == mode);
+                let ceiling = Mode::parse(limit).unwrap_or(Mode::Ask);
+                if rank(settings.permission_mode) > rank(ceiling) {
+                    settings.permission_mode = ceiling;
+                }
+                if limit == "plan" && saved.plan == tools::plan::Plan::Off {
+                    saved.plan = tools::plan::Plan::Drafting;
+                }
+            }
+        }
+    }
     let client = Client::new(&home)?;
     settings.default_accounts.extend(client.account_names(&saved.accounts));
     if let Some((provider, name)) = options.account {
@@ -809,6 +869,7 @@ fn run(options: Options) -> Result<(), String> {
         tui::Setup {
             home: home.clone(),
             settings,
+            trust_for_run,
             thinking_flag,
             prompt,
             pick_session: matches!(options.resume, Some(Resume::Pick)),
@@ -818,6 +879,7 @@ fn run(options: Options) -> Result<(), String> {
             placed: options.placed,
         },
         model_lists,
+        resume,
         &socket,
     );
     match result {
@@ -872,6 +934,7 @@ const PRINT_BACKGROUND_CEILING: std::time::Duration = std::time::Duration::from_
 
 /// Non-interactive run: streams text to stdout (or nothing with --json) and progress to stderr.
 fn print_mode(agent: &mut Agent, prompt: &str, json: bool) -> Result<(), String> {
+    report_skipped_imports(agent);
     agent.text_to_stdout = !json;
     let mut on_event = |event| match event {
         Event::Text(text) if !json => {
@@ -915,9 +978,16 @@ fn print_mode(agent: &mut Agent, prompt: &str, json: bool) -> Result<(), String>
     answer.map(|_| ())
 }
 
+fn report_skipped_imports(agent: &Agent) {
+    for notice in agent.instructions.lock().unwrap().sources.iter().filter_map(agent::prompt::Source::skipped_notice) {
+        eprintln!("{}", terminal_safe(&notice));
+    }
+}
+
 /// Child-process mode: one JSON object per line on stdout, which the parent's subagent tool reads.
 /// `script`: `prompt` is a Code script to run, not a message for the model.
 fn headless_mode(agent: &mut Agent, prompt: &str, script: bool) -> Result<(), String> {
+    report_skipped_imports(agent);
     let line = |event: Value| {
         println!("{event}");
         let _ = std::io::stdout().flush();
@@ -932,6 +1002,7 @@ fn headless_mode(agent: &mut Agent, prompt: &str, script: bool) -> Result<(), St
         line(serde_json::json!({"type": "session", "path": path}));
     }
     let mut on_event = |event| match event {
+        Event::Notice(text) if text.starts_with("Skipped external import ") => eprintln!("{}", terminal_safe(&text)),
         Event::ToolStart { name, .. } => line(serde_json::json!({"type": "tool", "name": name})),
         Event::ToolProgress { id, text } => line(serde_json::json!({"type": "progress", "id": id, "text": text})),
         Event::Outbox { to, text } => line(serde_json::json!({"type": "message", "to": to, "text": text})),
@@ -955,7 +1026,7 @@ fn read_subagent_stdin(steering: agent::Steering) -> Result<String, String> {
     std::thread::spawn(move || {
         for line in lines.map_while(Result::ok) {
             if let Ok(text) = serde_json::from_str(&line) {
-                steering.lock().unwrap().push((text, Vec::new()));
+                steering.lock().unwrap().push((text, Vec::new(), None));
             }
         }
     });

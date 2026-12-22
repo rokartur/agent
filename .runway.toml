@@ -12,7 +12,7 @@ worktree_cmd = "coworktree"
 # timeout: offload runs two commands at once, so a gate can wait for a slot before it starts.
 [[gate]]
 name = "cli"
-run = "offload 'cd cli && cargo fmt --check && cargo gc clippy --all-targets --locked -- -D warnings && cargo gc nextest run --locked'"
+run = "offload 'cd cli && cargo fmt --check && cargo gc clippy --all-targets --locked -- -D warnings && PATH=/opt/homebrew/bin:$PATH cargo gc nextest run --locked'"
 # plugins: cli/src/plugins.rs includes its files. .runway.toml: a changed gate proves itself.
 paths = ["cli/**", "plugins/**", ".runway.toml"]
 timeout = 3600

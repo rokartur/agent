@@ -90,6 +90,11 @@ pub fn wait_for_previous_server() {
     }
 }
 
+/// Whether /reload just started this process, which has not yet run `adopt`.
+pub fn pending() -> bool {
+    std::env::var_os(ENV).is_some_and(|path| Path::new(&path).exists())
+}
+
 /// Takes over what `prepare` listed; a server not started by /reload has no `ENV`.
 pub fn adopt(agent: &mut Agent, #[cfg_attr(windows, allow(unused_variables))] settings: &Settings) -> Result<(), String> {
     let Some(path) = std::env::var_os(ENV) else { return Ok(()) };

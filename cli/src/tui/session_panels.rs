@@ -94,14 +94,19 @@ impl App {
         self.panel = Some(Panel::Running { index: 0, sessions, confirm: false });
     }
 
+    /// The starter's process can have switched conversations since it ran StartSession.
+    pub(super) fn starter(&self) -> Result<Peer, &'static str> {
+        let started_by = self.started_by.as_deref().ok_or("No session started this one.")?;
+        // A remote starter's `device:` prefix matches no local first_session, so it lands in the error below.
+        crate::serve::live(&self.home).into_iter().find(|peer| peer.first_session == started_by).ok_or("The session that started this one no longer runs on this computer.")
+    }
+
     /// /back: moves the typing terminal to the session whose StartSession started this one.
     pub(super) fn back_to_starter(&mut self) {
-        let Some(started_by) = self.started_by.clone() else { return self.system("back", "No session started this one.") };
-        // A remote starter's `device:` prefix matches no local first_session, so it lands in the error below.
-        let Some(starter) = crate::serve::live(&self.home).into_iter().find(|peer| peer.first_session == started_by) else {
-            return self.system("back", "The session that started this one no longer runs on this computer.");
-        };
-        self.release_typing_client(|client| client.attach(starter.pid));
+        match self.starter() {
+            Ok(starter) => self.release_typing_client(|client| client.attach(starter.pid)),
+            Err(error) => self.system("back", error),
+        }
     }
 
     pub(super) fn running_key(&mut self, code: KeyCode) {
@@ -307,16 +312,41 @@ impl App {
         view.render(width, PANEL_ROWS)
     }
 
+    /// Both clients can edit during a turn. Save under the same lock as the tool, before confirming
+    /// the change, so a failed write or a switch to another session cannot lose the previous list.
+    pub(super) fn edit_todo(&mut self, id: u64, delete: bool) -> Result<(), String> {
+        if self.pending_control.is_some() || self.working.is_some() && !self.accepts_follow_ups {
+            return Err("The session is changing. Reopen /todos when it is ready.".into());
+        }
+        let mut current = self.todos.lock().unwrap();
+        let index = current.tasks.iter().position(|task| task.id == id && task.status != Status::Deleted).ok_or("That todo is no longer available.")?;
+        let mut edited = current.clone();
+        if delete {
+            edited.delete(index);
+        } else {
+            edited.cycle(index);
+        }
+        if self.session_path.is_some() {
+            Session::save_todos_at(self.sessions_dir.join(format!("{}.jsonl", self.session_id)), &edited)?;
+        }
+        *current = edited;
+        self.stream.todos_changed(&current);
+        Ok(())
+    }
+
     pub(super) fn todos_key(&mut self, code: KeyCode) {
         let Some(Panel::Todos { index }) = self.panel.as_mut() else { return };
-        let mut todos = self.todos.lock().unwrap();
-        let positions: Vec<usize> = (0..todos.tasks.len()).filter(|i| todos.tasks[*i].status != Status::Deleted).collect();
-        *index = (*index).min(positions.len().saturating_sub(1));
+        let ids: Vec<_> = self.todos.lock().unwrap().visible().map(|task| task.id).collect();
+        *index = (*index).min(ids.len().saturating_sub(1));
         match code {
             KeyCode::Up => *index = index.saturating_sub(1),
-            KeyCode::Down => *index = (*index + 1).min(positions.len().saturating_sub(1)),
-            KeyCode::Char(' ') if !positions.is_empty() => todos.cycle(positions[*index]),
-            KeyCode::Char('d') if !positions.is_empty() => todos.delete(positions[*index]),
+            KeyCode::Down => *index = (*index + 1).min(ids.len().saturating_sub(1)),
+            KeyCode::Char(' ' | 'd') if !ids.is_empty() => {
+                let id = ids[*index];
+                if let Err(error) = self.edit_todo(id, code == KeyCode::Char('d')) {
+                    self.push(Item::Error(error));
+                }
+            }
             _ => {}
         }
     }
@@ -673,12 +703,14 @@ pub(super) fn clock_label(at: &libc::tm, now: &libc::tm, far: bool) -> String {
 
 /// The IANA name Claude Code prints, from `TZ` or the `/etc/localtime` link.
 fn time_zone() -> Option<String> {
-    if let Ok(zone) = std::env::var("TZ")
-        && !zone.is_empty()
-    {
+    zone_name(std::env::var("TZ").ok().as_deref(), Path::new("/etc/localtime"))
+}
+
+fn zone_name(zone: Option<&str>, localtime: &Path) -> Option<String> {
+    if let Some(zone) = zone.filter(|value| !value.is_empty()) {
         return Some(zone.trim_start_matches(':').to_string());
     }
-    let link = std::fs::read_link("/etc/localtime").ok()?;
+    let link = std::fs::read_link(localtime).ok()?;
     Some(link.to_str()?.split_once("zoneinfo/")?.1.to_string())
 }
 
@@ -973,6 +1005,7 @@ impl HistoryPanel {
 }
 
 /// `confirm`: d was pressed once, and the next d removes the selected worktree.
+#[derive(PartialEq)]
 pub(super) struct WorktreesPanel {
     pub(super) confirm: bool,
     pub(super) index: usize,
@@ -994,14 +1027,32 @@ pub(super) enum WorktreesKey {
 }
 
 impl WorktreesPanel {
+    pub(super) fn read(cwd: &Path) -> Result<Self, String> {
+        let (worktrees, current) = worktree::list(cwd)?;
+        let branches = worktree::free_branches(cwd, &worktrees)?;
+        Ok(Self { confirm: false, index: 0, worktrees, branches, current })
+    }
+
+    pub(super) fn remove_warning(&self) -> Option<&'static str> {
+        match self.worktrees.get(self.index) {
+            None => Some("Only a worktree is removed here; the branch stays."),
+            Some(_) if self.index == 0 => Some("The main worktree cannot be removed."),
+            Some(tree) if tree.path == self.current => Some("This session runs in that worktree; move it first."),
+            _ => None,
+        }
+    }
+
     pub(super) fn key(&mut self, code: KeyCode) -> WorktreesKey {
         let confirmed = std::mem::take(&mut self.confirm);
-        if let Some(branch) = self.index.checked_sub(self.worktrees.len()).map(|n| self.branches[n].clone()) {
-            match code {
-                KeyCode::Enter => return WorktreesKey::Switch(branch),
-                KeyCode::Char('d') => return WorktreesKey::Warn("Only a worktree is removed here; the branch stays."),
-                _ => {}
-            }
+        if code == KeyCode::Char('d')
+            && let Some(message) = self.remove_warning()
+        {
+            return WorktreesKey::Warn(message);
+        }
+        if code == KeyCode::Enter
+            && let Some(branch) = self.index.checked_sub(self.worktrees.len()).and_then(|n| self.branches.get(n))
+        {
+            return WorktreesKey::Switch(branch.clone());
         }
         let selected = self.worktrees.get(self.index).map(|w| w.path.clone()).unwrap_or_default();
         match code {
@@ -1009,8 +1060,6 @@ impl WorktreesPanel {
             KeyCode::Down => self.index = (self.index + 1).min(self.worktrees.len() + self.branches.len() - 1),
             KeyCode::Enter if selected == self.current => return WorktreesKey::Close,
             KeyCode::Enter => return WorktreesKey::Move(selected),
-            KeyCode::Char('d') if self.index == 0 => return WorktreesKey::Warn("The main worktree cannot be removed."),
-            KeyCode::Char('d') if selected == self.current => return WorktreesKey::Warn("This session runs in that worktree; move it first."),
             KeyCode::Char('d') if !confirmed => self.confirm = true,
             KeyCode::Char('d') => return WorktreesKey::Remove(selected),
             _ => {}
@@ -1022,6 +1071,53 @@ impl WorktreesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn environment_selects_the_clipboard_reset_zone_and_effort_colors() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        if let Ok(helper) = std::env::var("AGENT_TEST_CLIPBOARD_PROGRAM") {
+            let home = std::env::current_dir().unwrap();
+            assert!(reset_time(1_800_000_000_000, 1_799_999_999_000).ends_with("(Europe/Warsaw)"));
+            let app = crate::tui::tests::test_app(&home);
+            let panel = app.effort_panel("max", true, Instant::now(), 80);
+            assert!(panel.iter().flatten().all(|span| span.style.fg == render::Color::Default && span.style.bg.is_none()));
+            crate::image::from_clipboard().unwrap();
+            assert_eq!(fs::read_to_string("selected").unwrap(), helper);
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("agent-clipboard-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let link = home.join("localtime");
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/America/New_York", &link).unwrap();
+        assert_eq!(zone_name(None, &link).as_deref(), Some("America/New_York"));
+        assert_eq!(zone_name(Some(""), &link).as_deref(), Some("America/New_York"));
+        assert_eq!(zone_name(Some(":Europe/Warsaw"), &link).as_deref(), Some("Europe/Warsaw"));
+        fs::write(home.join("pixel"), crate::image::tests::PIXEL).unwrap();
+        for (helper, args) in [("wl-paste", "--type image/png"), ("xclip", "-selection clipboard -target image/png -out")] {
+            let path = home.join(helper);
+            fs::write(&path, format!("#!/bin/sh\n[ \"$*\" = \"{args}\" ] || exit 1\nprintf %s {helper} > selected\n/bin/cat pixel\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        for helper in ["wl-paste", "xclip"] {
+            let mut child = crate::process::command(std::env::current_exe().unwrap());
+            child
+                .current_dir(&home)
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", &home)
+                .env("TZ", ":Europe/Warsaw")
+                .env("NO_COLOR", "1")
+                .env("AGENT_TEST_CLIPBOARD_PROGRAM", helper)
+                .args(["--exact", "tui::session_panels::tests::environment_selects_the_clipboard_reset_zone_and_effort_colors"]);
+            if helper == "wl-paste" {
+                child.env("WAYLAND_DISPLAY", "wayland-test");
+            }
+            let output = child.output().unwrap();
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
 
     fn session(id: &str, cwd: &str) -> SessionInfo {
         SessionInfo {

@@ -22,7 +22,7 @@ pub enum Ending {
     /// The text to print after leaving the screen.
     Exit(String),
     /// /env picked this environment: the terminal starts a new session there.
-    Switch(String),
+    Switch { environment: String, private: bool },
     /// /attach picked another running session, by its server's pid on the same computer as this one.
     Attach(u32),
     /// 0.1.113's sidebar picked a session on another computer than the session's, which names that computer
@@ -539,7 +539,7 @@ fn show(stream: impl BufRead, out: &mut impl Write, mut requests: impl FnMut(&Va
         } else if let Some(text) = message["exit"].as_str() {
             return Ok(Ending::Exit(text.to_string()));
         } else if let Some(environment) = message["switch"].as_str() {
-            return Ok(Ending::Switch(environment.to_string()));
+            return Ok(Ending::Switch { environment: environment.into(), private: message["private"] == true });
         } else if let Some(pid) = message["attach"].as_u64().and_then(|pid| u32::try_from(pid).ok()) {
             return Ok(Ending::Attach(pid));
         } else if let Some(environment) = message["goto"]["environment"].as_str() {
@@ -671,7 +671,10 @@ mod tests {
         let stream = "{\"output\":\"a\\u001b[2Kb\"}\n{\"output\":\"c\"}\n{\"exit\":\"bye\"}\n{\"output\":\"never\"}\n";
         assert_eq!(show(stream.as_bytes(), &mut out, |_| panic!("no request was sent")), Ok(Ending::Exit("bye".into())));
         assert_eq!(out, b"a\x1b[2Kbc");
-        assert_eq!(show("{\"switch\":\"studio\"}\n".as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Switch("studio".into())));
+        for private in [false, true] {
+            let switch = if private { json!({"switch":"studio","private":true}) } else { json!({"switch":"studio"}) };
+            assert_eq!(show(format!("{switch}\n").as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Switch { environment: "studio".into(), private }));
+        }
         assert_eq!(show("{\"attach\":42}\n".as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Attach(42)));
         let goto = "{\"server\":7}\n{\"goto\":{\"environment\":\"studio\",\"session\":\"abc\"}}\n";
         assert_eq!(show(goto.as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Goto { environment: "studio".into(), target: Target::Session("abc".into()), from: Some(7) }));

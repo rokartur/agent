@@ -92,6 +92,28 @@ fn a_broken_file_is_an_error_and_unknown_levels_load_as_defaults() {
 }
 
 #[test]
+fn every_provider_preset_expands_without_a_url_and_only_local_servers_skip_the_key() {
+    let names = models::PRESETS.iter().map(|p| json!({"name":p.name})).collect::<Vec<_>>();
+    let settings = from_json(&json!({"custom_providers":names}));
+    let entries = &settings.custom_providers;
+    assert_eq!(entries.len(), 42);
+    let mut keys = std::collections::BTreeMap::new();
+    for (provider, preset) in entries.iter().zip(models::PRESETS) {
+        assert_eq!(provider.base_url, preset.base_url.trim_end_matches('/'));
+        assert_eq!(provider.api_key_env, preset.api_key_env);
+        assert_eq!(provider.api_key_env.is_empty(), matches!(preset.name, "ollama" | "lmstudio"));
+        assert!(keys.insert(preset.name, preset.api_key_env).is_none());
+    }
+    assert_eq!(keys["302ai"], "302AI_API_KEY");
+    for name in ["opencode", "opencode-go"] {
+        assert_eq!(keys[name], "OPENCODE_API_KEY");
+    }
+    for name in ["moonshotai", "moonshotai-cn"] {
+        assert_eq!(keys[name], "MOONSHOT_API_KEY");
+    }
+}
+
+#[test]
 fn old_fast_flag_loads_as_fast_speed_and_a_preset_name_fills_its_endpoint() {
     let settings = from_json(
         &json!({"fast": true, "custom_providers": [{"name": "ollama"}, {"name": "anthropic", "base_url": "http://x"}, {"name": "nourl"}, {"name": "proxy", "base_url": "https://proxy.example/anthropic/", "api": "anthropic"}, {"name": "openai"}, {"name": "lab", "base_url": "http://lab", "api": "responses"}]}),
@@ -231,6 +253,12 @@ fn settings_survive_a_save() {
     settings.context_windows.insert("openai-codex/gpt-5.5".into(), 400_000);
     settings.default_accounts.insert("anthropic".into(), "work".into());
     settings.context_source = ContextSource::Claude;
+    assert!(settings.native_web_search);
+    settings.native_web_search = false;
+    settings.web_search_max_uses = Some(5);
+    settings.instruction_excludes = vec!["vendor/**".into()];
+    settings.claude_md_excludes = vec!["third party/**".into()];
+    assert!(checked(&json!({"web_search_max_uses":0}), &home).is_err());
     settings.provider_sort = "manual".into();
     settings.provider_order = vec!["openrouter".into(), "anthropic".into()];
     settings.pinned_models = vec!["anthropic/claude-haiku-5-5".into()];

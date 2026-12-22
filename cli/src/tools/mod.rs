@@ -26,6 +26,7 @@ pub mod shell_snapshot;
 pub mod todo;
 pub mod video;
 pub mod web;
+pub mod widgets;
 
 use crate::process;
 use hashline::{Anchors, resolve, str_arg};
@@ -56,7 +57,7 @@ pub struct Facts {
 }
 
 #[rustfmt::skip]
-const FACTS: [Facts; 38] = [
+const FACTS: [Facts; 43] = [
     Facts { name: "Read",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Bash",             asks: true,  plan_blocked: false, changes_files: true,  root_only: false, needs_ui: false },
     Facts { name: "Write",            asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
@@ -75,12 +76,14 @@ const FACTS: [Facts; 38] = [
     Facts { name: "ListAgents",       asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
     // Not snapshotted: the session it starts edits after the call returns.
     Facts { name: "StartSession",     asks: true,  plan_blocked: true,  changes_files: false, root_only: true,  needs_ui: true  },
+    Facts { name: "delegate_task",    asks: true,  plan_blocked: true,  changes_files: false, root_only: true,  needs_ui: true  },
     Facts { name: "TaskOutput",       asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "TaskStop",         asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "CronCreate",       asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: true  },
     Facts { name: "CronDelete",       asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: true  },
     Facts { name: "CronList",         asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: true  },
     Facts { name: "ScheduleWakeup",   asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: true  },
+    Facts { name: "RequestHandoff",   asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: true  },
     Facts { name: "PushNotification", asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: true  },
     Facts { name: "Page",             asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: true  },
     Facts { name: "AskUserQuestion",  asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
@@ -96,6 +99,10 @@ const FACTS: [Facts; 38] = [
     Facts { name: "GetSearchContent", asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "Video",            asks: true,  plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
     Facts { name: "ImageGenerate",    asks: true,  plan_blocked: true,  changes_files: true,  root_only: false, needs_ui: false },
+    // A widget links to the session that set it, and a subagent's session is not one the user opens.
+    Facts { name: "WidgetSet",        asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
+    Facts { name: "WidgetList",       asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
+    Facts { name: "WidgetDelete",     asks: false, plan_blocked: false, changes_files: false, root_only: true,  needs_ui: false },
     Facts { name: "ExitPlanMode",     asks: false, plan_blocked: false, changes_files: false, root_only: false, needs_ui: false },
 ];
 
@@ -107,11 +114,13 @@ pub fn facts(name: &str) -> Option<&'static Facts> {
 /// Every tool in tools.json order; `Agent` carries the swarm prompt like jcode's `swarm`.
 /// One fixed list: the tools head the cached prompt prefix, so changing it mid-session rewrites the whole cache.
 /// `image_generate` is whether an account has an image model; without one ImageGenerate is left out. `code` is the `code_mode` setting.
+/// The Home Screen widget tools come only with `AGENT_FEATURE_FLAGS=home_widgets` (`widgets::enabled`).
 pub fn schemas(swarm_prompt: &str, image_generate: bool, code: bool) -> Value {
     let all: Vec<Value> = serde_json::from_str(SCHEMAS).expect("tools.json is valid JSON");
     let offered = |tool: &Value| match tool["name"].as_str() {
         Some("ImageGenerate") => image_generate,
         Some("Code") => code,
+        Some(name) if widgets::NAMES.contains(&name) => widgets::enabled(),
         _ => true,
     };
     let mut tools: Vec<Value> = all.into_iter().filter(offered).collect();
@@ -167,15 +176,19 @@ fn collect_undeclared(value: &Value, schema: &Value, at: &str, undeclared: &mut 
     }
 }
 
+pub fn read_files(input: &Value, cwd: &Path, anchors: &mut Anchors, successful: &mut Vec<PathBuf>) -> Result<String, String> {
+    match input["file_path"].as_str().map(|path| hashline::resolve(cwd, path)).filter(|path| pdf::is_pdf(path)) {
+        Some(path) => pdf::read(&path, input).inspect(|_| successful.push(path)),
+        None => anchors.read_with_paths(cwd, input, successful),
+    }
+}
+
 /// Runs one tool call. The bool is true when the result is an error. Setting `abort` kills a running bash or rg.
 pub fn run(name: &str, input: &Value, cwd: &Path, anchors: &mut Anchors, rtk: &Rtk, abort: &AtomicBool) -> (String, bool) {
     let result = match name {
-        "Read" => match input["file_path"].as_str().map(|path| hashline::resolve(cwd, path)).filter(|path| pdf::is_pdf(path)) {
-            Some(path) => pdf::read(&path, input),
-            None => anchors.read(cwd, input),
-        },
+        "Read" => read_files(input, cwd, anchors, &mut Vec::new()),
         "Bash" => bash(input, cwd, rtk, abort, None),
-        "Write" => write(input, cwd, anchors.editor.as_deref()),
+        "Write" => write(input, cwd, anchors),
         "ReplaceLines" => anchors.replace(input),
         "Edit" => anchors.replace_match(cwd, input),
         "NotebookEdit" => notebook::edit(input, cwd, anchors.editor.as_deref()),
@@ -506,19 +519,27 @@ fn append_status(output: &str, status: &str) -> String {
     if output.is_empty() { status.to_string() } else { format!("{output}\n\n{status}") }
 }
 
-fn write(input: &Value, cwd: &Path, editor: Option<&dyn hashline::EditorFiles>) -> Result<String, String> {
+fn write(input: &Value, cwd: &Path, anchors: &mut Anchors) -> Result<String, String> {
     let path = resolve(cwd, str_arg(input, "file_path")?);
     let content = str_arg(input, "content")?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     }
     check_target(&path)?;
-    match editor.filter(|editor| editor.serves(&path)) {
-        Some(editor) => editor.write(&path, content)?,
-        None => hashline::replace_file(&path, content.as_bytes())?,
-    }
+    let before = match anchors.editor.as_deref().filter(|editor| editor.serves(&path)) {
+        Some(editor) => {
+            editor.write(&path, content)?;
+            None // The editor already receives and records this write through fs/write_text_file.
+        }
+        None => {
+            let before = hashline::before_write(&path);
+            hashline::replace_file(&path, content.as_bytes())?;
+            before
+        }
+    };
     // An editor may keep a new file as an unsaved buffer, which canonicalize cannot find on disk.
     let path = crate::process::canonicalize(&path).unwrap_or(path);
+    anchors.wrote = before.and_then(|old| hashline::write_mark(&path, &old, content));
     // No echo of the content: it is already in the call, and every later turn would pay for it twice.
     Ok(format!("Wrote {} lines to {}.", content.lines().count(), path.display()))
 }
@@ -944,6 +965,14 @@ mod tests {
     }
 
     #[test]
+    fn widgets_are_offered_only_behind_their_flag() {
+        let offered = schemas("", false, false);
+        for name in widgets::NAMES {
+            assert_eq!(offered.as_array().unwrap().iter().any(|tool| tool["name"] == name), widgets::enabled(), "{name}");
+        }
+    }
+
+    #[test]
     fn image_generate_and_code_are_offered_only_when_asked() {
         let offers = |images: bool, code: bool, name: &str| schemas("", images, code).as_array().unwrap().iter().any(|tool| tool["name"] == name);
         assert!(offers(true, false, "ImageGenerate"));
@@ -1167,6 +1196,29 @@ mod tests {
         let found = rg(&json!({"pattern": "needle"}), &dir, &mut Anchors::new("t"), &AtomicBool::new(false)).unwrap();
         assert_eq!(found.lines().filter(|row| row.ends_with(":1:needle")).count(), 1, "{found}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn grep_respects_ignore_rules_literal_tokens_case_and_context() {
+        let dir = std::env::temp_dir().join(format!("agent-grep-modes-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".gitignore"), "private.txt\n").unwrap();
+        std::fs::write(dir.join("private.txt"), "A.B\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "before\nA.B\na-b\na.b\nafter\n").unwrap();
+        let mut anchors = Anchors::new("");
+        let abort = AtomicBool::new(false);
+        let mut search = |input: Value| rg(&input, &dir, &mut anchors, &abort).unwrap();
+        let literal = search(json!({"pattern":"a.b", "fixed_strings":true}));
+        assert_eq!(literal.lines().count(), 2, "{literal}");
+        assert!(literal.contains("│A.B") && literal.contains("│a.b") && !literal.contains("private.txt"));
+        let upper = search(json!({"pattern":"A.B", "fixed_strings":true, "-B":1}));
+        assert_eq!(upper.lines().count(), 2, "{upper}");
+        assert!(upper.contains("│before") && !upper.contains("│a-b"));
+        let insensitive = search(json!({"pattern":"A.B", "-i":true, "-A":1}));
+        assert_eq!(insensitive.lines().count(), 4, "{insensitive}");
+        assert!(insensitive.contains("│a-b") && insensitive.contains("│after") && !insensitive.contains("│before"));
+        assert_eq!(search(json!({"pattern":"absent"})), "No matches found");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

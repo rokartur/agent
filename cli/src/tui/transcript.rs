@@ -206,18 +206,27 @@ pub(super) fn edit_hooks_lines(runs: &[(String, Option<String>)], width: usize, 
     lines
 }
 
+pub(super) fn subagent_stats(calls: u64, elapsed: &str, tokens: Usage) -> String {
+    let plural = if calls == 1 { "" } else { "s" };
+    let mut stats = format!(" · {calls} tool{plural} · {elapsed}");
+    if tokens != Usage::default() {
+        stats += &format!(" · {}", usage::brief(tokens));
+    }
+    stats
+}
+
 pub(super) fn subagent_done_lines(run: &Run, width: usize) -> Vec<Line> {
     let elapsed = duration(run.elapsed());
+    let private = run.private_notice();
     let state = run.state.lock().unwrap();
-    let plural = if state.tool_calls == 1 { "" } else { "s" };
-    let mut stats = format!(" · {} tool{plural} · {elapsed}", state.tool_calls);
-    if state.usage != Usage::default() {
-        stats += &format!(" · {}", usage::brief(state.usage));
-    }
+    let stats = subagent_stats(state.tool_calls, &elapsed, state.usage);
     let (icon, icon_style) = if matches!(state.result, Some(Err(_))) { ("✗", ERROR) } else { ("✓", OK) };
     let mut spans = vec![span(icon, icon_style), span(" ", PLAIN), span(&run.id, SYSTEM), span(" ", PLAIN), span(&run.label, TOOL_NAME), span(stats, TOOL_ARGS)];
     if let Some(Err(error)) = &state.result {
         spans.extend([span(" · ", TOOL_ARGS), span(error, ERROR)]);
+    }
+    if let Some(notice) = private {
+        spans.extend([span(" · ", TOOL_ARGS), span(notice, MUTED)]);
     }
     let mut lines = wrap(&spans, width, &vec![span("  ", PLAIN)]);
     lines[0].remove(0);
@@ -260,6 +269,9 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
                 None => (name.to_string(), None),
             };
             let mut header = vec![span(icon, icon_style), span(format!(" {tool}"), TOOL_NAME)];
+            if matches!(name, "WebFetch" | "WebSearch" | "GetSearchContent") {
+                header.push(span(" local", DIM));
+            }
             let args = tool_args(name, input, cwd);
             if !args.is_empty() {
                 let mut arg_span = span(format!("({args})"), TOOL_ARGS);

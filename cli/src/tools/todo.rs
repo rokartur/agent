@@ -161,7 +161,12 @@ impl Todos {
 
     pub fn entry(&self) -> Value {
         let tasks: Vec<Value> = self.tasks.iter().map(|t| json!({"id": t.id, "subject": t.subject, "description": t.description, "activeForm": t.active_form, "status": t.status.as_str()})).collect();
-        json!({"type": "todo", "tasks": tasks, "next_id": self.next_id})
+        let mut entry = json!({"type": "todo", "tasks": tasks, "next_id": self.next_id});
+        // A manual edit can outlive the process, before the next prompt delivers the note.
+        if !self.user_notes.is_empty() {
+            entry["user_notes"] = json!(self.user_notes);
+        }
+        entry
     }
 
     pub fn from_entry(entry: &Value) -> Todos {
@@ -178,7 +183,8 @@ impl Todos {
                 status: t["status"].as_str().and_then(Status::parse).unwrap_or(Status::Pending),
             })
             .collect();
-        Todos { tasks, next_id: entry["next_id"].as_u64().unwrap_or(1), user_notes: Vec::new() }
+        let user_notes = entry["user_notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        Todos { tasks, next_id: entry["next_id"].as_u64().unwrap_or(1), user_notes }
     }
 
     fn index_of(&self, id: u64) -> Result<usize, String> {
@@ -216,6 +222,19 @@ mod tests {
     }
 
     #[test]
+    fn older_sessions_keep_their_ids_and_have_no_pending_manual_edits() {
+        let old = json!({"type":"todo","next_id":7,"tasks":[{"id":4,"subject":"old","status":"pending","activeForm":null,"description":null}]});
+        let mut todos = Todos::from_entry(&old);
+        assert!(todos.user_notes.is_empty());
+        assert_eq!(todos.entry(), old);
+        todos.cycle(0);
+        let mut saved = Todos::from_entry(&todos.entry());
+        assert_eq!(saved, todos);
+        assert_eq!(run(&mut saved, json!({"action":"create","subject":"another"})), "Created #7: another (pending)");
+        assert_eq!(saved.user_notes, ["The user set todo #4 \"old\" to in_progress."]);
+    }
+
+    #[test]
     fn transitions_follow_rpiv_todo_rules() {
         let mut todos = Todos::default();
         assert_eq!(run(&mut todos, json!({"action": "create", "subject": "a", "activeForm": "doing a"})), "Created #1: a (pending)");
@@ -229,5 +248,9 @@ mod tests {
         assert_eq!(run(&mut todos, json!({"action": "list"})), "[completed] #1 a");
         assert!(!todos.has_open());
         assert_eq!(Todos::from_entry(&todos.entry()), todos);
+        assert_eq!(todos.tasks[1].status, Status::Deleted);
+        assert_eq!(run(&mut todos, json!({"action": "clear"})), "Cleared 2 tasks");
+        assert!(Todos::from_entry(&todos.entry()).tasks.is_empty());
+        assert_eq!(run(&mut todos, json!({"action": "create", "subject": "new"})), "Created #1: new (pending)");
     }
 }

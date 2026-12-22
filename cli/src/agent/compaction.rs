@@ -201,7 +201,7 @@ impl Agent {
         let catalog = self.client.catalog();
         let cheap = catalog.iter().find(|model| model.id == self.cheap_model && model.context_window >= self.context_window);
         let (model, output_limit) = cheap.map_or((self.model.clone(), u64::MAX), |model| (model.id.clone(), model.max_tokens));
-        let max_tokens = (self.reserve_tokens * 4 / 5).min(COMPACT_MAX_TOKENS).min(output_limit);
+        let max_tokens = (self.reserve_tokens.saturating_mul(4) / 5).min(COMPACT_MAX_TOKENS).min(output_limit);
         api::plain_request(&model, SUMMARY_SYSTEM, &prompt, max_tokens)
     }
 
@@ -305,7 +305,12 @@ pub(super) fn serialize(messages: &[Value]) -> String {
         for block in blocks {
             match block["type"].as_str() {
                 Some("text") => parts.push(format!("[User]: {}", block["text"].as_str().unwrap_or_default())),
-                Some("tool_result") => parts.push(format!("[Tool result]: {}", truncate_chars(block["content"].as_str().unwrap_or_default(), TOOL_RESULT_SUMMARY_CHARS))),
+                Some("tool_result") => {
+                    // An answer with attachments, or a tool that returned an image, is a list of blocks.
+                    let texts = block["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
+                    let text = block["content"].as_str().map_or_else(|| texts.collect::<Vec<_>>().join("\n"), String::from);
+                    parts.push(format!("[Tool result]: {}", truncate_chars(&text, TOOL_RESULT_SUMMARY_CHARS)));
+                }
                 _ => {}
             }
         }

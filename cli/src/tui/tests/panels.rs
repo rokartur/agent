@@ -148,6 +148,19 @@ fn model_search_matches_provider_account_or_id_ignoring_case() {
 }
 
 #[test]
+fn the_model_picker_without_accounts_keeps_only_custom_models() {
+    let settings = settings::load(Path::new("/nonexistent")).unwrap();
+    let catalog = ["anthropic", "openai-codex", "local"].map(|provider| Model { provider: provider.into(), id: format!("{provider}/test"), ..Model::default() });
+    let models = picker_models(&catalog, &settings, Setting::Model, "", "");
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].unwrap().id, "local/test");
+    assert!(picker_models(&catalog, &settings, Setting::Model, "", "anthropic").is_empty());
+    // OpenRouter's models never name an account; the catalog leaves them out while none is set up.
+    let router = [Model { provider: "openrouter".into(), id: "x/free".into(), ..Model::default() }];
+    assert_eq!(picker_models(&router, &settings, Setting::Model, "", "").len(), 1);
+}
+
+#[test]
 fn account_rows_group_subscriptions_and_api_keys_in_shared_columns() {
     let account = |name: &str, oauth: bool, id: Option<&str>, usage: Option<(Option<f64>, f64)>| AccountView {
         provider: "anthropic".into(),
@@ -334,7 +347,7 @@ fn usagefleet_updates_the_picked_pool_while_the_model_stays_on_anthropic() {
     pick("rokartur");
     let target = pick("adescom");
     assert_eq!(agent.plugin_context()["accountName"], "rokartur");
-    let command = |args| worker::plugin_command(&agent, "usagefleet", args, Some(&target));
+    let command = |args| worker::plugin_command(&agent, "usagefleet", args, Some(&target), crate::plugins::Viewer::Terminal);
     assert_eq!(command("uf_test_secret").unwrap(), "UsageFleet account adescom now uses token uf_test….");
     assert_eq!(command("").unwrap(), "UsageFleet account adescom uses token uf_test….");
     assert_eq!(accounts::load(&home).unwrap(), [claude, pool("adescom", "uf_test_secret"), pool("other", "untouched")]);
@@ -387,7 +400,7 @@ fn effort_picker_cancels_previews_and_can_save_a_session_pick() {
 fn shift_tab_steps_the_model_picker_through_provider_tabs() {
     let home = std::env::temp_dir().join(format!("agent-model-tabs-{}", std::process::id()));
     let mut app = test_app(&home);
-    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Model::default() };
+    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), accounts: vec!["work".into()], ..Model::default() };
     let cache = home.join(".agents/cache");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(cache.join("models.json"), models::to_cache(&[model("usagefleet", "usagefleet/claude/opus"), model("anthropic", "opus")])).unwrap();
@@ -411,7 +424,7 @@ fn shift_tab_steps_the_model_picker_through_provider_tabs() {
 fn settings_model_row_saves_default_model_while_model_picks_stay_session_only() {
     let home = std::env::temp_dir().join(format!("agent-settings-default-model-{}", std::process::id()));
     let mut app = test_app(&home);
-    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Model::default() };
+    let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), accounts: vec!["work".into()], ..Model::default() };
     let cache = home.join(".agents/cache");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(cache.join("models.json"), models::to_cache(&[model("anthropic", "opus"), model("usagefleet", "usagefleet/claude/opus")])).unwrap();
@@ -432,10 +445,13 @@ fn settings_model_row_saves_default_model_while_model_picks_stay_session_only() 
 fn effort_follows_the_model_in_the_picker_completion_and_model_list() {
     let home = std::env::temp_dir().join(format!("agent-579-model-{}", std::process::id()));
     let mut app = test_app(&home);
-    let catalog = models::parse_codex(&json!({"models":[
+    let mut catalog = models::parse_codex(&json!({"models":[
         {"slug":"test","visibility":"list","context_window":10000,"default_reasoning_level":"max","supported_reasoning_levels":[{"effort":"max"},{"effort":"low"}]},
         {"slug":"other","visibility":"list","context_window":10000,"supported_reasoning_levels":[{"effort":"none"},{"effort":"high"}]}
     ]}));
+    for model in &mut catalog {
+        model.accounts.push("work".into());
+    }
     let cache = home.join(".agents/cache");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(cache.join("models.json"), models::to_cache(&catalog)).unwrap();
@@ -498,7 +514,7 @@ fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() 
     assert_eq!(app.settings.thinking, "max");
     assert_eq!(settings::load(&home).unwrap().thinking, "high");
     app.submit("Check the parser".into(), false);
-    assert!(recv.try_iter().any(|cmd| matches!(cmd,Command::Prompt(body,_) if body.contains(ULTRACODE_NOTE))));
+    assert!(recv.try_iter().any(|cmd| matches!(cmd,Command::Prompt(body,..) if body.contains(ULTRACODE_NOTE))));
     app.working = None;
     app.submit("/clear".into(), false);
     assert!(!app.ultracode);
@@ -655,7 +671,11 @@ fn settings_stats_switches_models_ranges_and_scrolls_to_the_last_row() {
     let now = crate::process::now_ms();
     let usage = Usage { input: 4200, output: 100, ..Usage::default() };
     std::fs::create_dir_all(&app.sessions_dir).unwrap();
-    std::fs::write(app.sessions_dir.join("sample.jsonl"), format!("{}\n{}\n", usage::entry("recent", usage, now), usage::entry("older", usage, now - 10 * 86400000))).unwrap();
+    std::fs::write(
+        app.sessions_dir.join("sample.jsonl"),
+        format!("{}\n{}\n{}\n", usage::entry("recent", usage, now), usage::entry("older", usage, now - 10 * 86400000), json!({"type":"tool_time","ms":125,"timestamp":now})),
+    )
+    .unwrap();
     let totals = usage::totals(&app.sessions_dir, "sample", now);
     app.panel = Some(Panel::SettingsInfo(settings_info::Info { tab: 2, totals: Some(totals), ..Default::default() }));
     let screen = |app: &mut App, w, h| {
@@ -667,6 +687,7 @@ fn settings_stats_switches_models_ranges_and_scrolls_to_the_last_row() {
     assert!(screen(&mut app, 90, 35).contains("100.0%  recent"));
     app.key(KeyCode::Right.into());
     assert!(screen(&mut app, 90, 35).contains("Sessions: 1"));
+    assert!(screen(&mut app, 90, 35).contains("Tool time: 125ms"));
     app.key(KeyCode::Down.into());
     app.key(KeyCode::Right.into());
     let plot = screen(&mut app, 90, 35);

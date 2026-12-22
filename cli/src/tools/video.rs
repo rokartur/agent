@@ -264,15 +264,20 @@ fn probe(path: PathBuf, scratch: &Path, abort: &AtomicBool) -> Result<Video, Str
 
 /// A text subtitle track in the audio's language says what is spoken; a track in another language is a translation.
 fn spoken_subtitles(streams: &[Value]) -> Option<(u64, String)> {
-    let audio = streams.iter().find(|stream| stream["codec_type"] == "audio")?;
-    let language = audio["tags"]["language"].as_str().filter(|language| *language != "und")?;
-    let track = streams.iter().find(|stream| {
-        stream["codec_type"] == "subtitle"
-            && stream["tags"]["language"] == language
-            && stream["disposition"]["forced"] != 1
-            && TEXT_SUBTITLES.contains(&stream["codec_name"].as_str().unwrap_or_default())
-    })?;
-    Some((track["index"].as_u64()?, language.to_string()))
+    let mut tracks =
+        streams.iter().filter(|stream| stream["codec_type"] == "subtitle" && stream["disposition"]["forced"] != 1 && TEXT_SUBTITLES.contains(&stream["codec_name"].as_str().unwrap_or_default()));
+    let track = if let Some(audio) = streams.iter().find(|stream| stream["codec_type"] == "audio") {
+        let language = audio["tags"]["language"].as_str().filter(|language| *language != "und")?;
+        tracks.find(|stream| stream["tags"]["language"] == language)?
+    } else {
+        // Silent clips can carry captions. Without speech, do not guess between translations.
+        let only = tracks.next()?;
+        if tracks.next().is_some() {
+            return None;
+        }
+        only
+    };
+    Some((track["index"].as_u64()?, track["tags"]["language"].as_str().unwrap_or("und").to_string()))
 }
 
 /// The title, author, date and chapters a file carries; yt-dlp writes them into its downloads.
@@ -608,6 +613,8 @@ mod tests {
             stream(5, "subtitle", "webvtt", "eng", 0),
         ];
         assert_eq!(spoken_subtitles(&streams), Some((5, "eng".to_string())));
+        assert_eq!(spoken_subtitles(&streams[3..]), Some((5, "eng".to_string())));
+        assert_eq!(spoken_subtitles(&streams[2..]), None);
         assert_eq!(spoken_subtitles(&[stream(1, "audio", "opus", "und", 0), stream(2, "subtitle", "subrip", "und", 0)]), None);
     }
 

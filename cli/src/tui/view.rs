@@ -70,8 +70,8 @@ impl App {
             return (self.terminal_view(width, height), None);
         }
         let mut bottom: Vec<Line> = Vec::new();
-        let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _)| text.clone()).collect();
-        let queued: Vec<String> = self.queued_commands.iter().map(|(text, _)| text.clone()).collect();
+        let steering: Vec<String> = self.steering.lock().unwrap().iter().map(|(text, _, _)| text.clone()).collect();
+        let queued: Vec<String> = self.queued_commands.iter().map(|(text, _, _)| text.clone()).collect();
         if !steering.is_empty() || !queued.is_empty() {
             bottom.push(Vec::new());
             for (name, when, messages) in [("Steering", "model reads it after the current tool", steering), ("Queued", "sent when the turn ends", queued)] {
@@ -263,7 +263,7 @@ impl App {
         }
         let jump_row = rows.len().saturating_sub(1);
         if let (true, Some(row)) = (self.scroll > 0, rows.get_mut(jump_row)) {
-            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on(240))], content_width);
+            *row = overlay_center(row, vec![span(jump_pill(), BRIGHT.on_rgb(0x373737))], content_width);
         }
         for (row, glyph) in scrollbar(total, visible, self.scroll).into_iter().enumerate() {
             let pad = content_width.saturating_sub(line_width(&rows[row]));
@@ -576,6 +576,12 @@ pub(super) fn scrollbar(total: usize, visible: usize, scroll: usize) -> Vec<&'st
 /// A project server's entry wrapped to `width` and cut to 6 rows; true when cut.
 pub(super) fn mcp_entry(entry: &str, width: usize) -> (Vec<Line>, bool) {
     const ROWS: usize = 6;
+    // A project may place credentials in any argument, URL or environment value.
+    if let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(entry)
+        && fields.keys().any(|key| !matches!(key.as_str(), "command" | "enabled" | "type"))
+    {
+        return (wrap(&[span("Review the full configuration in the files above before approving. Arguments and connection details are hidden.", WARN)], width, &Vec::new()), true);
+    }
     let mut lines = wrap(&[span(entry, WARN)], width, &vec![span("  ", PLAIN)]);
     let cut = lines.len() > ROWS;
     if cut {

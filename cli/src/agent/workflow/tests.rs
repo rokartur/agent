@@ -191,3 +191,18 @@ fn resuming_an_unknown_run_says_there_is_nothing_to_resume() {
     assert!(error.contains("nothing to resume"));
     std::fs::remove_dir_all(runs_dir).unwrap();
 }
+
+#[test]
+fn workflow_parallel_isolates_failed_steps_and_rejects_nondeterminism() {
+    let runs_dir = temp_dir("parallel-clock");
+    let (host, follow_ups) = host();
+    let script = r#"export const meta = { name: 'fruit', description: 'Count fruit' }
+return await parallel([() => args.amount, () => Date.now(), () => new Date(), () => Math.random(), () => 'end'])"#;
+    let run = launch(&Arc::default(), script.into(), json!({"amount": 5}), None, &runs_dir, host).unwrap();
+    let result: Value = serde_json::from_str(&wait_for_result(&run).unwrap()).unwrap();
+    assert_eq!(result, json!([5, null, null, null, "end"]));
+    assert_eq!(follow_ups.lock().unwrap().len(), 1);
+    assert_eq!(SCHEMA_ATTEMPTS, 5);
+    assert!(parse_meta("return 3").unwrap_err().contains("The script must begin with"));
+    std::fs::remove_dir_all(runs_dir).unwrap();
+}

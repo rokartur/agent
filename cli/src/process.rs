@@ -4,9 +4,13 @@ pub use runner::Shell;
 mod unix;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod windows_tools;
 
 #[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+pub use windows::command as tool_command;
 #[cfg(windows)]
 pub use windows::*;
 
@@ -145,9 +149,6 @@ pub fn hash(text: &str) -> String {
     format!("sha256:{hex}")
 }
 
-#[cfg(windows)]
-pub use windows::command as tool_command;
-
 #[cfg(unix)]
 /// Scope the installer-managed replacements to Agent's search and shell tools.
 pub fn tool_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -213,6 +214,26 @@ mod tests {
     fn installed_finds_only_executables_on_path() {
         assert!(installed("git"));
         assert!(!installed("agent-no-such-binary"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_owner_only_file_is_new_writable_and_replaces_another() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("agent-owner-only-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, temp) = (dir.join("kept.txt"), dir.join("pending"));
+        std::fs::write(&path, "before").unwrap();
+        let mut file = create_owner_only(&temp).unwrap();
+        file.write_all(b"after").unwrap();
+        drop(file);
+        assert_eq!(create_owner_only(&temp).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        let access = |path: &std::path::Path| String::from_utf8_lossy(&command("icacls").arg(path).output().unwrap().stdout).into_owned();
+        assert!(!access(&temp).contains("(I)"), "{}", access(&temp));
+        replace_with(&path, &temp).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
+        assert!(access(&path).contains("(I)"), "{}", access(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

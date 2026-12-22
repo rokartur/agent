@@ -56,6 +56,7 @@ impl App {
         self.skills = crate::agent::prompt::load_skills(&agent_dir, &self.cwd, trusted, |_| true, self.settings.prefer_global(), self.settings.context_source);
         self.templates = crate::agent::prompt::load_templates(&agent_dir, &self.cwd, trusted, self.settings.prefer_global());
         self.saved_workflows = workflow::saved(&crate::agent::prompt::project_agents_dirs(&self.cwd, trusted), &agent_dir);
+        self.refresh_controls(None);
     }
 
     /// /reload-skills; the agent lists the reloaded skills from its next turn.
@@ -87,7 +88,11 @@ impl App {
 
     /// /trust and /untrust; the agent rebuilds its system prompt once, before the next turn.
     pub(super) fn set_trust(&mut self, trusted: bool) {
-        let root = crate::agent::prompt::trust_root(&self.cwd).display().to_string();
+        let root = crate::agent::prompt::trust_root(&self.cwd);
+        if self.trust_for_run.as_ref() == Some(&root) {
+            self.trust_for_run = None;
+        }
+        let root = root.display().to_string();
         if trusted {
             // A --trust root is already in the list; dropping it first makes the save see /trust as a change.
             self.settings.trusted_projects.retain(|project| *project != root);

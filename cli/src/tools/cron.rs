@@ -54,6 +54,10 @@ pub fn wakeup(crons: &Arc<Mutex<Crons>>, input: &Value, follow_ups: &Arc<Mutex<V
 }
 
 impl Crons {
+    pub fn has_wakeup(&self) -> bool {
+        self.jobs.iter().any(|job| matches!(job.when, When::Once(_)))
+    }
+
     pub fn delete(&mut self, input: &Value) -> Result<String, String> {
         let id = input["id"].as_str().ok_or("id required.")?;
         self.cancel(id).ok_or(format!("No scheduled task {id}."))?;
@@ -236,6 +240,21 @@ mod tests {
         for bad in ["* * * *", "60 * * * *", "*/0 * * * *", "5-1 * * * *", "a * * * *"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn cron_create_list_and_delete_use_the_same_live_jobs() {
+        let crons = Arc::new(Mutex::new(Crons::default()));
+        let follow_ups = Arc::new(Mutex::new(Vec::new()));
+        let schedule = |cron: &str| create(&crons, &json!({"cron": cron, "prompt":"standup"}), &follow_ups);
+        assert_eq!(schedule("* * * *").unwrap_err(), r#"cron needs 5 fields (minute hour day-of-month month day-of-week), got "* * * *"."#);
+        assert!(schedule("0 9 * * 1-5").unwrap().contains("cr-1"));
+        let mut jobs = crons.lock().unwrap();
+        assert_eq!(jobs.list(), "cr-1  0 9 * * 1-5 recurring  standup");
+        let target = json!({"id":"cr-1"});
+        assert_eq!(jobs.delete(&target).unwrap(), "Cancelled cr-1.");
+        assert_eq!(jobs.delete(&target).unwrap_err(), "No scheduled task cr-1.");
+        assert!(jobs.jobs().is_empty());
     }
 
     #[test]

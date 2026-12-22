@@ -116,6 +116,10 @@ pub struct Settings {
     /// Offer the Code tool: a JavaScript script that makes several tool calls in one step.
     pub code_mode: bool,
     pub memory_mode: bool,
+    pub native_web_search: bool,
+    pub web_search_max_uses: Option<u64>,
+    pub instruction_excludes: Vec<String>,
+    pub claude_md_excludes: Vec<String>,
     pub context_source: ContextSource,
     /// Send model requests through `headroom proxy`.
     pub headroom: bool,
@@ -311,6 +315,11 @@ impl Settings {
 
     /// A skill no profile holds loads unless disabled; one a profile holds loads only while one of its profiles is active, disabled or not.
     pub fn skill_enabled(&self, skill: &Skill) -> bool {
+        if let Some(plugin) = skill.path.ancestors().filter(|p| p.ends_with("skills")).filter_map(Path::parent).find(|plugin| plugin.parent().is_some_and(|dir| dir.ends_with("plugins")))
+            && self.disabled_plugins.iter().any(|name| plugin.ends_with(name))
+        {
+            return false;
+        }
         let holders: Vec<&String> = self.skill_profiles.keys().filter(|profile| self.profile_holds(profile, skill)).collect();
         if holders.is_empty() {
             return !self.disabled_skills.contains(&skill.name);
@@ -577,6 +586,9 @@ fn layered(home: &Path, cwd: &Path, trust: bool) -> Result<(Value, Vec<String>),
 }
 
 fn checked(own: &Value, home: &Path) -> Result<Settings, String> {
+    if !own["web_search_max_uses"].is_null() && own["web_search_max_uses"].as_u64().unwrap_or_default() == 0 {
+        return Err(format!("{}: web_search_max_uses must be a positive integer", path(home).display()));
+    }
     let settings = from_json(own);
     crate::agent::permissions::check_rules(&settings.permissions).map_err(|e| format!("{}: {e}", path(home).display()))?;
     // A hook that could never match or run would guard nothing, silently.
@@ -671,6 +683,10 @@ fn from_json(own: &Value) -> Settings {
         shell_snapshot: own["shell_snapshot"].as_bool().unwrap_or(true),
         rtk: own["rtk"].as_bool().unwrap_or(true),
         code_mode: own["code_mode"].as_bool().unwrap_or(false),
+        native_web_search: own["native_web_search"].as_bool().unwrap_or(true),
+        web_search_max_uses: own["web_search_max_uses"].as_u64().filter(|n| *n > 0),
+        instruction_excludes: string_list(&own["instruction_excludes"]),
+        claude_md_excludes: string_list(&own["claudeMdExcludes"]),
         context_source: ContextSource::ALL.into_iter().find(|source| own["context_source"] == source.label()).unwrap_or(ContextSource::Both),
         memory_mode: own["memory_mode"].as_bool().unwrap_or(true),
         headroom: own["headroom"].as_bool().unwrap_or(false),
@@ -844,6 +860,10 @@ fn to_json(settings: &Settings) -> Value {
         "rtk": settings.rtk,
         "shell_snapshot": settings.shell_snapshot,
         "code_mode": settings.code_mode,
+        "native_web_search": settings.native_web_search,
+        "web_search_max_uses": settings.web_search_max_uses,
+        "instruction_excludes": settings.instruction_excludes,
+        "claudeMdExcludes": settings.claude_md_excludes,
         "context_source": settings.context_source.label(),
         "memory_mode": settings.memory_mode,
         "headroom": settings.headroom,

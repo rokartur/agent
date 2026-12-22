@@ -17,7 +17,7 @@ pub(super) enum AnthropicWebTools {
 /// Only isolated search requests use the lowercase server tool. The main
 /// conversation must call WebSearch locally so every invocation is metered.
 /// WebFetch stays local: server web_fetch refuses a URL not already in the context (url_not_in_prior_context).
-pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools) {
+pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools, limit: Option<u64>) {
     let search_type = match mode {
         AnthropicWebTools::Latest => "web_search_20260209",
         AnthropicWebTools::Basic => "web_search_20250305",
@@ -25,7 +25,7 @@ pub(super) fn use_anthropic_web_tools(body: &mut Value, mode: AnthropicWebTools)
     };
     let Some(tools) = body.get_mut("tools").and_then(Value::as_array_mut) else { return };
     for tool in tools.iter_mut().filter(|tool| tool["name"] == "web_search" && tool["type"] == "web_search_20250305") {
-        let mut next = json!({"type": search_type, "name": "web_search", "max_uses": 8});
+        let mut next = json!({"type": search_type, "name": "web_search", "max_uses": limit.unwrap_or(8)});
         if let Some(cache_control) = tool.get("cache_control").cloned() {
             next["cache_control"] = cache_control;
         }

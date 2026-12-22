@@ -9,8 +9,18 @@ fn a_page_published_with_no_terminal_attached_opens_in_the_next_one_that_attache
     let settings = crate::settings::load(&home).unwrap();
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
-    let setup =
-        Setup { home: home.clone(), settings, thinking_flag: false, prompt: None, pick_session: false, startup_errors: Vec::new(), plugin_updates: Vec::new(), missing_cwd: None, placed: None };
+    let setup = Setup {
+        home: home.clone(),
+        settings,
+        trust_for_run: None,
+        thinking_flag: false,
+        prompt: None,
+        pick_session: false,
+        startup_errors: Vec::new(),
+        plugin_updates: Vec::new(),
+        missing_cwd: None,
+        placed: None,
+    };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
 
     app.agent_event(Event::OpenPage("http://127.0.0.1:1/t/1".into()));
@@ -113,7 +123,7 @@ fn an_unknown_command_shows_an_error_and_a_path_still_reaches_the_model() {
         assert!(matches!(&app.entries.last().unwrap().item, Item::Error(error) if error.starts_with("Unknown command /")), "{unknown} showed no error");
     }
     app.submit("/tmp/a.rs explain".into(), false);
-    assert!(matches!(sent.try_recv(), Ok(Command::Prompt(prompt, _)) if prompt == "/tmp/a.rs explain"));
+    assert!(matches!(sent.try_recv(), Ok(Command::Prompt(prompt, ..)) if prompt == "/tmp/a.rs explain"));
 }
 
 #[test]
@@ -129,7 +139,7 @@ fn slash_code_review_and_eval_builder_send_their_built_in_prompts() {
         app.submit(typed.into(), false);
         assert!(matches!(&app.entries.last().unwrap().item, Item::User(shown) if shown == typed), "{typed} was not shown as typed");
         match sent.try_recv() {
-            Ok(Command::Prompt(prompt, _)) => prompt,
+            Ok(Command::Prompt(prompt, ..)) => prompt,
             _ => panic!("{typed} sent no prompt"),
         }
     };
@@ -266,6 +276,7 @@ fn fast_and_config_arguments_set_the_value_they_name() {
 fn a_command_run_from_the_slash_menu_goes_to_history() {
     let home = std::env::temp_dir().join(format!("agent-tui-command-history-{}", std::process::id()));
     let mut app = test_app(&home);
+    app.session_path = Session::start(&app.sessions_dir, true, &app.cwd, "m").unwrap().display_path();
     std::fs::create_dir_all(home.join(".agents")).unwrap();
     app.editor.set("/code-mo");
     app.key(KeyCode::Enter.into());
@@ -418,7 +429,7 @@ fn a_permission_answer_carries_a_note_and_option_four_says_what_to_do_instead() 
     let allowed = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), enter], "use --release\nand keep logs");
     assert!(matches!(allowed, Ok(Decision::Allow)));
     let steering = app.steering.lock().unwrap().clone();
-    assert_eq!(steering.last().map(|(text, _)| text.as_str()), Some("Note on the tool call I approved: use --release\nand keep logs"));
+    assert_eq!(steering.last().map(|(text, ..)| text.as_str()), Some("Note on the tool call I approved: use --release\nand keep logs"));
 }
 
 #[test]
@@ -449,6 +460,7 @@ fn left_and_right_walk_between_the_shells_agents_and_sessions_pills() {
     assert!(matches!(app.panel, Some(Panel::Agents { row: 1 })));
     app.started_sessions.push(Peer {
         pid: 1,
+        private: false,
         session: "abc".into(),
         title: String::new(),
         cwd: "/repo".into(),
@@ -622,7 +634,7 @@ fn alt_up_keeps_the_draft_and_a_gap_in_the_images_does_not_panic() {
     std::fs::remove_dir_all(&home).ok();
     let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA"}, DROPPED_PATH: "/a.png"});
 
-    app.steering.lock().unwrap().push(("queued one".into(), Vec::new()));
+    app.steering.lock().unwrap().push(("queued one".into(), Vec::new(), None));
     app.editor.set("draft");
     app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
     assert_eq!(app.editor.text(), "draft\n\nqueued one");
@@ -636,7 +648,16 @@ fn alt_up_keeps_the_draft_and_a_gap_in_the_images_does_not_panic() {
     assert_eq!(steering[0].1, [Value::Null, json!({"type": "image", "source": image["source"]})]);
 
     app.images = vec![Value::Null, image.clone()];
-    assert_eq!(app.take_images("[Image #1] typed by hand, [Image #2]").len(), 1);
+    assert_eq!(app.take_images("[Image #1] typed by hand, [Image #2]").0.len(), 1);
+
+    app.editor.set("draft [Image #1]");
+    app.images = vec![image.clone()];
+    app.steering.lock().unwrap().push(("see [Image #1] [Image #2]".into(), vec![image.clone(), image.clone()], None));
+    app.queued_commands.push_back(("then [Image #1]".into(), vec![image], None));
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    assert_eq!(app.editor.text(), "draft [Image #1]\n\nsee [Image #2] [Image #3]\n\nthen [Image #4]");
+    assert_eq!(app.images.len(), 4);
+    assert!(app.queued_commands.is_empty() && app.steering.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -839,10 +860,21 @@ fn shown_marks_a_turn_that_ended_unseen_and_a_watched_background_task() {
     std::fs::create_dir_all(&cwd).unwrap();
     let (client, _) = crate::api::images::tests::fake_codex_client(&home, &[]);
     let settings = crate::settings::load(&home).unwrap();
-    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    std::fs::create_dir_all(home.join(".agents/serve")).unwrap();
     let agent = Agent::new(client, &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
-    let setup =
-        Setup { home: home.clone(), settings, thinking_flag: false, prompt: None, pick_session: false, startup_errors: Vec::new(), plugin_updates: Vec::new(), missing_cwd: None, placed: None };
+    let setup = Setup {
+        home: home.clone(),
+        settings,
+        trust_for_run: None,
+        thinking_flag: false,
+        prompt: None,
+        pick_session: false,
+        startup_errors: Vec::new(),
+        plugin_updates: Vec::new(),
+        missing_cwd: None,
+        placed: None,
+    };
     let mut app = App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0);
 
     app.working = Some(Instant::now());
@@ -859,6 +891,10 @@ fn shown_marks_a_turn_that_ended_unseen_and_a_watched_background_task() {
     app.terminals.lock().unwrap().start(&json!({"command": "sleep 30", "description": "gh pr checks 42 --watch"}), &app.cwd, None, &follow_ups).unwrap();
     app.publish_shown();
     assert_eq!((app.shown.state, app.shown.detail.as_str()), (crate::serve::State::Background, "gh pr checks 42 --watch"), "the turn ended but CI is watched");
+    app.session_path = None;
+    app.publish_shown();
+    let displayed = crate::serve::shown(&home, std::process::id());
+    assert_eq!((displayed.state, displayed.detail.as_str()), (crate::serve::State::Background, ""), "private task descriptions never reach the session listing");
     app.terminals.lock().unwrap().kill_all();
     std::fs::remove_dir_all(&home).ok();
 }
@@ -907,7 +943,13 @@ fn the_rewind_panel_asks_what_to_restore_and_restores_the_draft_only_with_the_co
     assert_eq!(pick(&mut app, 4), (true, String::new()), "never mind");
     app.push(Item::User("kept".into()));
     let shown = app.entries.len();
-    app.handle(Msg::Rewound { messages: Vec::new(), files: Some(RestoredFiles { restored: vec!["a.txt".into()], kept: Vec::new() }), entry: Some(0), scope: RewindScope::Code });
+    app.handle(Msg::Rewound {
+        messages: Vec::new(),
+        context_tokens: 0,
+        note: rewind_note(RewindScope::Code, Some(RestoredFiles { restored: vec!["a.txt".into()], kept: Vec::new() })),
+        entry: Some(0),
+        scope: RewindScope::Code,
+    });
     assert_eq!(app.entries.len(), shown + 1, "a code-only rewind keeps the transcript");
     assert!(matches!(&app.entries.last().unwrap().item, Item::System { text, .. } if text == "Kept the conversation and restored a.txt."));
 }
@@ -929,6 +971,9 @@ fn an_aborted_skill_prompt_comes_back_as_typed_not_expanded() {
     let mut app = test_app(&home);
     std::fs::remove_dir_all(&home).ok();
     app.push(Item::User("/skill:ci-speed a to?".into()));
+    let image = json!({"type":"image"});
+    app.restore_draft(RewindPoint { at: 0, text: "look".into(), images: vec![image.clone()] });
+    assert_eq!((app.editor.take().as_str(), std::mem::take(&mut app.images)), ("look [Image #1]", vec![image]));
     app.take_back(RewindPoint { at: 0, text: "<skill name=\"ci-speed\">body</skill>\n\na to?".into(), images: Vec::new() });
     assert_eq!(app.editor.text(), "/skill:ci-speed a to?");
     assert!(!app.entries.iter().any(|entry| matches!(entry.item, Item::User(_))));
@@ -969,12 +1014,33 @@ fn esc_with_queued_messages_aborts_but_keeps_the_prompt() {
     std::fs::remove_dir_all(&home).ok();
     app.push(Item::User("go".into()));
     app.working = Some(Instant::now());
-    app.steering.lock().unwrap().push(("then this".into(), Vec::new()));
+    app.steering.lock().unwrap().push(("then this".into(), Vec::new(), None));
 
     app.key(KeyEvent::from(KeyCode::Esc));
 
     assert!(app.abort.load(Ordering::Relaxed));
     assert!(!app.retract, "the prompt the steering builds on would go back to the editor");
+}
+
+#[test]
+fn reload_refuses_before_interrupting_an_unsaved_or_queued_turn() {
+    let home = std::env::temp_dir().join(format!("agent-tui-reload-guard-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.session_path = None;
+    app.working = Some(Instant::now());
+    assert!(app.check_reload().unwrap_err().contains("not saved"));
+    app.session_path = Some(home.join("session.jsonl").display().to_string());
+    app.queued_commands.push_back(("/help".into(), Vec::new(), None));
+    assert!(app.check_reload().unwrap_err().contains("Alt+Up"));
+    app.submit("/reload".into(), false);
+    assert!(!app.abort.load(Ordering::Relaxed));
+    assert_eq!(app.queued_commands.len(), 1);
+    app.queued_commands.clear();
+    app.steering.lock().unwrap().push(("wait for this".into(), Vec::new(), None));
+    assert!(app.check_reload().unwrap_err().contains("Alt+Up"));
+    app.steering.lock().unwrap().clear();
+    assert!(app.check_reload().is_ok());
 }
 
 #[test]
@@ -985,7 +1051,11 @@ fn reload_restarts_the_same_session_with_its_model_effort_mode_trust_and_starter
     (settings.model, settings.thinking, settings.permission_mode) = ("claude-opus-5-5".into(), "high".into(), Mode::FullAccess);
     settings.trusted_projects.push(crate::agent::prompt::trust_root(cwd).display().to_string());
 
-    let options = crate::parse_args(worker::reload_args("abc123", &settings, cwd, Some("studio:def456"), "Reloaded v1.2.3")).unwrap();
+    let root = crate::agent::prompt::trust_root(cwd);
+    for grant in [None, Some(Path::new("/another-repository"))] {
+        assert!(!crate::parse_args(worker::reload_args("abc123", &settings, cwd, grant, None, "")).unwrap().trust);
+    }
+    let options = crate::parse_args(worker::reload_args("abc123", &settings, cwd, Some(&root), Some("studio:def456"), "Reloaded v1.2.3")).unwrap();
 
     assert!(options.serve && options.trust);
     assert!(matches!(&options.resume, Some(crate::Resume::Id(id)) if id == "abc123"));
@@ -1006,14 +1076,14 @@ fn reload_mid_turn_interrupts_the_turn_and_runs_next() {
 
     assert!(app.abort.load(Ordering::Relaxed));
     assert!(app.queued_commands.is_empty());
-    assert!(matches!(app.deferred_commands.front(), Some(Command::Reload(_))));
+    assert!(matches!(app.deferred_commands.front(), Some(Command::Reload { .. })));
 }
 
 #[test]
 fn reload_keeps_the_server_while_a_message_typed_during_the_update_waits() {
     let home = std::env::temp_dir().join(format!("agent-tui-reload-waiting-{}", std::process::id()));
     let mut app = test_app(&home);
-    app.steering.lock().unwrap().push(("typed during the download".into(), Vec::new()));
+    app.steering.lock().unwrap().push(("typed during the download".into(), Vec::new(), None));
     app.handle(Msg::Reload(crate::process::command("true")));
     assert!(!app.quit && app.reload.is_none());
     app.steering.lock().unwrap().clear();
@@ -1381,7 +1451,7 @@ fn init_command_expands_builtin_prompt_and_memory_e_opens_external_editor() {
     app.typing_client = Some(1);
 
     app.submit("/init focus on tests".into(), false);
-    let Ok(Command::Prompt(prompt, _)) = sent_cmds.try_recv() else { panic!("/init sent no Prompt command") };
+    let Ok(Command::Prompt(prompt, ..)) = sent_cmds.try_recv() else { panic!("/init sent no Prompt command") };
     assert!(prompt.contains("AGENTS.md") && prompt.contains("focus on tests"), "{prompt}");
 
     // /memory -> Down to User instructions -> `e` asks the terminal to open the file in $EDITOR.
@@ -1551,4 +1621,107 @@ fn mcp_import_project_reloads_only_this_project_and_requires_approval() {
     assert_eq!(saved, json!({"mcpServers":{"tools":{"command":"tools","cwd":"bin"}}}));
     assert!(!home.join(".agents/mcp.json").exists());
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn startup_keeps_the_first_keys_and_literal_cursor_text() {
+    let mut out = Vec::new();
+    setup_screen(&mut out).unwrap();
+    assert!(!out.windows(4).any(|s| s == b"\x1b[6n"));
+    let home = std::env::temp_dir().join(format!("agent-terminal-{}", std::process::id()));
+    let mut app = test_app(&home);
+    app.frame(90, 25);
+    assert!(app.editor.text().is_empty());
+    app.key(KeyCode::Char('界').into());
+    app.paste("[5;2R");
+    assert_eq!(app.editor.text(), "界[5;2R");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn memory_lists_the_snapshot_and_grants_only_the_selected_import() {
+    let home = std::env::temp_dir().join(format!("agent-panel-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("CLAUDE.md"), "@skill.md").unwrap();
+    std::fs::write(home.join("skill.md"), "skill body").unwrap();
+    let mut app = test_app(&home);
+    std::fs::remove_file(home.join("CLAUDE.md")).unwrap();
+    app.open_memory();
+    for _ in 0..15 {
+        app.key(KeyCode::Down.into());
+    }
+    app.key(KeyCode::Enter.into());
+    app.key(KeyCode::Down.into());
+    let screen = app.frame(120, 30).0.iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("needs approval") && screen.contains("skill.md") && screen.contains("CLAUDE.md"), "{screen}");
+    app.key(KeyCode::Char('a').into());
+    assert_eq!(app.instructions.lock().unwrap().approval_count(), 1);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn mcp_panel_shows_sources_and_keeps_connection_values_hidden() {
+    let home = std::env::temp_dir().join(format!("agent-mcp-{}", std::process::id()));
+    let app = test_app(&home);
+    let screen = || app.mcp_panel(&0, &false, 120).iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen().contains("Checked ~/.agents/mcp.json"));
+    std::fs::write(app.cwd.join(".mcp.json"), r#"{"mcpServers":{"playwright":{"command":"npx","args":["private-argument"],"env":{"TOKEN":"private-token"}}}}"#).unwrap();
+    app.mcp.sync(&[], &[]);
+    let shown = screen();
+    assert!(shown.contains("playwright") && shown.contains(".mcp.json") && shown.contains("space to approve"), "{shown}");
+    assert!(!shown.contains("private-"));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn mcp_panel_shows_project_errors_alongside_personal_servers_and_redacts_http_targets() {
+    let home = std::env::temp_dir().join(format!("agent-review-mcp-{}", std::process::id()));
+    let app = test_app(&home);
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    let config = json!({"mcpServers":{
+        "personal":{"url":"https://user:private-password@example.org/private-path?key=private-value","enabled":false},
+        "other":{"url":"https://example.net/private-path?key=private-value","enabled":false}
+    }});
+    std::fs::write(home.join(".agents/mcp.json"), config.to_string()).unwrap();
+    std::fs::write(app.cwd.join(".mcp.json"), "{").unwrap();
+    app.mcp.sync(&[], &[]);
+    let screen = app.mcp_panel(&0, &false, 120).iter().map(text).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("personal") && screen.contains("example.net") && screen.contains(".mcp.json") && screen.contains("EOF"), "{screen}");
+    assert!(!screen.contains("private-") && !screen.contains("user:"), "{screen}");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn clipboard_requests_follow_the_typing_terminal_and_number_only_successful_images() {
+    let home = std::env::temp_dir().join(format!("agent-tui-clipboard-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (a, first) = server::Client::fake(1);
+    let (b, second) = server::Client::fake(2);
+    app.add_client(a);
+    app.add_client(b);
+    let requests = |lines: &mpsc::Receiver<String>| {
+        lines.try_iter().filter_map(|s| serde_json::from_str::<Value>(&s).ok()).filter(|v| v.get("paste_image").is_some() || v.get("copy").is_some()).collect::<Vec<_>>()
+    };
+    let paste = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL);
+    app.input(1, Input::Key(paste));
+    assert_eq!(requests(&first), [json!({"paste_image":true})]);
+    assert!(requests(&second).is_empty());
+    app.handle(Msg::Image { id: 1, paste: None, image: Err("No image in the clipboard".into()) });
+    assert_eq!(app.hint.as_ref().unwrap().0, "No image in the clipboard");
+    assert!(app.editor.is_empty());
+    for _ in 0..2 {
+        app.input(2, Input::Key(paste));
+        assert_eq!(requests(&second), [json!({"paste_image":true})]);
+        let image = wire::decode_image(&json!({"data":crate::image::base64(&crate::image::tests::PIXEL)}));
+        app.handle(Msg::Image { id: 2, paste: None, image });
+    }
+    assert_eq!(app.editor.text(), "[Image #1] [Image #2] ");
+    app.input(1, Input::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)));
+    assert!(requests(&first).is_empty());
+    app.copy_selection("zażółć");
+    assert_eq!(requests(&first), [json!({"copy":"zażółć"})]);
+    assert!(requests(&second).is_empty());
+    app.handle(Msg::TerminalCopied);
+    assert_eq!(app.hint.as_ref().unwrap().0, "Copied selection");
 }

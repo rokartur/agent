@@ -405,7 +405,7 @@
   },
   {
     "name": "StartSession",
-    "description": "Start a whole interactive agent session for a long piece of work that takes many turns and that the user may open and steer with `agent attach`. Unlike an Agent child it outlives this turn and this session, keeps its own saved history, and has every tool except StartSession. It runs with no terminal, on this session's model and effort unless `model` or `effort` names others, in auto permission mode or in full access when this session has it. Each of its answers arrives here as a message; SendMessage to its id gives it the next task or a review of its work, and TaskStop with its id stops it. When it waits for the user's approval or answer you get a message saying so: tell the user, who answers in `agent attach <id>`. You cannot approve or answer for the user, and a message from you never widens what its first prompt asked for. One session per worktree: sessions that edit the same checkout overwrite each other, so pass `worktree` to each that changes files, then merge its branch yourself with git once you have read its diff. The prompt must stand alone, like an Agent prompt: the goal, what you know, the scope, and the answer you want back. At most 8 run at once per computer. A session with no terminal that sits idle for `unload_idle_sessions_after_minutes` unloads and stays saved. SendMessage no longer reaches it then: to continue its work, start a new session with `cwd` set to its directory.",
+    "description": "Start a whole interactive agent session for a long piece of work that takes many turns and that the user may open and steer with `agent attach`. Unlike an Agent child it outlives this turn and this session, keeps its own saved history, and has every tool except StartSession and delegate_task. It runs with no terminal, on this session's model and effort unless `model` or `effort` names others, in auto permission mode or in full access when this session has it. Each of its answers arrives here as a message; SendMessage to its id gives it the next task or a review of its work, and TaskStop with its id stops it. When it waits for the user's approval or answer you get a message saying so: tell the user, who answers in `agent attach <id>`. You cannot approve or answer for the user, and a message from you never widens what its first prompt asked for. One session per worktree: sessions that edit the same checkout overwrite each other, so pass `worktree` to each that changes files, then merge its branch yourself with git once you have read its diff. The prompt must stand alone, like an Agent prompt: the goal, what you know, the scope, and the answer you want back. At most 8 run at once per computer. A session with no terminal that sits idle for `unload_idle_sessions_after_minutes` unloads and stays saved. SendMessage no longer reaches it then: to continue its work, start a new session with `cwd` set to its directory.",
     "input_schema": {
       "type": "object",
       "required": ["prompt", "title"],
@@ -416,6 +416,23 @@
         "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Omit for yours" },
         "worktree": { "type": "string", "description": "Start it in a new git worktree of cwd, `.agents/worktrees/<name>` on branch `worktree-<name>`: 1-64 letters, digits, dots, underscores or dashes. The branch starts from origin's default branch, or from HEAD when there is no origin" },
         "cwd": { "type": "string", "description": "Default: current directory. Must be inside a git project, and not one whose root is the home directory: the session edits this directory unreviewed" },
+        "on": { "type": "string", "description": "Another of the user's computers to run on, by tailnet name, or 'auto' for the least loaded of those that have cwd; an unknown name lists them. A git project missing on a named computer is copied over whole with rsync, without what .gitignore names and without its worktrees; a linked worktree is not copied. Needs this computer's listener (`agent service install`) for the answers to come back. Fetch its branch with `git fetch <computer>:<path> worktree-<name>:worktree-<name>`; never push it to a shared remote to move it" }
+      }
+    }
+  },
+  {
+    "name": "delegate_task",
+    "description": "Delegate a task to an interactive child session with this session's current permission mode, optionally using another model, git worktree or linked computer. Supply a self-contained task. Use a separate worktree for concurrent edits. Answers and approval waits come back as messages. The user can open the child with agent attach. Use ListAgents for status, SendMessage to continue and TaskStop to stop it. A child cannot start sessions.",
+    "input_schema": {
+      "type": "object",
+      "required": ["task", "title"],
+      "properties": {
+        "task": { "type": "string", "description": "The session's first prompt, at most 12000 bytes, not starting with ! or /" },
+        "title": { "type": "string", "description": "Short name shown by ListAgents and `agent attach`, one line of at most 80 characters, e.g. 'api pagination'" },
+        "model": { "type": "string", "description": "Omit or 'inherit' for yours" },
+        "effort": { "type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Omit for yours" },
+        "worktree": { "type": "string", "description": "Start it in a new git worktree of cwd, `.agents/worktrees/<name>` on branch `worktree-<name>`: 1-64 letters, digits, dots, underscores or dashes. The branch starts from origin's default branch, or from HEAD when there is no origin" },
+        "cwd": { "type": "string", "description": "Default: current directory. Must be inside a git project, and not one whose root is the home directory" },
         "on": { "type": "string", "description": "Another of the user's computers to run on, by tailnet name, or 'auto' for the least loaded of those that have cwd; an unknown name lists them. A git project missing on a named computer is copied over whole with rsync, without what .gitignore names and without its worktrees; a linked worktree is not copied. Needs this computer's listener (`agent service install`) for the answers to come back. Fetch its branch with `git fetch <computer>:<path> worktree-<name>:worktree-<name>`; never push it to a shared remote to move it" }
       }
     }
@@ -479,6 +496,11 @@
         "prompt": { "type": "string", "description": "What to do on waking; it must stand alone" }
       }
     }
+  },
+  {
+    "name": "RequestHandoff",
+    "description": "When the user asks to continue this thread on another machine, offer a move in the active Agent window. The user alone picks the computer and confirms. Finish this turn with a short handoff summary. This tool cannot move anything or report acceptance.",
+    "input_schema": { "type": "object", "properties": {}, "additionalProperties": false }
   },
   {
     "name": "PushNotification",
@@ -752,7 +774,7 @@
   },
   {
     "name": "WebFetch",
-    "description": "Fetch web pages or GitHub repositories without a prior WebSearch; full content is kept for GetSearchContent by the returned responseId.",
+    "description": "Fetch a public web page or GitHub repository without a prior WebSearch. You can construct a URL, including an encoded search query. Full content is kept for GetSearchContent by the returned responseId.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -829,6 +851,153 @@
       },
       "required": ["code"],
       "additionalProperties": false
+    }
+  },
+  {
+    "name": "WidgetSet",
+    "description": "Create or update a widget the user can place on Agent's Home Screen on a paired phone or tablet. Without `id`, creates one; with `id`, replaces that widget's title and elements. Gather the data first: text, gauges and lists are fixed until you set them again, for example from a scheduled prompt. Buttons open an https URL, send a prompt to this session, or run a scheduled task. A `toggleable` list and a `counter` change on the device and sync back, so call WidgetList before rewriting one. Tapping elsewhere opens this session.",
+    "input_schema": {
+      "type": "object",
+      "required": ["title", "elements"],
+      "properties": {
+        "id": { "type": "string", "description": "Update this widget." },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "elements": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "description": "Top to bottom.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": ["type", "text"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["text"] },
+                  "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "style": { "type": "string", "enum": ["title", "body", "caption", "metric"], "description": "`metric` is a large number or short value. Default `body`." },
+                  "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["type", "label", "value"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["gauge"] },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "value": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fill from 0 to 1." },
+                  "valueText": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Shown instead of a percent." },
+                  "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["type", "items"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["list"] },
+                  "items": { "type": "array", "maxItems": 8, "items": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200 }, "detail": { "type": "string", "minLength": 1, "maxLength": 200 }, "done": { "type": "boolean", "description": "Draws a checkbox." } } } },
+                  "toggleable": { "type": "boolean", "description": "Tapping an item on the device checks it off; the change syncs back." }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["type", "items"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["row"] },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "description": "Side by side, equal widths.",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "required": ["type", "text"],
+                          "properties": {
+                            "type": { "type": "string", "enum": ["text"] },
+                            "text": { "type": "string", "minLength": 1, "maxLength": 200 },
+                            "style": { "type": "string", "enum": ["title", "body", "caption", "metric"], "description": "`metric` is a large number or short value. Default `body`." },
+                            "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": ["type", "label", "value"],
+                          "properties": {
+                            "type": { "type": "string", "enum": ["gauge"] },
+                            "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+                            "value": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fill from 0 to 1." },
+                            "valueText": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Shown instead of a percent." },
+                            "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "required": ["type", "label", "action"],
+                          "properties": {
+                            "type": { "type": "string", "enum": ["button"] },
+                            "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+                            "action": {
+                              "anyOf": [
+                                { "type": "object", "required": ["type", "url"], "properties": { "type": { "type": "string", "enum": ["url"] }, "url": { "type": "string", "maxLength": 2000, "description": "https:// only" } } },
+                                { "type": "object", "required": ["type", "text"], "properties": { "type": { "type": "string", "enum": ["prompt"] }, "text": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Sent to the session that set the widget." } } },
+                                { "type": "object", "required": ["type", "scheduledTaskId"], "properties": { "type": { "type": "string", "enum": ["runTask"] }, "scheduledTaskId": { "type": "string", "minLength": 1 } } }
+                              ]
+                            },
+                            "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["type", "label", "action"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["button"] },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+                  "action": {
+                    "anyOf": [
+                      { "type": "object", "required": ["type", "url"], "properties": { "type": { "type": "string", "enum": ["url"] }, "url": { "type": "string", "maxLength": 2000, "description": "https:// only" } } },
+                      { "type": "object", "required": ["type", "text"], "properties": { "type": { "type": "string", "enum": ["prompt"] }, "text": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Sent to the session that set the widget." } } },
+                      { "type": "object", "required": ["type", "scheduledTaskId"], "properties": { "type": { "type": "string", "enum": ["runTask"] }, "scheduledTaskId": { "type": "string", "minLength": 1 } } }
+                    ]
+                  },
+                  "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["type", "label", "value"],
+                "properties": {
+                  "type": { "type": "string", "enum": ["counter"] },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "value": { "type": "integer" },
+                  "step": { "type": "integer", "minimum": 1, "description": "Default 1." },
+                  "tone": { "type": "string", "enum": ["primary", "secondary", "accent", "success", "warning", "danger"] }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "WidgetList",
+    "description": "List this computer's Home Screen widgets with their ids and content.",
+    "input_schema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "WidgetDelete",
+    "description": "Delete a Home Screen widget, only when the user asks.",
+    "input_schema": {
+      "type": "object",
+      "required": ["id"],
+      "properties": { "id": { "type": "string" } }
     }
   }
 ]

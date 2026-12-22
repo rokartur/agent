@@ -34,11 +34,15 @@ pub fn bearer(home: &Path, url: &str, rejected: Option<&str>) -> Result<Option<S
         let Some(refresh) = entry["refresh"].as_str() else { return Ok(entry["access"].as_str().map(String::from)) };
         let client_id = entry["client_id"].as_str().unwrap_or_default();
         let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client_id), ("resource", url)];
-        if let Some(secret) = entry["client_secret"].as_str() {
+        let secret = client_secret(home, url, &entry)?;
+        if let Some(secret) = secret.as_deref() {
             fields.push(("client_secret", secret));
         }
         let endpoint = entry["token_endpoint"].as_str().ok_or(format!("The stored login has no token endpoint. {LOG_IN_AGAIN}"))?;
-        let answer = post(endpoint, "application/x-www-form-urlencoded", &form(&fields)).map_err(|e| format!("Refreshing the login failed: {e} {LOG_IN_AGAIN}"))?;
+        if (entry["client_secret_env"].is_string() || entry["client_secret_ref"].is_string()) && origin(url) != origin(endpoint) {
+            return Err("The confidential client requires a same-origin token endpoint.".into());
+        }
+        let answer = post(endpoint, "application/x-www-form-urlencoded", &form(&fields)).map_err(|_| format!("Refreshing the login failed. {LOG_IN_AGAIN}"))?;
         let updated = with_tokens(entry, &answer)?;
         let access = updated["access"].as_str().map(String::from);
         store.insert(url.into(), updated);
@@ -54,6 +58,75 @@ pub fn logged_in(store: &Map<String, Value>, url: &str) -> bool {
 
 /// Runs the browser login for the server at `url` and stores its tokens.
 pub fn login(home: &Path, url: &str, abort: &AtomicBool) -> Result<(), String> {
+    authorize(home, url, abort, None, None)
+}
+
+/// ADE starts a separate process with a private stdin. No token, redirect or client secret goes on the command line.
+pub(crate) fn login_stdio() -> Result<(), String> {
+    use std::io::{BufRead, Read};
+    let home = crate::home()?;
+    let mut name = String::new();
+    std::io::stdin().lock().take(4096).read_line(&mut name).map_err(|_| "Cannot read the server name.")?;
+    let (name, expected_url): (String, String) = serde_json::from_str(&name).map_err(|_| "Choose a server.")?;
+    let path = home.join(".agents/mcp.json");
+    let file: Value = serde_json::from_slice(&std::fs::read(path).map_err(|_| "Cannot read global MCP settings.")?).map_err(|_| "Invalid MCP settings.")?;
+    let entry = &file["mcpServers"][&name];
+    let url = entry["url"].as_str().ok_or("Choose a global HTTP server.")?;
+    if url != expected_url || entry["enabled"] == false || !entry["command"].is_null() || url.contains(['#', '@', '?', '$', '\\']) || url.chars().any(char::is_whitespace) {
+        return Err("Use an enabled HTTP server with a plain URL.".into());
+    }
+    Endpoints { authorization: url.into(), token: url.into(), registration: None }.check()?;
+    let mut client = custom_client(&entry["oauth"])?;
+    if let Some(client) = client.as_mut().filter(|c| c["client_secret_ref"].is_string()) {
+        client["client_server"] = name.into();
+        client_secret(&home, url, client)?;
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if std::io::stdin().lock().take(8193).read_line(&mut line).is_ok() && line.ends_with('\n') && line.len() <= 8192 {
+            let _ = tx.send(line.trim().into());
+        }
+    });
+    authorize(&home, url, &AtomicBool::new(false), client, Some(&rx)).map_err(|_| "MCP sign-in did not finish.".into())
+}
+
+// Keep only the reference for a user-supplied OAuth client. Dynamic registrations
+// issued by the server retain the existing token-store format.
+fn client_secret(home: &Path, url: &str, client: &Value) -> Result<Option<String>, String> {
+    if let Some(handle) = client["client_secret_ref"].as_str() {
+        let name = client["client_server"].as_str().ok_or("Missing MCP server name.")?;
+        let id = client["client_id"].as_str().ok_or("Missing MCP client ID.")?;
+        return super::vault::read(home, None, name, url, &format!("oauth:{id}"), handle).map(Some);
+    }
+    match client["client_secret_env"].as_str() {
+        Some(key) => std::env::var(key).ok().filter(|v| !v.is_empty()).map(Some).ok_or_else(|| "Missing client secret.".into()),
+        None => Ok(client["client_secret"].as_str().map(String::from)),
+    }
+}
+
+fn custom_client(oauth: &Value) -> Result<Option<Value>, String> {
+    if oauth.is_null() {
+        return Ok(None);
+    }
+    let id = oauth["clientId"].as_str().map(str::trim).filter(|v| !v.is_empty()).ok_or("Missing MCP client ID.")?;
+    let mut client = json!({"client_id":id});
+    if let Some(raw) = oauth.get("clientSecret") {
+        if let Some(handle) = raw.as_str().filter(|value| value.starts_with("ade-secret:")) {
+            client["client_secret_ref"] = handle.into();
+            return Ok(Some(client));
+        }
+        let key = raw
+            .as_str()
+            .and_then(|v| v.strip_prefix("${"))
+            .and_then(|v| v.strip_suffix('}'))
+            .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            .ok_or("Use an environment variable for the MCP client secret.")?;
+        client["client_secret_env"] = key.into();
+    }
+    Ok(Some(client))
+}
+fn authorize(home: &Path, url: &str, abort: &AtomicBool, client: Option<Value>, paste: Option<&std::sync::mpsc::Receiver<String>>) -> Result<(), String> {
     let www_authenticate = challenge(url);
     // MCP 2025-06-18: the 401's `resource_metadata` comes first, then the well-known locations.
     let resource_urls = auth_param(&www_authenticate, "resource_metadata").map_or_else(|| metadata_urls(url, "oauth-protected-resource"), |found| vec![found]);
@@ -65,7 +138,15 @@ pub fn login(home: &Path, url: &str, abort: &AtomicBool) -> Result<(), String> {
 
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Cannot listen for the login callback: {e}"))?;
     let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr().map_err(|e| e.to_string())?.port());
-    let client = register(&endpoints, &redirect)?;
+    let client = match client {
+        Some(client) => {
+            if (client["client_secret_env"].is_string() || client["client_secret_ref"].is_string()) && origin(url) != origin(&endpoints.token) {
+                return Err("The confidential client requires a same-origin token endpoint.".into());
+            }
+            client
+        }
+        None => register(&endpoints, &redirect)?,
+    };
     let (verifier, challenge) = pkce();
     let state = random_hex(16);
     let scope = auth_param(&www_authenticate, "scope").or_else(|| resource.as_ref().map(scopes)).unwrap_or_default();
@@ -74,10 +155,14 @@ pub fn login(home: &Path, url: &str, abort: &AtomicBool) -> Result<(), String> {
         &endpoints.authorization,
         &[("client_id", client_id), ("redirect_uri", &redirect), ("code_challenge", &challenge), ("state", &state), ("resource", url), ("scope", &scope)],
     ));
-    let code = callback_code(&listener, "/callback?", &state, abort)?;
+    let code = match paste {
+        Some(rx) => crate::api::oauth::callback_with_paste(&listener, "/callback?", &state, abort, Some(rx))?,
+        None => callback_code(&listener, "/callback?", &state, abort)?,
+    };
 
     let mut fields = vec![("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", &redirect), ("client_id", client_id), ("code_verifier", &verifier), ("resource", url)];
-    if let Some(secret) = client["client_secret"].as_str() {
+    let secret = client_secret(home, url, &client)?;
+    if let Some(secret) = secret.as_deref() {
         fields.push(("client_secret", secret));
     }
     let answer = post(&endpoints.token, "application/x-www-form-urlencoded", &form(&fields))?;
@@ -406,5 +491,32 @@ mod tests {
         assert!(token.unwrap_err().contains("mcp-auth.json is broken"));
         assert!(saved.is_err());
         assert_eq!(text, "{\"https://x/mcp\": {\"acc");
+    }
+}
+
+#[cfg(test)]
+mod desktop_oauth_tests {
+    use super::*;
+    #[test]
+    fn desktop_oauth_clients_do_not_accept_inline_credentials() {
+        assert_eq!(custom_client(&Value::Null).unwrap(), None);
+        assert_eq!(custom_client(&json!({"clientId":"id"})).unwrap(), Some(json!({"client_id":"id"})));
+        assert_eq!(custom_client(&json!({"clientId":"id","clientSecret":"${MCP_FIXTURE}"})).unwrap(), Some(json!({"client_id":"id","client_secret_env":"MCP_FIXTURE"})));
+        assert!(custom_client(&json!({"clientId":"id","clientSecret":"not-a-reference"})).is_err());
+        assert!(custom_client(&json!({"clientSecret":"secret"})).is_err());
+    }
+    #[test]
+    fn desktop_oauth_checks_the_entire_redirect_and_state() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let expected = format!("http://{}/callback?", listener.local_addr().unwrap());
+        let check = |input: String| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            tx.send(input).unwrap();
+            crate::api::oauth::callback_with_paste(&listener, "/callback?", "nonce", &AtomicBool::new(false), Some(&rx))
+        };
+        assert!(check("http://localhost/callback?state=nonce&code=ok".into()).is_err());
+        assert!(check(format!("{expected}state=different&code=ok")).is_err());
+        assert!(check(format!("{expected}state=nonce&state=nonce&code=x")).is_err());
+        assert_eq!(check(format!("{expected}state=nonce&code=ok")).unwrap(), "ok");
     }
 }

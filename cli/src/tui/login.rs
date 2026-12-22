@@ -185,7 +185,7 @@ impl Login {
 
     /// An exchange ended. Tokens move on to naming the account; after Esc, or from an older /login, the result is dropped.
     pub fn finished(&mut self, provider: &'static str, exchange_cancel: &Arc<AtomicBool>, result: Result<Tokens, String>) -> Result<(), String> {
-        if !matches!(self, Login::Waiting { cancel, .. } | Login::PasteCode { cancel, .. } if Arc::ptr_eq(cancel, exchange_cancel)) {
+        if exchange_cancel.load(Ordering::Relaxed) || !matches!(self, Login::Waiting { cancel, .. } | Login::PasteCode { cancel, .. } if Arc::ptr_eq(cancel, exchange_cancel)) {
             return Ok(());
         }
         let name = match provider {
@@ -201,7 +201,7 @@ impl Login {
     /// Shows the device code, opens its sign-in page and polls until the user approves it.
     pub fn device(&mut self, start_cancel: &Arc<AtomicBool>, device: Device) -> Action {
         let Login::Waiting { cancel, url, code } = self else { return Action::None };
-        if !Arc::ptr_eq(cancel, start_cancel) {
+        if start_cancel.load(Ordering::Relaxed) || !Arc::ptr_eq(cancel, start_cancel) {
             return Action::None;
         }
         oauth::open_browser(&device.verification_uri);
@@ -460,6 +460,35 @@ mod tests {
         assert!(!login.ask_overwrite(&saved));
         let Action::Save(account) = login.key(KeyCode::Enter.into()) else { panic!("expected a save") };
         assert_eq!(account.name, "work");
+    }
+
+    #[test]
+    fn both_login_kinds_show_empty_results_and_escape_cancels_the_device_exchange() {
+        let render = |login: &Login| login.render(100, 10).iter().flatten().map(|s| s.text.as_str()).collect::<String>();
+        for index in 0..=1 {
+            let mut login = Login::Kind { index, providers: vec![] };
+            login.key(KeyCode::Enter.into());
+            login.paste("no such method xyz");
+            assert!(render(&login).contains("No matching login methods."));
+            assert!(matches!(login.key(KeyCode::Enter.into()), Action::None));
+            login.key(KeyCode::Esc.into());
+            assert!(matches!(login,Login::Kind{index:i,..} if i==index));
+        }
+        for (search, expected) in [("GitHub", copilot::PROVIDER), ("Grok", xai::PROVIDER)] {
+            let mut login = Login::Kind { index: 0, providers: vec![] };
+            login.key(KeyCode::Enter.into());
+            login.paste(search);
+            let Action::StartDevice { provider, cancel } = login.key(KeyCode::Enter.into()) else { panic!("device sign-in") };
+            assert_eq!(provider, expected);
+            if let Login::Waiting { code, .. } = &mut login {
+                *code = Some("EXAMPLE".into());
+            }
+            assert!(render(&login).contains("Enter this code on the sign-in page"));
+            assert!(matches!(login.key(KeyCode::Esc.into()), Action::Close));
+            assert!(cancel.load(Ordering::Relaxed));
+            assert!(login.finished(provider, &cancel, Err("late response".into())).is_ok());
+            assert!(matches!(login, Login::Waiting { .. }));
+        }
     }
 
     #[test]

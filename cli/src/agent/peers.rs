@@ -29,6 +29,7 @@ pub struct Peer {
     pub pid: u32,
     pub session: String,
     pub title: String,
+    pub private: bool,
     pub cwd: String,
     pub busy: bool,
     /// The address of the session that started this one with StartSession, or empty.
@@ -117,9 +118,20 @@ fn receive(stream: &Stream, follow_ups: &Mutex<Vec<FollowUp>>, subscribers: &Mut
 
 impl Inbox {
     /// Rewrites the card ListAgents reads; called when a turn starts and ends.
-    pub fn describe(&self, session: &str, first_session: &str, title: &str, cwd: &Path, busy: bool, started_by: Option<&str>) {
-        let card = json!({"pid": self.pid, "session": session, "first_session": first_session, "title": title, "cwd": cwd, "busy": busy, "started_by": started_by});
-        let _ = std::fs::write(self.dir.join(format!("{}.json", self.pid)), card.to_string());
+    pub fn describe(&self, session: &str, first_session: &str, public_title: Option<&str>, cwd: &Path, busy: bool, started_by: Option<&str>) {
+        // This card and remote listings are files. A private session advertises its id to attach
+        // without leaving its user-supplied or generated title in either place.
+        let mut card = json!({"pid": self.pid, "session": session, "first_session": first_session, "title": public_title.unwrap_or_default(), "cwd": cwd, "busy": busy, "started_by": started_by});
+        if public_title.is_none() {
+            card["private"] = json!(true);
+        }
+        // Moved into place: a reader of a half-written card would take this live session for one that is gone.
+        let (path, temporary) = (self.dir.join(format!("{}.json", self.pid)), self.dir.join(format!("{}.tmp", self.pid)));
+        let card = card.to_string();
+        if std::fs::write(&temporary, &card).and_then(|()| std::fs::rename(&temporary, &path)).is_err() {
+            let _ = std::fs::remove_file(&temporary);
+            let _ = std::fs::write(&path, card);
+        }
     }
 
     /// The turn ended: one notice to each session that asked for it.
@@ -148,6 +160,15 @@ impl Drop for Inbox {
 
 /// The other live sessions; cards of exited processes are removed.
 pub fn list(home: &Path) -> Vec<Peer> {
+    list_cards(home, false)
+}
+
+/// A CLI card represents a live process. ADE also advertises its saved, inactive threads.
+pub(crate) fn active(home: &Path) -> Vec<Peer> {
+    list_cards(home, true)
+}
+
+fn list_cards(home: &Path, active_only: bool) -> Vec<Peer> {
     let dir = dir(home);
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut peers = Vec::new();
@@ -159,18 +180,24 @@ pub fn list(home: &Path) -> Vec<Peer> {
         if !crate::process::alive(pid) {
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(dir.join(format!("{pid}.sock")));
+            let _ = std::fs::remove_file(dir.join(format!("{pid}.tmp")));
             continue;
         }
         let Some(card) = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { continue };
         // ADE's card lists each of its threads, all behind its one socket.
         let socket = card["socket"].as_str().map_or_else(|| dir.join(format!("{pid}.sock")), PathBuf::from);
         let sessions = card["sessions"].as_array().cloned().unwrap_or_else(|| vec![card.clone()]);
+        let only_busy = active_only && card["sessions"].is_array();
         for card in sessions {
+            if only_busy && card["busy"] != true {
+                continue;
+            }
             let text = |key: &str| card[key].as_str().unwrap_or_default().to_string();
             peers.push(Peer {
                 pid,
                 session: text("session"),
                 title: text("title"),
+                private: card["private"] == true,
                 cwd: text("cwd"),
                 busy: card["busy"] == true,
                 started_by: text("started_by"),
@@ -234,10 +261,19 @@ mod tests {
         let home = std::env::temp_dir().join(format!("agent-peers-{}", std::process::id()));
         let follow_ups = Arc::new(Mutex::new(Vec::new()));
         let inbox = open(&home, &follow_ups).unwrap();
-        inbox.describe("abc123", "abc123", "api", Path::new("/repo"), true, None);
+        inbox.describe("abc123", "abc123", Some("api"), Path::new("/repo"), true, None);
         // list() skips this process, so build the peer as find would.
-        let peer =
-            Peer { pid: inbox.pid, session: "abc123".into(), title: "api".into(), cwd: "/repo".into(), busy: true, started_by: String::new(), first_session: String::new(), socket: inbox.socket() };
+        let peer = Peer {
+            pid: inbox.pid,
+            session: "abc123".into(),
+            title: "api".into(),
+            private: false,
+            cwd: "/repo".into(),
+            busy: true,
+            started_by: String::new(),
+            first_session: String::new(),
+            socket: inbox.socket(),
+        };
         let sent = send(&peer, "other", Path::new("/elsewhere"), "the schema changed", Some(&inbox.socket())).unwrap();
         assert!(sent.starts_with("Sent to session abc123 in /repo."), "{sent}");
         let text = follow_ups.lock().unwrap()[0].text.clone();
@@ -246,6 +282,37 @@ mod tests {
         assert_eq!(follow_ups.lock().unwrap()[1].text, "Session abc123 (/repo) went idle.");
         let huge = "x".repeat(MAX_MESSAGE_CHARS + 1);
         assert_eq!(send(&peer, "other", Path::new("/e"), &huge, None).unwrap_err(), "Not sent: message too large for cross-session delivery.");
+        drop(inbox);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_card_being_rewritten_always_reads_whole() {
+        let home = std::env::temp_dir().join(format!("agent-peers-rewrite-{}", std::process::id()));
+        let inbox = open(&home, &Arc::default()).unwrap();
+        let describe = |busy| inbox.describe("abc123", "abc123", Some("api"), Path::new("/repo"), busy, None);
+        describe(false);
+        let card = dir(&home).join(format!("{}.json", inbox.pid));
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut torn = Vec::new();
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(text) = std::fs::read_to_string(&card)
+                        && serde_json::from_str::<Value>(&text).is_err()
+                    {
+                        torn.push(text);
+                    }
+                }
+                torn
+            });
+            for turn in 0..2000 {
+                describe(turn % 2 == 0);
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(reader.join().unwrap(), Vec::<String>::new());
+        });
+        assert!(!dir(&home).join(format!("{}.tmp", inbox.pid)).exists());
         drop(inbox);
         std::fs::remove_dir_all(&home).unwrap();
     }

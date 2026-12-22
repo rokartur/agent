@@ -75,6 +75,7 @@ impl Agent {
             thinking: self.effort.clone(),
             mode,
             parent_session: self.session.id.clone(),
+            private: self.session.path.is_none(),
             explore: false,
             account: provider.and_then(|provider| Some(format!("{provider}={}", self.client.account(&provider)?.0))),
             extra_dirs: self.extra_dirs.clone(),
@@ -184,7 +185,8 @@ impl Agent {
         if is_error {
             ran[number - 1].push_str(FAILED);
         }
-        blocks.extend(content.as_array().into_iter().flatten().filter(|block| block["type"] != "text").cloned());
+        // The script gets an answer's text; where its attachments are goes to the model alone.
+        blocks.extend(content.as_array().into_iter().flatten().filter(|block| block["type"] != "text" || super::answer_files::is_attachment(block)).cloned());
         Ok(if is_error { Err(output) } else { Ok(output) })
     }
 
@@ -249,7 +251,7 @@ impl Agent {
     /// Never StartSession: auto mode runs a reviewed script's calls unreviewed, and its prompt is the new session's user request.
     fn offers_to_script(&self, name: &str) -> bool {
         let (_, offered) = self.system_and_tools();
-        !["Code", "StartSession"].contains(&name) && offered.as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+        !["Code", "StartSession", "delegate_task", "RequestHandoff"].contains(&name) && offered.as_array().is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
     }
 }
 
@@ -338,6 +340,15 @@ mod tests {
 
     fn run(agent: &mut Agent, code: &str) -> Result<String, String> {
         agent.code("c1", &json!({"code": code}), &mut |_| {})
+    }
+
+    #[test]
+    fn scripts_only_reach_host_services_through_the_tools() {
+        let (mut agent, home) = agent("host-services");
+        let globals = run(&mut agent, "return [typeof require, typeof process, typeof fetch, typeof setTimeout, typeof Bun, typeof Deno].join(',')").unwrap();
+        assert_eq!(globals, "undefined,undefined,undefined,undefined,undefined,undefined");
+        assert!(run(&mut agent, "import fs from 'node:fs'; return fs").is_err());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[cfg(unix)]

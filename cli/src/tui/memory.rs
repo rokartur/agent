@@ -3,8 +3,12 @@ use crate::agent::{memory::Directories, prompt};
 use crate::settings::ContextSource;
 use std::{fs, io};
 
+pub(super) mod window;
+
 enum Target {
     Toggle,
+    Sources,
+    Source(prompt::Source),
     File(PathBuf),
     Folder(PathBuf),
 }
@@ -56,6 +60,7 @@ impl Page {
                 entries.push((format!("{scope} memory folder"), Target::Folder(path.to_owned())));
             }
         }
+        entries.push(("Instruction sources".into(), Target::Sources));
         Self { title: "Memory".into(), entries, index: 0 }
     }
 
@@ -214,17 +219,17 @@ impl MemoryPanel {
                 list::Row { left: label.clone(), right }
             })
             .collect();
-        list::List {
-            title: page.title.clone(),
-            tabs: &[],
-            tab: 0,
-            search: None,
-            rows: &rows,
-            selected: page.index,
-            empty: "No Markdown files",
-            hint: "↑↓ navigate     enter open     e edit in $EDITOR     esc back",
+        let sources = matches!(page.entries.first(), Some((_, Target::Source(_))));
+        let hint = if sources { "↑↓ inspect     esc back" } else { "↑↓ navigate     enter open     e edit in $EDITOR     esc back" };
+        let mut lines = list::List { title: page.title.clone(), tabs: &[], tab: 0, search: None, rows: &rows, selected: page.index, empty: "No files", hint }.render(width, PANEL_ROWS);
+        if let Some((_, Target::Source(row))) = page.entries.get(page.index) {
+            let detail = if let Some(parent) = &row.parent { format!("{} → {}", parent.display(), row.path.display()) } else { row.path.display().to_string() };
+            lines.extend(wrap(&[span(detail, PLAIN)], width, &Vec::new()));
+            if row.status == prompt::SourceStatus::Pending {
+                lines.push(vec![span("a  allow this import in this workspace until exit", WARN)]);
+            }
         }
-        .render(width, PANEL_ROWS)
+        lines
     }
 }
 
@@ -258,7 +263,7 @@ impl App {
                 KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => match doc.save() {
                     Ok(()) => {
                         panel.document = None;
-                        let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
+                        let _ = self.commands.send(Command::ReloadInstructions(Box::new(self.settings.clone())));
                     }
                     Err(e) => panel.error = Some(e),
                 },
@@ -286,22 +291,48 @@ impl App {
                     self.ask_terminal(json!({"edit": {"path": path}}));
                 }
             }
-            KeyCode::Enter | KeyCode::Char(' ') => match page.entries.get(page.index).map(|(_, target)| target) {
-                Some(Target::Toggle) => self.update_settings(|s| s.memory_mode = !s.memory_mode),
-                Some(Target::File(path)) if key.code == KeyCode::Enter => match Document::open(path) {
-                    Ok(doc) => panel.document = Some(doc),
-                    Err(e) => {
-                        panel.error = Some(format!("Cannot open {}: {e}", path.display()));
+            KeyCode::Char('a') => {
+                if let Some((_, Target::Source(row))) = page.entries.get(page.index)
+                    && self.instructions.lock().unwrap().approve(row)
+                {
+                    let _ = self.commands.send(Command::ReloadInstructions(Box::new(self.settings.clone())));
+                    self.panel = None;
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                match page.entries.get(page.index).map(|(_, target)| target) {
+                    Some(Target::Sources) => {
+                        let trace = self.instructions.lock().unwrap();
+                        let mut entries: Vec<_> = trace
+                            .sources
+                            .iter()
+                            .chain(&trace.nested)
+                            .map(|row| {
+                                let name = row.path.file_name().unwrap_or_default().to_string_lossy();
+                                (format!("{}{}  {name}", "  ".repeat(row.depth), row.status.label()), Target::Source(row.clone()))
+                            })
+                            .collect();
+                        entries.extend(trace.available.iter().map(|(name, path)| {
+                            (format!("available  {name}"), Target::Source(prompt::Source { path: path.clone(), parent: None, depth: 0, status: prompt::SourceStatus::Available }))
+                        }));
+                        panel.pages.push(Page { title: "Instruction sources".into(), entries, index: 0 });
                     }
-                },
-                Some(Target::Folder(path)) if key.code == KeyCode::Enter => match Page::folder(path, root) {
-                    Ok(page) => panel.pages.push(page),
-                    Err(e) => {
-                        panel.error = Some(format!("Cannot open {}: {e}", path.display()));
-                    }
-                },
-                _ => {}
-            },
+                    Some(Target::Toggle) => self.update_settings(|s| s.memory_mode = !s.memory_mode),
+                    Some(Target::File(path)) if key.code == KeyCode::Enter => match Document::open(path) {
+                        Ok(doc) => panel.document = Some(doc),
+                        Err(e) => {
+                            panel.error = Some(format!("Cannot open {}: {e}", path.display()));
+                        }
+                    },
+                    Some(Target::Folder(path)) if key.code == KeyCode::Enter => match Page::folder(path, root) {
+                        Ok(page) => panel.pages.push(page),
+                        Err(e) => {
+                            panel.error = Some(format!("Cannot open {}: {e}", path.display()));
+                        }
+                    },
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
