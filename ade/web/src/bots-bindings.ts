@@ -224,8 +224,10 @@ attachments?: string[] } | { type: "accept"; job: string; yes: boolean } | { typ
 { type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
 { type: "open"; bot: string; project: string } | 
-/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. */
-{ type: "attach"; session: string; bot: string } | { type: "approve"; approval: string; yes: boolean } | 
+/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff. */
+{ type: "attach"; session: string; bot: string } | 
+/**  Undoes that handoff: the session's bot and account are again those of before it. Refused after a newer one. */
+{ type: "hand_back"; session: string; handoff: string } | { type: "approve"; approval: string; yes: boolean } | 
 /**  The user takes the bot's browser and device over, or hands them back. */
 { type: "take"; bot: string; on: boolean };
 
@@ -246,8 +248,10 @@ attachments: string[] } | { type: "accept"; job: string; yes: boolean } | { type
 { type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
 { type: "open"; bot: string; project: string } | 
-/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. */
-{ type: "attach"; session: string; bot: string } | { type: "approve"; approval: string; yes: boolean } | 
+/**  Gives a session to a bot, or takes it from one with an empty `bot`. Its history stays. Makes the id of this handoff. */
+{ type: "attach"; session: string; bot: string } | 
+/**  Undoes that handoff: the session's bot and account are again those of before it. Refused after a newer one. */
+{ type: "hand_back"; session: string; handoff: string } | { type: "approve"; approval: string; yes: boolean } | 
 /**  The user takes the bot's browser and device over, or hands them back. */
 { type: "take"; bot: string; on: boolean };
 
@@ -897,6 +901,27 @@ export type Origin =
 "bot" | "quote" | 
 /**  Read from what was done again and again. */
 "inferred";
+
+/**  What a change did. It is kept by now, so a view that cannot be read must not say otherwise: the page asks for it again. */
+export type Outcome = Outcome_Serialize | Outcome_Deserialize;
+
+/**  What a change did. It is kept by now, so a view that cannot be read must not say otherwise: the page asks for it again. */
+export type Outcome_Deserialize = {
+	view?: View_Deserialize | null,
+	/**  The id of what was made, or of the handoff that `HandBack` undoes. */
+	made: string,
+	/**  The account a session goes on under with its history, when its move changed that; empty for the agent's default. */
+	account?: string | null,
+};
+
+/**  What a change did. It is kept by now, so a view that cannot be read must not say otherwise: the page asks for it again. */
+export type Outcome_Serialize = {
+	view: View_Serialize | null,
+	/**  The id of what was made, or of the handoff that `HandBack` undoes. */
+	made: string,
+	/**  The account a session goes on under with its history, when its move changed that; empty for the agent's default. */
+	account: string | null,
+};
 
 export type Packages = Packages_Serialize | Packages_Deserialize;
 

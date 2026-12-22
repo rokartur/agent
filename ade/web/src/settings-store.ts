@@ -55,8 +55,11 @@ export interface DevicePreferences {
   readonly math: boolean;
   /** Whether a thread opens with its last prompt at the top (T3 Code's `openThreadsAtLastUserMessage`). */
   readonly openAtLastPrompt: boolean;
-  /** Labs: whether the sidebar shows the bots' panel over the sessions. The bots work on either way. */
-  readonly bots: boolean;
+  /**
+   * Whether the sidebar shows the bots' panel over the sessions. The bots work on either way. While bots were in Labs
+   * this was `bots`, off until turned on; that field stays unread, since its false was mostly nobody's choice.
+   */
+  readonly showBots: boolean;
 }
 
 export const DEVICE_PREFERENCES_KEY = "agent.settings.device.v1";
@@ -92,7 +95,7 @@ export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
   wordWrap: true,
   math: false,
   openAtLastPrompt: false,
-  bots: false,
+  showBots: true,
 });
 
 type Stored = Record<string, unknown>;
@@ -140,7 +143,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     wordWrap,
     math,
     openAtLastPrompt,
-    bots,
+    showBots,
     version,
     ...rest
   } = stored;
@@ -187,7 +190,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
       wordWrap: wordWrap !== false,
       math: math === true,
       openAtLastPrompt: openAtLastPrompt === true,
-      bots: bots === true,
+      showBots: showBots !== false,
     },
     rest,
   };
@@ -325,7 +328,7 @@ const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
   ["broadcastMode", "Broadcast mode"],
   ["threadPopoutWindowsEnabled", "Thread pop-out windows"],
   ["confirmQuit", "Quit shortcut"],
-  ["bots", "Bots"],
+  ["showBots", "Bots"],
   ["confirmTerminalClose", "Terminal close confirmation"],
   ["diffLayout", "Diff layout"],
   ["diffColorScheme", "Diff colors"],

@@ -294,6 +294,7 @@ const SURFACE = {
   stethoscope: null,
   "triangle-alert": "triangle-alert",
   "undo-2": "undo-2",
+  users: "users",
   variable: null,
   wrench: null,
   x: "close",

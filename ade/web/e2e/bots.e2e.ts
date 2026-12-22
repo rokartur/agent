@@ -65,16 +65,8 @@ function botsHome(file: Record<string, unknown> = {}, sessions: Record<string, u
 const view = (page: Page) => invoke(page, "bots_view") as Promise<View>;
 const panelOf = (page: Page) => page.getByRole("group", { name: "Bots", exact: true });
 
-/** Turns the panel on the way the Labs switch does, without a visit to the settings. */
-async function showBots(page: Page) {
-  await page.evaluate(() => {
-    const key = "agent.settings.device.v1";
-    const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), version: 1, bots: true });
-    localStorage.setItem(key, newValue);
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
-  });
-  await expect(panelOf(page)).toBeVisible();
-}
+/** The panel is there without a visit to the settings. */
+const showBots = (page: Page) => expect(panelOf(page)).toBeVisible();
 
 /** The menu behind the plus beside "Bots", which makes a bot, a group conversation or an import. */
 async function add(page: Page, name: string) {
@@ -128,7 +120,7 @@ const done = (id: string, bot: string, ago: number, unread = true) => ({
   updated: NOW - ago,
 });
 
-test("bots are small rows with what they say, in one list with the sessions, pins and each project's bots", async ({
+test("as rows the bots say what they do, in one list with the sessions, pins and each project's bots", async ({
   launch,
 }) => {
   const lighthouse = join(newHome(), "lighthouse");
@@ -164,7 +156,6 @@ test("bots are small rows with what they say, in one list with the sessions, pin
   const { page, quit } = await launch(home, env);
   const threads = page.getByRole("complementary", { name: "Sessions" });
   await expect(threads.locator('[data-session="pin"]')).toHaveAttribute("data-section", "pinned");
-  await expect(panelOf(page), "off until it is turned on in Labs").toHaveCount(0);
 
   await showBots(page);
   await paintedTheme(page, "dark");
@@ -176,6 +167,11 @@ test("bots are small rows with what they say, in one list with the sessions, pin
   await page.mouse.up();
   await expect.poll(async () => Math.round((await threads.boundingBox())!.width)).toBe(295);
   const panel = panelOf(page);
+  await panel.getByRole("button", { name: "Filter bots" }).click();
+  await page.getByRole("combobox", { name: "Show bots as" }).click();
+  await page.getByRole("option", { name: /^Rows/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("combobox", { name: "Show bots as" })).toHaveCount(0);
   await panel.getByRole("button", { name: /^Discovery/ }).click();
   await expect(panel.getByRole("button", { name: /^Discovery/ })).toHaveAttribute("aria-expanded", "false");
   // Work that runs, for the green line: the agent waits in its turn.
@@ -244,16 +240,172 @@ test("bots are small rows with what they say, in one list with the sessions, pin
   await threads.locator('[data-bot="docs"]').click();
   await expect(page.getByRole("region", { name: "docs", exact: true })).toBeVisible();
   await expect(threads.locator('[data-bot="lone"]'), "a project with bots alone has its folder").toHaveCount(1);
-  await page.evaluate(() => {
-    const key = "agent.settings.device.v1";
-    const newValue = JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), bots: false });
-    localStorage.setItem(key, newValue);
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
-  });
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("region", { name: "Settings" });
+  const pages = settings.getByRole("navigation", { name: "Settings pages" });
+  await pages.getByRole("button", { name: "Bots", exact: true }).click();
+  await expect(settings.getByRole("switch", { name: "Read-only bots" })).toBeVisible();
+  await page.waitForTimeout(400);
+  await shot(page, "settings-bots");
+  await settings.getByRole("switch", { name: "Bots", exact: true }).click();
+  await expect(settings.getByRole("switch", { name: "Read-only bots" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
   await expect(panel).toHaveCount(0);
   await expect(threads.locator('[data-session="pin"]')).toHaveAttribute("data-section", "pinned");
   await expect(threads.locator('[data-session="a"]')).toBeVisible();
   expect((await view(page)).bots, "the switch changes no bot").toHaveLength(12);
+  await quit();
+});
+
+test("faces show who works, open a card, unfold their conversations and take a job or a session", async ({
+  launch,
+}) => {
+  const { home, env } = botsHome(
+    {
+      bots: [
+        { id: "bugs", name: "bugs", role: "Fixes what breaks", avatar: avatarOf("cat", "red"), captain: true },
+        { id: "ship", name: "ship", role: "Cuts every release", avatar: avatarOf("ghost", "green") },
+        { id: "review", name: "review", role: "Reads every PR", avatar: avatarOf("star", "violet") },
+        { id: "posts", name: "posts", role: "Writes the changelog", avatar: avatarOf("cloud", "orange") },
+        { id: "support", name: "support", role: "Answers users", avatar: avatarOf("bear", "amber"), account: "work" },
+      ],
+      jobs: [done("j1", "posts", HOUR)],
+    },
+    [
+      { id: "flaky", title: "Flaky checkout test", bot: "bugs", unread: true, updated: NOW - HOUR, command: ["fake"] },
+      { id: "retry", title: "Retry failed uploads", bot: "bugs", updated: NOW - 2 * HOUR, command: ["fake"] },
+      { id: "login", title: "Login button does nothing", updated: NOW - HOUR, command: ["fake"] },
+    ],
+  );
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  await paintedTheme(page, "dark");
+  const panel = panelOf(page);
+  const face = (id: string) => panel.locator(`[data-bot="${id}"]`);
+  const box = async (id: string) => (await face(id).boundingBox())!;
+  const [bugs, ship, posts] = [await box("bugs"), await box("ship"), await box("posts")];
+  expect(ship.y, "side by side").toBe(bugs.y);
+  expect(posts.y).toBeGreaterThan(bugs.y + 60);
+  await expect(face("bugs")).toHaveAccessibleName(/^bugs, captain, New result/);
+
+  // The count unfolds what the bot has, and a field for an order.
+  const count = panel.getByRole("button", { name: "Conversations of bugs, 2" });
+  await count.click();
+  await expect(count).toHaveAttribute("aria-expanded", "true");
+  const talk = panel.getByRole("button", { name: /^Flaky checkout test/ });
+  await expect(talk.getByRole("img", { name: "New result" })).toBeVisible();
+  const order = panel.getByRole("textbox", { name: "Give bugs a job" });
+  await order.fill("%%wait 60000");
+  await order.press("ArrowLeft");
+  await expect(order, "the arrows are the text's").toBeFocused();
+  await order.evaluate(async (field: HTMLInputElement) => {
+    field.form!.requestSubmit();
+    await new Promise((next) => setTimeout(next));
+    field.form!.requestSubmit();
+  });
+  await expect(order).toHaveValue("");
+  await expect(face("bugs").getByRole("img", { name: "Working" })).toBeVisible();
+  expect((await view(page)).jobs.find((job) => job.bot === "bugs")).toMatchObject({ no_merge: true });
+  await expect(panel.getByRole("button", { name: "Conversations of bugs, 3" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Active work, 1" })).toBeVisible();
+  expect(
+    (await view(page)).jobs.filter((job) => job.bot === "bugs"),
+    "sent twice, taken once",
+  ).toHaveLength(1);
+  await page.mouse.move(700, 500);
+  await page.waitForTimeout(600);
+  await shot(page, "faces-unfolded");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await paintedTheme(page, colorScheme);
+    const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-panel").analyze();
+    expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node.html}`))).toEqual(
+      [],
+    );
+    if (colorScheme === "light") await shot(page, "faces-light");
+  }
+  await panel.getByRole("button", { name: "Conversations of bugs, 3" }).click();
+  await expect(talk).toHaveCount(0);
+
+  await face("bugs").hover();
+  const card = page.locator(".bots-peek");
+  await expect(card).toContainText("Fixes what breaks");
+  await expect(card.getByRole("button", { name: /^Flaky checkout test/ })).toBeVisible();
+  await page.waitForTimeout(400);
+  await shot(page, "faces-card");
+  await page.mouse.move(700, 500);
+  await expect(card).toHaveCount(0);
+
+  // A session carried to a bot says who would take it. A drop gives it, and Undo takes it back.
+  const threads = page.getByRole("complementary", { name: "Sessions" });
+  const login = threads.locator('[data-session="login"]');
+  const from = (await login.boundingBox())!;
+  await page.mouse.move(from.x + 60, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 80, from.y - 10, { steps: 4 });
+  // Near its edge the list scrolled, so the face is looked for on the way.
+  await page.mouse.move(from.x + 80, from.y - 120, { steps: 4 });
+  const to = await box("support");
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+  // A move onto another element only enters it; the next one there says "over", as a held pointer keeps doing.
+  await page.mouse.move(to.x + to.width / 2 + 1, to.y + to.height / 2);
+  await expect(page.locator(".bots-carried")).toContainText("Give to support");
+  await expect(face("support")).toHaveAttribute("data-drop", "true");
+  await page.waitForTimeout(300);
+  await shot(page, "faces-drag");
+  await page.mouse.up();
+  await expect.poll(async () => (await view(page)).sessions.find((one) => one.id === "login")?.bot).toBe("support");
+  await expect(page.locator(".bots-carried")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Conversations of support, 1" })).toBeVisible();
+  const owner = login.getByRole("img", { name: "support" });
+  await expect(owner, "its row in the project carries the bot").toBeVisible();
+  const kept = () => readIndex(home).findLast((record) => record.id === "login")?.account ?? "";
+  expect(kept(), "it works on the bot's account").toBe("work");
+  await expect(threads.getByText("Gave it to support, on account work")).toBeVisible();
+  await shot(page, "faces-given");
+  await threads.getByRole("button", { name: "Undo" }).click();
+  await expect(threads.getByText("Undone, on the default account")).toBeVisible();
+  await shot(page, "faces-undone");
+  await expect(threads.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect.poll(async () => (await view(page)).sessions.find((one) => one.id === "login")).toBeUndefined();
+  await expect(owner).toHaveCount(0);
+  expect(kept(), "and on its own again").toBe("");
+  await quit();
+});
+
+test("a new bot takes a role's figure until one is chosen", async ({ launch }) => {
+  const { home, env } = botsHome();
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  await paintedTheme(page, "dark");
+  // Until the first bot the sessions keep the order they always had.
+  const threads = page.getByRole("complementary", { name: "Sessions" });
+  await expect(threads.getByRole("button", { name: "Group by project", includeHidden: true })).toBeAttached();
+  await expect(threads.getByText("No bots yet")).toBeVisible();
+  await threads.getByRole("button", { name: "Make the first one" }).click();
+  await expect(page.getByRole("region", { name: "New bot" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(threads.getByRole("button", { name: /^Unread/ })).toHaveCount(0);
+  await shot(page, "no-bots");
+  await add(page, "New bot");
+  const form = page.getByRole("region", { name: "New bot" });
+  const figures = form.getByRole("radiogroup", { name: "Figure" });
+  await form.getByRole("button", { name: /^Reviewer/ }).click();
+  await expect(figures.getByRole("radio", { name: "gem" })).toBeChecked();
+  await page.waitForTimeout(900);
+  await shot(page, "form-look");
+  await figures.getByRole("radio", { name: "ghost" }).click();
+  await form.getByRole("radiogroup", { name: "Color" }).getByRole("radio", { name: "teal" }).click();
+  await form.getByRole("button", { name: /^Tester/ }).click();
+  await form.getByLabel("Name", { exact: true }).fill("ship");
+  await expect(figures.getByRole("radio", { name: "ghost" }), "a chosen one stays").toBeChecked();
+  await form.getByRole("button", { name: "Make the bot" }).click();
+  await expect(page.getByRole("region", { name: "ship", exact: true })).toBeVisible();
+  expect((await view(page)).bots[0]).toMatchObject({ name: "ship", avatar: avatarOf("ghost", "teal") });
+  await expect(
+    threads.getByRole("button", { name: "Sort by attention", includeHidden: true }),
+    "the projects lead now",
+  ).toBeAttached();
   await quit();
 });
 
@@ -263,11 +415,11 @@ test("keys and the menu reach every bot; read-only stops work and leaves the rea
   await showBots(page);
   const panel = panelOf(page);
   await panel.getByRole("button", { name: /^otto/ }).focus();
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
   await expect(panel.locator('[data-bot="content"]')).toBeFocused();
   await page.keyboard.press("End");
-  await expect(panel.getByRole("button", { name: /ambassadors/ })).toBeFocused();
-  await page.keyboard.press("ArrowUp");
+  await expect(panel.locator('[data-bot="ambassadors"]')).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Move to Growth" }).click();
   await expect
@@ -276,12 +428,19 @@ test("keys and the menu reach every bot; read-only stops work and leaves the rea
       group: "Growth",
     });
 
-  await panel.getByRole("button", { name: /outreach/ }).click({ button: "right" });
+  await panel.locator('[data-bot="outreach"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Archive" }).click();
-  await expect(panel.getByRole("button", { name: /outreach/ })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: /^outreach/ })).toHaveCount(0);
 
   await invoke(page, "bots_change", { change: { type: "read_only", on: true } });
   await expect(page.getByText("Bots are read-only", { exact: true })).toBeVisible();
+  await panel.locator('[data-over-bot="otto"]').click();
+  await panel.getByRole("button", { name: /^otto/ }).focus();
+  await page.keyboard.press("ArrowDown");
+  const order = panel.getByRole("textbox", { name: "Give otto a job" });
+  await expect(order, "the keys do not get stuck before a field that takes nothing").toBeFocused();
+  await page.keyboard.type("x");
+  await expect(order).toHaveValue("");
   await panel.getByRole("button", { name: /^otto/ }).click();
   const otto = page.getByRole("region", { name: "otto", exact: true });
   await expect(otto.getByRole("button", { name: "New conversation", exact: true }).first()).toBeDisabled();
@@ -784,6 +943,61 @@ test("a bot asked with @name in a session reads it, works beside it and answers 
   await quit();
 });
 
+test("a bot whose session is taken back while its model is chosen does not choose it for the next agent", async ({
+  launch,
+}) => {
+  const { home, env, said } = botsHome({ bots: [{ id: "ana", name: "Ana", role: "Reads changes", model: "late" }] }, [
+    { id: "mine", title: "Mine", cwd: newHome(), updated: NOW, command: ["agent", "acp"] },
+  ]);
+  const late = join(home, "late");
+  const { page, quit } = await launch(home, { ...env, BOT_AGENT_LATE: late });
+  const change = (what: Record<string, unknown>) =>
+    invoke(page, "bots_change", { change: what }) as Promise<{ made: string }>;
+  const { made: handoff } = await change({ type: "attach", session: "mine", bot: "ana" });
+  const { made: job } = await change({
+    type: "start",
+    job: { bot: "ana", title: "Reads", prompt: "%%say Hello", session: "mine" },
+    attachments: [],
+  });
+  // The agent is up and does not offer the model yet: for two seconds the bot looks for it.
+  await expect.poll(() => said().filter((entry) => entry.opened).length, { intervals: [50], timeout: 30_000 }).toBe(1);
+  await change({ type: "cancel", job });
+  await change({ type: "hand_back", session: "mine", handoff });
+  // The next agent is up in time, and it does offer the model.
+  writeFileSync(late, "");
+  await invoke(page, "warm_session", { id: "mine" });
+  await page.waitForTimeout(4_000);
+  expect((await view(page)).sessions.filter((one) => one.id === "mine")).toEqual([]);
+  expect(said().filter((entry) => entry.option || entry.prompt)).toEqual([]);
+  await quit();
+});
+
+test("an account chosen for a bot's session stays when the handoff is undone, also when it had it already", async ({
+  launch,
+}) => {
+  const command = ["claude-agent-acp"];
+  const { home, env } = botsHome({ bots: [{ id: "ana", name: "Ana", role: "Reads changes", account: "work" }] }, [
+    { id: "chosen", title: "Chosen", cwd: newHome(), updated: NOW, command },
+    { id: "left", title: "Left", cwd: newHome(), updated: NOW, command },
+  ]);
+  const { page, quit } = await launch(home, env);
+  const kept = (id: string) => {
+    const { account = "", bot = "" } = readIndex(home).findLast((record) => record.id === id)!;
+    return { account, bot };
+  };
+  for (const session of ["chosen", "left"]) {
+    const { made: handoff } = (await invoke(page, "bots_change", {
+      change: { type: "attach", session, bot: "ana" },
+    })) as { made: string };
+    expect(kept(session)).toEqual({ account: "work", bot: "ana" });
+    if (session === "chosen") await invoke(page, "session_switch_account", { id: session, account: "work" });
+    await invoke(page, "bots_change", { change: { type: "hand_back", session, handoff } });
+  }
+  expect(kept("chosen")).toEqual({ account: "work", bot: "" });
+  expect(kept("left")).toEqual({ account: "", bot: "" });
+  await quit();
+});
+
 test("a new bot of a project starts from a role, a wish or the repository, with the agent's own models", async ({
   launch,
 }) => {
@@ -794,6 +1008,8 @@ test("a new bot of a project starts from a role, a wish or the repository, with 
   ]);
   const { page, quit } = await launch(home, env);
   await showBots(page);
+  // With the first bot the projects lead by themselves.
+  await page.getByRole("button", { name: "Group by project", includeHidden: true }).dispatchEvent("click");
   const newInProject = async () => {
     await page
       .getByRole("complementary", { name: "Sessions" })
@@ -1096,8 +1312,8 @@ test("Unread lists only what is new, and a job shows what it cost", async ({ lau
   const which = threads.getByRole("group", { name: "Which sessions and bots" });
   await expect(panel.getByRole("button", { name: "Partnerships, 2 bots" })).toContainText("2");
   await which.getByRole("button", { name: /^Unread \(2\)/ }).click();
-  await expect(panel.getByRole("button", { name: /scout/ })).toBeVisible();
-  await expect(panel.getByRole("button", { name: /marketing/ })).toHaveCount(0);
+  await expect(panel.locator('[data-bot="scout"]')).toBeVisible();
+  await expect(panel.locator('[data-bot="marketing"]')).toHaveCount(0);
   await expect(threads.locator('[data-session="new"]')).toBeVisible();
   await expect(threads.locator('[data-session="old"]')).toHaveCount(0);
   await page.waitForTimeout(500);
@@ -1114,7 +1330,7 @@ test("Unread lists only what is new, and a job shows what it cost", async ({ lau
       state: "done",
       cost: 0.42,
     });
-  await panel.getByRole("button", { name: /docs/ }).click();
+  await panel.locator('[data-bot="docs"]').click();
   const docs = page.getByRole("region", { name: "docs", exact: true });
   await docs.getByRole("button", { name: "Work" }).click();
   await expect(docs.getByRole("article", { name: "Priced" })).toContainText("$0.42");
@@ -1128,7 +1344,7 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   const { page, quit } = await launch(home, env);
   await showBots(page);
   const threads = page.getByRole("complementary", { name: "Sessions" });
-  const row = panelOf(page).getByRole("button", { name: /docs/ });
+  const row = panelOf(page).locator('[data-bot="docs"]');
   const svg = row.locator("svg");
   /** How many different frames the figure showed in a second. */
   const frames = () =>

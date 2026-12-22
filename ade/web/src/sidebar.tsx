@@ -56,6 +56,8 @@ import type { SidePanel } from "./navigation";
 import { selectRows } from "./selection";
 import { OPTIONS_KEY } from "./side-chat-actions";
 import { BotRooms, BotsPanel, Miniatures, ProjectBot, useBotsInList } from "./bots-panel";
+import { useBots } from "./bots-ipc";
+import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { projectBots, type BotPlace } from "./bots-model";
 import { GiveSession } from "./bots-session";
 import { useDevicePreferences } from "./settings-store";
@@ -193,7 +195,7 @@ type Props = {
   shortcutLabel?: (command: string) => string | null;
   /** A client without the operate scope: what changes threads is disabled (BAR-52). */
   readOnly?: boolean;
-  /** The bots' page beside the panel, and the way to one. Without it the panel does not show (Labs → Bots). */
+  /** The bots' page beside the panel, and the way to one. Without it the panel does not show. */
   botPlace?: BotPlace | null;
   openBots?: (place: BotPlace) => void;
   /** Filled with the open thread's title menu, for the header to open (T3's `ChatHeader`). */
@@ -352,17 +354,24 @@ export function Sidebar(props: Props) {
   const { panel, back, forward, create, addProject, current, pristineScratch, open, openInLane, openPage } = props;
   const client = useQueryClient();
   const [prefs, setPref, views] = useSidebarPrefs();
-  const botsOn = useDevicePreferences().bots && !!props.openBots;
-  // With bots on, the projects lead: each lists its bots, then its sessions. The user can still sort by attention.
-  const [view, setView] = useState<View>({ ...INITIAL_VIEW, by_project: botsOn });
-  const [ledByBots, setLedByBots] = useState(botsOn);
-  if (ledByBots !== botsOn) {
-    setLedByBots(botsOn);
-    setView({ ...view, by_project: botsOn });
+  const botsOn = useDevicePreferences().showBots && !!props.openBots;
+  const known = useBots(botsOn).data?.bots.some((bot) => bot.state !== "archived");
+  const hadBots = useBotPrefs().any;
+  const hasBots = botsOn && (known ?? hadBots);
+  useEffect(() => {
+    if (known !== undefined && known !== hadBots) setBotPrefs({ any: known });
+  }, [known, hadBots]);
+  // With bots, the projects lead: each lists its bots, then its sessions. The user can still sort by attention.
+  // Without one the list is as it always was.
+  const [view, setView] = useState<View>({ ...INITIAL_VIEW, by_project: hasBots });
+  const [ledByBots, setLedByBots] = useState(hasBots);
+  if (ledByBots !== hasBots) {
+    setLedByBots(hasBots);
+    setView({ ...view, by_project: hasBots });
   }
   const byProject = !!view.by_project;
   const [onlyNew, setOnlyNew] = useState(false);
-  const unread = botsOn && onlyNew;
+  const unread = hasBots && onlyNew;
   // Core lists the folders with sessions; one that only bots have is hidden here.
   const hidden = useQuery({ queryKey: ["projects", "hidden"], queryFn: hiddenProjects });
   const leftOut = useMemo(() => new Set(view.show_hidden ? [] : hidden.data), [hidden.data, view.show_hidden]);
@@ -374,6 +383,36 @@ export function Sidebar(props: Props) {
     unread,
     query: view.query ?? "",
     hidden: leftOut,
+    titleOf: (id) => rowById.get(id)?.title,
+    onGiven: (bot, account, back) => {
+      // The history goes to that login with the next message.
+      const under = (login: string) =>
+        `It goes on under ${login ? `the account ${login}` : "the default account"}, with its history.`;
+      const on = (login: string) => (login ? `on account ${login}` : "on the default account");
+      const key = Date.now() + Math.random();
+      setUndo({
+        key,
+        summary: `Gave it to ${bot.name}${account === null ? "" : `, ${on(account)}`}`,
+        message: `Gave the thread to ${bot.name}.${account === null ? "" : ` ${under(account)}`}`,
+        line: account !== null,
+        undo: async () => {
+          const login = await back();
+          if (login !== null)
+            // What was done meanwhile keeps its own Undo.
+            setUndo((now) =>
+              now && now.key !== key
+                ? now
+                : {
+                    key: Date.now() + Math.random(),
+                    summary: `Undone, ${on(login)}`,
+                    message: `Undone. ${under(login)}`,
+                    line: true,
+                  },
+            );
+          await refresh();
+        },
+      });
+    },
   });
   const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
   // An archived bot has no row, so its sessions keep theirs.
@@ -1650,7 +1689,7 @@ export function Sidebar(props: Props) {
       registerSidebarCommand("thread.previous", () => step("previous")),
       registerSidebarCommand("thread.undo", () => {
         const entry = latest.current.undo;
-        if (!entry) return false;
+        if (!entry?.undo) return false;
         void entry.undo().then(() => setUndo((now) => (now?.key === entry.key ? null : now)));
         return true;
       }),
@@ -1933,17 +1972,19 @@ export function Sidebar(props: Props) {
                     query={view.query ?? ""}
                     open={openBot}
                     seen={
-                      <SegmentedControlRoot
-                        label="Which sessions and bots"
-                        options={[
-                          { value: "all", label: "All" },
-                          { value: "unread", label: news ? `Unread (${news})` : "Unread" },
-                        ]}
-                        value={unread ? "unread" : "all"}
-                        onValueChange={(next) => setOnlyNew(next === "unread")}
-                      >
-                        <SegmentedControlList />
-                      </SegmentedControlRoot>
+                      hasBots && (
+                        <SegmentedControlRoot
+                          label="Which sessions and bots"
+                          options={[
+                            { value: "all", label: "All" },
+                            { value: "unread", label: news ? `Unread (${news})` : "Unread" },
+                          ]}
+                          value={unread ? "unread" : "all"}
+                          onValueChange={(next) => setOnlyNew(next === "unread")}
+                        >
+                          <SegmentedControlList />
+                        </SegmentedControlRoot>
+                      )
                     }
                   />
                   {!unread && <BotRooms bots={bots} query={view.query ?? ""} now={now} />}
@@ -1968,7 +2009,7 @@ export function Sidebar(props: Props) {
       />
       <div
         className="sidebar-extra"
-        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject !== botsOn}
+        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject !== hasBots}
       >
         <IconButton
           label={byProject ? "Sort by attention" : "Group by project"}

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::event::{Event, Record};
-use crate::store::{edit_turn, read_json, write_json};
+use crate::store::{EditGuard, edit_turn, read_json, write_json};
 
 /// A captain's job may hand work on once; the jobs below that may not.
 pub const MAX_DEPTH: usize = 2;
@@ -532,14 +532,24 @@ pub fn load(root: &Path) -> Result<Bots, String> {
 
 /// Changes the file under its lock. A change that fails writes nothing.
 pub fn change<T>(root: &Path, change: impl FnOnce(&mut Bots) -> Result<T, String>) -> Result<T, String> {
+    let _guard = turn(root)?;
+    let mut bots = load(root)?;
+    let result = change(&mut bots)?;
+    write_json(&path(root), &serde_json::to_value(&bots).map_err(|error| error.to_string())?)?;
+    Ok(result)
+}
+
+/// Does `work` while the file cannot change, so no job starts or goes on meanwhile. `work` must not change the file.
+pub fn hold<T>(root: &Path, work: impl FnOnce(&Bots) -> Result<T, String>) -> Result<T, String> {
+    let _guard = turn(root)?;
+    work(&load(root)?)
+}
+
+fn turn(root: &Path) -> Result<EditGuard, String> {
     let path = path(root);
     let dir = path.parent().expect("bots.json is in a folder");
     std::fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
-    let _guard = edit_turn(&path)?;
-    let mut bots = load(root)?;
-    let result = change(&mut bots)?;
-    write_json(&path, &serde_json::to_value(&bots).map_err(|error| error.to_string())?)?;
-    Ok(result)
+    edit_turn(&path)
 }
 
 impl Bots {
@@ -1175,7 +1185,7 @@ impl Bots {
 
     /// The same for a bot and for the user's own buttons on a bot's page.
     pub fn writable(&self) -> Result<(), String> {
-        if self.read_only { Err("Bots are read only. Turn that off in Settings → Labs → Bots to change anything.".into()) } else { Ok(()) }
+        if self.read_only { Err("Bots are read only. Turn that off in Settings → Bots to change anything.".into()) } else { Ok(()) }
     }
 
     /// The action that `key` names, when this job already did it.
@@ -1392,6 +1402,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(bots.bots.len(), 2);
         assert_eq!(bots.bot("ana").unwrap().extra["voice"], "alto");
+    }
+
+    #[test]
+    fn a_change_waits_while_the_file_is_held() {
+        let dir = std::env::temp_dir().join(format!("ade-bots-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::thread::scope(|scope| {
+            hold(&dir, |bots| {
+                assert!(bots.bots.is_empty());
+                let writer = scope.spawn(|| change(&dir, |bots| bots.save(bot("ana"), 1)).unwrap());
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                assert!(!writer.is_finished() && load(&dir)?.bots.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        });
+        let saved = load(&dir).unwrap().bots.len();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(saved, 1);
     }
 
     #[test]

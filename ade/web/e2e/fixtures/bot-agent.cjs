@@ -9,7 +9,8 @@
 //   %%fail <text>           fails the turn
 //   %%later <line>          runs the line when a pull request watch wakes the session
 // A prompt without such a line gets "Read: <its last line>". It reads an old conversation as `analysis.rs`'s test
-// agent does. Every prompt and every tool result is appended to BOT_AGENT_LOG, one JSON object a line.
+// agent does. With BOT_AGENT_LATE it says when a session opens, and offers the model "late" once that file is there.
+// Every prompt and every tool result is appended to BOT_AGENT_LOG, one JSON object a line.
 const { spawn } = require("node:child_process");
 const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const { createInterface } = require("node:readline");
@@ -45,6 +46,7 @@ function connect({ command, args, env }) {
   );
 }
 
+const late = process.env.BOT_AGENT_LATE;
 const sessions = new Map();
 /** The pickers of a session, as an agent with models, levels and modes has them. The level only the deep model has. */
 const chosen = new Map();
@@ -62,6 +64,7 @@ const pickers = (sessionId) => {
     picker("model", "Model", "model", model, [
       { value: "fast", name: "Fast" },
       { value: "deep", name: "Deep" },
+      ...(late && existsSync(late) ? [{ value: "late", name: "Late" }] : []),
     ]),
     ...(model === "deep"
       ? [
@@ -201,6 +204,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/new": {
       const sessionId = `bot-${process.pid}`;
       sessions.set(sessionId, params.mcpServers ?? []);
+      if (late) log({ session: sessionId, opened: true });
       return reply({ sessionId, configOptions: pickers(sessionId) });
     }
     case "session/resume":

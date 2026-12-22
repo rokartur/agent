@@ -222,13 +222,14 @@ pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), Str
     // The model first: the levels are its own.
     for (category, value, wanted) in [("model", &bot.model, true), ("thought_level", &bot.effort, fresh), ("mode", &bot.mode, fresh)] {
         if wanted && !value.is_empty() {
-            ipc::choose(app.clone(), session.into(), category, value.clone()).await?;
+            ipc::choose(app.clone(), session.into(), &bot.id, category, value.clone()).await?;
         }
     }
     if fresh {
         let store = app.state::<Mutex<Store>>();
         let mut store = store.lock().unwrap();
-        if let Some(mut meta) = store.session(session) {
+        // Another bot's session has its own settings to get yet.
+        if let Some(mut meta) = store.session(session).filter(|meta| meta.bot == bot.id) {
             // Said, not left out: the store keeps a field that a save does not name.
             meta.extra.insert(UNSET.into(), false.into());
             store.save_session(meta)?;
@@ -256,7 +257,7 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
     if !bots.sending.lock().unwrap().insert(job.id.clone()) {
         return;
     }
-    let author = super::Author { bot: bot.clone(), session: job.session.clone(), job: Some(job.id.clone()) };
+    let author = super::Author { bot: bot.clone(), session: job.session.clone(), job: Some(job.id.clone()), owner: bot.id.clone() };
     let (app, id, session, text) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone());
     tauri::async_runtime::spawn(async move {
         let sent = async {

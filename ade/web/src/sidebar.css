@@ -1219,6 +1219,19 @@ button.sb-pin:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sidebar-tools:has(> .sb-undo[data-line]) {
+  flex-wrap: wrap;
+  height: auto;
+}
+.sidebar-tools:has(> .sb-undo[data-line]) > .session-actions {
+  margin-inline-start: auto;
+}
+.sb-undo[data-line] {
+  flex-basis: 100%;
+  order: -1;
+  justify-content: space-between;
+  padding-inline-start: 0.5rem;
+}
 .sb-undo-button {
   display: inline-flex;
   flex: none;

@@ -514,6 +514,20 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     ],
   },
   {
+    id: "bots",
+    title: msg("Bots"),
+    group: "agents",
+    icon: "users",
+    scope: "device",
+    search: [
+      {
+        id: "bots",
+        title: msg("Bots"),
+        searchTerms: [msg("captains team inbox calendar active work grok import read-only")],
+      },
+    ],
+  },
+  {
     id: "tools",
     title: msg("Tools"),
     group: "agents",
@@ -887,11 +901,6 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         id: "proactive-panels",
         title: msg("Open the Subagents panel automatically"),
         searchTerms: [msg("proactive panels timeline agent activity")],
-      },
-      {
-        id: "bots",
-        title: msg("Bots"),
-        searchTerms: [msg("captains team inbox calendar active work grok import read-only")],
       },
       {
         id: "broadcast-mode",

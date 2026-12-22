@@ -2,24 +2,30 @@
 
 A bot is a lasting profile: a name, a role, instructions, memory, tools and access of its own. It can hold many conversations and jobs, with or without a project. Ordinary sessions work as before.
 
-Turn bots on in **Settings → Labs → Bots**. Turning them off hides the panel and keeps every bot, session and pin. Routines that are switched on still run; pause them, or turn on **Read-only bots**, to stop them.
+Make the first one with the plus beside **Bots** in the sidebar. Until then your sessions keep their usual order; from then on they are grouped by project. To hide bots, turn them off in **Settings → Bots**: every bot, session and pin stays. Routines that are switched on still run; pause them, or turn on **Read-only bots**, to stop them.
 
 ## The sidebar
 
 Bots and sessions share one list. **Unread** above it leaves only the sessions and bots with something new, and counts them.
 
 - The search is at the top. It finds sessions by their title and by the name of their bot, and bots by their name and role.
-- **Bots** comes next, with the Inbox, the calendar and a plus. A dot on the Inbox says that something waits for you. Active work opens from the Inbox.
-- Bots without a project follow, then your groups and group conversations.
+- **Bots** comes next, with the Inbox, the calendar and a plus. The Inbox counts what waits for you. While bots work, a green count beside it opens Active work.
+- Bots without a project follow as faces side by side, then your groups and group conversations.
 - Below the line are the projects. Each lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure. Sessions that a bot has without a project are not listed under **No project**: open them from the bot's page, or find them with the search. Pin one to keep it in the list.
 
-A bot's row says what it asks you, what it works on, or what it said last. Until it said something, the row shows its role. Captains carry a tag and lead wherever they stand.
+Captains lead wherever they stand. Rest the pointer on a bot for its card: its role, what it asks you, works on or said last, and its conversations.
 
-The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. The figure shows the same: at work it turns into Agent's mark and flies, with a question it becomes a speech bubble, after an error a puddle. A new result makes it jump and smile, and a paused bot sleeps. At rest it blinks, looks around and follows the pointer with its eyes. With reduced motion it only takes the shape.
+The count in a face's corner unfolds the bot's conversations, those that need a look first, and a field that gives it a job while you stay where you are. As on the bot's page, nothing may be merged for such a job. A bot without conversations shows the arrow alone, under the pointer or the keys.
 
-Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
+To see what every bot says without the pointer, choose **Show bots as → Rows with what they say** in the filter beside **Unread**. A project's bots are always rows.
+
+The dot on a figure is blue for an unread result, amber for a question and red for an error. Work is a green bubble that types, or a green dot on a row, and a face at work glows. The figure shows the same: at work it turns into Agent's mark and flies, with a question it becomes a speech bubble, after an error a puddle. A new result makes it jump and smile, and a paused bot sleeps. At rest it blinks, looks around and follows the pointer with its eyes. With reduced motion it only takes the shape.
+
+Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session; **Undo** at the bottom of the sidebar takes it back. A bot with its own agent account takes the session, with its history, to that account, and the notice names it. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
 
 ## Make a bot
+
+Choose one of 12 figures in 10 colors. Point at one to try it on, or click the large one for another. Until you choose, a role brings its own figure.
 
 A new bot starts from an empty form, or from one of these:
 
@@ -50,7 +56,7 @@ Active work says why a job waits.
 
 - **Clone without credentials** copies a profile without its account, access and permission mode.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
-- **Read-only bots** in Settings → Labs stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
+- **Read-only bots** in Settings → Bots stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
 - A routine that runs in an existing conversation keeps that conversation's account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
 - An Agent from before bots runs a bot's routine as an ordinary scheduled task, without the bot. Switch the routines off and cancel the runs that still wait before you open the same data with one.
 

@@ -27,6 +27,7 @@ import type {
   Memory_Serialize,
   Message_Serialize,
   Offer_Serialize,
+  Outcome_Serialize,
   Packages_Serialize,
   PlanView_Serialize,
   Room_Serialize,
@@ -98,12 +99,23 @@ export const saveRoomFile = async (file: File) =>
   });
 
 /** Makes the change and shows the view it left at once; resolves to the id of what was made. */
-export async function changeBots(client: QueryClient, change: BotChange): Promise<string> {
+export const changeBots = async (client: QueryClient, change: BotChange): Promise<string> =>
+  (await moveSession(client, change)).made;
+
+/** `changeBots` that also says which account a moved session goes on under; null when that is the one it had. */
+export async function moveSession(
+  client: QueryClient,
+  change: BotChange,
+): Promise<Pick<Outcome_Serialize, "made" | "account">> {
   try {
-    const { view, made } = await invoke<Changed_Serialize>("bots_change", { change });
+    const { view, made, account } = await invoke<Outcome_Serialize>("bots_change", { change });
+    // The change is kept, only the reading failed.
+    if (!view) void client.invalidateQueries({ queryKey: BOTS_KEY });
     // Two changes at once can answer in the other order; what is left out here comes with the next `bots` event.
-    client.setQueryData<BotsView>(BOTS_KEY, (shown) => (shown && shown.revision > view.revision ? shown : view));
-    return made;
+    client.setQueryData<BotsView>(BOTS_KEY, (shown) =>
+      !view || (shown && shown.revision > view.revision) ? shown : view,
+    );
+    return { made, account };
   } catch (error) {
     void client.invalidateQueries({ queryKey: BOTS_KEY });
     throw error;

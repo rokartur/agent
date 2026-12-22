@@ -85,6 +85,8 @@ describe("where a settings link lands", () => {
   });
 
   test("an old link's anchor finds the page its row moved to", () => {
+    // Bots left Labs for a page of their own.
+    expect(at("/settings/labs#bots")).toEqual({ section: "bots", hash: "bots" });
     // Broadcast mode sat on General before Labs took it.
     expect(at("/settings/general#broadcast-mode")).toEqual({ section: "labs", hash: "broadcast-mode" });
     expect(at("/settings/nowhere#time-format")).toEqual({ section: "general", hash: "time-format" });

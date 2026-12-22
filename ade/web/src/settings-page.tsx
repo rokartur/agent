@@ -34,6 +34,7 @@ import { GeneralDeviceSettings, RestoreDeviceDefaults, ThreadsSettings } from ".
 import { snapshotSection } from "./settings-snapshots";
 import { keybindingsSection } from "./settings-keybindings";
 import { SettingsIcon } from "./settings-icons";
+import { BotsSettings } from "./settings-bots";
 import { LabsSettings } from "./settings-labs";
 import {
   revealSettingsTarget,
@@ -504,6 +505,15 @@ export function SettingsPage({
               <ProvidersPage session={session} project={project} openSession={openSession} />
             </Suspense>
           </Embedded>
+        );
+        break;
+      case "bots":
+        body = (
+          <SettingsSection title={title} hideTitle>
+            <SettingsGroup>
+              <BotsSettings />
+            </SettingsGroup>
+          </SettingsSection>
         );
         break;
       case "tools":

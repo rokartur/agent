@@ -108,6 +108,7 @@ struct Live {
     last_active: Mutex<std::time::Instant>,
     root: std::path::PathBuf,
     events: async_channel::Sender<Event>,
+    ends: Ends,
     agent: Mutex<Option<Arc<Agent>>>,
     cancel: Mutex<Option<ActiveTurn>>,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
@@ -121,6 +122,58 @@ struct Live {
     inbox: Mutex<peers::Inbox>,
     config_ready: std::sync::Condvar,
     plugins: Mutex<Vec<event::PluginStatus>>,
+}
+
+impl Live {
+    fn new(root: &Path, meta: &SessionMeta, events: async_channel::Sender<Event>, state: SessionState, inbox: peers::Inbox) -> Self {
+        Self {
+            pull_request_token: Default::default(),
+            parent: meta.parent.clone(),
+            starting_mode: Mutex::default(),
+            starting_model: Mutex::default(),
+            tui_watcher: std::sync::Once::new(),
+            last_active: Mutex::new(std::time::Instant::now()),
+            root: root.to_path_buf(),
+            events,
+            ends: Ends::default(),
+            agent: Mutex::new(None),
+            cancel: Mutex::new(None),
+            starting: Mutex::new(None),
+            file_requests: tauri::async_runtime::Mutex::new(()),
+            refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
+            state: Mutex::new(state),
+            inbox: Mutex::new(inbox),
+            config_ready: std::sync::Condvar::new(),
+            plugins: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+/// The turn ends that were sent and are not in the log yet. The recorder may have taken one from the channel already.
+#[derive(Default)]
+struct Ends(std::sync::atomic::AtomicUsize);
+
+impl Ends {
+    /// Called before the end goes into the channel.
+    fn sent(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Writes a batch the recorder took from the channel, and waits for the disk with `confirm`. An end that was not
+    /// saved is still waited for: its session stays where it is, with what the window shows of it.
+    fn save(&self, log: &Log, records: &[Record], confirm: bool) -> Result<(), String> {
+        log.append_queued(records)?;
+        if confirm {
+            log.sync()?;
+        }
+        let ended = records.iter().filter(|record| matches!(record.event, Event::TurnEnd { .. })).count();
+        self.0.fetch_sub(ended, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn waiting(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
 }
 
 /// A known agent whose program is on `PATH`, as the agent picker offers it.
@@ -246,6 +299,35 @@ impl Sessions {
             *live.refused.lock().unwrap() = Some("This session has been closed or handed to another agent.".into());
             live.events.close();
         }
+    }
+
+    /// Whether something the session's agent said, such as the end of its turn, may not be in the log yet.
+    pub fn writes(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|live| live.ends.waiting() || !live.events.is_empty() || live.state.lock().unwrap().turn.open)
+    }
+
+    /// The session `meta` after a turn that ended, with the batch its recorder took from the channel and did not save.
+    #[cfg(test)]
+    pub fn with_a_turn_in_the_recorders_hand(root: &Path, meta: &SessionMeta) -> (Self, Vec<Record>) {
+        let (events, received) = async_channel::unbounded();
+        let live = Live::new(root, meta, events, SessionState::new(Vec::new(), false, String::new()), peers::Inbox::new(meta, &[]));
+        for event in [Event::User { text: "Go".into(), attachments: Vec::new() }, Event::TurnStart, Event::AgentText { text: "Done".into() }] {
+            live.events.send_blocking(event).unwrap();
+        }
+        live.ends.sent();
+        live.events.send_blocking(Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }).unwrap();
+        let batch = (0..).zip(std::iter::from_fn(|| received.try_recv().ok())).map(|(seq, event)| Record { seq, at: 0, event }).collect();
+        // Kept open, as the recorder keeps it.
+        std::mem::forget(received);
+        let sessions = Self::default();
+        sessions.live.lock().unwrap().insert(meta.id.clone(), Arc::new(live));
+        (sessions, batch)
+    }
+
+    /// Saves the batch as the recorder does.
+    #[cfg(test)]
+    pub fn save_batch(&self, id: &str, log: &Log, batch: &[Record]) -> Result<(), String> {
+        self.live.lock().unwrap()[id].ends.save(log, batch, true)
     }
 
     /// Keep a CLI transcript in its live mirror. The bell needs only its most recent reply.
@@ -604,6 +686,7 @@ fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) ->
     meta.command = command.clone();
     meta.agent_session.clear();
     meta.handoff |= prompted;
+    crate::bots::account_chosen(&mut meta);
     store.save_session(meta)?;
     sessions.forget(&id);
     Ok(())
@@ -1473,6 +1556,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
                 ("error".into(), None)
             }
         };
+        live.ends.sent();
         let _ = events.send(Event::TurnEnd { stop_reason: stop_reason.clone(), tokens }).await;
         Ok(stop_reason)
     }
@@ -1583,14 +1667,22 @@ pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
 pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     let agent = agent(&live, &meta, &launch).await?;
+    set_on(&app, &meta, &live, &agent, option, value, confirmed).await
+}
+
+/// `set_option` on the agent that runs in `live`, and on no later one of the session.
+async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Live, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
+    if live.events.is_closed() {
+        return Err("The active agent changed. Check the session and choose again.".into());
+    }
     let option = live.state.lock().unwrap().select_shown(&option, &value, confirmed.unwrap_or_default())?;
     if option.category == "mode" {
         let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-        children::check_access(&app, &store, &meta, &value)?;
+        children::check_access(app, &store, meta, &value)?;
     }
     let options = agent.set_option(&option, &value).await?;
     // A mode set through session/set_mode answers with nothing, so the picker shows the choice from here.
-    let options = if options.is_empty() && option.via_mode && !matches!(&*agent, Agent::Attach(_)) { event::with_mode(&live.state.lock().unwrap().options, &value) } else { options };
+    let options = if options.is_empty() && option.via_mode && !matches!(agent, Agent::Attach(_)) { event::with_mode(&live.state.lock().unwrap().options, &value) } else { options };
     if !options.is_empty() {
         let _ = live.events.send(Event::Config { options }).await;
     }
@@ -1598,10 +1690,14 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
 }
 
 /// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
-/// already. The caller has the user's yes for a permission mode.
-pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: String) -> Result<(), String> {
+/// already. The caller has the user's yes for a permission mode. The session must be `bot`'s: one that goes to another
+/// meanwhile gets a new agent, which this does not reach.
+pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str, value: String) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
-    agent(&live, &meta, &launch).await?;
+    if meta.bot != bot {
+        return Err("The session was given away meanwhile.".into());
+    }
+    let agent = agent(&live, &meta, &launch).await?;
     let word = match category {
         "thought_level" => "thinking level",
         "mode" => "permission mode",
@@ -1620,7 +1716,7 @@ pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: St
     if shown.current == value {
         return Ok(());
     }
-    set_option(app, id, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
+    set_on(&app, &meta, &live, &agent, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
@@ -2652,7 +2748,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let next = records.last().map_or(0, |record| record.seq + 1);
     let prefix = if served { records.clone() } else { Vec::new() };
     let max_mode = ade_core::policy::tighter(&meta.max_mode, &store.policy.max_mode);
-    let inbox = Mutex::new(peers::Inbox::new(&meta, &records));
+    let inbox = peers::Inbox::new(&meta, &records);
     let starting_mode = if !meta.parent.is_empty() && !meta.extra.contains_key("crew_task") && !meta.max_mode.is_empty() && records.is_empty() && !served {
         Some(meta.max_mode.clone())
     } else if records.is_empty() && meta.agent_session.is_empty() && !served && !meta.private && meta.command.first().is_none_or(|arg| arg != "terminal") {
@@ -2669,29 +2765,13 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     };
     let state = SessionState::new(records, served, max_mode);
     let (events, received) = async_channel::unbounded();
+    let ends = Ends::default();
     // A disconnected server may still be working. Only locally persisted adapter turns can be abandoned.
     if !served && state.turn.open {
+        ends.sent();
         let _ = events.send_blocking(Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
     }
-    let live = Arc::new(Live {
-        pull_request_token: Default::default(),
-        parent: meta.parent.clone(),
-        starting_mode: Mutex::new(starting_mode),
-        starting_model: Mutex::new(starting_model),
-        tui_watcher: std::sync::Once::new(),
-        last_active: Mutex::new(std::time::Instant::now()),
-        root: store.root.clone(),
-        events,
-        agent: Mutex::new(None),
-        cancel: Mutex::new(None),
-        starting: Mutex::new(None),
-        file_requests: tauri::async_runtime::Mutex::new(()),
-        refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
-        state: Mutex::new(state),
-        inbox,
-        config_ready: std::sync::Condvar::new(),
-        plugins: Mutex::new(Vec::new()),
-    });
+    let live = Arc::new(Live { starting_mode: Mutex::new(starting_mode), starting_model: Mutex::new(starting_model), ends, ..Live::new(&store.root, &meta, events, state, inbox) });
     let (app, session, weak) = (app.clone(), id.to_string(), Arc::downgrade(&live));
     std::thread::spawn(move || record_events(&app, &session, log.as_ref(), next, &weak, &prefix, &received));
     all.insert(id.to_string(), live.clone());
@@ -2970,16 +3050,9 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             }
             (effects, state.latest.readable)
         };
-        let save = || -> Result<(), String> {
-            if let Some(log) = log {
-                log.append_queued(&records)?;
-                if effects.contains(&Effect::Running(false)) || records.iter().any(|r| peers::coordination(&r.event)) {
-                    log.sync()?;
-                }
-            }
-            Ok(())
-        };
-        let saved = save();
+        let confirm = effects.contains(&Effect::Running(false)) || records.iter().any(|r| peers::coordination(&r.event));
+        // A served session keeps no log here, and its turns' ends are its server's.
+        let saved = log.map_or(Ok(()), |log| live.ends.save(log, &records, confirm));
         let checkpoint = records
             .iter()
             .any(|r| matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))

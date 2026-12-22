@@ -20,7 +20,7 @@ import "./bots.css";
 
 /** The bot of the open session, with what the user can do about it. */
 export function SessionBot({ session, project }: { session: string; project: string }) {
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
   const [open, setOpen] = useState(false);
@@ -96,7 +96,11 @@ export function SessionBot({ session, project }: { session: string; project: str
               ["", "Choose a bot"],
               ...ranked(view.bots, project).map((one) => [one.id, one.name] as [string, string]),
             ]}
-            onChange={(to) => to && give(to, "Its tools and memory come with the next message.")}
+            onChange={(to) => {
+              const account = view.bots.find((one) => one.id === to)?.account;
+              const under = account ? ` It goes on under the account ${account}, with its history.` : "";
+              if (to) give(to, `Its tools and memory come with the next message.${under}`);
+            }}
           />
         )}
         <Notices acts={acts} />
@@ -124,7 +128,7 @@ const askAbout = (session: string, bot: string, prompt: string): Job => ({
  * that leaves no trace. A bot's own session names none: what is written there is for that bot.
  */
 export function useBotsToAsk(session: string, off: boolean) {
-  const on = useDevicePreferences().bots && !off;
+  const on = useDevicePreferences().showBots && !off;
   const { data: view } = useBots(on);
   const client = useQueryClient();
   const bots = useMemo(
@@ -148,7 +152,7 @@ export function useBotsToAsk(session: string, off: boolean) {
 
 /** What bots were asked about this session, over its composer, until the user puts the answer away. */
 export function BotAnswers({ session, onUse }: { session: string; onUse?: (text: string) => void }) {
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
   const jobs = on ? askedAbout(view, session) : [];
@@ -239,6 +243,7 @@ export function GiveSession({
   const [text, setText] = useState("");
   const bot = picked || (bots[0]?.id ?? "");
   const hand = how === "hand";
+  const account = hand && bots.find((one) => one.id === bot)?.account;
   const give = async () => {
     if (hand && (await acts.change({ type: "attach", session, bot })) === null) return;
     const job = hand ? { ...askAbout(session, bot, text), about: "", session } : askAbout(session, bot, text);
@@ -272,6 +277,7 @@ export function GiveSession({
               ]}
               onChange={setHow}
             />
+            {account && <p className="bots-quiet">It goes on under the account {account}, with its history.</p>}
             <Textarea
               label={hand ? "What to do next (optional)" : "What to do"}
               rows={4}
@@ -306,7 +312,7 @@ export function ForgeBots({
   number: number;
   title: string;
 }) {
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const repo = useQuery({
     queryKey: ["forge-repo", session, ""],

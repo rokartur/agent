@@ -35,9 +35,9 @@ The samples are in [`ade/tests/grok-bot`](../ade/tests/grok-bot/README.md): an i
 The panel does not copy the [reference picture](https://pbs.twimg.com/media/HaEIhOqaMAAHiVV.jpg?name=orig). It started from its measures and was made smaller and simpler:
 
 - Sessions and bots share one list instead of a switch between Chats and Sessions. A project lists its bots before its sessions.
-- There are no tiles. A captain is a row with a tag, at the top of its place.
-- Rows are 44 px with 22 px figures, where the picture has 55 px with 28 px. Their second line is what the bot asks, does or said last, not its role.
-- Inbox and Calendar are icons beside the heading, and Active work opens from the Inbox.
+- Every bot without a project is a tile, not captains alone, with a 38 px figure where the picture has 42 px. Captains come first.
+- As rows, a choice in the filter, bots are 44 px with 22 px figures, where the picture has 55 px with 28 px. Their second line is what the bot asks, does or said last, not its role.
+- Inbox and Calendar are icons beside the heading. The Inbox has a count, and Active work stands beside it with its own while bots work.
 - The figures are Agent's own drawings: 12 soft bodies in 10 colors with two eyes. As Grok Bot's do, they change their shape and look with the state. The shapes differ: a bot at work is Agent's mark in flight, a question is a speech bubble and an error a puddle.
 
 ## All deviations
