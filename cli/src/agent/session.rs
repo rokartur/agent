@@ -584,6 +584,14 @@ impl Session {
         sessions
     }
 
+    /// The newest saved session that `to` names by its id, a prefix of it or its name and that no process has open.
+    pub fn closed(dir: &Path, to: &str) -> Option<SessionInfo> {
+        // A shorter prefix is as likely a word: "db" and "fe" are hex too.
+        const MIN_PREFIX: usize = 4;
+        let free = |id: &str| lock_file(&dir.join(format!("{id}.jsonl"))).is_ok_and(|file| file.try_lock().is_ok() && file.unlock().is_ok());
+        Session::list(dir).into_iter().find(|s| (to.len() >= MIN_PREFIX && s.id.starts_with(to) || s.name.as_deref() == Some(to)) && free(&s.id))
+    }
+
     /// One saved session file; None when unreadable, a subagent's, or without a prompt yet.
     pub fn info(path: &Path) -> Option<SessionInfo> {
         let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;

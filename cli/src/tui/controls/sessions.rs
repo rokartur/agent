@@ -128,7 +128,7 @@ impl App {
         if !self.catalog_ready || self.settings.permission_mode != *self.permission_mode.lock().unwrap() {
             return Err("The session settings are still loading. Try again once they settle.".into());
         }
-        let args = crate::tui::worker::reload_args(&self.session_id, &self.settings, &self.cwd, self.trust_for_run.as_deref(), self.started_by.as_deref(), "");
+        let args = crate::tui::worker::reload_args(&self.session_id, &self.settings, &self.cwd, self.trust_for_run.as_deref(), self.started_by.as_deref(), self.delegated, "");
         Ok(Restart { cwd: self.cwd.clone(), args, channel: self.settings.update_channel.clone(), mode: self.window_mode(), trusted: self.settings.trusts(&self.cwd) })
     }
 

@@ -704,6 +704,8 @@ struct App {
     searches: crate::agent::search::Budget,
     /// The first session id of the session that started this one with StartSession, prefixed `device:` when on another computer.
     started_by: Option<String>,
+    /// See `Agent::delegated`.
+    delegated: bool,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
     /// This session's `Shown`, as last written.
@@ -938,10 +940,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         };
         let unattended = app.clients.is_empty() && !app.stream.watching() && app.working.is_none() && !app.background_running();
         unattended_since = if unattended { unattended_since.or(Some(Instant::now())) } else { None };
-        let unload_after = Duration::from_secs(app.settings.unload_idle_sessions_after_minutes.saturating_mul(60));
-        if let Some(since) = unattended_since
-            && !unload_after.is_zero()
-        {
+        if let (Some(since), Some(unload_after)) = (unattended_since, app.unload_after()) {
             let left = unload_after.saturating_sub(since.elapsed());
             if left.is_zero() {
                 return Ok(());
@@ -1126,6 +1125,7 @@ impl App {
             first_session: agent.first_session.clone(),
             searches: agent.searches.clone(),
             started_by: agent.started_by.clone(),
+            delegated: agent.delegated,
             started_sessions: Vec::new(),
             shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
@@ -1247,6 +1247,14 @@ impl App {
         shell
             .or_else(|| self.subagents.lock().unwrap().list.iter().rev().find(|run| run.is_running()).map(|run| run.label.clone()))
             .or_else(|| self.workflows.lock().unwrap().iter().rev().find(|run| run.is_running()).map(|run| run.name.clone()))
+    }
+
+    /// How long this session stays loaded with no terminal and nothing running; None until it is stopped. One that
+    /// StartSession started stays: the user or its orchestrator comes back to it, and stops it (ADR 0004).
+    fn unload_after(&self) -> Option<Duration> {
+        let minutes = self.settings.unload_idle_sessions_after_minutes;
+        let managed = self.started_by.is_some() && !self.delegated;
+        (minutes > 0 && !managed).then(|| Duration::from_secs(minutes.saturating_mul(60)))
     }
 
     /// Changes, saves and applies settings; the agent thread picks them up before its next turn.

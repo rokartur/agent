@@ -41,6 +41,7 @@ pub(super) enum Setting {
     UpdateChannel,
     MenuRows,
     PruneSessions,
+    UnloadIdle,
     ProviderOrder,
     ConflictPriority,
     Speed,
@@ -98,6 +99,7 @@ impl Setting {
             Setting::UpdateChannel => "Update channel",
             Setting::MenuRows => "Menu rows",
             Setting::PruneSessions => "Auto prune sessions",
+            Setting::UnloadIdle => "Unload idle sessions after",
             Setting::ProviderOrder => "Provider order",
             Setting::ConflictPriority => "Name conflicts prefer",
             Setting::Speed => "Speed",
@@ -180,6 +182,7 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         CopyOnSelect,
         UpdateChannel,
         PruneSessions,
+        UnloadIdle,
         MidTurn,
         WorkingAnimation,
         VoiceModel,
@@ -471,6 +474,7 @@ impl App {
             UpdateChannel => SettingOptions::field(s, &crate::update::CHANNELS, |v| v, |s| &mut s.update_channel),
             MenuRows => SettingOptions::field(s, &MENU_ROWS, |v| v, |s| &mut s.menu_rows),
             PruneSessions => SettingOptions::field(s, &PRUNE_SESSIONS, |v| v, |s| &mut s.prune_sessions),
+            UnloadIdle => SettingOptions::field(s, &unload_steps(s.unload_idle_sessions_after_minutes), unload_label, |s| &mut s.unload_idle_sessions_after_minutes),
             ProviderOrder => SettingOptions::field(s, &PROVIDER_SORTS, |v| v, |s| &mut s.provider_sort),
             ConflictPriority => SettingOptions::field(s, &CONFLICT_PRIORITIES, |v| v, |s| &mut s.conflict_priority),
             Speed => SettingOptions::field(s, &SPEEDS, |v| v, |s| &mut s.speed),
@@ -662,6 +666,7 @@ impl App {
             Setting::UpdateChannel => choice(&s.update_channel),
             Setting::MenuRows => choice(s.menu_rows),
             Setting::PruneSessions => choice(&s.prune_sessions),
+            Setting::UnloadIdle => choice(unload_label(s.unload_idle_sessions_after_minutes)),
             Setting::ProviderOrder => choice(&s.provider_sort),
             Setting::ConflictPriority => choice(&s.conflict_priority),
             Setting::Speed => choice(&s.speed),
@@ -1234,6 +1239,7 @@ fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
         UpdateChannel => s.update_channel = step(&crate::update::CHANNELS, &s.update_channel.as_str(), forward).to_string(),
         MenuRows => s.menu_rows = step(&MENU_ROWS, &s.menu_rows, forward),
         PruneSessions => s.prune_sessions = step(&PRUNE_SESSIONS, &s.prune_sessions.as_str(), forward).to_string(),
+        UnloadIdle => s.unload_idle_sessions_after_minutes = step(&unload_steps(s.unload_idle_sessions_after_minutes), &s.unload_idle_sessions_after_minutes, forward),
         ProviderOrder => s.provider_sort = step(&PROVIDER_SORTS, &s.provider_sort.as_str(), forward).to_string(),
         ConflictPriority => s.conflict_priority = step(&CONFLICT_PRIORITIES, &s.conflict_priority.as_str(), forward).to_string(),
         Speed => s.speed = step(&SPEEDS, &s.speed.as_str(), forward).to_string(),
@@ -1279,6 +1285,25 @@ fn limit_label(limit: Option<usize>) -> String {
 
 pub(super) fn switch_label(percent: u64) -> String {
     if percent == 0 { "never".into() } else { format!("{percent}%") }
+}
+
+/// Minutes to unload an idle session after, 0 (never) last. A `current` written by hand keeps its place among them.
+fn unload_steps(current: u64) -> Vec<u64> {
+    let mut steps = vec![15, 30, 60, 240, 1440];
+    if current > 0 && !steps.contains(&current) {
+        steps.push(current);
+        steps.sort_unstable();
+    }
+    steps.push(0);
+    steps
+}
+
+fn unload_label(minutes: u64) -> String {
+    match minutes {
+        0 => "off".into(),
+        _ if minutes.is_multiple_of(60) => format!("{} h", minutes / 60),
+        _ => format!("{minutes} min"),
+    }
 }
 
 /// fx's inline setting values: every option, the current one checked and bright. A current value missing from the options is appended.

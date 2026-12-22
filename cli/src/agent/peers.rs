@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::FollowUp;
+use super::{FollowUp, Session};
 use crate::local_socket::{self, Stream};
 
 /// About a million characters, the most one message carries.
@@ -221,6 +221,17 @@ pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
     }
 }
 
+/// Ends `not_running`: without it a model tells the user again in each answer.
+pub const NOT_NEWS: &str = " Nothing is lost, so tell the user only if they need that session now, and only once.";
+
+/// What answers a call for a session `find` does not know, when `to` names a saved one that no process has open.
+pub fn not_running(home: &Path, to: &str) -> Option<String> {
+    const MAX_TITLE_CHARS: usize = 80;
+    let info = Session::closed(&home.join(".agents/sessions"), to.trim_start_matches('@').trim_matches('"'))?;
+    let title: String = info.name.unwrap_or(info.title).chars().filter(|c| !c.is_control()).take(MAX_TITLE_CHARS).collect();
+    Some(format!("Session {id} \"{title}\" is saved but not running. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}", id = info.id))
+}
+
 /// Sends `text` (or, when empty, only the idle subscription) to `peer`.
 pub fn send(peer: &Peer, from: &str, from_cwd: &Path, text: &str, notify_when_idle: Option<&Path>) -> Result<String, String> {
     let message = json!({"kind": "message", "to": peer.session, "from": from, "from_cwd": from_cwd, "text": text, "notify_when_idle": notify_when_idle.is_some(), "reply_to": notify_when_idle});
@@ -283,6 +294,26 @@ mod tests {
         let huge = "x".repeat(MAX_MESSAGE_CHARS + 1);
         assert_eq!(send(&peer, "other", Path::new("/e"), &huge, None).unwrap_err(), "Not sent: message too large for cross-session delivery.");
         drop(inbox);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_saved_session_that_no_process_has_open_is_named_with_how_to_reopen_it() {
+        let home = std::env::temp_dir().join(format!("agent-peers-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let session = Session::start(&home.join(".agents/sessions"), true, Path::new("/repo"), "m").unwrap();
+        session.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "add pages"}]}})).unwrap();
+        session.rename("api pagination").unwrap();
+        let id = session.id.clone();
+        // Open in this process, as an `agent -p` run has it: it is running, only not listening.
+        assert_eq!(not_running(&home, &id), None);
+        drop(session);
+        let expected = format!("Session {id} \"api pagination\" is saved but not running. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}");
+        for to in [&id, &id[..4], "@api pagination"] {
+            assert_eq!(not_running(&home, to).as_ref(), Some(&expected), "{to}");
+        }
+        assert_eq!(crate::serve::find_managed(&home, &id, "orch1").err(), Some(expected));
+        assert_eq!([&id[..3], "web"].map(|to| not_running(&home, to)), [None, None]);
         std::fs::remove_dir_all(&home).unwrap();
     }
 

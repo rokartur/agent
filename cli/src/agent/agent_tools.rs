@@ -147,6 +147,7 @@ impl Agent {
             mode: if delegated || parent == Mode::FullAccess { parent } else { Mode::Auto },
             private: self.session.path.is_none(),
             started_by: &self.first_session,
+            delegated,
             prompt: if delegated { text("task").ok_or("delegate_task needs `task`.")? } else { text("prompt").ok_or("StartSession needs `prompt`.")? },
         };
         crate::serve::check_request(&managed)?;
@@ -188,7 +189,13 @@ impl Agent {
     pub(super) fn report_to_orchestrator(&mut self, report: &str, emit: &mut dyn FnMut(Event)) {
         let Some(orchestrator) = self.started_by.clone() else { return };
         // An orchestrator that exited or sleeps misses this; ListAgents lists this session once it is back.
-        if let Err(error) = self.send_message(&json!({"to": orchestrator, "message": report}), emit) {
+        let sent = self.send_message(&json!({"to": orchestrator, "message": report}), emit);
+        // Told once: this session stays loaded after its orchestrator ends, and each of its turns reports.
+        let told = std::mem::replace(&mut self.orchestrator_missed, sent.is_err());
+        if let Err(error) = sent
+            && !told
+        {
+            let error = error.trim_end_matches(peers::NOT_NEWS);
             emit(Event::Notice(format!("The session that started this one, {orchestrator}, did not get this report: {error}")));
         }
     }
@@ -240,7 +247,8 @@ impl Agent {
                 return tailnet::message(&settings, environment, session, &self.session.id, &self.cwd, text);
             }
         }
-        let peer = peers::find(&self.home, to)?.ok_or_else(|| format!("No subagent or session named {to}. ListAgents lists the ones you can message."))?;
+        let unknown = || format!("No subagent or session named {to}. ListAgents lists the ones you can message.");
+        let peer = peers::find(&self.home, to)?.ok_or_else(|| peers::not_running(&self.home, to).unwrap_or_else(unknown))?;
         let reply_to = self.inbox.as_ref().map(peers::Inbox::socket);
         if notify_when_idle && reply_to.is_none() {
             return Err("Only an interactive session can get idle notices.".into());

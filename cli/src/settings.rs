@@ -146,6 +146,7 @@ pub struct Settings {
     /// One of `PRUNE_SESSIONS`: sessions untouched this long are deleted at start.
     pub prune_sessions: String,
     /// Minutes a session with no terminal attached and nothing running stays loaded before its server exits; 0 keeps it.
+    /// A StartSession session stays either way, see `App::unload_after`.
     pub unload_idle_sessions_after_minutes: u64,
     /// `agent serve --tailnet` runs only with this on, so a computer that never sets it opens no network port.
     pub serve_tailnet: bool,

@@ -53,4 +53,6 @@ Sessions instead of children, when StartSession is offered:
   `git fetch <computer>:<path> worktree-<name>:worktree-<name>` first.
 - Its answers arrive as messages, so end your turn rather than poll. Review
   each answer like a child's.
-- Stop a session with TaskStop once its branch is merged or dropped.
+- A session stays until it is stopped, and a computer runs at most 8. Stop it
+  with TaskStop once its branch is merged or dropped, unless the user asked for
+  the session itself.

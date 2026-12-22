@@ -1679,11 +1679,13 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     // An orchestrator that is gone shows as a notice in the managed session, where the user reads it on attach.
     agent.started_by = Some("gone1".into());
     let mut notices = Vec::new();
-    agent.report_to_orchestrator("lost", &mut |event| {
-        if let Event::Notice(text) = event {
-            notices.push(text);
-        }
-    });
+    for report in ["lost", "lost again"] {
+        agent.report_to_orchestrator(report, &mut |event| {
+            if let Event::Notice(text) = event {
+                notices.push(text);
+            }
+        });
+    }
     let id = agent.session.id.clone();
     let title = agent.title.clone();
     agent.new_session().unwrap();

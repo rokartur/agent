@@ -300,6 +300,7 @@ fn settings_survive_a_save() {
     settings.copy_on_select = false;
     settings.update_channel = "pre-release".into();
     settings.prune_sessions = "7d".into();
+    settings.unload_idle_sessions_after_minutes = 0;
     settings.mid_turn = "queued".into();
     settings.working_animation = "radar".into();
     settings.theme = "light-daltonized".into();

@@ -364,12 +364,12 @@ fn reload_command(agent: &Agent, settings: &Settings, trust_for_run: Option<&Pat
     let exe = exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")).map_or(exe.clone(), PathBuf::from);
     #[allow(clippy::disallowed_methods, reason = "exec replaces this server, which keeps its session and stdio, where process::command would setsid it")]
     let mut command = std::process::Command::new(exe);
-    command.current_dir(&agent.cwd).args(reload_args(&agent.session.id, settings, &agent.cwd, trust_for_run, agent.started_by.as_deref(), notice));
+    command.current_dir(&agent.cwd).args(reload_args(&agent.session.id, settings, &agent.cwd, trust_for_run, agent.started_by.as_deref(), agent.delegated, notice));
     Ok(command)
 }
 
 /// The same session, model, effort and mode; the rest a resume restores from the session file.
-pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, trust_for_run: Option<&Path>, started_by: Option<&str>, notice: &str) -> Vec<String> {
+pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, trust_for_run: Option<&Path>, started_by: Option<&str>, delegated: bool, notice: &str) -> Vec<String> {
     let mode = match settings.permission_mode {
         Mode::Ask => "--ask",
         Mode::AcceptEdits => "--accept-edits",
@@ -383,6 +383,9 @@ pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, trust_
     }
     if let Some(started_by) = started_by {
         args.extend(["--started-by".into(), started_by.into()]);
+    }
+    if delegated {
+        args.push("--delegated".into());
     }
     args
 }

@@ -108,7 +108,7 @@
     "copy_on_select": { "type": "boolean", "default": true },
     "update_channel": { "enum": ["latest", "pre-release", "off"], "default": "latest" },
     "prune_sessions": { "enum": ["never", "24h", "3d", "7d", "14d", "30d"], "default": "never", "description": "Delete saved sessions untouched this long, at start." },
-    "unload_idle_sessions_after_minutes": { "type": "integer", "minimum": 0, "default": 30, "description": "Minutes a session with no terminal attached and no running turn or background work stays in memory; then its session server exits and `agent attach` or `agent -r` loads it from disk again. 0 keeps it until you quit it." },
+    "unload_idle_sessions_after_minutes": { "type": "integer", "minimum": 0, "default": 30, "description": "Minutes a session with no terminal attached and no running turn or background work stays in memory; then its session server exits and `agent attach` or `agent -r` loads it from disk again. 0 keeps it until you quit it. A session an agent started with StartSession stays until it is stopped, whatever this says. Read when a session starts." },
     "serve_tailnet": { "type": "boolean", "default": false, "description": "Let `agent serve --tailnet` accept sessions from your other computers on this computer's Tailscale address. Off, agent opens no network port." },
     "tailnet_port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 24368, "description": "The TCP port `agent serve --tailnet` listens on, and the port other environments are reached on." },
     "environments": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Tailscale names of your other computers that run `agent serve --tailnet`, offered even while offline. Your computers online on the tailnet are offered without it; `agent --on <name>` and /env start sessions there." },
@@ -203,7 +203,7 @@
         "implementation_effort": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "default": "medium" },
         "model": { "type": "string", "default": "", "description": "Model for a subagent call that names none; empty means the parent's." },
         "max_running": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "unlimited" }], "default": "unlimited", "description": "Subagents one session runs at once." },
-        "max_sessions": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "unlimited" }], "default": "unlimited", "description": "Sessions one session keeps running through StartSession on a computer." }
+        "max_sessions": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "unlimited" }], "default": "unlimited", "description": "Sessions one session keeps running through StartSession on a computer, idle ones included. All agents together keep at most 8 there." }
       }
     },
     "accounts": {
