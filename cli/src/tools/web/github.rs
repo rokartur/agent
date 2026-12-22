@@ -178,7 +178,7 @@ fn describe(repo: &Repo, dir: &Path) -> String {
             Some(text) => lines.extend([format!("## {}", repo.path), text, String::new()]),
         },
     }
-    lines.push(FOOTER.into());
+    lines.push(crate::process::Shell::active().named(FOOTER));
     lines.join("\n")
 }
 

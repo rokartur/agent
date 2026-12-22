@@ -21,7 +21,7 @@ pub fn bash(command: &str, cwd: &Path) -> Option<String> {
         return Some("Recursive deletion with Remove-Item is blocked. Inspect the tree and remove only the intended files.".into());
     }
     if blind_sleep(command) {
-        return Some("No blind sleep. Server: curl -sf --retry 30 --retry-all-errors --retry-delay 1 URL. CI: gh run watch --exit-status, gh pr checks --watch (rerun it when it says no checks reported yet). Long job: Bash run_in_background.".into());
+        return Some(crate::process::Shell::active().named("No blind sleep. Server: curl -sf --retry 30 --retry-all-errors --retry-delay 1 URL. CI: gh run watch --exit-status, gh pr checks --watch (rerun it when it says no checks reported yet). Long job: Bash run_in_background."));
     }
     if unchecked_merge(command) {
         return Some("gh pr merge would run whatever gh pr checks returned. Gate it on the exit status: gh pr checks N --watch --fail-fast && gh pr merge N ...".into());

@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
-    "shell": { "enum": ["auto", "bash", "pwsh", "powershell", "cmd"], "default": "auto", "description": "Windows shell for Bash and ! commands. Auto tries Git Bash, PowerShell 7, then Windows PowerShell 5.1. Restart after changing." },
+    "shell": { "enum": ["auto", "bash", "pwsh", "powershell", "cmd"], "default": "auto", "description": "Windows shell for the shell tool and ! commands. Auto tries Git Bash, PowerShell 7, then Windows PowerShell 5.1. The model sees the tool as Bash, PowerShell or Cmd. Restart after changing." },
     "model": { "type": "string", "default": "claude-opus-5-5" },
     "thinking": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "default": "high" },
     "default_model": { "type": "string", "default": "", "description": "Model each start and /clear begin on; when set, /model picks last until /clear and are not saved." },

@@ -20,6 +20,37 @@ fn a_clearing_edit_replaces_all_but_the_newest_unexcluded_and_short_results() {
 }
 
 #[test]
+fn the_shell_tool_goes_out_under_the_active_shells_name_and_its_calls_come_back_as_bash() {
+    use crate::process::Shell;
+    let call = |name: &str| json!({"role": "assistant", "content": [{"type": "text", "text": "Bash"}, {"type": "tool_use", "id": "a", "name": name, "input": {"command": "Bash"}}]});
+    let sent = |tool: &str| {
+        json!({
+            "system": [{"type": "text", "text": "rules"}],
+            "tools": [{"name": "Read"}, {"name": tool}, {"name": "Page"}],
+            "messages": [{"role": "user", "content": "Bash"}, call(tool), call("Read")],
+        })
+    };
+    for (shell, name) in [(Shell::Bash, "Bash"), (Shell::Pwsh, "PowerShell"), (Shell::WindowsPs51, "PowerShell"), (Shell::Cmd, "Cmd")] {
+        let mut request = sent("Bash");
+        request::offer_shell(&mut request, shell);
+        assert_eq!(request, sent(name));
+        // Its definition stays loaded: tool search would hide a tool every turn needs.
+        defer_rare_tools(&mut request);
+        let deferred: Vec<&str> = request["tools"].as_array().unwrap().iter().filter(|tool| tool["defer_loading"] == true).map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(deferred, ["Page"]);
+        for (reply, saved) in [(name, "Bash"), ("Bash", "Bash"), ("Read", "Read")] {
+            let mut message = call(reply);
+            request::own_calls(&mut message, shell);
+            assert_eq!(message, call(saved));
+        }
+    }
+    let mut plain = request::plain_request("m", "s", "p", 1);
+    let before = plain.clone();
+    request::offer_shell(&mut plain, Shell::Cmd);
+    assert_eq!(plain, before);
+}
+
+#[test]
 fn a_request_that_clears_reaches_anthropic_with_the_results_replaced_and_the_same_prefix_each_call() {
     let home = std::env::temp_dir().join(format!("agent-clear-wire-{}", std::process::id()));
     let (client, requests) = threaded_client(&home, &[(200, &ended_turn("msg_1"))]);

@@ -1,9 +1,10 @@
 use super::*;
+use crate::process::Shell;
 
 /// The tools nearly every coding turn calls. Anthropic's tool search loads any other when the model asks for it,
 /// so their definitions stay out of the context until then: about 6.5k tokens for the built-in ones alone.
 /// `Code` is in the list only once the user turned Code mode on, and a model that cannot read its description never writes a script.
-const CORE_TOOLS: [&str; 12] = ["Read", "Bash", "Write", "ReplaceLines", "Edit", "InsertLines", "Grep", "Glob", "Code", "wait", "web_search", "WebFetch"];
+const CORE_TOOLS: [&str; 14] = ["Read", "Bash", "PowerShell", "Cmd", "Write", "ReplaceLines", "Edit", "InsertLines", "Grep", "Glob", "Code", "wait", "web_search", "WebFetch"];
 
 /// Anthropic server-side web tool tier: newest dynamic-filtering versions first, downgrading to basic or local on refusal.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -12,6 +13,31 @@ pub(super) enum AnthropicWebTools {
     Latest,
     Basic,
     Local,
+}
+
+/// Names the shell tool after `shell`, in the tool list and in the history's calls: a session keeps them as `Bash` whatever shell ran them,
+/// so one saved under another shell or on another computer stays valid.
+pub(super) fn offer_shell(request: &mut Value, shell: Shell) {
+    rename(request.get_mut("tools"), |name| shell.offered(name));
+    for message in request.get_mut("messages").and_then(Value::as_array_mut).into_iter().flatten() {
+        rename(message.get_mut("content"), |name| shell.offered(name));
+    }
+}
+
+/// The calls of a reply to an `offer_shell` request, under the names the agent runs and saves.
+pub(super) fn own_calls(message: &mut Value, shell: Shell) {
+    rename(message.get_mut("content"), |name| shell.own(name));
+}
+
+/// Renames the tools or `tool_use` blocks in `items`.
+fn rename(items: Option<&mut Value>, to: impl Fn(&str) -> &str) {
+    for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(name) = item.get_mut("name")
+            && let Some(renamed) = name.as_str().map(|name| to(name).to_string())
+        {
+            *name = renamed.into();
+        }
+    }
 }
 
 /// Only isolated search requests use the lowercase server tool. The main

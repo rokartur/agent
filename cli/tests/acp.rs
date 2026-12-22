@@ -495,6 +495,71 @@ fn a_permission_request_names_the_call_and_shows_its_input() {
 }
 
 #[test]
+fn the_model_calls_the_shell_tool_by_the_name_of_the_shell_the_process_started_with() {
+    // Each command prints its mark only in its own shell.
+    const BASH: (&str, &str, &str) = ("Bash", "echo mark-${BASH_VERSION:+bash}", "mark-bash");
+    #[cfg(windows)]
+    let shells = {
+        let powershell = |mark| ("PowerShell", "\"mark-$($PSVersionTable.PSVersion.Major)\"", mark);
+        [("bash", BASH), ("powershell", powershell("mark-5")), ("pwsh", powershell("mark-7")), ("cmd", ("Cmd", "echo mark-%CMDEXTVERSION%", "mark-2")), ("auto", BASH)]
+    };
+    #[cfg(unix)]
+    let shells = [("auto", BASH), ("cmd", BASH)];
+    let home = Home::new("shell-name");
+    let settings = home.dir.join(".agents/settings.json");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    // A rule written for Bash holds in every shell.
+    let choose = |shell: &str| std::fs::write(&settings, json!({"shell": shell, "permissions": {"deny": ["Bash(forbidden*)"]}}).to_string()).unwrap();
+    let mut session = None;
+    for (step, (shell, (name, command, mark))) in shells.iter().enumerate() {
+        choose(shell);
+        let (ran, denied) = (format!("toolu_ran_{step}"), format!("toolu_denied_{step}"));
+        let calls = [tool_use(&ran, name, json!({"command": command})), tool_use(&denied, name, json!({"command": "forbidden thing"}))];
+        let api = fake_api(vec![reply(&calls, "tool_use"), reply(&[text("Ran.")], "end_turn"), reply(&[text("Same.")], "end_turn")]);
+        let mut editor = Editor::start(&home, &api);
+        let id: String = match &session {
+            None => editor.new_session(&home.project()),
+            Some(id) => {
+                editor.request("session/load", json!({"sessionId": id, "cwd": home.project(), "mcpServers": []})).unwrap();
+                String::clone(id)
+            }
+        };
+        editor.prompt(&id, "Run it.").unwrap();
+        choose(shells[(step + 1) % shells.len()].0);
+        editor.prompt(&id, "Is the shell the same?").unwrap();
+
+        let requests: Vec<Value> = api.requests.try_iter().collect();
+        assert_eq!(requests.len(), 3);
+        for request in &requests {
+            let offered: Vec<&str> = request["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).filter(|name| ["Bash", "PowerShell", "Cmd"].contains(name)).collect();
+            assert_eq!(offered, [*name], "{shell}");
+            assert!(request["system"].to_string().contains(&format!("{name} tool: ")), "{shell}: {}", request["system"]);
+        }
+        // The history's calls, made under the earlier shells' names too, all name the tool this request offers.
+        let blocks: Vec<&Value> = requests[2]["messages"].as_array().unwrap().iter().filter_map(|message| message["content"].as_array()).flatten().collect();
+        let called: Vec<&Value> = blocks.iter().filter(|block| block["type"] == "tool_use").map(|block| &block["name"]).collect();
+        assert_eq!(called, vec![*name; 2 * (step + 1)], "{shell}");
+        let result = |id: &str| blocks.iter().find(|block| block["tool_use_id"] == id).unwrap()["content"].to_string();
+        assert!(result(&ran).contains(mark), "{shell}: {}", result(&ran));
+        assert!(result(&denied).contains("Denied by the permission rule"), "{shell}: {}", result(&denied));
+        let starts = editor.updates("tool_call");
+        assert!(starts.iter().any(|update| update["toolCallId"] == json!(ran) && update["kind"] == "execute"), "{starts:?}");
+        editor.request("session/close", json!({"sessionId": id})).unwrap();
+        session = Some(id);
+    }
+    let saved = files_under(&home.dir.join(".agents/sessions"));
+    let calls: Vec<String> = saved
+        .iter()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "jsonl"))
+        .flat_map(|path| std::fs::read_to_string(path).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>())
+        .flat_map(|record| record["message"]["content"].as_array().cloned().unwrap_or_default())
+        .filter(|block| block["type"] == "tool_use")
+        .map(|block| block["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(calls, vec!["Bash"; 2 * shells.len()], "sessions keep one name, whatever shell ran the call");
+}
+
+#[test]
 fn an_image_in_the_prompt_reaches_the_model_next_to_the_text() {
     const PIXEL_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     let home = Home::new("image");
