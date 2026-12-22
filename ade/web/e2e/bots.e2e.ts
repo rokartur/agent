@@ -972,6 +972,32 @@ test("a bot whose session is taken back while its model is chosen does not choos
   await quit();
 });
 
+test("an account chosen for a bot's session stays when the handoff is undone, also when it had it already", async ({
+  launch,
+}) => {
+  const command = ["claude-agent-acp"];
+  const { home, env } = botsHome({ bots: [{ id: "ana", name: "Ana", role: "Reads changes", account: "work" }] }, [
+    { id: "chosen", title: "Chosen", cwd: newHome(), updated: NOW, command },
+    { id: "left", title: "Left", cwd: newHome(), updated: NOW, command },
+  ]);
+  const { page, quit } = await launch(home, env);
+  const kept = (id: string) => {
+    const { account = "", bot = "" } = readIndex(home).findLast((record) => record.id === id)!;
+    return { account, bot };
+  };
+  for (const session of ["chosen", "left"]) {
+    const { made: handoff } = (await invoke(page, "bots_change", {
+      change: { type: "attach", session, bot: "ana" },
+    })) as { made: string };
+    expect(kept(session)).toEqual({ account: "work", bot: "ana" });
+    if (session === "chosen") await invoke(page, "session_switch_account", { id: session, account: "work" });
+    await invoke(page, "bots_change", { change: { type: "hand_back", session, handoff } });
+  }
+  expect(kept("chosen")).toEqual({ account: "work", bot: "" });
+  expect(kept("left")).toEqual({ account: "", bot: "" });
+  await quit();
+});
+
 test("a new bot of a project starts from a role, a wish or the repository, with the agent's own models", async ({
   launch,
 }) => {
