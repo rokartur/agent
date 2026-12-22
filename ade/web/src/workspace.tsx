@@ -9,7 +9,7 @@ import { DropdownMenuItem, DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrig
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { onBotRequests } from "./bots-events";
-import { useBotEvents } from "./bots-ipc";
+import { BOTS_KEY, useBotEvents } from "./bots-ipc";
 import type { BotPlace } from "./bots-model";
 import { SessionBot } from "./bots-session";
 import { ThreadPluginStatus } from "./plugin-status";
@@ -332,6 +332,8 @@ export function WorkspacePage() {
         }
         void client.invalidateQueries({ queryKey: ["sidebar"] });
         void client.invalidateQueries({ queryKey: ["activity"] });
+        // A bot's turn may end after its job did, as one that was cancelled, and in a direct conversation without any job.
+        void client.invalidateQueries({ queryKey: BOTS_KEY });
         void client.invalidateQueries({ queryKey: ["session-reply"] });
         if (batch.some(({ event }) => event.type === "workspace_changed")) {
           for (const key of ["files", "listing", "worktree-actions"])
