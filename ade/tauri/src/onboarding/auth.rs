@@ -241,16 +241,8 @@ fn quote(path: &Path) -> String {
 
 /// A folder open to the user alone, for one sign-in's helper and the link it records.
 fn login_dir() -> std::io::Result<PathBuf> {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
-    let dir = std::env::temp_dir().join(format!("ade-claude-login-{}-{nanos:x}", std::process::id()));
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&dir)?;
-    Ok(dir)
+    // Its random name keeps two sign-ins started at the same moment apart.
+    Ok(tempfile::Builder::new().prefix("ade-claude-login-").tempdir()?.keep())
 }
 
 /// `claude auth login --<method>`: the CLI prints a link and hands it to `$BROWSER`, which is a helper that only
