@@ -26,6 +26,7 @@ import type { SideThreadOpenTarget } from "./side-chat-model";
 import type { Mention } from "./bindings";
 import { handoffSendBlock, transferState } from "./environment-handoff-model";
 import { ThreadNow } from "./thread-now";
+import { BotAnswers } from "./bots-session";
 import { Composer, type ComposerHandle } from "./composer";
 import type { OpenFile } from "./files-tab";
 import { fileLink, type OutsideFile } from "./file-link";
@@ -1173,6 +1174,7 @@ function SessionThread({
           {moveBlock}
         </p>
       )}
+      <BotAnswers session={id} onUse={canCompose ? (text) => composer.current?.append(text) : undefined} />
       {!moveBlock && !detached && records.data && !records.isPending && (
         <ThreadNow id={id} current={current} connected={records.data.served && warm.isSuccess && !banner && !blocked} />
       )}

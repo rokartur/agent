@@ -757,8 +757,9 @@ fn referenced_sessions(text: &str) -> impl Iterator<Item = &str> {
 
 /// The conversation is sent once. A different host gets a self-contained snapshot,
 /// never a path that refers to the source computer.
-pub(crate) fn mention_blocks(store: &Store, sessions: &Sessions, id: &str, text: &str) -> Vec<Value> {
-    mentioned(store, id, text, |meta| sessions.records(store, meta).unwrap_or_default())
+/// `may` says which of them whoever wrote the text may read.
+pub(crate) fn mention_blocks(store: &Store, sessions: &Sessions, id: &str, text: &str, may: impl Fn(&SessionMeta) -> bool) -> Vec<Value> {
+    mentioned(store, id, text, |meta| if may(meta) { sessions.records(store, meta).unwrap_or_default() } else { Vec::new() })
 }
 
 /// `records` reads a session's conversation. A private session's is in this window's memory, so it is never asked.
@@ -954,7 +955,7 @@ mod tests {
         let in_memory = |_: &SessionMeta| two_turns();
         assert!(mentioned(&store, "s", "see ade://session/p", in_memory).is_empty());
         assert_eq!(mentioned(&store, "s", "see ade://session/open", in_memory).len(), 1);
-        assert!(mention_blocks(&store, &sessions, "s", "see ade://session/p").is_empty());
+        assert!(mention_blocks(&store, &sessions, "s", "see ade://session/p", |_| true).is_empty());
     }
 
     #[test]
@@ -963,16 +964,16 @@ mod tests {
         seeded(&mut store, "s", home.path());
         seeded(&mut store, "source", home.path());
         let refs = "@thread:s @thread:source, ade://session/source @thread:source";
-        let blocks = mention_blocks(&store, &sessions, "s", refs);
+        let blocks = mention_blocks(&store, &sessions, "s", refs, |_| true);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0]["_meta"]["adeContext"], true);
         for example in ["`see @thread:source here`", "```md\n@thread:source\n```", "@thread:source/bad"] {
-            assert!(mention_blocks(&store, &sessions, "s", example).is_empty());
+            assert!(mention_blocks(&store, &sessions, "s", example, |_| true).is_empty());
         }
         let remote = SessionMeta { command: vec!["agent".into(), "serve".into(), "--on".into(), "studio".into()], ..session("other", home.path()) };
         assert_eq!(remote.remote_host(), Some("studio"));
         store.save_session(remote).unwrap();
-        let snapshot = mention_blocks(&store, &sessions, "other", "@thread:source");
+        let snapshot = mention_blocks(&store, &sessions, "other", "@thread:source", |_| true);
         assert_eq!(snapshot[0]["type"], "resource");
         assert_eq!(snapshot[0]["resource"]["name"], "thread-source.txt");
         assert!(snapshot[0]["resource"]["text"].as_str().unwrap().contains("User:"));
@@ -1126,12 +1127,12 @@ mod tests {
         assert_eq!(mention(&store, &sessions, "side"), Ok(Mention { parent: "s".into(), link: "ade://session/side".into(), title: "Side chat".into() }));
 
         // The source's next message carries the side chat's conversation once, however often it is named.
-        let blocks = mention_blocks(&store, &sessions, "s", "Use ade://session/side. Again: ade://session/side, and ade://session/s ade://session/nobody ade://session/");
+        let blocks = mention_blocks(&store, &sessions, "s", "Use ade://session/side. Again: ade://session/side, and ade://session/s ade://session/nobody ade://session/", |_| true);
         assert_eq!(blocks.len(), 1);
         let text = blocks[0]["text"].as_str().unwrap();
         assert!(text.contains("The thread \"Side chat\" (session side)") && text.contains("User: why two slices?") && text.contains("Agent: one per axis"));
         assert_eq!(blocks[0]["_meta"]["adeContext"], true);
-        assert!(mention_blocks(&store, &sessions, "s", "no mention here").is_empty());
+        assert!(mention_blocks(&store, &sessions, "s", "no mention here", |_| true).is_empty());
     }
 
     #[test]

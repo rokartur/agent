@@ -24,6 +24,7 @@ import type {
   TaskView_Serialize,
   ThreadMode,
   Trigger_Serialize,
+  Upcoming,
   View_Serialize,
   WebhookAddress_Serialize,
 } from "./automations-bindings";
@@ -63,6 +64,13 @@ export const automationsView = () => invoke<AutomationsView>("automations_view")
 export const saveTask = (draft: TaskDraft) => invoke<AutomationsView>("automation_task_save", { draft });
 export const enableTask = (task: string, enabled: boolean) =>
   invoke<AutomationsView>("automation_task_enable", { task, enabled });
+/** Moves the next run, once; the later ones keep their times. */
+export const postponeTask = (task: string, at: number) =>
+  invoke<AutomationsView>("automation_task_postpone", { task, at });
+/** Leaves out the next run. */
+export const skipTask = (task: string) => invoke<AutomationsView>("automation_task_skip", { task });
+/** The runs ahead until `until`, by time. */
+export const automationsUpcoming = (until: number) => invoke<Upcoming[]>("automations_upcoming", { until });
 export const deleteTask = (task: string) => invoke<AutomationsView>("automation_task_delete", { task });
 export const runTask = (task: string) => invoke<Run>("automation_task_run", { task });
 /** The runs, newest first: of one task, or of workflows only. */

@@ -28,7 +28,7 @@ use serde_json::Value;
 use super::host::Provider;
 
 pub use app::{resume, start};
-pub use registry::{states, stop, stop_session};
+pub use registry::{kept, states, stop, stop_session};
 
 pub const POLL: Duration = Duration::from_secs(120);
 pub const POLL_CHECKS: Duration = Duration::from_secs(30);

@@ -680,6 +680,10 @@ button.sb-pin:focus-visible {
 .sb-rule-hidden {
   opacity: 0;
 }
+/* A folder's count is drawn, not written: its button is named after the project alone. */
+.sb-count[data-count]::after {
+  content: attr(data-count);
+}
 .sb-count {
   flex: none;
   color: var(--sb-muted);
@@ -750,6 +754,7 @@ button.sb-pin:focus-visible {
   background: var(--sb-hover);
 }
 .sb-folder-toggle {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   align-items: center;
@@ -1517,4 +1522,10 @@ button.sb-pin:focus-visible {
   -webkit-box-orient: vertical;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* A session of a bot (`bots.css` has the rest). */
+.sb-bot {
+  display: inline-flex;
+  flex: none;
 }

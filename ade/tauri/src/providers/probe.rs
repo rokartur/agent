@@ -422,12 +422,12 @@ pub(crate) fn credit_target(store: &Store, id: &str, account: &str) -> Result<(V
     Ok((command, Launch { env, ..Launch::default() }))
 }
 
-fn scratch() -> Result<tempfile::TempDir, String> {
+pub(crate) fn scratch() -> Result<tempfile::TempDir, String> {
     tempfile::Builder::new().prefix("ade-provider-probe-").tempdir().map_err(|error| format!("Cannot make a directory for the check: {error}"))
 }
 
 /// `work`'s result, or `late` once `limit` has passed. Late work is dropped, which closes its agent's input.
-pub(super) async fn within<T>(limit: Duration, late: String, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+pub(crate) async fn within<T>(limit: Duration, late: String, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     let (ring, rang) = async_channel::bounded::<()>(1);
     std::thread::spawn(move || {
         std::thread::sleep(limit);

@@ -275,7 +275,9 @@ fn the_listener_stops_a_browser_only_output_stream_when_its_terminal_grant_ends(
             let proceed = self.proceed.lock().unwrap().take().unwrap();
             let blocked = self.blocked.clone();
             gate.stream(&client, Scope::Terminal, "text/event-stream", Vec::new(), move |out| {
-                if http::write_event(out, "ready", "{}").is_ok() && proceed.recv_timeout(Duration::from_secs(10)).is_ok() {
+                // The client may read this and lose its grant before the flush, which is then refused as well.
+                let _ = http::write_event(out, "ready", "{}");
+                if proceed.recv_timeout(Duration::from_secs(10)).is_ok() {
                     let denied = http::write_event(out, "later", "{}").is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
                     let _ = blocked.send(denied);
                 }

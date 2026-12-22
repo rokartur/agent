@@ -507,8 +507,9 @@ export function Desktop(props: DesktopProps) {
               description: `${errorText(error)} Nothing was changed.`,
             }),
           );
-        } else if (item.kind === "session") {
-          await openNotification(client, String(item.session), props.revealNotification);
+        } else {
+          const id = item.kind === "thread" ? item.id : String(item.session);
+          await openNotification(client, id, props.revealNotification);
         }
       }
       return;

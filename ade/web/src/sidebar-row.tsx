@@ -14,6 +14,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { Figure } from "./bots-figure";
 import { brands } from "./brands";
 import { projectGlyphs } from "./project-glyphs";
 import { Brand, Icon } from "./icon";
@@ -170,6 +171,15 @@ export function recedes(
   }
 }
 
+/** Whose session a row is. */
+function BotMark({ bot }: { bot: { name: string; avatar: number } }) {
+  return (
+    <span role="img" aria-label={bot.name} title={bot.name} className="sb-bot">
+      <Figure avatar={bot.avatar} size={14} />
+    </span>
+  );
+}
+
 /** A project's icon: its emoji or image, else T3's two-letter monogram; a session without a project shows a sheet. */
 export function ProjectMark({
   label,
@@ -313,6 +323,8 @@ export type ThreadCardProps = {
   dropTarget?: boolean;
   /** Archived or read-only: no controls change it and it is not dragged. */
   readOnly?: boolean;
+  /** The bot the session belongs to. */
+  bot?: { name: string; avatar: number };
   handlers: RowHandlers;
 };
 
@@ -547,6 +559,7 @@ export function ThreadCard(props: ThreadCardProps) {
       >
         <div className="sb-line">
           {draftMark}
+          {props.bot && <BotMark bot={props.bot} />}
           {pin}
           {title}
           {slot}
@@ -662,9 +675,15 @@ export function ThreadCard(props: ThreadCardProps) {
       <div className="sb-line sb-top">
         <div className="sb-top-items">
           {draftMark}
-          <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />
+          {props.bot ? (
+            <BotMark bot={props.bot} />
+          ) : (
+            <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />
+          )}
           {pin}
-          <span className="sb-project">{row.project_label}</span>
+          <span className="sb-project">
+            {props.bot ? `${props.bot.name} · ${row.project_label}` : row.project_label}
+          </span>
         </div>
         {slot}
       </div>
@@ -816,6 +835,8 @@ export function FolderHeader(props: {
   count: number;
   urgency: Status | null;
   target?: boolean;
+  /** The figures of a folded project's bots. */
+  bots?: ReactNode;
   onToggle: () => void;
   onMenu: (anchor: MenuAnchor) => void;
   onNewThread: () => void;
@@ -829,7 +850,6 @@ export function FolderHeader(props: {
     >
       <button
         type="button"
-        aria-label={`${props.label} project`}
         aria-expanded={!props.collapsed}
         className="sb-folder-toggle"
         onClick={props.onToggle}
@@ -845,7 +865,9 @@ export function FolderHeader(props: {
         }}
       >
         <ProjectMark label={props.label} icon={props.icon} scratch={props.monogram === null} />
+        {/* Named by what it shows, so the folded folder's status is heard too; an aria-label would hide it. */}
         <span className="sb-folder-name">{props.label}</span>
+        <span className="sr-only"> project</span>
         {props.pinned && (
           <span role="img" aria-label="Pinned" className="sb-folder-pin">
             <Icon name="pin" className="size-3" />
@@ -859,8 +881,9 @@ export function FolderHeader(props: {
         {props.collapsed && props.urgency ? (
           <Urgency status={props.urgency} />
         ) : (
-          props.count > 0 && <span className="sb-count">{props.count}</span>
+          props.count > 0 && <span className="sb-count" data-count={props.count} />
         )}
+        {props.collapsed && props.bots}
         <Chevron expanded={!props.collapsed} />
       </button>
       <button

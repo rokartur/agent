@@ -1,6 +1,7 @@
 //! What the OS hands the app: links, later launches' arguments and notification clicks become `Opened` items the page
 //! takes; notifications, sounds and the unread badge go the other way.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use ade_core::store::{NotificationMode, Notifications, Store};
@@ -25,6 +26,8 @@ pub enum Opened {
     Project { dir: String },
     /// A click on the notification of this session; the page finds where it shows at click time.
     Session { session: String },
+    /// A click on a bot's notification.
+    Thread { id: String },
 }
 
 pub struct Inbox(Mutex<Vec<Opened>>);
@@ -50,11 +53,14 @@ pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
 pub fn on_notification_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
     let handle = app.clone();
     app.notification().on_action(move |performed| {
-        if performed.action_id() == "tap"
-            && let Some(notification) = performed.notification()
-            && let Some(session) = notification.extra().get("session").and_then(|value| value.as_str())
-        {
+        if performed.action_id() != "tap" {
+            return;
+        }
+        let Some(notification) = performed.notification() else { return };
+        if let Some(session) = notification.extra().get("session").and_then(|value| value.as_str()) {
             deliver(&handle, vec![Opened::Session { session: session.to_owned() }]);
+        } else if let Some(id) = BOT_SESSIONS.lock().unwrap().get(&notification.id()).cloned() {
+            deliver(&handle, vec![Opened::Thread { id }]);
         }
     })
 }
@@ -157,6 +163,21 @@ pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, 
         }
     }
     Ok(plan.toast)
+}
+
+/// The sessions of the bots' notifications, by the notification's id: a session's own id is text.
+static BOT_SESSIONS: Mutex<BTreeMap<i32, String>> = Mutex::new(BTreeMap::new());
+
+/// Posts a system notification of a bot. A click opens `session`; a newer one of the same session replaces it.
+pub fn notify_bot(app: &AppHandle, session: &str, title: &str, body: &str) -> Result<(), String> {
+    let id = {
+        let mut known = BOT_SESSIONS.lock().unwrap();
+        // Below zero, where no notification of `notify` is.
+        let id = known.iter().find(|(_, one)| *one == session).map_or(-1 - known.len() as i32, |(id, _)| *id);
+        known.insert(id, session.into());
+        id
+    };
+    app.notification().builder().id(id).title(title).body(body).show().map_err(|error| error.to_string())
 }
 
 /// The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one

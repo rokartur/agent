@@ -55,6 +55,7 @@ describe("device preferences", () => {
       wordWrap: true,
       math: false,
       openAtLastPrompt: false,
+      bots: false,
     });
   });
 
@@ -297,6 +298,7 @@ describe("device preferences", () => {
         wordWrap: false,
         math: true,
         openAtLastPrompt: true,
+        bots: true,
       }),
       // The four of the transcript under the names T3 Code restores them by, in its order.
     ).toEqual([
@@ -305,6 +307,7 @@ describe("device preferences", () => {
       "Broadcast mode",
       "Thread pop-out windows",
       "Quit shortcut",
+      "Bots",
       "Terminal close confirmation",
       "Show usage consumed",
       "Render math",

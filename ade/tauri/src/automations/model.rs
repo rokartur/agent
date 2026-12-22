@@ -18,13 +18,13 @@ pub const MAX_SKIPPED_KEPT: u32 = 10_000;
 pub enum Trigger {
     /// Every `every_ms`, counted from the last run.
     Interval { every_ms: u64 },
-    /// At `time_of_day` (`HH:MM`) in this computer's time zone, on `weekdays` (0 is Sunday); none means every day.
+    /// At `time_of_day` (`HH:MM`) in the task's time zone, on `weekdays` (0 is Sunday); none means every day.
     FixedTime {
         time_of_day: String,
         #[serde(default)]
         weekdays: Vec<u8>,
     },
-    /// Five cron fields in this computer's time zone, as the Agent CLI's CronCreate takes them.
+    /// Five cron fields in the task's time zone, as the Agent CLI's CronCreate takes them.
     Cron { cron: String },
     /// Once at `run_at`, in epoch milliseconds; a time that passed while the app was closed runs when it opens.
     Once { run_at: u64 },
@@ -152,6 +152,21 @@ pub struct Task {
     /// The most runs of this task at once; the rest wait in order. None for no limit.
     #[serde(default)]
     pub concurrency: Option<u32>,
+    /// The IANA zone a fixed time or cron is read in; empty for this computer's.
+    #[serde(default)]
+    pub time_zone: String,
+    /// The bot whose job a run becomes; empty for an ordinary session.
+    #[serde(default)]
+    pub bot: String,
+    /// The import and the routine it was made from, as `import/routine`.
+    #[serde(default)]
+    pub source: String,
+    /// Leave out a run that is more than 10 minutes late instead of starting it when the app opens.
+    #[serde(default)]
+    pub skip_missed: bool,
+    /// The user moved the next run here, once.
+    #[serde(default)]
+    pub postponed: Option<u64>,
     pub created_at: u64,
     pub updated_at: u64,
     /// The time the schedule counts from: the last run, or when the task was made, resumed or its schedule changed.
@@ -191,6 +206,21 @@ pub struct TaskDraft {
     pub workflow: Option<String>,
     #[serde(default)]
     pub concurrency: Option<u32>,
+    /// The IANA zone a fixed time or cron is read in; empty for this computer's.
+    #[serde(default)]
+    pub time_zone: String,
+    /// The bot whose job a run becomes; empty for an ordinary session.
+    #[serde(default)]
+    pub bot: String,
+    /// The import and the routine it was made from, as `import/routine`.
+    #[serde(default)]
+    pub source: String,
+    /// Leave out a run that is more than 10 minutes late instead of starting it when the app opens.
+    #[serde(default)]
+    pub skip_missed: bool,
+    /// Whether a new task starts on; None for on. A saved one keeps its switch.
+    #[serde(default)]
+    pub enabled: Option<bool>,
     /// The signature's secret, when the user typed one; None keeps the stored one.
     #[serde(default)]
     pub secret: Option<String>,
@@ -310,6 +340,9 @@ pub struct Run {
     pub project: String,
     #[serde(default)]
     pub command: Vec<String>,
+    /// The bot whose job the run is; the job has the run's id.
+    #[serde(default)]
+    pub bot: String,
     #[serde(default)]
     pub session: Option<String>,
     /// The prompt the session gets. For a webhook the request's values are already framed as untrusted.
@@ -426,6 +459,13 @@ pub struct ListenerView {
     /// `http://127.0.0.1:<port>`, when it runs.
     pub origin: Option<String>,
     pub error: Option<String>,
+}
+
+/// A run the calendar shows before it starts.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct Upcoming {
+    pub task: String,
+    pub at: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]

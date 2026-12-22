@@ -73,10 +73,27 @@ pub struct Sessions {
     shown: Mutex<HashMap<(String, String), String>>,
 }
 
+/// The prompt this app sends to a session, until its turn ends.
 struct ActiveTurn {
     goal: bool,
     id: String,
     stop: async_channel::Sender<()>,
+    /// The bot's job or the scheduled run it is of; empty for the user's own.
+    work: String,
+}
+
+/// Who sends a prompt, when it is not the user from the composer.
+#[derive(Default)]
+struct Sender {
+    /// The live session a message of another thread was addressed to.
+    peer: Option<Arc<Live>>,
+    /// The retry of a prompt that met a usage limit.
+    ticket: Option<String>,
+    goal: Option<NativeGoal>,
+    /// The bot that wrote it.
+    author: Option<crate::bots::Author>,
+    /// The scheduled run it is of.
+    run: String,
 }
 
 /// A session's agent and its intake: everything the agent and the app say goes through `events`, and one thread
@@ -411,7 +428,13 @@ pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, di
     if name.contains(':') || name.chars().any(char::is_control) {
         return Err("The file name contains unsupported characters. Rename the file and attach it again.".into());
     }
-    let id = headers.get("agent-session").and_then(|value| value.to_str().ok()).ok_or("Choose a conversation before attaching a file.")?;
+    // A message of the bots' group conversation belongs to no session yet; it is never private.
+    let room = headers.contains_key("agent-room");
+    let id = match headers.get("agent-session").and_then(|value| value.to_str().ok()) {
+        _ if room => "bots",
+        Some(id) => id,
+        None => return Err("Choose a conversation before attaching a file.".into()),
+    };
     let chunks = headers.contains_key("upload-size");
     if bytes.len()
         > if chunks {
@@ -426,8 +449,7 @@ pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, di
     }
     let (root, blobs) = {
         let store = store.lock().unwrap();
-        let meta = store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?;
-        if meta.private {
+        if !room && store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?.private {
             if chunks {
                 return Err("Private conversations keep files in memory. Choose a file up to 50 MB.".into());
             }
@@ -780,6 +802,12 @@ enum WorkspaceSource {
     FirstPrompt(Vec<String>),
 }
 
+/// A new session for `project` in a worktree of its own, under an id the caller chose.
+pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String) -> Result<String, String> {
+    let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
+    new_workspace(app, None, project, id, pick, None, false).await
+}
+
 async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project: String, id: String, pick: Pick, consent: Option<String>, review_only: bool) -> Result<String, String> {
     if !matches!(&source, Some(WorkspaceSource::FirstPrompt(_))) {
         crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
@@ -1121,7 +1149,7 @@ pub async fn codex_goal(app: AppHandle, id: String, action: String, objective: S
     if matches!(action.as_str(), "set" | "resume") {
         let objective = (action == "set").then_some(objective);
         let text = format!("/goal {}", objective.as_deref().unwrap_or("resume"));
-        return send_checked(app, id, text, Vec::new(), None, None, Some(NativeGoal { objective })).await;
+        return send(app, id, text, Vec::new(), Sender { goal: Some(NativeGoal { objective }), ..Sender::default() }).await;
     }
     if let Some((id, goal)) = active
         && matches!(action.as_str(), "clear" | "pause")
@@ -1203,23 +1231,35 @@ fn predicted_text_cannot_arm_a_command_or_echo_automatic_messages() {
 /// ends. Refused while a turn runs.
 #[tauri::command]
 pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
-    send_from(app, id, text, attachments, None).await
+    send_as(app, id, text, attachments, None).await
+}
+
+/// `send_prompt` for the scheduled run `run`: not sent once the run ended.
+pub(crate) async fn send_run(app: AppHandle, id: String, text: String, run: String) -> Result<String, String> {
+    send(app, id, text, Vec::new(), Sender { run, ..Sender::default() }).await
+}
+
+/// `send_prompt` for the user, or for the bot `author`: what a bot writes brings along only the sessions that bot may
+/// read, and the prompt of a job is not sent once the job ended.
+pub(crate) async fn send_as(app: AppHandle, id: String, text: String, attachments: Vec<String>, author: Option<crate::bots::Author>) -> Result<String, String> {
+    send(app, id, text, attachments, Sender { author, ..Sender::default() }).await
 }
 
 async fn send_from(app: AppHandle, id: String, text: String, attachments: Vec<String>, peer: Option<Arc<Live>>) -> Result<String, String> {
-    send_checked(app, id, text, attachments, peer, None, None).await
+    send(app, id, text, attachments, Sender { peer, ..Sender::default() }).await
 }
 
 pub(crate) async fn retry_limit(app: AppHandle, id: String, ticket: String) -> Result<String, String> {
-    send_checked(app, id, String::new(), Vec::new(), None, Some(ticket), None).await
+    send(app, id, String::new(), Vec::new(), Sender { ticket: Some(ticket), ..Sender::default() }).await
 }
 
-async fn send_checked(app: AppHandle, id: String, mut text: String, mut attachments: Vec<String>, peer: Option<Arc<Live>>, ticket: Option<String>, goal: Option<NativeGoal>) -> Result<String, String> {
+async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec<String>, sender: Sender) -> Result<String, String> {
+    let Sender { peer, ticket, goal, author, run } = sender;
     if peer.is_none() && ticket.is_none() {
         place_first_prompt(&app, &id, &attachments).await?;
     }
     let (cancel, stopped) = async_channel::bounded(1);
-    let (meta, launch, live, cap, mentions, local, instructions) = {
+    let (meta, launch, live, cap, mentions, brief, local, instructions) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
         require_unarchived(&meta)?;
@@ -1255,10 +1295,17 @@ async fn send_checked(app: AppHandle, id: String, mut text: String, mut attachme
             if active.is_some() {
                 return Err("The previous message is still being sent. Your draft is unchanged.".into());
             }
-            if ticket.is_none() {
-                sessions.recovery.cancel(&id);
-            }
-            *active = Some(ActiveTurn { id: new_id(), stop: cancel, goal: goal.is_some() });
+            let work = author.as_ref().and_then(|author| author.job.clone()).unwrap_or_else(|| run.clone());
+            *active = Some(ActiveTurn { id: new_id(), stop: cancel, goal: goal.is_some(), work });
+        }
+        // A cancel either ended the job or the run before this look, or comes after it and finds the channel above.
+        let ended = || (!run.is_empty() && app.state::<crate::automations::Automations>().run_ended(&run)).then(|| "The run ended before its message was sent.".to_string());
+        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root, &meta.bot)).or_else(ended) {
+            live.cancel.lock().unwrap().take();
+            return Err(error);
+        }
+        if ticket.is_none() {
+            sessions.recovery.cancel(&id);
         }
         // Waiting for a cold ACP handshake counts as work, even before we know it is safe to
         // send the prompt. A session server alone decides when a shared turn starts and ends.
@@ -1269,9 +1316,12 @@ async fn send_checked(app: AppHandle, id: String, mut text: String, mut attachme
         let mentions = if peer.is_some() || meta.private || !(text.contains("ade://session/") || text.contains("@thread:")) {
             Vec::new()
         } else {
-            crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text)
+            let known = author.as_ref().map(|author| author.known(&store.root));
+            let may = |other: &SessionMeta| author.as_ref().zip(known.as_ref()).is_none_or(|(author, bots)| author.reads(bots, other));
+            crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text, may)
         };
-        (SessionMeta { command, ..meta }, launch, live, cap, mentions, local, instructions)
+        let brief = crate::bots::brief(&store.root, &meta);
+        (SessionMeta { command, ..meta }, launch, live, cap, mentions, brief, local, instructions)
     };
     if local {
         let _ = app.emit("session-progress", &id);
@@ -1309,6 +1359,10 @@ async fn send_checked(app: AppHandle, id: String, mut text: String, mut attachme
         blocks.extend(snapshots);
         if let Some(instructions) = instructions {
             blocks.insert(0, instructions);
+        }
+        // Part of the prompt a fresh agent session gets again after an overflow, and counted against its window.
+        if let Some((text, _)) = &brief {
+            blocks.insert(0, json!({"type": "text", "text": text,"_meta":{"adeContext":true}}));
         }
         let (before, window, has_prompt, wake_through) = {
             let state = live.state.lock().unwrap();
@@ -1406,7 +1460,13 @@ async fn send_checked(app: AppHandle, id: String, mut text: String, mut attachme
             outcome = Ok(("cancelled".to_string(), None));
         }
         let (stop_reason, tokens) = match outcome {
-            Ok(ended) => ended,
+            Ok(ended) => {
+                // A prompt that was cancelled before it was sent told the agent nothing.
+                if let Some((_, mark)) = brief.filter(|_| !cancelled) {
+                    crate::bots::briefed(&mut app.state::<Mutex<Store>>().lock().unwrap(), &id, mark);
+                }
+                ended
+            }
             Err(error) => {
                 live.agent.lock().unwrap().take();
                 let _ = events.send(Event::Error { text: error }).await;
@@ -1535,6 +1595,32 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
         let _ = live.events.send(Event::Config { options }).await;
     }
     Ok(())
+}
+
+/// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
+/// already. The caller has the user's yes for a permission mode.
+pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: String) -> Result<(), String> {
+    let (meta, launch, live) = prepare(&app, &id)?;
+    agent(&live, &meta, &launch).await?;
+    let word = match category {
+        "thought_level" => "thinking level",
+        "mode" => "permission mode",
+        other => other,
+    };
+    let mut shown = None;
+    // A new model brings its own levels a moment after it was chosen.
+    for _ in 0..20 {
+        shown = live.state.lock().unwrap().options.iter().find(|option| option.category == category).cloned();
+        if shown.as_ref().is_some_and(|option| option.choices.iter().any(|choice| choice.value == value)) {
+            break;
+        }
+        tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await.map_err(|error| error.to_string())?;
+    }
+    let shown = shown.ok_or_else(|| format!("The agent offers no choice of {word}. Clear the bot's {word}."))?;
+    if shown.current == value {
+        return Ok(());
+    }
+    set_option(app, id, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
@@ -2054,7 +2140,10 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     if !agents::attaches(&command) && !agents::speaks_codex(&command) && !meta.private {
         launch.mcp_servers.extend(crate::visual_mcp::server());
         launch.mcp_servers.extend(pull_requests::server(app, live, meta));
-        if crate::features::phones() {
+        // A bot reaches the one device it was given through its own tools, and no other bot's.
+        if !meta.bot.is_empty() {
+            launch.mcp_servers.extend(crate::bots::agent_mcp_server(app, store, meta));
+        } else if crate::features::phones() {
             launch.mcp_servers.extend(crate::devices::agent_mcp_server(app, &store.root, &meta.id));
         }
         launch.mcp_servers.extend(crate::linked_hosts::agent_mcp_server(app, store, meta));
@@ -2331,6 +2420,13 @@ pub async fn reject_with_feedback(store: State<'_, Mutex<Store>>, sessions: Stat
     send_reserved(&live, &agent, request, answer, None).map_err(|_| "Claude received the comment but did not confirm the denial. Check the original request.".to_string())?;
     let _ = live.events.send(Event::User { text: text.to_owned(), attachments: Vec::new() }).await;
     Ok(())
+}
+
+/// Cancels session `id`'s turn for the end of some work, unless this app sent the turn for something else: the user may
+/// have started their own there. `mine`: whether a job or a run, or the user by an empty id, is that work.
+pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&str) -> bool) -> Result<(), String> {
+    let other = sessions.live.lock().unwrap().get(id).is_some_and(|live| live.cancel.lock().unwrap().as_ref().is_some_and(|turn| !mine(&turn.work)));
+    if other { Ok(()) } else { cancel_turn(sessions, id.to_string()) }
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
@@ -2943,6 +3039,8 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
             Effect::Failed(failed) => meta.failed = *failed,
             Effect::Unread => meta.unread = readable,
             Effect::Seen(seq) => meta.seen = Some(*seq),
+            Effect::Said(text) if !meta.bot.is_empty() && !meta.private => meta.said.clone_from(text),
+            Effect::Said(_) => {}
         }
     }
     // A detached CLI has no local transcript to consult after the window restarts.

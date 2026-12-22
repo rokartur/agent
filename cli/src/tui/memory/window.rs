@@ -48,7 +48,8 @@ impl Entry {
     }
 
     pub(in crate::tui) fn roots(app: &App) -> Vec<(String, Self)> {
-        Self::entries(Page::root(&app.home, &prompt::project_root(&app.cwd), app.settings.context_source), None)
+        // An `external_imports` answer lets the model read those files, not a window open or edit them.
+        Self::entries(Page::root(&app.home, &prompt::project_root(&app.cwd), app.settings.context_source, false), None)
     }
 
     pub(in crate::tui) fn path(&self) -> &Path {

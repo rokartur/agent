@@ -754,6 +754,11 @@ pub fn agent_env(store_root: &Path, cwd: &Path) -> Vec<(String, String)> {
     settings::load(store_root).map(|settings| host::agent_env(&Cli::default(), cwd, &settings)).unwrap_or_default()
 }
 
+/// Whether a pull request watch still wakes `session`: one that runs, or one the start of the app has yet to bring back.
+pub fn watching(store_root: &Path, session: &str) -> bool {
+    watch::states(store_root).iter().any(|state| state.session == session && state.watching) || watch::kept(store_root, session)
+}
+
 /// Stops the watches of a session that was stopped, settled or archived.
 pub fn stop_watches(store_root: &Path, session: &str) {
     watch::stop_session(store_root, session);

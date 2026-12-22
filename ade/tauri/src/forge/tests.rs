@@ -53,7 +53,11 @@ impl Lab {
         }
         script.push_str("echo \"no answer for $*\" >&2; exit 1\n");
         let path = self.bin.join(program);
-        std::fs::write(&path, script).unwrap();
+        // Copied by a process of its own: a file this one holds open for writing may leak into a child another test
+        // starts at that moment, and Linux then refuses to run it ("Text file busy").
+        let text = self.bin.join(format!("{program}.script"));
+        std::fs::write(&text, script).unwrap();
+        assert!(std::process::Command::new("cp").args([&text, &path]).status().unwrap().success());
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
@@ -738,7 +742,8 @@ fn a_review_sends_its_drafted_line_comments_for_the_head_it_read() {
             None,
         )
     };
-    assert!(review("older").unwrap_err().contains("Load new commits"));
+    let older = review("older").unwrap_err();
+    assert!(older.contains("Load new commits"), "{older}");
     assert!(lab.stdin("gh").is_empty(), "nothing is sent for an older head");
     assert_eq!(review("oid7").unwrap().message, "Sent the review with 2 line comments.");
     let sent: Value = serde_json::from_str(&lab.stdin("gh")).unwrap();

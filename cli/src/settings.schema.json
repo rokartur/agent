@@ -78,6 +78,7 @@
     "disabled_mcp": { "type": "array", "items": { "type": "string" }, "default": [] },
     "approved_mcp": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Project .mcp.json servers allowed to run, approved with space in /mcp." },
     "trusted_projects": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Project roots whose settings, skills and prompts load and whose edit hooks run, set with /trust." },
+    "external_imports": { "type": "object", "additionalProperties": { "type": "boolean" }, "default": {}, "description": "Project root to whether its AGENTS.md and CLAUDE.md files may import files outside it with @path, answered at start." },
     "plugin_settings": { "type": "object", "default": {} },
     "ponytail": { "enum": ["off", "lite", "full", "ultra"], "default": "full" },
     "caveman": { "enum": ["off", "full", "ultra", "wenyan"], "default": "off" },

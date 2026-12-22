@@ -107,7 +107,7 @@ test("New session in a project's menu makes a session in its folder and shows it
   seedIndex(home, [session(home, "a", 1)]);
   const app = await launch(home);
   await sidebarSwitch(app.page, "Group by project");
-  await app.page.getByLabel(`${basename(home)} project`).click({ button: "right" });
+  await app.page.getByRole("button", { name: `${basename(home)} project` }).click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "New session", exact: true }).click();
   const chat = app.page.getByTestId("chat");
   await expect(chat).not.toHaveAttribute("data-thread", "a");
@@ -160,7 +160,7 @@ test("BAR-67 New session in a worktree runs the approved setup script in a workt
   const chat = app.page.getByTestId("chat");
   const setup = app.page.getByRole("dialog", { name: "Run the worktree setup script?" });
   const ask = async () => {
-    await app.page.getByLabel("repo project", { exact: true }).click({ button: "right" });
+    await app.page.getByRole("button", { name: "repo project" }).click({ button: "right" });
     await app.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
     await expect(setup).toContainText("echo made > made.txt");
   };
@@ -242,7 +242,7 @@ test("failed setup keeps stdout, stderr, exit code and the unsent draft after re
   seedIndex(home, [session(repo, "original", 1)]);
   const first = await launch(home);
   await sidebarSwitch(first.page, "Group by project");
-  await first.page.getByLabel("work project", { exact: true }).click({ button: "right" });
+  await first.page.getByRole("button", { name: "work project" }).click({ button: "right" });
   await first.page.getByRole("menuitem", { name: "New session in a worktree" }).click();
   await first.page.getByRole("button", { name: "Run setup" }).click();
   const thread = first.page.getByTestId("chat");

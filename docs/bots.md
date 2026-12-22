@@ -1,0 +1,116 @@
+# Bots in the Agent window
+
+A bot is a lasting profile: a name, a role, instructions, memory, tools and access of its own. It can hold many conversations and jobs, with or without a project. Ordinary sessions work as before.
+
+Turn bots on in **Settings → Labs → Bots**. Turning them off hides the panel and keeps every bot, session and pin. Routines that are switched on still run; pause them, or turn on **Read-only bots**, to stop them.
+
+## The sidebar
+
+Bots and sessions share one list. **Unread** above it leaves only the sessions and bots with something new, and counts them.
+
+- The search is at the top. It finds sessions by their title and by the name of their bot, and bots by their name and role.
+- **Bots** comes next, with the Inbox, the calendar and a plus. A dot on the Inbox says that something waits for you. Active work opens from the Inbox.
+- Bots without a project follow, then your groups and group conversations.
+- Below the line are the projects. Each lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure. Sessions that a bot has without a project are not listed under **No project**: open them from the bot's page, or find them with the search. Pin one to keep it in the list.
+
+A bot's row says what it asks you, what it works on, or what it said last. Until it said something, the row shows its role. Captains carry a tag and lead wherever they stand.
+
+The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. The figure shows the same: at work it turns into Agent's mark and flies, with a question it becomes a speech bubble, after an error a puddle. A new result makes it jump and smile, and a paused bot sleeps. At rest it blinks, looks around and follows the pointer with its eyes. With reduced motion it only takes the shape.
+
+Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
+
+## Make a bot
+
+A new bot starts from an empty form, or from one of these:
+
+- **Write the profile for me** has an agent fill the form in from a sentence about what the bot should do.
+- A role, such as Captain, Builder, Reviewer or Triage.
+- A bot kept in the project's repository. It comes without access, an account, an agent command or a permission mode. Read its instructions first: anyone who can change the repository wrote them.
+
+**New bot…** in a project's menu opens the form with that project chosen. **Keep in the repository** on a bot's page writes its profile to `.agents/bots`. Commit the file, and others who work in the project can add the same bot.
+
+## How it works
+
+A name is enough to make a bot. These settings are under **More options** in its form:
+
+| Setting | What it does |
+| --- | --- |
+| Model, Thinking, Permissions | The agent's own choices, listed by the agent. New sessions of the bot start with them. Full access runs every command without asking |
+| New work in a worktree of its own | Work in a repository stays apart from your checkout and from other bots |
+| Jobs at once | More jobs wait in the queue, scheduled runs too |
+| Tokens in 24 hours | The next job waits once the bot's jobs used them. A scheduled run is reported as failed. Direct conversations do not count |
+| Dollars in 24 hours | The same, by what the agent says its requests cost. An agent that names no price is not held back |
+| System notifications | For everything, only when it needs you or fails, or none. They come while no Agent window is in front, and a click opens the session |
+
+Active work says why a job waits.
+
+## Profiles and access
+
+**What its tools may do** has three settings: nothing beyond the bot's own session, read only, or read and change. You can narrow the tools to sessions, issues, pull requests and CI, or its browser and device.
+
+- **Clone without credentials** copies a profile without its account, access and permission mode.
+- **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
+- **Read-only bots** in Settings → Labs stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
+- A routine that runs in an existing conversation keeps that conversation's account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
+- An Agent from before bots runs a bot's routine as an ordinary scheduled task, without the bot. Switch the routines off and cancel the runs that still wait before you open the same data with one.
+
+Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
+
+## Conversations
+
+Click a bot to see its conversations, work, memory, routines, computer and history. In a group conversation, name the bot that should answer with `@name`. It gets the last 30 messages of that group and nothing from the others' private conversations.
+
+The chip in a session's header names the bot it belongs to. Use it to give the session to a bot or take it back. The history stays either way.
+
+### Ask a bot about your own session
+
+Start a message with `@` and the bot's name in any session, also while the session works. The message goes to the bot and not to the session's agent. The bot opens a session of its own in the same folder and may read the one you asked about, whatever its access is. It cannot change or stop that one unless it could before. Its answer appears above the message field. **Use in the message** puts the answer into your draft. Ask the same bot again and it goes on in the conversation it has about this session.
+
+**Give to a bot…** in a session's menu does the same, or hands the session over so the bot goes on in it.
+
+## Memory
+
+The **Memory** tab holds rules, facts, procedures and open points. Each entry names its source and who reads it: this bot, the captain and its team, or every bot in the project. You can correct, delete or undo an entry. A change the bot proposes counts only after you accept it.
+
+**Learn how this was done** in a session's chip asks the bot to write the steps down. You can test the procedure before you save it.
+
+## Captains
+
+A captain splits an order among the bots in its team, waits for them and returns one report with links to their sessions. Work can be handed on once. One order takes at most 16 jobs and 2 million tokens. Past a limit, or when a part fails, the job ends with the reason.
+
+## Routines
+
+The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now. A pause keeps the next runs from being made. One that runs already, or waits for its turn, goes on until you cancel it in the routine's runs under **Settings → Scheduled tasks**.
+
+Routines run on this computer while Agent runs. For each one, choose what happens to a time missed while it did not: run once when Agent starts, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
+
+### Without the window
+
+Two switches in **Settings → Background activity** keep bots and scheduled tasks at work:
+
+- **Keep working after the window closes** hides the window instead of ending Agent. Open Agent again to bring it back. Quitting still ends the work.
+- **Start Agent at login** starts it without its window when you log in.
+
+Nothing runs while the computer sleeps or is off. For that, keep the bot on another computer that stays on.
+
+## Issues and pull requests
+
+Open an issue or a pull request and choose **Give to a bot…**. The bot works in a new worktree unless you say otherwise. The page lists the bots on it and leads to their sessions. This does not change the assignees on GitHub.
+
+Merging and approving always need your yes in the Inbox. A yes covers one commit: if the branch moved since, nothing is merged. With **Do not merge** set, which is the default here, the bot cannot even ask.
+
+## A bot's computer
+
+Every bot has a browser profile of its own, on this computer. You can also give it a simulator, an emulator or a phone from Settings → Devices, and no two bots share one. Watch both on the **Computer** tab. **Take over** stops the bot's tools until you hand them back. The bot is refused on password fields, so sign in for it yourself.
+
+A bot has no virtual machine. Its sessions run under your user account, with the agent's own permission rules.
+
+## Import from Grok Bot
+
+Grok Bot documents no export or API, so the import works on files. The import page has a prompt that asks your Grok bot for them: the full transcript, its setup and attachments. You can also point Agent at a folder with several exports or at the copy the Grok Bot app keeps on this computer. That copy is partial and is marked so.
+
+1. **Look inside** shows the messages, dates, attachments and gaps. An export that was cut off never reads as complete.
+2. **Import and read** has an agent read the whole history in parts. You can stop and go on later.
+3. The preview lists rules, facts, open points and routines with their sources, and what a later message replaced. Accept all or some. Quotes and one-time requests stay in the history.
+
+Routines arrive switched off, and a routine without a time zone asks for one. Passwords, sign-ins and past approvals do not come along. Importing again adds only new messages and keeps your edits. **Undo** removes what the import added and keeps your own changes and the earlier history.

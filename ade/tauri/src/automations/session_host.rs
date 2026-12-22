@@ -4,7 +4,8 @@
 //! here chooses a mode. A turn that runs in a session server takes a prompt through the server's own queue and
 //! steer. How a turn went is read from the session's records, never guessed.
 
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ade_core::event::{Event, Record};
@@ -19,16 +20,20 @@ use crate::ipc::{self, SessionAction, Sessions};
 
 /// How often a run's session is read for what its turn did.
 const POLL: Duration = Duration::from_millis(750);
+/// How many looks in a row find no turn before a cancelled prompt counts as gone from the queue.
+const GONE_AFTER: u32 = 20;
 /// The optional text field beside a choice `<id>`, as `agent` and ade-core name it and the two names T3 Code folds.
 const COMPANIONS: [&str; 3] = ["_typed", "__other", "_other"];
 
 pub struct SessionHost {
     app: AppHandle,
+    /// The sessions in whose server a run's prompt waits, a cancelled one too.
+    queues: Arc<Mutex<HashSet<String>>>,
 }
 
 impl SessionHost {
     pub fn new(app: AppHandle) -> SessionHost {
-        SessionHost { app }
+        SessionHost { app, queues: Arc::default() }
     }
 
     fn records(app: &AppHandle, session: &str) -> Option<Vec<Record>> {
@@ -38,30 +43,66 @@ impl SessionHost {
         app.state::<Sessions>().records(&store, &meta).ok()
     }
 
-    /// The next prompt starts a new agent session there, without the conversation before it.
-    fn fresh(&self, session: &str) -> Result<(), String> {
-        self.app.state::<Sessions>().forget(session);
+    /// The bot the session belongs to, empty for none; None for a session that is gone.
+    fn bot_of(&self, session: &str) -> Option<String> {
+        self.app.state::<Mutex<Store>>().lock().unwrap().session(session).map(|meta| meta.bot)
+    }
+
+    /// The next prompt starts a new agent session there, without the conversation before it. A session that is not
+    /// `bot`'s stays as it is: the run is refused there.
+    fn fresh(&self, session: &str, bot: Option<&str>) -> Result<(), String> {
         let store = self.app.state::<Mutex<Store>>();
         let mut store = store.lock().unwrap();
         let meta = store.session(session).ok_or("The task's session was deleted.")?;
+        if bot.is_some_and(|bot| meta.bot != bot) {
+            return Ok(());
+        }
+        self.app.state::<Sessions>().forget(session);
         store.save_session(SessionMeta { agent_session: String::new(), handoff: false, ..meta })
     }
 
-    /// Follows the run's turn in its session's records and reports it, until the turn ends or the run does.
-    fn watch(&self, run: String, session: String, mut scan: Scan) {
+    /// Follows the run's turn in its session's records and reports it, until the turn ends or the run does. `queued`:
+    /// the prompt, when it waits in the server's queue. It cannot be taken out of there, so once the run is cancelled
+    /// its turn is stopped as it begins.
+    fn watch(&self, run: String, session: String, mut scan: Scan, queued: Option<String>) {
+        let mark = scan.cursor;
         let app = self.app.clone();
+        let mut place = queued.is_some().then(|| {
+            self.queues.lock().unwrap().insert(session.clone());
+            Queued(self.queues.clone(), session.clone())
+        });
         let spawned = std::thread::Builder::new().name("ade-automation-run".into()).spawn(move || {
+            let mut idle = 0;
             loop {
                 std::thread::sleep(POLL);
                 let automations = app.state::<Automations>();
                 if !automations.run_open(&run) {
-                    return;
+                    // Its turn may have begun as the run was cancelled, so it is looked at even once the scan saw it.
+                    let Some(prompt) = &queued else { return };
+                    let Some(records) = Self::records(&app, &session) else { return };
+                    match at_work(&records, mark, prompt) {
+                        Some(true) => {
+                            if let Err(error) = ipc::cancel_turn(app.state::<Sessions>(), session) {
+                                eprintln!("ade: automations: a cancelled run goes on: {error}");
+                            }
+                            return;
+                        }
+                        Some(false) => return,
+                        // Nothing runs that it could wait behind: the queue was emptied.
+                        None if app.state::<Mutex<Store>>().lock().unwrap().running().contains(&session) => idle = 0,
+                        None if idle == GONE_AFTER => return,
+                        None => idle += 1,
+                    }
+                    continue;
                 }
                 // A session that is gone is found by the engine's own check of the sessions its tasks use.
                 let Some(records) = Self::records(&app, &session) else { return };
                 for seen in scan.read(&records) {
                     let (event, last) = match seen {
-                        Seen::Started => (SessionEvent::TurnStarted { run: run.clone() }, false),
+                        Seen::Started => {
+                            drop(place.take());
+                            (SessionEvent::TurnStarted { run: run.clone() }, false)
+                        }
                         Seen::Asked(question) => (SessionEvent::Asked { run: run.clone(), question }, false),
                         Seen::Answered(question) => (SessionEvent::Answered { run: run.clone(), question }, false),
                         Seen::Ended { replied, error } => {
@@ -85,6 +126,21 @@ impl SessionHost {
     }
 }
 
+/// A session among those in whose queue a run's prompt waits, until it is dropped.
+struct Queued(Arc<Mutex<HashSet<String>>>, String);
+
+impl Drop for Queued {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
+    }
+}
+
+/// Whether the turn of `prompt`, sent after the first `mark` records, runs. None before it began.
+fn at_work(records: &[Record], mark: usize, prompt: &str) -> Option<bool> {
+    let sent = ade_core::bots::delivered(records, records.get(mark)?.seq, prompt)?;
+    Some(!records.iter().any(|record| record.seq > sent && matches!(record.event, Event::TurnEnd { .. })))
+}
+
 /// Runs a future of the app to its end on a thread of its own, from any thread.
 fn wait<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     std::thread::spawn(work).join().map_err(|_| "The session did not answer. Nothing was sent.".to_string())
@@ -102,11 +158,31 @@ impl Host for SessionHost {
             None => SessionState::Missing,
             Some(meta) if meta.archived => SessionState::Archived,
             Some(meta) if store.running().contains(id) => SessionState::Busy { serve: ade_core::agents::attaches(&ipc::command_of(&meta)) },
-            Some(_) => SessionState::Idle,
+            Some(_) => {
+                drop(store);
+                // A bot's job may wait between two turns: for its parts, a decision or CI.
+                if crate::bots::holds(&self.app, id) { SessionState::Busy { serve: false } } else { SessionState::Idle }
+            }
         }
     }
 
     fn launch(&self, launch: &Launch) -> Result<Launched, String> {
+        // A bot's run is a job: its engine follows it over more than one turn and reports how it ended.
+        if !launch.bot.is_empty() {
+            let (session, project, title) = match &launch.target {
+                Target::New { project, title, .. } => (String::new(), project.clone(), title.clone()),
+                Target::Session { id, fresh, .. } => {
+                    if *fresh {
+                        crate::bots::refused(&self.app, &launch.bot)?;
+                        self.fresh(id, Some(&launch.bot))?;
+                    }
+                    (id.clone(), String::new(), String::new())
+                }
+            };
+            let title = if title.is_empty() { launch.prompt.lines().next().unwrap_or_default().chars().take(80).collect() } else { title };
+            let session = crate::bots::run_task(&self.app, &launch.run, &launch.bot, &session, &project, &title, &launch.prompt)?;
+            return Ok(Launched { session, queued: false });
+        }
         let (session, via) = match &launch.target {
             Target::New { project, command, title } => {
                 let worktree = ipc::unattended_mode(&self.app.state::<Mutex<Store>>().lock().unwrap(), project)?;
@@ -121,7 +197,7 @@ impl Host for SessionHost {
             }
             Target::Session { id, fresh, via } => {
                 if *fresh {
-                    self.fresh(id)?;
+                    self.fresh(id, None)?;
                 }
                 (id.clone(), *via)
             }
@@ -132,9 +208,9 @@ impl Host for SessionHost {
             Via::Start => {
                 tauri::async_runtime::spawn(async move {
                     // A prompt that was refused leaves no record: its error is the run's.
-                    if let Err(error) = ipc::send_prompt(app.clone(), id, text, Vec::new()).await {
-                        let event = SessionEvent::TurnEnded { run, replied: false, reply: None, error: Some(ade_core::log::redact(&error)) };
-                        let _ = tauri::async_runtime::spawn_blocking(move || app.state::<Automations>().report(&app, event)).await;
+                    if let Err(error) = ipc::send_run(app.clone(), id, text, run.clone()).await {
+                        let error = Some(ade_core::log::redact(&error));
+                        let _ = tauri::async_runtime::spawn_blocking(move || app.state::<Automations>().job_ended(&app, &run, false, error)).await;
                     }
                 });
             }
@@ -144,12 +220,32 @@ impl Host for SessionHost {
             }
         }
         // A steered prompt joins the turn that runs; any other waits for a turn to start after it.
-        self.watch(launch.run.clone(), session.clone(), Scan { cursor: mark, armed: via == Via::Steer, replied: false, error: None });
+        let queued = (via == Via::Queue).then(|| launch.prompt.clone());
+        self.watch(launch.run.clone(), session.clone(), Scan { cursor: mark, armed: via == Via::Steer, replied: false, error: None }, queued);
         Ok(Launched { session, queued: via == Via::Queue })
     }
 
-    fn stop(&self, session: &str) -> Result<(), String> {
-        ipc::cancel_turn(self.app.state::<Sessions>(), session.to_string())
+    fn queues(&self, session: &str) -> bool {
+        self.queues.lock().unwrap().contains(session)
+    }
+
+    fn full(&self, bot: &str) -> bool {
+        crate::bots::full(&self.app, bot)
+    }
+
+    fn stop(&self, run: &str, session: &str, queued: bool) -> Result<(), String> {
+        // A bot's job outlives its turns: it ends as a whole, with what it handed on.
+        match crate::bots::stop_run(&self.app, run) {
+            Ok(true) => return Ok(()),
+            // Bots that do not read are no reason to let an ordinary run go on.
+            Err(error) if self.bot_of(session).is_some_and(|bot| !bot.is_empty()) => return Err(error),
+            _ => {}
+        }
+        // `watch` stops it when its turn comes; the one that runs now is not its own.
+        if queued {
+            return Ok(());
+        }
+        ipc::cancel_work(self.app.state::<Sessions>(), session, |work| work == run)
     }
 
     fn settle(&self, session: &str) -> Result<(), String> {
@@ -308,6 +404,17 @@ mod tests {
 
     fn scan(cursor: usize, armed: bool) -> Scan {
         Scan { cursor, armed, replied: false, error: None }
+    }
+
+    #[test]
+    fn a_cancelled_prompt_in_the_queue_is_stopped_only_in_its_own_turn() {
+        let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
+        let all = records(vec![user("Check"), Event::TurnStart, text("The user's turn"), end("end_turn"), user("Check"), Event::TurnStart, end("cancelled")]);
+        // The same words before the mark are an earlier turn.
+        assert_eq!((at_work(&all[..2], 2, "Check"), at_work(&all[..4], 2, "Check")), (None, None));
+        assert_eq!((at_work(&all[..5], 2, "Check"), at_work(&all[..6], 2, "Check")), (Some(true), Some(true)));
+        assert_eq!(at_work(&all, 2, "Check"), Some(false));
+        assert_eq!(at_work(&all, 2, "Something else"), None);
     }
 
     #[test]

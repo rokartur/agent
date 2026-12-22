@@ -144,7 +144,7 @@ pub fn run() {
             };
             let (socket, token, say) = (socket.as_deref(), &token, &say);
             scope.spawn(move || {
-                if let Some(reply) = handle(&request, |name, args| mcp::forward(socket, token, name, args)) {
+                if let Some(reply) = handle(&request, |name, args| mcp::ask(socket, token, name, args, mcp::UNREACHABLE)) {
                     say(reply);
                 }
             });

@@ -317,6 +317,68 @@ impl Cron {
         }
         None
     }
+
+    /// As `next_after`, in a zone of its own and with what cron does when the clocks change: a time the clock skipped
+    /// in spring runs right after the jump, and one it passes twice in autumn runs the first time only. A task of
+    /// every hour runs every hour through both.
+    pub fn next_in(&self, after: u64, zone: &Zone) -> Option<u64> {
+        let hourly = self.hour == (1 << 24) - 1;
+        let mut minute = after / 60_000 + 1;
+        let end = minute + 366 * 24 * 60;
+        while minute < end {
+            let at = zone.at(minute * 60);
+            let before = zone.at((minute - 1) * 60);
+            let matches = |hour: u32, minute: u32| bit(self.hour, hour) && bit(self.minute, minute);
+            if !hourly && at.offset > before.offset && self.day_matches(&at) {
+                let now = at.hour * 60 + at.minute;
+                let skipped = ((at.offset - before.offset) / 60) as u32;
+                if (now.saturating_sub(skipped)..now).any(|wall| matches(wall / 60, wall % 60)) {
+                    return Some(minute * 60_000);
+                }
+            }
+            if self.day_matches(&at) && matches(at.hour, at.minute) {
+                // The same wall time an hour or so ago, before the clock went back.
+                let repeated = !hourly && [30, 60, 120].iter().any(|back| zone.at((minute - back) * 60).offset - at.offset == *back as i64 * 60);
+                if !repeated {
+                    return Some(minute * 60_000);
+                }
+            }
+            let skip = if !self.day_matches(&at) {
+                if at.hour < 22 { (22 - at.hour) * 60 - at.minute } else { 60 - at.minute }
+            } else if !bit(self.hour, at.hour) {
+                // A clock may jump by half an hour, so the hour is not skipped in one step.
+                30 - at.minute % 30
+            } else {
+                1
+            };
+            minute += u64::from(skip);
+        }
+        None
+    }
+}
+
+/// A time zone by its IANA name, such as `Europe/Warsaw`.
+#[derive(Clone, Debug)]
+pub struct Zone(jiff::tz::TimeZone);
+
+impl Zone {
+    pub fn named(name: &str) -> Result<Zone, String> {
+        // A name only: jiff also reads POSIX rules, which no list of zones shows again.
+        let known = name.contains('/') || name == "UTC";
+        jiff::tz::TimeZone::get(name).ok().filter(|_| known).map(Zone).ok_or_else(|| format!("\"{name}\" is not a time zone. Use a name such as Europe/Warsaw."))
+    }
+
+    pub fn at(&self, seconds: u64) -> Local {
+        let time = jiff::Timestamp::from_second(seconds as i64).unwrap_or_default().to_zoned_datetime(self.0.clone());
+        Local {
+            minute: time.minute() as u32,
+            hour: time.hour() as u32,
+            day: time.day() as u32,
+            month: time.month() as u32,
+            weekday: time.weekday().to_sunday_zero_offset() as u32,
+            offset: i64::from(time.offset().seconds()),
+        }
+    }
 }
 
 fn bit(set: u64, value: u32) -> bool {
@@ -428,6 +490,27 @@ mod tests {
         let next = hourly.next_after(0).unwrap();
         assert_eq!(local(next / 1000).minute, 30);
         assert!(next <= 3_600_000 + 1_800_000);
+    }
+
+    #[test]
+    fn a_zoned_time_runs_once_when_the_clocks_change() {
+        let zone = Zone::named("Europe/Warsaw").unwrap();
+        let next = |cron: &str, after: u64| Cron::parse(cron).unwrap().next_in(after * 1000, &zone).unwrap() / 1000;
+        // 2026-03-29 02:00 becomes 03:00, 01:00 UTC. 02:30 does not exist and runs at 03:00.
+        let spring = 1_774_746_000;
+        assert_eq!(next("30 2 * * *", spring - 3600), spring);
+        assert_eq!(next("30 2 * * *", spring), spring + 23 * 3600 + 1800, "and at 02:30 the next day");
+        assert_eq!(next("0 8 * * *", spring - 3600), spring + 5 * 3600, "08:00 summer time is 06:00 UTC");
+        // 2026-10-25 03:00 becomes 02:00, 01:00 UTC. 02:30 comes twice and runs once.
+        let autumn = 1_792_890_000;
+        let first = next("30 2 * * *", autumn - 7200);
+        assert_eq!(first, autumn - 1800);
+        assert_eq!(next("30 2 * * *", first), first + 25 * 3600);
+        assert_eq!(next("30 * * * *", first), first + 3600, "an hourly task runs in both hours");
+        assert_eq!(Zone::named("UTC").unwrap().at(0).hour, 0);
+        for bad in ["", "Mars/Base", "CET-1CEST", "../etc/passwd"] {
+            assert!(Zone::named(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

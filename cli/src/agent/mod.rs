@@ -1249,7 +1249,8 @@ impl Agent {
 
     pub fn reload_instructions(&mut self, settings: &Settings) {
         let mut trace = self.instructions.lock().unwrap();
-        if trace.invalidate_nested(self.context_source != settings.context_source, settings) {
+        let source_changed = self.context_source != settings.context_source || trace.external_imports != settings.imports_external(&self.cwd);
+        if trace.invalidate_nested(source_changed, settings) {
             self.nested_instructions.clear();
             self.memory_notes.clear();
         }

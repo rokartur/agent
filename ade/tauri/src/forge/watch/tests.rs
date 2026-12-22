@@ -615,6 +615,8 @@ fn a_watch_is_saved_updated_and_forgotten_through_the_store_pattern() {
     let first = record("s1", 7, 1_000);
     disk::add(root, &first).unwrap();
     assert_eq!(disk::load(root).unwrap(), std::slice::from_ref(&first));
+    assert!(registry::states(root).is_empty() && registry::kept(root, &first.session), "saved, and not brought back yet");
+    assert!(!registry::kept(root, "another"));
     let file: Value = serde_json::from_str(&std::fs::read_to_string(root.join(FILE)).unwrap()).unwrap();
     assert_eq!((&file["version"], file["watches"].as_array().map(Vec::len)), (&json!(1), Some(1)));
     let moved = Seen { head: "b".to_string(), ..first.seen.clone().unwrap() };

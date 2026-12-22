@@ -12,6 +12,7 @@ export type MenuItemKind =
   | "project"
   | "model"
   | "environment"
+  | "bot"
   | "pull-request";
 
 export type ComposerMenuItem = {
@@ -188,6 +189,8 @@ export type MentionSources = {
   projects?: readonly { name: string; path: string }[];
   models?: readonly { id: string; label: string }[];
   environments?: readonly { id: string; label: string; online: boolean }[];
+  /** The bots a message can be for. Only its first word names one. */
+  bots?: readonly { id: string; name: string; role: string }[];
 };
 
 // A file index contains leaf paths. Infer only the immediate children of the
@@ -237,9 +240,25 @@ export function mentionMenu({
   projects = [],
   models = [],
   environments = [],
+  bots = [],
   current,
   limit = 100,
 }: MentionSources & { query: string; current?: string; limit?: number }): ComposerMenuItem[] {
+  const botRows = ranked(
+    bots.map((bot) => ({
+      item: {
+        id: `bot:${bot.id}`,
+        kind: "bot",
+        group: "Bots",
+        label: bot.name,
+        description: bot.role || undefined,
+        value: bot.id,
+        insert: `@${bot.name} `,
+      } satisfies ComposerMenuItem,
+      score: best(scoreMatch(bot.name, query, 0, false), scoreMatch(bot.role, query, 20, false)),
+      order: 0,
+    })),
+  );
   const sides = ranked(
     sideChats.map((side) => ({
       item: {
@@ -340,7 +359,7 @@ export function mentionMenu({
       };
     }),
   ).slice(0, limit);
-  return [...sides, ...threads, ...machines, ...modelRows, ...projectRows, ...fileRows];
+  return [...botRows, ...sides, ...threads, ...machines, ...modelRows, ...projectRows, ...fileRows];
 }
 
 type PullRow = { number: number; title: string };

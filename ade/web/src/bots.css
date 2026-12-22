@@ -1,0 +1,750 @@
+/* The bots of the sidebar, in the sessions' own geometry: rows inside the list's 8 px inset, rounded as a session's.
+   A bot's row is 44 px, its figure 22 px beside a name and one line of what it said. */
+.session-list {
+  --bots-blue: #2f6fe0;
+  --bots-green: #23744d;
+  --bots-amber: #8a5a00;
+  --bots-red: #b3332c;
+}
+:root[data-theme="dark"] .session-list {
+  --bots-blue: #5b9bff;
+  --bots-green: #5fc795;
+  --bots-amber: #e2b04a;
+  --bots-red: #f2827a;
+}
+.bots-panel,
+.bots-row,
+.bots-chat {
+  font: 400 13px/18px var(--window-font);
+}
+.bots-panel-inner,
+.bots-slot {
+  transition-property: none;
+}
+.bots-panel-inner {
+  position: relative;
+}
+.bots-slot {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.bots-heading[data-drop],
+.bots-slot[data-drop],
+[data-bot][data-drop] {
+  box-shadow: inset 0 0 0 1px var(--bots-blue);
+  border-radius: 8px;
+}
+:is(.bots-row, .bots-group, .bots-chat) {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: var(--radius-md, 8px);
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  text-align: start;
+}
+:is(.bots-row, .bots-group, .bots-chat, .bots-tool):focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sb-ring);
+}
+:is(.bots-row, .bots-group, .bots-chat):hover {
+  background: var(--sb-hover);
+}
+:is(.bots-row, .bots-chat)[aria-current] {
+  background: var(--sb-active);
+  box-shadow: 0 0 0 1px var(--sb-active-ring);
+}
+
+.bots-heading {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 8px;
+}
+.bots-heading h2 {
+  flex: 1;
+  color: var(--text-secondary);
+  font: 500 12px/16px var(--window-font);
+}
+.bots-tool {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  outline: none;
+}
+.bots-tool:hover,
+.bots-tool[aria-current] {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+.bots-tool[data-on] {
+  color: var(--bots-blue);
+}
+.bots-tool > .bots-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  background: #d9961f;
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.bots-seen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 6px 6px;
+}
+/* The kit's muted grey is too faint on its own pill in the light theme. */
+.bots-seen button:not([aria-pressed="true"], :hover) {
+  color: var(--text-secondary);
+}
+
+.bots-row {
+  height: 44px;
+  gap: 10px;
+}
+.bots-row-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.bots-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bots-row-name,
+.bots-row-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-row-name {
+  color: var(--foreground);
+  font-weight: 500;
+}
+.bots-row-name[data-new] {
+  font-weight: 600;
+}
+.bots-tag {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 13px;
+}
+.bots-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--sb-label, var(--text-muted));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.bots-row-line {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.bots-row-line[data-tone="asks"] {
+  color: var(--bots-amber);
+}
+.bots-row-line[data-tone="working"] {
+  color: var(--bots-green);
+}
+.bots-row-line[data-tone="failed"] {
+  color: var(--bots-red);
+}
+
+.bots-group {
+  height: 30px;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.bots-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-group > .bots-time {
+  margin-inline: 0 auto;
+}
+/* Beside a heading the mark stands in the row, not at a figure's corner. */
+:is(.bots-group, .bots-stack) > .bots-mark {
+  position: static;
+  box-shadow: none;
+}
+.bots-stack {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.bots-chevron {
+  flex: none;
+  transition: transform 120ms;
+}
+[aria-expanded="true"] > .bots-chevron {
+  transform: rotate(90deg);
+}
+.bots-chat {
+  height: 32px;
+  gap: 10px;
+}
+.bots-chat > svg {
+  width: 22px;
+  color: var(--text-secondary);
+}
+.bots-chat-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-more {
+  display: block;
+  padding: 4px 8px;
+}
+.bots-note {
+  padding: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.bots-lock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  color: var(--text-secondary);
+  font: 400 12px/16px var(--window-font);
+}
+/* Between the bots without a project and the projects. */
+.bots-rule {
+  height: 1px;
+  margin: 8px;
+  border: 0;
+  background: var(--border);
+}
+/* What stands in a project's folder hangs on one line under its mark. */
+.session-list[data-bots] .sb-slot-item[data-bot-place]:not(:has(> .sb-folder))::before {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0 -1px;
+  inset-inline-start: 16px;
+  width: 1px;
+  background: var(--border);
+  content: "";
+}
+.sb-list-inner .bots-row {
+  padding-inline-start: 24px;
+}
+
+.bots-marked {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.bots-mark {
+  position: absolute;
+  right: -3px;
+  bottom: 0;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 4px;
+  /* A ring of the panel's own color sets it off the figure. */
+  box-shadow: 0 0 0 1.5px var(--surface);
+  background: var(--bots-blue);
+}
+.bots-mark[data-status="working"] {
+  background: #2f9e6a;
+}
+.bots-mark[data-status="asks"] {
+  background: #d9961f;
+}
+.bots-mark[data-status="failed"] {
+  background: #d8453d;
+}
+.bots-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 4px;
+  background: var(--bots-blue, #3d7dea);
+}
+.bots-filter {
+  display: flex;
+  width: 240px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+.bots-places {
+  display: flex;
+}
+.bots-chip {
+  display: inline-flex;
+  max-width: 160px;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font: 400 12px/16px var(--window-font);
+}
+.bots-chip:hover {
+  background: var(--surface-muted);
+}
+.bots-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The pages. */
+.bots-pages {
+  /* Unselected segments are small text on a tinted surface. */
+  --text-muted: var(--text-secondary);
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 20px;
+}
+.bots-close {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  right: 14px;
+}
+.bots-page {
+  display: flex;
+  width: 100%;
+  max-width: 60rem;
+  min-height: 0;
+  flex-direction: column;
+  gap: 12px;
+  margin-inline: auto;
+  padding: 18px 24px 0;
+}
+.bots-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-right: 32px;
+}
+.bots-head h1 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+}
+.bots-head p,
+.bots-quiet {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 17px;
+}
+.bots-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding-bottom: 32px;
+}
+.bots-list {
+  position: relative;
+  flex: none;
+}
+.bots-list > li {
+  position: absolute;
+  inset: 0 0 auto;
+  padding-bottom: 8px;
+  transition-property: none;
+}
+.bots-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bots-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised, var(--background));
+  overflow-wrap: anywhere;
+}
+.bots-card[data-depth="1"] {
+  margin-left: 20px;
+}
+.bots-card[data-depth="2"] {
+  margin-left: 40px;
+}
+.bots-card[data-depth="3"] {
+  margin-left: 60px;
+}
+.bots-card h2 {
+  font-weight: 600;
+}
+.bots-card :is(header, footer),
+.bots-compose footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.bots-card blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.bots-card progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--accent);
+}
+.bots-text {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.bots-name {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 16rem;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.bots-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+  white-space: nowrap;
+}
+:is(button.bots-name, .bots-link):hover {
+  text-decoration: underline;
+}
+.bots-line-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+}
+.bots-line-row > .bots-link {
+  flex: 1;
+}
+.bots-subhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  font-weight: 600;
+}
+div.bots-subhead {
+  justify-content: space-between;
+}
+.bots-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+.bots-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: 13px;
+}
+.bots-notice[data-tone="danger"] {
+  /* The danger colour alone is too light for small text on this surface. */
+  color: color-mix(in srgb, var(--danger) 80%, var(--foreground));
+}
+.bots-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 48px 16px;
+  color: var(--text-secondary);
+}
+.bots-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+.bots-field > span {
+  font-size: 13px;
+  font-weight: 500;
+}
+.bots-form {
+  gap: 20px;
+}
+.bots-form details[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.bots-form summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
+.bots-form fieldset {
+  display: flex;
+  max-width: 40rem;
+  flex-direction: column;
+  gap: 12px;
+}
+.bots-form legend {
+  padding-bottom: 8px;
+  font-weight: 600;
+}
+.bots-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bots-starts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.bots-starts > p {
+  grid-column: 1 / -1;
+}
+.bots-starts button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-align: start;
+  font-size: 13px;
+}
+.bots-starts button:hover {
+  background: var(--surface-muted);
+}
+.bots-starts strong {
+  font-weight: 600;
+}
+.bots-starts span {
+  color: var(--text-secondary);
+}
+
+/* Over a session's composer. */
+.bots-answers {
+  display: flex;
+  width: 100%;
+  max-width: 48rem;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 0 16px 8px;
+}
+.bots-answers header {
+  min-width: 0;
+}
+.bots-answer {
+  max-height: min(40vh, 320px);
+  overflow: auto;
+}
+.bots-under {
+  padding-left: 24px;
+}
+.bots-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bots-figures button {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.bots-figures button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--surface-muted);
+}
+.bots-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}
+
+.bots-week {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+}
+.bots-week > li {
+  display: flex;
+  min-width: 0;
+  min-height: 96px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.bots-week > li[data-today] {
+  border-color: var(--accent);
+}
+.bots-week h2 {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.bots-event {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--surface-muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: start;
+}
+.bots-event[data-past] {
+  background: transparent;
+}
+.bots-event time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.bots-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bots-messages > li {
+  padding: 8px 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.bots-messages > li[data-mine] {
+  background: var(--surface-muted);
+}
+.bots-messages > li[data-source] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.bots-messages header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.bots-compose {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 16px;
+}
+.bots-mentions {
+  position: absolute;
+  z-index: 2;
+  bottom: 100%;
+  left: 0;
+  width: min(100%, 22rem);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+}
+.bots-mentions li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.bots-mentions li[aria-selected="true"] {
+  background: var(--surface-muted);
+}
+.bots-pre,
+.bots-diff pre {
+  max-height: 18rem;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  font: 12px/17px var(--font-mono);
+  white-space: pre-wrap;
+}
+.bots-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+}
+.bots-diff pre[data-side="old"] {
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.bots-diff pre[data-side="new"] {
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+}
+.bots-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.bots-computer {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 16px;
+}
+.bots-stage {
+  min-height: 200px;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.bots-device {
+  display: flex;
+  height: 45%;
+  min-height: 0;
+}

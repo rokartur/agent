@@ -16,6 +16,7 @@ export type BackgroundState = {
 	activity: View,
 	awake: Awake,
 	resume: Resume,
+	stay: Stay,
 };
 
 export type Entry = {
@@ -110,6 +111,15 @@ export type Skipped = {
 	session: string,
 	title: string,
 	reason: Skip,
+};
+
+export type Stay = {
+	/**  `run_in_background`: closing the window hides it and the work goes on. */
+	enabled: boolean,
+	/**  `policy.json` sets `run_in_background`, so it cannot be changed here. */
+	locked: boolean,
+	/**  Agent starts at login, without its window. */
+	at_login: boolean,
 };
 
 export type Values = {

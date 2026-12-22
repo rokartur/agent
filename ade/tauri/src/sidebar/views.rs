@@ -233,6 +233,35 @@ pub fn update(store: &mut Store, ids: &[String], patch: &Map<String, Value>, sec
     Ok(before)
 }
 
+/// Puts session `id` in the sidebar's group called `name`, made when there is none; an empty name takes it out.
+pub fn join_group(store: &mut Store, id: &str, name: &str) -> Result<(), String> {
+    let prefs = store.layers("").user.get(PREFS).cloned().unwrap_or_default();
+    if prefs["threadGroupsEnabled"] != true {
+        return Err("The user has groups turned off in the sidebar's settings.".into());
+    }
+    let name = name.trim();
+    let mut patch = Map::new();
+    if name.is_empty() {
+        patch.insert("group".into(), Value::Null);
+        patch.insert("groupRemoved".into(), true.into());
+    } else {
+        let mut groups = prefs["threadGroups"].as_array().cloned().unwrap_or_default();
+        let known = groups.iter().find(|group| group["name"].as_str().is_some_and(|known| known.trim().to_lowercase() == name.to_lowercase()));
+        let group = match known.and_then(|group| group["id"].as_str()) {
+            Some(group) => group.to_string(),
+            None => {
+                let group = crate::ipc::new_id();
+                groups.push(serde_json::json!({ "id": group, "name": name, "icon": null, "color": null, "collapsed": false }));
+                set_pref(store, "threadGroups", groups.into())?;
+                group
+            }
+        };
+        patch.insert("group".into(), group.into());
+        patch.insert("groupRemoved".into(), Value::Null);
+    }
+    update(store, &[id.to_string()], &patch, None, None, None).map(drop)
+}
+
 pub fn restore(store: &mut Store, previous: &[Previous]) -> Result<(), String> {
     ade_core::sidebar::require_idle_children(store, &previous.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
     for was in previous {
@@ -682,6 +711,22 @@ mod tests {
         }
         assert_eq!(reopened.session("a").unwrap().order, Some(-5));
         assert_eq!(reopened.session("a").unwrap().extra["newer"], json!({"kept": true}));
+    }
+
+    #[test]
+    fn a_session_joins_a_group_by_name_and_leaves_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path()).unwrap();
+        let id = session(&mut store, "a", "/work").id;
+        assert!(join_group(&mut store, &id, "Release").unwrap_err().contains("turned off"));
+        set_pref(&mut store, "threadGroupsEnabled", true.into()).unwrap();
+        join_group(&mut store, &id, "Release").unwrap();
+        join_group(&mut store, &id, " release ").unwrap();
+        let shown = state(&store);
+        assert_eq!(shown.prefs["threadGroups"].as_array().unwrap().len(), 1, "found by its name, not made again");
+        assert_eq!(shown.sessions[0].sidebar["group"], shown.prefs["threadGroups"][0]["id"]);
+        join_group(&mut store, &id, "").unwrap();
+        assert!(state(&store).sessions[0].sidebar.get("group").is_none());
     }
 
     #[test]

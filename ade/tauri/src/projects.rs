@@ -32,6 +32,12 @@ pub fn set_project_archived(store: State<Mutex<Store>>, path: String, archived: 
     ade_core::projects::set_archived(&mut store.lock().unwrap(), &path, archived)
 }
 
+/// The folders the user hid, also those only bots have.
+#[tauri::command]
+pub fn hidden_projects(store: State<Mutex<Store>>) -> Vec<String> {
+    store.lock().unwrap().settings(None).hidden_projects
+}
+
 #[tauri::command]
 pub fn project_form(store: State<Mutex<Store>>, path: String) -> Form {
     ade_core::projects::form(&store.lock().unwrap(), &path)

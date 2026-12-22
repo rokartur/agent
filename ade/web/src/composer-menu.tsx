@@ -60,6 +60,7 @@ const ICONS: Record<ComposerMenuItem["kind"], IconName> = {
   project: "folder",
   model: "bot",
   environment: "hard-drive",
+  bot: "bot",
   "pull-request": "git-pull-request",
 };
 
@@ -234,6 +235,7 @@ export function ComposerMenu({
           projects: sources?.projects ?? listedProjects.data,
           models: sources?.models,
           environments: sources?.environments,
+          bots: trigger!.atStart ? sources?.bots : undefined,
           current: session,
         });
       case "pull-request":

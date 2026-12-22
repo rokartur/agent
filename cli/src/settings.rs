@@ -103,6 +103,8 @@ pub struct Settings {
     pub approved_mcp: Vec<String>,
     /// Project roots (`prompt::project_root`) whose `.agents` files load and whose edit hooks run.
     pub trusted_projects: Vec<String>,
+    /// By `prompt::trust_root`: the answer to whether the project's instruction files may import files outside it.
+    pub external_imports: BTreeMap<String, bool>,
     /// The user's plugin settings, `{ "<plugin>": { "<key>": value } }`; see plugins/README.md.
     pub plugin_settings: serde_json::Value,
     /// One of `modes::PONYTAIL_LEVELS`.
@@ -297,6 +299,10 @@ impl Settings {
 
     pub fn trusts(&self, cwd: &Path) -> bool {
         crate::agent::prompt::is_trusted(&self.trusted_projects, cwd)
+    }
+
+    pub fn imports_external(&self, cwd: &Path) -> bool {
+        self.external_imports.get(&crate::agent::prompt::trust_root(cwd).display().to_string()) == Some(&true)
     }
 
     /// Puts `model` and `thinking` back on `default_model` and `default_thinking` where those are set.
@@ -513,7 +519,7 @@ pub fn load(home: &Path) -> Result<Settings, String> {
 }
 
 /// Keys a project file may set. Everything else is global-only: keys that run commands (on_start, lsp, before_tool),
-/// move data (custom_providers, headroom_*, accounts, environments) or loosen approval (permission_mode, reviewer_model, trusted_projects, approved_mcp).
+/// move data (custom_providers, headroom_*, accounts, environments) or loosen approval (permission_mode, reviewer_model, trusted_projects, external_imports, approved_mcp).
 const PROJECT_KEYS: &[&str] = &[
     "model",
     "default_model",
@@ -676,6 +682,7 @@ fn from_json(own: &Value) -> Settings {
         disabled_mcp: string_list(&own["disabled_mcp"]),
         approved_mcp: string_list(&own["approved_mcp"]),
         trusted_projects: string_list(&own["trusted_projects"]),
+        external_imports: own["external_imports"].as_object().into_iter().flatten().filter_map(|(root, allowed)| Some((root.clone(), allowed.as_bool()?))).collect(),
         plugin_settings: if own["plugin_settings"].is_object() { own["plugin_settings"].clone() } else { serde_json::json!({}) },
         ponytail: level(&own["ponytail"], &crate::agent::modes::PONYTAIL_LEVELS, "full"),
         caveman: level(&own["caveman"], &crate::agent::modes::CAVEMAN_LEVELS, "off"),
@@ -853,6 +860,7 @@ fn to_json(settings: &Settings) -> Value {
         "disabled_mcp": settings.disabled_mcp,
         "approved_mcp": settings.approved_mcp,
         "trusted_projects": settings.trusted_projects,
+        "external_imports": settings.external_imports,
         "plugin_settings": settings.plugin_settings,
         "ponytail": settings.ponytail,
         "caveman": settings.caveman,

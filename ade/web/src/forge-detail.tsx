@@ -19,6 +19,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CommentVoice, DiffVoice } from "./review-voice";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { useProbeInterval } from "./background-probe";
+import { ForgeBots } from "./bots-session";
 import {
   forgeAct,
   forgeCi,
@@ -280,6 +281,12 @@ export function Detail({
         </div>
       )}
       <ConfirmBar state={state} />
+      <ForgeBots
+        session={session}
+        kind={kind === "issues" ? "issue" : "pr"}
+        number={number}
+        title={fields.title ?? ""}
+      />
       {kind === "issues" ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           <Field

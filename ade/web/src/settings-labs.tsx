@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "./internationalization";
 import { platformContext } from "./keys-context";
+import { BotsLabs } from "./settings-bots";
 import { SettingsIcon } from "./settings-icons";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import { devicePreferences, useDevicePreferences } from "./settings-store";
@@ -84,6 +85,7 @@ export function LabsSettings({
                   />
                 }
               />
+              <BotsLabs />
               <SettingsRow
                 id="broadcast-mode"
                 title={t("Broadcast mode")}

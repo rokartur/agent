@@ -68,6 +68,7 @@ import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useComposerHotkeys } from "./composer-hotkeys";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
+import { useBotsToAsk } from "./bots-session";
 import { withoutChip, type Chip, type KnownMentions } from "./composer-mentions";
 import { goalAdapter, goalMenu, parseGoal } from "./provider-goals";
 import { ComposerMenu } from "./composer-menu";
@@ -157,6 +158,8 @@ export type ComposerHandle = {
   /** Names another session by its link (`ade://session/<id>`) once, on a line of its own after what is written. */
   appendTerminal: (markdown: string) => void;
   appendMention: (link: string) => void;
+  /** Puts `text` after what is written, set apart by an empty line. */
+  append: (text: string) => void;
   /**
    * Quotes a reply in the draft: a block quote where the caret is, drawn as a chip that leads back to the reply.
    * `"reply"` quotes how the response starts, before the draft, in place of an earlier reply's quote. False when the
@@ -401,6 +404,7 @@ export function Composer({
   const claudeSteer =
     (!served && (agent[0] === "ade-grok" || agent[0] === "opencode" || agent[0] === "kiro-cli")) ||
     (!served && agent.some((arg) => /(?:^|[\\/])claude-(?:agent|code)-acp(?:\.exe)?$/i.test(arg)));
+  const { bots, ask: askBot } = useBotsToAsk(id, agent.includes("--no-session"));
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -626,6 +630,14 @@ export function Composer({
           field.focus({ preventScroll: true });
         });
       },
+      append(text) {
+        const after = (draft: string) => (draft.trim() ? `${draft.trimEnd()}\n\n${text}\n\n` : `${text}\n\n`);
+        if (!messageField()) return setText(after);
+        withField((field) => {
+          const next = after(field.value);
+          applyEdit(field, { text: next, start: next.length, end: next.length });
+        });
+      },
       appendMention(link) {
         if (!messageField()) {
           setText((current) => withMention(current, link));
@@ -687,6 +699,7 @@ export function Composer({
   const busy = working || sending || shellPending;
   // Listed once the prompt has an `@`, and again after a minute.
   const mentions = useMentionSources(text, config, agent[0] ?? "", providedMentions);
+  const menuSources = useMemo(() => (bots.length ? { ...mentions, bots } : mentions), [mentions, bots]);
   const files = useQuery({
     queryKey: ["files", id],
     queryFn: () => sessionFiles(id),
@@ -1014,6 +1027,13 @@ export function Composer({
     }
   };
 
+  /** Work for a bot leaves this session alone, busy or not; its answer shows over the composer. False for the rest. */
+  const leavesForBot = (message: string, attached: readonly PromptFile[]) =>
+    askBot(
+      message,
+      attached.map((file) => file.result as string),
+    );
+
   /** A side question leaves for a chat of its own, whatever this session does. Resolves with whether it was one. */
   const leavesAsSide = async (message: string, attached: readonly PromptFile[]) => {
     // While the project is cloned nothing is sent: `sendNow` says why.
@@ -1057,6 +1077,8 @@ export function Composer({
       enqueue(message, attached);
       return;
     }
+    const asked = leavesForBot(message, attached);
+    if (asked) return void (await asked);
     // Before anything else has the message: a side question is never queued behind a turn or steered into it.
     if (await leavesAsSide(message, attached)) return;
     const command = served && isCommand(message) && attached.length === 0;
@@ -1347,8 +1369,8 @@ export function Composer({
   const inFlight = useRef(false);
   const deferredCommand = useRef<string | null>(null);
   const [tick, kick] = useState(0);
-  const pump = useRef({ sendNow, leavesAsSide, report, shell });
-  pump.current = { sendNow, leavesAsSide, report, shell };
+  const pump = useRef({ sendNow, leavesForBot, leavesAsSide, report, shell });
+  pump.current = { sendNow, leavesForBot, leavesAsSide, report, shell };
   useEffect(() => {
     if (offline || preparing || cloneReason || inFlight.current) return;
     const entry = nextToSend(queue, !busy);
@@ -1365,8 +1387,10 @@ export function Composer({
           if (active.current && turnRows) setShellAfter(before);
           return;
         }
-        // A queued message edited into a side question leaves as one.
-        if (!(await pump.current.leavesAsSide(entry.text, entry.files)))
+        // A queued message edited into work for a bot or a side question leaves as one.
+        const asked = pump.current.leavesForBot(entry.text, entry.files);
+        if (asked) await asked;
+        else if (!(await pump.current.leavesAsSide(entry.text, entry.files)))
           await pump.current.sendNow(entry.text, entry.files);
       } catch (error) {
         // Between two server turns we can see the first end before the second start. Only an
@@ -1428,6 +1452,15 @@ export function Composer({
   const sendEntryNow = (entry: Entry) => {
     setProblem("");
     if (offline || preparing || cloneReason || queue.editing?.id === entry.id || steering.current.has(entry.id)) return;
+    const asked = leavesForBot(entry.text, entry.files);
+    if (asked) {
+      dispatchQueue<PromptFile>(id, { type: "take", id: entry.id });
+      void asked.catch((error: unknown) => {
+        dispatchQueue<PromptFile>(id, { type: "restore", entry, error: String(error) });
+        if (active.current) report(error);
+      });
+      return;
+    }
     if (busy && steerable(entry)) {
       steering.current.add(entry.id);
       void sessionAction(id, "steer", entry.text)
@@ -2051,7 +2084,7 @@ export function Composer({
           showSkills={showSkillsInSlashMenu}
           hiddenSkills={hiddenSkills}
           expandSkill={expandSkill}
-          sources={mentions}
+          sources={menuSources}
           // `/workspace add` and `/workspace remove` complete folders with a menu of their own.
           suspended={served && /^\/workspace (?:add|remove) /u.test(text)}
           onPullRequest={attachPullRequest}

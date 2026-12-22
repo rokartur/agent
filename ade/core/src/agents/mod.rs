@@ -306,13 +306,22 @@ pub async fn load(command: &[String], launch: &Launch, cwd: &str, resume: &str, 
     acp::load(command, launch, cwd, resume, events).await.map(Agent::Acp)
 }
 
-/// The models `command` offers in `cwd`: it starts on a new session, lists its pickers, and closes.
-pub async fn models(command: &[String], launch: &Launch, cwd: &str) -> Result<Vec<Choice>, String> {
+/// The pickers `command` offers in `cwd` once it is on `model`, its own when empty: it starts on a new session, lists
+/// them, and closes. A model has thinking levels of its own.
+pub async fn options(command: &[String], launch: &Launch, cwd: &str, model: &str) -> Result<Vec<ConfigOption>, String> {
     let (events, received) = async_channel::unbounded();
     // Each adapter sends its pickers before its start returns; dropping the agent closes it.
-    drop(start(command, launch, cwd, "", events).await?);
-    let options = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None });
-    Ok(options.into_iter().flatten().filter(|option| option.category == "model").flat_map(|option| option.choices).collect())
+    let agent = start(command, launch, cwd, "", events).await?;
+    let options = std::iter::from_fn(|| received.try_recv().ok()).find_map(|event| if let Event::Config { options } = event { Some(options) } else { None }).unwrap_or_default();
+    let other = options.iter().find(|option| option.category == "model" && option.current != model && option.choices.iter().any(|choice| choice.value == model));
+    let Some(picker) = other else { return Ok(options) };
+    let changed = agent.set_option(picker, model).await?;
+    Ok(if changed.is_empty() { options } else { changed })
+}
+
+/// The models among `options`.
+pub async fn models(command: &[String], launch: &Launch, cwd: &str) -> Result<Vec<Choice>, String> {
+    Ok(options(command, launch, cwd, "").await?.into_iter().filter(|option| option.category == "model").flat_map(|option| option.choices).collect())
 }
 
 impl Agent {

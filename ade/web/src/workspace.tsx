@@ -8,6 +8,10 @@ import { allProfiles, browserPreferences, useBrowserPreferences } from "./browse
 import { DropdownMenuItem, DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { onBotRequests } from "./bots-events";
+import { useBotEvents } from "./bots-ipc";
+import type { BotPlace } from "./bots-model";
+import { SessionBot } from "./bots-session";
 import { ThreadPluginStatus } from "./plugin-status";
 import { isModelCommand, runModelCommand } from "./model-picker";
 import { ThreadHeading } from "./thread-heading";
@@ -180,6 +184,7 @@ const SettingsPage = lazy(async () => {
 });
 const ProjectsPage = lazy(async () => ({ default: (await import("./projects-page")).ProjectsPage }));
 const ActivityPage = lazy(async () => ({ default: (await import("./activity-page")).ActivityPage }));
+const BotsPages = lazy(async () => ({ default: (await import("./bots-page")).BotsPages }));
 const ForgePage = lazy(async () => ({ default: (await import("./forge-page")).ForgePage }));
 
 /** The sidebar's listing the jump palette reads each session's status from: every session, none folded. */
@@ -232,6 +237,7 @@ export function WorkspacePage() {
     focusAfterVisit.current = panel.compact && panel.shown;
     panel.closeMobile();
     setPage(null);
+    setBotPlace(null);
   };
   const setCurrent = (id: string) => {
     showConversation();
@@ -289,6 +295,18 @@ export function WorkspacePage() {
   const [page, setPage] = useState<"settings" | "projects" | "activity" | "usage" | "workflows" | ForgeKind | null>(
     null,
   );
+  /** The bots' page over the panes, beside the panel (Labs → Bots). */
+  const [botPlace, setBotPlace] = useState<BotPlace | null>(null);
+  const botsOn = useDevicePreferences().bots;
+  useBotEvents(botsOn);
+  const openBots = (place: BotPlace) => {
+    panel.closeMobile();
+    setPage(null);
+    setBotPlace(place);
+  };
+  const requested = useEffectEvent((place: BotPlace) => openBots(place));
+  const requestedSession = useEffectEvent((id: string) => setCurrent(id));
+  useEffect(() => onBotRequests(requested, requestedSession), []);
   // File requests, tab captions and mentions never cross session boundaries.
   const [diffLane, setDiffLane] = useState<string>();
   const [diffRequest, setDiffRequest] = useState<DiffRequest>();
@@ -1288,6 +1306,7 @@ export function WorkspacePage() {
     (detailsOpen && !canvas.inline) ||
     panelMenu ||
     !!page ||
+    (botsOn && !!botPlace) ||
     !!palette ||
     sheet ||
     adding ||
@@ -1404,6 +1423,8 @@ export function WorkspacePage() {
           }}
           openInLane={(id) => showLane(id)}
           openArchive={() => settings("Archive")}
+          botPlace={botPlace}
+          openBots={openBots}
           openPage={(next) => {
             panel.closeMobile();
             if (next === "settings") settings();
@@ -1445,6 +1466,7 @@ export function WorkspacePage() {
                 newThread: () => void newSession(projectOf(chat), false, [], chat),
               }}
             >
+              <SessionBot session={chat.id} project={projectOf(chat)} />
               <ThreadPluginStatus session={chat.id} />
               {!isScratch(chat) && <Tool label="Open browser" icon="globe" onClick={() => openBrowser()} />}
               <Tool label="New terminal" icon="square-terminal" onClick={() => newTerminal()} />
@@ -1886,6 +1908,26 @@ export function WorkspacePage() {
             close={() => setDeviceLogin(undefined)}
           />
         </Suspense>
+      )}
+      {botsOn && botPlace && !page && (
+        <div
+          role="region"
+          aria-label="Bots"
+          className="fixed top-[52px] right-0 bottom-0 z-20 flex bg-background"
+          style={{ left: panel.shown && !panel.compact ? panel.width + 1 : 0 }}
+        >
+          <Suspense fallback={<p role="status">Opening…</p>}>
+            <BotsPages
+              place={botPlace}
+              go={openBots}
+              close={() => setBotPlace(null)}
+              openSession={(id) => {
+                void client.invalidateQueries({ queryKey: ["sessions"] });
+                setCurrent(id);
+              }}
+            />
+          </Suspense>
+        </div>
       )}
       {page && (
         // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.

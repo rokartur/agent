@@ -2,6 +2,7 @@
 
 mod automations;
 mod background;
+mod bots;
 mod branches;
 mod browser;
 mod cli_sessions;
@@ -167,6 +168,9 @@ fn main() {
     if let Some(code) = desktop::auth_cli(&args).or_else(|| desktop::link_cli(&args)).or_else(|| desktop::workflow_cli(&args)).or_else(|| linked_hosts::name::cli(&args)) {
         std::process::exit(code);
     }
+    if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
+        return bots::mcp::run();
+    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
@@ -190,6 +194,12 @@ fn main() {
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
     let mut context = tauri::generate_context!();
+    // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
+    if arg(background::stay::FLAG) {
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+        }
+    }
     let mut cef = tauri_runtime_cef::Cef::default();
     let debug_cache = debugging_port.map(|port| std::env::temp_dir().join(format!("ade-remote-debugging-{port}")));
     if let (Some(port), Some(cache)) = (debugging_port, &debug_cache) {
@@ -315,6 +325,7 @@ fn main() {
         .manage(onboarding::Onboarding::default())
         .manage(devices::Devices::default())
         .manage(automations)
+        .manage(bots::Bots::open(&root))
         .manage(file_preview::Editors::default())
         .manage(environments::Environments::default())
         .manage(local_page::LocalPages::default())
@@ -358,6 +369,9 @@ fn main() {
                 if let Err(error) = automations::start(&handle) {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
                 }
+                if let Err(error) = bots::start(&handle) {
+                    eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
                 background::start(&handle);
                 keybindings::start(&handle);
                 ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
@@ -369,6 +383,15 @@ fn main() {
         // macOS hands links to the running app as an open URLs event, as does CEF for a second launch with a link.
         Ok(app) => app.run(|app, event| match event {
             tauri::RunEvent::Opened { urls } => desktop::deliver(app, &urls.iter().map(ToString::to_string).collect::<Vec<_>>(), Path::new("/")),
+            // The user wants the work to go on without the window: a click on the Dock or a second launch brings it back.
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. } if label == "main" && app.get_webview("main").is_some() && background::stays(app) => {
+                api.prevent_close();
+                if let Some(window) = app.get_window("main") {
+                    let _ = window.hide();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => desktop::raise(app),
             // With a pop-out still open the native close button does not request application exit.
             // Give an active turn the same quit overlay while the main renderer can still handle it.
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::CloseRequested { api, .. }, .. }
@@ -380,6 +403,8 @@ fn main() {
             // A quit from the menu or the OS while a turn runs waits for the page's held key, as cmd-q in the page does.
             tauri::RunEvent::ExitRequested { code: None, api, .. } if app.get_webview("main").is_some() && window::working(app.state()) => {
                 api.prevent_exit();
+                // Hidden in the background it would ask where nobody looks.
+                desktop::raise(app);
                 let _ = app.emit_to("main", "quit", ());
             }
             tauri::RunEvent::ExitRequested { .. } => window::exiting(),

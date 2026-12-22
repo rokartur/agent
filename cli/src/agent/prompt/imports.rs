@@ -1,21 +1,22 @@
 use super::{Instructions, Source, SourceStatus, instruction_key, read_text};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
-pub(super) fn expand(path: &Path, content: String, root: &Path, trace: &Instructions, claude: bool, rows: &mut Vec<Source>) -> String {
+/// `any_file` lets the imports leave `root` without an approval of each one.
+pub(super) fn expand(path: &Path, content: String, root: &Path, any_file: bool, trace: &Instructions, claude: bool, rows: &mut Vec<Source>) -> String {
     if !content.contains('@') {
         return content;
     }
-    let mut imports = Imports::new(path, root, trace, claude, rows);
+    let mut imports = Imports::new(path, root, any_file, trace, claude, rows);
     imports.expand(path, content, 0)
 }
 
 /// The files `path` pulls in through `@path` imports, in load order, with their import depth from 1 and the `@token` as written.
-pub fn imported(path: &Path, root: &Path) -> Vec<(PathBuf, usize, String)> {
+pub fn imported(path: &Path, root: &Path, any_file: bool) -> Vec<(PathBuf, usize, String)> {
     let Some(content) = read_text(path) else { return Vec::new() };
     let (trace, mut rows) = (Instructions::default(), Vec::new());
-    let mut imports = Imports::new(path, root, &trace, false, &mut rows);
+    let mut imports = Imports::new(path, root, any_file, &trace, false, &mut rows);
     imports.expand(path, content, 0);
     imports.loaded
 }
@@ -26,15 +27,16 @@ struct Imports<'a> {
     rows: &'a mut Vec<Source>,
     stack: HashSet<PathBuf>,
     root: PathBuf,
+    any_file: bool,
     seen: HashSet<PathBuf>,
     loaded: Vec<(PathBuf, usize, String)>,
     remaining: u64,
 }
 
 impl<'a> Imports<'a> {
-    fn new(path: &Path, root: &Path, trace: &'a Instructions, claude: bool, rows: &'a mut Vec<Source>) -> Self {
+    fn new(path: &Path, root: &Path, any_file: bool, trace: &'a Instructions, claude: bool, rows: &'a mut Vec<Source>) -> Self {
         let key = instruction_key(path);
-        Self { trace, claude, rows, stack: HashSet::from([key.clone()]), root: instruction_key(root), seen: HashSet::from([key]), loaded: Vec::new(), remaining: 1024 * 1024 }
+        Self { trace, claude, rows, stack: HashSet::from([key.clone()]), root: instruction_key(root), any_file, seen: HashSet::from([key]), loaded: Vec::new(), remaining: 1024 * 1024 }
     }
 
     fn load(&mut self, parent: &Path, path: &Path, token: &str, depth: usize) -> Option<String> {
@@ -49,7 +51,7 @@ impl<'a> Imports<'a> {
             if e.kind() == std::io::ErrorKind::NotFound { SourceStatus::Missing } else { SourceStatus::Unreadable }
         } else if self.trace.excluded(&key, &self.root, self.claude) || self.trace.excluded(path, &self.root, self.claude) {
             SourceStatus::Excluded
-        } else if !key.starts_with(&self.root) && !self.trace.approved.contains(&(parent, key.clone())) {
+        } else if !self.any_file && !key.starts_with(&self.root) && !self.trace.approved.contains(&(parent, key.clone())) {
             SourceStatus::Pending
         } else if self.stack.contains(&key) {
             SourceStatus::Cycle
@@ -95,11 +97,16 @@ impl<'a> Imports<'a> {
                         if start < cursor || content[..start].ends_with(|c: char| !c.is_whitespace()) {
                             continue;
                         }
-                        let token = content[start + 1..].split(char::is_whitespace).next().unwrap_or_default().trim_end_matches(['.', ',', ':', ';', '!', '?']);
-                        if token.is_empty() || token.starts_with(['/', '\\']) {
+                        let token = import_token(&content[start + 1..]);
+                        if token.is_empty() || token.starts_with('\\') {
                             continue;
                         }
-                        let Some(replacement) = self.load(path, &path.with_file_name(token), token, depth + 1) else { continue };
+                        let dir = path.parent().expect("an instruction file has a directory");
+                        let target = crate::tools::hashline::resolve(dir, &token.replace("\\ ", " "));
+                        if names_another_host(&target, dir) {
+                            continue;
+                        }
+                        let Some(replacement) = self.load(path, &target, token, depth + 1) else { continue };
                         output.push_str(&content[cursor..start]);
                         output.push_str(&replacement);
                         cursor = start + 1 + token.len();
@@ -111,6 +118,30 @@ impl<'a> Imports<'a> {
         output.push_str(&content[cursor..]);
         output
     }
+}
+
+/// Whether `target` is a Windows network path that `dir` is not on: looking it up contacts the host before the import is approved.
+fn names_another_host(target: &Path, dir: &Path) -> bool {
+    let prefix = target.components().next();
+    let local = !matches!(prefix, Some(Component::Prefix(p)) if !matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)));
+    !local && prefix != dir.components().next()
+}
+
+/// The path at the start of `text`, up to the first space that has no backslash before it, as in Claude Code.
+fn import_token(text: &str) -> &str {
+    let end = text.match_indices(char::is_whitespace).find(|(i, space)| *space != " " || !text[..*i].ends_with('\\')).map_or(text.len(), |(i, _)| i);
+    text[..end].trim_end_matches(['.', ',', ':', ';', '!', '?'])
+}
+
+#[cfg(windows)]
+#[test]
+fn an_import_never_looks_up_another_host() {
+    let dir = Path::new(r"C:\repo");
+    for token in ["//host/share/x", r"/\host\share\x", "~///host/share/x", r"~/\\host\share\x"] {
+        assert!(names_another_host(&crate::tools::hashline::resolve(dir, token), dir), "{token}");
+    }
+    assert!(!names_another_host(Path::new("D:/rules.md"), dir));
+    assert!(!names_another_host(Path::new(r"\\host\share\repo\x"), Path::new(r"\\host\share\repo")));
 }
 
 #[test]
@@ -127,7 +158,7 @@ fn import_diagnostics_cover_cycles_limits_and_missing_files() {
         fs::write(root.join(format!("{i}.md")), format!("@{}.md", i + 1)).unwrap();
     }
     let mut rows = Vec::new();
-    let result = expand(&path, text.into(), &root, &Instructions::default(), true, &mut rows);
+    let result = expand(&path, text.into(), &root, false, &Instructions::default(), true, &mut rows);
     assert_eq!(result.trim(), "@missing.md");
     for status in [SourceStatus::Cycle, SourceStatus::Duplicate, SourceStatus::SizeLimit, SourceStatus::Missing, SourceStatus::DepthLimit] {
         assert!(rows.iter().any(|r| r.status == status), "{status:?}");
@@ -151,10 +182,10 @@ fn replacing_a_link_does_not_transfer_an_import_approval() {
         fs::write(&target, name).unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let mut rows = Vec::new();
-        assert_eq!(expand(&path, "@rules".into(), &root, &trace, true, &mut rows), "");
+        assert_eq!(expand(&path, "@rules".into(), &root, false, &trace, true, &mut rows), "");
         assert_eq!(rows[0].status, SourceStatus::Pending);
         trace.approved.insert((instruction_key(&path), instruction_key(&target)));
-        assert_eq!(expand(&path, "@rules".into(), &root, &trace, true, &mut rows), name);
+        assert_eq!(expand(&path, "@rules".into(), &root, false, &trace, true, &mut rows), name);
         fs::remove_file(&link).unwrap();
     }
     fs::remove_dir_all(home).unwrap();

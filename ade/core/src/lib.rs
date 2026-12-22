@@ -4,6 +4,7 @@ pub mod agents;
 pub mod awake;
 #[cfg(target_os = "macos")]
 pub mod badge;
+pub mod bots;
 pub mod document;
 pub mod event;
 pub mod fake;

@@ -388,6 +388,35 @@ fn a_key_typed_before_the_trust_question_appeared_does_not_answer_it() {
 }
 
 #[test]
+fn external_imports_are_asked_about_after_trust_and_the_answer_is_saved() {
+    for (key, allowed) in [(KeyCode::Char('y'), true), (KeyCode::Esc, false)] {
+        let home = std::env::temp_dir().join(format!("agent-tui-imports-{allowed}-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("project/.agents")).unwrap();
+        std::fs::write(home.join("project/.agents/SYSTEM.md"), "x").unwrap();
+        std::fs::write(home.join("CLAUDE.md"), "@rules.md").unwrap();
+        std::fs::write(home.join("rules.md"), "rules").unwrap();
+        let mut app = test_app(&home);
+        app.offer_trust();
+        app.offer_external_imports();
+        let Some(Panel::Trust { opened, .. }) = &mut app.panel else { panic!("trust is asked first") };
+        *opened = Instant::now() - Duration::from_secs(1);
+        app.key(KeyCode::Esc.into());
+        let screen = app.frame(120, 25).0.iter().map(text).collect::<Vec<_>>().join("\n");
+        assert!(screen.contains("rules.md"), "{screen}");
+        app.key(key.into());
+        let Some(Panel::ExternalImports { opened, .. }) = &mut app.panel else { panic!("the early key closed the question") };
+        *opened = Instant::now() - Duration::from_secs(1);
+        app.key(key.into());
+        let saved = crate::settings::load(&home).unwrap();
+        let answer = (saved.external_imports.len(), saved.imports_external(&app.cwd));
+        app.offer_external_imports();
+        std::fs::remove_dir_all(&home).ok();
+        assert!(app.panel.is_none(), "it asks once");
+        assert_eq!(answer, (1, allowed));
+    }
+}
+
+#[test]
 fn a_permission_digit_inside_the_settle_time_is_ignored_and_esc_denies() {
     let home = std::env::temp_dir().join(format!("agent-tui-permission-{}", std::process::id()));
     let mut app = test_app(&home);

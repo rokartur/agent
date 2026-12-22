@@ -231,7 +231,10 @@ pub fn deliver(app: &AppHandle, args: &[String], cwd: &Path) {
     let links = !asked.links.is_empty();
     app.state::<Desktop>().links.push(asked.links);
     os::deliver(app, asked.folders.into_iter().map(|dir| Opened::Project { dir }).collect());
-    raise(app);
+    // The login item of an Agent that already runs has nothing to show.
+    if !args.iter().any(|arg| arg == crate::background::stay::FLAG) {
+        raise(app);
+    }
     if links {
         let _ = app.emit_to("main", LINKS_EVENT, ());
     }
@@ -239,7 +242,7 @@ pub fn deliver(app: &AppHandle, args: &[String], cwd: &Path) {
 
 /// Brings the main window to the front. By the window, not by its "webview window": with a browser tab open the
 /// window holds a second web view, and Tauri then has no webview window of that name.
-pub(crate) fn raise(app: &AppHandle) {
+pub fn raise(app: &AppHandle) {
     if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -519,6 +522,10 @@ fn paste_text(desktop: &Desktop, page: &Webview) -> Result<(), String> {
 /// A menu click bypasses keyboard confirmation but still flushes drafts and layout.
 fn quit(app: &AppHandle) -> Result<(), String> {
     if app.get_webview("main").is_some() {
+        if !app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty() {
+            // Hidden in the background it would ask where nobody looks.
+            raise(app);
+        }
         return app.emit_to("main", "quit-menu", ()).map_err(|error| format!("Agent did not quit: {error}"));
     }
     crate::window::exiting();

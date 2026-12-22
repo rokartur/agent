@@ -29,7 +29,7 @@ pub mod history;
 pub(crate) mod muse;
 pub(crate) mod opencode;
 pub(crate) mod pi;
-mod probe;
+pub(crate) mod probe;
 pub(crate) use probe::credit_target;
 pub(crate) mod profile;
 pub(crate) mod registry;
@@ -583,4 +583,4 @@ pub fn session_switch_account(app: AppHandle, id: String, account: String) -> Re
 }
 
 /// How long the slowest step of a probe may take before it is stopped.
-const PROBE_LIMIT: Duration = Duration::from_secs(20);
+pub(crate) const PROBE_LIMIT: Duration = Duration::from_secs(20);

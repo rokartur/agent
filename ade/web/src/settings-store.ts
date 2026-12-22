@@ -55,6 +55,8 @@ export interface DevicePreferences {
   readonly math: boolean;
   /** Whether a thread opens with its last prompt at the top (T3 Code's `openThreadsAtLastUserMessage`). */
   readonly openAtLastPrompt: boolean;
+  /** Labs: whether the sidebar shows the bots' panel over the sessions. The bots work on either way. */
+  readonly bots: boolean;
 }
 
 export const DEVICE_PREFERENCES_KEY = "agent.settings.device.v1";
@@ -90,6 +92,7 @@ export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
   wordWrap: true,
   math: false,
   openAtLastPrompt: false,
+  bots: false,
 });
 
 type Stored = Record<string, unknown>;
@@ -137,6 +140,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     wordWrap,
     math,
     openAtLastPrompt,
+    bots,
     version,
     ...rest
   } = stored;
@@ -183,6 +187,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
       wordWrap: wordWrap !== false,
       math: math === true,
       openAtLastPrompt: openAtLastPrompt === true,
+      bots: bots === true,
     },
     rest,
   };
@@ -320,6 +325,7 @@ const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
   ["broadcastMode", "Broadcast mode"],
   ["threadPopoutWindowsEnabled", "Thread pop-out windows"],
   ["confirmQuit", "Quit shortcut"],
+  ["bots", "Bots"],
   ["confirmTerminalClose", "Terminal close confirmation"],
   ["diffLayout", "Diff layout"],
   ["diffColorScheme", "Diff colors"],

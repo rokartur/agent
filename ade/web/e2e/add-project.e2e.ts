@@ -20,7 +20,11 @@ import type { Page } from "@playwright/test";
 import { expect, invoke, readIndex, test } from "./app";
 import { seedSettings } from "./sidebar-helpers";
 
-const REAL_GIT = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+test.skip(process.platform === "win32", "the fake git and gh are sh scripts");
+
+// Read as the file loads, so on Windows, which has no /bin/sh, it must not stop the whole suite.
+const REAL_GIT =
+  process.platform === "win32" ? "git" : execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 const homes: string[] = [];
 
 function removeHomes() {
@@ -314,6 +318,7 @@ test("Local folder makes a missing folder, and refuses a file and a relative pat
   const app = await launch(home, env, { inheritEnv: false });
   const { dialog, field, options } = await openFromHome(app.page);
   await options.filter({ hasText: "Local folder" }).click();
+  await expect(field).toHaveValue("~/");
 
   await field.fill("./nested");
   await expect(dialog.getByText("Relative paths require an active project.")).toBeVisible();
@@ -638,6 +643,7 @@ test("a folder of 500 folders renders only the rows in view and scrolls to the r
   const app = await launch(home, env, { inheritEnv: false });
   const { dialog, field, options } = await openFromHome(app.page);
   await options.filter({ hasText: "Local folder" }).click();
+  await expect(field).toHaveValue("~/");
   await field.fill("~/many/");
   await expect(dialog.getByRole("option", { name: "folder-000", exact: true })).toBeVisible();
   expect(await options.count()).toBeLessThan(60);

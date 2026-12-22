@@ -890,6 +890,27 @@ fn tab_of(webview: &Webview, browsers: &Browsers, id: &str) -> Result<(Arc<Tab>,
     Ok((tab, child))
 }
 
+/// The tab a bot works in, for `bots::computer`. It belongs to the main window, whose page places it while the bot's
+/// page is open; `profile` keeps the bot's sign-ins apart from the user's and from every other bot's.
+pub(crate) async fn open_for_bot(app: &AppHandle, id: &str, url: String, profile: String) -> Result<(), String> {
+    let webview = app.get_webview("main").ok_or("The main window is closed. The browser needs it.")?;
+    // Beside the window until the page places it: a hidden view draws nothing, and a picture of it would be empty.
+    let bounds = BrowserBounds::beside();
+    let opening = BrowserOpening { remember: false, muted: Some(true), zoom: None, appearance: None, profile: Some(profile) };
+    browser_open(webview, app.state::<Browsers>(), app.state::<LocalPages>(), id.into(), BrowserAddress::Web { url }, bounds, opening).await
+}
+
+pub(crate) fn has_bot_tab(app: &AppHandle, id: &str) -> bool {
+    app.get_webview("main").is_some_and(|webview| tab_of(&webview, &app.state::<Browsers>(), id).is_ok())
+}
+
+/// One DevTools call to the page of a bot's tab.
+pub(crate) async fn call_bot_tab(app: &AppHandle, id: &str, method: &str, params: Value) -> Result<Value, String> {
+    let webview = app.get_webview("main").ok_or("The main window is closed. The browser needs it.")?;
+    let (tab, child) = tab_of(&webview, &app.state::<Browsers>(), id)?;
+    tab.cdp.call(&child, method, params).await
+}
+
 /// Shows tab `id` at `bounds`, or hides it while something covers its place.
 #[tauri::command]
 pub async fn browser_place(webview: Webview, id: String, bounds: Option<BrowserBounds>) -> Result<(), String> {

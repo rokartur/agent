@@ -212,6 +212,7 @@ dependencies = [
  "cap-std",
  "close_fds",
  "crc32fast",
+ "jiff 1.1.1",
  "libc",
  "libghostty-vt",
  "notify",

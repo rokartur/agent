@@ -427,6 +427,7 @@ export const projects = () => invoke<import("./bindings").ProjectEntry[]>("proje
 export const archivedProjects = () => invoke<import("./bindings").ProjectEntry[]>("projects", { archived: true });
 export const setProjectArchived = (path: string, archived: boolean) =>
   invoke<boolean>("set_project_archived", { path, archived });
+export const hiddenProjects = () => invoke<string[]>("hidden_projects");
 
 export const projectForm = (path: string) => invoke<Form>("project_form", { path });
 

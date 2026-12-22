@@ -353,3 +353,17 @@ test("choosing a directory keeps the mention open and lists only its children", 
   expect(rows(".git")[0]?.insert).toBe("@.git/");
   expect(rows("NOTES")[0]?.insert).toBe("@garden/.notes ");
 });
+
+describe("the bots of the mention menu", () => {
+  const bots = [
+    { id: "a", name: "Ana", role: "Reviews changes" },
+    { id: "b", name: "Ben", role: "" },
+  ];
+
+  test("they come before the files, by name and by role, and a pick names the bot", () => {
+    const items = mentionMenu({ query: "", bots, files: ["ana.md"] });
+    expect(items.map((item) => item.id)).toEqual(["bot:a", "bot:b", "file:ana.md"]);
+    expect(items[0]).toMatchObject({ kind: "bot", insert: "@Ana ", description: "Reviews changes" });
+    expect(mentionMenu({ query: "review", bots }).map((item) => item.id)).toEqual(["bot:a"]);
+  });
+});
