@@ -326,10 +326,7 @@ pub fn ask(app: &AppHandle, folder: &Path, command: Vec<String>, prompt: String)
 /// The user's words for what the source left open.
 pub fn routine(app: &AppHandle, id: &str, routine: Routine) -> Result<(), String> {
     change(app, id, |import, _| {
-        match import.routines.iter_mut().find(|known| known.id == routine.id) {
-            Some(known) => *known = routine,
-            None => import.routines.push(routine),
-        }
+        import.edit(routine);
         Ok(())
     })
 }

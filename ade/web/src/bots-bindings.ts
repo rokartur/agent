@@ -561,6 +561,8 @@ export type Import_Deserialize = {
 	skills?: Text_Deserialize[],
 	/**  From the source's setup. Those only the conversations tell of are in `analysis`. */
 	routines?: Routine_Deserialize[],
+	/**  By id, what the source said of a routine the user changed in `routines`. */
+	edited?: { [key in string]: Routine_Deserialize },
 	skipped?: string[],
 	formats?: string[],
 	/**  The conversations in the history file, without their messages. */
@@ -590,6 +592,8 @@ export type Import_Serialize = {
 	skills: Text_Serialize[],
 	/**  From the source's setup. Those only the conversations tell of are in `analysis`. */
 	routines: Routine_Serialize[],
+	/**  By id, what the source said of a routine the user changed in `routines`. */
+	edited: { [key in string]: Routine_Serialize },
 	skipped: string[],
 	formats: string[],
 	/**  The conversations in the history file, without their messages. */

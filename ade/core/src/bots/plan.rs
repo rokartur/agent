@@ -29,6 +29,8 @@ pub struct Import {
     pub skills: Vec<Text>,
     /// From the source's setup. Those only the conversations tell of are in `analysis`.
     pub routines: Vec<Routine>,
+    /// By id, what the source said of a routine the user changed in `routines`.
+    pub edited: HashMap<String, Routine>,
     pub skipped: Vec<String>,
     pub formats: Vec<String>,
     /// The conversations in the history file, without their messages.
@@ -215,7 +217,12 @@ pub fn take(import: &mut Import, history: &mut Vec<Conversation>, package: &Pack
     }
     for routine in identified(&package.routines) {
         match import.routines.iter_mut().find(|known| known.id == routine.id) {
-            Some(known) => *known = routine,
+            Some(known) => {
+                *known = match import.edited.get_mut(&routine.id) {
+                    Some(before) => rebased(known, &std::mem::replace(before, routine.clone()), routine),
+                    None => routine,
+                }
+            }
             None => import.routines.push(routine),
         }
     }
@@ -225,6 +232,21 @@ pub fn take(import: &mut Import, history: &mut Vec<Conversation>, package: &Pack
     import.analysis.extend(history);
     import.updated = now;
     added
+}
+
+/// The source's `new` routine with what the user changed since it said `before`. Where both changed the same field, the
+/// source's word is taken: the preview shows it before it holds.
+fn rebased(mine: &Routine, before: &Routine, new: Routine) -> Routine {
+    let read = |routine: &Routine| serde_json::to_value(routine).unwrap_or_default();
+    let (mine, before, mut merged) = (read(mine), read(before), read(&new));
+    for (field, value) in merged.as_object_mut().into_iter().flatten() {
+        if *value == before[field] {
+            value.clone_from(&mine[field]);
+        }
+    }
+    let mut merged: Routine = serde_json::from_value(merged).unwrap_or(new);
+    merged.judge();
+    merged
 }
 
 /// The routines of a package, each with an id of its own that is the same when the package is read again. A source may
@@ -241,6 +263,18 @@ fn identified(routines: &[Routine]) -> Vec<Routine> {
 }
 
 impl Import {
+    /// Takes the user's words for a routine. What the source said is kept beside them, so a newer export does not undo them.
+    pub fn edit(&mut self, mut routine: Routine) {
+        routine.judge();
+        match self.routines.iter_mut().find(|known| known.id == routine.id) {
+            Some(known) => {
+                self.edited.entry(routine.id.clone()).or_insert_with(|| known.clone());
+                *known = routine;
+            }
+            None => self.routines.push(routine),
+        }
+    }
+
     /// The source's setup first; what the conversations say fills what it leaves open.
     pub fn all_routines(&self) -> Vec<Routine> {
         let mut all = self.routines.clone();
@@ -672,6 +706,42 @@ mod tests {
         import.apply(&mut bots, "b1", &chosen(&again), 7).unwrap();
         assert_eq!((bots.memories.len(), bots.bot("b1").unwrap().instructions.as_str()), (count, "Mine."));
         assert!(bots.brief("b1", "").unwrap().contains("Thursday"));
+    }
+
+    #[test]
+    fn a_routine_the_user_filled_in_stays_so_when_the_source_is_read_again() {
+        let routine = |time_zone: &str, steps: &str| {
+            let mut routine = Routine {
+                id: "a2".into(),
+                name: "Digest".into(),
+                when: super::super::routines::When::Cron,
+                schedule: "0 8 * * 1-5".into(),
+                time_zone: time_zone.into(),
+                steps: steps.into(),
+                ..Routine::default()
+            };
+            routine.judge();
+            routine
+        };
+        let (mut import, mut history) = (Import::default(), Vec::new());
+        let mut read = |import: &mut Import, steps: &str, zone: &str| take(import, &mut history, &Package { routines: vec![routine(zone, steps)], ..Package::default() }, &[], 1);
+        read(&mut import, "Sum up.", "");
+        assert_eq!(import.routines[0].status, Status::NeedsInput);
+        import.edit(routine("Europe/Warsaw", "Sum up."));
+        for _ in 0..2 {
+            read(&mut import, "Sum up.", "");
+            assert_eq!(import.routines, [routine("Europe/Warsaw", "Sum up.")], "the same export again");
+        }
+        read(&mut import, "Sum up in three lines.", "");
+        assert_eq!(import.routines, [routine("Europe/Warsaw", "Sum up in three lines.")], "the source changed something else");
+        read(&mut import, "Sum up in three lines.", "Asia/Tokyo");
+        assert_eq!(import.routines, [routine("Asia/Tokyo", "Sum up in three lines.")], "the source names the zone now");
+        // One the user did not touch follows the source.
+        let mut import = Import::default();
+        read(&mut import, "Sum up.", "Asia/Tokyo");
+        read(&mut import, "Sum up.", "");
+        assert_eq!(import.routines, [routine("", "Sum up.")]);
+        assert!(import.edited.is_empty());
     }
 
     #[test]
