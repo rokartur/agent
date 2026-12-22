@@ -264,14 +264,11 @@ pub(super) fn scan(command: &mut std::process::Command) -> Result<(Vec<u8>, bool
 
 fn regular(path: &Path) -> bool {
     let Ok(meta) = path.symlink_metadata() else { return false };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
-        return false;
-    }
-    true
+    let single = std::os::unix::fs::MetadataExt::nlink(&meta) == 1;
+    #[cfg(not(unix))]
+    let single = true;
+    single && meta.is_file()
 }
 
 #[cfg(unix)]

@@ -156,12 +156,14 @@ mod tests {
         assert_eq!(set(&loaded), [("FINE", "1")]);
         assert_eq!(loaded.ignored.iter().map(|(line, _)| *line).collect::<Vec<_>>(), [2, 3, 4, 5, 6, 7]);
         let said = report(Path::new("/home/ada"), &loaded);
-        assert!(said.starts_with("Environment: /home/ada/.agents/service.env sets 1 variable: FINE.\n"), "{said}");
+        let file = path(Path::new("/home/ada"));
+        assert!(said.starts_with(&format!("Environment: {} sets 1 variable: FINE.\n", file.display())), "{said}");
         assert!(said.contains("[service-env] line 6: the quote of OPEN does not close on its line. The other lines are kept."), "{said}");
         for secret in ["sk-secret", "not a line", "cat", "value"] {
             assert!(!said.contains(secret), "{secret} leaked into {said}");
         }
-        assert_eq!(report(Path::new("/h"), &Loaded::default()), "Environment: /h/.agents/service.env sets no variables.\n");
+        let nothing = format!("Environment: {} sets no variables.\n", path(Path::new("/h")).display());
+        assert_eq!(report(Path::new("/h"), &Loaded::default()), nothing);
     }
 
     #[test]
