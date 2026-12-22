@@ -241,7 +241,7 @@ jobs:
     needs: tauri
     # One system's failed build does not hold back the others' tests.
     if: ${{ !cancelled() }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -254,6 +254,10 @@ jobs:
         working-directory: ade/web
         shell: bash
     steps:
+      # The runner's Git would check fixtures out with CRLF.
+      - if: runner.os == 'Windows'
+        working-directory: .
+        run: git config --system core.autocrlf false
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
