@@ -10,9 +10,11 @@ import { ALL_SCOPES, EMPTY_PROJECT, FakeHost, READ, TERMINAL } from "./mobile-ho
 async function expandComposer(page: Page) {
   const expand = page.getByRole("button", { name: "Expand composer" });
   const field = page.locator('textarea[data-slot="prompt-input-textarea"]');
-  await expect(expand.or(field.filter({ visible: true })).first()).toBeVisible();
-  if (await expand.isVisible()) await expand.click();
-  await expect(field).toBeVisible();
+  // A restored attachment expands the composer by itself, which can take the button away before the click.
+  await expect(async () => {
+    if (await expand.isVisible()) await expand.click({ timeout: 1000 });
+    await expect(field).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
   return field;
 }
 
