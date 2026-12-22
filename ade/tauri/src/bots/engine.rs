@@ -228,7 +228,8 @@ pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), Str
     if fresh {
         let store = app.state::<Mutex<Store>>();
         let mut store = store.lock().unwrap();
-        if let Some(mut meta) = store.session(session) {
+        // Another bot's session has its own settings to get yet.
+        if let Some(mut meta) = store.session(session).filter(|meta| meta.bot == bot.id) {
             // Said, not left out: the store keeps a field that a save does not name.
             meta.extra.insert(UNSET.into(), false.into());
             store.save_session(meta)?;

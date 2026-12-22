@@ -922,7 +922,10 @@ impl Call<'_> {
         }
         self.room_for_one()?;
         self.prompt(&session.id, &session.bot, text.clone());
-        Ok(done(json!({ "message": "Sent. Read the session later for the answer." }), format!("{}: {text}", session.title)))
+        Ok(done(
+            json!({ "message": "It is on its way, and refused if the session changes hands first. Read the session later: the message and its answer are there." }),
+            format!("{}: {text}", session.title),
+        ))
     }
 
     fn session_answer(&self, file: &core::Bots) -> Result<Done, String> {

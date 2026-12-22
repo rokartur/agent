@@ -389,20 +389,26 @@ export function Sidebar(props: Props) {
       const under = (login: string) =>
         `It goes on under ${login ? `the account ${login}` : "the default account"}, with its history.`;
       const on = (login: string) => (login ? `on account ${login}` : "on the default account");
+      const key = Date.now() + Math.random();
       setUndo({
-        key: Date.now() + Math.random(),
+        key,
         summary: `Gave it to ${bot.name}${account === null ? "" : `, ${on(account)}`}`,
         message: `Gave the thread to ${bot.name}.${account === null ? "" : ` ${under(account)}`}`,
         line: account !== null,
         undo: async () => {
           const login = await back();
           if (login !== null)
-            setUndo({
-              key: Date.now() + Math.random(),
-              summary: `Undone, ${on(login)}`,
-              message: `Undone. ${under(login)}`,
-              line: true,
-            });
+            // What was done meanwhile keeps its own Undo.
+            setUndo((now) =>
+              now && now.key !== key
+                ? now
+                : {
+                    key: Date.now() + Math.random(),
+                    summary: `Undone, ${on(login)}`,
+                    message: `Undone. ${under(login)}`,
+                    line: true,
+                  },
+            );
           await refresh();
         },
       });
