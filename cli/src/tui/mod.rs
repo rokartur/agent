@@ -161,6 +161,8 @@ enum Msg {
         paste: Option<String>,
         image: Result<Value, String>,
     },
+    /// What the clipboard held after the empty paste with this number (`App::silent_paste`).
+    SilentImage(u64, Result<Value, String>),
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
     Redraw(u64),
@@ -668,6 +670,10 @@ struct App {
     pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
+    /// The number of the clipboard read an empty paste is waiting for; None once the prompt it was meant for is gone.
+    silent_paste: Option<u64>,
+    /// How many of those reads were asked for; the last one's number.
+    silent_pastes: u64,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
     images: Vec<Value>,
     /// Thumbnail assets keyed by their transcript tag (e.g. `[Image #1] /path.png`), for inline Kitty thumbnails and click-to-enlarge preview.
@@ -1105,6 +1111,8 @@ impl App {
             hover: None,
             pointer_hover: false,
             pending_copy: None,
+            silent_paste: None,
+            silent_pastes: 0,
             images: Vec::new(),
             attached_images: HashMap::new(),
             video_frames: HashMap::new(),

@@ -2,6 +2,10 @@ use super::*;
 
 impl App {
     pub(super) fn handle(&mut self, msg: Msg) {
+        // Checked before every message, so a panel or `!` that came and went while the clipboard was read cancels too.
+        if self.silent_paste.is_some() && !self.takes_silent_paste() {
+            self.silent_paste = None;
+        }
         match msg {
             Msg::Attached(client) => self.add_client(client),
             Msg::StopSession(request) => {
@@ -106,6 +110,12 @@ impl App {
                     // A dropped path is plain text to a panel's field; a question's typed answer takes the image.
                     Some(text) if self.panel.is_some() && !matches!(self.panel, Some(Panel::Ask(_))) => self.paste(&text),
                     _ => self.attach(image),
+                }
+            }
+            Msg::SilentImage(number, image) => {
+                // A miss stays quiet: the user pressed the terminal's paste key, not ours.
+                if self.silent_paste.take_if(|waiting| *waiting == number).is_some() && image.is_ok() {
+                    self.attach(image);
                 }
             }
             Msg::TerminalCopied => match self.pending_copy.take() {

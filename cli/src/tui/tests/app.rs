@@ -1754,3 +1754,123 @@ fn clipboard_requests_follow_the_typing_terminal_and_number_only_successful_imag
     app.handle(Msg::TerminalCopied);
     assert_eq!(app.hint.as_ref().unwrap().0, "Copied selection");
 }
+
+/// An app whose one terminal reads its own clipboard, and the numbers of the silent reads the session asked it for.
+fn silent_paste_app(name: &str) -> (App, impl Fn() -> Vec<u64>) {
+    let home = std::env::temp_dir().join(format!("agent-tui-{name}-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (mut client, lines) = server::Client::fake(1);
+    client.silent_paste = true;
+    app.add_client(client);
+    let asked = move || {
+        let requests = lines.try_iter().filter_map(|line| serde_json::from_str::<Value>(&line).ok()).filter(|request| request["paste_image"] == true);
+        requests.map(|request| request["silent"].as_u64().unwrap()).collect()
+    };
+    (app, asked)
+}
+
+fn paste(app: &mut App, text: &str) {
+    app.handle(Msg::Input(1, Input::Paste(text.into())));
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    app.handle(Msg::Input(1, Input::Key(code.into())));
+}
+
+fn screenshot() -> Result<Value, String> {
+    wire::decode_image(&json!({"data": crate::image::base64(&crate::image::tests::PIXEL)}))
+}
+
+#[test]
+fn an_empty_paste_attaches_the_clipboard_image_and_says_nothing_without_one() {
+    let (mut app, asked) = silent_paste_app("silent-paste");
+    paste(&mut app, " ");
+    assert_eq!((app.editor.text().as_str(), asked()), (" ", vec![]), "whitespace is text");
+    paste(&mut app, "");
+    assert_eq!(asked(), [1]);
+    app.handle(Msg::SilentImage(1, Err("Cannot run xclip".into())));
+    assert!(app.hint.is_none() && app.images.is_empty());
+
+    app.input_selection.press(Point { line: 0, column: 2 }, "❯ hello");
+    app.input_selection.drag(Point { line: 0, column: 5 }, "❯ hello");
+    paste(&mut app, "");
+    assert!(app.input_selection.range().is_some(), "the selection stays until an image is there");
+    app.handle(Msg::SilentImage(2, screenshot()));
+    app.handle(Msg::SilentImage(2, screenshot()));
+    assert_eq!((app.editor.text().as_str(), app.images.len()), (" [Image #1] ", 1));
+    assert!(app.input_selection.range().is_none());
+
+    // The user's own Ctrl+V reports its error while an empty paste still waits, and does not end that wait.
+    paste(&mut app, "");
+    app.handle(Msg::Image { id: 1, paste: None, image: Err("No image in the clipboard".into()) });
+    assert_eq!(app.hint.as_ref().unwrap().0, "No image in the clipboard");
+    app.handle(Msg::SilentImage(3, screenshot()));
+    assert_eq!(app.images.len(), 2);
+}
+
+#[test]
+fn an_empty_paste_asks_only_a_terminal_that_can_answer_and_only_for_the_main_prompt() {
+    let (mut app, asked) = silent_paste_app("silent-paste-focus");
+    app.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees: Vec::new(), branches: Vec::new(), current: PathBuf::new() }));
+    paste(&mut app, "");
+    app.panel = None;
+    app.editor.set("!ls");
+    paste(&mut app, "");
+    app.editor.set("");
+    app.git_sidebar.focused = true;
+    paste(&mut app, "");
+    app.git_sidebar.focused = false;
+    assert!(asked().is_empty());
+    let (older, lines) = server::Client::fake(2);
+    app.add_client(older);
+    app.handle(Msg::Input(2, Input::Paste(String::new())));
+    assert!(lines.try_iter().all(|line| !line.contains("paste_image")) && asked().is_empty());
+    paste(&mut app, "");
+    assert_eq!(asked(), [1]);
+}
+
+#[test]
+fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read() {
+    let (mut app, asked) = silent_paste_app("silent-paste-cancel");
+    type Cancel = (&'static str, fn(&mut App));
+    let cancels: [Cancel; 6] = [
+        ("a panel", |app| app.open_history()),
+        ("a ! command", |app| press(app, KeyCode::Char('!'))),
+        ("a panel that closed again", |app| {
+            app.handle(Msg::Input(1, Input::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL))));
+            assert!(app.panel.is_some());
+            press(app, KeyCode::Esc);
+            assert!(app.panel.is_none());
+        }),
+        ("a ! that was deleted again", |app| {
+            press(app, KeyCode::Char('!'));
+            press(app, KeyCode::Backspace);
+        }),
+        ("a sent prompt", |app| {
+            app.editor.set("hello");
+            press(app, KeyCode::Enter);
+        }),
+        ("a command run from the menu", |app| {
+            app.editor.set("/hotk");
+            press(app, KeyCode::Enter);
+        }),
+    ];
+    for (what, cancel) in cancels {
+        paste(&mut app, "");
+        let number = *asked().last().expect(what);
+        cancel(&mut app);
+        app.handle(Msg::SilentImage(number, screenshot()));
+        assert!(app.images.is_empty() && !app.editor.text().contains("[Image"), "{what}");
+        app.panel = None;
+        app.editor.set("");
+        // A later paste waits for its own answer, not for the cancelled one.
+        paste(&mut app, "");
+        app.handle(Msg::SilentImage(number, screenshot()));
+        assert!(app.images.is_empty(), "{what}");
+        app.handle(Msg::SilentImage(number + 1, screenshot()));
+        assert_eq!(std::mem::take(&mut app.images).len(), 1, "{what}");
+        app.editor.set("");
+        asked();
+    }
+}

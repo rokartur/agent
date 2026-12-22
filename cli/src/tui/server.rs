@@ -55,6 +55,9 @@ pub struct Client {
     pub light: Option<bool>,
     /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
     pub ambiguous_wide: bool,
+    /// Whether an empty paste may read this terminal's clipboard; false for a client older than the silent request,
+    /// which would report an empty clipboard as an error.
+    pub silent_paste: bool,
     /// Whether an OSC 22 hand pointer cursor is currently active on this terminal.
     pointer_active: bool,
     /// Active Kitty graphics protocol thumbnail placements on this terminal.
@@ -231,6 +234,7 @@ impl Client {
             place: wire::place(&json!({})),
             light: None,
             ambiguous_wide: false,
+            silent_paste: false,
             pointer_active: false,
             kitty: super::thumbnails::KittyState::default(),
             env: HashMap::new(),
@@ -419,6 +423,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
         ambiguous_wide: hello["ambiguous_wide"] == true,
+        silent_paste: hello["silent_paste"] == true,
         pointer_active: false,
         kitty: super::thumbnails::KittyState::default(),
         env,
@@ -488,7 +493,10 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     match input {
         Some(Input::Paste(text)) => Some(Msg::Image { id, paste: Some(text), image }),
         Some(input) => Some(Msg::Input(id, input)),
-        None => Some(Msg::Image { id, paste: None, image }),
+        None => Some(match message["silent"].as_u64() {
+            Some(number) => Msg::SilentImage(number, image),
+            None => Msg::Image { id, paste: None, image },
+        }),
     }
 }
 
@@ -608,6 +616,8 @@ mod tests {
         assert!(matches!(dropped, Some(Msg::Image { id: 7, paste: Some(text), image: Err(error) }) if text == "/a.png" && error == "too big"));
         let clipboard = from_terminal(7, &json!({"image": {"error": "No image in the clipboard"}}));
         assert!(matches!(clipboard, Some(Msg::Image { id: 7, paste: None, image: Err(_) })));
+        let silent = from_terminal(7, &json!({"image": {"error": "No image in the clipboard"}, "silent": 3}));
+        assert!(matches!(silent, Some(Msg::SilentImage(3, Err(_)))));
         assert!(matches!(from_terminal(7, &json!({"failed": "Cannot run pbcopy"})), Some(Msg::TerminalFailed(error)) if error == "Cannot run pbcopy"));
         assert!(matches!(from_terminal(7, &json!({"copied": true})), Some(Msg::TerminalCopied)));
         let place = json!({"place": {"environment": "studio", "environments": ["local", "studio"], "saved": []}});

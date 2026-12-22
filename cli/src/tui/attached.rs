@@ -60,6 +60,20 @@ impl App {
         }
     }
 
+    /// Terminals send an empty paste when their paste key finds no text, as with a screenshot in the clipboard.
+    pub(super) fn paste_silently(&mut self) {
+        if self.takes_silent_paste() && self.clients.iter().any(|client| Some(client.id) == self.typing_client && client.silent_paste) {
+            self.silent_pastes += 1;
+            self.silent_paste = Some(self.silent_pastes);
+            self.ask_terminal(json!({"paste_image": true, "silent": self.silent_pastes}));
+        }
+    }
+
+    /// Whether the main prompt has the keys and can hold an image: a `!` command and a message to a subagent cannot.
+    pub(super) fn takes_silent_paste(&self) -> bool {
+        self.panel.is_none() && !self.git_sidebar.focused && !self.transcript_nav.active && self.recording.is_none() && self.viewed.is_none() && !self.editor.text().starts_with('!')
+    }
+
     fn set_focus(&mut self, id: u64, focused: bool) {
         if !focused {
             self.hover = None;
