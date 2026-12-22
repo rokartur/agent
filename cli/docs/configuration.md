@@ -93,7 +93,7 @@ Open `/theme` to pick the TUI's colors. `auto` asks each attached terminal for i
 
 Characters that draw nothing can hide instructions in a web page or a tool result, or make code read differently from what it does. The terminal shows each one as its code in the warning color: `U+200B` (zero-width space), `U+202E` (text direction override), `U+FEFF` (byte order mark), `U+E0041` (Unicode tag). A code can be selected like other text, and copying from the screen copies it. The model, the tools and a sent prompt keep the original characters, and so does `/copy`.
 
-A character that a visible one needs stays as it is: joiners and variation selectors in emoji, joiners in Arabic, Persian and Indic words, variants of Chinese and Japanese characters, the flags of England, Scotland and Wales. Direction marks (`U+200E`, `U+200F`) always show, also in Arabic and Hebrew text. A link ends before a hidden character.
+A character that a visible one needs stays as it is: joiners and variation selectors in emoji, joiners in Arabic, Persian and Indic words, variants of Chinese and Japanese characters, the flags of England, Scotland and Wales. Direction marks (`U+200E`, `U+200F`) always show, also in Arabic and Hebrew text. A bare URL ends before a hidden character; a Markdown link keeps its target.
 
 Turn it off with **Show hidden characters** in `/config` (`show_hidden_characters`), or start with `AGENT_SHOW_HIDDEN_CHARACTERS=0` in the environment. The variable counts in every session its terminal is attached to, and other terminals on the same session then see no codes either.
 
