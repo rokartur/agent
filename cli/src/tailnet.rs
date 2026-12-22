@@ -1638,7 +1638,8 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
             assert!(args(peer.pid).iter().any(|arg| arg == flag));
             assert_eq!(home.join(format!(".agents/sessions/{id}.jsonl")).exists(), !peer.private);
             assert!(ask(json!({"stop":{"session":id,"by":"other"}})).2["error"].is_string());
-            assert_eq!(ask(json!({"stop":{"session":id,"by":"origin"}})).2["ok"], true);
+            let stopped = ask(json!({"stop":{"session":id,"by":"origin"}})).2;
+            assert_eq!(stopped["ok"], true, "{stopped}");
         }
         let (reader, mut writer, reply) = ask(json!({"subagent":{"cwd":project,"args":["--headless","--parent","origin","--model","fixture/steady","--script","--no-session"]}}));
         assert_eq!(reply["ok"], true, "{reply}");

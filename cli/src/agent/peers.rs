@@ -125,7 +125,13 @@ impl Inbox {
         if public_title.is_none() {
             card["private"] = json!(true);
         }
-        let _ = std::fs::write(self.dir.join(format!("{}.json", self.pid)), card.to_string());
+        // Moved into place: a reader of a half-written card would take this live session for one that is gone.
+        let (path, temporary) = (self.dir.join(format!("{}.json", self.pid)), self.dir.join(format!("{}.tmp", self.pid)));
+        let card = card.to_string();
+        if std::fs::write(&temporary, &card).and_then(|()| std::fs::rename(&temporary, &path)).is_err() {
+            let _ = std::fs::remove_file(&temporary);
+            let _ = std::fs::write(&path, card);
+        }
     }
 
     /// The turn ended: one notice to each session that asked for it.
@@ -174,6 +180,7 @@ fn list_cards(home: &Path, active_only: bool) -> Vec<Peer> {
         if !crate::process::alive(pid) {
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(dir.join(format!("{pid}.sock")));
+            let _ = std::fs::remove_file(dir.join(format!("{pid}.tmp")));
             continue;
         }
         let Some(card) = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { continue };
@@ -275,6 +282,37 @@ mod tests {
         assert_eq!(follow_ups.lock().unwrap()[1].text, "Session abc123 (/repo) went idle.");
         let huge = "x".repeat(MAX_MESSAGE_CHARS + 1);
         assert_eq!(send(&peer, "other", Path::new("/e"), &huge, None).unwrap_err(), "Not sent: message too large for cross-session delivery.");
+        drop(inbox);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_card_being_rewritten_always_reads_whole() {
+        let home = std::env::temp_dir().join(format!("agent-peers-rewrite-{}", std::process::id()));
+        let inbox = open(&home, &Arc::default()).unwrap();
+        let describe = |busy| inbox.describe("abc123", "abc123", Some("api"), Path::new("/repo"), busy, None);
+        describe(false);
+        let card = dir(&home).join(format!("{}.json", inbox.pid));
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut torn = Vec::new();
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(text) = std::fs::read_to_string(&card)
+                        && serde_json::from_str::<Value>(&text).is_err()
+                    {
+                        torn.push(text);
+                    }
+                }
+                torn
+            });
+            for turn in 0..2000 {
+                describe(turn % 2 == 0);
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(reader.join().unwrap(), Vec::<String>::new());
+        });
+        assert!(!dir(&home).join(format!("{}.tmp", inbox.pid)).exists());
         drop(inbox);
         std::fs::remove_dir_all(&home).unwrap();
     }
