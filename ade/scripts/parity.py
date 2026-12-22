@@ -1475,6 +1475,7 @@ ENV_DYNAMIC = {
     ("cli/src/mcp/oauth.rs", "key"): "nazwa MCP_* wskazana przez oauth.clientSecret w konfiguracji użytkownika",
     ("cli/src/tools/shell_snapshot.rs", "key"): "zmienne z migawki powłoki użytkownika, nazwy dowolne",
     ("cli/src/mcp/config.rs", "key"): "`${NAZWA}` i `${NAZWA:-domyślna}` w konfiguracji serwera MCP, nazwy z pliku użytkownika",
+    ("cli/src/mcp/gateway.rs", "key"): "te same odwołania `${NAZWA}` w nagłówkach serwera MCP",
 }
 
 
