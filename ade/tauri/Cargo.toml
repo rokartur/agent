@@ -32,7 +32,7 @@ tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["unstable"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-cpal = "0.15"
+cpal = "0.18"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }

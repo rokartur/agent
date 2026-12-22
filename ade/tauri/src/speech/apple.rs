@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
-use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
+use cpal::{ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol as _;
 use objc2::{AnyThread as _, sel};
@@ -121,14 +121,14 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
         };
         let sample_format = supported.sample_format();
         let config: StreamConfig = supported.into();
-        let source_rate = config.sample_rate.0;
+        let source_rate = config.sample_rate;
 
         let (tx, rx) = mpsc::channel::<WorkerMsg>();
         let stream = match sample_format {
-            SampleFormat::F32 => build_stream::<f32>(&device, &config, tx.clone()),
-            SampleFormat::I16 => build_stream::<i16>(&device, &config, tx.clone()),
-            SampleFormat::U16 => build_stream::<u16>(&device, &config, tx.clone()),
-            SampleFormat::I32 => build_stream::<i32>(&device, &config, tx.clone()),
+            SampleFormat::F32 => build_stream::<f32>(&device, config, tx.clone()),
+            SampleFormat::I16 => build_stream::<i16>(&device, config, tx.clone()),
+            SampleFormat::U16 => build_stream::<u16>(&device, config, tx.clone()),
+            SampleFormat::I32 => build_stream::<i32>(&device, config, tx.clone()),
             other => Err(format!("Unsupported microphone format: {other}")),
         };
         let stream = match stream {
@@ -163,7 +163,7 @@ pub(in crate::speech) fn start(events: Events, control: mpsc::Receiver<Control>)
     ready_rx.recv().map_err(|_| Failure::new("start-failed", "The dictation worker exited before starting."))?
 }
 
-fn build_stream<T>(device: &cpal::Device, config: &StreamConfig, tx: mpsc::Sender<WorkerMsg>) -> Result<cpal::Stream, String>
+fn build_stream<T>(device: &cpal::Device, config: StreamConfig, tx: mpsc::Sender<WorkerMsg>) -> Result<cpal::Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
@@ -178,6 +178,10 @@ where
                 let _ = tx.send(WorkerMsg::Audio(mono));
             },
             move |error| {
+                // cpal reports these while the stream keeps running.
+                if matches!(error.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied) {
+                    return;
+                }
                 let _ = err_tx.send(WorkerMsg::AudioError(error.to_string()));
             },
             None,

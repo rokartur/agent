@@ -469,6 +469,8 @@ impl TerminalView {
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<TerminalView>) {
         let lines = match event.delta {
             ScrollDelta::Lines(lines) => lines.y,
+            // One line stays in view, as with PageUp.
+            ScrollDelta::Pages(pages) => pages.y * f32::from(self.grid.get().rows.saturating_sub(1)),
             ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / f32::from(self.grid.get().cell.height.max(px(1.))),
         };
         if lines.abs() < 0.5 {
