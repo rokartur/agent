@@ -33,6 +33,8 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
     let files = locations(home, cwd);
     let mut merged: BTreeMap<String, (Map<String, Value>, bool)> = BTreeMap::new();
     let mut origins = BTreeMap::<String, Vec<String>>::new();
+    // Each server's `cwd` as written and the folder of the file that set it: a variable in it can be an absolute path.
+    let mut folders = BTreeMap::new();
     let mut first_error = None;
     for (file, from_project, base) in files {
         let text = match std::fs::read_to_string(&file) {
@@ -57,11 +59,15 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
             if entry.contains_key("command") || entry.contains_key("url") {
                 slot.retain(|key, _| key == "enabled");
                 *project_set = false;
+                folders.remove(name);
             }
             for (key, value) in entry {
                 // A relative `cwd` belongs to the file that sets it: home for the global file.
                 let value = match (key.as_str(), value) {
-                    ("cwd", Value::String(dir)) => Value::String(base.join(dir).to_string_lossy().into_owned()),
+                    ("cwd", Value::String(dir)) => {
+                        folders.insert(name.clone(), (base.to_path_buf(), dir.clone()));
+                        Value::String(base.join(dir).to_string_lossy().into_owned())
+                    }
                     _ => value.clone(),
                 };
                 // Turning a server on from the repo still needs approval; turning it off does not.
@@ -81,10 +87,17 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
             }
         };
         let raw = launch_first(&entry);
-        let entry = Value::Object(entry);
+        let mut entry = Value::Object(entry);
         // A digest, so header and env secrets from the project file stay out of settings.json.
         let approval = from_project.then(|| crate::process::hash(&format!("{} {name} {raw}", cwd.display())));
-        match server(&name, &entry, cwd, &|key| std::env::var(key).ok()).and_then(|launch| super::vault::resolve(launch, home, from_project.then_some(cwd), &name)) {
+        let base = folders.remove(&name).map_or_else(
+            || cwd.to_path_buf(),
+            |(base, dir)| {
+                entry["cwd"] = dir.into();
+                base
+            },
+        );
+        match server(&name, &entry, &base, &|key| std::env::var(key).ok()).and_then(|launch| super::vault::resolve(launch, home, from_project.then_some(cwd), &name)) {
             Ok(launch) => servers.push(Server { origins: origins.remove(&name).unwrap_or_default(), name, launch, enabled, approval, raw }),
             Err(error) => _ = first_error.get_or_insert(error),
         }
@@ -125,7 +138,7 @@ fn launch_first(entry: &Map<String, Value>) -> String {
     format!("{{{}}}", fields.join(","))
 }
 
-fn server(name: &str, entry: &Value, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Launch, String> {
+pub(super) fn server(name: &str, entry: &Value, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Launch, String> {
     // `"X-Port": 8080` means "8080", the way other `.mcp.json` clients read it.
     let expand_value = |value: &str| expand(value, env).map_err(|key| format!("MCP server {name} skipped: missing environment variable {key}."));
     let text = |value: &Value| expand_value(&value.as_str().map_or_else(|| value.to_string(), String::from));
@@ -292,6 +305,21 @@ mod tests {
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].launch, Launch::Stdio { command: "t".into(), args: vec![], env: vec![], cwd: home.join("tools") });
         assert!(error.unwrap().contains("odd"));
+    }
+
+    #[test]
+    fn a_variable_that_starts_a_cwd_can_be_an_absolute_path() {
+        let root = std::env::temp_dir().join(format!("agent-mcp-cwd-variable-{}", std::process::id()));
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        write(
+            home.join(".agents/mcp.json"),
+            r#"{"mcpServers": {"near": {"command": "t", "cwd": "${ADE_UNSET_FIXTURE_710:-tools}/x"}, "far": {"command": "t", "cwd": "${ADE_UNSET_FIXTURE_710:-/opt}/x"}}}"#,
+        );
+        let (servers, error) = load(&home, &cwd);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(error, None);
+        let folders: Vec<_> = servers.iter().map(|server| if let Launch::Stdio { cwd, .. } = &server.launch { cwd.clone() } else { PathBuf::new() }).collect();
+        assert_eq!(folders, [PathBuf::from("/opt/x"), home.join("tools/x")]);
     }
 
     #[test]

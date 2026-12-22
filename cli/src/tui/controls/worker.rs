@@ -11,7 +11,7 @@ pub(in crate::tui) enum Work {
     Rename(Option<String>),
     Export(PathBuf),
     Plugin(String, String, Request),
-    PluginSelect { plugin: String, run: u64, params: Value },
+    PluginSelect { plugin: String, run: u64, params: Value, request: Request },
     UpdatePlugin(String),
     Session(sessions::Branch),
     PrivateSession { session: String, clear: bool },
@@ -110,9 +110,10 @@ impl Work {
                 })?;
                 Ok(json!({"text":format!("Exported to {label}")}))
             }
-            Work::PluginSelect { plugin, run, mut params } => {
+            Work::PluginSelect { plugin, run, mut params, request } => {
+                let viewer = crate::plugins::Viewer::Window { client: request.client, request: request.id };
                 params["context"] = agent.plugin_context();
-                if agent.plugins.event_to(&plugin, params, Some(run)) { Ok(json!({"text":"Selection sent."})) } else { Err("The plugin is unavailable. Open its panel again.".into()) }
+                if agent.plugins.select(&plugin, params, run, viewer) { Ok(json!({"text":"Selection sent."})) } else { Err("The plugin is unavailable. Open its panel again.".into()) }
             }
             Work::Plugin(name, args, request) => {
                 let viewer = crate::plugins::Viewer::Window { client: request.client, request: request.id };

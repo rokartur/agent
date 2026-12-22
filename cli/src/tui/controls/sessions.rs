@@ -201,10 +201,10 @@ impl App {
         let (_, panel) = self.window_sessions.panels.get(&client).filter(|(id, _)| ticket.parse::<u64>().ok() == Some(*id)).ok_or(expired)?;
         let row = panel.data["rows"].get(index.parse::<usize>().map_err(|_| expired)?).ok_or(expired)?;
         let params = json!({"type":"panel_select","panel":panel.data["title"],"id":row["id"]});
-        let action = Worker(Work::PluginSelect { plugin: panel.plugin.clone(), run: panel.run, params });
+        let (plugin, run) = (panel.plugin.clone(), panel.run);
         self.window_sessions.panels.remove(&client);
         self.stream.plugin_panel(Some(request), Value::Null);
-        Ok(action)
+        Ok(Worker(Work::PluginSelect { plugin, run, params, request }))
     }
 
     pub(super) fn remember_import(&mut self, client: u64, id: u64, import: crate::mcp::Import) {

@@ -315,8 +315,7 @@ impl Settings {
 
     /// A skill no profile holds loads unless disabled; one a profile holds loads only while one of its profiles is active, disabled or not.
     pub fn skill_enabled(&self, skill: &Skill) -> bool {
-        if let Some(plugin) = skill.path.ancestors().find(|p| p.ends_with("skills")).and_then(Path::parent)
-            && plugin.parent().is_some_and(|dir| dir.ends_with("plugins"))
+        if let Some(plugin) = skill.path.ancestors().filter(|p| p.ends_with("skills")).filter_map(Path::parent).find(|plugin| plugin.parent().is_some_and(|dir| dir.ends_with("plugins")))
             && self.disabled_plugins.iter().any(|name| plugin.ends_with(name))
         {
             return false;

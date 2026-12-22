@@ -55,6 +55,8 @@ struct State {
     on_change: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The last `ui.showPanel` not yet taken by the UI.
     panel: Option<Panel>,
+    /// How many `ui.showPanel` calls the UI has been told about.
+    announced: u64,
 }
 
 struct Pending {
@@ -64,7 +66,7 @@ struct Pending {
     viewer: Viewer,
 }
 
-/// A plugin can also open a panel on its own. Only an in-flight command identifies a viewer.
+/// A plugin can also open a panel on its own. An in-flight command or the last picked row identifies a viewer.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Viewer {
     Unknown,
@@ -94,6 +96,8 @@ struct Plugin {
     error: Option<String>,
     /// Tools from the manifest, offered to the model as `<plugin>__<name>`.
     tools: Vec<Value>,
+    /// Who last picked a row of its panel: the page it opens next, after no request, goes there.
+    selected_by: Viewer,
     /// Manifest defaults overlaid with the user's values, sent as `context.settings`.
     settings: Value,
 }
@@ -166,6 +170,7 @@ impl Plugins {
                         account_labels: HashMap::new(),
                         error: None,
                         tools: Vec::new(),
+                        selected_by: Viewer::Unknown,
                         settings: json!({}),
                     });
                     state.plugins.len() - 1
@@ -205,11 +210,28 @@ impl Plugins {
     }
 
     /// Sends an `event` notification to one running plugin, e.g. `panel_select` from its panel.
-    pub fn event_to(&self, name: &str, params: Value, run: Option<u64>) -> bool {
-        let state = self.state.lock().unwrap();
-        let Some(plugin) = state.plugins.iter().find(|plugin| plugin.name == name) else { return false };
+    pub fn event_to(&self, name: &str, params: Value, run: Option<u64>, viewer: Viewer) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let Some(plugin) = state.plugins.iter_mut().find(|plugin| plugin.name == name) else { return false };
         let Some(process) = plugin.process.as_ref().filter(|p| run.is_none_or(|id| id == p.run)) else { return false };
+        plugin.selected_by = viewer;
         process.stdin.try_send(message(plugin, None, "event", &params)).is_ok()
+    }
+
+    /// Sends a window's `panel_select`, then briefly waits for the page it opens: the page is on its way before the
+    /// window has its answer, since the window ties a page to a command that still waits.
+    pub fn select(&self, name: &str, params: Value, run: u64, viewer: Viewer) -> bool {
+        const PAGE_WAIT: Duration = Duration::from_millis(500);
+        let announced = || self.state.lock().unwrap().announced;
+        let before = announced();
+        if !self.event_to(name, params, Some(run), viewer) {
+            return false;
+        }
+        let sent = Instant::now();
+        while announced() == before && sent.elapsed() < PAGE_WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     /// Tool schemas of the running plugins, named `<plugin>__<tool>`.
@@ -368,10 +390,14 @@ impl Plugins {
             let mut state = self.state.lock().unwrap();
             state.next_id += 1;
             let id = state.next_id;
-            let plugin = state.plugins.iter().find(|plugin| plugin.name == name)?;
+            let plugin = state.plugins.iter_mut().find(|plugin| plugin.name == name)?;
             let process = plugin.process.as_ref()?;
             process.stdin.try_send(message(plugin, Some(id), method, &params)).ok()?;
             let run = process.run;
+            if viewer != Viewer::Unknown {
+                // A new command replaces the panel, so the row picked from the old one no longer speaks for it.
+                plugin.selected_by = Viewer::Unknown;
+            }
             state.pending.insert(id, Pending { owner: name.to_string(), run, reply, viewer });
             id
         };
@@ -446,9 +472,11 @@ impl Plugins {
                     let labels = message["params"]["labels"].as_object().into_iter().flatten();
                     plugin.account_labels = labels.filter_map(|(id, text)| Some((id.clone(), text.as_str()?.to_string()))).collect();
                 } else {
+                    let selected_by = plugin.selected_by;
                     let mut targets = state.pending.values().filter(|req| req.owner == name && req.run == run);
                     let viewer = match (targets.next(), targets.next()) {
                         (Some(req), None) => req.viewer,
+                        (None, _) => selected_by,
                         _ => Viewer::Unknown,
                     };
                     state.panel = Some(Panel { plugin: name.to_string(), run, data: message["params"].clone(), viewer });
@@ -457,6 +485,9 @@ impl Plugins {
                 drop(state);
                 if let Some(on_change) = on_change {
                     on_change();
+                }
+                if method == "ui.showPanel" {
+                    self.state.lock().unwrap().announced += 1;
                 }
             }
             _ if message.get("id").is_some() => {
@@ -505,6 +536,7 @@ fn status_parts(text: &Value) -> Option<Vec<(String, Option<String>)>> {
 fn clear_run(state: &mut State, index: usize) {
     let plugin = &mut state.plugins[index];
     plugin.status = None;
+    plugin.selected_by = Viewer::Unknown;
     plugin.account_labels.clear();
     let name = plugin.name.clone();
     state.pending.retain(|_, request| request.owner != name);
@@ -988,6 +1020,28 @@ done"#;
         plugins.sync(&["fleet".into()], &json!({}));
         assert!(plugins.commands().is_empty() && plugins.providers().is_empty());
         assert!(parse_manifest(r#"{"command": ["x"], "providers": [{"name": "a", "type": "openai"}]}"#).is_err());
+    }
+
+    #[test]
+    fn the_page_after_a_picked_row_goes_to_the_window_that_picked_it() {
+        let script = r#"while read -r line; do
+  case "$line" in *panel_select*) echo '{"jsonrpc":"2.0","method":"ui.showPanel","params":{"title":"Next"}}';; esac
+done"#;
+        let home = home_with("panel-viewer", &[("fleet", script)]);
+        let plugins = Plugins::new(&home);
+        plugins.sync(&[], &json!({}));
+        for viewer in [Viewer::Window { client: 3, request: 9 }, Viewer::Terminal] {
+            assert!(plugins.event_to("fleet", json!({"type": "panel_select"}), None, viewer));
+            let shown = std::cell::Cell::new(None);
+            eventually(|| {
+                let panel = plugins.take_panel();
+                let found = panel.is_some();
+                shown.set(panel);
+                found
+            });
+            assert!(shown.take().unwrap().viewer == viewer);
+        }
+        plugins.sync(&["fleet".into()], &json!({}));
     }
 
     #[test]

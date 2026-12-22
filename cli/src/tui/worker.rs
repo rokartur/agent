@@ -224,7 +224,7 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }
                 Command::PluginEvent(name, mut params) => {
                     params["context"] = agent.plugin_context();
-                    agent.plugins.event_to(&name, params, None);
+                    agent.plugins.event_to(&name, params, None, crate::plugins::Viewer::Terminal);
                     continue;
                 }
                 Command::Plugin(name, args) => {

@@ -2,14 +2,15 @@
 //! launch arguments nor the MCP handshake contains a bearer or refresh token.
 use super::{
     client::{Client, Launch},
-    oauth,
+    config, oauth, vault,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 const CLOSED: &str = "The MCP gateway is off, the login expired, or this project or server is no longer approved.";
 
-fn approved(home: &Path, cwd: &Path, name: &str) -> Result<String, String> {
+/// The approved entry's address and its headers as written, before any variable or saved secret is resolved.
+fn approved(home: &Path, cwd: &Path, name: &str) -> Result<(String, Value), String> {
     let read = |file: &str| -> Result<Value, String> { serde_json::from_slice(&std::fs::read(home.join(".agents").join(file)).map_err(|_| CLOSED)?).map_err(|_| CLOSED.into()) };
     let device = read("app/settings.json")?;
     let settings = read("settings.json")?;
@@ -32,17 +33,23 @@ fn approved(home: &Path, cwd: &Path, name: &str) -> Result<String, String> {
     {
         return Err(CLOSED.into());
     }
-    Ok(url.to_string())
+    Ok((url.to_string(), entry["headers"].clone()))
+}
+
+/// The launch the MCP client itself would use, so a server that asks for more than the login gets it here too.
+fn launch(home: &Path, name: &str, url: &str, headers: &Value) -> Result<Launch, String> {
+    let launch = config::server(name, &json!({"url": url, "headers": headers}), home, &|key| std::env::var(key).ok())?;
+    vault::resolve(launch, home, None, name)
 }
 
 pub(crate) fn serve(name: &str) -> Result<(), String> {
     let home = crate::home()?;
     let cwd = std::env::current_dir().map_err(|_| CLOSED)?;
-    let url = approved(&home, &cwd, name)?;
-    run_protocol(name, &home, &cwd, url)
+    let server = approved(&home, &cwd, name)?;
+    run_protocol(name, &home, &cwd, server)
 }
 
-fn run_protocol(name: &str, home: &Path, cwd: &Path, url: String) -> Result<(), String> {
+fn run_protocol(name: &str, home: &Path, cwd: &Path, server: (String, Value)) -> Result<(), String> {
     let mut upstream = None;
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
@@ -59,14 +66,15 @@ fn run_protocol(name: &str, home: &Path, cwd: &Path, url: String) -> Result<(), 
         let Some(id) = request.get("id").filter(|id| id.is_string() || id.is_number()) else {
             continue;
         };
-        if approved(home, cwd, name)? != url {
+        if approved(home, cwd, name)? != server {
             return Err(CLOSED.into());
         }
         let method = request["method"].as_str().unwrap_or_default();
         let params = &request["params"];
         let result = match method {
             "initialize" if upstream.is_none() => {
-                let connected = Client::connect(&Launch::Http { url: url.clone(), headers: vec![] }, home, |_| {}).map_err(|_| "MCP server unavailable. Check its login.")?;
+                let connected =
+                    launch(home, name, &server.0, &server.1).and_then(|launch| Client::connect(&launch, home, |_| {})).map_err(|_| "MCP server unavailable. Check its login and headers.")?;
                 upstream = Some(connected);
                 Ok(json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"ade-mcp-gateway","version":env!("CARGO_PKG_VERSION")}}))
             }

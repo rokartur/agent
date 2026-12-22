@@ -122,6 +122,29 @@ mod tests {
     }
 
     #[test]
+    fn replay_gets_its_own_copy_of_the_history_and_no_clock_outside_a_step() {
+        let source = r#"export default T3.workflow("copy",{version:1},Effect.fn(function*(){
+            const items=yield* T3.step("items",{},Effect.succeed([]));
+            items.push("x");
+            yield* T3.ask("confirm",{title:"Go?"});
+            return items;
+        }));"#;
+        let first = evaluate(json!({"source":source})).unwrap();
+        assert_eq!(first["history"]["items"], json!([]));
+        let done = evaluate(json!({"source":source,"history":{"items":[],"confirm":"yes"}})).unwrap();
+        assert_eq!((&done["result"], &done["history"]["items"]), (&json!(["x"]), &json!([])));
+
+        let timed = |body: &str| evaluate(json!({"source":format!("export default T3.workflow(\"clock\",{{version:1}},Effect.fn(function*(){{{body}}}));")}));
+        for read in ["Date.now()", "new Date()", "Math.random()", "(D => new D())(new Date(0).constructor)"] {
+            let error = timed(&format!("return String({read});")).unwrap_err();
+            assert!(error.contains("changes on every replay"), "{read}: {error}");
+        }
+        let saved = timed(r#"return yield* T3.step("now",{},Effect.sync(()=>[Date.now(),new Date().getTime(),Math.random()].every(Number.isFinite)));"#).unwrap();
+        assert_eq!(saved["result"], true);
+        assert_eq!(timed("return new Date(0).toISOString();").unwrap()["result"], "1970-01-01T00:00:00.000Z");
+    }
+
+    #[test]
     fn rejects_modules_and_enforces_code_limits_before_any_action() {
         for source in ["import './bad.js';export default 1;", "export default import('file.js')", "export default x; export const secret=0;"] {
             assert!(compile(source).is_err());

@@ -123,7 +123,9 @@ fn option<'a>(line: &'a Value, id: &str) -> Option<&'a Value> {
 
 fn temporary_repository(tag: &str) -> Home {
     // macOS's SUN_LEN leaves little room for the rest of the socket name.
-    let home = Home { dir: PathBuf::from(format!("/tmp/agent-serve-controls-{tag}-{}", std::process::id())) };
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let home = Home { dir: PathBuf::from(format!("/tmp/agent-serve-{tag}-{}-{next}", std::process::id())) };
     std::fs::create_dir_all(home.project()).unwrap();
     home.save_key("sk-fake");
     let git = |args: &[&str]| assert!(Command::new("git").args(args).env("HOME", &home.dir).current_dir(home.project()).output().unwrap().status.success(), "git {args:?}");
@@ -1886,13 +1888,14 @@ fn plugin_panels_are_private_ephemeral_and_never_report_unassigned_rows_to_windo
       *'"method":"command"'*)
         id=$(printf '%s\n' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
         case "$line" in
+          *'"args":"later"'*) (sleep 1; printf '%s\n' '{"jsonrpc":"2.0","method":"ui.showPanel","params":{"title":"Unaffiliated title","hint":"PRIVATE","rows":[{"id":"x","left":"Do not relay"}]}}') & ;;
           *'"args":"close"'*) printf '%s\n' '{"jsonrpc":"2.0","method":"ui.showPanel","params":null}';;
           *) printf '%s\n' '{"jsonrpc":"2.0","method":"ui.showPanel","params":{"title":"Private choices","hint":"Select row","rows":[{"id":"private-id","left":"Row one","right":"API_KEY=never-return-this"}]}}';;
         esac
         printf '%s\n' '{"jsonrpc":"2.0","id":'"$id"',"result":{"text":"Ready"}}';;
       *'"type":"panel_select"'*)
         case "$line" in *'"id":"private-id"'*) echo selected >> done;; esac
-        printf '%s\n' '{"jsonrpc":"2.0","method":"ui.showPanel","params":{"title":"Unaffiliated title","hint":"PRIVATE","rows":[{"id":"x","left":"Do not relay"}]}}';;
+        printf '%s\n' '{"jsonrpc":"2.0","method":"ui.showPanel","params":{"title":"Second page","rows":[]}}';;
     esac
 done"#).unwrap();
     let server = start(&home, &api, &["--ask"]);
@@ -1917,6 +1920,11 @@ done"#).unwrap();
     let response = owner.control(json!({"method":"command","id":3,"text":select}));
     assert!(response.last().unwrap()["control"]["result"].is_object());
     assert!(response.iter().any(|line| line.get("plugin_panel").is_some_and(Value::is_null) && line["panel_request"] == 3));
+    // The page a picked row opens goes to the window that picked it, ahead of the reply.
+    let page = response.iter().find(|line| line["plugin_panel"]["title"] == "Second page").expect("the next page");
+    assert_eq!(page["panel_request"], 3);
+    // One that no request or selection asked for names no window, and shows none its rows.
+    owner.control(json!({"method":"command","id":10,"text":"/pick later"}));
     let anon = observer.until(|line| line.get("plugin_panel").is_some());
     assert!(anon.last().unwrap().get("panel_request").is_none());
     let hidden = &anon.last().unwrap()["plugin_panel"];

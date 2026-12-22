@@ -110,7 +110,12 @@ impl Instructions {
 
     pub fn reset_workspace(&mut self) {
         self.approved.clear();
+        // A `cd` moves the session in the middle of a tool batch; the calls after it still wait for new instructions.
+        let in_batch = self.batch_start.is_some();
         self.restore(Vec::new());
+        if in_batch {
+            self.begin_batch();
+        }
     }
 
     pub fn restore(&mut self, rows: Vec<(usize, Source)>) {

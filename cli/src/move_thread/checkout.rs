@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{MAX_BYTES, excluded, git_command, reject_secret};
+use super::{MAX_BYTES, excluded, git_command, listing_command, reject_secret};
 mod lfs;
 
 const LARGE: &str = "The transfer exceeds 50 MiB. Push the branch, remove large new files or add the project on the destination first.";
@@ -231,7 +231,7 @@ impl Store {
         let staged = run(self.tree(repo), &["write-tree"])?;
         let pointers = lfs::checked(self, repo, &head, &staged, bases)?;
         let changed = git(repo, &["diff", "--no-ext-diff", "--no-renames", "--name-only", "--ignore-submodules=all", "-z"])?;
-        let new = git(repo, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+        let new = run(listing_command(repo), &["ls-files", "-z", "--others", "--exclude-standard"])?;
         let mut paths = Vec::new();
         for (tracked, names) in [(true, changed.as_str()), (false, new.as_str())] {
             for name in names.split_terminator('\0') {

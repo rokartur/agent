@@ -163,6 +163,48 @@ pub fn private_file() -> std::fs::OpenOptions {
     std::fs::OpenOptions::new()
 }
 
+/// A new file only its owner may open, for a directory whose inherited ACL may let others in.
+pub fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit: i32,
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: *const u16, revision: u32, descriptor: *mut *mut c_void, size: *mut u32) -> i32;
+    }
+    unsafe extern "system" {
+        fn CreateFileW(name: *const u16, access: u32, share: u32, security: *const SecurityAttributes, disposition: u32, flags: u32, template: Handle) -> Handle;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    const GENERIC_READ_WRITE: u32 = 0xC000_0000;
+    const SHARE_ALL: u32 = 7;
+    const CREATE_NEW: u32 = 1;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    // A protected DACL, so nothing is inherited, with one entry: full access for the file's owner.
+    let sddl: Vec<u16> = OsStr::new("D:P(A;;FA;;;OW)").encode_wide().chain([0]).collect();
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: the text is NUL-terminated and the size may be null; on success the system allocates the descriptor.
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let security = SecurityAttributes { length: size_of::<SecurityAttributes>() as u32, descriptor, inherit: 0 };
+    // SAFETY: the name is NUL-terminated and the attributes and their descriptor outlive the call.
+    let handle = unsafe { CreateFileW(name.as_ptr(), GENERIC_READ_WRITE, SHARE_ALL, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+    let error = std::io::Error::last_os_error();
+    // SAFETY: the descriptor came from the conversion above, which allocates it with LocalAlloc.
+    unsafe { LocalFree(descriptor) };
+    if handle as isize == -1 {
+        return Err(error);
+    }
+    // SAFETY: a valid handle that nothing else owns.
+    Ok(unsafe { std::fs::File::from_raw_handle(handle) })
+}
+
 pub fn make_private(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }

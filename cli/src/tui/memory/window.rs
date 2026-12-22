@@ -66,7 +66,9 @@ impl Entry {
         }
         let home = crate::process::canonicalize(&app.home).map_err(|_| UNSAFE_PATH)?;
         let project = prompt::project_root(&app.cwd);
-        let base = [&project, &home, &app.home].into_iter().find(|base| self.path.starts_with(base)).ok_or(UNSAFE_PATH)?;
+        // The user can keep the global configuration outside HOME and link it in.
+        let config = [".agents", ".claude"].map(|name| crate::process::canonicalize(home.join(name)).unwrap_or_else(|_| home.join(name)));
+        let base = [&project, &home, &app.home, &config[0], &config[1]].into_iter().find(|base| self.path.starts_with(base)).ok_or(UNSAFE_PATH)?;
         let mut current = base.clone();
         for component in self.path.strip_prefix(base).map_err(|_| UNSAFE_PATH)?.components() {
             let Component::Normal(name) = component else { return Err(UNSAFE_PATH.into()) };

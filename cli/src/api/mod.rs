@@ -1065,10 +1065,11 @@ impl Client {
     /// After a plugin refused the account `model_id` would use until `until_ms`: marks it limited until then and picks
     /// the next account. False when the pick stays on it, as with switching off or every account over its limit.
     pub fn switch_account_until(&self, model_id: &str, until_ms: u64) -> bool {
-        let Some(model) = self.catalog().iter().find(|m| m.id == model_id).cloned() else { return false };
+        let catalog = self.catalog();
+        let Some(model) = catalog.iter().find(|m| m.id == model_id).cloned() else { return false };
         let blocked = {
             let mut state = self.state.lock().unwrap();
-            let Some(blocked) = likely_account(&state, &model.provider).map(key) else { return false };
+            let Some(blocked) = account_for(&state, &catalog, &model).map(key) else { return false };
             let until = Instant::now() + Duration::from_millis(until_ms.saturating_sub(crate::process::now_ms()));
             state.limited.insert(blocked.clone(), until);
             blocked
@@ -1083,9 +1084,10 @@ impl Client {
 
     /// The subscription windows of the account `model_id` would use now, a usagefleet pool included; None as in `account_usage`.
     pub fn model_usage(&self, model_id: &str) -> Option<accounts::Usage> {
-        let provider = self.catalog().iter().find(|model| model.id == model_id)?.provider.clone();
+        let catalog = self.catalog();
+        let model = catalog.iter().find(|model| model.id == model_id)?;
         let state = self.state.lock().unwrap();
-        let account = key(likely_account(&state, &provider)?);
+        let account = key(account_for(&state, &catalog, model)?);
         state.usage.get(&account).and_then(|(_, usage)| usage.clone())
     }
 
@@ -1211,8 +1213,18 @@ fn key(account: &Account) -> String {
 /// The account the next request to `provider` is likely to use: the current pick, the pinned one, or the first.
 /// A pinned name no longer saved, as a stale `accounts.default`, falls through to the first.
 fn likely_account<'a>(state: &'a State, provider: &str) -> Option<&'a Account> {
-    let saved = |name: Option<&String>| state.accounts.iter().find(|a| a.provider == provider && Some(&a.name) == name);
-    saved(state.current.get(provider)).or_else(|| saved(state.pinned.get(provider))).or_else(|| state.accounts.iter().find(|a| a.provider == provider))
+    likely_among(state, provider, |_| true)
+}
+
+/// As `likely_account`, among the accounts `choose` would let serve `model`.
+fn account_for<'a>(state: &'a State, catalog: &[Model], model: &Model) -> Option<&'a Account> {
+    likely_among(state, &model.provider, |account| models::serves(catalog, model, &account.name))
+}
+
+fn likely_among<'a>(state: &'a State, provider: &str, usable: impl Fn(&Account) -> bool) -> Option<&'a Account> {
+    let accounts = || state.accounts.iter().filter(|a| a.provider == provider && usable(a));
+    let saved = |name: Option<&String>| accounts().find(|a| Some(&a.name) == name);
+    saved(state.current.get(provider)).or_else(|| saved(state.pinned.get(provider))).or_else(|| accounts().next())
 }
 
 pub(crate) fn models_agent() -> ureq::Agent {

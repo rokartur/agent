@@ -48,8 +48,12 @@ impl App {
                 Ok(Worker(work))
             }
             "git" => {
-                let (cwd, args) = (self.cwd.clone(), args.to_string());
-                Ok(Action::Background(Box::new(move || git_panel(&cwd, &args))))
+                let (home, cwd, args, settings) = (self.home.clone(), self.cwd.clone(), args.to_string(), self.settings.clone());
+                let trust = self.trust_for_run.as_ref() == Some(&crate::agent::prompt::trust_root(&cwd));
+                Ok(Action::Background(Box::new(move || {
+                    let fresh = crate::settings::load_in(&home, &cwd, trust)?;
+                    git_panel(&cwd, &args, &[&settings, &fresh])
+                })))
             }
             "usage" => Ok(self.window_usage()),
             "reload" => self.window_reload(client, args),
@@ -467,8 +471,10 @@ impl App {
 }
 
 /// Re-read the checkout list before a diff: a stale selection or an arbitrary path is never a read request.
-fn git_panel(cwd: &Path, args: &str) -> Result<Value, String> {
-    let checkouts = git_sidebar::read_checkouts(cwd);
+/// The Read rules hold here as in the file preview: a diff shows the file's text.
+fn git_panel(cwd: &Path, args: &str, settings: &[&Settings]) -> Result<Value, String> {
+    let mut checkouts = git_sidebar::read_checkouts(cwd);
+    let readable = |checkout: &Path, name: &str| settings.iter().all(|settings| files::allowed(settings, checkout, name));
     let safe = |name: &str| !name.contains(char::is_control) && privacy::masked(name) == name;
     if !args.is_empty() {
         let selected = args.strip_prefix("diff ").ok_or("Select a file from /git.")?;
@@ -478,9 +484,15 @@ fn git_panel(cwd: &Path, args: &str) -> Result<Value, String> {
         }
         let file =
             checkouts.iter().find(|checkout| checkout.path == directory).and_then(|checkout| checkout.files.iter().find(|file| file.path == path)).ok_or("That file is no longer listed in /git.")?;
+        if !readable(&directory, &path) {
+            return Err(files::DENIED.into());
+        }
         let change = git_sidebar::file_diff(&directory, file);
         let text = if change.diff.is_empty() { format!("No text diff available for {}.", change.path) } else { privacy::masked(&change.diff) };
         return Ok(panel(text, vec![choice("Back to repositories", "/git")]));
+    }
+    for checkout in &mut checkouts {
+        checkout.files.retain(|file| readable(&checkout.path, &file.path));
     }
     let mut lines = Vec::new();
     let mut choices = Vec::new();

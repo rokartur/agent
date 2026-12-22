@@ -305,7 +305,12 @@ pub(super) fn serialize(messages: &[Value]) -> String {
         for block in blocks {
             match block["type"].as_str() {
                 Some("text") => parts.push(format!("[User]: {}", block["text"].as_str().unwrap_or_default())),
-                Some("tool_result") => parts.push(format!("[Tool result]: {}", truncate_chars(block["content"].as_str().unwrap_or_default(), TOOL_RESULT_SUMMARY_CHARS))),
+                Some("tool_result") => {
+                    // An answer with attachments, or a tool that returned an image, is a list of blocks.
+                    let texts = block["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str());
+                    let text = block["content"].as_str().map_or_else(|| texts.collect::<Vec<_>>().join("\n"), String::from);
+                    parts.push(format!("[Tool result]: {}", truncate_chars(&text, TOOL_RESULT_SUMMARY_CHARS)));
+                }
                 _ => {}
             }
         }

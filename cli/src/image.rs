@@ -65,7 +65,7 @@ pub fn block(path: &Path) -> Result<Value, String> {
 }
 
 /// Requests with many images are refused when any image side is over 3000 px.
-const MAX_IMAGE_SIDE: u32 = 3000;
+pub(crate) const MAX_IMAGE_SIDE: u32 = 3000;
 
 fn bytes_block(mut bytes: Vec<u8>) -> Result<Value, String> {
     let mut media_type = sniffed_media_type(&bytes).ok_or("Not a PNG, JPEG, GIF or WebP image")?;

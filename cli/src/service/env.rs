@@ -50,6 +50,9 @@ pub(super) fn parse(text: &str) -> Loaded {
             loaded.ignored.push((at + 1, format!("{name} is set by agent service install and cannot be changed here.")));
         } else if test_hook(name) {
             loaded.ignored.push((at + 1, format!("{name} is a test hook and is never read from this file.")));
+        } else if value.contains('\0') {
+            // The system refuses such a variable, and `set_var` panics on it with the value in its message.
+            loaded.ignored.push((at + 1, format!("the value of {name} contains a NUL byte.")));
         } else if let Some(value) = literal(value) {
             loaded.variables.retain(|(known, _)| known != name);
             loaded.variables.push((name.to_string(), value));

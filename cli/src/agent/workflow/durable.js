@@ -70,16 +70,42 @@ const validName = (name) => {
 };
 const claimed = new Set();
 let state;
+// Code outside a step runs again on every replay, so a clock or a random number there would
+// give its steps new names. A step's result is saved, so its body may read them.
+let recording = 0;
+const volatile = (what, read) =>
+  function () {
+    if (!recording)
+      throw new Error(
+        what +
+          " changes on every replay of this workflow. Read it inside a step, such as T3.step(name, options, Effect.sync(() => ...)).",
+      );
+    return read();
+  };
+const RealDate = Date;
+Math.random = volatile("Math.random()", Math.random);
+globalThis.Date = class extends RealDate {
+  constructor(...parts) {
+    if (parts.length === 0) volatile("new Date()", () => {})();
+    super(...parts);
+  }
+  static now = volatile("Date.now()", RealDate.now);
+};
+RealDate.prototype.constructor = globalThis.Date;
+// The saved history and the running workflow never share an object: changing one must not change the other.
+const snapshot = (value) => {
+  const text = JSON.stringify(value);
+  return text === undefined ? null : JSON.parse(text);
+};
 const checkpoint = (name, body) =>
   operation(function* () {
     validName(name);
     if (claimed.has(name)) throw new Error("Duplicate step " + name);
     claimed.add(name);
     if (!Object.hasOwn(state.history, name)) {
-      const value = yield* body();
-      state.history[name] = value === undefined ? null : value;
+      state.history[name] = snapshot(yield* body());
     }
-    return state.history[name];
+    return snapshot(state.history[name]);
   });
 let shared;
 const opened = (type, options) => {
@@ -217,9 +243,12 @@ const T3 = {
   step: (name, options, body) =>
     checkpoint(name, function* () {
       try {
+        recording += 1;
         return check(options.returns, yield* body, name);
       } catch (error) {
         return yield { failure: String(error), name };
+      } finally {
+        recording -= 1;
       }
     }),
   agent: (name, options) =>

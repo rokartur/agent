@@ -38,6 +38,30 @@ mod platform {
         Some(unsafe { File::from_raw_fd(fd) })
     }
 
+    /// Swaps two names of one directory in a single step. False when the system or the filesystem cannot.
+    fn swap(folder: &File, one: &CString, other: &CString) -> std::io::Result<bool> {
+        let fd = folder.as_raw_fd();
+        // SAFETY: both names are NUL-terminated single components and the directory descriptor stays open for the call.
+        #[cfg(target_os = "macos")]
+        let failed = unsafe { libc::renameatx_np(fd, one.as_ptr(), fd, other.as_ptr(), libc::RENAME_SWAP) } != 0;
+        // SAFETY: as above; 2 is RENAME_EXCHANGE.
+        #[cfg(not(target_os = "macos"))]
+        let failed = unsafe { libc::syscall(libc::SYS_renameat2, fd, one.as_ptr(), fd, other.as_ptr(), 2 as libc::c_uint) } != 0;
+        if !failed {
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => Ok(false),
+            _ => Err(error),
+        }
+    }
+
+    /// A stamp without its change time, which the swap itself moves.
+    fn settled(stamp: &str) -> Vec<&str> {
+        stamp.split(':').enumerate().filter(|(at, _)| !matches!(at, 6 | 7)).map(|(_, part)| part).collect()
+    }
+
     pub(in crate::tui::controls::files::write) struct Stage {
         folder: File,
         original: File,
@@ -91,15 +115,32 @@ mod platform {
             // pending edit stays private even in a shared project directory.
             let permissions = self.original.metadata().map_err(|_| CHANGED)?.permissions();
             self.staged.set_permissions(permissions).map_err(|_| FAILED_SAVE)?;
+            self.publish()?;
+            let _ = self.folder.sync_all();
+            stamp(&self.staged).ok_or_else(|| CHANGED.into())
+        }
+
+        /// The file can still change after the check above, so the swap keeps what it displaced until that proves to be
+        /// the file the edit started from, and puts anything else back.
+        pub(super) fn publish(&self) -> Result<(), String> {
             let fd = self.folder.as_raw_fd();
+            if swap(&self.folder, &self.temp, &self.name).map_err(|_| FAILED_SAVE)? {
+                let displaced = sibling(&self.folder, &self.temp).and_then(|file| stamp(&file));
+                if displaced.as_deref().map(settled) != Some(settled(&self.expected)) {
+                    let _ = swap(&self.folder, &self.temp, &self.name);
+                    return Err(CHANGED.into());
+                }
+                // SAFETY: a NUL-terminated single component in the pinned directory, just checked to be the old file.
+                unsafe { libc::unlinkat(fd, self.temp.as_ptr(), 0) };
+                return Ok(());
+            }
             // SAFETY: both names are NUL-terminated single components, both
             // descriptors are borrowed from the same open directory, and the
             // operation never follows the destination as a symlink.
             if unsafe { libc::renameat(fd, self.temp.as_ptr(), fd, self.name.as_ptr()) } != 0 {
                 return Err(FAILED_SAVE.into());
             }
-            let _ = self.folder.sync_all();
-            stamp(&self.staged).ok_or_else(|| CHANGED.into())
+            Ok(())
         }
     }
 
@@ -218,7 +259,8 @@ mod platform {
                 return Err(CHANGED.into());
             }
             let temp = dir.join(format!(".agent-edit-{}", crate::api::oauth::random_hex(16)));
-            let mut file = crate::process::private_file().write(true).create_new(true).open(&temp).map_err(|_| FAILED_SAVE)?;
+            // The checkout's own ACL can let others read. ReplaceFileW gives the published file the ACL it had.
+            let mut file = crate::process::create_owner_only(&temp).map_err(|_| FAILED_SAVE)?;
             let mut out = Self { _parents: parents, _original: original, dest, temp, ready: identity(&file), expected: expected.to_string() };
             file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|_| FAILED_SAVE)?;
             drop(file);
@@ -285,6 +327,22 @@ mod tests {
         drop(first);
         assert_eq!(fs::read(&file).unwrap(), b"local edit");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        // A save that lands between the check and the publication is put back, and the edit cleans up after itself.
+        let late = stage();
+        let other = folder.join("other");
+        fs::write(&other, b"late edit").unwrap();
+        fs::rename(&other, &file).unwrap();
+        assert_eq!(late.publish().unwrap_err(), CHANGED);
+        drop(late);
+        assert_eq!(fs::read(&file).unwrap(), b"late edit");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        let saved = stage();
+        saved.publish().unwrap();
+        drop(saved);
+        assert_eq!(fs::read(&file).unwrap(), b"remote edit");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::write(&file, b"local edit").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
         let mut second = stage();
         drop(inherited);
         let saved = project.join("earlier");

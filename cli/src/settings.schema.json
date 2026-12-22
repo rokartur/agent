@@ -85,7 +85,7 @@
     "shell_snapshot": { "type": "boolean", "default": true, "description": "Load the Unix login shell environment for Bash and ! commands at startup and on /reload." },
     "rtk": { "type": "boolean", "default": true },
     "native_web_search": { "type": "boolean", "default": true, "description": "Let WebSearch send plain queries to the provider's own search when it has one, which can cost extra. Off: WebSearch only uses the local search chain." },
-    "web_search_max_uses": { "type": ["integer", "null"], "minimum": 1, "description": "Optional paid Anthropic searches per API request. By default the provider decides." },
+    "web_search_max_uses": { "type": ["integer", "null"], "minimum": 1, "description": "Paid Anthropic searches allowed per API request. Unset or null: 8." },
     "instruction_excludes": { "type": "array", "items": { "type": "string" }, "description": "Absolute or project-relative globs to skip for instructions and imports." },
     "claudeMdExcludes": { "type": "array", "items": { "type": "string" }, "description": "Additional exclusions for CLAUDE.md and its imports." },
     "context_source": { "enum": ["both", ".agents", ".claude"], "default": "both", "description": "Where the agent loads and maintains skills, instructions and memory." },

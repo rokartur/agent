@@ -68,6 +68,25 @@ pub(crate) fn git_command(cwd: &Path) -> std::process::Command {
     }
     git
 }
+
+/// `git_command` for listing files: it reads no global configuration, so the user's own ignore file is named to it.
+pub(crate) fn listing_command(cwd: &Path) -> std::process::Command {
+    let mut git = git_command(cwd);
+    if let Some(file) = excludes_file(crate::process::command("git").current_dir(cwd)) {
+        git.arg("-c").arg(format!("core.excludesFile={file}"));
+    }
+    git
+}
+
+fn excludes_file(git: &mut std::process::Command) -> Option<String> {
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
+        git.env_remove(name);
+    }
+    let output = git.args(["config", "--type=path", "--get", "core.excludesFile"]).stderr(std::process::Stdio::null()).output().ok()?;
+    let file = String::from_utf8(output.stdout).ok()?.trim_end_matches(['\r', '\n']).to_string();
+    (output.status.success() && !file.is_empty()).then_some(file)
+}
+
 const BUNDLE: &str = "repo.bundle";
 const BRANCH: &str = "branch";
 const STAGED: &str = "staged.patch";
@@ -239,6 +258,25 @@ mod tests {
         std::fs::write(dir.join("staged.txt"), "one\n").unwrap();
         git(dir, &["add", "."]).unwrap();
         git(dir, &["commit", "-qm", "first"]).unwrap();
+    }
+
+    #[test]
+    fn a_listing_keeps_the_users_own_ignore_file() {
+        let dir = std::env::temp_dir().join(format!("agent-move-excludes-{}", crate::api::oauth::random_hex(8)));
+        repo(&dir);
+        let config = dir.join("global");
+        let file = dir.join("ignored-everywhere");
+        git(&dir, &["config", "--file", config.to_str().unwrap(), "core.excludesFile", file.to_str().unwrap()]).unwrap();
+        let found = excludes_file(crate::process::command("git").current_dir(&dir).env("GIT_CONFIG_GLOBAL", &config));
+        assert_eq!(found.as_deref(), file.to_str());
+        // The listing passes whatever Git reports; the repository's own setting stands in for the global one here.
+        std::fs::write(&file, "private.db\nglobal\nignored-everywhere\n").unwrap();
+        std::fs::write(dir.join("private.db"), "x").unwrap();
+        std::fs::write(dir.join("shown.txt"), "x").unwrap();
+        git(&dir, &["config", "core.excludesFile", file.to_str().unwrap()]).unwrap();
+        let output = listing_command(&dir).args(["ls-files", "--others", "--exclude-standard"]).output().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "shown.txt\n");
     }
 
     #[cfg(unix)]

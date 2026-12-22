@@ -140,7 +140,7 @@ fn quoted(path: &Path) -> String {
 /// The one script `sudo` runs: it writes or removes the system drop-ins, reloads systemd and hands the running
 /// units their OOM score, which a reload alone does not change.
 fn privileged(host: &Host, system: &[&DropIn], oom_units: &[String], undo: bool) -> String {
-    let mut script = String::from("set -e\n");
+    let mut script = String::from("set -e\numask 022\n");
     if let Some(tools) = &host.tools {
         script += &format!("PATH={}:\"$PATH\"; export PATH\n", quoted(tools));
     }
@@ -157,7 +157,7 @@ fn privileged(host: &Host, system: &[&DropIn], oom_units: &[String], undo: bool)
         }
     } else {
         for drop_in in system {
-            script += &format!("mkdir -p {}\ncat > {} <<'AGENT_PROTECT'\n{}AGENT_PROTECT\n", directory(drop_in), quoted(&drop_in.path), drop_in.text);
+            script += &format!("mkdir -p {}\ncat > {} <<'AGENT_PROTECT'\n{}AGENT_PROTECT\nchmod 644 {}\n", directory(drop_in), quoted(&drop_in.path), drop_in.text, quoted(&drop_in.path));
         }
     }
     script += "systemctl daemon-reload\n";
@@ -184,9 +184,14 @@ fn write(drop_in: &DropIn) -> Result<(), String> {
 }
 
 /// Removes the file and its directory when that leaves it empty; a drop-in of someone else keeps the directory.
-fn remove(drop_in: &DropIn) {
-    let _ = std::fs::remove_file(&drop_in.path);
+fn remove(drop_in: &DropIn) -> Result<(), String> {
+    if let Err(e) = std::fs::remove_file(&drop_in.path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(format!("Cannot remove {}: {e}", drop_in.path.display()));
+    }
     let _ = std::fs::remove_dir(drop_in.path.parent().expect("a drop-in sits in a directory"));
+    Ok(())
 }
 
 fn apply(host: &Host, plan: &Plan) -> Result<(), String> {
@@ -200,7 +205,7 @@ fn apply(host: &Host, plan: &Plan) -> Result<(), String> {
             return Err(format!("{error}. Some settings were written before it stopped. Run agent service protect again, or agent service protect --undo to remove them."));
         }
         if !had_defaults {
-            remove(&plan.defaults);
+            remove(&plan.defaults).map_err(|left| format!("{error}. {left}. Run agent service protect --undo to remove it."))?;
         }
         return Err(format!("{error}. Nothing was changed."));
     }
@@ -312,7 +317,8 @@ fn undo(host: &Host, confirm: &mut dyn FnMut(&str) -> Option<bool>, say: &mut dy
         }
         None => return Err(NO_TERMINAL.into()),
     }
-    full.user.iter().for_each(remove);
+    let again = |error: String| format!("{error}. Memory protection is still partly on. Run agent service protect --undo again.");
+    full.user.iter().try_for_each(remove).map_err(again)?;
     let _ = host.run("systemctl", &["--user", "daemon-reload"]);
     if !system.is_empty() {
         // The units whose drop-in goes take their default score back now.
@@ -320,7 +326,7 @@ fn undo(host: &Host, confirm: &mut dyn FnMut(&str) -> Option<bool>, say: &mut dy
         sudo(host, &privileged(host, &system, &oom_units, true))
             .map_err(|error| format!("{error}. Your own drop-ins are removed and the system ones are kept. Run agent service protect --undo again."))?;
     }
-    remove(&full.defaults);
+    remove(&full.defaults).map_err(again)?;
     let _ = host.run("systemctl", &["--user", "daemon-reload"]);
     say("Memory protection is off: the drop-ins are removed.".into());
     Ok(())
@@ -457,6 +463,32 @@ mod tests {
         assert!(!installed(&host));
         let (result, said, _) = told(&host, UNDO, &[]);
         assert_eq!((result, said.last().map(String::as_str)), (Ok(()), Some("No memory protection of agent service protect is installed. Nothing was changed.")));
+    }
+
+    #[test]
+    fn system_files_stay_readable_under_a_strict_umask_and_a_failed_removal_is_reported() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("protect-modes");
+        let host = scratch.host(Manager::Systemd);
+        scratch.install(&host);
+        let script = privileged(&host, &plan(&host, &[]).system.iter().collect::<Vec<_>>(), &[], false);
+        #[allow(clippy::disallowed_methods)]
+        let written = std::process::Command::new("/bin/sh").args(["-c", &format!("umask 077\n{script}")]).status().unwrap();
+        assert!(written.success());
+        let file = system(&scratch, "user@1000.service");
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&file), mode(file.parent().unwrap())), (0o644, 0o755));
+
+        assert_eq!(told(&host, YES, &[]).0, Ok(()));
+        let own = &plan(&host, &[]).user[0].path;
+        let dir = own.parent().unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignores the mode, so there is nothing to observe.
+        if std::fs::write(dir.join("probe"), "").is_err() {
+            let error = told(&host, UNDO, &[]).0.unwrap_err();
+            assert!(error.contains("Cannot remove") && error.contains("--undo again") && own.exists(), "{error}");
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]

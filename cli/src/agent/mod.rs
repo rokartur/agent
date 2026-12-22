@@ -1024,19 +1024,10 @@ impl Agent {
                 self.collect_searches(&mut queued, emit)?;
                 let indices = self.append_queued(&mut queued, emit);
                 if queued.is_empty() {
-                    // Every file edited this prompt, so a fix round that leaves a failing file alone still sees it fail.
-                    let failures = self.run_edit_hooks(self.edited.clone(), emit);
-                    if failures.is_empty() || self.abort.load(Ordering::Relaxed) {
-                        return Ok(answer);
+                    if self.edits_need_a_fix(&mut fix_rounds, emit)? {
+                        continue;
                     }
-                    fix_rounds += 1;
-                    let (message, retry) = edit_hooks::report(&failures, fix_rounds);
-                    if !retry {
-                        emit(Event::Notice(message.lines().next().unwrap_or_default().into()));
-                        return Ok(answer);
-                    }
-                    self.push(json!({"role": "user", "content": [{"type": "text", "text": message}]}))?;
-                    continue;
+                    return Ok(answer);
                 }
                 self.record(json!({"type":"message","message":{"role":"user","content":queued},"steered":indices}))?;
                 continue;
@@ -1076,6 +1067,10 @@ impl Agent {
             let queued = self.push_tool_results(results, stopped, emit)?;
             // Do not swallow steering, a concurrent result or a timer that already fired during this batch.
             if scheduled && !stopped && !queued && !collected && self.pending_searches.is_empty() && self.crons.lock().unwrap().has_wakeup() {
+                // The turn the wakeup starts forgets these edits, so their hooks run now.
+                if self.edits_need_a_fix(&mut fix_rounds, emit)? {
+                    continue;
+                }
                 self.yielded_to_wakeup = true;
                 return Ok(answer);
             }
@@ -1084,6 +1079,23 @@ impl Agent {
                 return Ok(answer);
             }
         }
+    }
+
+    /// Runs the edit hooks at the end of a turn; true once their failures are in the history for the model to fix.
+    fn edits_need_a_fix(&mut self, fix_rounds: &mut usize, emit: &mut dyn FnMut(Event)) -> Result<bool, String> {
+        // Every file edited this prompt, so a fix round that leaves a failing file alone still sees it fail.
+        let failures = self.run_edit_hooks(self.edited.clone(), emit);
+        if failures.is_empty() || self.abort.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        *fix_rounds += 1;
+        let (message, retry) = edit_hooks::report(&failures, *fix_rounds);
+        if !retry {
+            emit(Event::Notice(message.lines().next().unwrap_or_default().into()));
+            return Ok(false);
+        }
+        self.push(json!({"role": "user", "content": [{"type": "text", "text": message}]}))?;
+        Ok(true)
     }
 
     /// Steering and finished background work, taken after each tool batch and at turn end.

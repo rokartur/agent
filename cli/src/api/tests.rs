@@ -1455,6 +1455,25 @@ fn missing_accounts_and_accounts_without_model_access_offer_different_remedies()
 }
 
 #[test]
+fn cached_usage_comes_from_an_account_that_serves_the_model() {
+    let home = std::env::temp_dir().join(format!("agent-model-usage-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    client.reload(["a", "b"].map(|name| Account { provider: "anthropic".into(), name: name.into(), secret: Secret::ApiKey("fixture".into()) }).into());
+    let model = |id: &str, account: &str| Model { provider: "anthropic".into(), id: id.into(), accounts: vec![account.into()], ..Model::default() };
+    *client.catalog.write().unwrap() = vec![model("first", "a"), model("second", "b")].into();
+    {
+        let mut state = client.state.lock().unwrap();
+        state.current.insert("anthropic".into(), "a".into());
+        for (name, used) in [("a", 10.0), ("b", 70.0)] {
+            state.usage.insert(format!("anthropic/{name}"), (Instant::now(), Some(accounts::Usage { five_hour: None, seven_day: used, resets_at: None, windows: Vec::new(), accounts: 1 })));
+        }
+    }
+    let used = |id: &str| client.model_usage(id).unwrap().seven_day;
+    assert_eq!((used("first"), used("second")), (10.0, 70.0));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn an_incomplete_provider_list_keeps_the_last_complete_model_cache() {
     let home = std::env::temp_dir().join(format!("agent-cache-guard-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();

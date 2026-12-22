@@ -241,7 +241,7 @@ impl App {
             }
             Msg::FreshPrompt(prompt) => {
                 self.accepts_follow_ups = true;
-                self.stream.turn_start(Some(&prompt), None, &[]);
+                self.stream.fresh_prompt(&prompt);
             }
             Msg::HandedOff(prompt) => {
                 self.entries.truncate(self.header_len);
@@ -658,7 +658,14 @@ impl App {
                 let took = started.elapsed();
                 (usage, took, self.spent.time + took)
             });
-            if cancelled || result.is_err() || background || !self.queued_commands.is_empty() || !self.steering.lock().unwrap().is_empty() || !self.follow_ups.lock().unwrap().is_empty() {
+            if cancelled
+                || result.is_err()
+                || background
+                || !self.queued_commands.is_empty()
+                || !self.deferred_commands.is_empty()
+                || !self.steering.lock().unwrap().is_empty()
+                || !self.follow_ups.lock().unwrap().is_empty()
+            {
                 self.cancel_move_proposal();
             } else {
                 self.stream.finish_proposal(true);

@@ -2,7 +2,7 @@
 //! Re-enumerating on read enforces the current ignore rules, even for a stale selection.
 use super::*;
 use crate::agent::permissions::{self, Verdict};
-use crate::move_thread::{excluded, git_command};
+use crate::move_thread::{excluded, git_command, listing_command};
 use std::fs::{self, File};
 use std::io::Read;
 use std::process::Stdio;
@@ -13,7 +13,7 @@ const MAX_NAMES: usize = 768 * 1024;
 const MAX_SCAN: usize = 4 * 1024 * 1024;
 const PREVIEW: u64 = 256 * 1024;
 const MAX_BYTES: u64 = 1024 * 1024;
-const DENIED: &str = "That file is unavailable for remote preview. Check Read permissions, ignore rules and the project folder.";
+pub(super) const DENIED: &str = "That file is unavailable for remote preview. Check Read permissions, ignore rules and the project folder.";
 const UNTRUSTED: &str = "Remote files require a trusted project. Review the project on its host before granting trust.";
 const FAILED: &str = "Cannot list files in this project. Check its permissions and ignore rules on the host.";
 
@@ -148,12 +148,12 @@ impl Folder<'_> {
         }
         let mut listing = Listing::default();
         if cwd.ancestors().any(|dir| dir.join(".git").symlink_metadata().is_ok()) {
-            let mut files = git_command(cwd);
+            let mut files = listing_command(cwd);
             files.args(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."]);
             let (names, cut) = scan(&mut files)?;
             listing.truncated = cut;
             self.include(&mut listing, &names);
-            if include_changes && let Ok((changes, cut)) = scan(git_command(cwd).args(["status", "--porcelain=v1", "--untracked-files=all", "--no-renames", "-z", "--", "."])) {
+            if include_changes && let Ok((changes, cut)) = scan(listing_command(cwd).args(["status", "--porcelain=v1", "--untracked-files=all", "--no-renames", "-z", "--", "."])) {
                 let prefix = git_command(cwd).args(["rev-parse", "--show-prefix"]).output().ok().filter(|output| output.status.success()).and_then(|output| String::from_utf8(output.stdout).ok());
                 if let Some(prefix) = prefix {
                     listing.truncated |= cut;

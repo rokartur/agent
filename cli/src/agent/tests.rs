@@ -78,6 +78,8 @@ fn serialize_matches_pi_format() {
         json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "a.rs"}]}),
     ];
     assert_eq!(serialize(&messages), "[User]: fix it\n\n[Assistant]: ok\n\n[Assistant tool calls]: Bash(command=\"ls\")\n\n[Tool result]: a.rs");
+    let answer = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": [{"type": "text", "text": "Blue"}, {"type": "text", "text": "/tmp/plan.png"}, {"type": "image", "source": {}}]}]});
+    assert_eq!(serialize(&[answer]), "[Tool result]: Blue\n/tmp/plan.png");
 }
 
 #[test]
@@ -2062,6 +2064,14 @@ fn nested_import_approval_reloads_before_retry_and_sources_resume_without_grants
     agent.instructions.lock().unwrap().begin_batch();
     let (msg, failed) = write(&mut agent);
     assert!(failed && msg.contains("approved marker") && !file.exists(), "{msg}");
+    {
+        // A `cd` between two calls of one batch leaves the second still waiting for what it uncovers.
+        let mut moved = prompt::Instructions::default();
+        moved.begin_batch();
+        moved.reset_workspace();
+        moved.nested.extend(agent.instructions.lock().unwrap().nested.iter().cloned());
+        assert!(moved.awaiting_delivery(&file));
+    }
     let (read, failed) = agent.run_tool("r", "Read", &json!({"paths":["missing/SKILL.md","SKILL.md"]}), &[], &mut |_| {});
     assert!(!failed && read.contains("manual marker"));
     agent.push_tool_results(vec![json!({"type":"tool_result","tool_use_id":"t","content":msg}), json!({"type":"tool_result","tool_use_id":"r","content":read})], false, &mut |_| {}).unwrap();
@@ -2297,6 +2307,37 @@ fn read_pages_anchored_rows_and_returns_the_image_as_a_block() {
     assert_eq!(content[1]["source"]["media_type"], "image/png");
     drop(agent);
     std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_hooks_run_before_a_turn_yields_to_a_wakeup() {
+    let (home, cwd) = git_work("agent-wakeup-hooks");
+    std::fs::create_dir_all(cwd.join(".agents")).unwrap();
+    std::fs::write(cwd.join(".agents/edit-hooks.json"), r#"{"onStop": {"*.txt": "echo bad format; exit 1"}}"#).unwrap();
+    let edit = anthropic_reply(Some(("toolu_edit", "Write", json!({"file_path":"new.txt","content":"x"}))));
+    let wakeup = anthropic_reply(Some(("toolu_wakeup", "ScheduleWakeup", json!({"delay_seconds":600,"prompt":"check"}))));
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &edit), (200, &wakeup), (200, &anthropic_reply(None))]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-sonnet-9".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-sonnet-9"));
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    settings.trusted_projects = vec![prompt::trust_root(&cwd).display().to_string()];
+    let session = Session::start(&home.join("sessions"), true, &cwd, "claude-sonnet-9").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    agent.auto_compact = false;
+    agent.interactive = true;
+    agent.model = "claude-sonnet-9".into();
+    agent.tools = agent.tool_schemas();
+    agent.prompt("edit, then wait", &mut |_| {}).unwrap();
+    let bodies: Vec<Value> = requests.try_iter().map(|(_, _, body)| body).collect();
+    // The hook never passes: the edit, the wakeup and three fix rounds.
+    assert_eq!(bodies.len(), 5);
+    assert!(bodies[2]["messages"].to_string().contains("bad format"));
+    assert!(agent.crons.lock().unwrap().has_wakeup());
+    std::fs::remove_dir_all(&home).ok();
 }
 
 #[test]

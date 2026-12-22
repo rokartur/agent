@@ -466,6 +466,14 @@ impl Stream {
         self.push(start);
     }
 
+    /// The prompt a turn already under way sends in its new session. Every window shows it, the one that started the
+    /// turn too, and that one stays the turn's window.
+    pub fn fresh_prompt(&mut self, prompt: &str) {
+        let window = self.typing_window;
+        self.turn_start(Some(prompt), None, &[]);
+        self.typing_window = window;
+    }
+
     pub fn turn_end(&mut self, cancelled: bool, error: Option<&str>, background: bool, stats: Option<(crate::api::Usage, std::time::Duration, std::time::Duration)>) {
         self.typing_window = None;
         let stop_reason = self.turn.stop_reason(cancelled);
@@ -605,6 +613,7 @@ mod tests {
         let (observer, others) = Watcher::fake(2);
         stream.watch(observer, None);
         stream.turn_start(Some("push"), Some(1), &[]);
+        stream.fresh_prompt("push");
         stream.notify_window("Fruit ready");
         assert_eq!(received(&lines).last().unwrap()["push"], "Fruit ready");
         assert!(received(&others).iter().all(|line| line.get("push").is_none()));

@@ -21,7 +21,7 @@ const BAD_IMAGE: &str = "Attach a valid PNG, JPEG, GIF or WebP image with its co
 const BAD_ANSWER: &str = "Review the answer and its files on each question, then submit it again.";
 const EXPIRED: &str = "This upload is no longer available on this connection. Attach the file again.";
 const PRIVATE: &str = "Private sessions accept images and up to 1 MiB of UTF-8 text across all answers. Remove the file or choose a smaller text file.";
-const PRIVATE_IMAGE: &str = "Private sessions accept images up to 3.75 MiB. Attach a smaller image.";
+const PRIVATE_IMAGE: &str = "Private sessions accept images up to 3.75 MiB and 3000 px a side. Attach a smaller image.";
 const INLINE_IMAGE: usize = (5 << 20) / 4 * 3;
 const NO_MEMORY: &str = "Not enough memory to attach this file. Remove a file and try again.";
 
@@ -134,8 +134,9 @@ impl Upload {
             return Ok(());
         }
         let bytes = self.storage.read(self.info.size)?;
-        if saved && image::dimensions(&bytes).is_some_and(|(w, h)| w.max(h) > 3000) {
-            return Ok(());
+        if image::dimensions(&bytes).is_some_and(|(w, h)| w.max(h) > image::MAX_IMAGE_SIDE) {
+            // Every later request sends the image again, and once it holds many images the provider refuses this one.
+            return if saved { Ok(()) } else { Err(PRIVATE_IMAGE.into()) };
         }
         let mut data = String::new();
         data.try_reserve_exact(bytes.len().div_ceil(3) * 4).map_err(|_| NO_MEMORY)?;

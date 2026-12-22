@@ -508,6 +508,10 @@ fn git_offers_diffs_only_for_files_still_listed_in_the_checkout() {
         let diff = run(app, command);
         assert!(diff["result"]["text"].as_str().unwrap().contains("+two"));
         assert!(!diff.to_string().contains("never-include-this"));
+        app.settings.permissions.deny.push("Read(a file.txt)".into());
+        assert!(!run(app, "/git").to_string().contains("a file.txt"));
+        assert!(run(app, command)["error"].as_str().unwrap().contains("Read permissions"));
+        app.settings.permissions.deny.clear();
         std::fs::write(path, "one\n").unwrap();
         assert!(run(app, command)["error"].is_string());
         assert!(run(app, "/git diff [\"/tmp\",\"outside\"]")["error"].is_string());

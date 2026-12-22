@@ -217,6 +217,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn an_owner_only_file_is_new_writable_and_replaces_another() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("agent-owner-only-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, temp) = (dir.join("kept.txt"), dir.join("pending"));
+        std::fs::write(&path, "before").unwrap();
+        let mut file = create_owner_only(&temp).unwrap();
+        file.write_all(b"after").unwrap();
+        drop(file);
+        assert_eq!(create_owner_only(&temp).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        let access = |path: &std::path::Path| String::from_utf8_lossy(&command("icacls").arg(path).output().unwrap().stdout).into_owned();
+        assert!(!access(&temp).contains("(I)"), "{}", access(&temp));
+        replace_with(&path, &temp).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after");
+        assert!(access(&path).contains("(I)"), "{}", access(&path));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn private_dir_refuses_a_file_in_its_place() {
         let path = std::env::temp_dir().join(format!("agent-private-file-{}", std::process::id()));
         std::fs::write(&path, "").unwrap();
