@@ -140,12 +140,14 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
   await expect
     .poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 3))
     .toEqual(["environment", "newer", "workspace"]);
-  await expect.poll(() => prefs(home).sidebar.threadDetailsItems).toMatchObject({
-    newer: false,
-    environment: true,
-    usage: false,
-    machineLoad: false,
-  });
+  await expect
+    .poll(() => prefs(home).sidebar.threadDetailsItems)
+    .toMatchObject({
+      newer: false,
+      environment: true,
+      usage: false,
+      machineLoad: false,
+    });
 });
 
 test("CHAT-81 CHAT-82: recorded limits beside the context ring and live detail rows, without empty placeholders", async ({
