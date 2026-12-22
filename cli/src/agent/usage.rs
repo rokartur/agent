@@ -121,8 +121,36 @@ impl ModelTotal {
 /// Tokens per local day, cache reads and writes included, keyed by `local_day`.
 pub type Days = HashMap<u32, u64>;
 
+/// Tool calls can overlap and run inside a turn. Their sum is not additional time on tasks.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Timing {
+    pub task_ms: u64,
+    pub tool_ms: u64,
+}
+
+impl Timing {
+    fn add(&mut self, tool: bool, ms: u64) {
+        let field = if tool { &mut self.tool_ms } else { &mut self.task_ms };
+        *field = field.saturating_add(ms);
+    }
+
+    pub fn summary(self) -> Option<String> {
+        if self == Self::default() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for (label, ms) in [("Task time", self.task_ms), ("Tool time", self.tool_ms)] {
+            if ms != 0 {
+                parts.push(if ms < 1000 { format!("{label}: {ms}ms") } else { format!("{label}: {}.{:03}s", ms / 1000, ms % 1000) });
+            }
+        }
+        Some(parts.join(" · "))
+    }
+}
+
 #[derive(Default)]
 pub struct Totals {
+    pub timing: [Timing; SCOPES.len()],
     pub scopes: [Vec<ModelTotal>; SCOPES.len()],
     pub days: Days,
     pub periods: Box<[Period; 3]>,
@@ -131,6 +159,7 @@ pub struct Totals {
 /// Local calendar ranges for Settings → Stats, accumulated during the same log scan as /usage.
 #[derive(Default)]
 pub struct Period {
+    pub timing: Timing,
     pub models: BTreeMap<String, Usage>,
     pub daily: BTreeMap<u32, BTreeMap<String, u64>>,
     pub sessions: usize,
@@ -141,6 +170,7 @@ pub struct Period {
 /// One pass, since the sessions directory can hold a gigabyte.
 pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
     let mut by_model: [BTreeMap<String, ModelTotal>; SCOPES.len()] = Default::default();
+    let mut timing = [Timing::default(); SCOPES.len()];
     let mut days = Days::new();
     let mut periods = Box::<[Period; 3]>::default();
     let starts = [0, local_day(now_ms.saturating_sub(6 * DAY_MS) / 1000), local_day(now_ms.saturating_sub(29 * DAY_MS) / 1000)];
@@ -148,7 +178,29 @@ pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
     for path in files.flatten().map(|file| file.path()) {
         let current = path.file_stem().is_some_and(|stem| stem == session_id);
         let mut spans = [(u64::MAX, 0); 3];
-        for (model, request, timestamp) in records(&path, 0).0 {
+        let scopes = |timestamp: u64| {
+            let age = now_ms.saturating_sub(timestamp);
+            [current, timestamp != 0 && age < DAY_MS, timestamp != 0 && age < 7 * DAY_MS, true]
+        };
+        // Old timing records have no timestamp. Include them only in Session and All.
+        let (requests, _) = records(
+            &path,
+            0,
+            Some(&mut |tool, ms, timestamp| {
+                for (sum, inside) in timing.iter_mut().zip(scopes(timestamp)) {
+                    if inside {
+                        sum.add(tool, ms);
+                    }
+                }
+                let day = if timestamp == 0 { 0 } else { local_day(timestamp / 1000) };
+                for (i, period) in periods.iter_mut().enumerate() {
+                    if i == 0 || (day != 0 && day >= starts[i]) {
+                        period.timing.add(tool, ms);
+                    }
+                }
+            }),
+        );
+        for (model, request, timestamp) in requests {
             let day = local_day(timestamp / 1000);
             let tokens = request.usage.context_tokens();
             *days.entry(day).or_default() += tokens;
@@ -162,8 +214,7 @@ pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
                 period.models.entry(model.clone()).or_default().add(request.usage);
                 *period.daily.entry(day).or_default().entry(model.clone()).or_default() += tokens;
             }
-            let age = now_ms.saturating_sub(timestamp);
-            for (scope, inside) in by_model.iter_mut().zip([current, age < DAY_MS, age < 7 * DAY_MS, true]) {
+            for (scope, inside) in by_model.iter_mut().zip(scopes(timestamp)) {
                 if inside {
                     add(scope, &model, request);
                 }
@@ -176,7 +227,7 @@ pub fn totals(dir: &Path, session_id: &str, now_ms: u64) -> Totals {
             }
         }
     }
-    Totals { scopes: by_model.map(|scope| scope.into_values().collect()), days, periods }
+    Totals { timing, scopes: by_model.map(|scope| scope.into_values().collect()), days, periods }
 }
 
 /// The local date of `unix` seconds as YYYYMMDD.
@@ -193,7 +244,7 @@ pub fn session_totals(path: &Path) -> Vec<ModelTotal> {
 /// `session_totals` of the records after byte `from`, with the offset to read from next time: a turn appends to the file.
 pub fn session_totals_from(path: &Path, from: u64) -> (Vec<ModelTotal>, u64) {
     let mut by_model = BTreeMap::new();
-    let (records, read) = records(path, from);
+    let (records, read) = records(path, from, None);
     for (model, request, _) in records {
         add(&mut by_model, &model, request);
     }
@@ -206,7 +257,7 @@ fn add(by_model: &mut BTreeMap<String, ModelTotal>, model: &str, request: Reques
 }
 
 /// (model, request, timestamp) of each `usage` record after byte `from` of a session file, and the offset behind the last whole line; none when it cannot be read.
-fn records(path: &Path, from: u64) -> (Vec<(String, Request, u64)>, u64) {
+fn records(path: &Path, from: u64, mut timing: Option<&mut dyn FnMut(bool, u64, u64)>) -> (Vec<(String, Request, u64)>, u64) {
     use std::io::{Read, Seek, SeekFrom};
     let mut text = String::new();
     let read = std::fs::File::open(path).and_then(|mut file| {
@@ -221,9 +272,19 @@ fn records(path: &Path, from: u64) -> (Vec<(String, Request, u64)>, u64) {
     let whole = text.rfind('\n').map_or(0, |end| end + 1);
     let mut records = Vec::new();
     // Skips the JSON parse of the far more common message lines; serde_json writes keys without spaces.
-    for line in text[..whole].lines().filter(|line| line.contains(r#""type":"usage""#)) {
+    for line in text[..whole].lines() {
+        let usage = line.contains(r#""type":"usage""#);
+        if !(usage || timing.is_some() && (line.contains(r#""type":"spent""#) || line.contains(r#""type":"tool_time""#))) {
+            continue;
+        }
         let Ok(entry) = serde_json::from_str::<Value>(line) else { continue };
         if entry["type"] != "usage" {
+            if let Some(record) = timing.as_mut()
+                && let Some(kind @ ("spent" | "tool_time")) = entry["type"].as_str()
+                && let Some(ms) = entry["ms"].as_u64()
+            {
+                record(kind == "tool_time", ms, entry["timestamp"].as_u64().unwrap_or_default());
+            }
             continue;
         }
         let model = entry["model"].as_str().unwrap_or("unknown").to_string();
@@ -259,6 +320,24 @@ mod tests {
     }
 
     #[test]
+    fn timing_scopes_keep_undated_records_out_of_recent_periods_and_ignore_partial_lines() {
+        let dir = std::env::temp_dir().join(format!("agent-657-timing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 100 * DAY_MS;
+        let old = json!({"type":"tool_time","ms":40});
+        let recent = json!({"type":"tool_time","timestamp":now,"ms":55});
+        let task = json!({"type":"spent","timestamp":now-2*DAY_MS,"ms":1750});
+        std::fs::write(dir.join("cur.jsonl"), format!("{old}\n{task}\n{recent}")).unwrap();
+        std::fs::write(dir.join("other.jsonl"), format!("{recent}\n")).unwrap();
+        let report = totals(&dir, "cur", now);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(report.timing.map(|t| (t.task_ms, t.tool_ms)), [(1750, 40), (0, 55), (1750, 55), (1750, 95)]);
+        assert_eq!(report.periods[0].timing, report.timing[3]);
+        assert_eq!(report.periods[1].timing, report.timing[2]);
+        assert_eq!(report.timing[0].summary().unwrap(), "Task time: 1.750s · Tool time: 40ms");
+    }
+
+    #[test]
     fn sums_usage_records_per_model_for_each_scope() {
         let dir = std::env::temp_dir().join(format!("agent-usage-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -270,7 +349,7 @@ mod tests {
             std::fs::write(dir.join(format!("{name}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
         }
 
-        let Totals { scopes: [session, day, week, all], days, periods } = totals(&dir, "cur", now);
+        let Totals { scopes: [session, day, week, all], days, periods, .. } = totals(&dir, "cur", now);
         assert_eq!(periods[1].models["opus"].input, 30);
         assert_eq!(periods[2].models["opus"].input, 70);
         assert_eq!(periods[0].sessions, 2);

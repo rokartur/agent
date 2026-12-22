@@ -5,6 +5,7 @@ mod client;
 mod cmux;
 mod commands;
 mod complete;
+mod controls;
 mod diff;
 mod editor;
 mod effort;
@@ -46,7 +47,9 @@ mod worker;
 mod workflow_panels;
 
 pub use client::{Ending, Fullscreen, Target, attach, confirm, ctrl_c_within, notice};
-pub use wire::{PROTOCOL, Place, SILENCE};
+pub(crate) use controls::privacy::{conversation_text, transfer_secret};
+pub(crate) use controls::workspace_access;
+pub use wire::{LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -75,7 +78,7 @@ use crate::agent::skill_usage;
 use crate::agent::subagent::{Run, Runs};
 use crate::agent::usage::{self, ModelTotal, tokens};
 use crate::agent::workflow::{self, StepStatus, Workflow};
-use crate::agent::{self, Agent, Event, FileChange, Opened, RestoredFiles, RewindPoint, Session, SessionInfo, Spent};
+use crate::agent::{self, Agent, Event, FileChange, Opened, PromptDisplay, RestoredFiles, RewindPoint, Session, SessionInfo, Spent};
 use crate::api::accounts::Policy;
 use crate::api::models::{self, Model};
 use crate::api::oauth::Tokens;
@@ -149,6 +152,7 @@ const PROMPT_LEAD: Style = Style::rgb(0xffffff).bold();
 
 enum Msg {
     Attached(server::Client),
+    StopSession(server::StopSession),
     /// A terminal event from the client with this id.
     Input(u64, Input),
     /// An image from the client's computer: its clipboard's after Ctrl+V, or a dropped file with the `paste` that named it.
@@ -176,13 +180,31 @@ enum Msg {
     Detached(u64),
     /// A window attached for events, with the server pid and seq it saw last when it reconnects.
     Watching(server::Watcher, Option<(u64, u64)>),
+    /// An operation addressed to the session host. Its reply is private to the issuing window.
+    WindowControl(controls::Request, Value),
+    WindowOption(controls::Choice),
+    WindowCleared(String),
+    WindowResult(controls::Request, Result<Value, String>),
+    WindowSave(controls::Request, Result<Box<controls::PreparedWrite>, String>),
+    WindowTransfer(Value),
+    WindowWorktrees {
+        client: u64,
+        ticket: u64,
+        listing: Box<WorktreesPanel>,
+    },
+    CheckoutChanged,
     /// A window's prompt as ACP content blocks.
-    WindowPrompt(u64, Value),
+    WindowPrompt {
+        client: u64,
+        id: Option<u64>,
+        blocks: Value,
+    },
     WindowCancel,
     /// /move ended: the computer the thread went to, or why it stays.
     Moved(String, Result<(), String>),
     /// A window's answer to the waiting request `request`, shaped as ACP's result.
     WindowAnswer {
+        client: u64,
         request: String,
         result: Value,
     },
@@ -197,11 +219,13 @@ enum Msg {
     ModelSettled {
         model: Result<(String, Option<String>), String>,
         failures: Vec<String>,
+        restored_effort: Option<String>,
     },
     Resumed {
         id: String,
         path: Option<String>,
         messages: Vec<Value>,
+        context_tokens: u64,
         spent: Spent,
         notice: Option<String>,
         /// Provider to the account id that served the session's last reply.
@@ -217,6 +241,8 @@ enum Msg {
     },
     /// /handoff wrote the first prompt of the fresh session it starts.
     HandedOff(String),
+    /// /handoff and /plan implement start a turn after replacing the previous history.
+    FreshPrompt(String),
     LoginFinished {
         provider: &'static str,
         /// The exchange's cancel flag, which tells it apart from a newer /login.
@@ -247,6 +273,9 @@ enum Msg {
     ModesFetched(Result<(), String>),
     /// A plugin set its status or exited: redraw the footer and /plugins.
     PluginsChanged,
+    /// A terminal command's result belongs to its transcript, never to the shared event stream.
+    PluginReply(String),
+    PluginUpdated(String),
     /// An MCP server connected, failed or exited: redraw /mcp.
     McpChanged,
     Transcribed(Result<String, String>),
@@ -265,7 +294,8 @@ enum Msg {
     /// `entry` is where the rewound prompt sits on screen; None redraws from `messages`.
     Rewound {
         messages: Vec<Value>,
-        files: Option<RestoredFiles>,
+        context_tokens: u64,
+        note: String,
         entry: Option<usize>,
         scope: RewindScope,
     },
@@ -280,8 +310,10 @@ enum Msg {
 }
 
 enum Command {
+    /// Session operations have a private reply, never a synthetic turn.
+    Window(controls::Request, controls::Work),
     /// The prompt text and the image blocks pasted into it.
-    Prompt(String, Vec<Value>),
+    Prompt(String, Vec<Value>, Option<PromptDisplay>),
     /// `!cmd` typed by the user; `keep` adds its output to the next prompt.
     Bash {
         command: String,
@@ -292,6 +324,7 @@ enum Command {
     Handoff(Option<String>),
     /// New settings; the worker settles their model and answers with Msg::ModelSettled.
     Apply(Box<Settings>),
+    ReloadInstructions(Box<Settings>),
     Clear,
     /// Starts a fresh conversation with this prompt.
     Fresh(String),
@@ -334,7 +367,10 @@ enum Command {
     Changes,
     Context,
     /// /reload with the UI's settings: installs a newer release, then answers with Msg::Reload.
-    Reload(Box<Settings>),
+    Reload {
+        settings: Box<Settings>,
+        trust_for_run: Option<PathBuf>,
+    },
 }
 
 const MENU_ROWS: [usize; 5] = [4, 6, 8, 10, 12];
@@ -538,6 +574,8 @@ struct App {
     editor: Editor,
     commands: Sender<Command>,
     working: Option<Instant>,
+    /// Session switches also use `working`, but cannot accept messages for either conversation yet.
+    accepts_follow_ups: bool,
     /// Esc came before any answer, so the turn's end puts the prompt back into the editor.
     retract: bool,
     recording: Option<voice::Recording>,
@@ -572,6 +610,7 @@ struct App {
     scroll: usize,
     home: PathBuf,
     settings: Settings,
+    trust_for_run: Option<PathBuf>,
     ultracode: bool,
     effort_source: &'static str,
     base_effort: (String, &'static str),
@@ -594,10 +633,16 @@ struct App {
     /// Columns the git sidebar took in the last frame, its separator included.
     git_sidebar_shown: usize,
     plugins: crate::plugins::Plugins,
+    instructions: Arc<Mutex<crate::agent::prompt::Instructions>>,
     mcp: crate::mcp::Mcp,
     steering: crate::agent::Steering,
     /// Slash commands, `!bash` and prompts with pasted images typed while the agent works, with those images; they run one by one once it is idle.
-    queued_commands: VecDeque<(String, Vec<Value>)>,
+    queued_commands: VecDeque<crate::agent::PendingInput>,
+    /// A window is changing the live session on the worker. New turns wait until the UI has caught up.
+    pending_control: Option<controls::Request>,
+    turn_limit: Option<controls::Limit>,
+    window_jobs: HashMap<u64, (u64, String)>,
+    window_sessions: controls::WindowSessions,
     /// Worker commands picked mid-turn, like a worktree or session from a panel; the worker is busy until the turn ends.
     deferred_commands: VecDeque<Command>,
     abort: Arc<AtomicBool>,
@@ -691,6 +736,14 @@ struct App {
     stream: stream::Stream,
     /// The window whose prompt is being submitted, so the turn it starts names it.
     prompted_by: Option<u64>,
+    catalog_ready: bool,
+}
+
+/// Session options that still need to be checked against this host's live catalog.
+#[derive(Default)]
+pub struct ResumeOptions {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// What the TUI needs besides the agent itself.
@@ -698,6 +751,8 @@ pub struct Setup {
     pub home: PathBuf,
     /// With the command-line flags applied; /settings writes only the keys it changes to the file.
     pub settings: Settings,
+    /// Only a grant from --trust may follow this process across exec. Stored grants are reread.
+    pub trust_for_run: Option<PathBuf>,
     pub thinking_flag: bool,
     pub prompt: Option<String>,
     /// `--resume` without an id: start with the /resume list open.
@@ -715,7 +770,7 @@ pub struct Setup {
 /// Runs the session for the terminals that attach on `socket`, until one quits or it idles unattached past
 /// `unload_idle_sessions_after_minutes`. `model_lists` is the startup load of the account model lists; the worker
 /// settles the model on it before its first command. Returns the server to exec after /reload.
-pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, socket: &Path) -> Result<Option<std::process::Command>, String> {
+pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, resume: ResumeOptions, socket: &Path) -> Result<Option<std::process::Command>, String> {
     let prompt = setup.prompt.clone();
     let pick_session = setup.pick_session;
     let (events, inbox) = mpsc::channel();
@@ -730,7 +785,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
     app.mcp.on_change(move || {
         let _ = wake.send(Msg::McpChanged);
     });
-    spawn_worker(agent, app.settings.clone(), model_lists, command_inbox, events.clone());
+    spawn_worker(agent, app.settings.clone(), model_lists, resume, command_inbox, events.clone());
     if crate::update::enabled() {
         spawn_update(app.home.clone(), app.settings.update_channel.clone(), events.clone());
     }
@@ -769,10 +824,12 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, soc
         recording.cancel();
     }
     let _ = std::fs::remove_file(socket);
+    let _ = std::fs::remove_file(socket.with_extension("workspace-write"));
     crate::serve::remove_shown(&app.home);
     // No goodbye: the terminals see the connection drop and reconnect once the new server listens.
     if let Some(command) = reload {
         result?;
+        app.stream.reloading();
         let command = crate::handover::prepare(&app.home, command, &app.terminals, &app.subagents, &app.crons, &app.follow_ups, &app.first_session);
         return Ok(Some(command));
     }
@@ -816,6 +873,10 @@ fn enter(out: &mut Stdout) -> std::io::Result<()> {
     unsafe {
         libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH)
     };
+    setup_screen(out)
+}
+
+fn setup_screen(out: &mut impl std::io::Write) -> std::io::Result<()> {
     execute!(out, EnterAlternateScreen, EnableBracketedPaste, EnableMouseCapture, EnableFocusChange)?;
     // crossterm 0.29 answers Unsupported on Windows, whose console API reports keys without escape codes anyway.
     #[cfg(unix)]
@@ -888,9 +949,22 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         }
         match inbox.recv_timeout(wait) {
             Ok(msg) => {
-                app.handle(msg);
-                while let Ok(msg) = inbox.try_recv() {
-                    app.handle(msg);
+                // A paste queued immediately after the worker's reload reply belongs to this process.
+                // Check the restart conditions against the entire batch before committing to exec.
+                let mut reload = None;
+                for msg in std::iter::once(msg).chain(inbox.try_iter()) {
+                    if let Msg::Reload(command) = msg {
+                        reload = Some(command);
+                    } else {
+                        let stop = matches!(&msg, Msg::StopSession(_));
+                        app.handle(msg);
+                        if stop && app.quit {
+                            return Ok(());
+                        }
+                    }
+                }
+                if let Some(command) = reload {
+                    app.handle(Msg::Reload(command));
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -923,21 +997,23 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             app.hint = None;
         }
         // Steering typed after the turn's last check, e.g. while edit hooks ran, still needs a turn.
-        if app.working.is_none() && (!app.follow_ups.lock().unwrap().is_empty() || !app.steering.lock().unwrap().is_empty()) {
+        if app.working.is_none() && app.pending_control.is_none() && (!app.follow_ups.lock().unwrap().is_empty() || !app.steering.lock().unwrap().is_empty()) {
             app.start(Command::FollowUps);
         }
         if app.working.is_none()
+            && app.pending_control.is_none()
             && let Some(command) = app.deferred_commands.pop_front()
         {
             app.start(command);
         }
-        while app.working.is_none() && !app.queued_commands.is_empty() {
-            let (text, images) = app.queued_commands.pop_front().expect("checked non-empty above");
+        while app.working.is_none() && app.pending_control.is_none() && !app.queued_commands.is_empty() {
+            let (text, images, _) = app.queued_commands.pop_front().expect("checked non-empty above");
             // Images pasted into the editor meanwhile belong to the next prompt, so they sit out this one.
             let pasted = std::mem::replace(&mut app.images, images);
             app.submit(text, false);
             app.images = pasted;
         }
+        app.release_turn_limit();
         if app.quit {
             return Ok(());
         }
@@ -965,6 +1041,7 @@ impl App {
             editor: Editor::with_history(recent_prompts),
             commands,
             working: None,
+            accepts_follow_ups: false,
             retract: false,
             recording: None,
             transcribing: None,
@@ -989,6 +1066,7 @@ impl App {
             scroll: 0,
             home,
             settings,
+            trust_for_run: setup.trust_for_run,
             context_tokens: 0,
             last_usage: Usage::default(),
             session_usage: Vec::new(),
@@ -998,12 +1076,17 @@ impl App {
             git_sidebar: git_sidebar::GitSidebar::default(),
             git_sidebar_shown: 0,
             plugins: agent.plugins.clone(),
+            instructions: agent.instructions.clone(),
             mcp: agent.mcp.clone(),
             cwd: agent.cwd.clone(),
             path_matches: Default::default(),
             pull_requests: None,
             steering: agent.steering.clone(),
             queued_commands: VecDeque::new(),
+            pending_control: None,
+            turn_limit: None,
+            window_jobs: HashMap::new(),
+            window_sessions: Default::default(),
             deferred_commands: VecDeque::new(),
             abort: agent.abort.clone(),
             background_request: agent.background_request.clone(),
@@ -1065,10 +1148,22 @@ impl App {
             btw: None,
             stream: stream::Stream::new(agent.todos.clone()),
             prompted_by: None,
+            catalog_ready: false,
         };
+        if agent.started_by.is_some() {
+            app.stream.launch_limit = Some(match app.settings.permission_mode {
+                Mode::Ask => controls::Limit::Ask,
+                Mode::AcceptEdits => controls::Limit::AcceptEdits,
+                Mode::Auto => controls::Limit::Auto,
+                Mode::FullAccess => controls::Limit::FullAccess,
+            });
+        }
         app.load_skills_and_prompts();
         app.system("skills", format!("{} loaded", app.enabled_skills().count()));
         app.report_conflicts();
+        if agent.instructions.lock().unwrap().sources.iter().any(|row| row.status == crate::agent::prompt::SourceStatus::Pending) {
+            app.system("memory", "Review skipped imports in /memory → Instruction sources.");
+        }
         let levels = [("ponytail", modes::PONYTAIL_BANNER, app.settings.ponytail.clone()), ("caveman", modes::CAVEMAN_BANNER, app.settings.caveman.clone())];
         for (name, banner, level) in levels {
             if agent.modes.contains(banner) {
@@ -1093,8 +1188,9 @@ impl App {
             app.system("session", placed);
         }
         app.header_len = app.entries.len();
-        app.push_history(&agent.history.messages);
-        app.stream.reset(&app.session_id, &agent.history.messages, app.cwd.clone(), app.context_window());
+        let messages = agent.history.display_messages();
+        app.push_history(&messages);
+        app.replay_windows(&messages, agent.last_context_tokens);
         if let Some(notice) = agent.session.fork_notice() {
             app.system("session", notice);
         }
@@ -1161,9 +1257,23 @@ impl App {
     /// Apply in memory and on the worker. Return the previous settings for edits that should also be saved.
     fn apply_settings(&mut self, change: impl FnOnce(&mut Settings)) -> Settings {
         let old = self.settings.clone();
+        if let Some(reason) = self.stream.read_only() {
+            self.hint = Some((reason, Instant::now()));
+            return old;
+        }
         change(&mut self.settings);
+        if self.settings.permission_mode != old.permission_mode
+            && let Some(limit) = self.turn_limit.into_iter().chain(self.stream.permission_limit()).min()
+            && let Err(error) = limit.check(&self.settings.permission_mode.label().replace(' ', "-"))
+        {
+            self.settings.permission_mode = old.permission_mode;
+            self.push(Item::Error(error));
+        }
         if self.working.is_some() && (self.settings.model != old.model || self.settings.thinking != old.thinking) {
             self.system("settings", "Model and thinking changes apply from the next turn.");
+        }
+        if self.settings.permission_mode != old.permission_mode {
+            self.window_sessions.clear_permissions();
         }
         self.expanded = self.settings.expand_tools;
         if self.settings.syntax_theme != old.syntax_theme {
@@ -1186,9 +1296,11 @@ impl App {
             self.load_skills_and_prompts();
         }
         if sources_changed {
+            self.window_sessions.clear_documents();
             self.report_conflicts();
         }
         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
+        self.refresh_controls(None);
         old
     }
 

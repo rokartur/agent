@@ -17,7 +17,7 @@ impl App {
             None => {
                 // A closed menu forgets its listing, so typing `@` again sees files created since.
                 self.path_matches.take();
-                let mut commands = self.commands_without_skills();
+                let mut commands = self.commands_without_skills(self.plugins.commands());
                 let skills: Vec<_> = self
                     .enabled_skills()
                     .map(|skill| {
@@ -41,14 +41,14 @@ impl App {
         }
     }
 
-    pub(super) fn commands_without_skills(&self) -> Vec<(String, String)> {
+    pub(super) fn commands_without_skills(&self, plugins: Vec<(String, String)>) -> Vec<(String, String)> {
         let mut commands = self.slash_commands.clone();
         commands.extend(self.templates.iter().map(|template| (format!("prompt:{}", template.name), with_hint(&template.argument_hint, template.description.clone()))));
         commands.extend(self.settings.skill_profiles.keys().map(|profile| {
             let action = if self.settings.active_profiles.contains(profile) { "turn off" } else { "turn on" };
             (format!("profile:{profile}"), format!("{action} {}", self.profile_skills(profile)))
         }));
-        commands.extend(self.plugins.commands());
+        commands.extend(plugins);
         commands.extend(self.saved_workflows.iter().map(|saved| (saved.meta.name.clone(), saved.meta.description.clone())));
         commands
     }
@@ -67,15 +67,9 @@ impl App {
     /// Remove offers the added directories; add offers directories, led by the typed one once it ends in `/` so Enter can add it.
     pub(super) fn workspace_matches(&self, query: &str) -> Vec<(String, String)> {
         if self.editor.before_cursor().starts_with("/workspace remove ") {
-            let added = self.extra_dirs.iter().map(|dir| dir.display().to_string());
-            return added.filter(|dir| dir.starts_with(query)).map(|dir| (dir, String::new())).collect();
+            return added_directories(&self.extra_dirs, query);
         }
-        let mut dirs = Vec::new();
-        if query.ends_with('/') && crate::tools::hashline::resolve(&self.cwd, query).is_dir() {
-            dirs.push((query.to_string(), "this directory".to_string()));
-        }
-        dirs.extend(self.listed_paths(query).into_iter().filter(|(path, _)| path.ends_with('/')));
-        dirs
+        matching_directories(&self.cwd, query, self.listed_paths(query))
     }
 
     /// Redraws repeat every 80 ms while the agent works, so the listing runs once per typed query.
@@ -373,6 +367,20 @@ pub(super) fn matching_args(name: &str, arg: &str) -> Vec<(String, String)> {
         }
     }
     matches
+}
+
+pub(super) fn added_directories(extra_dirs: &[PathBuf], query: &str) -> Vec<(String, String)> {
+    let added = extra_dirs.iter().map(|dir| dir.display().to_string());
+    added.filter(|dir| dir.starts_with(query)).map(|dir| (dir, String::new())).collect()
+}
+
+pub(super) fn matching_directories(cwd: &Path, query: &str, entries: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut dirs = Vec::new();
+    if query.ends_with('/') && crate::tools::hashline::resolve(cwd, query).is_dir() {
+        dirs.push((query.to_string(), "this directory".to_string()));
+    }
+    dirs.extend(entries.into_iter().filter(|(path, _)| path.ends_with('/')));
+    dirs
 }
 
 /// Entries of the query's directory whose names start with its last part, directories first with a trailing `/`.

@@ -29,6 +29,7 @@ pub struct Peer {
     pub pid: u32,
     pub session: String,
     pub title: String,
+    pub private: bool,
     pub cwd: String,
     pub busy: bool,
     /// The address of the session that started this one with StartSession, or empty.
@@ -117,8 +118,13 @@ fn receive(stream: &Stream, follow_ups: &Mutex<Vec<FollowUp>>, subscribers: &Mut
 
 impl Inbox {
     /// Rewrites the card ListAgents reads; called when a turn starts and ends.
-    pub fn describe(&self, session: &str, first_session: &str, title: &str, cwd: &Path, busy: bool, started_by: Option<&str>) {
-        let card = json!({"pid": self.pid, "session": session, "first_session": first_session, "title": title, "cwd": cwd, "busy": busy, "started_by": started_by});
+    pub fn describe(&self, session: &str, first_session: &str, public_title: Option<&str>, cwd: &Path, busy: bool, started_by: Option<&str>) {
+        // This card and remote listings are files. A private session advertises its id to attach
+        // without leaving its user-supplied or generated title in either place.
+        let mut card = json!({"pid": self.pid, "session": session, "first_session": first_session, "title": public_title.unwrap_or_default(), "cwd": cwd, "busy": busy, "started_by": started_by});
+        if public_title.is_none() {
+            card["private"] = json!(true);
+        }
         let _ = std::fs::write(self.dir.join(format!("{}.json", self.pid)), card.to_string());
     }
 
@@ -148,6 +154,15 @@ impl Drop for Inbox {
 
 /// The other live sessions; cards of exited processes are removed.
 pub fn list(home: &Path) -> Vec<Peer> {
+    list_cards(home, false)
+}
+
+/// A CLI card represents a live process. ADE also advertises its saved, inactive threads.
+pub(crate) fn active(home: &Path) -> Vec<Peer> {
+    list_cards(home, true)
+}
+
+fn list_cards(home: &Path, active_only: bool) -> Vec<Peer> {
     let dir = dir(home);
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut peers = Vec::new();
@@ -165,12 +180,17 @@ pub fn list(home: &Path) -> Vec<Peer> {
         // ADE's card lists each of its threads, all behind its one socket.
         let socket = card["socket"].as_str().map_or_else(|| dir.join(format!("{pid}.sock")), PathBuf::from);
         let sessions = card["sessions"].as_array().cloned().unwrap_or_else(|| vec![card.clone()]);
+        let only_busy = active_only && card["sessions"].is_array();
         for card in sessions {
+            if only_busy && card["busy"] != true {
+                continue;
+            }
             let text = |key: &str| card[key].as_str().unwrap_or_default().to_string();
             peers.push(Peer {
                 pid,
                 session: text("session"),
                 title: text("title"),
+                private: card["private"] == true,
                 cwd: text("cwd"),
                 busy: card["busy"] == true,
                 started_by: text("started_by"),
@@ -234,10 +254,19 @@ mod tests {
         let home = std::env::temp_dir().join(format!("agent-peers-{}", std::process::id()));
         let follow_ups = Arc::new(Mutex::new(Vec::new()));
         let inbox = open(&home, &follow_ups).unwrap();
-        inbox.describe("abc123", "abc123", "api", Path::new("/repo"), true, None);
+        inbox.describe("abc123", "abc123", Some("api"), Path::new("/repo"), true, None);
         // list() skips this process, so build the peer as find would.
-        let peer =
-            Peer { pid: inbox.pid, session: "abc123".into(), title: "api".into(), cwd: "/repo".into(), busy: true, started_by: String::new(), first_session: String::new(), socket: inbox.socket() };
+        let peer = Peer {
+            pid: inbox.pid,
+            session: "abc123".into(),
+            title: "api".into(),
+            private: false,
+            cwd: "/repo".into(),
+            busy: true,
+            started_by: String::new(),
+            first_session: String::new(),
+            socket: inbox.socket(),
+        };
         let sent = send(&peer, "other", Path::new("/elsewhere"), "the schema changed", Some(&inbox.socket())).unwrap();
         assert!(sent.starts_with("Sent to session abc123 in /repo."), "{sent}");
         let text = follow_ups.lock().unwrap()[0].text.clone();

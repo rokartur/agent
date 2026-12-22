@@ -304,10 +304,11 @@ fn end_children_with_the_agent() {
 /// The job from `exit_on_signal` ends the children once the agent exits, which a panic does right after this.
 pub fn hang_up_children() {}
 
-/// Whether `binary` is an executable in some PATH directory; rtk and headroom are optional installs.
+/// Keep discovery consistent with Windows' executable search: an adjacent tool
+/// is available even when the installer directory has not reached PATH yet.
 pub fn installed(binary: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else { return false };
-    std::env::split_paths(&path).any(|dir| dir.join(format!("{binary}.exe")).is_file())
+    let exe = std::env::current_exe().ok();
+    super::windows_tools::find_tool(binary, exe.as_deref().and_then(Path::parent), std::env::var_os("PATH").as_deref()).is_some()
 }
 
 pub(super) fn executable(shell_kind: super::Shell) -> Result<PathBuf, String> {

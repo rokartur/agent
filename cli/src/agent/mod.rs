@@ -27,6 +27,7 @@ pub mod workflow;
 
 mod agent_tools;
 pub mod agents;
+pub(crate) mod answer_files;
 mod code;
 mod compaction;
 pub(crate) mod memory;
@@ -86,6 +87,7 @@ pub enum Event {
         id: String,
         output: String,
         is_error: bool,
+        wrote: Option<Value>,
     },
     Steered(String),
     /// A subagent's SendMessage, which the parent reads from the headless JSONL and routes.
@@ -93,6 +95,8 @@ pub enum Event {
         to: String,
         text: String,
     },
+    /// Only the typing window may offer a move. No machine, path or authority comes from the model.
+    RequestHandoff,
     /// PushNotification: a desktop notification the model asked for.
     Push(String),
     /// A page the Page tool published, for the terminal that typed to open in its browser.
@@ -135,15 +139,20 @@ pub enum Event {
         reason: String,
         request: Request,
     },
-    /// ask_user_question: the agent waits for one answer slot per question, plus the images the typed answers name; all None means declined.
+    /// One answer slot per question, plus the blocks the answers name. All None means declined.
     Ask {
         questions: Vec<Question>,
+        /// Only AskUserQuestion accepts attachments. A plan transition uses the same form without them.
+        files: Option<answer_files::Target>,
         reply: Sender<(Vec<Option<Answer>>, Vec<Value>)>,
     },
 }
 
 /// Messages typed mid-turn with their pasted images, read after each tool batch.
-pub type Steering = Arc<Mutex<Vec<(String, Vec<Value>)>>>;
+/// The optional connection id lets an attached window withdraw only its own pending input.
+/// Terminal prompts and process input have no window owner.
+pub type PendingInput = (String, Vec<Value>, Option<u64>);
+pub type Steering = Arc<Mutex<Vec<PendingInput>>>;
 
 /// Work that finished in the background; it reaches the model after the current tool batch or turn, or starts a turn when idle.
 pub struct FollowUp {
@@ -178,7 +187,11 @@ pub struct Agent {
     pub shell_context: Vec<String>,
     /// Image blocks pasted into the prompt, sent with the next prompt.
     pub images: Vec<Value>,
-    /// Subdirectory AGENTS.md files already attached to a read result in this session.
+    /// What the user typed, before the client expanded files and context into the next prompt.
+    pub prompt_display: Option<PromptDisplay>,
+    /// The current prompt sources shared with /memory, without the contents of the files.
+    pub instructions: Arc<Mutex<prompt::Instructions>>,
+    /// Nested instructions already delivered by a read or a deferred edit.
     pub nested_instructions: HashSet<PathBuf>,
     /// Set by EnterWorktree until ExitWorktree; only this process knows it, so a resumed session has none.
     pub worktree_session: Option<WorktreeSession>,
@@ -218,7 +231,7 @@ pub struct Agent {
     /// The `precompute_compaction` setting: the summary starts in the background before compaction is due.
     precompute_compaction: bool,
     precompute: Option<compaction::Precompute>,
-    pub pending_title: Option<JoinHandle<Result<String, String>>>,
+    pending_title: Option<PendingTitle>,
     pub usage: Usage,
     pub turns: u64,
     pub tool_calls: u64,
@@ -270,6 +283,8 @@ pub struct Agent {
     pub plan: Arc<Mutex<Plan>>,
     pub follow_ups: Arc<Mutex<Vec<FollowUp>>>,
     pub crons: Arc<Mutex<tools::cron::Crons>>,
+    /// The last turn yielded to a timer. An active goal must not immediately start another turn.
+    yielded_to_wakeup: bool,
     /// Shared with the UI for /tasks and the running count above the editor.
     pub terminals: Arc<Mutex<Terminals>>,
     /// Shared with the UI for /tasks.
@@ -350,22 +365,114 @@ pub struct Compaction {
 #[derive(Default, Debug, PartialEq)]
 pub struct History {
     pub messages: Vec<Value>,
+    /// Optional local presentation data is indexed separately from the messages sent to providers.
+    prompt_displays: HashMap<usize, PromptDisplay>,
+    /// Text block indices for user input inserted in an existing turn, including alongside tool results.
+    steering: HashMap<usize, Vec<usize>>,
+    /// Marks from tool_time entries belong to the following result message. Preserve execution
+    /// order for several edits inside one Code script. They never enter a model request.
+    writes: HashMap<usize, Vec<Value>>,
     /// Files changed by this session's own tool calls, oldest first.
     pub checkpoints: Vec<Checkpoint>,
     pub file_checkpoints: Vec<FileCheckpoint>,
     pub compactions: Vec<Compaction>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PromptDisplay {
+    pub text: String,
+    pub attachments: Vec<String>,
+}
+
+impl PromptDisplay {
+    fn label(&self) -> &str {
+        if self.text.trim().is_empty() { self.attachments.first().map_or("Attachment", String::as_str) } else { &self.text }
+    }
+
+    /// Only a filename can travel to another computer, never its original path or URI parameters.
+    pub fn filename(source: &str) -> Option<String> {
+        let name = source.split(['?', '#']).next()?.rsplit(['/', '\\']).next()?;
+        if matches!(name, "" | "." | "..") || name.chars().any(char::is_control) {
+            return None;
+        }
+        Some(name.chars().take(255).collect())
+    }
+}
+
 impl History {
-    /// Applies one session entry of these five types; other types are left to the caller.
+    /// A replay omits embedded file bodies and any context the window prepended for the model.
+    /// Older sessions have no display data and borrow their original messages.
+    pub fn display_messages(&self) -> std::borrow::Cow<'_, [Value]> {
+        if self.prompt_displays.is_empty() && self.steering.is_empty() && self.writes.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.messages);
+        }
+        std::borrow::Cow::Owned(self.messages.iter().enumerate().map(|(index, message)| self.display(index, message).unwrap_or_else(|| message.clone())).collect())
+    }
+
+    /// Also used by a resume, which already owns a copy for the transcript.
+    pub fn apply_displays(&self, messages: &mut [Value]) {
+        for (index, message) in messages.iter_mut().enumerate() {
+            if let Some(display) = self.display(index, message) {
+                *message = display;
+            }
+        }
+    }
+
+    fn display(&self, index: usize, message: &Value) -> Option<Value> {
+        if let Some(display) = self.prompt_displays.get(&index) {
+            return Some(json!({"role":"user","content":[{"type":"text","text":display.text}],"attachments":display.attachments}));
+        }
+        let writes = self.writes.get(&index);
+        let steering = self.steering.get(&index);
+        if steering.is_none() && writes.is_none() {
+            return None;
+        }
+        let mut displayed = message.clone();
+        if let Some(indices) = steering {
+            let texts: Vec<_> = indices.iter().filter_map(|&i| message["content"][i]["text"].as_str()).collect();
+            displayed["steered"] = json!(texts);
+        }
+        if let Some(writes) = writes {
+            displayed["writes"] = json!(writes);
+        }
+        Some(displayed)
+    }
+
+    pub fn window_prompts(&self) -> Vec<RewindPoint> {
+        rewind_points(&self.display_messages()).into_iter().filter(|point| !self.steering.contains_key(&point.at)).collect()
+    }
+
+    /// Applies entries affecting the conversation and its presentation. Other types are left to the caller.
     fn apply(&mut self, mut entry: Value) -> Result<(), String> {
         let kind = entry["type"].as_str().unwrap_or_default().to_string();
         let missing = |field: &str| format!("{kind} without {field}");
         match kind.as_str() {
-            "message" => self.messages.push(entry["message"].take()),
+            "message" => {
+                if entry["message"]["role"] == "user"
+                    && let Some(text) = entry["display"]["text"].as_str()
+                {
+                    let attachments = entry["display"]["attachments"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(PromptDisplay::filename).collect();
+                    self.prompt_displays.insert(self.messages.len(), PromptDisplay { text: text.to_string(), attachments });
+                } else if entry["message"]["role"] == "user"
+                    && let Some(indices) = entry["steered"].as_array()
+                {
+                    self.steering.insert(self.messages.len(), indices.iter().filter_map(Value::as_u64).filter_map(|n| n.try_into().ok()).collect());
+                }
+                self.messages.push(entry["message"].take());
+            }
+            "tool_time" => {
+                if entry["id"].is_string() && crate::tools::hashline::valid_write_mark(&entry["wrote"]) {
+                    let mut write = json!({"id":entry["id"],"name":entry["name"]});
+                    write["wrote"] = entry["wrote"].take();
+                    self.writes.entry(self.messages.len()).or_default().push(write);
+                }
+            }
             "rewind" => {
                 let index = saved_index(&entry, "index", "to", &self.compactions).ok_or_else(|| missing("index"))?;
                 self.messages.truncate(index);
+                self.prompt_displays.retain(|at, _| *at < index);
+                self.steering.retain(|at, _| *at < index);
+                self.writes.retain(|at, _| *at < index);
                 self.checkpoints.retain(|checkpoint| checkpoint.at < index);
                 self.file_checkpoints.retain(|checkpoint| checkpoint.at < index);
                 self.compactions.retain(|compaction| compaction.cut <= index);
@@ -400,9 +507,18 @@ impl History {
     }
 }
 
+/// A manual rename must win even if the first prompt is still being named in the background.
+struct PendingTitle {
+    session: String,
+    publish: Arc<Mutex<bool>>,
+    job: JoinHandle<Result<String, String>>,
+}
+
 /// What a saved session restores besides its id.
 #[derive(Default)]
 pub struct Saved {
+    name: String,
+    nested_sources: Vec<(usize, prompt::Source)>,
     pub history: History,
     pub todos: Todos,
     pub goal: Option<Goal>,
@@ -448,7 +564,7 @@ impl Spent {
     }
 
     fn entry(&self) -> Value {
-        json!({"type": "spent", "input": self.input, "output": self.output, "ms": self.time.as_millis() as u64})
+        json!({"type": "spent", "timestamp": crate::process::now_ms(), "input": self.input, "output": self.output, "ms": self.time.as_millis() as u64})
     }
 
     fn from_entry(entry: &Value) -> Spent {
@@ -461,10 +577,12 @@ impl Agent {
     /// The agent before plugins, MCP servers and the session's history are loaded into it.
     pub fn new(client: Client, settings: &Settings, home: PathBuf, cwd: PathBuf, session: Session, sessions_dir: PathBuf, parent: Option<String>) -> Agent {
         let agent_dir = home.join(".agents");
+        let mut instructions = prompt::Instructions::default();
         Agent {
             client,
             text_to_stdout: false,
-            system: prompt::system_prompt(&agent_dir, &cwd, settings.trusts(&cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source),
+            system: instructions.build(&agent_dir, &cwd, settings),
+            instructions: Arc::new(Mutex::new(instructions)),
             trusted_projects: settings.trusted_projects.clone(),
             modes: modes::prompt(&home, &settings.ponytail, &settings.caveman, &settings.output_style),
             // agent.load fills it, with the session's swarm prompt.
@@ -477,6 +595,7 @@ impl Agent {
             user_device: std::env::var(crate::serve::USER_DEVICE).ok(),
             shell_context: Vec::new(),
             images: Vec::new(),
+            prompt_display: None,
             model: settings.model.clone(),
             effort: settings.thinking.clone(),
             // settle_model fills these once the model lists arrive.
@@ -530,6 +649,7 @@ impl Agent {
             plan: Arc::default(),
             follow_ups: Arc::default(),
             crons: Arc::default(),
+            yielded_to_wakeup: false,
             terminals: Arc::default(),
             searches: search::Budget::new(&home, &session.id, parent.is_some()),
             web: Arc::new(tools::web::Web::new(&home, tools::web::store_dir())),
@@ -570,7 +690,6 @@ impl Agent {
     /// Runs a `!cmd` the user typed, without asking; with `keep`, pi's "Ran `cmd`" block goes into the next prompt.
     /// shortcut: output kept before a /new, /resume or quit without a prompt is dropped; save it to the session if that matters.
     pub fn run_bash(&mut self, command: &str, keep: bool, emit: &mut dyn FnMut(Event)) {
-        self.abort.store(false, Ordering::Relaxed);
         let id = format!("user-bash-{}", now_ms());
         let input = json!({"command": command});
         emit(Event::ToolStart { id: id.clone(), name: "Bash".into(), input: input.clone() });
@@ -584,7 +703,7 @@ impl Agent {
         if keep {
             self.shell_context.push(format!("Ran `{command}`\n```\n{}\n```", output.trim_end()));
         }
-        emit(Event::ToolEnd { id, output, is_error });
+        emit(Event::ToolEnd { id, output, is_error, wrote: None });
     }
 
     fn record_usage(&mut self, usage: Usage) {
@@ -606,13 +725,14 @@ impl Agent {
 
     /// `typed` is false for a prompt the agent wrote itself, as a goal continuation is.
     fn turn(&mut self, text: &str, typed: bool, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
-        let mut prompt_text = self.plugin_input(text, emit).inspect_err(|error| self.report_to_orchestrator(&format!("The turn failed: {error}"), emit))?;
-        if typed && !prompt_text.is_empty() {
+        self.yielded_to_wakeup = false;
+        let mut prompt = self.plugin_input(text, emit).inspect_err(|error| self.report_to_orchestrator(&format!("The turn failed: {error}"), emit))?;
+        if typed && !prompt.is_empty() {
             let cfg = self.hook_config();
             if cfg.has_active("UserPromptSubmit") {
                 let payload = json!({
                     "session_id": self.session.id,
-                    "prompt": prompt_text,
+                    "prompt": prompt,
                 });
                 let outcome = cfg.run("UserPromptSubmit", None, &payload, &self.cwd);
                 if let Some(reason) = outcome.blocked {
@@ -620,12 +740,22 @@ impl Agent {
                     return Err(reason);
                 }
                 if !outcome.additional_context.is_empty() {
-                    prompt_text.push_str("\n\n");
-                    prompt_text.push_str(&outcome.additional_context.join("\n"));
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&outcome.additional_context.join("\n"));
                 }
             }
         }
-        let result = self.answer_prompt(&prompt_text, typed, emit);
+        if typed && self.follow_up.is_none() {
+            // Only the user's own words may authorize a tool call. Neither attached context nor
+            // a plugin's rewrite should change the request seen by the reviewer or on replay.
+            if self.interactive && self.prompt_display.is_none() && prompt != text {
+                self.prompt_display = Some(PromptDisplay { text: text.into(), attachments: Vec::new() });
+            }
+            self.user_requests.push(self.prompt_display.as_ref().map_or(text, |display| display.text.as_str()).to_string());
+            let extra = self.user_requests.len().saturating_sub(permissions::REVIEW_REQUESTS);
+            self.user_requests.drain(..extra);
+        }
+        let result = self.answer_prompt(&prompt, typed, emit);
         let stop_event = if self.parent.is_some() { "SubagentStop" } else { "Stop" };
         let cfg = self.hook_config();
         if cfg.has_active(stop_event) {
@@ -639,11 +769,7 @@ impl Agent {
                 emit(Event::Notice(format!("{stop_event} hook: {reason}")));
             }
         }
-        // A title is cosmetic: on failure /resume falls back to the first prompt line, and one still naming waits for the next prompt.
-        if let Some(naming) = self.pending_title.take_if(|naming| naming.is_finished())
-            && let Ok(Ok(title)) = naming.join()
-        {
-            self.title = title.clone();
+        if let Some(title) = self.finished_title() {
             emit(Event::Titled(title));
         }
         self.describe_to_peers(false);
@@ -661,34 +787,13 @@ impl Agent {
 
     /// Every exit returns to `turn`, which marks the session idle and reports to its orchestrator.
     fn answer_prompt(&mut self, text: &str, typed: bool, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
-        // The reviewer judges calls against this, so only the user's own words may set it.
-        if typed && self.follow_up.is_none() {
-            self.user_requests.push(text.to_string());
-            let extra = self.user_requests.len().saturating_sub(permissions::REVIEW_REQUESTS);
-            self.user_requests.drain(..extra);
-        }
         self.describe_to_peers(true);
         // A session started with --title keeps that name; `load` empties it for the sessions after it.
         if self.interactive && self.history.messages.is_empty() && self.title.is_empty() {
             self.start_naming(text);
         }
         self.end_lost_calls()?;
-        let mut content = std::mem::take(&mut self.late_results);
-        content.extend(self.shell_context.drain(..).map(|text| json!({"type": "text", "text": text})));
-        let mut todos = self.todos.lock().unwrap();
-        let todo_notes = std::mem::take(&mut todos.user_notes);
-        let todo_entry = todos.entry();
-        drop(todos);
-        if !todo_notes.is_empty() {
-            self.session.append(&todo_entry)?;
-            content.push(json!({"type": "text", "text": todo_notes.join("\n")}));
-        }
-        content.append(&mut self.images);
-        // A turn that only hands the model late results has no text of its own.
-        if !text.is_empty() {
-            content.push(json!({"type": "text", "text": text}));
-        }
-        self.push(json!({"role": "user", "content": content}))?;
+        self.record_prompt(text, typed)?;
         let turns_before = self.turns;
         let result = self.run_turns(emit);
         // Never deliver an interrupted turn's results to a later prompt.
@@ -702,6 +807,44 @@ impl Agent {
             }
         }
         result
+    }
+
+    fn record_prompt(&mut self, text: &str, typed: bool) -> Result<(), String> {
+        let mut content = std::mem::take(&mut self.late_results);
+        content.extend(self.shell_context.drain(..).map(|text| json!({"type": "text", "text": text})));
+        let todos = self.todos.lock().unwrap();
+        let changed = (!todos.user_notes.is_empty()).then_some(todos);
+        if let Some(todos) = &changed {
+            content.push(json!({"type": "text", "text": todos.user_notes.join("\n")}));
+        }
+        if !content.is_empty() && typed && self.follow_up.is_none() && self.interactive && self.prompt_display.is_none() {
+            self.prompt_display = Some(PromptDisplay { text: text.into(), attachments: Vec::new() });
+        }
+        content.append(&mut self.images);
+        // A turn that only hands the model late results has no text of its own.
+        if !text.is_empty() {
+            content.push(json!({"type": "text", "text": text}));
+        }
+        // Keep this outside the provider's message. Session readers that predate display metadata
+        // still read the complete prompt, and the model receives no client-only fields.
+        let mut entry = json!({"type":"message","message":{"role":"user","content":content}});
+        if let Some(display) = self.prompt_display.take() {
+            entry["display"] = json!({"text":display.text,"attachments":display.attachments});
+        } else if !typed && !text.is_empty() {
+            // A goal continues inside this turn. Its text was already sent as Event::Steered.
+            entry["steered"] = json!([content.len() - 1]);
+        }
+        if let Some(mut todos) = changed {
+            // Hold the list only for the paired append so a concurrent edit cannot be lost.
+            let notes = std::mem::take(&mut todos.user_notes);
+            if let Err(error) = self.session.append_after(&entry, Some(&todos.entry())) {
+                todos.user_notes = notes;
+                return Err(error);
+            }
+        } else {
+            self.session.append(&entry)?;
+        }
+        self.history.apply(entry)
     }
 
     /// A turn that failed between a reply's tool calls and their results leaves calls the API requires answers to,
@@ -729,7 +872,7 @@ impl Agent {
             let terminal = self.terminals.lock().unwrap().list.iter().find(|terminal| terminal.call.as_deref() == Some(id.as_str())).cloned();
             let running = terminal.as_ref().is_some_and(|terminal| terminal.status() == bg::Status::Running);
             let queued = terminal.is_some_and(|terminal| self.follow_ups.lock().unwrap().iter().any(|follow_up| follow_up.source == terminal.id));
-            if !running && !queued && !self.late_results.iter().any(|result| result["tool_use_id"] == id.as_str()) {
+            if !running && !queued && !self.async_search(&id) && !self.late_results.iter().any(|result| result["tool_use_id"] == id.as_str()) {
                 let text = "This tool call was stopped before it finished. Its outcome is unknown.";
                 lost.push(json!({"type": "tool_result", "tool_use_id": id, "content": text, "status": "failed"}));
             }
@@ -766,19 +909,23 @@ impl Agent {
 
     /// Sent with every plugin message; see plugins/README.md.
     pub fn plugin_context(&self) -> Value {
+        Self::plugin_context_for(&self.client, &self.model, &self.cwd, &self.session.id)
+    }
+
+    pub(crate) fn plugin_context_for(client: &Client, model: &str, cwd: &Path, session: &str) -> Value {
         // None when every model list failed at startup.
-        let catalog = self.client.catalog();
-        let provider = catalog.iter().find(|m| m.id == self.model).map(|m| m.provider.as_str());
-        let (account_name, account_id) = provider.and_then(|provider| self.client.account(provider)).unzip();
-        let usage = provider.zip(account_name.as_deref()).and_then(|(provider, name)| self.client.account_usage(provider, name));
+        let catalog = client.catalog();
+        let provider = catalog.iter().find(|m| m.id == model).map(|m| m.provider.as_str());
+        let (account_name, account_id) = provider.and_then(|provider| client.account(provider)).unzip();
+        let usage = provider.zip(account_name.as_deref()).and_then(|(provider, name)| client.account_usage(provider, name));
         json!({
             "provider": provider,
-            "model": self.model,
+            "model": model,
             "accountId": account_id.flatten(),
             "accountName": account_name,
             "accountUsage": usage.map(|u| json!({"fiveHourPct": u.five_hour, "sevenDayPct": u.seven_day})),
-            "cwd": self.cwd,
-            "sessionId": self.session.id,
+            "cwd": cwd,
+            "sessionId": session,
         })
     }
 
@@ -874,7 +1021,7 @@ impl Agent {
                 }
                 let mut queued = Vec::new();
                 self.collect_searches(&mut queued, emit)?;
-                queued.extend(self.take_queued(emit));
+                let indices = self.append_queued(&mut queued, emit);
                 if queued.is_empty() {
                     // Every file edited this prompt, so a fix round that leaves a failing file alone still sees it fail.
                     let failures = self.run_edit_hooks(self.edited.clone(), emit);
@@ -890,7 +1037,7 @@ impl Agent {
                     self.push(json!({"role": "user", "content": [{"type": "text", "text": message}]}))?;
                     continue;
                 }
-                self.push(json!({"role": "user", "content": queued}))?;
+                self.record(json!({"type":"message","message":{"role":"user","content":queued},"steered":indices}))?;
                 continue;
             }
             for bad in &reply.bad_tool_inputs {
@@ -898,6 +1045,8 @@ impl Agent {
             }
             let mut results = Vec::new();
             let alone = calls.len() == 1;
+            let mut scheduled = false;
+            self.instructions.lock().unwrap().begin_batch();
             for call in calls {
                 let id = call["id"].as_str().unwrap_or_default();
                 let name = call["name"].as_str().unwrap_or_default();
@@ -907,6 +1056,7 @@ impl Agent {
                 }
                 let bad_input = reply.bad_tool_inputs.iter().find(|bad| bad.id == id).map(|bad| bad.error.as_str());
                 let (content, _, is_error) = self.run_call(id, name, &call["input"], bad_input, emit)?;
+                scheduled |= !is_error && name == "ScheduleWakeup";
                 // The API refuses `is_error` beside `status`, even when false.
                 let running = !is_error && (self.async_search(id) || self.terminals.lock().unwrap().list.iter().any(|terminal| terminal.call.as_deref() == Some(id)));
                 results.push(if running {
@@ -917,11 +1067,17 @@ impl Agent {
             }
             // An aborted turn leaves steering queued, so the idle TUI sends it as the next turn.
             let stopped = self.abort.load(Ordering::Relaxed);
+            let had = results.len();
             if !stopped {
                 self.collect_searches(&mut results, emit)?;
-                results.extend(self.take_queued(emit));
             }
-            self.push(json!({"role": "user", "content": results}))?;
+            let collected = results.len() > had;
+            let queued = self.push_tool_results(results, stopped, emit)?;
+            // Do not swallow steering, a concurrent result or a timer that already fired during this batch.
+            if scheduled && !stopped && !queued && !collected && self.pending_searches.is_empty() && self.crons.lock().unwrap().has_wakeup() {
+                self.yielded_to_wakeup = true;
+                return Ok(answer);
+            }
             if stopped {
                 emit(Event::Notice(ABORTED.into()));
                 return Ok(answer);
@@ -931,9 +1087,17 @@ impl Agent {
 
     /// Steering and finished background work, taken after each tool batch and at turn end.
     fn take_queued(&mut self, emit: &mut dyn FnMut(Event)) -> Vec<Value> {
+        let mut blocks = Vec::new();
+        self.append_queued(&mut blocks, emit);
+        blocks
+    }
+
+    /// Return the text block indices, so a replay can distinguish steering from background reports
+    /// without copying the user's text into the session file twice or adding fields to provider messages.
+    fn append_queued(&mut self, results: &mut Vec<Value>, emit: &mut dyn FnMut(Event)) -> Vec<usize> {
         let follow_ups = std::mem::take(&mut *self.follow_ups.lock().unwrap());
         let mut blocks = Vec::new();
-        // A terminal's exit report is the late result of the Bash call that started it; results go before any text.
+        // A late tool result must precede any text, including steering.
         let mut late_results = Vec::new();
         for FollowUp { source, text } in follow_ups {
             let call = self.terminals.lock().unwrap().find(&source).ok().and_then(|terminal| terminal.call.clone());
@@ -946,16 +1110,17 @@ impl Agent {
         // Haiku 5.5 disregards a late result more often beside the user's text, so that text waits for the next reply.
         let hold_typed = !late_results.is_empty() && self.model.contains("haiku-5-5");
         let steering = if hold_typed { Vec::new() } else { std::mem::take(&mut *self.steering.lock().unwrap()) };
-        let mut typed = Vec::new();
-        for (text, images) in steering {
+        results.extend(late_results);
+        let mut indices = Vec::new();
+        for (text, images, _) in steering {
             emit(Event::Steered(text.clone()));
             // A null holds the place of an image whose tag was deleted.
-            typed.extend(images.into_iter().filter(|image| !image.is_null()));
-            typed.push(json!({"type": "text", "text": text}));
+            results.extend(images.into_iter().filter(|image| !image.is_null()));
+            indices.push(results.len());
+            results.push(json!({"type": "text", "text": text}));
         }
-        late_results.extend(typed);
-        late_results.extend(blocks);
-        late_results
+        results.extend(blocks);
+        indices
     }
 
     /// Work whose result has yet to reach the model. Follow-ups are read last: a run queues its own while it flips to done.
@@ -991,8 +1156,32 @@ impl Agent {
 
     pub fn describe_to_peers(&self, busy: bool) {
         if let Some(inbox) = &self.inbox {
-            inbox.describe(&self.session.id, &self.first_session, &self.title, &self.cwd, busy, self.started_by.as_deref());
+            let public_title = self.session.path.as_ref().map(|_| self.title.as_str());
+            inbox.describe(&self.session.id, &self.first_session, public_title, &self.cwd, busy, self.started_by.as_deref());
         }
+    }
+
+    fn push_tool_results(&mut self, mut results: Vec<Value>, stopped: bool, emit: &mut dyn FnMut(Event)) -> Result<bool, String> {
+        let count = results.len();
+        let indices = if stopped { Vec::new() } else { self.append_queued(&mut results, emit) };
+        let queued = results.len() > count;
+        let mut entry = json!({"type":"message","message":{"role":"user","content":results}});
+        if !indices.is_empty() {
+            entry["steered"] = json!(indices);
+        }
+        let mut trace = self.instructions.lock().unwrap();
+        let added = trace.finish_batch();
+        let notices: Vec<_> = added.iter().filter_map(prompt::Source::skipped_notice).collect();
+        if !added.is_empty() {
+            entry["instruction_sources"] = Value::Array(added.iter().map(prompt::Source::entry).collect());
+            trace.keep_latest_sources();
+        }
+        drop(trace);
+        for notice in notices {
+            emit(Event::Notice(notice));
+        }
+        self.record(entry)?;
+        Ok(queued)
     }
 
     fn push(&mut self, message: Value) -> Result<(), String> {
@@ -1010,7 +1199,7 @@ impl Agent {
     }
 
     /// Applies settings changed in /settings; `model` is the catalog entry for `settings.model`, `cheap_model` the `small_model` setting or its provider's cheapest.
-    fn apply(&mut self, settings: &Settings, model: &Model, cheap_model: &str) {
+    pub(crate) fn apply(&mut self, settings: &Settings, model: &Model, cheap_model: &str) {
         self.trusted_projects = settings.trusted_projects.clone();
         self.permission_rules = settings.permissions.clone();
         self.before_tool = settings.before_tool.clone();
@@ -1036,17 +1225,22 @@ impl Agent {
         self.subagent_effort = settings.subagent_effort.clone();
         self.subagent_model = settings.subagent_model.clone();
         self.code_mode = settings.code_mode;
-        if self.context_source != settings.context_source {
-            self.nested_instructions.clear();
-            self.memory_notes.clear();
-        }
-        self.context_source = settings.context_source;
+        self.reload_instructions(settings);
         self.memory_mode = settings.memory_mode;
         self.tools = self.tool_schemas();
         *self.permission_mode.lock().unwrap() = settings.permission_mode;
         self.rtk = if settings.rtk { Rtk::ON } else { Rtk::OFF };
         self.modes = modes::prompt(&self.home, &settings.ponytail, &settings.caveman, &settings.output_style);
-        self.system = prompt::system_prompt(&self.agent_dir, &self.cwd, settings.trusts(&self.cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source);
+    }
+
+    pub fn reload_instructions(&mut self, settings: &Settings) {
+        let mut trace = self.instructions.lock().unwrap();
+        if trace.invalidate_nested(self.context_source != settings.context_source, settings) {
+            self.nested_instructions.clear();
+            self.memory_notes.clear();
+        }
+        self.context_source = settings.context_source;
+        self.system = trace.build(&self.agent_dir, &self.cwd, settings);
     }
 
     /// Applies `settings`, swapping a model no account lists for one an account lists, then for OpenRouter's public list.
@@ -1097,7 +1291,14 @@ impl Agent {
         }
         // One generation: a session that StartSession started starts none itself.
         if self.started_by.is_some() {
-            list.retain(|tool| tool["name"] != "StartSession");
+            list.retain(|tool| tool["name"] != "StartSession" && tool["name"] != "delegate_task");
+        }
+        if self.session.path.is_none() || self.started_by.is_some() {
+            list.retain(|tool| tool["name"] != "RequestHandoff");
+        }
+        // A private session (--no-session) leaves nothing behind, so it neither writes nor reads Home Screen widgets.
+        if self.session.path.is_none() {
+            list.retain(|tool| !tools::widgets::NAMES.contains(&tool["name"].as_str().unwrap_or_default()));
         }
         // prompt::system_prompt lists the skills under this tag; with none, Skill has nothing to load.
         if !self.system.contains("<skills>\n") {

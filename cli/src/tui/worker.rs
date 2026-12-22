@@ -1,15 +1,41 @@
 use super::*;
 
-pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists: JoinHandle<Vec<String>>, commands: Receiver<Command>, events: Sender<Msg>) {
+pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists: JoinHandle<Vec<String>>, resume: ResumeOptions, commands: Receiver<Command>, events: Sender<Msg>) {
     std::thread::spawn(move || {
         let notices = model_lists.join().expect("the model lists thread");
-        let _ = events.send(settle_model(&mut agent, &mut settings, notices));
+        let catalog = agent.client.catalog();
+        if let Some(id) = resume.model
+            && catalog.iter().any(|model| model.id == id && controls::usable(model))
+        {
+            settings.model = id;
+        }
+        let restored = resume.effort.filter(|level| {
+            let model = catalog.iter().find(|model| model.id == settings.model);
+            model.is_some() && Efforts::new(model, level).levels.contains(&level.as_str())
+        });
+        if let Some(level) = &restored {
+            settings.thinking = level.clone();
+        }
+        drop(catalog);
+        let mut settled = settle_model(&mut agent, &mut settings, notices);
+        if let Msg::ModelSettled { restored_effort, .. } = &mut settled {
+            *restored_effort = restored;
+        }
+        let _ = events.send(settled);
         agent.announce_session();
         let mut picked = None;
         loop {
+            if let Some(title) = agent.finished_title() {
+                agent.describe_to_peers(false);
+                let _ = events.send(Msg::Agent(Event::Titled(title)));
+            }
             agent.lsp.stop_idle();
-            let command = match commands.recv_timeout(Duration::from_secs(60)) {
+            // Poll only while a name is outstanding. A manual rename must never wait for the model.
+            let naming = agent.naming();
+            let interval = if naming { Duration::from_millis(100) } else { Duration::from_secs(60) };
+            let command = match commands.recv_timeout(interval) {
                 Ok(command) => command,
+                Err(RecvTimeoutError::Timeout) if naming => continue,
                 Err(RecvTimeoutError::Timeout) => {
                     match agent.compact_idle() {
                         Ok(Some(summary)) => _ = events.send(Msg::Agent(Event::Compacted { summary })),
@@ -24,11 +50,20 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 picked = None;
             }
             let result = match command {
-                Command::Prompt(text, images) => {
+                Command::Window(request, operation) => {
+                    let result = operation.run(&mut agent, &events, picked.as_ref().map(|(_, _, account)| account));
+                    let _ = events.send(Msg::WindowResult(request, result));
+                    continue;
+                }
+                Command::Prompt(text, images, display) => {
                     agent.images = images;
-                    agent.pursue(&text, &mut |event| {
+                    agent.prompt_display = display;
+                    let result = agent.pursue(&text, &mut |event| {
                         let _ = events.send(Msg::Agent(event));
-                    })
+                    });
+                    // A plugin can reject input before the agent even records the prompt.
+                    agent.prompt_display = None;
+                    result
                 }
                 Command::Bash { command, keep } => {
                     agent.run_bash(&command, keep, &mut |event| {
@@ -44,6 +79,11 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     Ok(None) => Err("Nothing to compact yet.".into()),
                     Err(error) => Err(error),
                 },
+                Command::ReloadInstructions(settings) => {
+                    agent.reload_instructions(&settings);
+                    let _ = events.send(Msg::Agent(Event::Notice("Instructions reloaded. Check /memory for import status.".into())));
+                    continue;
+                }
                 Command::Apply(mut settings) => {
                     let _ = events.send(settle_model(&mut agent, &mut settings, Vec::new()));
                     continue;
@@ -59,13 +99,12 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }),
                 Command::Fresh(text) => start_fresh(&mut agent, &events, &text),
                 Command::Rename(name) => {
-                    if let Err(error) = agent.session.rename(&name) {
-                        let _ = events.send(Msg::Agent(Event::Notice(error)));
-                    }
+                    let result = agent.rename_session(Some(name));
+                    let _ = events.send(Msg::Agent(result.map_or_else(Event::Notice, Event::Titled)));
                     continue;
                 }
                 Command::RenameTitle => {
-                    match agent.rename_title() {
+                    match agent.rename_session(None) {
                         Ok(title) => {
                             let _ = events.send(Msg::Agent(Event::Notice(format!("Renamed to {title}"))));
                             let _ = events.send(Msg::Agent(Event::Titled(title)));
@@ -82,9 +121,18 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     };
                     match opened {
                         // The TUI's model, effort and mode follow settings.json.
-                        Ok(Opened { messages, accounts, .. }) => {
+                        Ok(Opened { mut messages, accounts, .. }) => {
                             let path = agent.session.display_path();
-                            let _ = events.send(Msg::Resumed { id: agent.session.id.clone(), path, messages, spent: agent.spent, notice: agent.session.fork_notice(), accounts });
+                            agent.history.apply_displays(&mut messages);
+                            let _ = events.send(Msg::Resumed {
+                                id: agent.session.id.clone(),
+                                path,
+                                messages,
+                                context_tokens: agent.last_context_tokens,
+                                spent: agent.spent,
+                                notice: agent.session.fork_notice(),
+                                accounts,
+                            });
                             let _ = events.send(Msg::Workspace(agent.extra_dirs.clone()));
                             if let Some(notice) = agent.cold_resume_notice() {
                                 let _ = events.send(Msg::Agent(Event::Notice(format!("[session] {notice}"))));
@@ -126,7 +174,13 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     };
                     match rewound {
                         Ok(files) => {
-                            let _ = events.send(Msg::Rewound { messages: agent.history.messages.clone(), files, entry, scope });
+                            let _ = events.send(Msg::Rewound {
+                                messages: agent.history.display_messages().into_owned(),
+                                context_tokens: agent.last_context_tokens,
+                                note: rewind_note(scope, files),
+                                entry,
+                                scope,
+                            });
                             continue;
                         }
                         Err(error) => Err(error),
@@ -170,13 +224,13 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }
                 Command::PluginEvent(name, mut params) => {
                     params["context"] = agent.plugin_context();
-                    agent.plugins.event_to(&name, params);
+                    agent.plugins.event_to(&name, params, None);
                     continue;
                 }
                 Command::Plugin(name, args) => {
                     let target = picked.as_ref().map(|(_, _, account)| account);
-                    let notice = plugin_command(&agent, &name, &args, target).unwrap_or_else(|error| error);
-                    let _ = events.send(Msg::Agent(Event::Notice(notice)));
+                    let notice = plugin_command(&agent, &name, &args, target, crate::plugins::Viewer::Terminal).unwrap_or_else(|error| error);
+                    let _ = events.send(Msg::PluginReply(notice));
                     continue;
                 }
                 Command::FollowUps => agent.run_follow_ups(&mut |event| {
@@ -192,13 +246,15 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     }
                     continue;
                 }
-                Command::Reload(settings) => {
+                Command::Reload { settings, trust_for_run } => {
                     let notice = update_for_reload(&agent.home, &settings.update_channel);
-                    match reload_command(&agent, &settings, &notice) {
-                        Ok(command) => _ = events.send(Msg::Reload(command)),
-                        Err(error) => _ = events.send(Msg::Agent(Event::Notice(error))),
+                    match reload_command(&agent, &settings, trust_for_run.as_deref(), &notice) {
+                        Ok(command) => {
+                            let _ = events.send(Msg::Reload(command));
+                            continue;
+                        }
+                        Err(error) => Err(error),
                     }
-                    Ok(String::new())
                 }
                 Command::SavePlan => {
                     if let Err(error) = agent.save_plan() {
@@ -214,7 +270,7 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
     });
 }
 
-pub(super) fn plugin_command(agent: &Agent, name: &str, args: &str, picked: Option<&(String, String)>) -> Result<String, String> {
+pub(super) fn plugin_command(agent: &Agent, name: &str, args: &str, picked: Option<&(String, String)>, viewer: crate::plugins::Viewer) -> Result<String, String> {
     use crate::api::accounts::POOL;
     let mut context = agent.plugin_context();
     // /account pins independently per provider. The model may still use a different provider.
@@ -237,13 +293,14 @@ pub(super) fn plugin_command(agent: &Agent, name: &str, args: &str, picked: Opti
             return Ok(format!("UsageFleet account {account} {verb} token {token}."));
         }
     }
-    agent.plugins.command(name, args, &context).unwrap_or_else(|| Err(format!("No running plugin offers /{name}.")))
+    agent.plugins.command(name, args, &context, viewer).unwrap_or_else(|| Err(format!("No running plugin offers /{name}.")))
 }
 
 pub(super) fn start_fresh(agent: &mut Agent, events: &Sender<Msg>, prompt: &str) -> Result<String, String> {
     agent.new_session()?;
     let path = agent.session.display_path();
     let _ = events.send(Msg::Agent(Event::SessionStarted { id: agent.session.id.clone(), path }));
+    let _ = events.send(Msg::FreshPrompt(prompt.into()));
     agent.pursue(prompt, &mut |event| {
         let _ = events.send(Msg::Agent(event));
     })
@@ -251,24 +308,24 @@ pub(super) fn start_fresh(agent: &mut Agent, events: &Sender<Msg>, prompt: &str)
 
 /// The notice /workspace shows: the result of add or remove, then the list.
 pub(super) fn workspace(agent: &mut Agent, args: &str) -> String {
+    workspace_result(agent, args).unwrap_or_else(|error| error)
+}
+
+pub(super) fn workspace_result(agent: &mut Agent, args: &str) -> Result<String, String> {
     let changed = match args.split_once(' ').map(|(action, path)| (action, path.trim())) {
-        Some(("add", path)) => agent.add_dir(path).map(|notice| notice + "\n"),
-        Some(("remove", path)) => agent.remove_dir(path).map(|notice| notice + "\n"),
+        Some(("add", path)) if !path.is_empty() => agent.add_dir(path).map(|notice| notice + "\n"),
+        Some(("remove", path)) if !path.is_empty() => agent.remove_dir(path).map(|notice| notice + "\n"),
         None if args.is_empty() || args == "list" => Ok(String::new()),
-        _ => return "Usage: /workspace [add <path> | remove <path> | list]".into(),
-    };
-    let changed = match changed {
-        Ok(changed) => changed,
-        Err(error) => return error,
-    };
+        _ => return Err("Usage: /workspace [add <path> | remove <path> | list]".into()),
+    }?;
     let dirs: Vec<String> = agent.extra_dirs.iter().map(|dir| format!("  {}", dir.display())).collect();
     let list = if dirs.is_empty() { "No extra directories. Add one with /workspace add <path>.".to_string() } else { format!("Extra directories:\n{}", dirs.join("\n")) };
-    format!("{changed}{list}")
+    Ok(format!("{changed}{list}"))
 }
 
 pub(super) fn settle_model(agent: &mut Agent, settings: &mut Settings, failures: Vec<String>) -> Msg {
     let model = agent.settle_model(settings).map(|swapped| (settings.model.clone(), swapped));
-    Msg::ModelSettled { model, failures }
+    Msg::ModelSettled { model, failures, restored_effort: None }
 }
 
 pub(super) fn spawn_update(home: PathBuf, channel: String, events: Sender<Msg>) {
@@ -301,18 +358,18 @@ fn update_for_reload(home: &Path, channel: &str) -> String {
     }
 }
 
-fn reload_command(agent: &Agent, settings: &Settings, notice: &str) -> Result<std::process::Command, String> {
+fn reload_command(agent: &Agent, settings: &Settings, trust_for_run: Option<&Path>, notice: &str) -> Result<std::process::Command, String> {
     let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
     // Linux names a binary replaced since start `<path> (deleted)`; the path itself holds the new release.
     let exe = exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")).map_or(exe.clone(), PathBuf::from);
     #[allow(clippy::disallowed_methods, reason = "exec replaces this server, which keeps its session and stdio, where process::command would setsid it")]
     let mut command = std::process::Command::new(exe);
-    command.current_dir(&agent.cwd).args(reload_args(&agent.session.id, settings, &agent.cwd, agent.started_by.as_deref(), notice));
+    command.current_dir(&agent.cwd).args(reload_args(&agent.session.id, settings, &agent.cwd, trust_for_run, agent.started_by.as_deref(), notice));
     Ok(command)
 }
 
 /// The same session, model, effort and mode; the rest a resume restores from the session file.
-pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, started_by: Option<&str>, notice: &str) -> Vec<String> {
+pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, trust_for_run: Option<&Path>, started_by: Option<&str>, notice: &str) -> Vec<String> {
     let mode = match settings.permission_mode {
         Mode::Ask => "--ask",
         Mode::AcceptEdits => "--accept-edits",
@@ -320,8 +377,8 @@ pub(super) fn reload_args(session: &str, settings: &Settings, cwd: &Path, starte
         Mode::FullAccess => "--full-access",
     };
     let mut args: Vec<String> = ["serve", "--resume", session, "--model", &settings.model, "--thinking", &settings.thinking, mode, "--placed", notice].map(String::from).to_vec();
-    // A --trust run keeps its trust only in memory.
-    if settings.trusts(cwd) {
+    // A different session may have revoked a saved grant. Read saved trust again at startup.
+    if trust_for_run.is_some_and(|root| root == crate::agent::prompt::trust_root(cwd)) && settings.trusts(cwd) {
         args.push("--trust".into());
     }
     if let Some(started_by) = started_by {

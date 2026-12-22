@@ -274,7 +274,7 @@ fn rare_tools_load_through_tool_search_and_the_breakpoint_moves_to_a_loaded_tool
 fn anthropic_native_web_search_replaces_server_tool_and_web_fetch_stays_local() {
     let tools = json!([{"name": "Read"}, {"name": "Agent"}, {"name":"WebSearch"}, {"name": "web_search","type":"web_search_20250305"}, {"name": "WebFetch"}]);
     let mut latest = request("m", 1000, "high", "5m", "sys", "", &tools, &[]);
-    request::use_anthropic_web_tools(&mut latest, request::AnthropicWebTools::Latest);
+    request::use_anthropic_web_tools(&mut latest, request::AnthropicWebTools::Latest, None);
     defer_rare_tools(&mut latest);
     let search = latest["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_search").expect("native web_search");
     let fetch = latest["tools"].as_array().unwrap().iter().find(|t| t["name"] == "WebFetch").expect("local WebFetch");
@@ -285,9 +285,9 @@ fn anthropic_native_web_search_replaces_server_tool_and_web_fetch_stays_local() 
     assert_eq!(fetch["cache_control"]["type"], "ephemeral");
 
     let mut basic = request("m", 1000, "high", "5m", "sys", "", &tools, &[]);
-    request::use_anthropic_web_tools(&mut basic, request::AnthropicWebTools::Basic);
+    request::use_anthropic_web_tools(&mut basic, request::AnthropicWebTools::Basic, Some(5));
     let search = basic["tools"].as_array().unwrap().iter().find(|t| t["name"] == "web_search").expect("basic web_search");
-    assert_eq!(search["max_uses"], 8);
+    assert_eq!(search["max_uses"], 5);
     assert_eq!(search["type"], "web_search_20250305");
     assert!(!basic["tools"].as_array().unwrap().iter().any(|t| t["name"] == "web_fetch"));
 }
@@ -545,6 +545,12 @@ fn each_provider_gets_its_endpoint_and_parser() {
     let custom = |name: &str, api| CustomProvider { name: name.into(), base_url: "http://x".into(), api_key_env: String::new(), api, models: Vec::new() };
     client.state.lock().unwrap().custom_providers = vec![custom("own-anthropic", CustomApi::Anthropic), custom("own-openai", CustomApi::OpenAi)];
     let request = json!({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]});
+    for speed in ["fast", "ultrafast"] {
+        let mut fast = request.clone();
+        fast["speed"] = json!(speed);
+        let account = Account { provider: "anthropic".into(), name: "work".into(), secret: Secret::ApiKey("test".into()) };
+        assert_eq!(client.outgoing(&account, &fast).map_err(|e| e.message).unwrap().body["speed"], "fast");
+    }
     let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("p".into()) };
     let rows = [
         ("own-anthropic", Secret::ApiKey("k".into()), Parser::Messages, "max_tokens"),
@@ -1434,6 +1440,39 @@ fn the_anthropic_model_list_says_which_models_take_async_tools() {
 }
 
 #[test]
+fn missing_accounts_and_accounts_without_model_access_offer_different_remedies() {
+    let home = std::env::temp_dir().join(format!("agent-missing-account-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let mut model = Model { provider: "openrouter".into(), id: "vendor/model".into(), ..Model::default() };
+    let problem = |model: &Model| client.choose(model, false, &mut |_| {}).err().unwrap();
+    assert_eq!(problem(&model), "No openrouter account. Use /login or set OPENROUTER_API_KEY.");
+    model.provider = "anthropic".into();
+    assert_eq!(problem(&model), "No anthropic account. Use /login.");
+    client.reload(vec![Account { provider: "anthropic".into(), name: "project".into(), secret: Secret::ApiKey("fixture".into()) }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "other".into(), accounts: vec!["project".into()], ..Model::default() }].into();
+    assert_eq!(problem(&model), "No anthropic account has access to vendor/model.");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn an_incomplete_provider_list_keeps_the_last_complete_model_cache() {
+    let home = std::env::temp_dir().join(format!("agent-cache-guard-{}", std::process::id()));
+    let mut client = Client::new(&home).unwrap();
+    client.ollama_base = "http://127.0.0.1:1/v1".into();
+    client.openrouter_base = "http://127.0.0.1:1".into();
+    let cache = home.join(".agents/cache/models.json");
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    let saved = models::to_cache(&[Model { provider: "openrouter".into(), id: "vendor/model".into(), ..Model::default() }]);
+    std::fs::write(&cache, &saved).unwrap();
+    client.reload(vec![Account { provider: "openrouter".into(), name: "fixture".into(), secret: Secret::ApiKey("fixture".into()) }]);
+    let errors = client.load_catalog();
+    assert!(errors.iter().any(|e| e.starts_with("openrouter: ")));
+    assert_eq!(std::fs::read_to_string(cache).unwrap(), saved);
+    assert!(client.load_cached_catalog("vendor/model"));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
 fn no_openrouter_key_skips_the_public_list_and_stale_cached_models() {
     let home = std::env::temp_dir().join(format!("agent-no-router-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();
@@ -1448,4 +1487,15 @@ fn no_openrouter_key_skips_the_public_list_and_stale_cached_models() {
     assert!(!client.load_cached_catalog("vendor/model"));
     assert!(!client.load_cached_catalog("claude-x"));
     std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn turning_provider_search_off_keeps_the_query_local() {
+    let home = std::env::temp_dir().join(format!("agent-local-search-{}", std::process::id()));
+    let (client, requests) = threaded_client(&home, &[(200, &ended_turn("unused"))]);
+    client.state.lock().unwrap().local_web_search = true;
+    let req = json!({"model":"claude","tools":[{"name":"web_search","type":"web_search_20250305"}],"messages":[user("search")]});
+    assert_eq!(client.send(&req, &AtomicBool::new(false), &mut |_| {}).err().unwrap(), LOCAL_SEARCH);
+    assert!(requests.try_recv().is_err());
+    std::fs::remove_dir_all(home).ok();
 }

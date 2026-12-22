@@ -67,6 +67,8 @@ pub struct Run {
 pub struct RunState {
     pub tool_calls: u64,
     pub last_tool: String,
+    /// A stop was requested while this process still belonged to the run.
+    pub stop_requested: bool,
     /// Some once the child exited: its last answer, or the error.
     pub result: Option<Result<String, String>>,
     pub session: Option<String>,
@@ -76,10 +78,16 @@ pub struct RunState {
 }
 
 impl Run {
+    pub fn private_notice(&self) -> Option<String> {
+        (self.launch.private && !self.launch.script && !self.is_running()).then(|| format!("{} used --no-session and cannot be resumed. Start a new task instead.", self.id))
+    }
+
     pub fn status(&self) -> &'static str {
-        match &self.state.lock().unwrap().result {
+        let state = self.state.lock().unwrap();
+        match &state.result {
             None => "running",
             Some(Ok(_)) => "done",
+            Some(Err(_)) if state.stop_requested => "stopped",
             Some(Err(_)) => "failed",
         }
     }
@@ -106,6 +114,7 @@ impl Run {
 
     fn signal(&self, signal: i32) {
         if let Some(worker) = self.worker.lock().unwrap().as_ref() {
+            self.state.lock().unwrap().stop_requested = true;
             worker.signal(signal);
         }
     }
@@ -129,6 +138,7 @@ impl Run {
         let state = self.state.lock().unwrap();
         match &state.result {
             Some(Ok(answer)) => answer.clone(),
+            Some(Err(_)) if state.stop_requested => "Stopped by request.".into(),
             Some(Err(error)) => format!("Error: {error}"),
             None => "Error: still running".into(),
         }
@@ -186,6 +196,8 @@ pub struct Launch {
     pub thinking: String,
     pub mode: Mode,
     pub parent_session: String,
+    /// A parent without a session file must not create one by delegating a task.
+    pub private: bool,
     /// Only read and rg, no modes prompt.
     pub explore: bool,
     /// `provider=name` of the account the parent uses for the child's model.
@@ -314,12 +326,16 @@ pub fn resume(run: &Arc<Run>, text: &str, reply_to: Option<&str>, runs: &Arc<Mut
     if run.worker.lock().unwrap().is_some() {
         return Err(format!("{} was stopped and has not exited yet. Send again in a moment.", run.id));
     }
+    if let Some(reason) = run.private_notice() {
+        return Err(reason);
+    }
     let session = run.state.lock().unwrap().session.clone().ok_or_else(|| format!("{} kept no session, so it cannot be resumed.", run.id))?;
     let session = Path::new(&session).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     {
         let mut state = run.state.lock().unwrap();
         state.result = None;
         state.elapsed = None;
+        state.stop_requested = false;
     }
     run.resumed.store(true, Ordering::Relaxed);
     *run.reply_to.lock().unwrap() = reply_to.map(String::from);
@@ -340,6 +356,9 @@ fn start(run: &Arc<Run>, message: &str, resume: Option<&str>, runs: &Arc<Mutex<R
         Mode::Ask | Mode::AcceptEdits | Mode::Auto => "--auto",
     };
     let mut args = vec!["--headless", "--model", &launch.model, "--thinking", &launch.thinking, mode, "--parent", &launch.parent_session];
+    if launch.private {
+        args.push("--no-session");
+    }
     if launch.explore {
         args.push("--explore");
     }
@@ -478,9 +497,10 @@ pub fn hand_over(runs: &Runs) -> Value {
             "pid": pid, "stdin": stdin, "stdout": stdout,
             "resumed": run.resumed.load(Ordering::Relaxed), "reply_to": *run.reply_to.lock().unwrap(),
             "tool_calls": state.tool_calls, "last_tool": state.last_tool, "session": state.session,
+            "stop_requested": state.stop_requested,
             "launch": {
                 "label": launch.label, "task": launch.task, "cwd": launch.cwd, "model": launch.model, "thinking": launch.thinking,
-                "mode": launch.mode.label(), "parent_session": launch.parent_session, "search_session":launch.search_session, "explore": launch.explore, "account": launch.account,
+                "mode": launch.mode.label(), "parent_session": launch.parent_session, "search_session":launch.search_session, "private": launch.private, "explore": launch.explore, "account": launch.account,
                 "extra_dirs": launch.extra_dirs, "trusted": launch.trusted, "web": launch.web, "client_mcp": launch.client_mcp,
                 "on": launch.on.as_ref().map(|(environment, _)| environment), "script": launch.script,
             },
@@ -506,6 +526,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             mode: Mode::parse(&text(&saved["mode"])).unwrap_or(Mode::Auto),
             parent_session: text(&saved["parent_session"]),
             search_session: text(&saved["search_session"]),
+            private: saved["private"] == true,
             explore: saved["explore"] == true,
             account: saved["account"].as_str().map(String::from),
             extra_dirs: saved["extra_dirs"].as_array().into_iter().flatten().map(|dir| PathBuf::from(text(dir))).collect(),
@@ -527,8 +548,13 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
             None => Worker::Adopted(item["pid"].as_u64().unwrap_or_default() as u32),
         };
         let elapsed = Duration::from_millis(item["elapsed_ms"].as_u64().unwrap_or_default());
-        let state =
-            RunState { tool_calls: item["tool_calls"].as_u64().unwrap_or_default(), last_tool: text(&item["last_tool"]), session: item["session"].as_str().map(String::from), ..RunState::default() };
+        let state = RunState {
+            tool_calls: item["tool_calls"].as_u64().unwrap_or_default(),
+            last_tool: text(&item["last_tool"]),
+            session: item["session"].as_str().map(String::from),
+            stop_requested: item["stop_requested"] == true,
+            ..RunState::default()
+        };
         let run = Arc::new(Run {
             id: text(&item["id"]),
             label: launch.label.clone(),
@@ -641,7 +667,7 @@ pub fn wait_background(runs: &[Arc<Run>], timeout: Duration, abort: &AtomicBool,
         if abort.load(Ordering::Relaxed) {
             return Err(crate::agent::ABORTED.into());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(100)));
     }
     // Answers are read under the lock, so a run that finishes now either shows here or keeps its follow-up.
     let mut queued = follow_ups.lock().unwrap();
@@ -726,6 +752,7 @@ pub fn test_launch() -> Launch {
         mode: Mode::Auto,
         parent_session: "parent".into(),
         search_session: "parent".into(),
+        private: false,
         explore: false,
         account: None,
         extra_dirs: Vec::new(),

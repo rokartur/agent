@@ -66,47 +66,13 @@ impl App {
         match info.tab {
             0 => body = self.status_rows(),
             USAGE_TAB => {
-                let accounts: Vec<_> = self.client.accounts().into_iter().filter(|a| a.oauth && crate::api::accounts::reports_usage(&a.provider)).collect();
-                if !accounts.is_empty() {
-                    body.extend(limits_body(&accounts, room, now).into_iter().skip(1));
-                    body.push(vec![]);
-                }
-                if let Some(report) = &info.totals {
-                    body.push(vec![span("What’s contributing to your usage?", BRIGHT.bold())]);
-                    body.push(vec![span(if info.period == 0 { "Last 24 hours · local sessions" } else { "Last 7 days · local sessions" }, MUTED)]);
-                    body.push(vec![]);
-                    let mut models: Vec<_> = report.scopes[info.period + 1].iter().map(|m| (&m.model, m.usage().context_tokens())).collect();
-                    models.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-                    let total = models.iter().map(|(_, n)| n).sum::<u64>();
-                    if total == 0 {
-                        body.push(vec![span("No usage recorded yet.", MUTED)]);
-                    }
-                    for (name, n) in models {
-                        body.push(vec![span(format!("{:>5.1}%  ", 100. * n as f64 / total.max(1) as f64), BRIGHT.bold()), span(name, PLAIN), span(format!(" · {} tokens", tokens(n)), MUTED)]);
-                    }
-                    body.push(vec![]);
-                } else {
-                    body.push(vec![span("Reading the session logs…", MUTED)]);
-                }
-                body.push(vec![span("Session", BRIGHT.bold())]);
-                let mut sum = Usage::default();
-                for m in &self.session_usage {
-                    sum.add(m.usage());
-                }
-                let cost = usage::total_cost(&self.session_usage, &self.client.catalog()).map_or("unavailable".into(), usage::dollars);
-                for (key, value) in [
-                    ("WebSearch", self.searches.status()),
-                    ("Estimated cost", cost),
-                    ("Time on tasks", duration(self.spent.time)),
-                    ("Input / output", format!("{} / {}", tokens(sum.input), tokens(sum.output))),
-                    ("Cache read / write", format!("{} / {}", tokens(sum.cache_read), tokens(sum.cache_write))),
-                ] {
-                    body.push(vec![span(format!("{key:<22}"), BRIGHT.bold()), span(value, PLAIN)]);
-                }
+                body.extend(self.usage_limits(room, now));
+                body.extend(usage_breakdown(info.totals.as_ref(), info.period, room));
+                body.extend(self.session_summary());
                 hint = "←/→ switch · d day · w week · esc close";
             }
             _ => {
-                let active = Style { reverse: true, ..if info.focused { Style::rgb(0xf08056) } else { BRIGHT }.bold() };
+                let active = Style { reverse: true, ..if info.focused { CLAUDE } else { BRIGHT }.bold() };
                 body.extend([vec![span(" Overview ", if info.models { PLAIN } else { active }), span("  ", PLAIN), span(" Models ", if info.models { active } else { PLAIN })], vec![]]);
                 if let Some(report) = &info.totals {
                     body.extend(stats(report, info, room, now));
@@ -132,7 +98,37 @@ impl App {
         lines
     }
 
-    fn status_rows(&self) -> Vec<Line> {
+    pub(super) fn usage_limits(&self, room: usize, now: u64) -> Vec<Line> {
+        let mut body = Vec::new();
+        let accounts: Vec<_> = self.client.accounts().into_iter().filter(|a| a.oauth && crate::api::accounts::reports_usage(&a.provider)).collect();
+        if !accounts.is_empty() {
+            body.extend(limits_body(&accounts, room, now).into_iter().skip(1));
+            body.push(vec![]);
+        }
+        body
+    }
+
+    pub(super) fn session_summary(&self) -> Vec<Line> {
+        let mut body = Vec::new();
+        body.push(vec![span("Session", BRIGHT.bold())]);
+        let mut sum = Usage::default();
+        for m in &self.session_usage {
+            sum.add(m.usage());
+        }
+        let cost = usage::total_cost(&self.session_usage, &self.client.catalog()).map_or("unavailable".into(), usage::dollars);
+        for (key, value) in [
+            ("WebSearch", self.searches.status()),
+            ("Estimated cost", cost),
+            ("Time on tasks", duration(self.spent.time)),
+            ("Input / output", format!("{} / {}", tokens(sum.input), tokens(sum.output))),
+            ("Cache read / write", format!("{} / {}", tokens(sum.cache_read), tokens(sum.cache_write))),
+        ] {
+            body.push(vec![span(format!("{key:<22}"), BRIGHT.bold()), span(value, PLAIN)]);
+        }
+        body
+    }
+
+    pub(super) fn status_rows(&self) -> Vec<Line> {
         let mut rows = Vec::new();
         let mut field = |key: &str, value: String| rows.push(vec![span(format!("{key:<19}"), MUTED), span(value, BRIGHT)]);
         field("Version:", env!("CARGO_PKG_VERSION").into());
@@ -185,7 +181,32 @@ impl App {
     }
 }
 
-fn stats(report: &usage::Totals, info: &Info, width: usize, now: u64) -> Vec<Line> {
+pub(super) fn usage_breakdown(report: Option<&usage::Totals>, period: usize, room: usize) -> Vec<Line> {
+    let mut body = Vec::new();
+    if let Some(report) = report {
+        body.push(vec![span("What’s contributing to your usage?", BRIGHT.bold())]);
+        body.push(vec![span(if period == 0 { "Last 24 hours · local sessions" } else { "Last 7 days · local sessions" }, MUTED)]);
+        body.push(vec![]);
+        if let Some(summary) = report.timing[period + 1].summary() {
+            body.extend(wrap(&[span(summary, MUTED)], room, &vec![]));
+        }
+        let mut models: Vec<_> = report.scopes[period + 1].iter().map(|m| (&m.model, m.usage().context_tokens())).collect();
+        models.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        let total = models.iter().map(|(_, n)| n).sum::<u64>();
+        if total == 0 {
+            body.push(vec![span("No usage recorded yet.", MUTED)]);
+        }
+        for (name, n) in models {
+            body.push(vec![span(format!("{:>5.1}%  ", 100. * n as f64 / total.max(1) as f64), BRIGHT.bold()), span(name, PLAIN), span(format!(" · {} tokens", tokens(n)), MUTED)]);
+        }
+        body.push(vec![]);
+    } else {
+        body.push(vec![span("Reading the session logs…", MUTED)]);
+    }
+    body
+}
+
+pub(super) fn stats(report: &usage::Totals, info: &Info, width: usize, now: u64) -> Vec<Line> {
     let period = &report.periods[info.period];
     let mut models: Vec<_> = period.models.iter().collect();
     models.sort_by_key(|(_, usage)| std::cmp::Reverse(usage.context_tokens()));
@@ -230,6 +251,9 @@ fn stats(report: &usage::Totals, info: &Info, width: usize, now: u64) -> Vec<Lin
     }
     rows.extend(wrap(&ranges, width, &vec![]));
     rows.push(vec![]);
+    if let Some(summary) = period.timing.summary() {
+        rows.extend(wrap(&[span(summary, MUTED)], width, &vec![]));
+    }
     if models.is_empty() {
         rows.push(vec![span("No usage recorded yet.", MUTED)]);
         return rows;

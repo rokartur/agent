@@ -85,13 +85,18 @@ pub fn fetch(repo: &Repo, force_clone: bool) -> Result<String, String> {
 
 /// shortcut: plain git with the user's credential helpers and no repository size check, so private repos the user can reach are cloned.
 fn clone(repo: &Repo, force_clone: bool) -> Result<PathBuf, String> {
-    let git_ref = repo.git_ref.as_deref().unwrap_or("HEAD");
-    let safe_ref: String = git_ref.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
     // Not the shared temp dir: on Linux another user could plant a clone there.
     let home = std::env::var_os("HOME").ok_or("HOME is not set.")?;
+    let url = format!("https://github.com/{}/{}.git", repo.owner, repo.repo);
+    cached_checkout(repo, force_clone, &PathBuf::from(home).join(".cache/agent-github"), &url)
+}
+
+fn cached_checkout(repo: &Repo, force_clone: bool, cache: &Path, url: &str) -> Result<PathBuf, String> {
+    let git_ref = repo.git_ref.as_deref().unwrap_or("HEAD");
+    let safe_ref: String = git_ref.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
     // safe_ref maps `feature/x` and `feature_x` alike, so a hash of the real ref keeps them apart.
     let ref_id = &crate::process::hash(git_ref)["sha256:".len()..][..12];
-    let dir = PathBuf::from(home).join(".cache/agent-github").join(&repo.owner).join(format!("{}@{safe_ref}-{ref_id}", repo.repo));
+    let dir = cache.join(&repo.owner).join(format!("{}@{safe_ref}-{ref_id}", repo.repo));
     // A branch moves, so a clone answers for an hour.
     let age = std::fs::metadata(dir.join(".git")).and_then(|meta| meta.modified()).ok().and_then(|modified| modified.elapsed().ok());
     if age.is_some_and(|age| age < CLONE_REUSE) && !force_clone {
@@ -99,8 +104,7 @@ fn clone(repo: &Repo, force_clone: bool) -> Result<PathBuf, String> {
     }
     // Each fetch checks out into its own dir, so a concurrent or interrupted one never leaves a half tree at `dir`.
     let partial = PathBuf::from(format!("{}.partial-{}-{:?}", dir.display(), std::process::id(), std::thread::current().id()));
-    let url = format!("https://github.com/{}/{}.git", repo.owner, repo.repo);
-    if let Err(error) = checkout(&url, git_ref, &partial) {
+    if let Err(error) = checkout(url, git_ref, &partial) {
         _ = std::fs::remove_dir_all(&partial);
         return Err(error);
     }
@@ -300,6 +304,12 @@ mod tests {
             assert!(std::fs::symlink_metadata(dir.join("README.md")).unwrap().is_file());
             assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "/etc/passwd");
         }
+        let repo = parse("https://github.com/example/project").unwrap();
+        let cached = |force| cached_checkout(&repo, force, &root.join("cache"), remote.to_str().unwrap()).unwrap();
+        let marker = cached(false).join("untracked-marker");
+        std::fs::write(&marker, "old").unwrap();
+        assert!(cached(false).join("untracked-marker").is_file());
+        assert!(!cached(true).join("untracked-marker").exists());
         assert!(checkout(remote.to_str().unwrap(), "missing", &root.join("missing")).unwrap_err().starts_with("git fetch failed:"));
         std::fs::remove_dir_all(&root).unwrap();
     }

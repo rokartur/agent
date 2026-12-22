@@ -261,6 +261,12 @@ pub fn media_type(path: &Path) -> Option<&'static str> {
 
 pub fn base64(bytes: &[u8]) -> String {
     let mut out = String::new();
+    append_base64(&mut out, bytes);
+    out
+}
+
+/// Uploads reserve their bounded output fallibly before accepting an answer.
+pub(crate) fn append_base64(out: &mut String, bytes: &[u8]) {
     for chunk in bytes.chunks(3) {
         let mut padded = [0; 4];
         padded[1..=chunk.len()].copy_from_slice(chunk);
@@ -273,7 +279,6 @@ pub fn base64(bytes: &[u8]) -> String {
             }
         }
     }
-    out
 }
 
 /// An image block from base64 bytes read on another computer, checked and shrunk like a file read here.

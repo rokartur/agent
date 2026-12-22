@@ -159,7 +159,16 @@ fn search_one(config: &Config, provider: &str, query: &Query) -> Result<Response
         "ddg" => ddg(&config.settings, query),
         other => unreachable!("{other} is not in PROVIDERS"),
     };
-    result.map_err(|e| e.chars().take(400).collect())
+    result
+        .map(|mut response| {
+            if !query.domains.is_empty() {
+                let (allowed, blocked) = split_domains(query.domains);
+                response.results.retain(|hit| accepts_domain(&hit.url, &allowed, &blocked));
+                response.inline.retain(|page| accepts_domain(&page.url, &allowed, &blocked));
+            }
+            response
+        })
+        .map_err(|e| e.chars().take(400).collect())
 }
 
 pub fn label(provider: &str) -> &'static str {
@@ -395,6 +404,13 @@ fn with_domains(query: &str, domains: &[String]) -> String {
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+fn accepts_domain(url: &str, allowed: &[String], blocked: &[String]) -> bool {
+    let Some(host) = super::host(url) else { return false };
+    let host = host.trim_end_matches('.');
+    let matches = |domain: &String| host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'));
+    (allowed.is_empty() || allowed.iter().any(matches)) && !blocked.iter().any(matches)
+}
+
 fn split_domains(domains: &[String]) -> (Vec<String>, Vec<String>) {
     let (mut allowed, mut blocked) = (Vec::new(), Vec::new());
     for raw in domains {
@@ -479,7 +495,11 @@ mod tests {
         assert_eq!(normalize_domain("example.com/path"), Some("example.com".into()));
         assert_eq!(normalize_domain("localhost"), None);
         let (allowed, blocked) = split_domains(&["a.com".into(), "-b.org".into(), "a.com".into()]);
-        assert_eq!((allowed, blocked), (vec!["a.com".to_string()], vec!["b.org".to_string()]));
+        assert_eq!(allowed, ["a.com"]);
+        assert_eq!(blocked, ["b.org"]);
+        assert!(accepts_domain("https://docs.a.com/path", &allowed, &blocked));
+        assert!(!accepts_domain("https://nota.com", &allowed, &blocked));
+        assert!(!accepts_domain("https://www.b.org/path", &[], &blocked));
         assert_eq!(with_domains("rust", &["docs.rs".into(), "-medium.com".into()]), "rust site:docs.rs -site:medium.com");
     }
 

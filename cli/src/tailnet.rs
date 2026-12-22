@@ -10,8 +10,10 @@
 //! or `{"stop": {"session", "by"}}` for its TaskStop, with `protocol` and `version`. It gets one reply line carrying
 //! the listener's own `protocol` and `version`: the sessions with this computer's `load` (and `has_cwd` when asked),
 //! `{"ok": true}`, `{"ok": true, "sent": ..}` for a message, `{"ok": true, "session", "cwd"}` for a started session, or
-//! `{"error": ..}`. After a bare ok the connection carries the session's wire unchanged, or for a
-//! subagent its stdin and stdout.
+//! `{"error": ..}`. After a bare ok the connection carries the session's wire, with host-only capabilities
+//! removed from the hello, or for a subagent its stdin and stdout.
+
+mod repository;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -106,17 +108,31 @@ pub fn start(settings: &Settings, environment: &str, cwd: &Path, args: &[String]
 /// Copies `dir` to the same path on `environment` over ssh, `.git` included; what `.gitignore` names and this
 /// agent's worktrees, each a checkout of its own, stay behind.
 fn copy_to(environment: &str, dir: &Path) -> Result<(), String> {
-    copy_to_path(environment, dir, &dir.display().to_string())
+    copy_to_path(environment, dir, &dir.display().to_string(), false)
 }
 
 /// Copies `dir` to `remote` on `environment`, leaving out what `.gitignore` names and this agent's worktrees.
-fn copy_to_path(environment: &str, dir: &Path, remote: &str) -> Result<(), String> {
+fn copy_to_path(environment: &str, dir: &Path, remote: &str, exclusive: bool) -> Result<(), String> {
+    let parent = Path::new(remote).parent().and_then(Path::to_str).map(crate::agent::edit_hooks::shell_quote);
     let remote = crate::agent::edit_hooks::shell_quote(remote);
     // BatchMode: a password prompt would draw over the full-screen terminal and wait unseen. accept-new: the
     // tailnet already vouched for the host, which ssh may not know by its Tailscale name yet.
     let options = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"];
-    run("ssh", &[&options[..], &[environment, &format!("mkdir -p {remote}")]].concat())?;
-    run("rsync", &["-az", "-e", &format!("ssh {}", options.join(" ")), "--filter=:- .gitignore", "--exclude=/.agents/worktrees/", &format!("{}/", dir.display()), &format!("{environment}:{remote}/")])
+    let prepare = if exclusive {
+        let parent = parent.ok_or("Choose a destination directory.")?;
+        format!("umask 077 && mkdir -p {parent} && mkdir {remote}")
+    } else {
+        format!("mkdir -p {remote}")
+    };
+    run("ssh", &[&options[..], &[environment, &prepare]].concat())?;
+    let transport = format!("ssh {}", options.join(" "));
+    let mut args = vec!["-az", "-e", &transport];
+    if exclusive {
+        args.push("--ignore-existing");
+    } else {
+        args.extend(["--filter=:- .gitignore", "--exclude=/.agents/worktrees/"]);
+    }
+    run("rsync", &[&args[..], &[&format!("{}/", dir.display()), &format!("{environment}:{remote}/")]].concat())
 }
 
 /// Moves thread `id`, whose session file is `session`, from `cwd` here to the same directory on `environment` (#394). A
@@ -127,19 +143,53 @@ pub fn move_thread(settings: &Settings, environment: &str, cwd: &Path, session: 
     }
     let (_, _, listed) = request(settings, environment, json!({"list": true, "cwd": cwd}), LIST_TIMEOUT)?;
     let checkout = listed["has_cwd"] != false;
-    let name = format!("agent-move-{id}-{}", crate::process::now_ms());
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("The move needs a saved session.".into());
+    }
+    let suffix = u128::from_str_radix(&crate::api::oauth::random_hex(16), 16).map_err(|e| e.to_string())?;
+    let name = format!("agent-move-{id}-{suffix}");
     let pack = std::env::temp_dir().join(&name);
     let remote = format!("/tmp/{name}");
+    crate::process::private_dir(&pack)?;
     let sent = crate::move_thread::pack(cwd, session, &pack).and_then(|()| {
         if !checkout {
-            copy_to(environment, cwd)?;
+            let clean = pack.join("clean");
+            crate::move_thread::fresh(&pack, &clean)?;
+            copy_to_path(environment, &clean, &cwd.display().to_string(), true)?;
+            std::fs::remove_dir_all(clean).map_err(|e| e.to_string())?;
         }
-        copy_to_path(environment, &pack, &remote)?;
+        copy_to_path(environment, &pack, &remote, true)?;
         let body = json!({"move_in": {"pack": remote, "cwd": cwd, "session": id, "checkout": checkout}});
         request(settings, environment, body, START_REPLY_TIMEOUT).map_err(|refusal| too_old(environment, refusal, "moved threads"))
     });
     let _ = std::fs::remove_dir_all(&pack);
     sent.map(|_| ())
+}
+
+/// A v2 handoff uses only authenticated connections to the owner's other
+/// devices. An old listener refuses the offer before a byte of the thread is sent.
+pub(crate) fn handoff(settings: &Settings, host: &str, body: Value) -> Result<Value, String> {
+    request(settings, host, body, START_REPLY_TIMEOUT).map(|(_, _, reply)| reply).map_err(|why| too_old(host, why, "thread handoff"))
+}
+
+/// None means the upload started but the receipt was lost. Query the receipt
+/// by id on a new authenticated connection, never retransmit the bytes.
+pub(crate) fn upload(settings: &Settings, host: &str, upload: Value, journal: &[u8], data: &[u8]) -> Result<Option<Value>, String> {
+    let (reader, mut writer, reply) = request(settings, host, json!({"handoff_in":upload}), START_REPLY_TIMEOUT).map_err(|why| too_old(host, why, "thread handoff"))?;
+    if reply["ready"] != true {
+        return Err("The destination did not accept a thread upload. No data was sent.".into());
+    }
+    writer.set_write_timeout(Some(RELAY_WRITE_TIMEOUT)).map_err(|e| e.to_string())?;
+    writer.set_read_timeout(Some(START_REPLY_TIMEOUT)).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    if writer.write_all(journal).and_then(|()| writer.write_all(data)).is_err() || reader.take(MAX_REQUEST_BYTES).read_line(&mut line).is_err() || !line.ends_with('\n') {
+        return Ok(None);
+    }
+    let Ok(result) = serde_json::from_str::<Value>(&line) else { return Ok(None) };
+    if let Some(error) = refusal(host, &result) {
+        return Err(error);
+    }
+    Ok((result["received"] == true).then_some(result))
 }
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
@@ -179,13 +229,24 @@ pub fn session(settings: &Settings, environment: &str, managed: &serve::Managed)
     if root.join(".git").is_dir() {
         copy_missing_project(settings, environment, &root)?;
     }
-    let body = json!({"session": {
+    // Older hosts ignore extra fields inside "session", and would quietly save the task.
+    // A distinct request kind makes them refuse private work before launching anything.
+    // An older listener defaults to auto. It must decline a narrower mode.
+    use crate::agent::permissions::Mode;
+    let kind = match (managed.mode, managed.private) {
+        (Mode::Ask | Mode::AcceptEdits, true) => "private_delegated_session",
+        (Mode::Ask | Mode::AcceptEdits, false) => "delegated_session",
+        (_, true) => "private_session",
+        (_, false) => "session",
+    };
+    let body = json!({(kind): {
         "cwd": managed.cwd,
         "worktree": managed.worktree,
         "title": managed.title,
         "model": managed.model,
         "thinking": managed.thinking,
-        "full_access": managed.full_access,
+        "full_access": managed.mode == Mode::FullAccess,
+        "mode": managed.mode.label(),
         "by": managed.started_by,
         "prompt": managed.prompt,
     }});
@@ -287,13 +348,28 @@ fn load() -> f64 {
 }
 
 /// `agent connect --hosts` lists the other computers, one `<name> online|offline` a line, for ADE's agent menu.
-/// `agent connect --on <host> (--server <pid> | --session <id> [--cwd <dir>] | --cwd <dir>)`: reaches a session server on
+/// `agent connect --sessions [--on <host>]` lists only the selected host, without attaching or starting a session.
+/// `agent connect --stop <id> --server <pid> [--on <host>]` asks that session to close if both identifiers still match.
+/// `agent connect --on <host> (--server <pid> | --session <id> [--cwd <dir>] | --cwd <dir> | --private-cwd <dir>)`: reaches a session server on
 /// another computer, through the owner checks of `request`, and relays stdin and stdout to it, so ADE's window speaks
 /// to it as to a local socket (#392). `--server` returns to one after a dropped connection; `--session` attaches to
-/// a running session, or with `--cwd` resumes it there when none runs it; `--cwd` alone starts a new one.
+/// a running session, or with `--cwd` resumes it there when none runs it. A directory alone starts a fresh session.
+/// With `--private-cwd` an older client sees no target, so it cannot silently save the new conversation.
 pub fn connect_command(args: &[String]) -> Result<(), String> {
-    let usage = "Usage: agent connect --hosts, or agent connect --on <host> (--server <pid> | --session <id> [--cwd <dir>] | --cwd <dir>).";
+    let usage = "Usage: agent connect --hosts, agent connect --sessions [--on <host>], agent connect --stop <id> --server <pid> [--on <host>], agent connect --workspace-write grant|revoke --session <id> --server <pid>, or agent connect --on <host> (--server <pid> | --session <id> [--cwd <dir>] | --cwd <dir> | --private-cwd <dir>).";
+    if args.first().is_some_and(|arg| arg == "--sessions") {
+        let host = match &args[1..] {
+            [] => LOCAL,
+            [on, host] if on == "--on" && !host.is_empty() && !host.starts_with('-') && host != AUTO => host,
+            _ => return Err(usage.into()),
+        };
+        println!("{}", window_sessions(&crate::home()?, host)?);
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--hosts") {
+        if args.len() != 1 {
+            return Err(usage.into());
+        }
         let settings = crate::settings::load(&crate::home()?)?;
         let online = tailscale(&["status", "--json"]).map(|status| discovered(&status)).unwrap_or_default();
         for host in environments(&settings).into_iter().filter(|host| host != LOCAL) {
@@ -301,8 +377,66 @@ pub fn connect_command(args: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let value = |name: &str| args.iter().position(|arg| arg == name).and_then(|at| args.get(at + 1)).map(String::as_str);
-    let host = value("--on").filter(|host| *host != LOCAL && *host != AUTO).ok_or(usage)?;
+    let (mut host, mut server, mut session, mut cwd, mut private, mut stop, mut access) = (None, None, None, None, None, None, None);
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else { return Err(usage.into()) };
+        let slot = match flag.as_str() {
+            "--on" => &mut host,
+            "--server" => &mut server,
+            "--session" => &mut session,
+            "--cwd" => &mut cwd,
+            "--private-cwd" => &mut private,
+            "--stop" => &mut stop,
+            "--workspace-write" => &mut access,
+            _ => return Err(usage.into()),
+        };
+        if value.is_empty() || value.starts_with('-') || slot.replace(value.as_str()).is_some() {
+            return Err(usage.into());
+        }
+    }
+    let server = server.map(|pid| pid.parse::<u32>().map_err(|_| usage)).transpose()?;
+    if let Some(action) = access {
+        if host.is_some() || stop.is_some() || private.is_some() || cwd.is_some() {
+            return Err(usage.into());
+        }
+        let grant = match action {
+            "grant" => true,
+            "revoke" => false,
+            _ => return Err(usage.into()),
+        };
+        let id = session.filter(|id| id.bytes().all(|c| c.is_ascii_alphanumeric())).ok_or(usage)?;
+        let pid = server.filter(|pid| *pid != 0).ok_or(usage)?;
+        return crate::tui::workspace_access(&crate::home()?, id, pid, grant);
+    }
+    if let Some(id) = stop {
+        let host = host.unwrap_or(LOCAL);
+        if host == AUTO || session.is_some() || cwd.is_some() || private.is_some() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(usage.into());
+        }
+        let pid = server.filter(|pid| *pid != 0).ok_or(usage)?;
+        let target = json!({"session":id,"pid":pid});
+        let home = crate::home()?;
+        let reply = if host == LOCAL {
+            stop_selected(&home, &target)?
+        } else {
+            let settings = crate::settings::load(&home)?;
+            check(&settings, host)?;
+            let (_, _, reply) = request(&settings, host, json!({"stop_session":target}), LIST_TIMEOUT).map_err(|error| too_old(host, error, "stopping a selected session"))?;
+            reply
+        };
+        if reply["stopped"] != target {
+            return Err("The host did not confirm the selected session and server. Refresh the list.".into());
+        }
+        println!("{}", json!({"ok":true}));
+        return Ok(());
+    }
+    let host = host.filter(|host| *host != LOCAL && *host != AUTO).ok_or(usage)?;
+    if private.is_none() && server.is_none() && session.is_none() && cwd.is_none()
+        || private.is_some() && (session.is_some() || server.is_some() || cwd.is_some())
+        || server.is_some() && (session.is_some() || cwd.is_some())
+    {
+        return Err(usage.into());
+    }
     let settings = crate::settings::load(&crate::home()?)?;
     check(&settings, host)?;
     let started = |cwd: &str, extra: &[String]| -> Result<Stream, String> {
@@ -313,8 +447,8 @@ pub fn connect_command(args: &[String]) -> Result<(), String> {
         let (reader, writer, _) = request(&settings, host, json!({"start": {"cwd": cwd, "args": extra}}), START_REPLY_TIMEOUT)?;
         Ok(Stream::Remote(reader, writer))
     };
-    let stream = match (value("--server"), value("--session"), value("--cwd")) {
-        (Some(server), _, _) => match reattach(&settings, host, server.parse().map_err(|_| usage)?) {
+    let stream = match (server, session, cwd) {
+        (Some(server), _, _) => match reattach(&settings, host, server) {
             Reattach::Back(stream) => stream,
             Reattach::Refused(reason) | Reattach::NotYet(reason) => return Err(reason),
         },
@@ -324,7 +458,7 @@ pub fn connect_command(args: &[String]) -> Result<(), String> {
             (Err(error), None) => return Err(error),
         },
         (None, None, Some(cwd)) => started(cwd, &[])?,
-        (None, None, None) => return Err(usage.into()),
+        (None, None, None) => started(private.ok_or(usage)?, &["--no-session".into()])?,
     };
     let Stream::Remote(mut reader, writer) = stream else { unreachable!("a host's session is a remote stream") };
     // The server pings every 5 s; three missed pings end the relay, which the window takes as a dropped connection.
@@ -337,6 +471,64 @@ pub fn connect_command(args: &[String]) -> Result<(), String> {
     std::io::copy(&mut reader, &mut std::io::stdout().lock()).map_err(|e| format!("Lost {host}: {e}"))?;
     let _ = writer.shutdown(std::net::Shutdown::Both);
     Ok(())
+}
+
+/// Keep the session index and owner checks in the CLI. The picker receives no messages or provider settings.
+fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
+    let (running, saved, indexed) = if host == LOCAL {
+        (running_here(home), saved_sessions(home, usize::MAX, true, false), true)
+    } else {
+        let settings = crate::settings::load(home)?;
+        check(&settings, host)?;
+        let running = sessions(&settings, host)?;
+        let (_, _, mut reply) = request(&settings, host, json!({"saved": true,"include_running":true}), LIST_TIMEOUT)?;
+        let Value::Array(saved) = reply["saved"].take() else { return Err(format!("{host} sent no saved session list.")) };
+        (running, saved, reply["include_running"] == true)
+    };
+    let index: std::collections::HashMap<_, _> = saved.iter().filter_map(|row| Some((row["session"].as_str()?, row))).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut rows = Vec::new();
+    for (running, entries) in [(true, &running), (false, &saved)] {
+        for item in entries {
+            let Some(id) = item["session"].as_str() else { continue };
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !seen.insert(id.to_string()) {
+                continue;
+            }
+            let title = item["name"].as_str().filter(|s| !s.trim().is_empty()).or_else(|| item["title"].as_str()).unwrap_or_default();
+            let mut row = json!({"session": id, "title": title, "cwd": item["cwd"], "running": running, "busy": item["busy"] == true});
+            if running && let Some(pid) = item["pid"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|pid| *pid != 0) {
+                row["pid"] = json!(pid);
+            }
+            // Only a public session started on this host can share its starter's sidebar group.
+            if running
+                && item["private"] != true
+                && let Some(parent) = item["started_by"].as_str().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            {
+                row["started_by"] = json!(parent);
+            }
+            if item["private"] == true {
+                row["private"] = json!(true);
+                row["title"] = json!("");
+                row["saved"] = json!(false);
+            } else if let Some(entry) = index.get(id) {
+                row["saved"] = json!(true);
+                for key in ["moved", "maxMode", "movePending", "repository"] {
+                    if !entry[key].is_null() {
+                        row[key] = entry[key].clone();
+                    }
+                }
+                for (from, to) in [("modified", "updated"), ("turns", "turns")] {
+                    if let Some(n) = entry[from].as_u64() {
+                        row[to] = json!(n);
+                    }
+                }
+            } else if indexed {
+                row["saved"] = json!(false);
+            }
+            rows.push(row);
+        }
+    }
+    Ok(Value::Array(rows))
 }
 
 pub fn attach(settings: &Settings, environment: &str, session: &str) -> Result<Stream, String> {
@@ -577,6 +769,13 @@ fn handle(stream: TcpStream, home: &Path, device: &str) {
             reply(&stream, json!({"ok": true}));
             relay_subagent(reader, stream, child);
         }
+        Ok(Answer::Handoff(transfer)) => {
+            let _ = stream.set_read_timeout(Some(RELAY_WRITE_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(RELAY_WRITE_TIMEOUT));
+            reply(&stream, json!({"ready":true}));
+            let result = transfer.receive(reader).unwrap_or_else(|error| json!({"error":error}));
+            reply(&stream, result);
+        }
         Err(error) => reply(&stream, json!({"error": error})),
     }
 }
@@ -585,6 +784,7 @@ enum Answer {
     Reply(Value),
     Session(crate::local_socket::Stream),
     Subagent(Child),
+    Handoff(Box<crate::move_thread::Receive>),
 }
 
 fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> {
@@ -592,18 +792,15 @@ fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> 
         return Err(format!("This computer runs agent v{VERSION}, which cannot talk to agent v{}.", request["version"].as_str().unwrap_or("unknown")));
     }
     if request["list"] == true {
-        let sessions: Vec<Value> = serve::live(home)
-            .into_iter()
-            .map(|peer| json!({"session": peer.session, "title": peer.title, "cwd": peer.cwd, "busy": peer.busy, "started_by": peer.started_by, "shown": serve::shown(home, peer.pid).to_json()}))
-            .collect();
-        let mut listed = json!({"sessions": sessions, "load": load()});
+        let mut listed = json!({"sessions": running_here(home), "load": load()});
         if let Some(cwd) = request["cwd"].as_str() {
             listed["has_cwd"] = json!(usable_cwd(Path::new(cwd)));
         }
         return Ok(Answer::Reply(listed));
     }
     if request["saved"] == true {
-        return Ok(Answer::Reply(json!({"saved": saved_here(home)})));
+        let include_running = request["include_running"] == true;
+        return Ok(Answer::Reply(json!({"saved": saved_sessions(home, 200,include_running,include_running),"include_running":include_running})));
     }
     if request["rename"].is_object() {
         return rename_here(home, &request["rename"]).map(Answer::Reply);
@@ -627,14 +824,34 @@ fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> 
     if request["subagent"].is_object() {
         return subagent_here(home, device, &request["subagent"]).map(Answer::Subagent);
     }
+    for (key, private) in [("delegated_session", false), ("private_delegated_session", true)] {
+        if request[key].is_object() {
+            return session_here(home, device, &request[key], private, true).map(Answer::Reply);
+        }
+    }
     if request["session"].is_object() {
-        return session_here(home, device, &request["session"]).map(Answer::Reply);
+        return session_here(home, device, &request["session"], false, false).map(Answer::Reply);
+    }
+    if request["private_session"].is_object() {
+        return session_here(home, device, &request["private_session"], true, false).map(Answer::Reply);
     }
     if request["stop"].is_object() {
         return stop_here(home, device, &request["stop"]).map(Answer::Reply);
     }
+    if request["stop_session"].is_object() {
+        return stop_selected(home, &request["stop_session"]).map(Answer::Reply);
+    }
     if request["move_in"].is_object() {
         return move_in_here(home, &request["move_in"]).map(Answer::Reply);
+    }
+    if request["handoff"].is_object() {
+        return crate::move_thread::prepare(home, &request["handoff"]).map(Answer::Reply);
+    }
+    if request["handoff_in"].is_object() {
+        return crate::move_thread::Receive::begin(home, device, &request["handoff_in"]).map(|transfer| Answer::Handoff(Box::new(transfer)));
+    }
+    if request["handoff_receipt"].is_object() {
+        return crate::move_thread::receipt(home, device, &request["handoff_receipt"]).map(Answer::Reply);
     }
     Err(UNKNOWN_REQUEST.into())
 }
@@ -644,26 +861,47 @@ fn answer(home: &Path, device: &str, request: &Value) -> Result<Answer, String> 
 fn move_in_here(home: &Path, moved: &Value) -> Result<Value, String> {
     let text = |key: &str| moved[key].as_str().filter(|value| !value.is_empty()).ok_or_else(|| format!("The move names no {key}."));
     let (pack, cwd, id) = (PathBuf::from(text("pack")?), PathBuf::from(text("cwd")?), text("session")?);
-    // The pack is deleted below, so only the /tmp/agent-move-* directory move_thread copies to.
-    if pack.parent() != Some(Path::new("/tmp")) || !pack.file_name().is_some_and(|name| name.to_string_lossy().starts_with("agent-move-")) {
-        return Err(format!("{} is no moved-thread pack.", pack.display()));
-    }
-    // The id names a file in the sessions directory.
-    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(format!("{id} is no session id."));
     }
-    let session = if moved["checkout"] == true { crate::move_thread::unpack(&pack, &cwd) } else { Ok(crate::move_thread::session(&pack)) };
-    let saved = session.and_then(|session| {
-        let sessions = home.join(".agents/sessions");
-        std::fs::create_dir_all(&sessions).map_err(|e| format!("Cannot create {}: {e}", sessions.display()))?;
-        std::fs::copy(&session, sessions.join(format!("{id}.jsonl"))).map_err(|e| format!("Cannot save the moved session: {e}"))
-    });
+    // Older senders rsync their pack to /tmp. Only delete the exact directory the
+    // sender names for this session, never a link or an unrelated move's files.
+    let prefix = format!("/tmp/agent-move-{id}-");
+    let stamp = pack.to_str().and_then(|path| path.strip_prefix(&prefix));
+    if stamp.is_none_or(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit())) || !std::fs::symlink_metadata(&pack).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err("The move does not name a session pack.".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(&pack).map_err(|e| e.to_string())?;
+        if metadata.mode() & 0o022 != 0 || !home.metadata().is_ok_and(|owner| owner.uid() == metadata.uid()) {
+            return Err("The session pack is not protected by this account.".into());
+        }
+    }
+    let saved = (|| {
+        if !cwd.is_absolute() || !cwd.is_dir() || !moved["checkout"].is_boolean() {
+            return Err("The move needs a destination project and a checkout selection.".into());
+        }
+        for file in std::fs::read_dir(&pack).map_err(|e| e.to_string())? {
+            if !file.and_then(|entry| entry.file_type()).is_ok_and(|kind| kind.is_file()) {
+                return Err("The session pack contains a link or a special file.".into());
+            }
+        }
+        let received = crate::move_thread::Incoming::reserve(home, id)?;
+        received.prepare(&crate::move_thread::session(&pack))?;
+        if moved["checkout"] == true {
+            crate::move_thread::unpack(&pack, &cwd)?;
+        }
+        received.publish()
+    })();
     let _ = std::fs::remove_dir_all(&pack);
     saved.map(|_| json!({"ok": true}))
 }
 
 /// A StartSession from session `by` on `device`: a session here that reports to `<device>:<by>`.
-fn session_here(home: &Path, device: &str, session: &Value) -> Result<Value, String> {
+fn session_here(home: &Path, device: &str, session: &Value, private: bool, restricted: bool) -> Result<Value, String> {
+    use crate::agent::permissions::Mode;
     let text = |key: &str| session[key].as_str().filter(|value| !value.is_empty()).ok_or_else(|| format!("The session request names no {key}."));
     let cwd = PathBuf::from(text("cwd")?);
     // Unlike a subagent, never home instead: a session there would edit whatever it finds.
@@ -677,7 +915,17 @@ fn session_here(home: &Path, device: &str, session: &Value) -> Result<Value, Str
         title: text("title")?,
         model: text("model")?,
         thinking: text("thinking")?,
-        full_access: session["full_access"] == true,
+        mode: if restricted {
+            match Mode::parse(text("mode")?) {
+                Some(mode @ (Mode::Ask | Mode::AcceptEdits)) => mode,
+                _ => return Err("A restricted child requires ask or accept edits.".into()),
+            }
+        } else if session["full_access"] == true {
+            Mode::FullAccess
+        } else {
+            Mode::Auto
+        },
+        private,
         started_by: &started_by,
         prompt: text("prompt")?,
     };
@@ -700,15 +948,81 @@ fn stop_here(home: &Path, device: &str, stop: &Value) -> Result<Value, String> {
     Ok(json!({"ok": true}))
 }
 
-/// The newest saved sessions here that no server runs, for 0.1.113's sidebar on the owner's other computers.
-fn saved_here(home: &Path) -> Vec<Value> {
+/// Unlike the legacy stop operation this never sends a signal by pid. The process owning the
+/// private socket rechecks both identifiers in its event loop. Older peers fail closed.
+pub(crate) fn stop_selected(home: &Path, target: &Value) -> Result<Value, String> {
+    let changed = "The selected session no longer matches this server. Refresh the list.";
+    let id = target["session"].as_str().filter(|id| !id.is_empty()).ok_or(changed)?;
+    let pid = target["pid"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|pid| *pid != 0).ok_or(changed)?;
+    if target.as_object().is_none_or(|fields| fields.len() != 2) || !serve::live(home).iter().any(|peer| peer.session == id && peer.pid == pid) {
+        return Err(changed.into());
+    }
+    let mut stream = serve::connect(home, pid)?;
+    stream.set_read_timeout(Some(LIST_TIMEOUT)).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(Some(LIST_TIMEOUT)).map_err(|e| e.to_string())?;
+    let request = json!({"protocol":PROTOCOL,"version":VERSION,"stop_session":{"session":id,"pid":pid}});
+    writeln!(stream, "{request}").map_err(|e| e.to_string())?;
+    let mut response = String::new();
+    BufReader::new(stream.take(4096)).read_line(&mut response).map_err(|e| e.to_string())?;
+    let result: Value = serde_json::from_str(&response).map_err(|_| "The selected server did not confirm the stop.")?;
+    if result["stopped"] != *target {
+        return Err(result["error"].as_str().unwrap_or(changed).into());
+    }
+    // The server acknowledges the request before ending its children and removing
+    // its socket. A successful stop must already be visible to the next live().
+    let socket = serve::socket(home, pid);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while socket.try_exists().map_err(|error| format!("Cannot check the closing session: {error}"))? {
+        if std::time::Instant::now() >= deadline {
+            return Err("The session accepted the stop but is still closing. Refresh the list before choosing another action.".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(result)
+}
+
+fn running_here(home: &Path) -> Vec<Value> {
+    serve::live(home)
+        .into_iter()
+        .map(|peer| {
+            let mut row = json!({"session": peer.session,"pid":peer.pid, "title": peer.title, "cwd": peer.cwd, "busy": peer.busy, "started_by": peer.started_by, "shown": serve::shown(home, peer.pid).to_json()});
+            if peer.private {
+                row["private"] = json!(true);
+                row["title"] = json!("");
+            }
+            row
+        })
+        .collect()
+}
+
+/// Keep the remote sidebar's periodic reply small. A local picker needs the entire index.
+fn saved_sessions(home: &Path, mut limit: usize, include_running: bool, for_remote_window: bool) -> Vec<Value> {
     let running: Vec<String> = serve::live(home).into_iter().map(|peer| peer.session).collect();
-    // shortcut: the newest 200 only, so the reply stays small every 10 s; page through them once someone has more.
-    let saved = Session::list(&home.join(".agents/sessions")).into_iter().filter(|info| !running.contains(&info.id)).take(200);
+    let dir = home.join(".agents/sessions");
+    let sessions = if include_running { Session::window_list(&dir) } else { Session::list(&dir) };
+    let saved = sessions.into_iter().filter(|info| {
+        if running.contains(&info.id) {
+            return include_running;
+        }
+        if limit == 0 {
+            return false;
+        }
+        limit -= 1;
+        true
+    });
+    let mut repositories = std::collections::HashMap::new();
     saved
         .map(|info| {
             let modified = info.modified.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64);
-            json!({"session": info.id, "cwd": info.cwd, "name": info.name, "title": info.title, "modified": modified})
+            let mut item = json!({"session": info.id, "cwd": info.cwd, "name": info.name, "title": info.title, "modified": modified,"turns":info.turns});
+            if for_remote_window && let Some(identity) = repositories.entry(info.cwd.clone()).or_insert_with(|| repository::identity(&info.cwd)) {
+                item["repository"] = identity.clone();
+            }
+            let session = dir.join(format!("{}.jsonl", info.id));
+            if let Ok(status) = crate::move_thread::state(&session) {
+                crate::move_thread::metadata(&status, &mut item);
+            }
+            item
         })
         .collect()
 }
@@ -761,7 +1075,7 @@ fn subagent_here(home: &Path, device: &str, subagent: &Value) -> Result<Child, S
         return Err("A remote subagent's arguments start with --headless.".into());
     }
     let (cwd, _) = start_dir(home, subagent["cwd"].as_str());
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
+    let exe = serve::executable()?;
     crate::process::command(exe)
         .args(args)
         .current_dir(cwd)
@@ -808,7 +1122,23 @@ fn relay(mut from_peer: BufReader<TcpStream>, peer: TcpStream, session: crate::l
         let _ = std::io::copy(&mut from_session, &mut to_peer);
         let _ = to_peer.shutdown(std::net::Shutdown::Both);
     });
-    let _ = std::io::copy(&mut from_peer, &mut to_session);
+    // The local socket alone cannot tell a relay from a local window. Enforce
+    // this at admission, even for an older or custom client asking for labels.
+    let _ = peer.set_read_timeout(Some(REQUEST_TIMEOUT));
+    let mut line = String::new();
+    if from_peer.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line).is_ok() && line.ends_with('\n') {
+        let _ = peer.set_read_timeout(None);
+        if let Ok(mut hello) = serde_json::from_str::<Value>(&line)
+            && let Some(caps) = hello.get_mut("capabilities").and_then(Value::as_array_mut)
+            && caps.iter().any(|name| name == crate::tui::PLUGIN_STATUS || name == crate::tui::LOCAL_SHELL)
+        {
+            caps.retain(|name| name != crate::tui::PLUGIN_STATUS && name != crate::tui::LOCAL_SHELL);
+            line = format!("{hello}\n");
+        }
+        if to_session.write_all(line.as_bytes()).is_ok() {
+            let _ = std::io::copy(&mut from_peer, &mut to_session);
+        }
+    }
     let _ = to_session.shutdown(std::net::Shutdown::Both);
     let _ = frames.join();
 }
@@ -1164,6 +1494,367 @@ mod tests {
         let home = home.to_path_buf();
         std::thread::spawn(move || handle(listener.accept().unwrap().0, &home, "laptop"));
         port
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_host_launches_and_stops_sessions_and_runs_a_private_subagent() {
+        use crate::agent::edit_hooks::shell_quote;
+        use std::fs;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+        // Cargo supplies CARGO_BIN_EXE_agent only to integration tests. Run our parsed CLI here in a
+        // fresh process on the fixture home. The executable override exists only in the listener thread.
+        if let Some(path) = std::env::var_os("AGENT_TEST_TAILNET_ARGS") {
+            crate::initialize_runtime();
+            let args = fs::read_to_string(path).unwrap().split_terminator('\0').map(String::from).collect();
+            let options = crate::parse_args(args).unwrap();
+            assert_eq!(std::env::var(serve::USER_DEVICE).unwrap(), "laptop");
+            if options.serve {
+                serve::redirect_output(&crate::home().unwrap()).unwrap();
+            }
+            crate::run(options).unwrap();
+            return;
+        }
+
+        struct Host(PathBuf);
+        impl Drop for Host {
+            fn drop(&mut self) {
+                for peer in serve::live(&self.0) {
+                    let _ = serve::stop(&self.0, peer.pid);
+                }
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = PathBuf::from(format!("/tmp/agent-net-{}-{}", std::process::id(), crate::process::now_ms()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let host = Host(crate::process::canonicalize(&dir).unwrap());
+        let home = &host.0;
+        let project = home.join("project");
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        let settings = json!({"custom_providers":[{"name":"fixture","base_url":"http://127.0.0.1:1/v1","models":[{"id":"steady"}]}]});
+        fs::write(home.join(".agents/settings.json"), settings.to_string()).unwrap();
+        let exe = home.join("agent");
+        let wrapper = format!(
+            r#"#!/bin/sh
+set -eu
+home={}
+file="$home/args-$$"
+printf '%s\0' "$@" > "$file"
+exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT_USER_DEVICE="$AGENT_USER_DEVICE" AGENT_TEST_TAILNET_ARGS="$file" OLLAMA_BASE_URL=http://127.0.0.1:1/v1 {} --exact tailnet::tests::a_host_launches_and_stops_sessions_and_runs_a_private_subagent --nocapture
+"#,
+            shell_quote(home.to_str().unwrap()),
+            shell_quote(std::env::current_exe().unwrap().to_str().unwrap())
+        );
+        for (file, contents) in [(&exe, wrapper.as_str()), (&home.join("tailscale"), "#!/bin/sh\nexit 1\n")] {
+            fs::write(file, contents).unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let ask = |request: Value| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let server = listener.accept().unwrap().0;
+            let (home, exe) = (home.clone(), exe.clone());
+            std::thread::spawn(move || {
+                serve::TEST_AGENT.with(|path| path.set(exe).unwrap());
+                handle(server, &home, "laptop");
+            });
+            exchange(client, "studio", request, Duration::from_secs(15)).unwrap()
+        };
+        let args = |pid| fs::read_to_string(home.join(format!("args-{pid}"))).unwrap().split_terminator('\0').map(String::from).collect::<Vec<_>>();
+        // Discover the destination of a confirmed /clear through the same query used by a remote tab.
+        // Recreate a pre-window cache which had marked both zero-turn files as abandoned.
+        let dir = home.join(".agents/sessions");
+        let fresh = Session::start(&dir, true, &project, "fixture/steady").unwrap();
+        fresh.append(&json!({"type":"config","window_target":true})).unwrap();
+        let id = fresh.id.clone();
+        drop(fresh);
+        drop(Session::start(&dir, true, &project, "fixture/steady").unwrap());
+        assert!(Session::list(&dir).is_empty());
+        let index = dir.join("index.json");
+        let mut stale: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        stale["version"] = json!(5);
+        stale["sessions"][&id]["summary"] = Value::Null;
+        fs::write(&index, stale.to_string()).unwrap();
+        let window = ask(json!({"saved":true,"include_running":true})).2;
+        assert_eq!(window["saved"].as_array().unwrap().len(), 1);
+        assert_eq!(window["saved"][0]["session"], id);
+        assert_eq!(window["saved"][0]["turns"], 0);
+        assert_eq!(window["saved"][0]["cwd"], project.to_str().unwrap());
+        assert_eq!(ask(json!({"saved":true})).2["saved"], json!([]));
+        assert!(Session::info(&dir.join(format!("{id}.jsonl"))).is_none());
+        assert!(Session::list(&dir).is_empty());
+        let absent = home.join("absent");
+        for cwd in [&project, &absent] {
+            let (mut reader, mut writer, reply) = ask(json!({"start":{"cwd":cwd,"args":["--model","fixture/steady","--ask","--no-session"]}}));
+            assert_eq!(reply["ok"], true, "{reply}");
+            writeln!(writer, "{}", json!({"protocol":PROTOCOL,"version":VERSION,"capabilities":["events","session_controls"]})).unwrap();
+            let deadline = std::time::Instant::now() + LIST_TIMEOUT;
+            let mut receive = || {
+                assert!(std::time::Instant::now() < deadline, "no model snapshot");
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                serde_json::from_str::<Value>(&line).unwrap()
+            };
+            let pid = receive()["server"].as_u64().unwrap() as u32;
+            let session = receive();
+            assert_eq!(session["private"], true, "{session}");
+            loop {
+                let line = receive();
+                if let Some(options) = line["update"]["configOptions"].as_array()
+                    && let Some(model) = options.iter().find(|row| row["id"] == "model")
+                {
+                    assert_eq!(model["currentValue"], "fixture/steady");
+                    assert!(options.iter().any(|row| row["id"] == "mode" && row["currentValue"] == "ask"));
+                    break;
+                }
+            }
+            let peer = serve::find(home, session["session"].as_str().unwrap()).unwrap().unwrap();
+            assert_eq!(peer.pid, pid);
+            assert_eq!(peer.cwd, if cwd == &absent { home } else { &project }.display().to_string());
+            assert_eq!(args(pid).iter().any(|arg| arg == "--missing-cwd"), cwd == &absent);
+            if cwd == &absent {
+                assert_eq!(args(pid).last().unwrap(), absent.to_str().unwrap());
+            }
+            assert_eq!(&args(pid)[..5], ["serve", "--model", "fixture/steady", "--ask", "--no-session"]);
+            let wrong = json!({"session":peer.session,"pid":pid+1});
+            assert!(ask(json!({"stop_session":wrong})).2["error"].is_string());
+            assert_eq!(serve::find(home, &peer.session).unwrap().unwrap().pid, pid);
+            let selected = json!({"session":peer.session,"pid":pid});
+            assert_eq!(ask(json!({"stop_session":selected})).2["stopped"], selected);
+        }
+        for (kind, mode, flag) in
+            [("session", "auto", "--auto"), ("private_session", "auto", "--auto"), ("delegated_session", "ask", "--ask"), ("private_delegated_session", "accept edits", "--accept-edits")]
+        {
+            let request = json!({kind:{"mode":mode,"cwd":project,"title":"Project report","prompt":"Describe this project.","thinking":"off","model":"fixture/steady","by":"origin"}});
+            let reply = ask(request).2;
+            assert_eq!(reply["ok"], true, "{reply}");
+            let id = reply["session"].as_str().unwrap();
+            let peer = serve::find(home, id).unwrap().unwrap();
+            assert_eq!(peer.started_by, "laptop:origin");
+            assert_eq!(peer.private, kind.starts_with("private_"));
+            assert_eq!(args(peer.pid).iter().any(|arg| arg == "--no-session"), peer.private);
+            assert!(args(peer.pid).iter().any(|arg| arg == flag));
+            assert_eq!(home.join(format!(".agents/sessions/{id}.jsonl")).exists(), !peer.private);
+            assert!(ask(json!({"stop":{"session":id,"by":"other"}})).2["error"].is_string());
+            assert_eq!(ask(json!({"stop":{"session":id,"by":"origin"}})).2["ok"], true);
+        }
+        let (reader, mut writer, reply) = ask(json!({"subagent":{"cwd":project,"args":["--headless","--parent","origin","--model","fixture/steady","--script","--no-session"]}}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        writeln!(writer, "{}", json!("return 'script result';")).unwrap();
+        let output = reader.lines().map(Result::unwrap).collect::<Vec<_>>();
+        assert!(output.iter().any(|line| line.contains("script result") && line.contains("done")), "{output:?}");
+    }
+
+    #[test]
+    fn interrupted_handoffs_do_not_publish_and_receipts_belong_only_to_the_sending_device() {
+        let home = std::env::temp_dir().join(format!("agent-test-ade-handoff-{}", crate::api::oauth::random_hex(6)));
+        std::fs::create_dir_all(&home).unwrap();
+        let ask = |value| exchange(connect("127.0.0.1", serve_one(&home)).unwrap(), "studio", value, Duration::from_secs(8)).unwrap();
+        let id = "face8888";
+        let session = home.join(format!(".agents/sessions/{id}.jsonl"));
+        let cwd = home.join(".agents/app/scratch").join(id);
+        let request = json!({"session":id,"scratch":true,"ticket":crate::api::oauth::random_hex(16),"maxMode":"ask"});
+        let (_, _, offer) = ask(json!({"handoff":request}));
+        let target = &offer["target"];
+        assert_eq!(target["session"], id);
+        assert_eq!(target["cwd"], json!(cwd));
+        assert_eq!(target["maxMode"], "ask");
+        let header = json!({"type":"session","id":id,"cwd":cwd,"model":"fixture"});
+        let row = json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":"Earlier conversation"}]}});
+        let journal = format!("{header}\n{row}\n");
+        let mut data = vec![1, 5, 0, 0, 0, 5, 0, 0, 0];
+        data.extend_from_slice(b"noteshello");
+        let upload = json!({"handoff_in":{"request":request,"target":target,"add":false,"journal":journal.len(),"bytes":data.len()}});
+        for field in ["bytes", "journal"] {
+            let mut large = upload.clone();
+            large["handoff_in"][field] = json!(50 * 1024 * 1024);
+            assert!(ask(large).2["error"].as_str().unwrap().contains("50 MiB"));
+            assert!(!cwd.exists() && !session.exists());
+        }
+        for hidden in [
+            json!({"type":"config","mode":"full access","model":"fixture","effort":"high"}),
+            json!({"type":"extra_dirs","dirs":["/elsewhere"]}),
+            json!({"type":"message","message":{"role":"user","content":[{"type":"tool_result","content":"hidden"}]}}),
+            json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":"api_key=keep-private"}]}}),
+        ] {
+            let invalid = format!("{journal}{hidden}\n");
+            let mut denied = upload.clone();
+            denied["handoff_in"]["journal"] = json!(invalid.len());
+            let (mut reader, mut writer, ready) = ask(denied);
+            assert_eq!(ready["ready"], true, "{ready}");
+            writer.write_all(invalid.as_bytes()).unwrap();
+            writer.write_all(&data).unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(serde_json::from_str::<Value>(&line).unwrap()["error"].is_string());
+            assert!(!line.contains("keep-private"));
+            assert!(!cwd.exists() && !session.exists());
+        }
+        let check = json!({"handoff_receipt":request});
+        let (mut reader, mut writer, ready) = ask(upload.clone());
+        assert_eq!(ready["ready"], true, "{ready}");
+        writer.write_all(journal.as_bytes()).unwrap();
+        writer.write_all(&data[..3]).unwrap();
+        assert!(ask(check.clone()).2["error"].is_string(), "an in-flight transfer cannot be reported as absent");
+        writer.shutdown(Shutdown::Write).unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("connection closed"));
+        assert!(!cwd.exists() && !session.exists());
+        assert_eq!(ask(check.clone()).2["received"], false);
+        // A receipt that appears after the reservation belongs to someone else.
+        // Never replace it, even when its journal has not appeared yet.
+        let (mut reader, mut writer, ready) = ask(upload.clone());
+        assert_eq!(ready["ready"], true, "{ready}");
+        let marker = session.with_extension("move");
+        std::fs::write(&marker, b"existing status").unwrap();
+        writer.write_all(journal.as_bytes()).unwrap();
+        writer.write_all(&data).unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert!(serde_json::from_str::<Value>(&line).unwrap()["error"].is_string());
+        assert_eq!(std::fs::read(&marker).unwrap(), b"existing status");
+        assert!(!cwd.exists() && !session.exists());
+        std::fs::remove_file(marker).unwrap();
+        let (mut reader, mut writer, ready) = ask(upload.clone());
+        assert_eq!(ready["ready"], true, "{ready}");
+        writer.write_all(journal.as_bytes()).unwrap();
+        writer.write_all(&data).unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let result = serde_json::from_str::<Value>(&line).unwrap();
+        assert_eq!(result["received"], true, "{line}");
+        assert_eq!(&result["target"], target);
+        assert_eq!(std::fs::read_to_string(&session).unwrap(), journal);
+        assert_eq!(std::fs::read_to_string(cwd.join("notes")).unwrap(), "hello");
+        assert_eq!(ask(check.clone()).2["target"], *target);
+        assert!(crate::move_thread::receipt(&home, "another-device", &request).is_err());
+        let mut wrong = check;
+        wrong["handoff_receipt"]["ticket"] = json!(crate::api::oauth::random_hex(16));
+        assert!(ask(wrong).2["error"].is_string());
+        assert!(ask(upload).2["error"].is_string());
+        let listed = window_sessions(&home, LOCAL).unwrap();
+        assert_eq!(listed[0]["maxMode"], "ask");
+        assert!(!listed.to_string().contains("ticket"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_saved_listing_contains_metadata_and_no_transcript() {
+        let home = std::env::temp_dir().join(format!("agent-net-saved-{}", std::process::id()));
+        let dir = home.join(".agents/sessions");
+        std::fs::create_dir_all(&dir).unwrap();
+        let entries = [
+            json!({"type":"session","id":"previous","cwd":home}),
+            json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":"First line\nHidden details"}]}}),
+            json!({"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Private answer"}]}}),
+            json!({"type":"session_info","name":"Earlier work"}),
+        ];
+        let journal = entries.iter().map(|row| format!("{row}\n")).collect::<String>();
+        std::fs::write(dir.join("previous.jsonl"), journal).unwrap();
+        let (_, _, reply) = exchange(connect("127.0.0.1", serve_one(&home)).unwrap(), "studio", json!({"saved":true}), LIST_TIMEOUT).unwrap();
+        let row = &reply["saved"][0];
+        assert_eq!(row["session"], "previous");
+        assert_eq!(row["cwd"], json!(home));
+        assert_eq!(row["name"], "Earlier work");
+        assert_eq!(row["title"], "First line");
+        let git = home.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("config"), "[remote \"origin\"]\nurl = https://user:pass@example.org/Team/Repo.git").unwrap();
+        let listing = saved_sessions(&home, 200, true, true);
+        assert_eq!(listing[0]["repository"], json!({"key":"example.org/team/repo","relative":""}));
+        assert!(!listing[0].to_string().contains("pass@"));
+        assert!(saved_sessions(&home, 200, false, false)[0].get("repository").is_none());
+        assert!(row["modified"].is_u64() && !reply.to_string().contains("Private answer") && !reply.to_string().contains("Hidden details"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn receiving_a_thread_never_replaces_a_saved_session_or_follows_a_link() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let id = format!("adeMove{}", std::process::id());
+        let home = std::env::temp_dir().join(format!("agent-test-{}", id));
+        let sessions = home.join(".agents/sessions");
+        let saved = sessions.join(format!("{id}.jsonl"));
+        let pack = PathBuf::from(format!("/tmp/agent-move-{id}-{}", crate::process::now_ms()));
+        std::fs::create_dir_all(&sessions).unwrap();
+        let ask = |request| exchange(connect("127.0.0.1", serve_one(&home)).unwrap(), "laptop", request, LIST_TIMEOUT).unwrap().2;
+        let send = |header_id: &str, checkout: bool| {
+            std::fs::create_dir(&pack).unwrap();
+            let header = json!({"type":"session","id":header_id,"cwd":home,"model":"fixture"});
+            let row = json!({"type":"message","message":{"role":"user","content":[{"type":"text","text":"Resume me\nprivate"}]}});
+            std::fs::write(pack.join("session.jsonl"), format!("{header}\n{row}\n")).unwrap();
+            let reply = ask(json!({"move_in":{"pack":pack,"cwd":home,"session":id,"checkout":checkout}}));
+            assert!(!pack.exists(), "staging data left behind");
+            reply
+        };
+        assert_eq!(send(&id, false)["ok"], true);
+        assert_eq!(std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(ask(json!({"rename":{"session":id,"name":"After the move"}}))["ok"], true);
+        let row = &ask(json!({"saved":true}))["saved"][0];
+        assert_eq!(row["title"], "Resume me");
+        assert_eq!(row["name"], "After the move");
+        assert!(!row.to_string().contains("private"));
+        let original = std::fs::read(&saved).unwrap();
+        for checkout in [false, true] {
+            let reply = send(&id, checkout);
+            assert!(reply["error"].as_str().is_some_and(|s| s.contains("already here")), "must refuse before git: {reply}");
+            assert_eq!(std::fs::read(&saved).unwrap(), original);
+        }
+        std::fs::remove_file(&saved).unwrap();
+        assert!(send("different", false)["error"].is_string());
+        assert!(!saved.exists());
+        let other = home.join("keep");
+        std::fs::write(&other, "unchanged").unwrap();
+        symlink(&other, &saved).unwrap();
+        assert!(send(&id, false)["error"].is_string());
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "unchanged");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn attach_by_prefix_and_reattach_by_pid_relay_the_same_running_session() {
+        let home = std::env::temp_dir().join(format!("agent-net-{}", std::process::id()));
+        // The parent is alive and peers::list skips our own pid. Only the test's private socket is used.
+        let pid = std::os::unix::process::parent_id();
+        let socket = serve::socket(&home, pid);
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(peers::dir(&home)).unwrap();
+        let listener = crate::local_socket::bind(&socket).unwrap();
+        let card = json!({"session":"abc123","title":"Shared project","cwd":home,"busy":true});
+        std::fs::write(peers::dir(&home).join(format!("{pid}.json")), card.to_string()).unwrap();
+        let ask = |request: Value| exchange(connect("127.0.0.1", serve_one(&home)).unwrap(), "studio", request, LIST_TIMEOUT).unwrap();
+        let (_, _, listed) = ask(json!({"list":true,"cwd":home}));
+        assert_eq!(listed["has_cwd"], true);
+        assert_eq!(listed["sessions"][0]["session"], "abc123");
+        assert_eq!(listed["sessions"][0]["busy"], true);
+        for request in [json!({"attach":"abc"}), json!({"reattach":pid})] {
+            let (mut reader, mut writer, reply) = ask(request);
+            assert_eq!(reply["ok"], true, "{reply}");
+            assert_eq!(reader.get_ref().read_timeout().unwrap(), Some(Duration::from_secs(15)));
+            let mut agent = listener.incoming().next().unwrap().unwrap();
+            agent.set_read_timeout(Some(LIST_TIMEOUT)).unwrap();
+            let hello = json!({"protocol":PROTOCOL,"capabilities":["events","session_controls","plugin_status","local_shell","workspace_paths","plugin_status","local_shell"]});
+            writeln!(writer, "{hello}").unwrap();
+            writeln!(writer, "next").unwrap();
+            let mut line = String::new();
+            let mut input = BufReader::new(&agent);
+            input.read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!({"protocol":PROTOCOL,"capabilities":["events","session_controls","workspace_paths"]}));
+            line.clear();
+            input.read_line(&mut line).unwrap();
+            assert_eq!(line, "next\n");
+            writeln!(agent, "reply").unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, "reply\n");
+        }
+        drop(listener);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

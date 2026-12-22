@@ -367,7 +367,7 @@ impl App {
         };
         match decision {
             Decision::Deny | Decision::Redirect(_) => self.warn("permissions", format!("Denied {}", request.detail)),
-            _ if !note.is_empty() => self.steering.lock().unwrap().push((format!("Note on the tool call I approved: {note}"), Vec::new())),
+            _ if !note.is_empty() => self.steering.lock().unwrap().push((format!("Note on the tool call I approved: {note}"), Vec::new(), None)),
             _ => {}
         }
         let _ = reply.send(decision);

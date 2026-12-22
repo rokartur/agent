@@ -4,9 +4,13 @@ pub use runner::Shell;
 mod unix;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod windows_tools;
 
 #[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+pub use windows::command as tool_command;
 #[cfg(windows)]
 pub use windows::*;
 
@@ -144,9 +148,6 @@ pub fn hash(text: &str) -> String {
     let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
     format!("sha256:{hex}")
 }
-
-#[cfg(windows)]
-pub use windows::command as tool_command;
 
 #[cfg(unix)]
 /// Scope the installer-managed replacements to Agent's search and shell tools.

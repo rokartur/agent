@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::agent::peers::{self, Peer};
+use crate::agent::permissions::Mode;
 use crate::local_socket;
 use crate::settings::Settings;
 use crate::tailnet::{self, LOCAL, Reattach};
@@ -181,7 +182,9 @@ pub struct Managed<'a> {
     pub title: &'a str,
     pub model: &'a str,
     pub thinking: &'a str,
-    pub full_access: bool,
+    pub mode: Mode,
+    /// The caller started with --no-session. Do not retain the delegated prompt or title.
+    pub private: bool,
     /// The starting session as this computer addresses it: its id, or `<computer>:<id>`.
     pub started_by: &'a str,
     pub prompt: &'a str,
@@ -191,13 +194,24 @@ pub struct Managed<'a> {
 /// command line of at most 32767 with every quote doubled: a prompt this long fits both with its JSON escapes.
 const MAX_PROMPT_BYTES: usize = 12_000;
 const MAX_TITLE_CHARS: usize = 80;
+const MAX_MANAGED: usize = 8;
 
 /// Starts a session with no terminal. `managed.prompt` is its first prompt, typed as a subagent's task is, so its
 /// reviewer has a request to judge calls against; later messages from its orchestrator stay follow-ups.
 pub fn start_managed(home: &Path, managed: &Managed, user_device: Option<&str>) -> Result<Peer, String> {
     check_request(managed)?;
+    // Local and remote orchestrators can launch concurrently. Serialize admission until the
+    // new server has published its card, so two requests cannot claim the last slot.
+    let agents = home.join(".agents");
+    std::fs::create_dir_all(&agents).map_err(|e| format!("Cannot create {}: {e}", agents.display()))?;
+    let admission = crate::process::private_file().write(true).create(true).truncate(false).open(agents.join("start-session.lock")).map_err(|e| format!("Cannot reserve a session: {e}"))?;
+    admission.lock().map_err(|e| format!("Cannot reserve a session: {e}"))?;
+    let running = live(home);
+    if running.iter().filter(|peer| !peer.started_by.is_empty()).count() >= MAX_MANAGED {
+        return Err(format!("This computer already runs {MAX_MANAGED} sessions started by agents. Stop one with TaskStop first."));
+    }
     if let Some(max) = crate::settings::load(home)?.max_sessions
-        && live(home).iter().filter(|peer| peer.started_by == managed.started_by).count() >= max
+        && running.iter().filter(|peer| peer.started_by == managed.started_by).count() >= max
     {
         return Err(format!("{max} sessions you started already run on this computer, the limit in subagents.max_sessions. Stop one with TaskStop first."));
     }
@@ -247,9 +261,19 @@ pub fn check_project(home: &Path, cwd: &Path) -> Result<(), String> {
 
 fn managed_args(managed: &Managed) -> Vec<String> {
     // Never above the orchestrator: full access only when it has it, auto for the rest (ADR 0004).
-    let mode = if managed.full_access { "--full-access" } else { "--auto" };
+    let mode = match managed.mode {
+        Mode::Ask => "--ask",
+        Mode::AcceptEdits => "--accept-edits",
+        Mode::Auto => "--auto",
+        Mode::FullAccess => "--full-access",
+    };
     // `--` keeps a prompt that starts with a dash from being read as an option.
-    ["--model", managed.model, "--thinking", managed.thinking, mode, "--started-by", managed.started_by, "--title", managed.title, "--", managed.prompt].map(String::from).to_vec()
+    let mut args = ["--model", managed.model, "--thinking", managed.thinking, mode, "--started-by", managed.started_by, "--title", managed.title].map(String::from).to_vec();
+    if managed.private {
+        args.push("--no-session".into());
+    }
+    args.extend(["--".into(), managed.prompt.into()]);
+    args
 }
 
 fn listed_or_stop(home: &Path, pid: u32) -> Result<Peer, String> {
@@ -269,8 +293,22 @@ pub fn find_managed(home: &Path, id: &str, started_by: &str) -> Result<Peer, Str
     Ok(peer)
 }
 
+// A test process's current_exe is libtest. A single listener thread may substitute its private launcher.
+#[cfg(all(test, unix))]
+thread_local! {
+    pub(crate) static TEST_AGENT: std::cell::OnceCell<PathBuf> = const { std::cell::OnceCell::new() };
+}
+
+pub(crate) fn executable() -> Result<PathBuf, String> {
+    #[cfg(all(test, unix))]
+    if let Some(exe) = TEST_AGENT.with(|path| path.get().cloned()) {
+        return Ok(exe);
+    }
+    std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))
+}
+
 fn launch(home: &Path, args: &[String], cwd: &Path, piped: bool, user_device: Option<&str>) -> Result<(u32, local_socket::Stream), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
+    let exe = executable()?;
     let pid = start_server(&exe, args, cwd, piped, user_device)?;
     let (socket, log) = (socket(home, pid), log(home, pid));
     let deadline = Instant::now() + START_TIMEOUT;
@@ -395,13 +433,13 @@ pub fn show(home: &Path, environment: &str, connect: impl FnOnce() -> Result<Str
             Stream::Local(socket) => crate::tui::attach(socket.try_clone().map_err(|e| format!("Cannot use the session socket: {e}"))?, socket, &place)?,
             Stream::Remote(reader, writer) => crate::tui::attach(reader, writer, &place)?,
         };
-        let next = match ending {
+        let (next, private) = match ending {
             Ending::Exit(text) => {
                 drop(fullscreen);
                 print!("{text}");
                 return Ok(());
             }
-            Ending::Switch(next) => next,
+            Ending::Switch { environment, private } => (environment, private),
             Ending::Attach(server) if environment == LOCAL => {
                 stream = Stream::Local(self::connect(home, server)?);
                 continue;
@@ -455,7 +493,8 @@ pub fn show(home: &Path, environment: &str, connect: impl FnOnce() -> Result<Str
         };
         tailnet::check(settings, &next)?;
         let cwd = std::env::current_dir().map_err(|e| format!("Cannot read the working directory: {e}"))?;
-        stream = if next == LOCAL { Stream::Local(start(home, &[], &cwd, false, None)?) } else { tailnet::start(settings, &next, &cwd, &[])? };
+        let args = if private { vec!["--no-session".to_string()] } else { Vec::new() };
+        stream = if next == LOCAL { Stream::Local(start(home, &args, &cwd, false, None)?) } else { tailnet::start(settings, &next, &cwd, &args)? };
         environment = next;
     }
 }
@@ -743,12 +782,20 @@ mod tests {
         let max_sessions = 3;
         std::fs::write(crate::settings::path(&home), serde_json::json!({"subagents": {"max_sessions": max_sessions}}).to_string()).unwrap();
         fn managed<'a>(cwd: &'a Path, prompt: &'a str, title: &'a str, full_access: bool) -> Managed<'a> {
-            Managed { cwd, worktree: None, title, model: "m", thinking: "high", full_access, started_by: "orch1", prompt }
+            Managed { cwd, worktree: None, title, model: "m", thinking: "high", mode: if full_access { Mode::FullAccess } else { Mode::Auto }, private: false, started_by: "orch1", prompt }
         }
         let start = |prompt: &str, title: &str| start_managed(&home, &managed(&home, prompt, title, false), None).map(|peer| peer.session).unwrap_err();
         // The mode follows the orchestrator's, never the model's input.
         assert_eq!(managed_args(&managed(&home, "fix it", "t", false))[4], "--auto");
         assert_eq!(managed_args(&managed(&home, "fix it", "t", true))[4], "--full-access");
+        let private = Managed { private: true, ..managed(&home, "--text", "t", false) };
+        for mode in [Mode::Ask, Mode::AcceptEdits] {
+            let child = Managed { mode, ..managed(&home, "task", "title", false) };
+            assert_eq!(crate::parse_args(managed_args(&child)).unwrap().permission_mode, Some(mode));
+        }
+        let options = crate::parse_args(managed_args(&private)).unwrap();
+        assert!(!options.save);
+        assert_eq!(options.prompt.as_deref(), Some("--text"));
         let long = "x".repeat(MAX_PROMPT_BYTES + 1);
         let long_title = "t".repeat(MAX_TITLE_CHARS + 1);
         for (prompt, title, refusal) in [
@@ -780,6 +827,19 @@ mod tests {
         // One short of the cap leaves room: at the cap the next start is refused before anything starts.
         card(0, sleepers[0].id(), "orch1");
         assert_eq!(start("fix it", "t"), "3 sessions you started already run on this computer, the limit in subagents.max_sessions. Stop one with TaskStop first.");
+
+        // A different orchestrator cannot bypass the computer limit. Ordinary interactive
+        // sessions do not consume a slot, even when the per-orchestrator limit is unlimited.
+        std::fs::write(crate::settings::path(&home), "{}").unwrap();
+        for n in max_sessions..MAX_MANAGED {
+            let child = crate::process::command("sleep").arg("30").spawn().unwrap();
+            card(n, child.id(), "remote:orch2");
+            sleepers.push(child);
+        }
+        let full = "This computer already runs 8 sessions started by agents. Stop one with TaskStop first.";
+        assert_eq!(start("fix it", "t"), full);
+        card(0, sleepers[0].id(), "");
+        assert_eq!(start("fix it", "t"), check_project(&home, &home).unwrap_err());
 
         for sleeper in &mut sleepers {
             sleeper.kill().unwrap();
@@ -835,7 +895,17 @@ mod tests {
 
     #[test]
     fn the_list_strips_control_characters_from_cards() {
-        let peer = Peer { pid: 1, session: "abc".into(), title: "t\x1b]0;x\x07".into(), cwd: "/p".into(), busy: true, started_by: String::new(), first_session: String::new(), socket: PathBuf::new() };
+        let peer = Peer {
+            pid: 1,
+            session: "abc".into(),
+            title: "t\x1b]0;x\x07".into(),
+            private: false,
+            cwd: "/p".into(),
+            busy: true,
+            started_by: String::new(),
+            first_session: String::new(),
+            socket: PathBuf::new(),
+        };
         assert_eq!(list(&[Listed::local(peer)]), "  1  abc  working  /p  t]0;x");
     }
 

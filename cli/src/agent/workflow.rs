@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::FollowUp;
 use super::subagent::{self, Launch, Run, Runs};
 
+pub mod durable;
 mod journal;
 mod schema;
 
@@ -253,6 +254,7 @@ fn object_literal_len(text: &str) -> Option<usize> {
 
 fn with_context<T>(f: impl FnOnce(Ctx) -> Result<T, String>) -> Result<T, String> {
     let runtime = Runtime::new().map_err(|e| format!("Cannot start the JavaScript runtime: {e}"))?;
+    runtime.set_memory_limit(64 << 20);
     // A meta block like `{ name: (() => { while (true); })() }` would otherwise hang the caller.
     let deadline = Instant::now() + Duration::from_secs(1);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));

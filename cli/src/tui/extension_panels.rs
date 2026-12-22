@@ -111,24 +111,28 @@ impl App {
             KeyCode::Char('r') => self.mcp.reconnect(&view.name),
             KeyCode::Char('l') if view.http => self.mcp.login(&view.name),
             // An entry the panel cuts is approved on the second press, after the user has read the file.
-            KeyCode::Char(' ') if view.approval.is_some() && !*confirm && mcp_entry(&view.entry, self.size.0).1 => *confirm = true,
+            KeyCode::Char(' ') if view.enabled && view.approval.is_some() && !*confirm && mcp_entry(&view.entry, self.size.0).1 => *confirm = true,
             // A server `mcp.json` turns off stays off; only the file can turn it on.
             KeyCode::Char(' ') if view.enabled => {
                 *confirm = false;
-                let name = view.name.clone();
-                let approval = view.approval.clone();
-                self.update_settings(|s| match approval {
-                    Some(key) => {
-                        s.approved_mcp.push(key);
-                        s.disabled_mcp.retain(|disabled| *disabled != name);
-                    }
-                    None if s.disabled_mcp.contains(&name) => s.disabled_mcp.retain(|disabled| *disabled != name),
-                    None => s.disabled_mcp.push(name),
-                });
-                self.mcp.sync(&self.settings.disabled_mcp, &self.settings.approved_mcp);
+                let disable = view.approval.is_none() && !self.settings.disabled_mcp.contains(&view.name);
+                self.change_mcp(&view.name, view.approval.clone(), disable);
             }
             _ => {}
         }
+    }
+
+    pub(super) fn change_mcp(&mut self, name: &str, approval: Option<String>, disabled: bool) {
+        self.update_settings(|s| {
+            if let Some(key) = approval {
+                s.approved_mcp.push(key);
+            }
+            s.disabled_mcp.retain(|entry| entry != name);
+            if disabled {
+                s.disabled_mcp.push(name.to_string());
+            }
+        });
+        self.mcp.sync(&self.settings.disabled_mcp, &self.settings.approved_mcp);
     }
 
     pub(super) fn mcp_panel(&self, index: &usize, confirm: &bool, width: usize) -> Vec<Line> {
@@ -138,8 +142,8 @@ impl App {
         for view in &views {
             let on = view.enabled && view.approval.is_none() && !self.settings.disabled_mcp.contains(&view.name);
             let mut right = vec![match &view.status {
-                crate::mcp::Status::Off if view.approval.is_some() => span("project server, space to approve", WARN),
                 crate::mcp::Status::Off if !view.enabled => span("off in mcp.json", MUTED),
+                crate::mcp::Status::Off if view.approval.is_some() => span("project server, space to approve", WARN),
                 crate::mcp::Status::Off => span("disabled", MUTED),
                 crate::mcp::Status::Connecting => span("connecting", MUTED),
                 crate::mcp::Status::LoggingIn => span("logging in (browser)", WARN),
@@ -152,10 +156,7 @@ impl App {
             let mark = if on { "[x]" } else { "[ ]" };
             rows.push(list::Row { left: format!("{mark} {:<name_width$}  {}", view.name, view.target), right });
         }
-        let empty = match &error {
-            Some(error) => error.as_str(),
-            None => "No MCP servers. Import from Claude Code and Codex with /mcp import global|project.",
-        };
+        let empty = "No MCP servers. Add an entry under mcpServers.";
         let view = list::List {
             title: "MCP".into(),
             tabs: &[],
@@ -167,8 +168,19 @@ impl App {
             hint: "↑↓ navigate     space enable/disable     r reconnect     l log in     esc close",
         };
         let mut lines = view.render(width, PANEL_ROWS);
+        let source = if let Some(selected) = views.get(*index) {
+            format!("Configuration in load order: {}", selected.origins.join(" → "))
+        } else {
+            format!("Checked {}. Import from Claude Code and Codex with /mcp import global|project.", self.mcp.configuration_paths().join(", "))
+        };
+        let above_hint = lines.len().saturating_sub(1);
+        lines.splice(above_hint..above_hint, wrap(&[span(source, MUTED)], width, &Vec::new()));
+        if let Some(error) = error {
+            let at = lines.len().saturating_sub(1);
+            lines.splice(at..at, wrap(&[span(error, ERROR)], width, &Vec::new()));
+        }
         // `env`, `cwd` and `headers` decide what a project server runs as much as its command does.
-        if let Some(selected) = views.get(*index).filter(|view| view.approval.is_some()) {
+        if let Some(selected) = views.get(*index).filter(|view| view.enabled && view.approval.is_some()) {
             let (mut entry, cut) = mcp_entry(&selected.entry, width);
             if cut && *confirm {
                 entry.push(vec![span("  read the whole entry in the file, then press space again to approve it", WARN)]);
@@ -223,10 +235,7 @@ impl App {
                 for update in updates {
                     self.system("plugins", update.notice());
                 }
-                // `sync` starts only stopped plugins, so stop this one for the sync below to start the new copy.
-                let mut stopped = self.settings.disabled_plugins.clone();
-                stopped.push(view.name.clone());
-                self.plugins.sync(&stopped, &self.settings.plugin_settings);
+                self.restart_plugin(&view.name);
             }),
             _ => return,
         };
@@ -234,6 +243,16 @@ impl App {
             self.push(Item::Error(error));
         }
         self.plugins.sync(&self.settings.disabled_plugins, &self.settings.plugin_settings);
+        self.refresh_controls(None);
+    }
+
+    pub(super) fn restart_plugin(&mut self, name: &str) {
+        // `sync` starts only stopped plugins, so stop this one before starting the new copy.
+        let mut stopped = self.settings.disabled_plugins.clone();
+        stopped.push(name.to_string());
+        self.plugins.sync(&stopped, &self.settings.plugin_settings);
+        self.plugins.sync(&self.settings.disabled_plugins, &self.settings.plugin_settings);
+        self.refresh_controls(None);
     }
 
     pub(super) fn plugins_panel(&self, index: &usize, confirm: &bool, width: usize) -> Vec<Line> {
@@ -327,11 +346,15 @@ impl App {
             },
             _ => return,
         };
+        self.set_plugin_setting(&plugin, &key_name, value);
+    }
+
+    pub(super) fn set_plugin_setting(&mut self, plugin: &str, key: &str, value: Value) {
         self.update_settings(|s| {
-            if !s.plugin_settings[plugin.as_str()].is_object() {
-                s.plugin_settings[plugin.as_str()] = json!({});
+            if !s.plugin_settings[plugin].is_object() {
+                s.plugin_settings[plugin] = json!({});
             }
-            s.plugin_settings[plugin.as_str()][key_name.as_str()] = value;
+            s.plugin_settings[plugin][key] = value;
         });
         self.plugins.sync(&self.settings.disabled_plugins, &self.settings.plugin_settings);
     }

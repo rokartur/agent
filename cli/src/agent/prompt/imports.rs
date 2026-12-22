@@ -1,56 +1,84 @@
-use super::{instruction_key, read_text};
+use super::{Instructions, Source, SourceStatus, instruction_key, read_text};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-pub(super) fn expand(path: &Path, content: String, root: &Path) -> String {
+pub(super) fn expand(path: &Path, content: String, root: &Path, trace: &Instructions, claude: bool, rows: &mut Vec<Source>) -> String {
     if !content.contains('@') {
         return content;
     }
-    Imports::new(path, root).expand(path, content, 0)
+    let mut imports = Imports::new(path, root, trace, claude, rows);
+    imports.expand(path, content, 0)
 }
 
 /// The files `path` pulls in through `@path` imports, in load order, with their import depth from 1 and the `@token` as written.
 pub fn imported(path: &Path, root: &Path) -> Vec<(PathBuf, usize, String)> {
     let Some(content) = read_text(path) else { return Vec::new() };
-    let mut imports = Imports::new(path, root);
+    let (trace, mut rows) = (Instructions::default(), Vec::new());
+    let mut imports = Imports::new(path, root, &trace, false, &mut rows);
     imports.expand(path, content, 0);
     imports.loaded
 }
 
-struct Imports {
+struct Imports<'a> {
+    trace: &'a Instructions,
+    claude: bool,
+    rows: &'a mut Vec<Source>,
+    stack: HashSet<PathBuf>,
     root: PathBuf,
     seen: HashSet<PathBuf>,
     loaded: Vec<(PathBuf, usize, String)>,
     remaining: u64,
 }
 
-impl Imports {
-    fn new(path: &Path, root: &Path) -> Self {
-        Self { root: instruction_key(root), seen: HashSet::from([instruction_key(path)]), loaded: Vec::new(), remaining: 1024 * 1024 }
+impl<'a> Imports<'a> {
+    fn new(path: &Path, root: &Path, trace: &'a Instructions, claude: bool, rows: &'a mut Vec<Source>) -> Self {
+        let key = instruction_key(path);
+        Self { trace, claude, rows, stack: HashSet::from([key.clone()]), root: instruction_key(root), seen: HashSet::from([key]), loaded: Vec::new(), remaining: 1024 * 1024 }
     }
 
-    fn load(&mut self, path: &Path, token: &str, depth: usize) -> Option<String> {
-        let key = crate::process::canonicalize(path).ok()?;
-        if !key.starts_with(&self.root) {
-            return None;
-        }
-        if self.seen.contains(&key) {
-            return Some(String::new());
-        }
-        let meta = key.metadata().ok()?;
-        if !meta.is_file() || meta.len() > self.remaining {
-            return None;
-        }
-        let text = read_text(&key)?;
-        self.remaining -= meta.len();
-        self.seen.insert(key.clone());
-        self.loaded.push((key, depth, format!("@{token}")));
-        Some(self.expand(path, text, depth))
+    fn load(&mut self, parent: &Path, path: &Path, token: &str, depth: usize) -> Option<String> {
+        let target = crate::process::canonicalize(path);
+        let key = target.as_deref().unwrap_or(path).to_owned();
+        let parent = instruction_key(parent);
+        let row = self.rows.len();
+        self.rows.push(Source { path: key.clone(), parent: Some(parent.clone()), depth, status: SourceStatus::Imported });
+        let status = if depth > 5 {
+            SourceStatus::DepthLimit
+        } else if let Err(e) = target {
+            if e.kind() == std::io::ErrorKind::NotFound { SourceStatus::Missing } else { SourceStatus::Unreadable }
+        } else if self.trace.excluded(&key, &self.root, self.claude) || self.trace.excluded(path, &self.root, self.claude) {
+            SourceStatus::Excluded
+        } else if !key.starts_with(&self.root) && !self.trace.approved.contains(&(parent, key.clone())) {
+            SourceStatus::Pending
+        } else if self.stack.contains(&key) {
+            SourceStatus::Cycle
+        } else if self.seen.contains(&key) {
+            SourceStatus::Duplicate
+        } else {
+            match key.metadata() {
+                Ok(meta) if meta.len() > self.remaining => SourceStatus::SizeLimit,
+                Ok(meta) if meta.is_file() => {
+                    if let Some(text) = read_text(&key) {
+                        self.remaining -= meta.len();
+                        self.seen.insert(key.clone());
+                        self.stack.insert(key.clone());
+                        self.loaded.push((key.clone(), depth, format!("@{token}")));
+                        let result = self.expand(path, text, depth);
+                        self.stack.remove(&key);
+                        return Some(result);
+                    }
+                    SourceStatus::Unreadable
+                }
+                _ => SourceStatus::Unreadable,
+            }
+        };
+        self.rows[row].status = status;
+        (status != SourceStatus::Missing).then(String::new)
     }
 
     fn expand(&mut self, path: &Path, content: String, depth: usize) -> String {
-        if depth == 5 || !content.contains('@') {
+        if !content.contains('@') {
             return content;
         }
         let mut output = String::new();
@@ -71,7 +99,7 @@ impl Imports {
                         if token.is_empty() || token.starts_with(['/', '\\']) {
                             continue;
                         }
-                        let Some(replacement) = self.load(&path.with_file_name(token), token, depth + 1) else { continue };
+                        let Some(replacement) = self.load(path, &path.with_file_name(token), token, depth + 1) else { continue };
                         output.push_str(&content[cursor..start]);
                         output.push_str(&replacement);
                         cursor = start + 1 + token.len();
@@ -83,4 +111,51 @@ impl Imports {
         output.push_str(&content[cursor..]);
         output
     }
+}
+
+#[test]
+fn import_diagnostics_cover_cycles_limits_and_missing_files() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("agent-import-diagnostics-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("CLAUDE.md");
+    let text = "@cycle.md @cycle.md @oversize.md @missing.md @1.md";
+    fs::write(&path, text).unwrap();
+    fs::write(root.join("cycle.md"), "@CLAUDE.md").unwrap();
+    fs::write(root.join("oversize.md"), vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    for i in 1..=5 {
+        fs::write(root.join(format!("{i}.md")), format!("@{}.md", i + 1)).unwrap();
+    }
+    let mut rows = Vec::new();
+    let result = expand(&path, text.into(), &root, &Instructions::default(), true, &mut rows);
+    assert_eq!(result.trim(), "@missing.md");
+    for status in [SourceStatus::Cycle, SourceStatus::Duplicate, SourceStatus::SizeLimit, SourceStatus::Missing, SourceStatus::DepthLimit] {
+        assert!(rows.iter().any(|r| r.status == status), "{status:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_link_does_not_transfer_an_import_approval() {
+    use std::fs;
+    let home = std::env::temp_dir().join(format!("agent-import-link-{}", std::process::id()));
+    let root = home.join("repo");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("CLAUDE.md");
+    fs::write(&path, "@rules").unwrap();
+    let link = root.join("rules");
+    let mut trace = Instructions::default();
+    for name in ["first", "second"] {
+        let target = home.join(name);
+        fs::write(&target, name).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let mut rows = Vec::new();
+        assert_eq!(expand(&path, "@rules".into(), &root, &trace, true, &mut rows), "");
+        assert_eq!(rows[0].status, SourceStatus::Pending);
+        trace.approved.insert((instruction_key(&path), instruction_key(&target)));
+        assert_eq!(expand(&path, "@rules".into(), &root, &trace, true, &mut rows), name);
+        fs::remove_file(&link).unwrap();
+    }
+    fs::remove_dir_all(home).unwrap();
 }

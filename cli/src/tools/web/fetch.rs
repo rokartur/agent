@@ -278,7 +278,7 @@ mod tests {
     }
 
     /// Answers each request with the response `route` gives for its path.
-    fn serve(route: fn(&str) -> String) -> String {
+    fn serve(route: impl Fn(&str) -> String + Send + 'static) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -297,8 +297,38 @@ mod tests {
     }
 
     #[test]
+    fn stored_content_needs_no_request_but_fetching_again_does() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counter = requests.clone();
+        let base = serve(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            response("200 OK", "content-type: text/plain\r\n", "page")
+        });
+        let http = http_agent(Duration::from_secs(5));
+        let fetch = || fetch_http(&http, &base, false, |_| Ok(())).unwrap();
+        let (title, content) = fetch();
+        let home = std::env::temp_dir().join(format!("agent-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let web = Web::new(&home, home.join("store"));
+        let id = web.store(fetch_entry(&[Page { title, content, url: base.clone(), error: None }])).unwrap();
+        assert!(web.get_search_content(&serde_json::json!({"responseId":id,"urlIndex":0})).unwrap().contains("page"));
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        fetch();
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn links_resolve_against_the_redirected_url_and_errors_or_binaries_are_refused() {
         let base = serve(|path| match path {
+            "/auth" => response("401 Unauthorized", "", "Sign in"),
+            "/blocked" => response("403 Forbidden", "", "Forbidden"),
+            "/login-redirect" => response("302 Found", "location: /auth\r\n", ""),
+            "/search?q=3D%20tablet" => response("200 OK", "content-type: text/plain\r\n", "found"),
             "/docs" => response("302 Found", "location: /v2/\r\n", ""),
             "/v2/" => response("200 OK", "content-type: text/html\r\n", "<a href=\"guide.html\">Guide</a>"),
             "/doc.pdf" => response("200 OK", "content-type: application/pdf\r\n", "%PDF-1.4"),
@@ -311,8 +341,12 @@ mod tests {
         let fetch = |path: &str, raw: bool| fetch_http(&agent, &format!("{base}{path}"), raw, |hop| if hop.ends_with("/secret") { Err(format!("refused {hop}")) } else { Ok(()) });
         let (_, content) = fetch("/docs", false).unwrap();
         assert_eq!(content, format!("[Guide]({base}/v2/guide.html)"));
+        assert_eq!(fetch("/docs", true).unwrap().1, r#"<a href="guide.html">Guide</a>"#);
         assert_eq!(fetch("/doc.pdf", false).unwrap_err(), "Unsupported content type: application/pdf");
         assert_eq!(fetch("/x.txt", true).unwrap_err(), "HTTP 404: Not Found");
+        assert!(fetch("/login-redirect", false).unwrap_err().contains("401"));
+        assert!(fetch("/blocked", false).unwrap_err().contains("403"));
+        assert_eq!(fetch("/search?q=3D%20tablet", false).unwrap().1, "found");
         assert_eq!(fetch("/loop", false).unwrap_err(), "Too many redirects (over 10)");
         assert_eq!(fetch("/to-secret", false).unwrap_err(), format!("refused {base}/secret"));
     }

@@ -109,6 +109,10 @@ struct State {
     anthropic_web_tools: request::AnthropicWebTools,
     /// Codex/OpenAI refused native server-side web search; fall back to local WebSearch.
     codex_web_search_refused: bool,
+    /// The settings keep WebSearch away from the provider's own search.
+    local_web_search: bool,
+    /// The most paid Anthropic searches one WebSearch call may make.
+    web_search_max_uses: Option<u64>,
 }
 
 #[derive(Default)]
@@ -229,6 +233,8 @@ impl Client {
 
     pub fn configure(&self, settings: &Settings) {
         let mut state = self.state.lock().unwrap();
+        state.local_web_search = !settings.native_web_search;
+        state.web_search_max_uses = settings.web_search_max_uses;
         state.threshold = settings.switch_at_percent as f64;
         state.policy = Some(settings.when_all_over_limit);
         state.fallback_model = settings.fallback_model.clone();
@@ -257,6 +263,22 @@ impl Client {
     pub fn async_tools(&self, model: &str) -> bool {
         let listed = self.catalog().iter().any(|m| m.id == model && matches!(m.provider.as_str(), "anthropic" | accounts::POOL) && m.async_tools);
         listed && !self.state.lock().unwrap().async_tools_refused
+    }
+
+    /// Re-read credentials written by the device's account dialog. No credential travels over the session socket.
+    pub fn reload_device_accounts(&self) -> Result<(), String> {
+        let saved = accounts::load(&self.home).map_err(|_| "Cannot read the account file.")?;
+        let mut state = self.state.lock().unwrap();
+        let changed: Vec<_> = state.accounts.iter().filter(|old| !saved.contains(old)).map(key).collect();
+        for id in changed {
+            state.limited.remove(&id);
+            state.usage.remove(&id);
+            state.usage_errors.remove(&id);
+            state.checks.remove(&id);
+        }
+        drop(state);
+        self.reload(saved);
+        Ok(())
     }
 
     fn reload(&self, mut saved: Vec<Account>) {
@@ -299,6 +321,7 @@ impl Client {
             if search {
                 let state = self.state.lock().unwrap();
                 let supported = match model.provider.as_str() {
+                    _ if state.local_web_search => false,
                     "anthropic" => state.anthropic_web_tools != request::AnthropicWebTools::Local,
                     "openai-codex" => !state.codex_web_search_refused,
                     accounts::POOL if models::pool_claude(&model.id) => state.anthropic_web_tools != request::AnthropicWebTools::Local,
@@ -703,9 +726,9 @@ impl Client {
 
     /// The request `account` sends for `request`, and the parser its reply stream needs.
     fn outgoing(&self, account: &Account, request: &Value) -> Result<Outgoing, ApiError> {
-        let (headroom, headroom_token, anthropic_web_tools, codex_web_search) = {
+        let (headroom, headroom_token, anthropic_web_tools, codex_web_search, search_limit) = {
             let state = self.state.lock().unwrap();
-            (state.headroom.clone(), state.headroom_token.clone(), state.anthropic_web_tools, !state.codex_web_search_refused)
+            (state.headroom.clone(), state.headroom_token.clone(), state.anthropic_web_tools, !state.codex_web_search_refused, state.web_search_max_uses)
         };
         let anthropic_base = headroom.clone().unwrap_or_else(|| self.anthropic_base.clone());
         let chatgpt_base = headroom.as_ref().map_or_else(|| self.chatgpt_base.clone(), |url| format!("{url}/backend-api"));
@@ -772,7 +795,7 @@ impl Client {
                 };
                 let call = call.header("anthropic-version", "2023-06-01");
                 let mut body = request.clone();
-                request::use_anthropic_web_tools(&mut body, anthropic_web_tools);
+                request::use_anthropic_web_tools(&mut body, anthropic_web_tools, search_limit);
                 defer_rare_tools(&mut body);
                 // Anthropic has one fast tier.
                 if body["speed"] == "ultrafast" {
@@ -1056,6 +1079,14 @@ impl Client {
     /// The account's last fetched subscription windows; None for API keys and before the first fetch.
     pub fn account_usage(&self, provider: &str, name: &str) -> Option<accounts::Usage> {
         self.state.lock().unwrap().usage.get(&format!("{provider}/{name}")).and_then(|(_, usage)| usage.clone())
+    }
+
+    /// The subscription windows of the account `model_id` would use now, a usagefleet pool included; None as in `account_usage`.
+    pub fn model_usage(&self, model_id: &str) -> Option<accounts::Usage> {
+        let provider = self.catalog().iter().find(|model| model.id == model_id)?.provider.clone();
+        let state = self.state.lock().unwrap();
+        let account = key(likely_account(&state, &provider)?);
+        state.usage.get(&account).and_then(|(_, usage)| usage.clone())
     }
 
     /// Provider to saved account name for each provider account id in `ids`; ids of accounts no longer saved drop out.

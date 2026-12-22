@@ -598,6 +598,18 @@ impl App {
         self.push(Item::Error(format!("{} takes {}, got {value}. Nothing changed.", row.name(), options.join(", "))));
     }
 
+    /// Window pickers use the same labels and typed values. A stale selection never maps to a different
+    /// setting by position, even if a model refresh changed the available choices.
+    pub(super) fn window_setting_choices(&mut self, row: Setting, select: Option<&str>) -> Result<Option<Vec<String>>, String> {
+        let Some(options) = self.setting_options(row) else { return Ok(None) };
+        let labels = options.rows.into_iter().map(|row| row.left).collect::<Vec<_>>();
+        if let Some(selected) = select {
+            let index = labels.iter().position(|label| label == selected).ok_or("That setting value is no longer available.")?;
+            (options.apply)(self, index);
+        }
+        Ok(Some(labels))
+    }
+
     pub(super) fn setting_value(&self, row: Setting) -> Line {
         self.value_line(&self.settings, row)
     }
@@ -701,7 +713,7 @@ impl App {
             ModelsBack::PlanFresh => Some(Panel::PlanFresh { index: 0 }),
         };
         let catalog = self.client.catalog();
-        let matches = matching_models(&catalog, &self.settings, row, provider, &query.text());
+        let matches = picker_models(&catalog, &self.settings, row, provider, &query.text());
         if row == Setting::Model && matches!(key.code, KeyCode::Left | KeyCode::Right) && key.modifiers.is_empty() {
             if let Some(Some(model)) = matches.get(*index) {
                 let choices = Efforts::new(Some(model), effort.unwrap_or(&self.settings.thinking));
@@ -749,7 +761,7 @@ impl App {
                     None => s.pinned_models.push(key.clone()),
                 });
                 let catalog = self.client.catalog();
-                let matches = matching_models(&catalog, &self.settings, row, &provider, &query);
+                let matches = picker_models(&catalog, &self.settings, row, &provider, &query);
                 let Some(Panel::Models { index, .. }) = self.panel.as_mut() else { return };
                 *index = matches.iter().position(|m| m.is_some_and(|m| model_key(m) == key)).unwrap_or(0);
             }
@@ -766,14 +778,14 @@ impl App {
         let catalog = self.client.catalog();
         let providers = model_providers(&catalog, &self.settings);
         let tabs: Vec<&str> = std::iter::once("All").chain(providers.iter().copied()).collect();
-        let rows: Vec<list::Row> = matching_models(&catalog, &self.settings, *row, provider, &query.text())
+        let rows: Vec<list::Row> = picker_models(&catalog, &self.settings, *row, provider, &query.text())
             .into_iter()
             .enumerate()
             .map(|(i, m)| match m {
                 Some(m) => {
                     let pin = if self.settings.pinned_models.contains(&model_key(m)) { "★ " } else { "" };
                     let suffix = if *row == Setting::Model && i == *index { format!(" · {}", Efforts::new(Some(m), effort.unwrap_or(&self.settings.thinking)).current) } else { String::new() };
-                    list::Row { left: format!("{pin}{}{suffix}", m.id), right: vec![span(model_owners(m), MUTED)] }
+                    list::Row { left: format!("{pin}{}{suffix}", m.id), right: vec![span(model_description(&self.settings, m), MUTED)] }
                 }
                 None => list::Row { left: "auto".into(), right: vec![] },
             })
@@ -798,7 +810,7 @@ impl App {
     /// The model picker for settings `row`, on the current model when it matches `query`.
     pub(super) fn open_models(&mut self, row: Setting, query: &str, back: ModelsBack) {
         let current = model_setting(&mut self.settings, row).clone();
-        let index = matching_models(&self.client.catalog(), &self.settings, row, "", query).iter().position(|m| m.map_or("", |m| &m.id) == current).unwrap_or(0);
+        let index = picker_models(&self.client.catalog(), &self.settings, row, "", query).iter().position(|m| m.map_or("", |m| &m.id) == current).unwrap_or(0);
         self.panel = Some(Panel::Models { row, query: Editor::from_text(query), index, back, effort: None, provider: String::new() });
     }
 
@@ -1154,6 +1166,24 @@ fn model_providers<'a>(catalog: &'a [Model], settings: &Settings) -> Vec<&'a str
     }
     providers.sort_by_key(|provider| order.iter().position(|listed| listed == provider).unwrap_or(usize::MAX));
     providers
+}
+
+/// The cache may still include a built-in model with no eligible account.
+pub(super) fn picker_models<'a>(catalog: &'a [Model], settings: &Settings, row: Setting, provider: &str, query: &str) -> Vec<Option<&'a Model>> {
+    let mut rows = matching_models(catalog, settings, row, provider, query);
+    if row == Setting::Model {
+        rows.retain(|model| model.is_some_and(controls::usable));
+    }
+    rows
+}
+
+/// Show the effective window, including per-model and per-provider overrides, on both pickers.
+pub(super) fn model_description(settings: &Settings, model: &Model) -> String {
+    let owners = model_owners(model);
+    match settings.context_window(model) {
+        0 => owners,
+        size => format!("{owners} · {} context", tokens(size)),
+    }
 }
 
 /// "openai-codex · pro, plus": the provider and the accounts whose model list has the model.

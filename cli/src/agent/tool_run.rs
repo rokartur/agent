@@ -104,6 +104,7 @@ impl Agent {
 
     /// A call's row and its plugin event; returns when the call started.
     pub(super) fn start_call(&mut self, id: &str, name: &str, input: &Value, targets: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Instant {
+        self.anchors.wrote = None;
         let mut shown = input.clone();
         // Anchors mean nothing to the user, show the file they resolve to.
         if let Some(file) = targets.first() {
@@ -117,11 +118,16 @@ impl Agent {
     pub(super) fn end_call(&mut self, id: &str, name: &str, started: Instant, output: &str, is_error: bool, emit: &mut dyn FnMut(Event)) -> Result<(), String> {
         self.tool_calls += 1;
         // Includes the LSP check after an edit: the whole wait before the next tool.
-        self.session.append(&json!({"type": "tool_time", "id": id, "name": name, "ms": started.elapsed().as_millis() as u64}))?;
+        let mut timing = json!({"type": "tool_time", "timestamp": crate::process::now_ms(), "id": id, "name": name, "ms": started.elapsed().as_millis() as u64});
+        let wrote = self.anchors.wrote.take().filter(|_| !is_error && matches!(name, "Write" | "Edit" | "ReplaceLines" | "InsertLines"));
+        if let Some(mark) = &wrote {
+            timing["wrote"] = mark.clone();
+        }
+        self.record(timing)?;
         // A script's Bash returns up to 64 MiB to the script; the row, Zed and plugins get the tail a direct call shows.
         let output = if self.in_script && name == "Bash" { tools::shown_tail(output.to_string()) } else { output.to_string() };
         self.plugins.event(json!({"type": "tool_result", "name": name, "output": output, "isError": is_error, "context": self.plugin_context()}));
-        emit(Event::ToolEnd { id: id.into(), output, is_error });
+        emit(Event::ToolEnd { id: id.into(), output, is_error, wrote });
         Ok(())
     }
 
@@ -155,7 +161,7 @@ impl Agent {
             "Skill" => self.skill(input),
             "EnterWorktree" => self.enter_worktree(input, emit),
             "ExitWorktree" => self.exit_worktree(input, emit),
-            "Goal" => self.goal_tool(input),
+            "Goal" => self.goal_tool(input, emit),
             "Bash" if input["run_in_background"] == true => {
                 // A script's call ids are its own, not the API's, so its terminals report as text.
                 let call = (!self.in_script && self.client.async_tools(&self.model)).then_some(id);
@@ -166,6 +172,7 @@ impl Agent {
             "SendMessage" => self.send_message(input, emit),
             "ListAgents" => self.list_agents(),
             "StartSession" => self.start_session(input),
+            "delegate_task" => self.launch_session(input, true),
             "Agent" => self.subagent(input, emit),
             "Workflow" => self.workflow(input),
             "Code" => self.code(id, input, emit),
@@ -175,6 +182,11 @@ impl Agent {
             "CronCreate" | "ScheduleWakeup" => Err("Scheduling needs the interactive UI; this process ends with its prompt.".into()),
             "CronDelete" => self.crons.lock().unwrap().delete(input),
             "CronList" => Ok(self.crons.lock().unwrap().list()),
+            "RequestHandoff" if self.interactive && self.session.path.is_some() && self.started_by.is_none() && !self.in_script && input.as_object().is_some_and(|fields| fields.is_empty()) => {
+                emit(Event::RequestHandoff);
+                Ok("A move was suggested. Only the user in a supported window can choose and confirm a destination. Finish your reply without assuming a move.".into())
+            }
+            "RequestHandoff" => Err("RequestHandoff takes no arguments and requires a saved interactive conversation.".into()),
             "PushNotification" => self.push_notification(input, emit),
             "WebSearch" => self.search_web(id, input, emit),
             "WebFetch" | "GetSearchContent" => self.web.run(name, input),
@@ -183,6 +195,8 @@ impl Agent {
             "Video" => self.video(id, input, emit),
             "ImageGenerate" => self.generate_image(input),
             "Page" => self.page(id, input, emit),
+            // A private session has no id a widget could link to, and leaves nothing behind.
+            "WidgetSet" | "WidgetList" | "WidgetDelete" => tools::widgets::run(name, input, &self.home, self.session.path.is_some().then_some(self.session.id.as_str())),
             _ => {
                 return self
                     .plugins
@@ -236,6 +250,7 @@ impl Agent {
                 return Some(reason);
             }
         }
+        let mut allowed = false;
         let hooks = self.hook_config();
         if hooks.has_active("PreToolUse") {
             let payload = json!({
@@ -248,15 +263,34 @@ impl Agent {
             if let Some(reason) = outcome.blocked {
                 return Some(reason);
             }
-            if outcome.allow {
-                return None;
+            allowed = outcome.allow;
+        }
+        if !allowed && let Some(reason) = self.check_permission(Some(id), name, input, targets, emit) {
+            return Some(reason);
+        }
+        if matches!(name, "Write" | "Edit" | "ReplaceLines" | "InsertLines") {
+            let rules = targets.iter().map(|path| self.nested_rules(path)).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+            if rules.is_empty() && targets.iter().any(|file| self.instructions.lock().unwrap().awaiting_delivery(file)) {
+                return Some("No files changed. Review the instructions from the earlier call in this response before retrying.".into());
+            }
+            if !rules.is_empty() {
+                return Some(format!("No files changed. Apply these newly loaded instructions and retry the edit.\n{}", rules.join("\n")));
             }
         }
-        self.check_permission(Some(id), name, input, targets, emit)
+        None
+    }
+
+    fn nested_rules(&mut self, path: &Path) -> String {
+        prompt::nested_with_sources(&self.cwd, &self.extra_dirs, path, &mut self.nested_instructions, self.context_source, &mut self.instructions.lock().unwrap())
     }
 
     fn run_file_tool(&mut self, id: &str, name: &str, input: &Value, emit: &mut dyn FnMut(Event)) -> (String, bool) {
+        let mut read = Vec::new();
         let (mut output, is_error) = match &self.editor_terminal {
+            _ if name == "Read" => match tools::read_files(input, &self.cwd, &mut self.anchors, &mut read) {
+                Ok(body) => (body, false),
+                Err(error) => (error, true),
+            },
             Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
             None if name == "Bash" => {
                 let mut progress = |text| emit(Event::ToolProgress { id: id.into(), text });
@@ -270,12 +304,9 @@ impl Agent {
             output = format!("{output}\n\n{hint}");
         }
         if name == "Read" && !is_error {
-            let ranges = input["paths"].as_array().into_iter().flatten().map(|entry| if entry.is_object() { &entry["file_path"] } else { entry });
-            let paths = ranges.chain([&input["file_path"]]).filter_map(Value::as_str).filter(|path| !path.is_empty());
-            for path in paths {
-                let path = tools::hashline::resolve(&self.cwd, path);
+            for path in read {
                 self.record_skill_read(&path);
-                let nested = prompt::nested_context(&self.cwd, &self.extra_dirs, &path, &mut self.nested_instructions, self.context_source);
+                let nested = self.nested_rules(&path);
                 if !nested.is_empty() {
                     output = format!("{output}\n\n{nested}");
                 }
@@ -298,6 +329,11 @@ impl Agent {
         if path.file_name().is_none_or(|name| name != "SKILL.md") {
             return;
         }
+        let mut trace = self.instructions.lock().unwrap();
+        if !trace.nested.iter().any(|r| r.path == path && r.status == prompt::SourceStatus::Manual) {
+            trace.nested.push(prompt::Source { path: path.into(), parent: None, depth: 0, status: prompt::SourceStatus::Manual });
+        }
+        drop(trace);
         let Some(skill) = prompt::parse_skill(path) else { return };
         // Usage stats must not fail the read that triggered them.
         let _ = skill_usage::record(&self.agent_dir, &skill.name, skill_usage::By::Agent, &self.cwd);
@@ -306,6 +342,11 @@ impl Agent {
     /// None when the call may run; otherwise the tool result that explains the refusal.
     /// A user's "No" also stops the turn, like Esc; a "No" that says what to do instead keeps it going.
     pub(super) fn check_permission(&mut self, call: Option<&str>, tool: &str, input: &Value, edited_files: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Option<String> {
+        if matches!(tool, "StartSession" | "delegate_task" | "Agent" | "SendMessage" | "ListAgents" | "TaskStop" | "Workflow" | "EnterWorktree" | "ExitWorktree")
+            && self.session.path.as_deref().is_some_and(|path| crate::move_thread::constrained(path).unwrap_or(true))
+        {
+            return Some("A limited thread cannot delegate, use host links or manage other sessions. Its owner can review /move normal in a trusted window.".into());
+        }
         // A script file is checked as the text it holds now, like an inline script: a path alone would show no code and cover every later content.
         let resolved;
         let input = match input["scriptPath"].as_str() {

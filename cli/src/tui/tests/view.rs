@@ -17,11 +17,17 @@ fn a_narrow_permission_prompt_wraps_its_options_and_key_hints() {
 }
 
 #[test]
-fn corner_frame_pads_rows_to_the_widest_and_truncates_to_the_screen() {
-    let rows = vec![vec![span("~/dev", PLAIN)], vec![span("main +4 wt", PLAIN)]];
-    let boxed: Vec<String> = framed(rows.clone(), 80).iter().map(text).collect();
-    assert_eq!(boxed, ["╭────────────╮", "│ ~/dev      │", "│ main +4 wt │", "╰────────────╯"]);
-    assert!(framed(rows, 8).iter().all(|row| line_width(row) == 8));
+fn welcome_header_draws_three_mascot_rows_within_width() {
+    let home = std::env::temp_dir().join(format!("agent-welcome-header-{}", std::process::id()));
+    let app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    for width in [80, 120, 36] {
+        let rows = app.welcome_header(width);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| line_width(row) <= width), "{width}");
+    }
+    let wide: Vec<String> = app.welcome_header(80).iter().map(text).collect();
+    assert!(wide[0].contains("agent v"), "{wide:?}");
 }
 
 #[test]
@@ -123,6 +129,7 @@ fn tasks_list_shells_and_agents_on_separate_tabs() {
     assert_eq!(shells[4], "    No shells yet.");
     let peer = |session: &str, title: &str, busy| Peer {
         pid: 1,
+        private: false,
         session: session.into(),
         title: title.into(),
         cwd: "/repo".into(),

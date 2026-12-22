@@ -37,7 +37,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("thinking", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("effort", MidTurn::Runs, "[level]: Pick or set reasoning effort"),
     ("init", MidTurn::Waits, "Explore the repo and create or update AGENTS.md; ~/.agents/prompts/init.md overrides the prompt"),
-    ("memory", MidTurn::Runs, "Manage auto-memory, instructions and saved notes"),
+    ("memory", MidTurn::Runs, "Review instruction sources and imports, manage memory and notes"),
     ("code-mode", MidTurn::Runs, "Turn Code mode on or off: the model writes one script for many tool calls"),
     ("fast", MidTurn::Runs, "Step speed, or on (fast), off (standard), ultrafast; quicker output, billed higher, on models that offer it"),
     ("ponytail", MidTurn::Runs, "<off | lite | full | ultra>: Set the ponytail level"),
@@ -103,8 +103,48 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
 ];
 
 impl App {
+    /// Keep the terminal and window help in registry order. Completions also include aliases,
+    /// bundled workflows and each individual skill, template and profile.
+    pub(super) fn command_help(&self) -> String {
+        let mut lines: Vec<String> = self.slash_commands.iter().map(|(name, description)| format!("/{name:<14}\t{description}")).collect();
+        let mut seen = self.slash_commands.iter().map(|(name, _)| name.clone()).collect::<HashSet<_>>();
+        seen.insert("exit".into());
+        let saved = self.saved_workflows.iter().filter(|saved| saved.path.is_some()).map(|saved| (saved.meta.name.clone(), saved.meta.description.clone()));
+        for (name, description) in self.plugins.commands().into_iter().chain(saved) {
+            if seen.insert(name.clone()) {
+                lines.push(format!("/{name:<14}\t{}", controls::command_description(&description)));
+            }
+        }
+        lines.push(format!("/{:<14}\trun a skill ({} loaded)", "skill:<name>", self.enabled_skills().count()));
+        lines.push(format!("/{:<14}\trun a prompt ({} loaded)", "prompt:<name>", self.templates.len()));
+        lines.push(format!("/{:<14}\tturn a skill profile on or off ({} defined)", "profile:<name>", self.settings.skill_profiles.len()));
+        format!("{} commands\n{}", lines.len(), lines.join("\n"))
+    }
+
+    pub(super) fn stop_requested_modes(&mut self, text: &str) {
+        // Like the official hooks, the phrase turns the mode off and still reaches the model.
+        let (stop_ponytail, stop_caveman) = modes::stopped_by(text.trim());
+        if stop_ponytail || stop_caveman {
+            self.update_settings(|s| {
+                if stop_ponytail {
+                    s.ponytail = "off".into();
+                }
+                if stop_caveman {
+                    s.caveman = "off".into();
+                }
+            });
+        }
+    }
+
     /// `flip` sends a mid-turn message the other way than `mid_turn` says.
     pub(super) fn submit(&mut self, text: String, flip: bool) {
+        if let Err(error) = self.check_handoff_input(&text, false) {
+            return self.push(Item::Error(error));
+        }
+        if self.pending_control.is_some() {
+            self.queued_commands.push_back((text, std::mem::take(&mut self.images), None));
+            return;
+        }
         self.scroll = 0;
         // A side question and /goal pause work mid-turn, so they skip the steering queue.
         if let Some(question) = command_args(&text, "/btw") {
@@ -125,20 +165,21 @@ impl App {
         // Plugin commands can carry secrets such as tokens, so they never become steering text.
         let plugin = self.plugins.commands().iter().any(|(name, _)| command_args(&text, &format!("/{name}")).is_some());
         if self.working.is_some() && !local && !plugin {
+            self.cancel_move_proposal();
             // Steering reaches the model as plain text and images, so commands wait for the turn to end and run then.
             let command = text.starts_with('!') || text.trim().strip_prefix('/').and_then(|rest| rest.split(' ').next()).is_some_and(is_command_name);
             // Text typed after a waiting prompt waits behind it, or steering would reach the model first.
             let queued = (self.settings.mid_turn == "queued") != flip;
             if command || queued || !self.queued_commands.is_empty() {
                 // The images travel with their text, so an image pasted for the next prompt starts again at #1.
-                self.queued_commands.push_back((text, std::mem::take(&mut self.images)));
+                self.queued_commands.push_back((text, std::mem::take(&mut self.images), None));
             } else {
                 // All of them, in order: Alt+Up maps image n back to `[Image #n]`. The API rejects the dropped file's path key.
                 let mut images = std::mem::take(&mut self.images);
                 for image in images.iter_mut().filter_map(Value::as_object_mut) {
                     image.remove(DROPPED_PATH);
                 }
-                self.steering.lock().unwrap().push((text, images));
+                self.steering.lock().unwrap().push((text, images, None));
             }
             return;
         }
@@ -152,18 +193,7 @@ impl App {
             }
             return;
         }
-        // Like the official hooks, the phrase turns the mode off and still reaches the model.
-        let (stop_ponytail, stop_caveman) = modes::stopped_by(trimmed);
-        if stop_ponytail || stop_caveman {
-            self.update_settings(|s| {
-                if stop_ponytail {
-                    s.ponytail = "off".into();
-                }
-                if stop_caveman {
-                    s.caveman = "off".into();
-                }
-            });
-        }
+        self.stop_requested_modes(trimmed);
         let (name, args) = trimmed.strip_prefix('/').map_or(("", ""), |rest| rest.split_once(' ').map_or((rest, ""), |(name, args)| (name, args.trim())));
         // Claude Code's and Codex's names for the same commands.
         let name = match name {
@@ -185,14 +215,19 @@ impl App {
             "env" => self.switch_environment(args),
             "move" => self.move_thread(args),
             "compact" => {
-                self.system("compact", "Compacting context...");
+                let status = "Compacting context...";
+                self.system("compact", status);
                 self.start(Command::Compact(Some(args.to_string()).filter(|focus| !focus.is_empty())));
+                self.stream.status(status);
             }
             "handoff" => {
                 self.system("handoff", "Summarizing for a fresh session...");
                 self.start(Command::Handoff(Some(args.to_string()).filter(|goal| !goal.is_empty())));
             }
             "clear" => {
+                if !self.allow_plan_exit() {
+                    return;
+                }
                 self.entries.truncate(self.header_len);
                 self.context_tokens = 0;
                 self.reset_effort();
@@ -308,7 +343,7 @@ impl App {
                     self.update_settings(|s| s.permission_mode = mode);
                     self.system("permissions", format!("mode set to {}", mode.label()));
                 }
-                None => self.push(Item::Error(format!("Unknown mode {args}. Modes: {}", MODES.map(Mode::label).join(", ")))),
+                None => self.push(Item::Error(unknown_mode(args))),
             },
             "settings" | "config" if args.is_empty() => self.open_settings_tab(CONFIG_TAB),
             "settings" | "config" => self.config_command(args),
@@ -433,10 +468,7 @@ impl App {
                 self.copy(&path, Copied::Line(format!("Copied {path}")));
             }
             "session" => {
-                let file = self.session_path.clone().unwrap_or_else(|| "not saved".into());
-                let window = self.context_window();
-                let percent = (self.context_tokens * 100).checked_div(window).unwrap_or(0);
-                let info = format!("{}\nFile: {file}\nContext: {} of {} ({percent}%)", self.session_id, tokens(self.context_tokens), tokens(window));
+                let info = format!("{}\n{}", self.session_id, self.session_details());
                 self.system("session", info);
             }
             "hotkeys" => self.push(Item::Lines(hotkeys_lines(&self.keymap))),
@@ -538,13 +570,7 @@ impl App {
                     self.system("terminal-setup", terminal_setup::plan(&term, &self.home));
                 }
             }
-            "help" => {
-                let mut lines: Vec<String> = self.slash_commands.iter().map(|(name, description)| format!("/{name:<14}\t{description}")).collect();
-                lines.push(format!("/{:<14}\trun a skill ({} loaded)", "skill:<name>", self.enabled_skills().count()));
-                lines.push(format!("/{:<14}\trun a prompt ({} loaded)", "prompt:<name>", self.templates.len()));
-                lines.push(format!("/{:<14}\tturn a skill profile on or off ({} defined)", "profile:<name>", self.settings.skill_profiles.len()));
-                self.system("help", format!("{} commands\n{}", lines.len(), lines.join("\n")));
-            }
+            "help" => self.system("help", self.command_help()),
             "resume" => self.open_resume(),
             "code-review" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::CODE_REVIEW, args)),
             "init" => self.send_expanded(&text, crate::agent::prompt::expand_builtin(&self.templates, crate::agent::prompt::INIT, args)),
@@ -559,8 +585,7 @@ impl App {
                             self.push(Item::Error(error));
                         }
                         self.push(Item::User(text.clone()));
-                        let images = self.take_images(&text);
-                        self.start(Command::Prompt(expanded, images));
+                        self.start_prompt(text, Some(expanded));
                     }
                     Err(error) => self.push(Item::Error(error)),
                 }
@@ -572,21 +597,19 @@ impl App {
             name if let Some(template) = name.strip_prefix("prompt:").and_then(|name| self.templates.iter().find(|t| t.name == name)) => match crate::agent::prompt::expand_template(template, args) {
                 Ok(expanded) => {
                     self.push(Item::User(expanded.clone()));
-                    let images = self.take_images(&text);
-                    self.start(Command::Prompt(expanded, images));
+                    self.start_prompt(text, Some(expanded));
                 }
                 Err(error) => self.push(Item::Error(error)),
             },
             name if self.saved_workflows.iter().any(|saved| saved.meta.name == name) => {
                 self.push(Item::User(text.clone()));
-                self.start(Command::Prompt(workflow::command_prompt(name, args), Vec::new()));
+                self.start(Command::Prompt(workflow::command_prompt(name, args), Vec::new(), Some(PromptDisplay { text, attachments: Vec::new() })));
             }
             name if is_command_name(name) => self.push(Item::Error(format!("Unknown command /{name}. /help lists them."))),
             _ => {
                 self.push(Item::User(text.clone()));
-                let images = self.take_images(&text);
-                let prompt = if self.ultracode || mentions_ultracode(&text) { format!("{text}\n\n{ULTRACODE_NOTE}") } else { text };
-                self.start(Command::Prompt(prompt, images));
+                let expanded = (self.ultracode || mentions_ultracode(&text)).then(|| format!("{text}\n\n{ULTRACODE_NOTE}"));
+                self.start_prompt(text, expanded);
             }
         }
     }
@@ -604,13 +627,19 @@ impl App {
         self.submit(format!("I allowed the call the auto-mode reviewer denied, {scope}. Retry it exactly as before."), false);
     }
 
+    /// Keep terminal image paths and expanded instructions out of a window's copy of the user's message.
+    fn start_prompt(&mut self, typed: String, expanded: Option<String>) {
+        let (images, attachments) = self.take_images(&typed);
+        let display = (expanded.is_some() || !attachments.is_empty()).then(|| PromptDisplay { text: typed.clone(), attachments });
+        self.start(Command::Prompt(expanded.unwrap_or(typed), images, display));
+    }
+
     /// Shows `typed` as the user's message and sends the prompt it expanded to.
     fn send_expanded(&mut self, typed: &str, expanded: Result<String, String>) {
         match expanded {
             Ok(prompt) => {
                 self.push(Item::User(typed.to_string()));
-                let images = self.take_images(typed);
-                self.start(Command::Prompt(prompt, images));
+                self.start_prompt(typed.to_owned(), Some(prompt));
             }
             Err(error) => self.push(Item::Error(error)),
         }
@@ -618,24 +647,28 @@ impl App {
 
     /// /reload starts the binary on disk as this session's server (`reload_server` in main.rs); `handover` keeps its
     /// scheduled tasks, on Unix also its terminals and subagents, but a workflow's script runs in this process and would end.
-    fn reload(&mut self) {
+    pub(super) fn check_reload(&self) -> Result<(), String> {
         // Windows has no exec: the new server gets a pid of its own, and this one's job ends every child it started.
         if cfg!(windows) && self.terminals.lock().unwrap().running() + self.subagents.lock().unwrap().running() > 0 {
-            self.push(Item::Error("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into()));
-            return;
+            return Err("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into());
         }
         if self.session_path.is_none() {
-            self.push(Item::Error("This session is not saved, so a restart could not reopen it.".into()));
-            return;
+            return Err("This session is not saved, so a restart could not reopen it.".into());
         }
         let running = self.workflows.lock().unwrap().iter().filter(|run| run.is_running()).count();
         if running > 0 {
-            self.push(Item::Error(format!("{running} workflows still run and a restart would end them. Stop them in /workflows, or wait, then /reload.")));
-            return;
+            return Err(format!("{running} workflows still run and a restart would end them. Stop them in /workflows, or wait, then /reload."));
         }
         // The restarted server would not have them, and Msg::Reload refuses then anyway, after the turn was already cut.
         if !self.queued_commands.is_empty() || !self.steering.lock().unwrap().is_empty() {
-            self.push(Item::Error("Messages wait for this turn and a restart would lose them. Alt+Up takes them back into the editor, or /reload once they ran.".into()));
+            return Err("Messages wait for this turn and a restart would lose them. Alt+Up takes them back into the editor, or /reload once they ran.".into());
+        }
+        Ok(())
+    }
+
+    fn reload(&mut self) {
+        if let Err(error) = self.check_reload() {
+            self.push(Item::Error(error));
             return;
         }
         if self.working.is_some() {
@@ -643,7 +676,7 @@ impl App {
             self.system("reload", "Interrupting the turn to restart...");
         }
         self.system("reload", if crate::update::enabled() { "Checking for a newer release..." } else { "Restarting..." });
-        self.start(Command::Reload(Box::new(self.settings.clone())));
+        self.start(Command::Reload { settings: Box::new(self.settings.clone()), trust_for_run: self.trust_for_run.clone() });
     }
 
     /// /goal: no argument shows the goal, a keyword manages it, anything else sets a new goal and starts on it.
@@ -689,13 +722,16 @@ impl App {
         // A running turn picks the active goal up when it ends.
         if let Some(prompt) = prompt.filter(|_| run && self.working.is_none()) {
             self.push(Item::User(prompt.clone()));
-            self.start(Command::Prompt(prompt, Vec::new()));
+            self.start(Command::Prompt(prompt, Vec::new(), None));
         }
     }
 
     /// /plan: no argument turns plan mode on, or off when it is on; a ready plan reopens its menu.
     /// Text starts planning on it through the plan prompt. A ready plan also takes `export [file]` and `implement`; `exit` leaves plan mode.
     pub(super) fn plan_command(&mut self, args: &str) {
+        if (args == "exit" || args.is_empty() && *self.plan.lock().unwrap() == Plan::Drafting) && !self.allow_plan_exit() {
+            return;
+        }
         let ready = matches!(*self.plan.lock().unwrap(), Plan::Ready(_));
         match args.split_once(' ').map_or((args, ""), |(word, rest)| (word, rest.trim())) {
             ("exit", "") => {
@@ -727,8 +763,7 @@ impl App {
         };
         self.set_plan(Plan::Drafting);
         self.push(Item::User(format!("/plan {args}")));
-        let images = self.take_images(args);
-        self.start(Command::Prompt(prompt, images));
+        self.start_prompt(format!("/plan {args}"), Some(prompt));
     }
 
     pub(super) fn plan_action(&mut self, choice: usize) {
@@ -746,6 +781,12 @@ impl App {
 
     /// Clears the transcript and implements the ready plan in a new session with the picked model and thinking level.
     pub(super) fn start_fresh_plan(&mut self) {
+        if self.stream.thread_limit().is_some() {
+            return self.push(Item::Error("A limited thread cannot create a fresh session. Keep planning or review /move normal first.".into()));
+        }
+        if !self.allow_plan_exit() {
+            return;
+        }
         self.panel = None;
         let Plan::Ready(text) = self.plan.lock().unwrap().clone() else { return };
         self.set_plan(Plan::Off);
@@ -758,13 +799,18 @@ impl App {
 
     /// Sets plan mode and writes it to the session, so resuming it comes back in the same mode.
     pub(super) fn set_plan(&mut self, plan: Plan) {
+        self.window_sessions.clear_permissions();
         *self.plan.lock().unwrap() = plan;
         let _ = self.commands.send(Command::SavePlan);
+        self.refresh_controls(None);
     }
 
     /// Writes the ready plan to `file` under the cwd, or to `<TITLE>_PLAN.md` when `file` is empty.
     /// A failure keeps the plan ready so `/plan export <file>` can retry.
     pub(super) fn export_plan(&mut self, file: &str) {
+        if !self.allow_plan_exit() {
+            return;
+        }
         let Plan::Ready(text) = self.plan.lock().unwrap().clone() else { return };
         let path = crate::tools::hashline::resolve(&self.cwd, &if file.is_empty() { plan_file_name(&text) } else { file.to_string() });
         // create_new: an existing file is the user's, never overwrite it.
@@ -778,18 +824,29 @@ impl App {
         }
     }
 
+    pub(super) fn session_details(&self) -> String {
+        let file = self.session_path.as_deref().unwrap_or("not saved");
+        let window = self.context_window();
+        let percent = self.context_tokens.saturating_mul(100).checked_div(window).unwrap_or(0);
+        format!("File: {file}\nContext: {} of {} ({percent}%)", tokens(self.context_tokens), tokens(window))
+    }
+
     /// pi's worktree extension: no name picks a worktree, or a branch to switch this checkout to; a name opens or creates that worktree.
     pub(super) fn worktree(&mut self, name: &str) -> Result<(), String> {
-        let (worktrees, current) = worktree::list(&self.cwd)?;
+        self.check_handoff_input("/worktree", false)?;
         if name.is_empty() {
-            let branches = worktree::free_branches(&self.cwd, &worktrees)?;
-            self.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees, branches, current }));
+            self.panel = Some(Panel::Worktrees(WorktreesPanel::read(&self.cwd)?));
             return Ok(());
         }
+        let (worktrees, _) = worktree::list(&self.cwd)?;
         let path = worktree::open(&self.cwd, &worktrees, name)?;
         self.start(Command::Worktree(path));
         Ok(())
     }
+}
+
+pub(super) fn unknown_mode(args: &str) -> String {
+    format!("Unknown mode {args}. Modes: {}", MODES.map(Mode::label).join(", "))
 }
 
 /// A path such as `/Users/me/a.rs why` goes to the model, so a name with a `/` is not a command.

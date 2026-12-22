@@ -211,7 +211,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 }
                 *session_id = asked.to_string();
                 if method == "session/load" {
-                    replay(&agent.history.messages, agent, session_id);
+                    replay(&agent.history.display_messages(), agent, session_id);
                 }
             }
             // After the open: loading a session replaces its directories with the saved ones.
@@ -319,7 +319,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                     send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}}));
                     let _ = reply.send(decision);
                 }
-                Event::Ask { questions, reply } => {
+                Event::Ask { questions, reply, .. } => {
                     let message = questions.iter().map(|question| question.question.as_str()).collect::<Vec<_>>().join("\n");
                     let content = elicit(&replies.lock().unwrap(), session_id, &message, question_form(&questions));
                     // No answers at all is how the TUI declines.
@@ -642,6 +642,9 @@ fn replay(messages: &[Value], agent: &Agent, session_id: &str) {
 pub(crate) fn result_text(content: &Value) -> String {
     match content {
         Value::String(text) => text.clone(),
+        // The first block already names the attachments. Their private text
+        // or host path belongs to the provider, not the shared event stream.
+        blocks if crate::agent::answer_files::has_attachments(blocks) => blocks[0]["text"].as_str().unwrap_or_default().into(),
         blocks => blocks.as_array().into_iter().flatten().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
     }
 }
@@ -691,7 +694,17 @@ fn elicit(replies: &Receiver<Value>, session_id: &str, message: &str, schema: Va
 pub(crate) fn question_form(questions: &[Question]) -> Value {
     let mut properties = serde_json::Map::new();
     for (index, question) in questions.iter().enumerate() {
-        let options: Vec<Value> = question.options.iter().map(|choice| json!({"const": choice.label, "title": choice.label, "description": choice.description})).collect();
+        let options: Vec<Value> = question
+            .options
+            .iter()
+            .map(|choice| {
+                let mut option = json!({"const": choice.label, "title": choice.label, "description": choice.description});
+                if let Some(preview) = &choice.preview {
+                    option["x-agent-preview"] = json!(preview);
+                }
+                option
+            })
+            .collect();
         let pick = if question.multi {
             json!({"type": "array", "title": question.header, "description": question.question, "items": {"anyOf": options}})
         } else {
@@ -738,6 +751,9 @@ pub(crate) struct Turn {
     started: HashMap<String, Value>,
     /// Each running edit's file and its text before the edit, None for a new file, so its end can show a diff.
     before_edit: HashMap<String, (PathBuf, Option<String>)>,
+    /// Persistent event streams use the committed line splice. A later disk read could capture
+    /// unrelated user edits, and keeping two additional copies per file would grow the replay.
+    marks_only: bool,
     /// The last model reply's, in Anthropic's names.
     stop_reason: String,
     todos: Arc<Mutex<Todos>>,
@@ -756,7 +772,11 @@ pub(crate) struct Turn {
 
 impl Turn {
     pub(crate) fn replaying(cwd: PathBuf, todos: Arc<Mutex<Todos>>, context_window: u64) -> Turn {
-        Turn { cwd, todos, context_window, notices: true, ..Turn::default() }
+        Turn { cwd, todos, context_window, notices: true, marks_only: true, ..Turn::default() }
+    }
+
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd
     }
 
     /// The updates a saved history message's turn sent; a user's text is its `user_message_chunk`.
@@ -777,7 +797,11 @@ impl Turn {
                 Some("text") => Event::Text(text("text")),
                 Some("thinking") => Event::Thinking(text("thinking")),
                 Some("tool_use") => Event::ToolStart { id: text("id"), name: text("name"), input: block["input"].clone() },
-                Some("tool_result") => Event::ToolEnd { id: text("tool_use_id"), output: result_text(&block["content"]), is_error: block["is_error"] == true },
+                Some("tool_result") => {
+                    let id = text("tool_use_id");
+                    let wrote = self.replay_writes(&id, message, &mut updates);
+                    Event::ToolEnd { id, output: result_text(&block["content"]), is_error: block["is_error"] == true, wrote }
+                }
                 _ => continue,
             };
             updates.extend(self.session_updates(&event));
@@ -785,6 +809,28 @@ impl Turn {
             self.before_edit.clear();
         }
         updates
+    }
+
+    /// A direct call owns its mark. The model receives just the result of Code, so replay
+    /// its child edits from tool_time in execution order, even when the script later failed.
+    fn replay_writes(&mut self, id: &str, message: &Value, updates: &mut Vec<Value>) -> Option<Value> {
+        let writes = message["writes"].as_array()?;
+        if self.started.get(id).is_none_or(|call| call["name"] != "Code") {
+            let write = writes.iter().find(|write| write["id"] == id)?;
+            return crate::tools::hashline::valid_write_mark(&write["wrote"]).then(|| write["wrote"].clone());
+        }
+        for write in writes {
+            let Some(call) = write["id"].as_str() else { continue };
+            let Some((parent, index)) = call.rsplit_once('-') else { continue };
+            let Some(name @ ("Write" | "Edit" | "ReplaceLines" | "InsertLines")) = write["name"].as_str() else { continue };
+            let mark = &write["wrote"];
+            if parent != id || !index.parse::<usize>().is_ok_and(|n| n > 0) || !crate::tools::hashline::valid_write_mark(mark) {
+                continue;
+            }
+            updates.extend(self.session_updates(&Event::ToolStart { id: call.into(), name: name.into(), input: json!({"file_path":mark["path"]}) }));
+            updates.extend(self.session_updates(&Event::ToolEnd { id: call.into(), output: String::new(), is_error: false, wrote: Some(mark.clone()) }));
+        }
+        None
     }
 
     /// The session/updates the editor shows for `event`.
@@ -796,7 +842,7 @@ impl Turn {
             Event::ToolStart { id, name, input } => {
                 let path = input["file_path"].as_str().map(|path| crate::tools::hashline::resolve(&self.cwd, path));
                 // An image is no text to diff, and an editor asked to read it may answer with megabytes of garbage.
-                if let Some(path) = path.as_ref().filter(|_| tool_kind(name) == "edit" && name != "ImageGenerate") {
+                if let Some(path) = path.as_ref().filter(|_| !self.marks_only && tool_kind(name) == "edit" && name != "ImageGenerate") {
                     self.before_edit.insert(id.clone(), (path.clone(), self.read_text(path)));
                 }
                 let locations: Vec<Value> = path.iter().map(|path| json!({"path": path, "line": input["offset"].as_u64()})).collect();
@@ -813,7 +859,13 @@ impl Turn {
                 self.started.insert(id.clone(), update.clone());
                 update
             }
-            Event::ToolEnd { id, output, is_error } => {
+            Event::ToolProgress { id, text } if self.notices && self.started.contains_key(id) => json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": id,
+                "status": "in_progress",
+                "content": [{"type":"content", "content":{"type":"text", "text":text}}],
+            }),
+            Event::ToolEnd { id, output, is_error, wrote } => {
                 // A Bash terminal is released by now and Zed rejects an update naming it; with no content the card keeps it.
                 let in_terminal = self.editor.as_ref().is_some_and(|editor| editor.terminals.lock().unwrap().remove(id));
                 let mut content = if in_terminal { Vec::new() } else { vec![json!({"type": "content", "content": {"type": "text", "text": output}})] };
@@ -831,6 +883,9 @@ impl Turn {
                 if !content.is_empty() {
                     update["content"] = content.into();
                 }
+                if !is_error && let Some(mark) = wrote {
+                    update["_meta"] = json!({"agent":{"wrote":mark}});
+                }
                 if !is_error && self.started.get(id).is_some_and(|call| call["name"] == "Todo") {
                     return vec![update, plan(&self.todos.lock().unwrap())];
                 }
@@ -847,11 +902,7 @@ impl Turn {
                     let request = crate::agent::usage::Request { usage: *usage, ..Default::default() };
                     *self.cost.get_or_insert(0.0) += crate::agent::usage::cost(&request, price);
                 }
-                let mut update = json!({"sessionUpdate": "usage_update", "used": context_tokens, "size": self.context_window});
-                if let Some(cost) = self.cost {
-                    update["cost"] = json!({"amount": cost, "currency": "USD"});
-                }
-                update
+                usage_update(*context_tokens, self.context_window, self.cost)
             }
             // A notice with a mark, so a client can draw it as a divider; ACP has no compaction update.
             Event::Compacted { .. } if self.notices => {
@@ -859,6 +910,10 @@ impl Turn {
             }
             Event::Titled(title) => json!({"sessionUpdate": "session_info_update", "title": title}),
             Event::Notice(notice) if self.notices && !notice.is_empty() => json!({"sessionUpdate": "notice", "severity": "info", "title": notice}),
+            Event::Reviewed { allowed, reason, .. } if self.notices => {
+                let (decision, severity) = if *allowed { ("allowed", "info") } else { ("denied", "warning") };
+                json!({"sessionUpdate": "notice", "severity": severity, "title": format!("auto {decision}: {reason}")})
+            }
             Event::EditHook { label, failure } if self.notices => {
                 let title = failure.as_ref().map_or(format!("[edit-hooks] {label}"), |output| crate::agent::edit_hooks::failure(label, output));
                 json!({"sessionUpdate": "notice", "severity": "info", "title": title})
@@ -903,8 +958,17 @@ impl Turn {
     }
 }
 
+/// A session without a known price must never show up as free.
+pub(crate) fn usage_update(used: u64, size: u64, cost: Option<f64>) -> Value {
+    let mut update = json!({"sessionUpdate": "usage_update", "used": used, "size": size});
+    if let Some(cost) = cost {
+        update["cost"] = json!({"amount": cost, "currency": "USD"});
+    }
+    update
+}
+
 /// ACP's plan replaces the whole list each time; deleted tasks are left out.
-fn plan(todos: &Todos) -> Value {
+pub(crate) fn plan(todos: &Todos) -> Value {
     let entries: Vec<Value> =
         todos.tasks.iter().filter(|task| task.status != Status::Deleted).map(|task| json!({"content": task.subject, "status": task.status.as_str(), "priority": "medium"})).collect();
     json!({"sessionUpdate": "plan", "entries": entries})
@@ -945,10 +1009,19 @@ mod tests {
     #[test]
     fn tool_events_become_tool_call_updates() {
         let mut turn = Turn::default();
+        for (event, kind) in [(Event::Text("body".into()), "agent_message_chunk"), (Event::Thinking("thought".into()), "agent_thought_chunk")] {
+            let chunk = turn.session_updates(&event).remove(0);
+            assert_eq!(chunk["sessionUpdate"], kind);
+            assert_eq!(chunk["content"]["type"], "text");
+            assert_eq!(chunk["content"]["text"], if kind == "agent_message_chunk" { "body" } else { "thought" });
+        }
         let start = turn.session_updates(&Event::ToolStart { id: "t1".into(), name: "Bash".into(), input: json!({"command": "ls"}) }).remove(0);
+        assert_eq!(start["toolCallId"], "t1");
+        assert_eq!(start["name"], "Bash");
+        assert_eq!(start["rawInput"], json!({"command":"ls"}));
         assert_eq!((start["sessionUpdate"].as_str(), start["kind"].as_str(), start["status"].as_str()), (Some("tool_call"), Some("execute"), Some("in_progress")));
         assert_eq!(start["locations"], json!([]));
-        let end = turn.session_updates(&Event::ToolEnd { id: "t1".into(), output: "x".into(), is_error: true }).remove(0);
+        let end = turn.session_updates(&Event::ToolEnd { id: "t1".into(), output: "x".into(), is_error: true, wrote: None }).remove(0);
         assert_eq!(end, json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed", "content": [{"type": "content", "content": {"type": "text", "text": "x"}}]}));
         assert!(turn.session_updates(&Event::Notice("n".into())).is_empty());
     }
@@ -962,7 +1035,7 @@ mod tests {
         let mut run = |id: &str, name: &str, file: &str| {
             let start = turn.session_updates(&Event::ToolStart { id: id.into(), name: name.into(), input: json!({"file_path": file}) }).remove(0);
             std::fs::write(dir.join(file), "new").unwrap();
-            let end = turn.session_updates(&Event::ToolEnd { id: id.into(), output: "ok".into(), is_error: false }).remove(0);
+            let end = turn.session_updates(&Event::ToolEnd { id: id.into(), output: "ok".into(), is_error: false, wrote: None }).remove(0);
             (start["locations"].clone(), end["content"].clone())
         };
         let (edited_at, edit) = run("t1", "Edit", "a.rs");
@@ -1025,7 +1098,7 @@ mod tests {
         let mut run = |id: &str, input: Value| {
             turn.session_updates(&Event::ToolStart { id: id.into(), name: "Todo".into(), input: input.clone() });
             turn.todos.lock().unwrap().apply(&input).unwrap();
-            turn.session_updates(&Event::ToolEnd { id: id.into(), output: "ok".into(), is_error: false })
+            turn.session_updates(&Event::ToolEnd { id: id.into(), output: "ok".into(), is_error: false, wrote: None })
         };
         run("t1", json!({"action": "create", "subject": "Read"}));
         run("t2", json!({"action": "create", "subject": "Write"}));

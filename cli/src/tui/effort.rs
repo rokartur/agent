@@ -31,13 +31,17 @@ impl App {
         Efforts::new(self.model().as_ref(), &self.settings.thinking)
     }
 
+    pub(super) fn automatic_effort(&self) -> (String, &'static str) {
+        self.efforts().default.map_or_else(|| self.base_effort.clone(), |level| (level.to_string(), "model default"))
+    }
+
     pub(super) fn effort_command(&mut self, args: &str) {
         let efforts = self.efforts();
         match args {
             "" => self.panel = Some(Panel::Effort { level: efforts.current, ultracode: self.ultracode, opened: Instant::now() }),
             "status" => self.system("effort", format!("{} ({})", efforts.current, self.effort_source)),
             "auto" => {
-                let (level, source) = efforts.default.map_or_else(|| self.base_effort.clone(), |level| (level.to_string(), "model default"));
+                let (level, source) = self.automatic_effort();
                 self.apply_settings(|s| s.thinking = level);
                 self.effort_source = source;
                 self.effort_command("status");
@@ -50,12 +54,20 @@ impl App {
         }
     }
 
+    /// Also used for a window's new thread. Its source session keeps the current overrides.
+    pub(super) fn after_clear(&self) -> (String, String) {
+        let mut settings = self.settings.clone();
+        settings.thinking = self.base_effort.0.clone();
+        settings.reset_to_defaults();
+        (settings.model, settings.thinking)
+    }
+
     pub(super) fn reset_effort(&mut self) {
         self.ultracode = false;
-        let base = self.base_effort.0.clone();
+        let (model, effort) = self.after_clear();
         self.apply_settings(|s| {
-            s.thinking = base;
-            s.reset_to_defaults();
+            s.model = model;
+            s.thinking = effort;
         });
         if !self.settings.default_thinking.is_empty() {
             self.base_effort = (self.settings.thinking.clone(), "default_thinking");

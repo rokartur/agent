@@ -201,7 +201,7 @@ impl Agent {
         let catalog = self.client.catalog();
         let cheap = catalog.iter().find(|model| model.id == self.cheap_model && model.context_window >= self.context_window);
         let (model, output_limit) = cheap.map_or((self.model.clone(), u64::MAX), |model| (model.id.clone(), model.max_tokens));
-        let max_tokens = (self.reserve_tokens * 4 / 5).min(COMPACT_MAX_TOKENS).min(output_limit);
+        let max_tokens = (self.reserve_tokens.saturating_mul(4) / 5).min(COMPACT_MAX_TOKENS).min(output_limit);
         api::plain_request(&model, SUMMARY_SYSTEM, &prompt, max_tokens)
     }
 

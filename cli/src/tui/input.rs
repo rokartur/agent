@@ -345,6 +345,9 @@ impl App {
     }
 
     pub(super) fn save_history(&mut self, prompt: &str) {
+        if self.session_path.is_none() || !self.history_allowed(prompt) {
+            return;
+        }
         if let Err(error) = history::append(&self.home.join(".agents"), history::Entry { prompt: prompt.to_string(), cwd: self.cwd.clone(), session: self.session_id.clone() }) {
             self.push(Item::Error(error));
         }
@@ -383,6 +386,7 @@ impl App {
                     self.system("agent", "Interrupting...");
                 }
             }
+            KeyCode::Esc if self.stream.read_only().is_some() => self.hint = self.stream.read_only().map(|reason| (reason, Instant::now())),
             KeyCode::Esc if self.hint.as_ref().is_some_and(|(text, _)| text == REWIND_HINT) => {
                 self.hint = None;
                 let _ = self.commands.send(Command::RewindPoints);
@@ -437,7 +441,7 @@ impl App {
                 let draft = self.editor.text();
                 let mut queued: Vec<String> = if draft.trim().is_empty() { Vec::new() } else { vec![draft] };
                 let had_draft = !queued.is_empty();
-                for (mut text, images) in steering.into_iter().chain(std::mem::take(&mut self.queued_commands)) {
+                for (mut text, images, _) in steering.into_iter().chain(std::mem::take(&mut self.queued_commands)) {
                     let offset = self.images.len();
                     // Highest first: with offset 1, #1 becomes #2 only after the old #2 became #3.
                     for number in (1..=images.len()).rev() {
@@ -466,6 +470,10 @@ impl App {
 
     fn submit_editor(&mut self, alt: bool) {
         if self.editor.text().trim().is_empty() {
+            return;
+        }
+        if let Err(reason) = self.check_handoff_input(&self.editor.text(), false) {
+            self.hint = Some((reason, Instant::now()));
             return;
         }
         let text = self.editor.take();
@@ -756,18 +764,21 @@ impl App {
     }
 
     /// The pasted images whose `[Image #n]` is still in `text`, each shown as a row under the prompt; the rest are dropped.
-    pub(super) fn take_images(&mut self, text: &str) -> Vec<Value> {
+    pub(super) fn take_images(&mut self, text: &str) -> (Vec<Value>, Vec<String>) {
         let mut kept = Vec::new();
+        let mut names = Vec::new();
         let mut tags = Vec::new();
         for (index, mut block) in std::mem::take(&mut self.images).into_iter().enumerate() {
             let tag = format!("[Image #{}]", index + 1);
             // A null holds the place of an image whose tag was deleted.
-            if text.contains(&tag) && !block.is_null() {
+            // A window sends precisely the attachments it kept, without the terminal editor's placeholder tags.
+            if (self.prompted_by.is_some() || text.contains(&tag)) && !block.is_null() {
                 // The API rejects unknown keys, so the dropped file's path leaves the block here.
                 let dropped = match block.as_object_mut().unwrap().remove(DROPPED_PATH) {
                     Some(Value::String(path)) => Some(path),
                     _ => None,
                 };
+                names.push(dropped.as_deref().and_then(PromptDisplay::filename).unwrap_or_else(|| format!("Image {}", index + 1)));
                 let full_tag = match &dropped {
                     Some(path) => format!("{tag} {path}"),
                     None => tag,
@@ -781,7 +792,7 @@ impl App {
         if !tags.is_empty() {
             self.push(Item::Images(tags));
         }
-        kept
+        (kept, names)
     }
 
     /// Drops the last prompt from the transcript and puts it back in the editor.

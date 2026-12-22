@@ -10,14 +10,39 @@ use std::time::Duration;
 use crossterm::event::Event as Input;
 use serde_json::{Value, json};
 
-use super::Msg;
 use super::palette;
 use super::render::{Line, Screen};
 use super::wire;
+use super::{
+    Msg,
+    controls::{Limit, Request},
+};
 
 /// A terminal that stops reading for this long is dropped, so it cannot stall the session for the others.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// One private-socket operation, without opening a terminal or disclosing the conversation.
+pub(super) struct StopSession {
+    target: Value,
+    only_client: Option<u64>,
+    stream: crate::local_socket::Stream,
+}
+
+impl StopSession {
+    pub(super) fn confirm(mut self, session: &str, can_stop: impl FnOnce(u64) -> bool) -> bool {
+        if let Some(client) = self.only_client
+            && !can_stop(client)
+        {
+            let _ = writeln!(self.stream, "{}", json!({"error":"This session is shared or restricted. Use /detach to leave it running."}));
+            return false;
+        }
+        let expected = json!({"session":session,"pid":std::process::id()});
+        let matches = !session.is_empty() && self.target == expected;
+        let reply = if matches { json!({"stopped":expected}) } else { json!({"error":"The selected session no longer matches this server. Refresh the list."}) };
+        writeln!(self.stream, "{reply}").is_ok() && matches
+    }
+}
 
 /// One attached terminal. Every client draws the same frame, sized to the smallest of them, like tmux.
 pub struct Client {
@@ -45,19 +70,66 @@ pub struct Client {
 /// A window attached for events (ADR 0006): it gets `{"seq", ..}` lines and no frames.
 pub struct Watcher {
     pub id: u64,
+    pub controls: bool,
+    pub panels: bool,
+    pub plugin_status: bool,
+    pub local_shell: bool,
+    pub panel_request_ids: bool,
+    pub documents: bool,
+    pub workspace_paths: bool,
+    pub workspace_files: bool,
+    pub workspace_write: bool,
+    pub previous_history: bool,
+    pub question_attachments: bool,
+    pub thread_handoff: bool,
+    pub limit: Option<Limit>,
+    mode_guard: Option<String>,
     /// Dropping it ends the connection's writer thread.
     lines: Sender<String>,
+    drained: Receiver<()>,
 }
 
 impl Watcher {
+    pub fn mode_revision(&self, epoch: u64) -> Option<String> {
+        self.mode_guard.as_ref().map(|connection| format!("{connection}-{epoch}"))
+    }
+
     pub fn send(&self, line: &str) {
         let _ = self.lines.send(line.to_string());
+    }
+
+    pub fn reloading(self) -> Receiver<()> {
+        if self.controls {
+            self.send(r#"{"reloading":true}"#);
+        }
+        self.drained
     }
 
     #[cfg(test)]
     pub fn fake(id: u64) -> (Watcher, Receiver<String>) {
         let (lines, sent) = mpsc::channel();
-        (Watcher { id, lines }, sent)
+        (
+            Watcher {
+                id,
+                lines,
+                controls: false,
+                panels: false,
+                plugin_status: false,
+                local_shell: false,
+                panel_request_ids: false,
+                documents: false,
+                workspace_paths: false,
+                workspace_files: false,
+                workspace_write: false,
+                previous_history: false,
+                question_attachments: false,
+                thread_handoff: false,
+                limit: None,
+                mode_guard: None,
+                drained: mpsc::channel().1,
+            },
+            sent,
+        )
     }
 }
 
@@ -117,8 +189,12 @@ impl Client {
     }
 
     /// /env: tells the terminal to start a new session in `environment`, then lets go of it.
-    pub fn switch(self, environment: &str) {
-        self.send(json!({"switch": environment}));
+    pub fn switch(self, environment: &str, private: bool) {
+        let mut message = json!({"switch": environment});
+        if private {
+            message["private"] = json!(true);
+        }
+        self.send(message);
         self.close();
     }
 
@@ -175,22 +251,43 @@ pub fn listen(socket: &Path, events: Sender<Msg>) -> Result<(), String> {
     let _ = std::fs::remove_file(socket.with_extension("reloaded"));
     let listener = crate::local_socket::bind(socket).map_err(|e| format!("Cannot listen on {}: {e}", socket.display()))?;
     crate::process::make_private(socket).map_err(|e| format!("Cannot restrict {}: {e}", socket.display()))?;
+    // /reload uses exec, so the PID alone cannot tell a new sequence of events from the previous one.
+    let generation = crate::process::now_ms();
     std::thread::spawn(move || {
         for (id, stream) in (0..).zip(listener.incoming().map_while(Result::ok)) {
             let events = events.clone();
-            std::thread::spawn(move || serve_client(id, stream, &events));
+            std::thread::spawn(move || serve_client(id, generation, stream, &events));
         }
     });
     Ok(())
 }
 
-fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Msg>) {
+fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, events: &Sender<Msg>) {
     let Ok(reader) = stream.try_clone() else { return };
     // A connection that never says hello would otherwise hold this thread forever.
     let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
     let mut lines = BufReader::new(reader).lines();
     let Some(hello) = lines.next().and_then(Result::ok).and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { return };
     let _ = stream.set_read_timeout(None);
+    if hello["protocol"] == wire::PROTOCOL
+        && hello.get("max_mode").is_none()
+        && let Some(target) = hello.get("stop_if_alone").or_else(|| hello.get("stop_session"))
+    {
+        // Never downgrade the guarded operation to a regular stop. A reload can reuse
+        // both the PID and the client number, so bind the request to this generation.
+        let only_client = if hello.get("stop_if_alone").is_some() {
+            let Some(client) = hello["client"].as_u64().filter(|_| hello["generation"].as_u64() == Some(generation)) else { return };
+            Some(client)
+        } else {
+            None
+        };
+        // The socket has sent nothing yet. Only the small acknowledgement is written from the
+        // event loop, with a bound even if the caller disappears before reading it.
+        if stream.set_write_timeout(Some(Duration::from_millis(100))).is_ok() {
+            let _ = events.send(Msg::StopSession(StopSession { target: target.clone(), only_client, stream }));
+        }
+        return;
+    }
     let size = match accepted(&hello) {
         Ok(size) => size,
         Err(error) => {
@@ -200,24 +297,113 @@ fn serve_client(id: u64, stream: crate::local_socket::Stream, events: &Sender<Ms
     };
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let (lines_out, outbox) = mpsc::channel::<String>();
+    let (finished, drained) = mpsc::channel();
     let env = hello["env"].as_object().into_iter().flatten().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect();
     let writer = std::thread::spawn(move || {
         write_lines(&outbox, &stream, wire::PING_EVERY);
         // Wakes this client's reader, which then reports the detach.
         let _ = stream.shutdown(std::net::Shutdown::Both);
+        let _ = finished.send(());
     });
     let Some(size) = size else {
-        let _ = lines_out.send(json!({"server": std::process::id(), "client": id, "capabilities": [wire::EVENTS]}).to_string());
+        let controls = wire::offers(&hello, wire::SESSION_CONTROLS);
+        let panels = controls && wire::offers(&hello, wire::PLUGIN_PANELS);
+        let panel_request_ids = panels && wire::offers(&hello, wire::PANEL_REQUEST_IDS);
+        let documents = controls && wire::offers(&hello, wire::MEMORY_DOCUMENTS);
+        let workspace_paths = controls && wire::offers(&hello, wire::WORKSPACE_PATHS);
+        let workspace_files = controls && wire::offers(&hello, wire::WORKSPACE_FILES);
+        let workspace_write = workspace_files && wire::offers(&hello, wire::WORKSPACE_WRITE);
+        let previous_history = controls && wire::offers(&hello, wire::PREVIOUS_HISTORY);
+        let question_attachments = controls && wire::offers(&hello, wire::QUESTION_ATTACHMENTS);
+        let thread_handoff = controls && wire::offers(&hello, wire::THREAD_HANDOFF);
+        let mode_guard = (controls && wire::offers(&hello, wire::MODE_GUARD)).then(|| crate::api::oauth::random_hex(12));
+        let limit = hello["max_mode"].as_str().and_then(Limit::parse);
+        let plugin_status = controls && limit.is_none() && wire::offers(&hello, wire::PLUGIN_STATUS);
+        // Older relays already remove plugin_status. Require both host-only capabilities.
+        let local_shell = plugin_status && wire::offers(&hello, wire::LOCAL_SHELL);
+        let mut capabilities = vec![wire::EVENTS];
+        if local_shell {
+            capabilities.push(wire::LOCAL_SHELL);
+        }
+        if controls {
+            capabilities.push(wire::SESSION_CONTROLS);
+            if limit.is_some() || wire::offers(&hello, wire::MODE_LIMIT) {
+                capabilities.push(wire::MODE_LIMIT);
+            }
+            if mode_guard.is_some() {
+                capabilities.push(wire::MODE_GUARD);
+            }
+            if panels {
+                capabilities.push(wire::PLUGIN_PANELS);
+                if panel_request_ids {
+                    capabilities.push(wire::PANEL_REQUEST_IDS);
+                }
+            }
+            if plugin_status {
+                capabilities.push(wire::PLUGIN_STATUS);
+            }
+            if documents {
+                capabilities.push(wire::MEMORY_DOCUMENTS);
+            }
+            if workspace_paths {
+                capabilities.push(wire::WORKSPACE_PATHS);
+            }
+            if workspace_files {
+                capabilities.push(wire::WORKSPACE_FILES);
+                if workspace_write {
+                    capabilities.push(wire::WORKSPACE_WRITE);
+                }
+            }
+            if previous_history {
+                capabilities.push(wire::PREVIOUS_HISTORY);
+            }
+            if question_attachments {
+                capabilities.push(wire::QUESTION_ATTACHMENTS);
+            }
+            if thread_handoff {
+                capabilities.push(wire::THREAD_HANDOFF);
+            }
+        }
+        let mut welcome = json!({"server": std::process::id(), "client": id, "capabilities": capabilities});
+        if controls {
+            welcome["generation"] = json!(generation);
+        }
+        let _ = lines_out.send(welcome.to_string());
+        let same_generation = hello["resume"].get("generation").is_none_or(|value| value.as_u64() == Some(generation));
         let resume = (hello["resume"]["server"].as_u64(), hello["resume"]["seq"].as_u64());
         let resume = match resume {
-            (Some(server), Some(seq)) => Some((server, seq)),
+            (Some(server), Some(seq)) if same_generation => Some((server, seq)),
             _ => None,
         };
-        if events.send(Msg::Watching(Watcher { id, lines: lines_out }, resume)).is_err() {
+        if events
+            .send(Msg::Watching(
+                Watcher {
+                    id,
+                    controls,
+                    panels,
+                    plugin_status,
+                    local_shell,
+                    panel_request_ids,
+                    documents,
+                    workspace_paths,
+                    workspace_files,
+                    workspace_write,
+                    previous_history,
+                    question_attachments,
+                    thread_handoff,
+                    limit,
+                    mode_guard,
+                    lines: lines_out,
+                    drained,
+                },
+                resume,
+            ))
+            .is_err()
+        {
             return;
         }
         for line in lines.map_while(Result::ok) {
-            let Some(event) = serde_json::from_str::<Value>(&line).ok().and_then(|message| from_window(id, &message)) else { continue };
+            let Some(event) = serde_json::from_str::<Value>(&line).ok().and_then(|message| from_window(id, controls, &message)) else { continue };
             if events.send(event).is_err() {
                 return;
             }
@@ -307,15 +493,24 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
 }
 
 /// What a window sends a session server (ADR 0006); None for a line it does not know.
-fn from_window(id: u64, message: &Value) -> Option<Msg> {
-    if message["prompt"].is_array() {
-        return Some(Msg::WindowPrompt(id, message["prompt"].clone()));
+pub(super) fn from_window(id: u64, controls: bool, message: &Value) -> Option<Msg> {
+    if let Some(control) = message.get("control") {
+        if !controls {
+            return None;
+        }
+        return Some(Msg::WindowControl(Request { client: id, id: control["id"].as_u64()? }, control.clone()));
+    }
+    if let Some(blocks) = message.get("prompt")
+        && (controls || blocks.is_array())
+    {
+        let request = if controls { Some(message["id"].as_u64()?) } else { None };
+        return Some(Msg::WindowPrompt { client: id, id: request, blocks: blocks.clone() });
     }
     if message["cancel"] == true {
         return Some(Msg::WindowCancel);
     }
     let answer = &message["answer"];
-    Some(Msg::WindowAnswer { request: answer["id"].as_str()?.to_string(), result: answer["result"].clone() })
+    Some(Msg::WindowAnswer { client: id, request: answer["id"].as_str()?.to_string(), result: answer["result"].clone() })
 }
 
 /// The terminal size a hello carries, None for a window that asked for events, or why this server refuses the client.
@@ -324,7 +519,12 @@ fn accepted(hello: &Value) -> Result<Option<(u16, u16)>, String> {
         let theirs = hello["version"].as_str().unwrap_or("unknown");
         return Err(format!("This session runs agent v{}, which cannot talk to agent v{theirs}.", env!("CARGO_PKG_VERSION")));
     }
-    if hello["capabilities"].as_array().is_some_and(|names| names.iter().any(|name| name == wire::EVENTS)) {
+    if let Some(max_mode) = hello.get("max_mode")
+        && (!wire::offers(hello, wire::EVENTS) || !wire::offers(hello, wire::SESSION_CONTROLS) || max_mode.as_str().and_then(Limit::parse).is_none())
+    {
+        return Err("A managed window needs events, session_controls and a valid max_mode.".into());
+    }
+    if wire::offers(hello, wire::EVENTS) {
         return Ok(None);
     }
     wire::size(&hello["size"]).map(Some).ok_or_else(|| "The hello carries no terminal size.".into())
@@ -335,12 +535,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_window_negotiates_controls_and_gets_help_without_a_turn_or_a_terminal() {
+        let home = std::env::temp_dir().join(format!("ade-t3-ctrl-{}", std::process::id()));
+        let mut app = crate::tui::tests::test_app(&home);
+        let path = home.join("w.sock");
+        let listener = crate::local_socket::bind(&path).unwrap();
+        let mut socket = crate::local_socket::connect(&path).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let stream = listener.incoming().next().unwrap().unwrap();
+        let (events, inbox) = mpsc::channel();
+        let serving = std::thread::spawn(move || serve_client(7, 42, stream, &events));
+        let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+        let mut read = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+        let next = || inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+        writeln!(socket, "{}", json!({"protocol": wire::PROTOCOL, "capabilities": ["events", "session_controls"]})).unwrap();
+        app.handle(next());
+        assert_eq!(read()["capabilities"], json!(["events", "session_controls"]));
+        assert_eq!(read()["replay"], true);
+        assert_eq!(read()["live"], true);
+        let commands = read();
+        assert_eq!(commands["update"]["sessionUpdate"], "available_commands_update");
+        assert!(commands["update"]["availableCommands"].as_array().unwrap().iter().any(|entry| entry["name"] == "help"));
+        assert_eq!(read()["update"]["sessionUpdate"], "config_option_update");
+        writeln!(socket, "{}", json!({"control":{"id":42, "method":"command", "text":"/help"}})).unwrap();
+        app.handle(next());
+        let answer = read();
+        assert_eq!(answer["control"]["id"], 42);
+        let help = answer["control"]["result"]["text"].as_str().unwrap();
+        assert!(help.contains("/changes") && help.contains("/git") && help.contains("/hotkeys"));
+        assert!(app.working.is_none());
+        socket.shutdown(std::net::Shutdown::Both).unwrap();
+        app.handle(next());
+        serving.join().unwrap();
+        drop(listener);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn a_hello_of_another_protocol_is_refused_with_both_versions() {
         let error = accepted(&json!({"protocol": wire::PROTOCOL + 1, "version": "9.9.9", "size": [80, 24]})).unwrap_err();
         assert!(error.contains("9.9.9") && error.contains(env!("CARGO_PKG_VERSION")), "{error}");
         assert_eq!(accepted(&json!({"protocol": wire::PROTOCOL, "size": [80, 24]})), Ok(Some((80, 24))));
         assert!(accepted(&json!({"protocol": wire::PROTOCOL})).is_err());
         assert_eq!(accepted(&json!({"protocol": wire::PROTOCOL, "capabilities": ["events"]})), Ok(None));
+        for limit in [json!("yolo"), json!("unknown"), json!(null), json!(false)] {
+            assert!(accepted(&json!({"protocol":wire::PROTOCOL,"capabilities":["events","session_controls","mode_limit"],"max_mode":limit})).is_err());
+        }
+        assert!(accepted(&json!({"protocol":wire::PROTOCOL,"capabilities":["events"],"max_mode":"ask"})).is_err());
+        assert!(accepted(&json!({"protocol":wire::PROTOCOL,"size":[80,24],"max_mode":"ask"})).is_err());
+        assert_eq!(accepted(&json!({"protocol":wire::PROTOCOL,"capabilities":["events","session_controls","mode_limit"],"max_mode":"ask"})), Ok(None));
     }
 
     #[test]
@@ -375,10 +618,13 @@ mod tests {
 
     #[test]
     fn a_window_line_becomes_a_prompt_a_cancel_or_an_answer() {
-        assert!(matches!(from_window(3, &json!({"prompt": [{"type": "text", "text": "hi"}]})), Some(Msg::WindowPrompt(3, blocks)) if blocks[0]["text"] == "hi"));
-        assert!(matches!(from_window(3, &json!({"cancel": true})), Some(Msg::WindowCancel)));
+        assert!(matches!(from_window(3, false, &json!({"prompt": [{"type": "text", "text": "hi"}]})), Some(Msg::WindowPrompt {client: 3, id: None, blocks}) if blocks[0]["text"] == "hi"));
+        assert!(matches!(from_window(3, false, &json!({"cancel": true})), Some(Msg::WindowCancel)));
         let answer = json!({"answer": {"id": "permission-1", "result": {"outcome": {"optionId": "allow_once"}}}});
-        assert!(matches!(from_window(3, &answer), Some(Msg::WindowAnswer { request, result }) if request == "permission-1" && result["outcome"]["optionId"] == "allow_once"));
-        assert!(from_window(3, &json!({"input": {}})).is_none());
+        assert!(matches!(from_window(3, false, &answer), Some(Msg::WindowAnswer { client: 3, request, result }) if request == "permission-1" && result["outcome"]["optionId"] == "allow_once"));
+        assert!(from_window(3, false, &json!({"input": {}})).is_none());
+        let request = json!({"control":{"id":2,"method":"set_option","option":"mode","value":"full-access"}});
+        assert!(from_window(3, false, &request).is_none());
+        assert!(accepted(&json!({"protocol": wire::PROTOCOL, "capabilities": ["session_controls"]})).is_err());
     }
 }

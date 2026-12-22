@@ -36,6 +36,8 @@ pub struct Anchors {
     files: HashMap<PathBuf, Snapshot>,
     /// Read, Write and the edit tools go through it when set; search and every other reader see the disk.
     pub editor: Option<Arc<dyn EditorFiles>>,
+    /// Attribution for the just-completed disk write, consumed by the tool result. No file bodies.
+    pub(crate) wrote: Option<Value>,
 }
 
 #[derive(Default)]
@@ -103,7 +105,7 @@ impl Anchors {
         for byte in seed.bytes().chain(crate::process::now_ms().to_le_bytes()) {
             probe = (probe ^ byte as u64).wrapping_mul(FNV_PRIME);
         }
-        Anchors { row_starts, probe: (probe % ANCHOR_COUNT as u64) as u32, minted: 0, owner: HashMap::new(), files: HashMap::new(), editor: None }
+        Anchors { row_starts, probe: (probe % ANCHOR_COUNT as u64) as u32, minted: 0, owner: HashMap::new(), files: HashMap::new(), editor: None, wrote: None }
     }
 
     fn anchor_at(&self, index: u32) -> Anchor {
@@ -206,15 +208,25 @@ impl Anchors {
         self.files.get(path)?.anchors.get(number.checked_sub(1)?).map(Anchor::as_str)
     }
 
+    #[cfg(test)]
     pub fn read(&mut self, cwd: &Path, input: &Value) -> Result<String, String> {
+        self.read_with_paths(cwd, input, &mut Vec::new())
+    }
+
+    pub(super) fn read_with_paths(&mut self, cwd: &Path, input: &Value, successful: &mut Vec<PathBuf>) -> Result<String, String> {
         // An empty `paths` is a placeholder some models send beside `file_path`.
         match &input["paths"] {
             Value::Null => {}
             Value::Array(paths) if paths.is_empty() => {}
-            Value::Array(paths) => return self.read_many(cwd, paths, &input["offset"], &input["limit"]),
+            Value::Array(paths) => return self.read_many(cwd, paths, &input["offset"], &input["limit"], successful),
             _ => return Err("[E_BAD_SHAPE] \"paths\" must be an array of paths or {file_path, offset, limit} ranges.".into()),
         }
-        let path = existing_file(cwd, str_arg(input, "file_path")?)?;
+        let file = str_arg(input, "file_path")?;
+        self.read_one(cwd, file, input).inspect(|_| successful.push(resolve(cwd, file)))
+    }
+
+    fn read_one(&mut self, cwd: &Path, file: &str, input: &Value) -> Result<String, String> {
+        let path = existing_file(cwd, file)?;
         let text = self.load(&path)?;
         let empty = text.is_empty();
         self.sync(&path, text.lines, false)?;
@@ -248,7 +260,7 @@ impl Anchors {
 
     /// A failed file reports its error under its header so the other files still arrive.
     /// A top-level `offset` or `limit` applies to every entry that does not set its own.
-    fn read_many(&mut self, cwd: &Path, paths: &[Value], offset: &Value, limit: &Value) -> Result<String, String> {
+    fn read_many(&mut self, cwd: &Path, paths: &[Value], offset: &Value, limit: &Value, successful: &mut Vec<PathBuf>) -> Result<String, String> {
         let (mut out, mut read) = (Vec::new(), Vec::new());
         for entry in paths {
             let (path, offset, limit) = match entry {
@@ -260,7 +272,7 @@ impl Anchors {
                 _ => return Err("[E_BAD_SHAPE] Every entry in \"paths\" must be a path or {file_path, offset, limit}.".into()),
             };
             let limit = if limit.is_null() { &json!(MAX_LINES) } else { limit };
-            let body = self.read(cwd, &json!({"file_path": path, "offset": offset, "limit": limit})).unwrap_or_else(|e| e);
+            let body = self.read_one(cwd, path, &json!({"offset": offset, "limit": limit})).inspect(|_| successful.push(resolve(cwd, path))).unwrap_or_else(|e| e);
             out.push(format!("== {path}\n{body}"));
             read.extend(existing_file(cwd, path));
         }
@@ -429,7 +441,10 @@ impl Anchors {
         self.anchors_left(path, written.lines.len() - prefix - suffix)?;
         match self.editor_for(path) {
             Some(editor) => editor.write(path, &after)?,
-            None => replace_file(path, after.as_bytes())?,
+            None => {
+                replace_file(path, after.as_bytes())?;
+                self.wrote = std::str::from_utf8(&before).ok().and_then(|old| write_mark(path, old, &after));
+            }
         }
         let empty = written.is_empty();
         let hunks = self.sync(path, written.lines, true)?;
@@ -475,6 +490,59 @@ fn render_hunks(snapshot: &Snapshot, hunks: &[Hunk]) -> String {
 }
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_WRITE_HASHES: usize = 65_536;
+
+/// Read a bounded text baseline for Write. Failure to obtain a baseline cannot turn an ordinary
+/// write into an error or pretend the previous contents were empty.
+pub(crate) fn before_write(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(String::new()),
+        other => other.ok()?,
+    };
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    let mut before = String::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_string(&mut before).ok()?;
+    (before.len() as u64 <= MAX_FILE_BYTES && !before.contains('\0')).then_some(before)
+}
+
+/// One zero-based line splice, matching ADE's review::wrote. Counting in place keeps memory
+/// independent of file size. Long runs still have their range but skip per-line checksums.
+pub(crate) fn write_mark(path: &Path, old: &str, new: &str) -> Option<Value> {
+    if old == new || !path.is_absolute() {
+        return None;
+    }
+    let path = path.to_str()?;
+    let first = old.lines().zip(new.lines()).take_while(|(a, b)| a == b).count();
+    let (old_count, new_count) = (old.lines().count(), new.lines().count());
+    let room = old_count.min(new_count) - first;
+    let last = old.lines().rev().zip(new.lines().rev()).take(room).take_while(|(a, b)| a == b).count();
+    let removed = old_count - first - last;
+    let added = new_count - first - last;
+    let mut hashes = Vec::new();
+    if added <= MAX_WRITE_HASHES {
+        for line in new.lines().skip(first).take(added) {
+            let mut crc = flate2::Crc::new();
+            crc.update(line.as_bytes());
+            hashes.push(crc.sum());
+        }
+    }
+    Some(json!({"path":path,"first":first,"removed":removed,"added":added,"hashes":hashes}))
+}
+
+/// Saved journals can be imported. Never forward extra fields or unbounded arrays as attribution.
+pub(crate) fn valid_write_mark(mark: &Value) -> bool {
+    let count = |field: &str| usize::try_from(mark[field].as_u64()?).ok();
+    let (Some(first), Some(removed), Some(added), Some(hashes)) = (count("first"), count("removed"), count("added"), mark["hashes"].as_array()) else { return false };
+    mark.as_object().is_some_and(|fields| fields.len() == 5)
+        && mark["path"].as_str().is_some_and(|path| !path.contains('\0') && Path::new(path).is_absolute())
+        && first.checked_add(removed.max(added)).is_some()
+        && hashes.len() == if added <= MAX_WRITE_HASHES { added } else { 0 }
+        && hashes.iter().all(|hash| hash.as_u64().is_some_and(|n| u32::try_from(n).is_ok()))
+}
 const BINARY_SNIFF_BYTES: usize = 8192;
 
 impl Text {
@@ -868,14 +936,41 @@ mod tests {
     }
 
     #[test]
+    fn write_marks_handle_crlf_repeated_ends_and_large_insertions_without_storing_text() {
+        let file = std::env::temp_dir().join("agent-mark");
+        assert!(write_mark(&file, "a", "a").is_none());
+        let mut mark = write_mark(&file, "a\r\nb\r\na\r\n", "a\n123456789\na\n").unwrap();
+        assert_eq!(mark, json!({"path":file,"first":1,"added":1,"removed":1,"hashes":[0xcbf43926u32]}));
+        assert!(valid_write_mark(&mark));
+        let mut missing = mark.clone();
+        missing["hashes"] = json!([]);
+        assert!(!valid_write_mark(&missing));
+        mark["content"] = json!("foreign field");
+        assert!(!valid_write_mark(&mark));
+        let mark = write_mark(&file, "a\na\na\n", "a\na\n").unwrap();
+        assert_eq!(mark, json!({"path":file,"first":2,"added":0,"removed":1,"hashes":[]}));
+        let mut mark = write_mark(&file, "", &"a\n".repeat(MAX_WRITE_HASHES + 1)).unwrap();
+        assert_eq!(mark["added"], MAX_WRITE_HASHES + 1);
+        assert_eq!(mark["hashes"], json!([]));
+        assert!(valid_write_mark(&mark));
+        mark["hashes"] = json!([0]);
+        assert!(!valid_write_mark(&mark));
+    }
+
+    #[test]
     fn external_change_keeps_unchanged_anchors_and_refuses_stale_ones() {
         let path = temp_file("external", "one\ntwo\nthree\n");
         let mut anchors = Anchors::new("s");
         let a = anchors_of(&anchors.read(Path::new("/"), &json!({"file_path": path})).unwrap());
         std::fs::write(&path, "one\n2\nthree\n").unwrap();
         assert!(anchors.replace(&json!({"remove_from": a[1], "remove_to": a[1], "text": "x"})).unwrap_err().contains("changed since read"));
+        assert!(anchors.wrote.is_none());
         anchors.replace_match(Path::new("/"), &json!({"replace_from": a[2], "replace_to": a[2], "old_string": "ee", "new_string": "EE"})).unwrap();
+        let edited = anchors.wrote.take().unwrap();
+        assert_eq!((&edited["first"], &edited["removed"], &edited["added"]), (&json!(2), &json!(1), &json!(1)));
         anchors.insert(&json!({"anchor": a[0], "direction": "before", "text": "zero"})).unwrap();
+        let inserted = anchors.wrote.take().unwrap();
+        assert_eq!((&inserted["first"], &inserted["removed"], &inserted["added"]), (&json!(0), &json!(0), &json!(1)));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "zero\none\n2\nthrEE\n");
     }
 

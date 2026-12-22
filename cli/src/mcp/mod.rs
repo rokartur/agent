@@ -2,9 +2,12 @@
 
 mod client;
 mod config;
+pub(crate) mod gateway;
 mod import;
 pub use import::Import;
 mod oauth;
+mod vault;
+pub(crate) use oauth::login_stdio;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -79,6 +82,7 @@ pub struct View {
     pub approval: Option<String>,
     /// The merged entry, launch fields first, before `${VAR}` expansion: what the user approves.
     pub entry: String,
+    pub origins: Vec<String>,
 }
 
 pub enum Status {
@@ -93,6 +97,11 @@ impl Mcp {
     /// No servers until the first `sync`.
     pub fn new(home: &Path, cwd: &Path) -> Mcp {
         Mcp { home: home.to_path_buf(), cwd: cwd.to_path_buf(), state: Arc::default() }
+    }
+
+    pub fn configuration_paths(&self) -> [String; 3] {
+        config::locations(&self.home, &self.cwd)
+            .map(|(path, _, _)| path.strip_prefix(&self.home).map_or_else(|_| path.display().to_string(), |local| format!("~/{}", local.display().to_string().replace(std::path::MAIN_SEPARATOR, "/"))))
     }
 
     /// Called from a connection's thread whenever a server's status changes.
@@ -234,7 +243,11 @@ impl Mcp {
                 // The command only: args may hold an expanded `${VAR}` secret.
                 Launch::Stdio { command, .. } => (command.clone(), false, false),
                 // The origin only: a `${VAR}` secret expanded into the path or query stays off screen.
-                Launch::Http { url, .. } => (oauth::origin(url).to_string(), true, oauth::logged_in(&tokens, url)),
+                Launch::Http { url, .. } => {
+                    let origin = oauth::origin(url);
+                    let shown = if origin.contains('@') { "HTTP server" } else { origin };
+                    (shown.to_string(), true, oauth::logged_in(&tokens, url))
+                }
             };
             let status = match &entry.connection {
                 Connection::Off => Status::Off,
@@ -243,7 +256,7 @@ impl Mcp {
                 Connection::Ready { tools, .. } => Status::Ready { tools: tools.len() },
                 Connection::Failed(error) => Status::Failed(error.clone()),
             };
-            View { name: entry.server.name.clone(), target, status, http, logged_in, enabled: entry.server.enabled, approval, entry: entry.server.raw.clone() }
+            View { origins: entry.server.origins.clone(), name: entry.server.name.clone(), target, status, http, logged_in, enabled: entry.server.enabled, approval, entry: entry.server.raw.clone() }
         });
         (views.collect(), state.error.clone())
     }

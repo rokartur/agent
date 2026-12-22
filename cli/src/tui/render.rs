@@ -173,10 +173,10 @@ impl Style {
 }
 
 pub const PLAIN: Style = Style { fg: Color::Default, bg: None, bold: false, italic: false, underline: false, strikethrough: false, reverse: false, selected: false };
-pub const BRIGHT: Style = Style::fg(255);
-pub const MUTED: Style = Style::fg(245);
-pub const DIM: Style = Style::fg(241);
-pub const ACTIVE_TAB: Style = BRIGHT.bold().on(240);
+pub const BRIGHT: Style = Style::rgb(0xffffff);
+pub const MUTED: Style = Style::rgb(0x9e9e9e);
+pub const DIM: Style = Style::rgb(0x6e6e6e);
+pub const ACTIVE_TAB: Style = Style { reverse: true, ..Style::rgb(0x58a6ff).bold() };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {

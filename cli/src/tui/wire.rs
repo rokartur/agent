@@ -18,6 +18,38 @@ use std::time::Duration;
 pub const PROTOCOL: u64 = 5;
 /// The capability a window lists in its hello for events in place of frames (ADR 0006).
 pub const EVENTS: &str = "events";
+/// A window with `events` can also ask for private command replies and live picker updates.
+pub const SESSION_CONTROLS: &str = "session_controls";
+/// A managed window can limit the permission modes it may use, including a session started by another client.
+pub const MODE_LIMIT: &str = "mode_limit";
+/// A mode picker can apply a decision only to the same permission snapshot on the same connection.
+pub const MODE_GUARD: &str = "mode_guard";
+/// A window can receive private, non-replayed ui.showPanel events.
+pub const PLUGIN_PANELS: &str = "plugin_panels";
+/// A local, unrestricted window may request a single-use shell review.
+pub const LOCAL_SHELL: &str = "local_shell";
+/// A local, unrestricted window may display the current plugin footer and labels.
+pub const PLUGIN_STATUS: &str = "plugin_status";
+/// A window can distinguish replies to an earlier panel from its current request.
+pub const PANEL_REQUEST_IDS: &str = "panel_request_ids";
+/// A window with a private document editor can save a memory file selected on the host.
+pub const MEMORY_DOCUMENTS: &str = "memory_documents";
+/// A window can complete host directories, follow the working directory and confirm worktree removal.
+pub const WORKSPACE_PATHS: &str = "workspace_paths";
+/// A window can list files and preview permitted text inside the current project.
+pub const WORKSPACE_FILES: &str = "workspace_files";
+/// Write support only. Actual permission is granted by the session owner on the host.
+pub const WORKSPACE_WRITE: &str = "workspace_write";
+/// A saved /clear may offer a bounded, read-only view of its original conversation.
+pub const PREVIOUS_HISTORY: &str = "previous_history";
+/// A pending AskUserQuestion can receive files from the answering connection.
+pub const QUESTION_ATTACHMENTS: &str = "question_attachments";
+/// A durable cross-host move, distinct from older clients' transfer of a copy.
+pub const THREAD_HANDOFF: &str = "thread_handoff";
+
+pub fn offers(hello: &Value, capability: &str) -> bool {
+    hello["capabilities"].as_array().is_some_and(|names| names.iter().any(|name| name == capability))
+}
 /// A remote client that hears nothing for `SILENCE` takes the link as gone and reconnects.
 pub const PING_EVERY: Duration = Duration::from_secs(5);
 pub const SILENCE: Duration = Duration::from_secs(15);

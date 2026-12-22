@@ -49,12 +49,34 @@ pub struct Plugins {
 struct State {
     /// Installed plugins, sorted by name.
     plugins: Vec<Plugin>,
-    /// Open `input` requests by id, with the plugin that owes the answer.
-    pending: HashMap<u64, (String, Sender<Value>)>,
+    /// Open requests by id, with the plugin process that owes the answer.
+    pending: HashMap<u64, Pending>,
     next_id: u64,
     on_change: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// The last `ui.showPanel` not yet taken by the UI: plugin name and params (null closes).
-    panel: Option<(String, Value)>,
+    /// The last `ui.showPanel` not yet taken by the UI.
+    panel: Option<Panel>,
+}
+
+struct Pending {
+    owner: String,
+    run: u64,
+    reply: Sender<Value>,
+    viewer: Viewer,
+}
+
+/// A plugin can also open a panel on its own. Only an in-flight command identifies a viewer.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Viewer {
+    Unknown,
+    Terminal,
+    Window { client: u64, request: u64 },
+}
+
+pub struct Panel {
+    pub plugin: String,
+    pub run: u64,
+    pub data: Value,
+    pub viewer: Viewer,
 }
 
 struct Plugin {
@@ -183,12 +205,11 @@ impl Plugins {
     }
 
     /// Sends an `event` notification to one running plugin, e.g. `panel_select` from its panel.
-    pub fn event_to(&self, name: &str, params: Value) {
-        for plugin in &self.state.lock().unwrap().plugins {
-            if let (true, Some(process)) = (plugin.name == name, &plugin.process) {
-                let _ = process.stdin.try_send(message(plugin, None, "event", &params));
-            }
-        }
+    pub fn event_to(&self, name: &str, params: Value, run: Option<u64>) -> bool {
+        let state = self.state.lock().unwrap();
+        let Some(plugin) = state.plugins.iter().find(|plugin| plugin.name == name) else { return false };
+        let Some(process) = plugin.process.as_ref().filter(|p| run.is_none_or(|id| id == p.run)) else { return false };
+        process.stdin.try_send(message(plugin, None, "event", &params)).is_ok()
     }
 
     /// Tool schemas of the running plugins, named `<plugin>__<tool>`.
@@ -215,7 +236,7 @@ impl Plugins {
             return None;
         }
         let params = json!({"name": tool, "input": input, "context": context});
-        Some(match self.request_until(owner, "tool", params, None, abort) {
+        Some(match self.request_until(owner, "tool", params, None, abort, Viewer::Unknown) {
             None if abort.load(Ordering::Relaxed) => (crate::agent::ABORTED.into(), true),
             None => (format!("{owner} stopped before answering {name}."), true),
             Some(reply) => match reply["error"]["message"].as_str() {
@@ -226,7 +247,7 @@ impl Plugins {
     }
 
     /// The panel a plugin last asked for with `ui.showPanel`, once: plugin name and params, null to close.
-    pub fn take_panel(&self) -> Option<(String, Value)> {
+    pub fn take_panel(&self) -> Option<Panel> {
         self.state.lock().unwrap().panel.take()
     }
 
@@ -235,7 +256,7 @@ impl Plugins {
     pub fn input(&self, text: &str, context: &Value) -> Result<String, Block> {
         let mut text = text.to_string();
         for name in self.running() {
-            let Some(answer) = self.request(&name, "input", json!({"text": text, "context": context})) else { continue };
+            let Some(answer) = self.request(&name, "input", json!({"text": text, "context": context}), Viewer::Unknown) else { continue };
             let result = &answer["result"];
             match result["action"].as_str() {
                 Some("block") => {
@@ -260,6 +281,17 @@ impl Plugins {
         self.state.lock().unwrap().plugins.iter().filter_map(|plugin| plugin.status.clone()).collect()
     }
 
+    /// Keep a plugin's labels and its footer together, including when it
+    /// sends only one of them. The callback must not re-enter Plugins.
+    pub fn visit_statuses(&self, mut visit: impl FnMut(&str, &[(String, Option<String>)], &HashMap<String, String>)) {
+        let state = self.state.lock().unwrap();
+        for plugin in &state.plugins {
+            if plugin.process.is_some() && (plugin.status.is_some() || !plugin.account_labels.is_empty()) {
+                visit(&plugin.name, plugin.status.as_deref().unwrap_or_default(), &plugin.account_labels);
+            }
+        }
+    }
+
     /// `/account` panel labels as (plugin name, account id to text), one entry per plugin that set any.
     pub fn account_labels(&self) -> Vec<(String, HashMap<String, String>)> {
         let state = self.state.lock().unwrap();
@@ -280,13 +312,13 @@ impl Plugins {
 
     /// Runs `/name args` on the running plugin that offers it: None when none does,
     /// else the text to show or the plugin's error.
-    pub fn command(&self, name: &str, args: &str, context: &Value) -> Option<Result<String, String>> {
+    pub fn command(&self, name: &str, args: &str, context: &Value, viewer: Viewer) -> Option<Result<String, String>> {
         let owner = {
             let state = self.state.lock().unwrap();
             let plugin = state.plugins.iter().find(|plugin| plugin.process.is_some() && plugin.commands.iter().any(|(command, _)| command == name))?;
             plugin.name.clone()
         };
-        let Some(answer) = self.request(&owner, "command", json!({"name": name, "args": args, "context": context})) else {
+        let Some(answer) = self.request(&owner, "command", json!({"name": name, "args": args, "context": context}), viewer) else {
             return Some(Err(format!("{owner} did not answer /{name}.")));
         };
         if let Some(message) = answer["error"]["message"].as_str() {
@@ -325,20 +357,22 @@ impl Plugins {
     }
 
     /// The plugin's answer, or None when it is not running, exits, or misses INPUT_TIMEOUT.
-    fn request(&self, name: &str, method: &str, params: Value) -> Option<Value> {
-        self.request_until(name, method, params, Some(INPUT_TIMEOUT), &AtomicBool::new(false))
+    fn request(&self, name: &str, method: &str, params: Value, viewer: Viewer) -> Option<Value> {
+        self.request_until(name, method, params, Some(INPUT_TIMEOUT), &AtomicBool::new(false), viewer)
     }
 
     /// The plugin's answer, or None when it is not running, its queue is full, it exits, misses `timeout`, or `abort` is set.
-    fn request_until(&self, name: &str, method: &str, params: Value, timeout: Option<Duration>, abort: &AtomicBool) -> Option<Value> {
+    fn request_until(&self, name: &str, method: &str, params: Value, timeout: Option<Duration>, abort: &AtomicBool, viewer: Viewer) -> Option<Value> {
         let (reply, answer) = mpsc::channel();
         let id = {
             let mut state = self.state.lock().unwrap();
             state.next_id += 1;
             let id = state.next_id;
             let plugin = state.plugins.iter().find(|plugin| plugin.name == name)?;
-            plugin.process.as_ref()?.stdin.try_send(message(plugin, Some(id), method, &params)).ok()?;
-            state.pending.insert(id, (name.to_string(), reply));
+            let process = plugin.process.as_ref()?;
+            process.stdin.try_send(message(plugin, Some(id), method, &params)).ok()?;
+            let run = process.run;
+            state.pending.insert(id, Pending { owner: name.to_string(), run, reply, viewer });
             id
         };
         let start = Instant::now();
@@ -396,10 +430,10 @@ impl Plugins {
             && (message.get("result").is_some() || message.get("error").is_some())
         {
             // Ids are sequential and easy to guess: only the plugin that was asked may answer.
-            if state.pending.get(&id).is_some_and(|(owner, _)| owner == name)
-                && let Some((_, reply)) = state.pending.remove(&id)
+            if state.pending.get(&id).is_some_and(|request| request.owner == name && request.run == run)
+                && let Some(request) = state.pending.remove(&id)
             {
-                let _ = reply.send(message);
+                let _ = request.reply.send(message);
             }
             return;
         }
@@ -412,7 +446,12 @@ impl Plugins {
                     let labels = message["params"]["labels"].as_object().into_iter().flatten();
                     plugin.account_labels = labels.filter_map(|(id, text)| Some((id.clone(), text.as_str()?.to_string()))).collect();
                 } else {
-                    state.panel = Some((name.to_string(), message["params"].clone()));
+                    let mut targets = state.pending.values().filter(|req| req.owner == name && req.run == run);
+                    let viewer = match (targets.next(), targets.next()) {
+                        (Some(req), None) => req.viewer,
+                        _ => Viewer::Unknown,
+                    };
+                    state.panel = Some(Panel { plugin: name.to_string(), run, data: message["params"].clone(), viewer });
                 }
                 let on_change = state.on_change.clone();
                 drop(state);
@@ -468,7 +507,7 @@ fn clear_run(state: &mut State, index: usize) {
     plugin.status = None;
     plugin.account_labels.clear();
     let name = plugin.name.clone();
-    state.pending.retain(|_, (owner, _)| *owner != name);
+    state.pending.retain(|_, request| request.owner != name);
 }
 
 /// Copies a bundled plugin by name, or a plugin directory by path, into ~/.agents/plugins; returns its name.
@@ -669,7 +708,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn installed(dir: &Path) -> Vec<String> {
+pub(crate) fn installed(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut names: Vec<String> =
         entries.filter_map(|entry| entry.ok()).filter(|entry| entry.path().is_dir()).map(|entry| entry.file_name().to_string_lossy().to_string()).filter(|name| check_name(name).is_ok()).collect();
@@ -846,13 +885,40 @@ done"#
     }
 
     #[test]
+    fn a_plugin_tool_distinguishes_an_abort_from_a_process_exit() {
+        let home = home_with("abort-or-exit", &[("waiting", "cat >/dev/null"), ("departed", "read -r line; exit 7")]);
+        for plugin in ["waiting", "departed"] {
+            std::fs::write(home.join(".agents/plugins").join(plugin).join("plugin.json"), r#"{"command":["sh","plugin.sh"],"tools":[{"name":"record"}]}"#).unwrap();
+        }
+        let plugins = Plugins::new(&home);
+        plugins.sync(&[], &json!({}));
+        for (name, expected) in [("waiting__record", crate::agent::ABORTED), ("departed__record", "departed stopped before answering departed__record.")] {
+            let abort = AtomicBool::new(false);
+            let (done, finished) = mpsc::channel();
+            std::thread::scope(|scope| {
+                scope.spawn(|| done.send(plugins.tool(name, &json!({}), &json!({}), &abort)).unwrap());
+                if name == "waiting__record" {
+                    eventually(|| !plugins.state.lock().unwrap().pending.is_empty());
+                    abort.store(true, Ordering::Relaxed);
+                }
+                let outcome = finished.recv_timeout(Duration::from_secs(5));
+                // Release a stuck request before the scope joins its thread on test failure.
+                abort.store(true, Ordering::Relaxed);
+                assert_eq!(outcome, Ok(Some((expected.into(), true))));
+            });
+        }
+        plugins.sync(&["waiting".into(), "departed".into()], &json!({}));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn disabling_a_plugin_ends_its_waiting_calls() {
         let home = home_with("disable-pending", &[("silent", "cat >/dev/null")]);
         let plugins = Plugins::new(&home);
         plugins.sync(&[], &json!({}));
         let (done, finished) = mpsc::channel();
         std::thread::scope(|scope| {
-            scope.spawn(|| done.send(plugins.request_until("silent", "tool", json!({}), None, &AtomicBool::new(false))).unwrap());
+            scope.spawn(|| done.send(plugins.request_until("silent", "tool", json!({}), None, &AtomicBool::new(false), Viewer::Unknown)).unwrap());
             eventually(|| !plugins.state.lock().unwrap().pending.is_empty());
             plugins.sync(&["silent".into()], &json!({}));
             assert_eq!(finished.recv_timeout(Duration::from_secs(5)), Ok(None));
@@ -865,7 +931,7 @@ done"#
         let home = home_with("forged-reply", &[("forger", forger), ("silent", "cat >/dev/null")]);
         let plugins = Plugins::new(&home);
         plugins.sync(&[], &json!({}));
-        assert_eq!(plugins.request_until("silent", "input", json!({}), Some(Duration::from_secs(1)), &AtomicBool::new(false)), None);
+        assert_eq!(plugins.request_until("silent", "input", json!({}), Some(Duration::from_secs(1)), &AtomicBool::new(false), Viewer::Unknown), None);
     }
 
     #[test]
@@ -917,8 +983,8 @@ done"#;
         plugins.sync(&[], &json!({}));
         assert_eq!(plugins.commands(), [("fleet".to_string(), "Set the token".to_string())]);
         assert_eq!(plugins.providers(), [Provider { name: "Fleet (Proxy)".into(), url: "https://fleet.example".into() }]);
-        assert_eq!(plugins.command("fleet", "uf_x", &json!({})), Some(Ok("Saved.".into())));
-        assert_eq!(plugins.command("other", "", &json!({})), None);
+        assert_eq!(plugins.command("fleet", "uf_x", &json!({}), Viewer::Terminal), Some(Ok("Saved.".into())));
+        assert_eq!(plugins.command("other", "", &json!({}), Viewer::Terminal), None);
         plugins.sync(&["fleet".into()], &json!({}));
         assert!(plugins.commands().is_empty() && plugins.providers().is_empty());
         assert!(parse_manifest(r#"{"command": ["x"], "providers": [{"name": "a", "type": "openai"}]}"#).is_err());
@@ -950,7 +1016,7 @@ done"#;
         // A value of the wrong type falls back to the default.
         assert_eq!(plugins.state.lock().unwrap().plugins[0].settings, json!({"greeting": "hey", "loud": false}));
         eventually(|| plugins.state.lock().unwrap().panel.is_some());
-        assert_eq!(plugins.take_panel().unwrap().1["rows"][0]["id"], "a");
+        assert_eq!(plugins.take_panel().unwrap().data["rows"][0]["id"], "a");
         assert!(plugins.take_panel().is_none());
         assert!(parse_manifest(r#"{"command": ["x"], "tools": [{"name": "a__b"}]}"#).is_err());
     }

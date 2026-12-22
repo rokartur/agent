@@ -172,6 +172,23 @@ pub struct Window {
 }
 
 impl Usage {
+    /// The windows as `_claude/rateLimit` of an ACP `usage_update` carries them: a 0-1 fraction and unix seconds.
+    /// Never "rejected": at a limit the agent itself moves to the next account.
+    pub fn rate_limit(&self) -> Value {
+        let mut windows = serde_json::Map::new();
+        for window in &self.windows {
+            let name = match window.title {
+                "Current session" => "five_hour",
+                "Current week" | "Current week (all models)" => "seven_day",
+                "Current week (Sonnet only)" => "seven_day_sonnet",
+                "Current month" => "month",
+                other => other,
+            };
+            windows.insert(name.into(), json!({"utilization": window.used / 100.0, "resetsAt": window.resets_at.unwrap_or(0) / 1000}));
+        }
+        json!({"status": "allowed", "unifiedWindows": windows})
+    }
+
     pub fn peak(&self) -> f64 {
         self.five_hour.unwrap_or(0.0).max(self.seven_day)
     }

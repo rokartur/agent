@@ -114,6 +114,11 @@ impl Client {
         }
     }
 
+    /// Keep rich MCP results, but never forward transport errors or response headers to an agent.
+    pub(super) fn gateway_call(&self, name: &str, arguments: &Value) -> Result<Value, String> {
+        self.request("tools/call", json!({"name":name,"arguments":arguments}), TOOL_TIMEOUT, &NEVER)
+    }
+
     fn handshake(&self) -> Result<(), String> {
         let params = json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "agent", "version": env!("CARGO_PKG_VERSION")}});
         let result = self.request("initialize", params, CONNECT_TIMEOUT, &NEVER)?;

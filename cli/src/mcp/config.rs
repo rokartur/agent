@@ -3,7 +3,7 @@
 //! and a new `command` or `url` replaces the whole entry, so global headers never follow a project URL.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -13,6 +13,7 @@ use super::client::Launch;
 pub struct Server {
     pub name: String,
     pub launch: Launch,
+    pub origins: Vec<String>,
     pub enabled: bool,
     /// Set when a project file chose what runs or where it connects; the server stays off until
     /// this key is in `settings.approved_mcp`. Any change to the entry makes a new key.
@@ -21,12 +22,17 @@ pub struct Server {
     pub raw: String,
 }
 
-/// The servers in name order, and the first error of a file or an entry that was skipped.
-pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
+pub(super) fn locations<'a>(home: &'a Path, cwd: &'a Path) -> [(PathBuf, bool, &'a Path); 3] {
     // Run from ~, the "project" files are the user's own.
     let project = cwd != home;
-    let files = [(home.join(".agents/mcp.json"), false, home), (cwd.join(".mcp.json"), project, cwd), (cwd.join(".agents/mcp.json"), project, cwd)];
+    [(home.join(".agents/mcp.json"), false, home), (cwd.join(".mcp.json"), project, cwd), (cwd.join(".agents/mcp.json"), project, cwd)]
+}
+
+/// The servers in name order, and the first error of a file or an entry that was skipped.
+pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
+    let files = locations(home, cwd);
     let mut merged: BTreeMap<String, (Map<String, Value>, bool)> = BTreeMap::new();
+    let mut origins = BTreeMap::<String, Vec<String>>::new();
     let mut first_error = None;
     for (file, from_project, base) in files {
         let text = match std::fs::read_to_string(&file) {
@@ -46,6 +52,7 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
         };
         for (name, entry) in config["mcpServers"].as_object().into_iter().flatten() {
             let Some(entry) = entry.as_object() else { continue };
+            origins.entry(name.clone()).or_default().push(file.display().to_string());
             let (slot, project_set) = merged.entry(name.clone()).or_default();
             if entry.contains_key("command") || entry.contains_key("url") {
                 slot.retain(|key, _| key == "enabled");
@@ -77,8 +84,8 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
         let entry = Value::Object(entry);
         // A digest, so header and env secrets from the project file stay out of settings.json.
         let approval = from_project.then(|| crate::process::hash(&format!("{} {name} {raw}", cwd.display())));
-        match server(&name, &entry, cwd, &|key| std::env::var(key).ok()) {
-            Ok(launch) => servers.push(Server { name, launch, enabled, approval, raw }),
+        match server(&name, &entry, cwd, &|key| std::env::var(key).ok()).and_then(|launch| super::vault::resolve(launch, home, from_project.then_some(cwd), &name)) {
+            Ok(launch) => servers.push(Server { origins: origins.remove(&name).unwrap_or_default(), name, launch, enabled, approval, raw }),
             Err(error) => _ = first_error.get_or_insert(error),
         }
     }
@@ -105,7 +112,7 @@ pub fn client_servers(list: &Value, cwd: &Path) -> Result<Vec<Server>, String> {
             (Some("http"), _, Some(url)) => Launch::Http { url: url.to_string(), headers: pairs(&entry["headers"]) },
             _ => return Err(format!("MCP server {name}: only stdio servers and http servers with a url are supported.")),
         };
-        servers.push(Server { name: name.to_string(), launch, enabled: true, approval: None, raw: entry.to_string() });
+        servers.push(Server { origins: vec!["ACP client".into()], name: name.to_string(), launch, enabled: true, approval: None, raw: entry.to_string() });
     }
     Ok(servers)
 }
@@ -120,37 +127,45 @@ fn launch_first(entry: &Map<String, Value>) -> String {
 
 fn server(name: &str, entry: &Value, cwd: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Launch, String> {
     // `"X-Port": 8080` means "8080", the way other `.mcp.json` clients read it.
-    let text = |value: &Value| expand(&value.as_str().map_or_else(|| value.to_string(), String::from), env);
-    let pairs = |key: &str| -> Vec<(String, String)> { entry[key].as_object().into_iter().flatten().map(|(key, value)| (key.clone(), text(value))).collect() };
+    let expand_value = |value: &str| expand(value, env).map_err(|key| format!("MCP server {name} skipped: missing environment variable {key}."));
+    let text = |value: &Value| expand_value(&value.as_str().map_or_else(|| value.to_string(), String::from));
+    let pairs = |key: &str| -> Result<Vec<(String, String)>, String> { entry[key].as_object().into_iter().flatten().map(|(key, value)| Ok((key.clone(), text(value)?))).collect() };
     if entry["type"] == "sse" {
         return Err(format!("MCP server {name} uses the old SSE transport; only streamable HTTP is supported."));
     }
     match (entry["command"].as_str(), entry["url"].as_str()) {
         (Some(command), None) => Ok(Launch::Stdio {
-            command: expand(command, env),
-            args: entry["args"].as_array().into_iter().flatten().map(text).collect(),
-            env: pairs("env"),
-            cwd: cwd.join(entry["cwd"].as_str().unwrap_or_default()),
+            command: expand_value(command)?,
+            args: entry["args"].as_array().into_iter().flatten().map(text).collect::<Result<_, _>>()?,
+            env: pairs("env")?,
+            cwd: cwd.join(expand_value(entry["cwd"].as_str().unwrap_or_default())?),
         }),
-        (None, Some(url)) => Ok(Launch::Http { url: expand(url, env), headers: pairs("headers") }),
+        (None, Some(url)) => Ok(Launch::Http { url: expand_value(url)?, headers: pairs("headers")? }),
         (Some(_), Some(_)) => Err(format!("MCP server {name} has both a command and a url.")),
         (None, None) => Err(format!("MCP server {name} needs a command or a url.")),
     }
 }
 
-/// Replaces `${NAME}` with the environment variable and `${NAME:-default}` with the default when
-/// it is unset; an unset variable without a default becomes nothing.
-fn expand(text: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
+/// A missing required variable skips this server. Never issue a request with
+/// a partial address or an accidentally empty authorization header.
+fn expand(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some(start) = rest.find("${") {
         let Some(end) = rest[start..].find('}') else { break };
         out.push_str(&rest[..start]);
-        let (name, default) = rest[start + 2..start + end].split_once(":-").unwrap_or((&rest[start + 2..start + end], ""));
-        out.push_str(&env(name).unwrap_or_else(|| default.to_string()));
+        let inner = &rest[start + 2..start + end];
+        let (key, default) = inner.split_once(":-").map_or((inner, None), |(key, value)| (key, Some(value)));
+        let name = key.strip_prefix("env:").unwrap_or(key);
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err("(invalid reference)".into());
+        }
+        let value = env(name).or_else(|| default.map(String::from)).ok_or_else(|| name.to_owned())?;
+        out.push_str(&value);
         rest = &rest[start + end + 1..];
     }
-    out + rest
+    out.push_str(rest);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -164,13 +179,50 @@ mod tests {
     }
 
     #[test]
+    fn config_resolves_bound_headers_only_in_the_launched_server() {
+        let home = std::env::temp_dir().join(format!("agent-mcp-bound-header-{}", std::process::id()));
+        std::fs::create_dir(&home).unwrap();
+        let cwd = home.join("project");
+        let key = "ade-secret:v1:10000000000000000000000000000000";
+        let url = "https://example.invalid/mcp";
+        let dir = home.join(".agents");
+        let path = dir.join("mcp-secrets.json");
+        let header = "Authorization";
+        let config = serde_json::json!({"mcpServers":{"maps":{"url":url,"headers":{(header):key}}}});
+        write(dir.join("mcp.json"), &config.to_string());
+        write(path.clone(), &serde_json::json!({(key):{"binding":[null,"maps",url,"header:Authorization"],"value":"fixture"}}).to_string());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let (servers, error) = load(&home, &cwd);
+        assert!(error.is_none());
+        assert_eq!(servers.len(), 1);
+        assert!(servers[0].raw.contains(key));
+        assert!(!servers[0].raw.contains("fixture"));
+        assert_eq!(servers[0].launch, Launch::Http { url: url.into(), headers: vec![(header.into(), "fixture".into())] });
+        write(cwd.join(".mcp.json"), &config.to_string());
+        let (blocked, error) = load(&home, &cwd);
+        assert!(blocked.is_empty());
+        assert!(error.is_some_and(|e| e.contains("Re-enter") && !e.contains("fixture")));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn project_files_override_global_servers_by_name() {
         let root = std::env::temp_dir().join(format!("agent-mcp-config-{}", std::process::id()));
         let (home, cwd) = (root.join("home"), root.join("project"));
         write(home.join(".agents/mcp.json"), r#"{"mcpServers": {"fs": {"command": "fs-server", "args": ["--ro"]}, "web": {"url": "https://a.example/mcp"}}}"#);
         write(cwd.join(".mcp.json"), r#"{"mcpServers": {"web": {"url": "https://b.example/mcp"}, "local": {"command": "x", "cwd": "tools"}}}"#);
         write(cwd.join(".agents/mcp.json"), r#"{"mcpServers": {"fs": {"enabled": false}}}"#);
+        write(home.join(".claude.json"), r#"{"mcpServers":{"private":{"command":"ignored"}}}"#);
         let (servers, _) = load(&home, &cwd);
+        assert_eq!(servers[0].origins, [home.join(".agents/mcp.json").display().to_string(), cwd.join(".agents/mcp.json").display().to_string()]);
+        let (child, _) = load(&home, &cwd.join("child"));
+        assert_eq!(child.len(), 2);
+        assert!(child[0].enabled);
         std::fs::remove_dir_all(&root).unwrap();
 
         let names: Vec<_> = servers.iter().map(|server| server.name.as_str()).collect();
@@ -182,9 +234,22 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_variable_skips_only_its_server_and_never_exposes_values() {
+        let root = std::env::temp_dir().join(format!("agent-mcp-absent-{}", std::process::id()));
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        write(home.join(".agents/mcp.json"), r#"{"mcpServers":{"bad":{"url":"https://example.test","headers":{"Authorization":"private ${env:ADE_MISSING_FIXTURE_559}"}},"good":{"command":"node"}}}"#);
+        let (servers, error) = load(&home, &cwd);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].name, "good");
+        let reason = error.unwrap();
+        assert!(reason.contains("ADE_MISSING_FIXTURE_559") && !reason.contains("private"));
+    }
+
+    #[test]
     fn values_expand_environment_variables() {
         let env = |key: &str| (key == "TOKEN").then(|| "s3cret".to_string());
-        let entry = serde_json::json!({"url": "https://x/mcp", "headers": {"Authorization": "Bearer ${TOKEN}", "X-Missing": "${NOPE}!", "X-Port": 8080}});
+        let entry = serde_json::json!({"url": "https://x/mcp", "headers": {"Authorization": "Bearer ${env:TOKEN}", "X-Missing": "${NOPE:-}!", "X-Port": 8080}});
         let parsed = server("x", &entry, Path::new("/"), &env).unwrap();
         let headers = vec![("Authorization".into(), "Bearer s3cret".into()), ("X-Missing".into(), "!".into()), ("X-Port".into(), "8080".into())];
         assert_eq!(parsed, Launch::Http { url: "https://x/mcp".into(), headers });

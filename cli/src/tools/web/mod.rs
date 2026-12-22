@@ -475,6 +475,19 @@ mod tests {
     }
 
     #[test]
+    fn stored_pages_accept_each_find_mode_and_reject_unknown_ids() {
+        let web = web("find-modes");
+        let page = Page { url: "https://a.dev".into(), title: "Test".into(), content: "The asynchronous runtime handles scheduling.".into(), error: None };
+        let id = web.store(fetch_entry(&[page])).unwrap();
+        for (mode, term) in [("exact", "runtime"), ("case-insensitive", "RUNTIME"), ("fuzzy", "asynchronus scheduling")] {
+            let out = web.get_search_content(&json!({"responseId": id, "findText": term, "findMode": mode})).unwrap();
+            assert!(out.contains("×1") && out.contains("handles scheduling"), "{out}");
+        }
+        let missing = web.get_search_content(&json!({"responseId": "missing"})).unwrap_err();
+        assert!(missing.contains("No stored results"), "{missing}");
+    }
+
+    #[test]
     fn get_search_content_pages_a_fetched_url() {
         let web = web("page");
         let content = "line\n".repeat(10_000);

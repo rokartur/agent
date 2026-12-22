@@ -202,7 +202,7 @@ impl App {
     }
 
     /// pi-btw's context: user and assistant text plus the assistant's tool calls, without thinking or tool results.
-    fn btw_context(&self) -> String {
+    pub(super) fn btw_context(&self) -> String {
         let mut sections: Vec<String> = Vec::new();
         let mut assistant_open = false;
         for entry in &self.entries[self.header_len..] {

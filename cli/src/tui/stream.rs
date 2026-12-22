@@ -7,58 +7,264 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::controls::{Limit, Request};
 use super::server::Watcher;
 use crate::acp::Turn;
 use crate::agent::Event;
 use crate::tools::todo::Todos;
 
+fn send_update(watcher: &Watcher, update: &Value, revision: Option<String>, thread_limit: Option<Limit>) {
+    let mut line = json!({"update": update});
+    if let Some(options) = line["update"].get_mut("configOptions").and_then(Value::as_array_mut)
+        && let Some(mode) = options.iter_mut().find(|option| option["id"] == "mode")
+    {
+        if let Some(limit) = watcher.limit.into_iter().chain(thread_limit).min()
+            && let Some(choices) = mode["options"].as_array_mut()
+        {
+            choices.retain(|choice| choice["value"].as_str().is_some_and(|id| limit.allows(id)));
+        }
+        if let Some(revision) = revision {
+            mode["modeRevision"] = json!(revision);
+        }
+    }
+    watcher.send(&line.to_string());
+}
+
 pub struct Stream {
     turn: Turn,
+    /// The last provider count, or the agent's estimate when loaded from disk. A catalog
+    /// refresh can change the context window or the session price without another turn.
+    usage: Option<(u64, u64, Option<f64>)>,
+    /// `Usage::rate_limit` of the account in use, null when it has none. Sent with the context use.
+    limits: Value,
     todos: Arc<Mutex<Todos>>,
     session: String,
+    private: bool,
+    pub handoff: Value,
+    /// Set once for a managed process. Unlike a transfer limit, /move normal cannot remove it.
+    pub(super) launch_limit: Option<Limit>,
+    /// Opaque identifier of this particular incarnation of a workspace. It
+    /// conveys no permission. A matching local owner decision is also required.
+    pub workspace_scope: Option<String>,
     /// Every line since the last reset; `first` is the seq of `lines[0]`.
     lines: Vec<String>,
     first: u64,
     watchers: Vec<Watcher>,
+    typing_window: Option<u64>,
+    /// The window can review the scope during a turn, but may confirm only after it succeeds.
+    proposal: Option<u64>,
+    /// Picker state is transient. A reconnect receives the current snapshot, never a history of past options.
+    controls: [Value; 2],
+    /// Last live snapshot for changed-value detection only. Never sequenced.
+    plugin_status: Option<String>,
+    last_mode_epoch: u64,
     /// The permission or question waiting for an answer, by the id its request line carries.
     pub waiting: Option<String>,
+    /// Only the open question offers uploads. Clients without the capability
+    /// receive the original request, live and when catching up by sequence.
+    question_form: Option<(usize, String)>,
 }
 
 impl Stream {
     pub fn new(todos: Arc<Mutex<Todos>>) -> Stream {
-        Stream { turn: Turn::default(), todos, session: String::new(), lines: Vec::new(), first: 0, watchers: Vec::new(), waiting: None }
+        Stream {
+            turn: Turn::default(),
+            usage: None,
+            limits: Value::Null,
+            todos,
+            session: String::new(),
+            private: false,
+            handoff: Value::Null,
+            launch_limit: None,
+            workspace_scope: None,
+            lines: Vec::new(),
+            first: 0,
+            watchers: Vec::new(),
+            proposal: None,
+            typing_window: None,
+            controls: Default::default(),
+            plugin_status: None,
+            last_mode_epoch: 0,
+            waiting: None,
+            question_form: None,
+        }
     }
 
     pub fn watching(&self) -> bool {
         !self.watchers.is_empty()
     }
 
+    pub fn controlling(&self) -> bool {
+        self.watchers.iter().any(|watcher| watcher.controls)
+    }
+
+    pub fn accepts_panels(&self, client: u64) -> bool {
+        self.watchers.iter().any(|watcher| watcher.panels && watcher.id == client)
+    }
+
+    pub fn plugin_status(&mut self, joining: Option<u64>, current: impl FnOnce() -> Vec<Value>) {
+        if self.private || self.handoff.get("maxMode").is_some() || self.read_only().is_some() || !self.watchers.iter().any(|w| w.plugin_status) {
+            self.plugin_status = None;
+            return;
+        }
+        let line = json!({"plugin_status":current()}).to_string();
+        let changed = self.plugin_status.as_deref() != Some(&line);
+        for watcher in self.watchers.iter().filter(|w| w.plugin_status && (changed || Some(w.id) == joining)) {
+            watcher.send(&line);
+        }
+        self.plugin_status = Some(line);
+    }
+
+    pub fn accepts_documents(&self, client: u64) -> bool {
+        self.watchers.iter().any(|watcher| watcher.documents && watcher.id == client)
+    }
+
+    /// Checked on the app loop, together with the terminal count, immediately before stopping.
+    pub fn can_stop_alone(&self, client: u64) -> bool {
+        matches!(self.watchers.as_slice(), [w] if w.id == client && w.controls && w.limit.is_none()) && self.thread_limit().is_none() && self.read_only().is_none()
+    }
+
+    pub fn watcher(&self, client: u64) -> Option<&Watcher> {
+        self.watchers.iter().find(|watcher| watcher.id == client)
+    }
+
+    /// A plugin panel is ephemeral. Only the generic terminal notice has no recipient.
+    pub fn plugin_panel(&self, request: Option<Request>, panel: Value) {
+        if let Some(request) = request {
+            let Some(watcher) = self.watcher(request.client).filter(|watcher| watcher.panels) else { return };
+            let line = if watcher.panel_request_ids { json!({"plugin_panel":panel,"panel_request":request.id}) } else { json!({"plugin_panel":panel}) };
+            watcher.send(&line.to_string());
+            return;
+        }
+        let line = json!({"plugin_panel":panel}).to_string();
+        for watcher in self.watchers.iter().filter(|watcher| watcher.panels) {
+            watcher.send(&line);
+        }
+    }
+
+    pub fn mode_limit(&self, client: u64) -> Option<Limit> {
+        self.watcher(client).and_then(|watcher| watcher.limit).into_iter().chain(self.permission_limit()).min()
+    }
+
+    pub fn permission_limit(&self) -> Option<Limit> {
+        self.launch_limit.into_iter().chain(self.thread_limit()).min()
+    }
+
+    pub fn thread_limit(&self) -> Option<Limit> {
+        self.handoff["maxMode"].as_str().and_then(Limit::parse)
+    }
+
+    pub fn read_only(&self) -> Option<String> {
+        if let Some(host) = self.handoff["movePending"].as_str() {
+            return Some(format!("Transfer pending on {host}. Use /move {host} in the window to check the receipt."));
+        }
+        let target = &self.handoff["moved"];
+        let (host, id) = (target["host"].as_str()?, target["session"].as_str()?);
+        Some(format!("This copy is read-only. Continue on {host} with agent --on {host} --resume {id}."))
+    }
+
+    pub fn transfer_changed(&mut self, state: Value) {
+        if self.handoff == state {
+            return;
+        }
+        self.handoff = state;
+        self.plugin_status = None;
+        self.workspace_scope = None;
+        self.controls = Default::default();
+        for watcher in &self.watchers {
+            if watcher.thread_handoff {
+                self.send_session(watcher, false);
+            }
+        }
+    }
+
+    pub fn mode_revision(&self, client: u64, epoch: u64) -> Option<String> {
+        self.watchers.iter().find(|watcher| watcher.id == client).and_then(|watcher| watcher.mode_revision(epoch))
+    }
+
+    /// Progress belongs to the current operation only. Send no arguments or replay entry.
+    pub fn status(&self, title: &'static str) {
+        let line = json!({"update":{"sessionUpdate":"notice","severity":"info","title":title}}).to_string();
+        for watcher in self.watchers.iter().filter(|watcher| watcher.controls) {
+            watcher.send(&line);
+        }
+    }
+
+    /// Only a new client needs both updates. Other windows receive just what changed.
+    pub fn controls(&mut self, joining: Option<u64>, updates: [Value; 2], epoch: u64) {
+        let thread_limit = self.permission_limit();
+        for (previous, update) in self.controls.iter_mut().zip(updates) {
+            for watcher in self.watchers.iter().filter(|watcher| watcher.controls) {
+                let revision = update.get("configOptions").and_then(|_| watcher.mode_revision(epoch));
+                if Some(watcher.id) == joining || update != *previous || revision.is_some() && self.last_mode_epoch != epoch {
+                    send_update(watcher, &update, revision, thread_limit);
+                }
+            }
+            *previous = update;
+        }
+        self.last_mode_epoch = epoch;
+    }
+
+    /// A command can include private data. Never replay a reply or deliver it to another client.
+    pub fn respond(&self, request: Request, result: Result<Value, String>) {
+        if let Some(watcher) = self.watchers.iter().find(|watcher| watcher.controls && watcher.id == request.client) {
+            let reply = match result {
+                Ok(result) => json!({"id": request.id, "result": result}),
+                Err(error) => json!({"id": request.id, "error": error}),
+            };
+            watcher.send(&json!({"control": reply}).to_string());
+        }
+    }
+
     /// Starts over from a saved history (start, /resume, a rewind, /clear): each watcher draws the replay in place of
     /// what it showed. A user's text starts a turn, which ends at the next one.
-    pub fn reset(&mut self, session: &str, messages: &[Value], cwd: PathBuf, context_window: u64) {
+    pub fn reset(&mut self, session: &str, private: bool, messages: &[Value], cwd: PathBuf, context_tokens: u64) {
+        if self.session != session || self.turn.cwd() != cwd || self.private != private {
+            self.workspace_scope = None;
+        }
         self.first += self.lines.len() as u64;
         self.lines.clear();
         self.session = session.to_string();
+        self.private = private;
+        self.plugin_status = None;
         self.waiting = None;
-        self.turn = Turn::replaying(cwd, self.todos.clone(), context_window);
+        self.question_form = None;
+        self.turn = Turn::replaying(cwd, self.todos.clone(), 0);
+        self.limits = Value::Null;
+        self.usage = (!messages.is_empty() && context_tokens > 0).then_some((context_tokens, 0, None));
         let mut open = false;
         for message in messages {
             let content = message["content"].as_array();
-            let prompt = message["role"] == "user" && !content.into_iter().flatten().any(|block| block["type"] == "tool_result");
+            let steering = message["steered"].as_array();
+            let prompt = message["role"] == "user" && steering.is_none() && !content.into_iter().flatten().any(|block| block["type"] == "tool_result");
             if prompt && open {
                 self.record(json!({"turn": "end", "stopReason": "end_turn"}));
             }
             for update in self.turn.message_updates(message) {
+                // A tool response can carry text too. A user chunk here would be attached to the *next* prompt.
+                if !prompt && update["sessionUpdate"] == "user_message_chunk" {
+                    continue;
+                }
                 self.record(json!({"update": update}));
             }
+            for text in steering.into_iter().flatten().filter_map(Value::as_str) {
+                self.record(json!({"steered":text}));
+            }
             if prompt {
-                self.record(json!({"turn": "start"}));
+                let mut start = json!({"turn": "start"});
+                if let Some(attachments) = message["attachments"].as_array().filter(|names| !names.is_empty()) {
+                    start["attachments"] = json!(attachments);
+                }
+                self.record(start);
                 open = true;
             }
         }
         if open {
             self.record(json!({"turn": "end", "stopReason": "end_turn"}));
         }
+        // The replacement session may have a different mode. Invalidate both snapshots so the
+        // next refresh publishes current values after live, even when one happens to match.
+        self.controls = Default::default();
         for watcher in &self.watchers {
             self.replay_to(watcher);
         }
@@ -70,10 +276,8 @@ impl Stream {
         let next = self.first + self.lines.len() as u64;
         match resume {
             Some((server, seq)) if server == u64::from(std::process::id()) && (self.first..next).contains(&seq) => {
-                watcher.send(&json!({"session": self.session, "replay": false}).to_string());
-                for line in &self.lines[(seq + 1 - self.first) as usize..] {
-                    watcher.send(line);
-                }
+                self.send_session(&watcher, false);
+                self.send_from(&watcher, (seq + 1 - self.first) as usize);
                 watcher.send(&json!({"live": true}).to_string());
             }
             _ => self.replay_to(&watcher),
@@ -83,24 +287,115 @@ impl Stream {
 
     pub fn unwatch(&mut self, id: u64) {
         self.watchers.retain(|watcher| watcher.id != id);
+        if !self.watchers.iter().any(|w| w.plugin_status) {
+            self.plugin_status = None;
+        }
     }
 
-    pub fn event(&mut self, event: &Event) {
+    /// A fast local exec can otherwise close the socket before its writer sends the command reply.
+    /// A stalled client cannot delay the restart for longer than the shared deadline.
+    pub fn reloading(&mut self) {
+        use std::time::{Duration, Instant};
+        let writers: Vec<_> = self.watchers.drain(..).map(Watcher::reloading).collect();
+        let started = Instant::now();
+        for writer in writers {
+            let _ = writer.recv_timeout(Duration::from_millis(500).saturating_sub(started.elapsed()));
+        }
+    }
+
+    /// /clone and /worktree retain the conversation and live cursor under a new session id.
+    pub fn fork(&mut self, id: &str) {
+        self.workspace_scope = None;
+        id.clone_into(&mut self.session);
+        for watcher in &self.watchers {
+            self.send_session(watcher, false);
+        }
+    }
+
+    /// Keep a sequenced snapshot for a new subscriber, including an events-only terminal companion.
+    /// A replay never fabricates a model request or rewrites already assigned sequence numbers.
+    pub fn refresh_usage(&mut self, current: impl FnOnce() -> (u64, Option<f64>, Value)) {
+        let Some((used, previous, old_cost)) = self.usage else { return };
+        let (size, cost, limits) = current();
+        if size > 0 && (size != previous || cost != old_cost || limits != self.limits) {
+            self.usage = Some((used, size, cost));
+            let mut update = crate::acp::usage_update(used, size, cost);
+            if limits != self.limits {
+                // An account without windows, as after a move to an API key, clears what the last one showed.
+                update["_meta"] = json!({"_claude/rateLimit": if limits.is_null() { json!({"status": "allowed", "unifiedWindows": {}}) } else { limits.clone() }});
+                self.limits = limits;
+            }
+            self.push(json!({"update": update}));
+        }
+    }
+
+    pub fn event(&mut self, event: &Event, usage: Option<(u64, Option<f64>)>) {
         match event {
+            Event::SubagentDone(run) => {
+                let status = run.status();
+                let elapsed = super::view::duration(run.elapsed());
+                let (calls, tokens) = {
+                    let state = run.state.lock().unwrap();
+                    (state.tool_calls, state.usage)
+                };
+                let stats = super::transcript::subagent_stats(calls, &elapsed, tokens);
+                let title = format!("{} {} · {status}{stats}", run.id, run.label);
+                self.push(json!({"update": {"sessionUpdate": "notice", "severity": "info", "title": title}}));
+            }
+            Event::Compacted { summary } => {
+                for update in self.turn.session_updates(event) {
+                    self.push(json!({"update": update}));
+                }
+                if !summary.is_empty() {
+                    self.push(json!({"update": {"sessionUpdate": "notice", "severity": "info", "title": summary}}));
+                }
+                // Match the terminal until the next request measures the compacted context.
+                if let Some((window, cost)) = usage {
+                    self.usage = Some((0, window, cost));
+                    self.push(json!({"update": crate::acp::usage_update(0, window, cost)}));
+                }
+            }
+            Event::FollowUp { source, text } => {
+                let (source, text) = match super::peer_notice(text).filter(|_| source.starts_with("peer:")) {
+                    Some(super::Item::Peer { source, text } | super::Item::System { source, text, .. }) => (source, text),
+                    _ => (source.clone(), text.clone()),
+                };
+                self.push(json!({"update":{"sessionUpdate":"notice","severity":"info","title":text,"_meta":{"agent":{"followUp":source}}}}));
+            }
+            Event::Steered(text) => self.push(json!({"steered":text})),
             Event::Permission { call, request, .. } => {
                 let tool_call = self.turn.permission_tool_call(call.as_deref(), request);
                 let id = self.request_id("permission");
                 let params = crate::acp::permission_params(&self.session, &tool_call);
                 self.push(json!({"request": {"id": id, "method": "session/request_permission", "params": params}}));
             }
-            Event::Ask { questions, .. } => {
+            Event::Ask { questions, files, .. } => {
                 let message = questions.iter().map(|question| question.question.as_str()).collect::<Vec<_>>().join("\n");
                 let id = self.request_id("question");
                 let params = json!({"sessionId": self.session, "mode": "form", "message": message, "requestedSchema": crate::acp::question_form(questions)});
-                self.push(json!({"request": {"id": id, "method": "elicitation/create", "params": params}}));
+                let mut form = json!({"request": {"id": id, "method": "elicitation/create", "params": params}});
+                if let Some(target) = files {
+                    let index = self.lines.len();
+                    self.record(form.clone());
+                    form["seq"] = json!(self.first + index as u64);
+                    form["request"]["params"]["requestedSchema"]["_meta"]["agent"]["questionAttachments"] = json!({"private":target.journal.is_none(),"maxTotalBytes":target.limit()});
+                    self.question_form = Some((index, form.to_string()));
+                    for watcher in &self.watchers {
+                        self.send_from(watcher, index);
+                    }
+                } else {
+                    self.push(form);
+                }
             }
             event => {
-                for update in self.turn.session_updates(event) {
+                for mut update in self.turn.session_updates(event) {
+                    // The TUI's model catalog may have loaded or the model may have changed since replay.
+                    if let (Event::TurnEnd { context_tokens, .. }, Some((window, cost))) = (event, usage)
+                        && update["sessionUpdate"] == "usage_update"
+                    {
+                        self.usage = Some((*context_tokens, window, cost));
+                        update = crate::acp::usage_update(*context_tokens, window, cost);
+                    }
                     self.push(json!({"update": update}));
                 }
             }
@@ -110,21 +405,87 @@ impl Stream {
     /// The waiting request got its answer, from any client: every window closes it.
     pub fn resolve(&mut self) {
         if let Some(id) = self.waiting.take() {
+            self.question_form = None;
             self.push(json!({"resolved": id}));
         }
     }
 
+    /// Opening a page is a one-shot action for the typing window, never a replay
+    /// or a broadcast to other terminals when that window has disconnected.
+    pub fn open_page(&self, url: &str) -> bool {
+        let Some(id) = self.typing_window else { return false };
+        if let Some(window) = self.watcher(id).filter(|window| window.controls) {
+            window.send(&json!({"open":url}).to_string());
+        }
+        true
+    }
+
+    /// Deliver only once. A model notification should never appear after a reconnect.
+    pub fn notify_window(&self, body: &str) {
+        if let Some(window) = self.typing_window.and_then(|id| self.watcher(id)).filter(|window| window.controls && window.limit.is_none() && !self.private) {
+            window.send(&json!({"push":super::notify::printable(body)}).to_string());
+        }
+    }
+
+    pub fn offer_move(&mut self) {
+        let Some(client) = self.typing_window else { return };
+        if self.private || self.proposal.is_some() || self.thread_limit().is_some() {
+            return;
+        }
+        if let Some(window) = self.watcher(client).filter(|w| w.controls && w.thread_handoff && w.limit.is_none()) {
+            window.send(r#"{"moveProposal":"offer"}"#);
+            self.proposal = Some(client);
+        }
+    }
+
+    pub fn can_review_move(&self, client: u64) -> bool {
+        self.proposal == Some(client)
+    }
+
+    pub fn finish_proposal(&mut self, ready: bool) {
+        if let Some(client) = self.proposal.take()
+            && let Some(window) = self.watcher(client)
+        {
+            window.send(&json!({"moveProposal":if ready {"ready"}else{"cancel"}}).to_string());
+        }
+    }
+
     /// A prompt starts a turn; `by` is the window that sent it, so that window does not show it twice.
-    pub fn turn_start(&mut self, prompt: Option<&str>, by: Option<u64>) {
+    pub fn turn_start(&mut self, prompt: Option<&str>, by: Option<u64>, attachments: &[String]) {
+        self.typing_window = by;
         if let Some(text) = prompt {
             self.push(json!({"update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}}}));
         }
-        self.push(json!({"turn": "start", "by": by}));
+        let mut start = json!({"turn": "start", "by": by});
+        if !attachments.is_empty() {
+            start["attachments"] = json!(attachments);
+        }
+        self.push(start);
     }
 
-    pub fn turn_end(&mut self, cancelled: bool, error: Option<&str>) {
+    pub fn turn_end(&mut self, cancelled: bool, error: Option<&str>, background: bool, stats: Option<(crate::api::Usage, std::time::Duration, std::time::Duration)>) {
+        self.typing_window = None;
         let stop_reason = self.turn.stop_reason(cancelled);
-        self.push(json!({"turn": "end", "stopReason": stop_reason, "error": error}));
+        let mut line = json!({"turn": "end", "stopReason": stop_reason, "error": error});
+        if let Some((usage, took, session)) = stats {
+            let total = usage.input + usage.output + usage.cache_read + usage.cache_write;
+            line["tokens"] = json!({"input": usage.input, "output": usage.output, "cached": usage.cache_read, "total": total});
+            line["elapsedMs"] = json!(took.as_millis());
+            line["sessionMs"] = json!(session.as_millis());
+        }
+        if background {
+            line["background"] = json!(true);
+        }
+        self.push(line);
+    }
+
+    /// The last job may have been stopped without starting another turn.
+    pub fn background_finished(&mut self) {
+        self.push(json!({"background": false}));
+    }
+
+    pub fn todos_changed(&mut self, todos: &Todos) {
+        self.push(json!({"update": crate::acp::plan(todos)}));
     }
 
     /// Unique in this process: the seq its request line gets.
@@ -134,12 +495,47 @@ impl Stream {
         id
     }
 
-    fn replay_to(&self, watcher: &Watcher) {
-        watcher.send(&json!({"session": self.session, "replay": true}).to_string());
-        for line in &self.lines {
-            watcher.send(line);
+    fn send_session(&self, watcher: &Watcher, replay: bool) {
+        let mut line = json!({"session":self.session,"replay":replay});
+        if watcher.workspace_write
+            && watcher.limit.is_none()
+            && let Some(scope) = self.workspace_scope.as_ref()
+        {
+            line["workspaceScope"] = json!(scope);
         }
+        if watcher.thread_handoff {
+            if let Some(target) = self.handoff.get("moved") {
+                line["moved"] = target.clone();
+            }
+            if let Some(limit) = self.permission_limit() {
+                line["maxMode"] = json!(limit.label());
+            }
+            if let Some(host) = self.handoff.get("movePending") {
+                line["movePending"] = host.clone();
+            }
+        }
+        if self.private {
+            line["private"] = json!(true);
+        }
+        if (watcher.workspace_paths || watcher.workspace_files)
+            && let Some(cwd) = self.turn.cwd().to_str()
+        {
+            line["cwd"] = json!(cwd);
+        }
+        watcher.send(&line.to_string());
+    }
+
+    fn replay_to(&self, watcher: &Watcher) {
+        self.send_session(watcher, true);
+        self.send_from(watcher, 0);
         watcher.send(&json!({"live": true}).to_string());
+    }
+
+    fn send_from(&self, watcher: &Watcher, first: usize) {
+        let form = self.question_form.as_ref().filter(|_| watcher.question_attachments);
+        for (index, line) in self.lines.iter().enumerate().skip(first) {
+            watcher.send(form.filter(|(at, _)| *at == index).map_or(line, |(_, enhanced)| enhanced));
+        }
     }
 
     fn push(&mut self, value: Value) {
@@ -169,8 +565,146 @@ mod tests {
     fn stream_with_history() -> Stream {
         let mut stream = Stream::new(Arc::default());
         let messages = [json!({"role": "user", "content": "hi"}), json!({"role": "assistant", "content": [{"type": "text", "text": "hello"}]})];
-        stream.reset("s1", &messages, PathBuf::from("/tmp"), 0);
+        stream.reset("s1", false, &messages, PathBuf::from("/tmp"), 0);
         stream
+    }
+
+    #[test]
+    fn pages_are_private_to_the_typing_window_and_never_replay() {
+        let mut stream = stream_with_history();
+        let (mut owner, lines) = Watcher::fake(1);
+        owner.controls = true;
+        stream.watch(owner, None);
+        let (observer, others) = Watcher::fake(2);
+        stream.watch(observer, None);
+        stream.turn_start(Some("page"), Some(1), &[]);
+        let url = "https://example.test";
+        assert!(stream.open_page(url));
+        assert_eq!(received(&lines).last().unwrap()["open"], url);
+        assert!(received(&others).iter().all(|line| line.get("open").is_none()));
+        stream.unwatch(1);
+        assert!(stream.open_page(url));
+        stream.turn_end(false, None, false, None);
+        assert!(!stream.open_page(url));
+        let (late, replay) = Watcher::fake(3);
+        stream.watch(late, None);
+        assert!(received(&replay).iter().all(|line| line.get("open").is_none()));
+    }
+
+    #[test]
+    fn push_is_only_for_the_typing_window_and_never_part_of_replay() {
+        let mut stream = stream_with_history();
+        let (mut owner, lines) = Watcher::fake(1);
+        owner.controls = true;
+        stream.watch(owner, None);
+        let (observer, others) = Watcher::fake(2);
+        stream.watch(observer, None);
+        stream.turn_start(Some("push"), Some(1), &[]);
+        stream.notify_window("Fruit ready");
+        assert_eq!(received(&lines).last().unwrap()["push"], "Fruit ready");
+        assert!(received(&others).iter().all(|line| line.get("push").is_none()));
+        stream.turn_end(false, None, false, None);
+        stream.notify_window("late");
+        assert!(received(&lines).iter().all(|line| line.get("push").is_none()));
+        let (late, replay) = Watcher::fake(3);
+        stream.watch(late, None);
+        assert!(received(&replay).iter().all(|line| line.get("push").is_none()));
+    }
+
+    #[test]
+    fn windows_receive_live_progress_and_the_follow_up_sender() {
+        let mut stream = stream_with_history();
+        let (watcher, lines) = Watcher::fake(1);
+        stream.watch(watcher, None);
+        received(&lines);
+        stream.event(&Event::ToolStart { id: "t".into(), name: "Video".into(), input: json!({}) }, None);
+        stream.event(&Event::ToolProgress { id: "t".into(), text: "2:10".into() }, None);
+        stream.event(&Event::FollowUp { source: "bt-1".into(), text: "finished".into() }, None);
+        let updates = received(&lines);
+        assert_eq!(updates[1]["update"]["status"], "in_progress");
+        assert_eq!(updates[1]["update"]["content"][0]["content"]["text"], "2:10");
+        assert_eq!(updates[2]["update"]["_meta"]["agent"]["followUp"], "bt-1");
+    }
+
+    #[test]
+    fn stopping_requires_the_only_active_unrestricted_controller() {
+        let mut stream = stream_with_history();
+        assert!(!stream.can_stop_alone(1));
+        let (mut owner, _lines) = Watcher::fake(1);
+        owner.controls = true;
+        stream.watch(owner, None);
+        assert!(stream.can_stop_alone(1));
+        assert!(!stream.can_stop_alone(2));
+        let (observer, _receiver) = Watcher::fake(2);
+        stream.watch(observer, None);
+        assert!(!stream.can_stop_alone(1));
+        stream.unwatch(1);
+        assert!(!stream.can_stop_alone(2));
+    }
+
+    #[test]
+    fn plugin_status_follows_the_current_session_and_transfer_limit_without_replay() {
+        let mut stream = stream_with_history();
+        let (mut owner, lines) = Watcher::fake(1);
+        owner.controls = true;
+        owner.plugin_status = true;
+        owner.thread_handoff = true;
+        stream.watch(owner, None);
+        received(&lines);
+        let current = || vec![json!({"plugin":"orchard","parts":[{"text":"5h","tone":"ok"}],"labels":[]})];
+        stream.plugin_status(Some(1), current);
+        assert_eq!(received(&lines), [json!({"plugin_status":current()})]);
+        for limit in [json!({"maxMode":"ask"}), json!({"moved":{"host":"studio","session":"abc"}}), json!({"movePending":"studio"})] {
+            stream.transfer_changed(limit);
+            stream.plugin_status(None, || panic!("restricted threads do not fetch labels"));
+            assert!(received(&lines).iter().all(|line| line.get("plugin_status").is_none()));
+        }
+        stream.transfer_changed(Value::Null);
+        stream.plugin_status(None, current);
+        assert_eq!(received(&lines).last(), Some(&json!({"plugin_status":current()})));
+        stream.reset("private", true, &[], PathBuf::from("/tmp"), 0);
+        stream.plugin_status(None, || panic!("private threads do not fetch labels"));
+        assert!(received(&lines).iter().all(|line| line.get("plugin_status").is_none()));
+        assert!(stream.plugin_status.is_none());
+    }
+
+    #[test]
+    fn compaction_replays_the_summary_and_resets_the_meter_without_losing_cost() {
+        let mut stream = stream_with_history();
+        stream.usage = Some((20_000, 200_000, Some(1.0)));
+        stream.event(&Event::Compacted { summary: "First line.\nSecond line.".into() }, Some((200_000, Some(1.5))));
+        stream.refresh_usage(|| (100_000, Some(1.5), Value::Null));
+        let (watcher, lines) = Watcher::fake(1);
+        stream.watch(watcher, None);
+        let got = received(&lines);
+        let updates = &got[got.len() - 5..];
+        assert_eq!(updates[0]["update"]["_meta"]["agent"]["compaction"], true);
+        assert_eq!(updates[1]["update"]["title"], "First line.\nSecond line.");
+        assert_eq!(updates[2]["update"], crate::acp::usage_update(0, 200_000, Some(1.5)));
+        assert_eq!(updates[3]["update"], crate::acp::usage_update(0, 100_000, Some(1.5)));
+        assert_eq!(updates[4]["live"], true);
+    }
+
+    #[test]
+    fn the_accounts_limits_go_out_once_per_change_and_are_cleared_without_an_account() {
+        let mut stream = stream_with_history();
+        stream.usage = Some((20_000, 200_000, None));
+        let (watcher, lines) = Watcher::fake(1);
+        stream.watch(watcher, None);
+        received(&lines);
+        let windows = vec![crate::api::accounts::Window { title: "Current session", used: 42.0, resets_at: Some(1_797_249_600_000) }];
+        let limits = crate::api::accounts::Usage { five_hour: Some(42.0), seven_day: 0.0, resets_at: None, windows, accounts: 1 }.rate_limit();
+        stream.refresh_usage(|| (200_000, None, limits.clone()));
+        stream.refresh_usage(|| (200_000, None, limits.clone()));
+        let got = received(&lines);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["update"]["used"], 20_000);
+        assert_eq!(got[0]["update"]["_meta"]["_claude/rateLimit"], json!({"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.42, "resetsAt": 1_797_249_600}}}));
+        // The size alone changes: the limits are not repeated.
+        stream.refresh_usage(|| (100_000, None, limits));
+        assert!(received(&lines)[0]["update"].get("_meta").is_none());
+        stream.refresh_usage(|| (100_000, None, Value::Null));
+        assert_eq!(received(&lines)[0]["update"]["_meta"]["_claude/rateLimit"]["unifiedWindows"], json!({}));
     }
 
     #[test]
@@ -178,7 +712,7 @@ mod tests {
         let mut stream = stream_with_history();
         let (watcher, lines) = Watcher::fake(1);
         stream.watch(watcher, None);
-        stream.event(&Event::Text("more".into()));
+        stream.event(&Event::Text("more".into()), None);
         let got = received(&lines);
         assert_eq!(got[0], json!({"session": "s1", "replay": true}));
         let kinds: Vec<Value> = got[1..].iter().map(|line| line["update"]["sessionUpdate"].clone()).collect();
@@ -193,7 +727,7 @@ mod tests {
         let mut stream = stream_with_history();
         let pid = u64::from(std::process::id());
         for text in ["a", "b", "c"] {
-            stream.event(&Event::Text(text.into()));
+            stream.event(&Event::Text(text.into()), None);
         }
         let (watcher, lines) = Watcher::fake(1);
         stream.watch(watcher, Some((pid, 4)));
@@ -207,7 +741,7 @@ mod tests {
             stream.watch(watcher, resume);
             assert_eq!(received(&lines)[0]["replay"], true);
         }
-        stream.reset("s2", &[], PathBuf::from("/tmp"), 0);
+        stream.reset("s2", false, &[], PathBuf::from("/tmp"), 0);
         let (watcher, lines) = Watcher::fake(3);
         stream.watch(watcher, Some((pid, 6)));
         assert_eq!(received(&lines)[0], json!({"session": "s2", "replay": true}));
@@ -219,7 +753,7 @@ mod tests {
         let (watcher, lines) = Watcher::fake(1);
         stream.watch(watcher, None);
         let request = crate::agent::permissions::Request { kind: crate::agent::permissions::Kind::Command, question: "Run", detail: "ls".into(), grant: "ls".into() };
-        stream.event(&Event::Permission { call: None, request, reply: std::sync::mpsc::channel().0 });
+        stream.event(&Event::Permission { call: None, request, reply: std::sync::mpsc::channel().0 }, None);
         let id = stream.waiting.clone().unwrap();
         stream.resolve();
         stream.resolve();

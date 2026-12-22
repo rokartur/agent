@@ -6,12 +6,51 @@ pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 
 #[cfg(unix)]
 pub fn bind(path: &std::path::Path) -> std::io::Result<Listener> {
-    Listener::bind(path)
+    with_socket_path(path, |path| Listener::bind(path))
 }
 
 #[cfg(unix)]
 pub fn connect(path: &std::path::Path) -> std::io::Result<Stream> {
-    Stream::connect(path)
+    with_socket_path(path, |path| Stream::connect(path))
+}
+
+/// Unix limits the byte length of sockaddr_un, even with a perfectly valid home
+/// folder. A private, temporary alias shortens only the parent passed to the OS.
+/// The socket itself always lives at the requested path. No cwd change or
+/// shared fallback endpoint is involved.
+#[cfg(unix)]
+fn with_socket_path<T>(path: &std::path::Path, use_path: impl FnOnce(&std::path::Path) -> std::io::Result<T>) -> std::io::Result<T> {
+    use std::fs;
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::{DirBuilderExt as _, symlink};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let limit = if cfg!(target_os = "linux") { 107 } else { 103 };
+    if path.as_os_str().len() <= limit {
+        return use_path(path);
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return use_path(path) };
+    let parent = std::path::absolute(parent)?;
+    struct Alias(std::path::PathBuf);
+    impl Drop for Alias {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(self.0.join("d"));
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    for _ in 0..64 {
+        let dir = std::path::Path::new("/tmp").join(format!("agent-sock-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+        let alias = Alias(dir);
+        let link = alias.0.join("d");
+        symlink(&parent, &link)?;
+        return use_path(&link.join(name));
+    }
+    Err(Error::new(ErrorKind::AlreadyExists, "Could not create a private directory for this socket."))
 }
 
 #[cfg(windows)]
@@ -136,6 +175,44 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Write};
+
+    #[cfg(unix)]
+    #[test]
+    fn short_aliases_are_private_and_cleaned_even_on_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let base = std::env::temp_dir().join("long-name".repeat(16));
+        let path = base.join("devices.sock");
+        let mut alias = None;
+        let result = super::with_socket_path(&path, |short| {
+            let link = short.parent().unwrap();
+            let private = link.parent().unwrap();
+            assert_eq!(std::fs::read_link(link).unwrap(), base);
+            assert_eq!(std::fs::metadata(private).unwrap().permissions().mode() & 0o777, 0o700);
+            alias = Some(private.to_path_buf());
+            Err::<(), _>(std::io::Error::other("simulated error"))
+        });
+        assert!(result.is_err());
+        assert!(!alias.unwrap().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn long_home_directories_keep_the_socket_in_the_original_folder() {
+        use std::os::unix::fs::FileTypeExt as _;
+        let base = std::env::temp_dir().join(format!("ade-long-socket-{}-{}", std::process::id(), "ę".repeat(75)));
+        std::fs::create_dir(&base).unwrap();
+        let path = base.join("instance.sock");
+        let listener = super::bind(&path).unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_socket());
+        assert_eq!(super::bind(&path).unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+        let mut client = super::connect(&path).unwrap();
+        let server = listener.incoming().next().unwrap().unwrap();
+        client.write_all(b"message\n").unwrap();
+        assert_eq!(BufReader::new(server).lines().next().unwrap().unwrap(), "message");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(super::connect(&path).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        std::fs::remove_dir(&base).unwrap();
+    }
 
     #[test]
     fn clones_of_both_ends_carry_lines_each_way() {

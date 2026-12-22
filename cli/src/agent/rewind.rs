@@ -21,6 +21,9 @@ impl Agent {
     /// Drops the message at `index` and everything after it, and puts back the files those prompts changed.
     /// None: the work tree is not snapshotted, so files stay as they are.
     pub fn rewind(&mut self, index: usize) -> Result<Option<RestoredFiles>, String> {
+        // A transfer can complete while the terminal's rewind picker is open.
+        // Refusing a journal append after restoring the workspace is too late.
+        self.session.check_writable()?;
         let files = self.snapshots.as_ref().map(|snapshots| restore_files(snapshots, &self.history.checkpoints, &self.history.file_checkpoints, index)).transpose()?;
         self.forget_from(index)?;
         Ok(files)
@@ -50,6 +53,9 @@ impl Agent {
     pub fn forget_from(&mut self, index: usize) -> Result<(), String> {
         // Saved first: a rewind only in memory would come back on resume.
         self.record(json!({"type": "rewind", "index": index}))?;
+        if let Some(path) = &self.session.path {
+            answer_files::clean(path, index);
+        }
         self.stop_precompute();
         self.estimate_context_tokens();
         Ok(())

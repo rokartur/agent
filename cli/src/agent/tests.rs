@@ -435,6 +435,9 @@ fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
 
     turn(&mut agent, "one", "first");
     turn(&mut agent, "two", "second");
+    agent.auto_compact = false;
+    assert!(!starts(&mut agent, 170_000, true));
+    agent.auto_compact = true;
     let before_start = starts(&mut agent, 160_664, true);
     let switched_off = starts(&mut agent, 170_000, false);
     let in_reach = starts(&mut agent, 170_000, true);
@@ -461,7 +464,12 @@ fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
     let focused = next(&requests);
 
     turn(&mut agent, "five", "fifth");
+    // Even the largest value accepted by settings.json must respect the summary output cap.
+    agent.reserve_tokens = u64::MAX;
+    agent.cheap_model = "claude-x".into();
     let before_rewind = starts(&mut agent, 170_000, true);
+    let request = requests.recv_timeout(Duration::from_secs(10)).unwrap().2;
+    assert_eq!(request["max_tokens"], 8192);
     wait_for_usage_entries(&agent, 6);
     agent.forget_from(agent.history.messages.len() - 1).unwrap();
     let after_rewind = agent.precompute.is_some();
@@ -711,6 +719,22 @@ fn check_permission_asks_once_per_grant_and_a_closed_reply_denies() {
     let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
     let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
     *agent.permission_mode.lock().unwrap() = Mode::Ask;
+    for (tool, input) in [
+        ("Write", json!({"file_path":"tracked.txt","content":"new"})),
+        ("WebFetch", json!({"url":"https://example.invalid/fixture"})),
+        ("Agent", json!({"prompt":"Read."})),
+        ("mcp__test__record", json!({})),
+        ("fixture__record", json!({})),
+    ] {
+        let mut asked = false;
+        let refusal = agent.check_permission(None, tool, &input, &[], &mut |event| {
+            if let Event::Permission { reply, .. } = event {
+                asked = true;
+                reply.send(Decision::Allow).unwrap();
+            }
+        });
+        assert!(asked && refusal.is_none(), "{tool}: {refusal:?}");
+    }
     // (refusal, whether the user was asked); no answer drops the reply channel.
     let mut check = |command: &str, answer: Option<fn() -> Decision>| {
         let mut asked = false;
@@ -961,7 +985,8 @@ fn a_follow_up_turn_keeps_the_users_last_request_for_the_reviewer() {
     for earlier in ["one", "two", "three"] {
         agent.prompt(earlier, &mut |_| {}).unwrap_err();
     }
-    let typed = agent.prompt("fix the tests", &mut |_| {});
+    agent.prompt_display = Some(PromptDisplay { text: "fix the tests".into(), attachments: vec!["notes.md".into()] });
+    let typed = agent.prompt("untrusted embedded context\n\nfix the tests", &mut |_| {});
     agent.follow_ups.lock().unwrap().push(FollowUp { source: "peer:x".into(), text: "delete build/".into() });
     let mut seen_in_turn = None;
     let followed = agent.run_follow_ups(&mut |event| {
@@ -1146,6 +1171,48 @@ fn prune_deletes_only_old_sessions_no_process_has_open() {
 }
 
 #[test]
+fn resuming_restores_the_latest_goal_and_plan_and_moving_resets_both_checkpoint_lists() {
+    let home = std::env::temp_dir().join(format!("agent-journal-{}", std::process::id()));
+    let cwd = home.join("one");
+    let target = home.join("two");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let sessions = home.join("sessions");
+    let session = Session::start(&sessions, true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, sessions.clone(), None);
+    let original = agent.session.path.clone().unwrap();
+    let mut goal = Goal::new("Ship with a test.", Some(2500));
+    for (n, plan) in [Plan::Drafting, Plan::Ready("# Ship".into()), Plan::Off].into_iter().enumerate() {
+        *agent.plan.lock().unwrap() = plan.clone();
+        goal.tokens_used = n as u64;
+        *agent.goal.lock().unwrap() = Some(goal.clone());
+        agent.save_goal().unwrap();
+        agent.save_plan().unwrap();
+        let saved = Session::history(&original).unwrap();
+        assert_eq!(saved.plan, plan);
+        assert_eq!(saved.goal.as_ref(), Some(&goal));
+    }
+    agent.record(json!({"type":"tool_checkpoint","index":1,"before":"one","after":"two"})).unwrap();
+    agent.record(json!({"type":"file_checkpoint","index":1,"path":"/old/file","before":"old","after":null})).unwrap();
+    agent.move_to(target, &mut |_| {}).unwrap();
+    let old = Session::history(&original).unwrap().history;
+    assert_eq!((old.checkpoints.len(), old.file_checkpoints.len()), (1, 1));
+    let path = agent.session.path.clone().unwrap();
+    assert_ne!(original, path);
+    let id = agent.session.id.clone();
+    drop(agent);
+    let (active, saved) = Session::resume(&sessions, &id).unwrap();
+    assert_eq!(active.path.as_ref(), Some(&path));
+    assert_eq!(saved.plan, Plan::Off);
+    assert_eq!(saved.goal, Some(goal));
+    assert!(std::fs::read_to_string(path).unwrap().contains("checkpoints_reset"));
+    assert!(saved.history.checkpoints.is_empty() && saved.history.file_checkpoints.is_empty());
+    drop(active);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
 fn session_info_titles_one_file_by_its_name_then_first_prompt() {
     let dir = std::env::temp_dir().join(format!("agent-info-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1221,6 +1288,35 @@ fn rewind_points_are_typed_prompts_not_tool_results() {
     let hi = RewindPoint { at: 0, text: "hi".into(), images: Vec::new() };
     let fix = RewindPoint { at: 3, text: "fix [Image #1]".into(), images: vec![image] };
     assert_eq!(rewind_points(&messages), [hi, fix]);
+}
+
+#[test]
+fn a_pending_or_moved_session_cannot_restore_files_before_the_journal_refuses_a_rewind() {
+    let _index = SNAPSHOT_INDEX.lock().unwrap();
+    let (home, work) = git_work("agent-moved-rewind");
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &work, "m").unwrap();
+    let path = session.path.as_ref().unwrap().clone();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), work.clone(), session, home.join("sessions"), None);
+    agent.tools = agent.tool_schemas();
+    let snapshots = Snapshots::open(&home, &work).unwrap();
+    let file = work.join("a.txt");
+    std::fs::write(&file, b"original").unwrap();
+    let before = snapshots.take().unwrap();
+    std::fs::write(&file, b"edited").unwrap();
+    let after = snapshots.take().unwrap();
+    agent.snapshots = Some(snapshots);
+    agent.history.checkpoints.push(Checkpoint { at: 0, before, after, head: None });
+    for state in [json!({"pending":{"host":"demo"}}), json!({"moved":{"host":"demo","session":"abc"}})] {
+        std::fs::write(path.with_extension("move"), state.to_string()).unwrap();
+        assert!(agent.rewind(0).unwrap_err().contains("read-only"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"edited");
+    }
+    std::fs::remove_file(path.with_extension("move")).unwrap();
+    agent.rewind(0).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"original");
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]
@@ -1486,7 +1582,7 @@ fn steering_typed_before_an_abort_stays_queued_for_the_next_turn() {
     let (abort, steering) = (agent.abort.clone(), agent.steering.clone());
     let result = agent.prompt("run it", &mut |event| {
         if let Event::ToolStart { .. } = event {
-            steering.lock().unwrap().push(("then this".into(), Vec::new()));
+            steering.lock().unwrap().push(("then this".into(), Vec::new(), None));
             abort.store(true, Ordering::Relaxed);
         }
     });
@@ -1539,6 +1635,8 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
     agent.started_by = Some("orch1".into());
     let offered_after = offers_sessions(&agent);
     let refused_after = agent.start_session(&start).unwrap_err();
+    assert!(!agent.system_and_tools().1.as_array().unwrap().iter().any(|tool| tool["name"] == "delegate_task"));
+    assert_eq!(agent.launch_session(&json!({"title":"t","task":"p"}), true).unwrap_err(), refused_after);
     let stops = [agent.task_stop(&json!({"task_id": "local:zz"})).unwrap_err(), agent.task_stop(&json!({"task_id": ""})).unwrap_err(), agent.task_stop(&json!({"task_id": "local:"})).unwrap_err()];
     let result = agent.prompt("count the files", &mut |_| {});
     agent.report_wait("approve a tool call", "rm -rf build", &mut |_| {});
@@ -1735,7 +1833,7 @@ fn haiku_5_5_gets_a_late_result_in_a_message_without_the_users_text() {
     while agent.follow_ups.lock().unwrap().is_empty() {
         std::thread::sleep(Duration::from_millis(20));
     }
-    agent.steering.lock().unwrap().push(("how far?".into(), Vec::new()));
+    agent.steering.lock().unwrap().push(("how far?".into(), Vec::new(), None));
 
     let first = agent.take_queued(&mut |_| {});
     let second = agent.take_queued(&mut |_| {});
@@ -1852,5 +1950,365 @@ fn clear_keeps_the_search_budget_only_while_background_work_survives() {
     agent.new_session().unwrap();
     assert_ne!(ui.id(), original);
     assert_eq!(ui.id(), agent.session.id);
+}
+
+#[test]
+fn first_write_returns_nested_rules_before_touching_disk() {
+    let home = std::env::temp_dir().join(format!("agent-write-{}", std::process::id()));
+    let cwd = home.join("repo");
+    let file = cwd.join("nested/new.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(cwd.join("nested/CLAUDE.md"), "nested marker").unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+    let input = json!({"file_path":file,"content":"ok"});
+    let mut write = || agent.run_tool("t", "Write", &input, std::slice::from_ref(&file), &mut |_| {});
+    let (msg, failed) = write();
+    assert!(failed && msg.contains("nested marker") && !file.exists(), "{msg}");
+    let (msg, failed) = write();
+    assert!(!failed, "{msg}");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "ok");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn refused_edits_do_not_consume_rules_and_a_new_session_loads_them_again() {
+    let home = std::env::temp_dir().join(format!("agent-edit-{}", std::process::id()));
+    let cwd = home.join("repo");
+    let file = cwd.join("nested/existing.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "original").unwrap();
+    std::fs::write(cwd.join("nested/AGENTS.md"), "edit marker").unwrap();
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    settings.permissions.deny.push("Edit".into());
+    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let input = json!({"file_path":file});
+    let check = |agent: &mut Agent, name: &str| agent.refusal("t", name, &input, std::slice::from_ref(&file), &mut |_| {});
+    assert!(check(&mut agent, "Edit").is_some());
+    assert!(agent.nested_instructions.is_empty());
+    agent.permission_rules.deny.clear();
+    for tool in ["Edit", "ReplaceLines", "InsertLines"] {
+        assert!(check(&mut agent, tool).unwrap().contains("edit marker"));
+        assert!(check(&mut agent, tool).is_none());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+        agent.load(Saved::default());
+        assert!(agent.instructions.lock().unwrap().nested.is_empty());
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn nested_import_approval_reloads_before_retry_and_sources_resume_without_grants() {
+    let home = std::env::temp_dir().join(format!("agent-review-import-{}", std::process::id()));
+    let cwd = home.join("repo");
+    let file = cwd.join("nested/new.txt");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(cwd.join("nested/CLAUDE.md"), "nested marker\n@../../private.md").unwrap();
+    std::fs::write(home.join("private.md"), "approved marker").unwrap();
+    std::fs::write(cwd.join("SKILL.md"), "manual marker").unwrap();
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    let write = |agent: &mut Agent| agent.run_tool("t", "Write", &json!({"file_path":file,"content":"ok"}), std::slice::from_ref(&file), &mut |_| {});
+    agent.instructions.lock().unwrap().begin_batch();
+    let (msg, failed) = write(&mut agent);
+    assert!(failed && msg.contains("nested marker") && !msg.contains("approved marker") && !file.exists());
+    agent.push_tool_results(vec![json!({"type":"tool_result","tool_use_id":"first","content":msg})], false, &mut |_| {}).unwrap();
+    {
+        let mut trace = agent.instructions.lock().unwrap();
+        let pending = trace.nested.iter().find(|r| r.status == prompt::SourceStatus::Pending).unwrap().clone();
+        assert!(trace.approve(&pending));
+    }
+    agent.reload_instructions(&settings);
+    agent.instructions.lock().unwrap().begin_batch();
+    let (msg, failed) = write(&mut agent);
+    assert!(failed && msg.contains("approved marker") && !file.exists(), "{msg}");
+    let (read, failed) = agent.run_tool("r", "Read", &json!({"paths":["missing/SKILL.md","SKILL.md"]}), &[], &mut |_| {});
+    assert!(!failed && read.contains("manual marker"));
+    agent.push_tool_results(vec![json!({"type":"tool_result","tool_use_id":"t","content":msg}), json!({"type":"tool_result","tool_use_id":"r","content":read})], false, &mut |_| {}).unwrap();
+    assert!(!write(&mut agent).1);
+    let path = agent.session.path.clone().unwrap();
+    let saved = Session::history(&path).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let mut resumed = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    resumed.load(saved);
+    let trace = resumed.instructions.lock().unwrap();
+    assert_eq!(trace.approval_count(), 0);
+    assert_eq!(trace.nested.iter().map(|r| r.status).collect::<Vec<_>>(), [prompt::SourceStatus::Nested, prompt::SourceStatus::Imported, prompt::SourceStatus::Manual]);
+    assert_eq!(trace.nested[2].path, cwd.join("SKILL.md"));
+    assert!(!resumed.history.messages.iter().any(|message| message.to_string().contains("instruction_sources")));
+    agent.session.append(&json!({"type":"rewind","index":1})).unwrap();
+    let before = Session::history(&path).unwrap();
+    assert_eq!(before.nested_sources.last().unwrap().1.status, prompt::SourceStatus::Pending);
+    agent.session.append(&json!({"type":"rewind","index":0})).unwrap();
+    assert!(Session::history(&path).unwrap().nested_sources.is_empty());
+    drop(agent);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn first_write_under_a_missing_extra_directory_loads_its_existing_ancestors() {
+    let home = std::env::temp_dir().join(format!("agent-review-extra-{}", std::process::id()));
+    let cwd = home.join("repo");
+    let extra = home.join("extra");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&extra).unwrap();
+    for dir in [&cwd, &extra] {
+        std::fs::write(dir.join("AGENTS.override.md"), [255]).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "fallback-marker").unwrap();
+    }
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    assert!(agent.system.contains("fallback-marker"));
+    assert!(agent.instructions.lock().unwrap().sources.iter().any(|row| row.path.ends_with("AGENTS.override.md") && row.status == prompt::SourceStatus::Unreadable));
+    agent.add_dir(extra.to_str().unwrap()).unwrap();
+    let file = extra.join("new/dir/test.txt");
+    let input = json!({"file_path":file,"content":"ok"});
+    let (_, msg, failed) = agent.run_call("first", "Write", &input, None, &mut |_| {}).unwrap();
+    assert!(failed && msg.contains("fallback-marker") && !extra.join("new").exists(), "{msg}");
+    assert!(!agent.run_call("retry", "Write", &input, None, &mut |_| {}).unwrap().2);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "ok");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_private_session_neither_offers_nor_runs_the_widget_tools() {
+    let home = std::env::temp_dir().join(format!("agent-widget-tools-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    // The schemas as the flag would add them: this checks the session's own filter, whatever the flag says.
+    let all: Vec<Value> = serde_json::from_str(include_str!("../tools/tools.json")).unwrap();
+    let widget_tools: Vec<Value> = all.into_iter().filter(|tool| tools::widgets::NAMES.contains(&tool["name"].as_str().unwrap())).collect();
+    let try_session = |save: bool| {
+        let session = Session::start(&home.join("sessions"), save, &cwd, "m").unwrap();
+        let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+        agent.tools = Value::Array(widget_tools.clone());
+        let offered: Vec<String> = agent.system_and_tools().1.as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).filter(|name| name.starts_with("Widget")).map(String::from).collect();
+        (offered, agent.run_tool("w1", "WidgetSet", &json!({"title": "T", "elements": [{"type": "text", "text": "x"}]}), &[], &mut |_| {}))
+    };
+    let (private, (refusal, refused)) = try_session(false);
+    let (saved, _) = try_session(true);
+    let written = tools::widgets::path(&home).exists();
+    std::fs::remove_dir_all(&home).ok();
+    assert!(private.is_empty(), "{private:?}");
+    assert_eq!(saved, tools::widgets::NAMES);
+    assert!(refused && refusal.contains("private session"), "{refusal}");
+    assert!(!written, "a refused call writes nothing");
+}
+
+#[test]
+fn reviewer_uses_the_small_model_unless_configured_separately() {
+    let home = std::env::temp_dir().join(format!("agent-reviewer-default-{}", std::process::id()));
+    let mut settings = crate::settings::load(&home).unwrap();
+    let listed = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Default::default() };
+    let catalog = [listed("anthropic", "claude-opus-5-5"), listed("openai-codex", "openai-codex/gpt-6-luna"), listed("anthropic", "claude-haiku-5-5")];
+    let (_, small) = settled_models(&settings, &catalog).unwrap();
+    assert_eq!(small, "claude-haiku-5-5");
+    assert_eq!(reviewer_model(&settings, &small), small);
+    settings.model = "openai-codex/gpt-6-luna".into();
+    assert_eq!(settled_models(&settings, &catalog).unwrap().1, "openai-codex/gpt-6-luna");
+    settings.small_model = "fixture/summary".into();
+    let (_, small) = settled_models(&settings, &catalog).unwrap();
+    assert_eq!(small, "fixture/summary");
+    assert_eq!(reviewer_model(&settings, &small), small);
+    settings.reviewer_model = "fixture/review".into();
+    assert_eq!(reviewer_model(&settings, &small), "fixture/review");
+}
+
+#[test]
+fn explicit_goal_records_the_budget_and_evidence_and_wait_returns_running_status() {
+    let home = std::env::temp_dir().join(format!("agent-goal-and-wait-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let get = json!({"action":"get"});
+    assert_eq!(agent.goal_tool(&get, &mut |_| {}).unwrap(), "No goal.");
+    assert!(agent.goal_tool(&json!({"action":"create","objective":" "}), &mut |_| {}).is_err());
+    let create = json!({"action":"create","objective":"Check the invoice","token_budget":4000});
+    assert!(agent.goal_tool(&create, &mut |_| {}).is_err());
+    agent.asks = true;
+    let answer = |index| {
+        move |event| {
+            if let Event::Ask { questions, files, reply } = event {
+                assert!(files.is_none());
+                assert!(questions[0].question.contains("4000 tokens"));
+                reply.send((vec![Some(ask::Answer::Picked(index))], vec![])).unwrap();
+            }
+        }
+    };
+    assert!(agent.goal_tool(&create, &mut answer(0)).is_err());
+    assert!(agent.goal_tool(&create, &mut |_| {}).is_err());
+    assert_eq!(agent.goal_tool(&get, &mut |_| {}).unwrap(), "No goal.");
+    agent.goal_tool(&create, &mut answer(1)).unwrap();
+    assert!(agent.goal_tool(&json!({"action":"complete","evidence":" "}), &mut |_| {}).is_err());
+    assert_eq!(agent.goal_tool(&get, &mut |_| {}).unwrap(), "Goal (active): Check the invoice\nTokens used: 0 of 4000");
+    agent.goal_tool(&json!({"action":"complete","evidence":"Checked all 12 entries."}), &mut |_| {}).unwrap();
+    assert_eq!(
+        agent.goal_tool(&get, &mut |_| {}).unwrap(),
+        "Goal (complete): Check the invoice\nTokens used: 0 of 4000\nDecision source: acting model (self-reported)\nEvidence: Checked all 12 entries."
+    );
+    agent.subagents.lock().unwrap().list.push(Arc::new(subagent::scan_run()));
+    let running = agent.bg_wait(&json!({"timeout":0})).unwrap();
+    assert!(running.contains("scan (sa-1) running"), "{running}");
+    assert!(agent.bg_wait(&json!({"task_ids":["bt-1"],"timeout":0})).is_err());
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn bash_moves_only_after_approval_and_worktree_exit_protects_local_changes() {
+    let (home, cwd) = git_work("agent-bash-and-worktree");
+    let cwd = crate::process::canonicalize(cwd).unwrap();
+    let git = |dir: &Path, args: &[&str]| {
+        let out = crate::process::command("git").current_dir(dir).args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    git(&cwd, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    let head = git(&cwd, &["rev-parse", "HEAD"]);
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::Ask;
+    std::fs::create_dir(cwd.join("nested")).unwrap();
+    let change = json!({"command":"cd nested"});
+    assert!(agent.run_tool_with_checkpoint("1", "Bash", &change, &[], &mut |_| {}).unwrap().1);
+    assert_eq!(agent.cwd, cwd);
+    let mut approve = |event| {
+        if let Event::Permission { reply, .. } = event {
+            reply.send(Decision::Allow).unwrap();
+        }
+    };
+    assert!(!agent.run_tool_with_checkpoint("2", "Bash", &change, &[], &mut approve).unwrap().1);
+    assert_eq!(agent.cwd, cwd.join("nested"));
+    agent.cd("..", &mut approve).unwrap();
+    let remove = json!({"action":"remove"});
+    assert!(agent.exit_worktree(&remove, &mut approve).unwrap().contains("No active"));
+    agent.enter_worktree(&json!({"name":"invoice"}), &mut approve).unwrap();
+    let first = agent.cwd.clone();
+    assert_eq!(first, cwd.join(".agents/worktrees/invoice"));
+    assert_eq!(git(&first, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&first, &["branch", "--show-current"]), "worktree-invoice");
+    assert!(agent.enter_worktree(&json!({"name":"second"}), &mut approve).is_err());
+    std::fs::write(first.join("note"), "local").unwrap();
+    assert!(agent.exit_worktree(&remove, &mut approve).unwrap_err().contains("discard_changes"));
+    git(&first, &["add", "note"]);
+    git(&first, &["commit", "-q", "-m", "keep me"]);
+    assert!(agent.exit_worktree(&remove, &mut approve).unwrap_err().contains("discard_changes"));
+    let keep = json!({"action":"keep"});
+    agent.exit_worktree(&keep, &mut approve).unwrap();
+    assert_eq!(agent.cwd, cwd);
+    agent.enter_worktree(&json!({"path":first}), &mut approve).unwrap();
+    assert!(agent.exit_worktree(&remove, &mut approve).is_err());
+    agent.exit_worktree(&keep, &mut approve).unwrap();
+    git(&cwd, &["update-ref", "refs/remotes/origin/main", &head]);
+    git(&cwd, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    git(&cwd, &["commit", "-q", "--allow-empty", "-m", "local"]);
+    agent.enter_worktree(&json!({"name":"remote"}), &mut approve).unwrap();
+    assert_eq!(git(&agent.cwd, &["rev-parse", "HEAD"]), head);
+    std::fs::write(agent.cwd.join("scratch"), "changed").unwrap();
+    agent.exit_worktree(&json!({"action":"remove","discard_changes":true}), &mut approve).unwrap();
+    assert_eq!(agent.cwd, cwd);
+    assert!(!cwd.join(".agents/worktrees/remote").exists());
+    assert!(git(&cwd, &["branch", "--list", "worktree-remote"]).is_empty());
+    assert!(first.join("note").exists());
+    let outside = home.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    agent.move_to(outside, &mut approve).unwrap();
+    assert!(agent.enter_worktree(&json!({"name":"outside"}), &mut approve).is_err());
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn read_pages_anchored_rows_and_returns_the_image_as_a_block() {
+    let (home, cwd) = git_work("agent-read-window");
+    std::fs::write(cwd.join("rows"), format!("{}last\n", "line\n".repeat(2000))).unwrap();
+    std::fs::write(cwd.join("pixel.png"), crate::image::tests::PIXEL).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let mut read = |input| agent.run_call("r", "Read", &input, None, &mut |_| {}).unwrap();
+    let (_, page, failed) = read(json!({"file_path":"rows"}));
+    assert!(!failed && page.contains("Showing lines 1-2000 of 2001") && !page.contains("last"));
+    let offset = page.split_once("Use offset=").unwrap().1.split_whitespace().next().unwrap();
+    let (anchor, _) = page.lines().find(|line| line.ends_with("│line")).unwrap().split_once('│').unwrap();
+    assert_eq!(anchor.len(), 4);
+    assert!(anchor.bytes().all(|b| b.is_ascii_alphabetic()));
+    assert!(read(json!({"file_path":"rows","offset":offset})).1.contains("│last"));
+    for path in ["missing", "."] {
+        assert!(read(json!({"file_path":path})).2);
+    }
+    let (content, _, failed) = read(json!({"file_path":"pixel.png"}));
+    assert!(!failed);
+    assert_eq!(content[1]["type"], "image");
+    assert_eq!(content[1]["source"]["media_type"], "image/png");
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn fetch_rules_are_scoped_to_their_address() {
+    let (home, cwd) = git_work("agent-fetch-rules");
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::Ask;
+    agent.permission_rules.allow.push("WebFetch(https://docs.example.org/*)".into());
+    let mut ask = |url: &str| {
+        let mut asked = false;
+        assert!(
+            agent
+                .check_permission(None, "WebFetch", &json!({"url":url}), &[], &mut |event| {
+                    if let Event::Permission { reply, .. } = event {
+                        asked = true;
+                        reply.send(Decision::Allow).unwrap();
+                    }
+                })
+                .is_none()
+        );
+        asked
+    };
+    assert!(!ask("https://docs.example.org/tutorial"));
+    assert!(ask("https://other.example.org/tutorial"));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn skill_tool_only_expands_listed_scoped_and_enabled_plugin_skills() {
+    let home = std::env::temp_dir().join(format!("agent-skill-scopes-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let dir = home.join(".agents");
+    for (folder, extra) in [("skills/billing/check", ""), ("plugins/ledger/skills/check", ""), ("plugins/ledger/skills/manual", "disable-model-invocation: true\n")] {
+        let path = dir.join(folder);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("SKILL.md"), format!("---\ndescription: Check invoices\n{extra}---\n{folder} $ARGUMENTS")).unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("skills"), dir.join("skills/billing/loop")).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let load = |name| agent.skill(&json!({"skill":name, "args":"March"}));
+    assert!(load("billing:check").unwrap().contains("skills/billing/check March"));
+    assert!(load("ledger:check").unwrap().contains("plugins/ledger/skills/check March"));
+    for unknown in ["ledger:manual", "check", "help", "../billing/check"] {
+        assert!(load(unknown).unwrap_err().starts_with("Unknown skill:"));
+    }
+    std::fs::write(dir.join("settings.json"), r#"{"disabled_plugins":["ledger"]}"#).unwrap();
+    assert!(load("ledger:check").is_err());
+    assert!(load("billing:check").is_ok());
+    drop(agent);
     std::fs::remove_dir_all(&home).unwrap();
 }

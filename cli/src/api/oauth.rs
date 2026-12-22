@@ -128,6 +128,11 @@ pub fn refresh_codex(refresh: &str) -> Result<Tokens, String> {
 
 /// Waits on `listener` for the browser's redirect to `path` (ending in `?`) and returns its `code`.
 pub fn callback_code(listener: &TcpListener, path: &str, state: &str, abort: &AtomicBool) -> Result<String, String> {
+    callback_with_paste(listener, path, state, abort, None)
+}
+
+pub(crate) fn callback_with_paste(listener: &TcpListener, path: &str, state: &str, abort: &AtomicBool, paste: Option<&std::sync::mpsc::Receiver<String>>) -> Result<String, String> {
+    let expected = format!("http://127.0.0.1:{}{path}", listener.local_addr().map_err(|e| e.to_string())?.port());
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + LOGIN_TIMEOUT;
     loop {
@@ -136,6 +141,27 @@ pub fn callback_code(listener: &TcpListener, path: &str, state: &str, abort: &At
         }
         if Instant::now() > deadline {
             return Err("Login timed out.".into());
+        }
+        if let Some(rx) = paste {
+            match rx.try_recv() {
+                Ok(line) => {
+                    let query = line.strip_prefix(&expected).ok_or("The redirect does not match this login.")?;
+                    let pairs = parse_query(query);
+                    let values = |key: &str| pairs.iter().filter(|(k, _)| k == key).map(|(_, v)| v.as_str()).collect::<Vec<_>>();
+                    if values("state") != [state] || !values("error").is_empty() {
+                        return Err("Login failed or the authorization state did not match.".into());
+                    }
+                    let codes = values("code");
+                    if let [code] = codes.as_slice()
+                        && !code.is_empty()
+                    {
+                        return Ok((*code).into());
+                    }
+                    return Err("Missing authorization code.".into());
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("Login cancelled.".into()),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
         }
         let Ok((stream, _)) = listener.accept() else {
             std::thread::sleep(Duration::from_millis(100));

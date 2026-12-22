@@ -8,6 +8,8 @@ use super::render::{ACTIVE_TAB, BRIGHT, Line, MUTED, PLAIN, Style, span, wrap};
 use super::{OK, PERMISSION};
 use crate::tools::ask::{self, Answer, Question, TYPE_SOMETHING};
 
+mod uploads;
+
 const PREVIEW_LINES: usize = 8;
 
 /// The ask_user_question panel: one question at a time, then a review of all answers when there are several.
@@ -21,6 +23,7 @@ pub struct AskPanel {
     drafts: Vec<Draft>,
     /// Images pasted into any question's typed answer; `[Image #n]` refers to `images[n - 1]`.
     images: Vec<Value>,
+    uploads: Option<Box<uploads::Uploads>>,
 }
 
 /// Per-question input, kept while moving between questions.
@@ -34,7 +37,7 @@ struct Draft {
 impl AskPanel {
     pub fn new(questions: Vec<Question>, reply: Sender<(Vec<Option<Answer>>, Vec<Value>)>) -> AskPanel {
         let drafts = questions.iter().map(|_| Draft { row: 0, picked: Vec::new(), typed: Editor::new() }).collect();
-        AskPanel { answers: vec![None; questions.len()], questions, reply, current: 0, drafts, images: Vec::new() }
+        AskPanel { answers: vec![None; questions.len()], questions, reply, current: 0, drafts, images: Vec::new(), uploads: None }
     }
 
     pub fn first_question(&self) -> &str {
