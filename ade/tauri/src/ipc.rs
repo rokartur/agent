@@ -124,6 +124,11 @@ impl Sessions {
         }
     }
 
+    /// Whether something the session's agent said, such as the end of its turn, may not be in the log yet.
+    pub fn writes(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|live| !live.events.is_empty() || live.state.lock().unwrap().turn.open)
+    }
+
     /// Keep a CLI transcript in its live mirror. The bell needs only its most recent reply.
     pub(crate) fn activity_summary(&self, id: &str) -> Option<ade_core::activity::Summary> {
         let live = self.live.lock().unwrap().get(id)?.clone();
@@ -740,10 +745,18 @@ pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
 pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     let agent = agent(&live, &meta, &launch).await?;
+    set_on(&live, &agent, option, value, confirmed).await
+}
+
+/// `set_option` on the agent that runs in `live`, and on no later one of the session.
+async fn set_on(live: &Live, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
+    if live.events.is_closed() {
+        return Err("The active agent changed. Check the session and choose again.".into());
+    }
     let option = live.state.lock().unwrap().select_shown(&option, &value, confirmed.unwrap_or_default())?;
     let options = agent.set_option(&option, &value).await?;
     // A mode set through session/set_mode answers with nothing, so the picker shows the choice from here.
-    let options = if options.is_empty() && option.via_mode && !matches!(&*agent, Agent::Attach(_)) { event::with_mode(&live.state.lock().unwrap().options, &value) } else { options };
+    let options = if options.is_empty() && option.via_mode && !matches!(agent, Agent::Attach(_)) { event::with_mode(&live.state.lock().unwrap().options, &value) } else { options };
     if !options.is_empty() {
         let _ = live.events.send(Event::Config { options }).await;
     }
@@ -751,10 +764,14 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
 }
 
 /// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
-/// already. The caller has the user's yes for a permission mode.
-pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: String) -> Result<(), String> {
+/// already. The caller has the user's yes for a permission mode. The session must be `bot`'s: one that goes to another
+/// meanwhile gets a new agent, which this does not reach.
+pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str, value: String) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
-    agent(&live, &meta, &launch).await?;
+    if meta.bot != bot {
+        return Err("The session was given away meanwhile.".into());
+    }
+    let agent = agent(&live, &meta, &launch).await?;
     let word = match category {
         "thought_level" => "thinking level",
         "mode" => "permission mode",
@@ -773,7 +790,7 @@ pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: St
     if shown.current == value {
         return Ok(());
     }
-    set_option(app, id, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
+    set_on(&live, &agent, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]

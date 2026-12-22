@@ -21,7 +21,7 @@ To see what every bot says without the pointer, choose **Show bots as → Rows w
 
 The dot on a figure is blue for an unread result, amber for a question and red for an error. Work is a green bubble that types, or a green dot on a row, and a face at work glows. The figure shows the same: at work it turns into Agent's mark and flies, with a question it becomes a speech bubble, after an error a puddle. A new result makes it jump and smile, and a paused bot sleeps. At rest it blinks, looks around and follows the pointer with its eyes. With reduced motion it only takes the shape.
 
-Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session; **Undo** at the bottom of the sidebar takes it back. A bot with its own agent account takes the session, with its history, to that account. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
+Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session; **Undo** at the bottom of the sidebar takes it back. A bot with its own agent account takes the session, with its history, to that account, and the notice names it. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
 
 ## Make a bot
 

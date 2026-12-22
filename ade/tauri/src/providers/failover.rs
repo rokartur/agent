@@ -85,7 +85,8 @@ pub(super) fn switch_account(app: &AppHandle, id: &str, account: &str) -> Result
     let known = agents::known(&command).filter(|known| !known.home.is_empty());
     let known = known.ok_or_else(|| format!("{} keeps one login of its own, so it has no accounts here.", agents::name(&command)))?;
     if meta.account == account {
-        return Ok(());
+        // Said again, it is the user's own choice all the same.
+        return if crate::bots::account_chosen(&mut meta) { store.save_session(meta) } else { Ok(()) };
     }
     let listed = store.settings(Some(meta.project())).agents.get(known.name).is_some_and(|own| own.accounts.iter().any(|listed| listed == account));
     if !account.is_empty() && !listed {

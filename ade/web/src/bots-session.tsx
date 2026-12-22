@@ -96,7 +96,11 @@ export function SessionBot({ session, project }: { session: string; project: str
               ["", "Choose a bot"],
               ...ranked(view.bots, project).map((one) => [one.id, one.name] as [string, string]),
             ]}
-            onChange={(to) => to && give(to, "Its tools and memory come with the next message.")}
+            onChange={(to) => {
+              const account = view.bots.find((one) => one.id === to)?.account;
+              const under = account ? ` It goes on under the account ${account}, with its history.` : "";
+              if (to) give(to, `Its tools and memory come with the next message.${under}`);
+            }}
           />
         )}
         <Notices acts={acts} />
@@ -239,6 +243,7 @@ export function GiveSession({
   const [text, setText] = useState("");
   const bot = picked || (bots[0]?.id ?? "");
   const hand = how === "hand";
+  const account = hand && bots.find((one) => one.id === bot)?.account;
   const give = async () => {
     if (hand && (await acts.change({ type: "attach", session, bot })) === null) return;
     const job = hand ? { ...askAbout(session, bot, text), about: "", session } : askAbout(session, bot, text);
@@ -272,6 +277,7 @@ export function GiveSession({
               ]}
               onChange={setHow}
             />
+            {account && <p className="bots-quiet">It goes on under the account {account}, with its history.</p>}
             <Textarea
               label={hand ? "What to do next (optional)" : "What to do"}
               rows={4}

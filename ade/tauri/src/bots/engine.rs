@@ -218,14 +218,11 @@ const UNSET: &str = "bot_unset";
 /// Puts the session's agent on the bot's model, and a new session's also on its thinking level and permission mode: the
 /// user may have changed the pickers of one that ran before.
 pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), String> {
-    let of = || app.state::<Mutex<Store>>().lock().unwrap().session(session).filter(|meta| meta.bot == bot.id).ok_or("The session was given away meanwhile.".to_string());
-    let fresh = of()?.extra.get(UNSET) == Some(&true.into());
+    let fresh = app.state::<Mutex<Store>>().lock().unwrap().session(session).is_some_and(|meta| meta.extra.get(UNSET) == Some(&true.into()));
     // The model first: the levels are its own.
     for (category, value, wanted) in [("model", &bot.model, true), ("thought_level", &bot.effort, fresh), ("mode", &bot.mode, fresh)] {
         if wanted && !value.is_empty() {
-            // It is slow, and the settings of a bot are not for the session of another.
-            of()?;
-            ipc::choose(app.clone(), session.into(), category, value.clone()).await?;
+            ipc::choose(app.clone(), session.into(), &bot.id, category, value.clone()).await?;
         }
     }
     if fresh {
@@ -259,7 +256,7 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
     if !bots.sending.lock().unwrap().insert(job.id.clone()) {
         return;
     }
-    let author = super::Author { bot: bot.clone(), session: job.session.clone(), job: Some(job.id.clone()) };
+    let author = super::Author { bot: bot.clone(), session: job.session.clone(), job: Some(job.id.clone()), owner: bot.id.clone() };
     let (app, id, session, text) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone());
     tauri::async_runtime::spawn(async move {
         let sent = async {

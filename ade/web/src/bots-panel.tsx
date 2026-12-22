@@ -21,7 +21,7 @@ import {
 import { useNow } from "./automations-tasks";
 import { Carried, clearPicture, Face, Mark, Marked, Order, Talk, WithCard } from "./bots-faces";
 import { Figure } from "./bots-figure";
-import { changeBots, NEW_JOB, useBots, type Bot, type BotsView } from "./bots-ipc";
+import { changeBots, moveSession, NEW_JOB, useBots, type Bot, type BotsView } from "./bots-ipc";
 import {
   activeWork,
   age,
@@ -87,8 +87,8 @@ export function useBotsInList({
   /** The projects left out of the list. */
   hidden: ReadonlySet<string>;
   titleOf: (session: string) => string | undefined;
-  /** A session was dropped on a bot; `back` gives it to whom it belonged. */
-  onGiven: (bot: Bot, back: () => Promise<unknown>) => void;
+  /** A session was dropped on a bot; `back` gives it to whom it belonged. Each names the account it moved to. */
+  onGiven: (bot: Bot, account: string | null, back: () => Promise<string | null>) => void;
 }) {
   const bots = useBots(enabled);
   const view = enabled ? bots.data : undefined;
@@ -118,11 +118,15 @@ export function useBotsInList({
   };
   const save = (bot: Bot, patch: Partial<Bot>) => run(changeBots(client, { type: "save", bot: { ...bot, ...patch } }));
   const give = async (session: string, bot: Bot, face: Element | null) => {
-    let handoff = "";
-    const work = changeBots(client, { type: "attach", session, bot: bot.id }).then((made) => (handoff = made));
+    let given = { made: "", account: null as string | null };
+    const work = moveSession(client, { type: "attach", session, bot: bot.id }).then((moved) => (given = moved));
     if (!(await run(work))) return;
     react(face, "catch");
-    onGiven(bot, () => changeBots(client, { type: "hand_back", session, handoff }));
+    onGiven(
+      bot,
+      given.account,
+      async () => (await moveSession(client, { type: "hand_back", session, handoff: given.made })).account,
+    );
   };
 
   const menuFor = (bot: Bot, anchor: MenuAnchor) => {

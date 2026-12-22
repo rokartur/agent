@@ -885,7 +885,7 @@ impl Call<'_> {
         let id = format!("b{}", ipc::new_id());
         engine::make_session(self.app, &self.bot, &id, engine::Place { project: &project, worktree: self.flag("worktree"), beside: None }, &title, &links)?;
         block_on(engine::settle(self.app, &id, &self.bot)).map_err(|error| format!("The session \"{title}\" was made, but its message was not sent. {error}"))?;
-        self.prompt(&id, prompt);
+        self.prompt(&id, &self.bot.id, prompt);
         Ok(Done { result: json!({ "session": id, "message": id }), what: title, key })
     }
 
@@ -897,9 +897,10 @@ impl Call<'_> {
     }
 
     /// Sends on its own thread: the turn takes as long as it takes.
-    fn prompt(&self, session: &str, text: String) {
+    /// `owner` is the bot the session belongs to now.
+    fn prompt(&self, session: &str, owner: &str, text: String) {
         let (app, session) = (self.app.clone(), session.to_string());
-        let author = (!self.user).then(|| super::Author { bot: self.bot.clone(), session: self.meta.id.clone(), job: None });
+        let author = (!self.user).then(|| super::Author { bot: self.bot.clone(), session: self.meta.id.clone(), job: None, owner: owner.into() });
         tauri::async_runtime::spawn(async move {
             if let Err(error) = ipc::send_as(app, session, text, Vec::new(), author).await {
                 report(&error);
@@ -920,7 +921,7 @@ impl Call<'_> {
             return Err("A job works there, and only its messages go there. Cancel the job first.".into());
         }
         self.room_for_one()?;
-        self.prompt(&session.id, text.clone());
+        self.prompt(&session.id, &session.bot, text.clone());
         Ok(done(json!({ "message": "Sent. Read the session later for the answer." }), format!("{}: {text}", session.title)))
     }
 

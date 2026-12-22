@@ -362,17 +362,29 @@ export function Sidebar(props: Props) {
     query: view.query ?? "",
     hidden: leftOut,
     titleOf: (id) => rowById.get(id)?.title,
-    onGiven: (bot, back) =>
+    onGiven: (bot, account, back) => {
+      // The history goes to that login with the next message.
+      const under = (login: string) =>
+        `It goes on under ${login ? `the account ${login}` : "the default account"}, with its history.`;
+      const on = (login: string) => (login ? `on account ${login}` : "on the default account");
       setUndo({
         key: Date.now() + Math.random(),
-        summary: `Gave it to ${bot.name}`,
-        // Its history goes to that login with the next message.
-        message: `Gave the thread to ${bot.name}.${bot.account ? ` It goes on under the account ${bot.account}.` : ""}`,
+        summary: `Gave it to ${bot.name}${account === null ? "" : `, ${on(account)}`}`,
+        message: `Gave the thread to ${bot.name}.${account === null ? "" : ` ${under(account)}`}`,
+        line: account !== null,
         undo: async () => {
-          await back();
+          const login = await back();
+          if (login !== null)
+            setUndo({
+              key: Date.now() + Math.random(),
+              summary: `Undone, ${on(login)}`,
+              message: `Undone. ${under(login)}`,
+              line: true,
+            });
           await refresh();
         },
-      }),
+      });
+    },
   });
   const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
   // An archived bot has no row, so its sessions keep theirs.
@@ -1402,7 +1414,7 @@ export function Sidebar(props: Props) {
       registerSidebarCommand("thread.previous", () => step("previous")),
       registerSidebarCommand("thread.undo", () => {
         const entry = latest.current.undo;
-        if (!entry) return false;
+        if (!entry?.undo) return false;
         void entry.undo().then(() => setUndo((now) => (now?.key === entry.key ? null : now)));
         return true;
       }),

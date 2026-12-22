@@ -361,7 +361,12 @@ test("faces show who works, open a card, unfold their conversations and take a j
   await expect(owner, "its row in the project carries the bot").toBeVisible();
   const kept = () => readIndex(home).findLast((record) => record.id === "login")?.account ?? "";
   expect(kept(), "it works on the bot's account").toBe("work");
+  await expect(threads.getByText("Gave it to support, on account work")).toBeVisible();
+  await shot(page, "faces-given");
   await threads.getByRole("button", { name: "Undo" }).click();
+  await expect(threads.getByText("Undone, on the default account")).toBeVisible();
+  await shot(page, "faces-undone");
+  await expect(threads.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await expect.poll(async () => (await view(page)).sessions.find((one) => one.id === "login")).toBeUndefined();
   await expect(owner).toHaveCount(0);
   expect(kept(), "and on its own again").toBe("");

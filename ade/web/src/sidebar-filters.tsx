@@ -416,7 +416,14 @@ export function SelectionBar({
   );
 }
 
-export type UndoEntry = { key: number; summary: string; message: string; undo: () => Promise<void> };
+/** Without `undo` it only tells. `line` gives it a line of its own: beside the footer's buttons its text may have no room. */
+export type UndoEntry = {
+  key: number;
+  summary: string;
+  message: string;
+  line?: boolean;
+  undo?: () => Promise<void>;
+};
 
 /**
  * T3's undo notice in the footer: "Settled," or "Archived 3," beside Undo, for 5 s; screen readers hear the whole
@@ -432,28 +439,33 @@ export function UndoNotice({ entry, onDone }: { entry: UndoEntry | null; onDone:
     return () => clearTimeout(timer);
   }, [entry, onDone]);
   if (!entry) return <span className="sb-grow" />;
+  const { undo } = entry;
   return (
-    <div role="status" aria-label={entry.message} className="sb-undo">
-      <span className="sb-undo-text">{error ?? entry.summary}</span>
-      <button
-        type="button"
-        className="sb-undo-button"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          try {
-            await entry.undo();
-            onDone(entry.key);
-          } catch (reason) {
-            setError(`Undo failed: ${String(reason)}`);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <Icon name="undo-2" className="size-3.5" />
-        Undo
-      </button>
+    <div role="status" aria-label={entry.message} className="sb-undo" data-line={entry.line || !!error || undefined}>
+      <span className="sb-undo-text" title={entry.message}>
+        {error ?? entry.summary}
+      </span>
+      {undo && (
+        <button
+          type="button"
+          className="sb-undo-button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await undo();
+              onDone(entry.key);
+            } catch (reason) {
+              setError(`Undo failed: ${String(reason)}`);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Icon name="undo-2" className="size-3.5" />
+          Undo
+        </button>
+      )}
     </div>
   );
 }

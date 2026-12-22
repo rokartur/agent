@@ -902,6 +902,27 @@ export type Origin =
 /**  Read from what was done again and again. */
 "inferred";
 
+/**  What a change did. It is kept by now, so a view that cannot be read must not say otherwise: the page asks for it again. */
+export type Outcome = Outcome_Serialize | Outcome_Deserialize;
+
+/**  What a change did. It is kept by now, so a view that cannot be read must not say otherwise: the page asks for it again. */
+export type Outcome_Deserialize = {
+	view?: View_Deserialize | null,
+	/**  The id of what was made, or of the handoff that `HandBack` undoes. */
+	made: string,
+	/**  The account a session goes on under with its history, when its move changed that; empty for the agent's default. */
+	account?: string | null,
+};
+
+/**  What a change did. It is kept by now, so a view that cannot be read must not say otherwise: the page asks for it again. */
+export type Outcome_Serialize = {
+	view: View_Serialize | null,
+	/**  The id of what was made, or of the handoff that `HandBack` undoes. */
+	made: string,
+	/**  The account a session goes on under with its history, when its move changed that; empty for the agent's default. */
+	account: string | null,
+};
+
 export type Packages = Packages_Serialize | Packages_Deserialize;
 
 export type Packages_Deserialize = {
