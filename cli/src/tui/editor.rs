@@ -5,6 +5,8 @@ use std::ops::Range;
 
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
 const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
+/// Zero-width non-joiner and joiner.
+const JOINERS: [char; 2] = ['\u{200C}', '\u{200D}'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum VimMode {
@@ -603,13 +605,27 @@ impl Editor {
         let tag = before.strip_suffix(']').and_then(|rest| rest.rfind('[')).map(|at| &before[at..]);
         match tag {
             Some(tag) if !self.document && is_tag(tag) => tag.chars().count(),
-            _ => steps(before).last().map_or(1, |(step, _)| step.chars().count()),
+            _ => self.step_at(self.col - 1).0,
         }
     }
 
     /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else over one step.
     fn step_forward(&self) -> usize {
-        self.tag_ahead().unwrap_or_else(|| steps(&self.lines[self.row][self.byte_at(self.col)..]).first().map_or(1, |(step, _)| step.chars().count()))
+        self.tag_ahead().unwrap_or_else(|| self.step_at(self.col).1)
+    }
+
+    /// Chars from the cursor back to the start of the step that holds the char at `col`, and on to its end. The whole
+    /// line is cut into steps: a joiner cut off from the letter it joins would count as a hidden character.
+    fn step_at(&self, col: usize) -> (usize, usize) {
+        let mut start = 0;
+        for (step, _) in steps(&self.lines[self.row]) {
+            let end = start + step.chars().count();
+            if col < end {
+                return (self.col - start, end.saturating_sub(self.col));
+            }
+            start = end;
+        }
+        (1, 1)
     }
 
     /// Chars of the `[Image #n]` or paste tag starting at the cursor.
@@ -840,6 +856,8 @@ impl Editor {
             for (step, hidden) in steps(ghost) {
                 let w = step_width(step, hidden);
                 if used + w > room {
+                    // As in `wrap`: without its next letter a joiner would show as a code.
+                    shown.truncate(shown.trim_end_matches(JOINERS).len());
                     break;
                 }
                 used += w;
@@ -886,9 +904,12 @@ impl Editor {
             let mut after_space: Option<(usize, usize, usize)> = None;
             let mut col = 0;
             // An emoji of several code points, like 👨‍👩‍👧, is one step two columns wide.
-            for (step, hidden) in steps(line) {
+            let mut ahead = steps(line).into_iter().peekable();
+            while let Some((step, hidden)) = ahead.next() {
                 let w = step_width(step, hidden);
-                if used + w > room {
+                // A joiner goes to the next row with the letter it joins: alone at the end of this one it would show as a code.
+                let joined = if !hidden && used > 0 && step.ends_with(JOINERS) { ahead.peek().map_or(0, |&(next, hidden)| step_width(next, hidden)) } else { 0 };
+                if used + w + joined > room {
                     match after_space.take() {
                         Some((bytes, spot_count, width)) if step != " " => {
                             let word = current.split_off(bytes);
@@ -1141,6 +1162,27 @@ mod tests {
             editor.left();
             assert_eq!(super::super::render::take_cursor(&mut [vec![span(editor.field(None), PLAIN)]]).map(|(x, _)| x), Some(editor.render(40).1.0 - 2));
         }
+    }
+
+    #[test]
+    fn a_joiner_keeps_its_place_in_the_word_for_the_arrows_and_a_row_break() {
+        let mut editor = Editor::from_text("CPU\u{200C}ها");
+        let mut stops = Vec::new();
+        while editor.col > 0 {
+            editor.left();
+            stops.push(editor.col);
+        }
+        assert_eq!(stops, [5, 4, 2, 1, 0]);
+        while editor.col < 6 {
+            editor.right();
+            stops.push(editor.col);
+        }
+        assert_eq!(stops[5..], [1, 2, 4, 5, 6]);
+        let rows = |lines: &[Line]| lines.iter().map(|line| super::super::render::text_in(line, 0, usize::MAX)).collect::<Vec<_>>();
+        assert_eq!(rows(&editor.render(5).0), ["❯ CP", "  U\u{200C}ها", "  "], "the last row is the cursor's");
+        let mut empty = Editor::new();
+        empty.ghost = Some("CPU\u{200C}ها".into());
+        assert_eq!(rows(&empty.render(5).0), ["❯ CPU"]);
     }
 
     #[test]

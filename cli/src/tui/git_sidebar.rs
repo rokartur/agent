@@ -266,15 +266,20 @@ impl App {
             hidden::set_shown(codes);
             let change = file_diff(&checkout, &file);
             let lines = diff::diff_lines(&change);
-            let _ = events.send(Msg::GitDiff { checkout, change, lines });
+            let _ = events.send(Msg::GitDiff { checkout, change, lines, codes });
         });
     }
 
     /// A diff drawn off the UI thread: shown when it is still the selected file and nothing else took the main area.
-    pub(super) fn git_diff_drawn(&mut self, checkout: PathBuf, change: FileChange, lines: Vec<Line>) {
+    pub(super) fn git_diff_drawn(&mut self, checkout: PathBuf, change: FileChange, lines: Vec<Line>, codes: bool) {
         let Some((showing, file)) = &self.git_sidebar.showing else { return };
         if *showing != checkout || file.path != change.path {
             return;
+        }
+        // The setting changed while it was drawn.
+        if codes != hidden::are_shown() {
+            let file = file.clone();
+            return self.request_git_diff(checkout, file);
         }
         match self.panel.as_mut() {
             Some(Panel::Diff { files, lines: shown, .. }) if files[0].path == change.path => {
@@ -490,6 +495,14 @@ mod tests {
             let Ok(Msg::GitDiff { lines, .. }) = drawn.recv_timeout(Duration::from_secs(30)) else { panic!("the diff never came") };
             assert!(lines.iter().any(|line| text_in(line, 0, usize::MAX).ends_with(code)), "{lines:?}");
         }
+        // Drawn with the codes and back once they are off: drawn again instead of shown.
+        let file = Changed { path: "a.txt".into(), status: "??".into(), lines: None };
+        app.git_sidebar.showing = Some((home.clone(), file.clone()));
+        app.settings.show_hidden_characters = false;
+        app.frame(80, 20);
+        app.git_diff_drawn(home.clone(), file_diff(&home, &file), Vec::new(), true);
+        assert!(app.panel.is_none());
+        assert!(matches!(drawn.recv_timeout(Duration::from_secs(30)), Ok(Msg::GitDiff { codes: false, .. })));
         std::fs::remove_dir_all(&home).ok();
     }
 

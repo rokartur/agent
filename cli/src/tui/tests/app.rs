@@ -601,7 +601,7 @@ fn hidden_characters_are_shown_and_copied_as_codes_until_the_setting_or_a_termin
 fn an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_preview() {
     let home = std::env::temp_dir().join(format!("agent-tui-hidden-image-{}", std::process::id()));
     let mut app = test_app(&home);
-    let tag = "[Image #1] /tmp/\u{200E}WhatsApp.png".to_string();
+    let tag = "[Image #1] /tmp/\u{200E}Whats\u{2}App.png".to_string();
     let asset = thumbnails::ThumbnailAsset { id: 7, path: None, png_base64: Some(String::new()), dimensions: Some((8, 8)) };
     app.attached_images.insert(tag.clone(), asset);
     // Moves the row below the status column in the corner.
@@ -1314,12 +1314,12 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
     let change = |diff: &str| FileChange { path: "src/main.rs".into(), diff: diff.into() };
-    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+b\n"), Vec::new());
+    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+b\n"), Vec::new(), true);
     assert!(matches!(&app.panel, Some(Panel::Diff { files, .. }) if files[0].path == "src/main.rs"));
     if let Some(Panel::Diff { scroll, .. }) = app.panel.as_mut() {
         *scroll = 1;
     }
-    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+c\n"), Vec::new());
+    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+c\n"), Vec::new(), true);
     assert!(matches!(&app.panel, Some(Panel::Diff { files, scroll: 1, .. }) if files[0].diff.contains("+c")), "a refresh keeps the scroll");
     let other = git_sidebar::Changed { path: "README.md".into(), status: "??".into(), lines: None };
     app.git_sidebar_read(vec![checkout("main", vec![other, file.clone()]), checkout("feat", Vec::new())]);

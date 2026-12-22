@@ -30,7 +30,7 @@ pub struct ThumbnailAsset {
 pub fn attached_in<'a>(images: &'a HashMap<String, ThumbnailAsset>, row: &super::render::Line) -> Option<(&'a String, &'a ThumbnailAsset)> {
     let row: String = row.iter().map(|s| s.text.as_str()).collect();
     let shown = row.trim().strip_prefix("⎿ ")?;
-    images.iter().find(|(tag, _)| super::hidden::reveal(tag).as_deref().unwrap_or(tag) == shown)
+    images.iter().find(|(tag, _)| super::render::span(tag.as_str(), super::render::PLAIN).text == shown)
 }
 
 /// One Kitty graphics placement to draw on the current frame.

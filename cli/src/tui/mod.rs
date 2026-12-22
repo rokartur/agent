@@ -269,6 +269,8 @@ enum Msg {
         checkout: PathBuf,
         change: FileChange,
         lines: Vec<Line>,
+        /// Whether hidden characters show as codes in `lines`.
+        codes: bool,
     },
     /// The rules of a newly picked ponytail or caveman level finished downloading.
     ModesFetched(Result<(), String>),

@@ -294,7 +294,7 @@ impl App {
                     self.git_sidebar_read(checkouts);
                 }
             }
-            Msg::GitDiff { checkout, change, lines } => self.git_diff_drawn(checkout, change, lines),
+            Msg::GitDiff { checkout, change, lines, codes } => self.git_diff_drawn(checkout, change, lines, codes),
             Msg::WorktreeRemoved(path, result) => match result {
                 Ok(()) => {
                     self.git_due = Some(Instant::now());
