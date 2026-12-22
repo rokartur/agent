@@ -120,6 +120,9 @@ main header button[aria-pressed="true"] {
   --content-width: min(46rem, calc(100% - var(--content-gutter) * 2));
 }
 .chat-body[data-empty="true"] {
+  /* The background is laid under the rest of the chat, and over the ground of the pane. */
+  position: relative;
+  isolation: isolate;
   justify-content: center;
   padding-bottom: min(100px, max(0px, 100cqh - 340px));
 }
@@ -127,6 +130,43 @@ main header button[aria-pressed="true"] {
   flex: 0 0 auto;
 }
 .chat-body[data-empty="true"] .transcript > :not(.welcome) {
+  display: none;
+}
+/* The picture behind an empty session (backdrop.tsx). Where the text and the composer are it is dimmed so far that muted
+   text still has 4.5:1 on a solid part of it in ADE's dark theme. */
+.chat-backdrop {
+  --from: calc(50% - var(--content-width, 28rem) / 2);
+  --to: calc(50% + var(--content-width, 28rem) / 2);
+  /* The picture comes up in the margin beside the text, and only part of the way in one too narrow for that. */
+  --rise: clamp(80px, 50% - var(--content-width, 28rem) / 2, 160px);
+  --dimmed: rgb(0 0 0 / 22%);
+  position: absolute;
+  inset: 0;
+  /* It also goes under the thread details, which the text beside them leaves room for. */
+  inset-inline-end: calc(-1 * var(--chat-inset, 0px));
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--foreground);
+  mask-image: linear-gradient(
+    to right,
+    black calc(var(--from) - var(--rise)),
+    var(--dimmed) var(--from) var(--to),
+    black calc(var(--to) + var(--rise))
+  );
+  /* As wide as the chat without that room, so it is centered on the text. There it starts over, from an edge like the
+     one it ends with. */
+  mask-size: calc(100% - var(--chat-inset, 0px)) 100%;
+}
+:is(.chat-backdrop, .appearance-backdrop-picture) canvas {
+  max-width: none;
+  image-rendering: pixelated;
+}
+/* Dark dots on a light page weigh more than light ones on a dark page. */
+:root[data-theme="light"] :is(.chat-backdrop, .appearance-backdrop-picture) canvas {
+  opacity: 0.5;
+}
+:root:is([data-high-contrast="true"], [data-forced-colors="true"]) .chat-backdrop {
   display: none;
 }
 .welcome {

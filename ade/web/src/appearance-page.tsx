@@ -6,6 +6,7 @@
 // font rows turn "Separate fonts" on, since they are only there with it.
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BackdropCards } from "./appearance-backdrops";
 import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
 import { appearanceStore, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
@@ -355,6 +356,27 @@ export function AppearancePage({
               say={say}
             />
           )}
+
+          <Section title="New session background" id={ROWS.backdrop}>
+            <div className="appearance-row" data-stack="true">
+              <span className="min-w-0 text-sm text-secondary">
+                {effective.highContrast || effective.forcedColors
+                  ? "High contrast is on, so an empty session stays plain whatever is chosen here."
+                  : "What an empty session shows until its first message."}
+              </span>
+            </div>
+            <BackdropCards
+              current={state.settings.backdrop}
+              choose={(backdrop, name) => {
+                set({ backdrop });
+                say(
+                  backdrop === "none"
+                    ? "New sessions have no background."
+                    : `${name} is the background of new sessions.`,
+                );
+              }}
+            />
+          </Section>
 
           <Section title="Layout and motion">
             <Row id={ROWS.chatWidth} title="Chat width" description="How wide the conversation and the composer are.">

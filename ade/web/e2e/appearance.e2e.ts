@@ -557,6 +557,126 @@ test.describe("layout", () => {
     expect(await attr(page, "data-shared-panel-width")).toBe("true");
   });
 
+  test("session background: a picture behind an empty session, chosen by pointer and by keyboard, painted in the theme's text color, kept, and gone when none is chosen", async ({
+    session,
+  }) => {
+    let { page } = session;
+    const picture = () => thread(page).locator(".chat-backdrop canvas");
+    const option = (name: string) =>
+      appearance(page)
+        .getByRole("radiogroup", { name: "New session background" })
+        .getByRole("radio", { name, exact: true });
+    /** The color of the lit cells, how many there are, and the size of one cell in pixels of the display. */
+    const painted = () =>
+      picture().evaluate((node) => {
+        const canvas = node as HTMLCanvasElement;
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+        const colors = new Set<string>();
+        let lit = 0;
+        for (let at = 0; at < data.length; at += 4) {
+          if (!data[at + 3]) continue;
+          lit++;
+          if (data[at + 3] === 255) colors.add([data[at], data[at + 1], data[at + 2]].join());
+        }
+        const box = canvas.getBoundingClientRect();
+        const pane = canvas.parentElement!.getBoundingClientRect();
+        return {
+          lit,
+          colors: [...colors],
+          cell: (box.width / canvas.width) * devicePixelRatio,
+          covers: box.right >= pane.right - 0.5 && box.bottom >= pane.bottom - 0.5,
+        };
+      });
+    // As shipped, and before anything is saved, the horizon is there.
+    await expect(option("Horizon")).toHaveAttribute("aria-checked", "true");
+    await expect(thread(page).locator(".chat-backdrop")).toHaveAttribute("data-backdrop", "horizon");
+    await expect.poll(async () => (await painted()).lit).toBeGreaterThan(1000);
+    const horizon = await painted();
+    expect(horizon.covers).toBe(true);
+    expect(horizon.cell).toBeCloseTo(Math.round(horizon.cell), 3);
+    // Every card shows its picture.
+    for (const canvas of await appearance(page).locator(".appearance-backdrop canvas").all())
+      await expect.poll(() => canvas.evaluate((node) => (node as HTMLCanvasElement).width)).toBeGreaterThan(0);
+
+    // The arrows move along the cards, and the card is chosen where they stop.
+    await option("Horizon").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(option("Eclipse")).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(option("Eclipse")).toHaveAttribute("aria-checked", "true");
+    expect((await saved(page))?.settings.backdrop).toBe("eclipse");
+    await expect.poll(async () => (await painted()).lit).not.toBe(horizon.lit);
+
+    // The picture is in the color of the text: light on a dark page, dark on a light one.
+    await choose(page, "Color scheme", "Dark");
+    await expect.poll(async () => (await painted()).colors.map((color) => parseInt(color) > 200)).toEqual([true]);
+    await choose(page, "Color scheme", "Light");
+    await expect.poll(async () => (await painted()).colors.map((color) => parseInt(color) < 60)).toEqual([true]);
+    // High contrast leaves the page plain.
+    await choose(page, "High contrast", "On");
+    await expect(thread(page).locator(".chat-backdrop")).toBeHidden();
+    await choose(page, "High contrast", "System");
+
+    await option("Moon").click();
+    page = await session.restart();
+    await expect(option("Moon")).toHaveAttribute("aria-checked", "true");
+    await expect(thread(page).locator(".chat-backdrop")).toHaveAttribute("data-backdrop", "moon");
+    await option("None").click();
+    await expect(thread(page).locator(".chat-backdrop")).toHaveCount(0);
+    await appearance(page).getByRole("button", { name: "Undo" }).click();
+    await expect(thread(page).locator(".chat-backdrop")).toHaveAttribute("data-backdrop", "moon");
+  });
+
+  test("session background: it goes to both edges of the pane, under the thread details too, and leaves with the first message", async ({
+    session,
+  }) => {
+    const { page } = session;
+    await session.leave();
+    const cdp = await page.context().newCDPSession(page);
+    const backdrop = thread(page).locator(".chat-backdrop");
+    const sides = (locator: Locator) =>
+      locator.evaluate((node) => {
+        const { left, right, top, bottom } = node.getBoundingClientRect();
+        return { left, right, top, bottom };
+      });
+    /** How far the text is moved from the middle of the pane, to leave room for the details beside it. */
+    const moved = async () => {
+      const [pane, text] = [await sides(thread(page)), await sides(prompt(page))];
+      return Math.abs(pane.left + pane.right - text.left - text.right) / 2;
+    };
+    try {
+      for (const width of [800, 1440]) {
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+        if (width === 1440) {
+          const panel = page.getByRole("button", { name: "Right panel", exact: true });
+          if ((await panel.getAttribute("aria-pressed")) === "true") await panel.click();
+          await expect(page.getByRole("region", { name: "Thread details", exact: true })).toBeVisible();
+          await expect.poll(moved, { message: "the details are beside the text" }).toBeGreaterThan(5);
+        }
+        await expect.poll(async () => await sides(backdrop)).toEqual(await sides(thread(page)));
+        // The picture is drawn anew for the size.
+        await expect
+          .poll(async () => {
+            const [pane, picture] = [await sides(backdrop), await sides(backdrop.locator("canvas"))];
+            return [picture.right - pane.right, picture.bottom - pane.bottom].every((over) => over >= 0 && over < 2);
+          })
+          .toBe(true);
+      }
+    } finally {
+      await cdp.send("Emulation.clearDeviceMetricsOverride");
+    }
+    await prompt(page).fill("hello");
+    await prompt(page).press("Enter");
+    await expect(thread(page).getByText("Every answer received.")).toBeVisible();
+    await expect(backdrop).toHaveCount(0);
+  });
+
   test("composer context: off as shipped and behind Advanced, switched by pointer and by keyboard, undone, kept and reset", async ({
     session,
   }) => {

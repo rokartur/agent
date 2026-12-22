@@ -216,6 +216,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("transparent transparency solid menus dialogs composer")],
       },
       {
+        id: "new-session-background",
+        title: msg("New session background"),
+        searchTerms: [msg("backdrop wallpaper picture empty chat thread dither horizon space")],
+      },
+      {
         id: "interface-font",
         title: msg("Interface font"),
         searchTerms: [msg("typography family size system sans")],

@@ -1,6 +1,7 @@
 // The appearance settings (T3-143, T3-144) as plain data: what they may hold, how they are stored, and what they
 // become on the document. Nothing here touches the DOM, so it is tested without one; appearance-apply.ts writes it.
 import { DEFAULT_THEME_ID, cleanStoredTheme, THEME_LIMITS, type Theme } from "./appearance-themes";
+import { SCENE_IDS, type SceneId } from "./backdrops";
 
 export const STORAGE_KEY = "agent.appearance.v1";
 export const STORAGE_VERSION = 1;
@@ -9,6 +10,8 @@ export type ColorScheme = "system" | "light" | "dark";
 export type ChatWidth = "comfortable" | "wide" | "full";
 export type EnvironmentIdentification = "artwork" | "pill" | "none";
 export type Forced = "system" | "on";
+/** The picture behind an empty session, or none. */
+export type Backdrop = SceneId | "none";
 
 export type Settings = {
   scheme: ColorScheme;
@@ -19,6 +22,7 @@ export type Settings = {
   contrast: number;
   /** 40-100: how much of a menu or panel surface is paint rather than see-through. */
   glass: number;
+  backdrop: Backdrop;
   chatWidth: ChatWidth;
   htmlPreviewWidth: "chat" | "wide" | "full";
   sharedPanelWidth: boolean;
@@ -50,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   darkTheme: DEFAULT_THEME_ID,
   contrast: 100,
   glass: 80,
+  backdrop: "horizon",
   chatWidth: "comfortable",
   htmlPreviewWidth: "chat",
   sharedPanelWidth: false,
@@ -139,6 +144,7 @@ export function normalizeSettings(raw: unknown): Settings {
     darkTheme: themeId(own.darkTheme, d.darkTheme),
     contrast: d.contrast,
     glass: d.glass,
+    backdrop: oneOf(own.backdrop, ["none", ...SCENE_IDS], d.backdrop),
     htmlPreviewWidth: oneOf(own.htmlPreviewWidth, ["chat", "wide", "full"], d.htmlPreviewWidth),
     chatWidth: oneOf(own.chatWidth, ["comfortable", "wide", "full"], d.chatWidth),
     sharedPanelWidth: bool(own.sharedPanelWidth, d.sharedPanelWidth),
@@ -593,13 +599,14 @@ export function terminalFontOf(settings: Settings): { family: string; size: numb
 
 /**
  * The rows of the appearance page by the ids a link or a settings search result names them with: the ids T3 Code's
- * settings search has for the same settings.
+ * settings search has for the same settings, and our own for the background, which it has none for.
  */
 export const ROWS = {
   scheme: "color-scheme",
   themes: "theme",
   contrast: "setting-appearance-contrast",
   glass: "setting-glass-opacity",
+  backdrop: "new-session-background",
   chatWidth: "chat-width",
   htmlPreviewWidth: "html-preview-width",
   sharedPanelWidth: "shared-panel-width",
