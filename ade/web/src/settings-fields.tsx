@@ -17,7 +17,7 @@ import { Switch } from "@rokartur/ui/switch";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "./internationalization";
 import type { SettingField, SettingsView } from "./ipc";
-import { fieldInheritance } from "./settings-inheritance";
+import { fieldInheritance, type FieldInheritance } from "./settings-inheritance";
 import { AdvancedSettings, SettingResetButton, SettingsGroup, SettingsRow } from "./settings-layout";
 import { SettingInheritance } from "./settings-scope";
 import { fieldAnchor, isAdvancedField, isReplacedField } from "./settings-sections";
@@ -30,13 +30,14 @@ export interface GeneratedFieldsProps {
   /** The same keys read at device scope, under a project's own. */
   readonly device?: readonly SettingField[];
   /** The same keys read for the chat's project, while the page shows this device. */
+  readonly projects?: ReadonlyMap<string, FieldInheritance["overriddenBy"]>;
   readonly overrides?: readonly SettingField[];
   readonly set: (field: SettingField, value: unknown) => void;
   readonly type: (field: SettingField, typed: string) => Promise<boolean>;
   /** Drops the project's own value of a key. */
   readonly resetOverride: (field: SettingField) => void;
   /** Shows a key at the project's scope. */
-  readonly openProject: (field: SettingField) => void;
+  readonly openProject: (field: SettingField, path?: string) => void;
 }
 
 const samePath = (path: readonly string[]) => (field: SettingField) => field.path.join("\n") === path.join("\n");
@@ -56,11 +57,12 @@ export function GeneratedFields(props: GeneratedFieldsProps) {
       scope={props.scope}
       projectName={props.projectName}
       device={props.device?.find(samePath(field.path))}
+      projects={props.projects?.get(JSON.stringify(field.path))}
       override={props.overrides?.find(samePath(field.path))}
       set={(value) => props.set(field, value)}
       type={(typed) => props.type(field, typed)}
       resetOverride={() => props.resetOverride(field)}
-      openProject={() => props.openProject(field)}
+      openProject={(path) => props.openProject(field, path)}
     />
   );
   return (
@@ -81,6 +83,7 @@ function GeneratedRow({
   projectName,
   device,
   override,
+  projects,
   set,
   type,
   resetOverride,
@@ -91,17 +94,18 @@ function GeneratedRow({
   projectName?: string;
   device?: SettingField;
   override?: SettingField;
+  projects?: FieldInheritance["overriddenBy"];
   set: (value: unknown) => void;
   type: (typed: string) => Promise<boolean>;
   resetOverride: () => void;
-  openProject: () => void;
+  openProject: (path?: string) => void;
 }) {
   const t = useTranslation();
   const titleId = useId();
   const statusId = useId();
-  const inheritance = fieldInheritance({ scope, project: projectName, field, device, override });
+  const inheritance = fieldInheritance({ scope, project: projectName, field, device, override, projects });
   // The value of a list, a map or the environment needs the row's whole width.
-  const wide = field.path[0] === "env" || isAdvancedField(field);
+  const wide = field.path[0] === "defaultProjectScripts" || field.path[0] === "env" || isAdvancedField(field);
   let control: ReactNode;
   if (field.kind === "switch")
     control = (
@@ -162,6 +166,22 @@ function GeneratedRow({
       }
       control={wide ? undefined : control}
     >
+      {field.path[0] === "defaultProjectScripts" && (
+        <p className="text-sm text-secondary">
+          Set up to 50 actions as a JSON array. Project actions here override device defaults, then t3.json. Leave empty
+          to inherit or enter [] to disable inherited scripts. Automatic setup needs Full access and approval.
+        </p>
+      )}
+      {field.path.join(".") === "worktree.branchNamingMode" && (
+        <p className="text-sm text-secondary">
+          {t(
+            "Manual keeps the original branch. Static uses up to five words from the first request with the branch name prefix (default t3). Semantic asks the model for a matching prefix. Custom uses your instructions. Both can cost an extra model call and fall back to Static.",
+          )}{" "}
+          {t(
+            "Automatic names can expose request text in Git. They apply after the first successful turn in a new, unpushed local worktree. Private chats are excluded. Only your settings can enable this.",
+          )}
+        </p>
+      )}
       {wide ? control : undefined}
     </SettingsRow>
   );
@@ -204,6 +224,27 @@ function TextField({
     if (Number.isNaN(parsed) || parsed < 0) return setDraft(stored);
     set(field.kind === "whole" ? Math.round(parsed) : parsed);
   };
+  if (field.path[0] === "defaultProjectScripts")
+    return (
+      <textarea
+        className="min-h-24 w-full rounded-md border border-border p-2 font-mono text-xs"
+        aria-label={field.label}
+        aria-describedby={describedBy}
+        spellCheck={false}
+        placeholder={'[{"name":"Build","command":"bun run build","icon":"build"}]'}
+        value={draft}
+        disabled={field.locked}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && draft !== stored) {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(stored);
+          }
+        }}
+      />
+    );
   return (
     <div className={number ? "settings-field-number" : "settings-field-text"}>
       <Input

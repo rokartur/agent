@@ -3,10 +3,19 @@
 // this small router keeps the device's routes typed without a second registration.
 import { useSyncExternalStore } from "react";
 
-export type SettingsPage = "connection" | "keyboard" | "appearance" | "storage" | "widgets" | "diagnostics" | "about";
+export type SettingsPage =
+  | "connection"
+  | "keyboard"
+  | "voice"
+  | "appearance"
+  | "storage"
+  | "widgets"
+  | "diagnostics"
+  | "about";
 export const SETTINGS_PAGES: SettingsPage[] = [
   "connection",
   "keyboard",
+  "voice",
   "appearance",
   "storage",
   "widgets",

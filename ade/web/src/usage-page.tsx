@@ -1,3 +1,5 @@
+import { UsageCredits } from "./usage-credits";
+import { QuotaLimits } from "./usage-quota";
 // Usage: what the Agent CLI and the agents run here spent over a window, read from their own journals and logs. Cost and
 // Tokens show the period; Limits shows what agents last reported about their windows. Nothing here is estimated from
 // anything but a record: a request with no price counts its tokens and is shown as unpriced, never as $0.
@@ -22,6 +24,7 @@ import { Icon } from "./icon";
 import { AccessButton, AccessNotice, UsageAccessDialog, UsageAccessQuestion, useUsageAccess } from "./usage-access";
 import { UsageChart } from "./usage-chart";
 import { ModelDialog, PricesDialog, ShareBar, tokenSegments } from "./usage-dialogs";
+import { platformContext } from "./keys-context";
 import { usageLimits, usageSummary } from "./usage-ipc";
 import { LimitsView } from "./usage-limits";
 import { ProviderMark } from "./usage-mark";
@@ -41,6 +44,10 @@ import {
   providerLabel,
   providerSlot,
   readPreferences,
+  readAliases,
+  resolveAliases,
+  saveAliases,
+  type ModelAliases,
   readPrices,
   resolveShortcut,
   savePreferences,
@@ -69,6 +76,8 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
   const root = useRef<HTMLElement>(null);
   const [preferences, setPreferences] = useState(() => readPreferences());
   const [prices, setPrices] = useState<PriceOverrides>(() => readPrices());
+  const [aliases, setAliases] = useState(() => readAliases());
+  const targets = useMemo(() => resolveAliases(aliases), [aliases]);
   const [clock, setClock] = useState(() => Date.now());
   const [view, setView] = useState<Breakdown>("model");
   const [model, setModel] = useState<string | null>(null);
@@ -102,8 +111,8 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
   const span = useMemo(() => makeWindow(windowDays, minute * 60_000), [windowDays, minute]);
   const periods = span.edges.length - 1;
   const summary = useQuery({
-    queryKey: ["usage", span.timeZone, windowDays, span.edges[0], span.edges[periods]],
-    queryFn: () => usageSummary(span.edges),
+    queryKey: ["usage", span.timeZone, windowDays, span.edges[0], span.edges[periods], targets, prices],
+    queryFn: () => usageSummary(span.edges, targets, prices),
     enabled: metric !== "limits" && ready,
     staleTime: 30_000,
     refetchInterval: 60_000,
@@ -133,6 +142,7 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
   const refresh = useCallback(() => {
     if (busy) return;
     setClock(Date.now());
+    if (metric === "limits") void client.invalidateQueries({ queryKey: ["quota-read"] });
     // The answers too: another window may have changed them.
     void client.invalidateQueries({ queryKey: ["usage-access"] });
     void client.invalidateQueries({ queryKey: [metric === "limits" ? "usage-limits" : "usage"] });
@@ -146,6 +156,8 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
       const shortcut = resolveShortcut(
         {
           key: event.key,
+          code: event.code,
+          mac: platformContext().isMac,
           metaKey: event.metaKey,
           ctrlKey: event.ctrlKey,
           altKey: event.altKey,
@@ -175,7 +187,9 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
     else next.add(provider);
     update({ hiddenProviders: [...next].sort() });
   };
-  const savePrice = (next: PriceOverrides) => {
+  const savePrice = (next: PriceOverrides, mapping: ModelAliases) => {
+    saveAliases(mapping);
+    setAliases(mapping);
     savePrices(next);
     setPrices(next);
     setPricing(null);
@@ -268,6 +282,11 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
                 onChange={(value) => update({ metric: value as Metric })}
               />
             </div>
+            {metric !== "limits" && merged ? (
+              <Button variant="ghost" size="sm" onClick={() => setPricing({})}>
+                Model prices
+              </Button>
+            ) : null}
             {access ? <AccessButton onClick={() => setManaging(true)} /> : null}
             <Button
               variant="secondary"
@@ -300,16 +319,20 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
             onAnswer={(choices) => saveAccess.mutate(choices)}
           />
         ) : metric === "limits" ? (
-          limits.data ? (
-            <>
-              {limits.isError ? <Failure text={failureText(limits.error, "limits")} onRetry={refresh} kept /> : null}
-              <LimitsView limits={limits.data} now={clock} openSession={openSession} />
-            </>
-          ) : limits.isError ? (
-            <Unreadable text={failureText(limits.error, "limits")} onRetry={refresh} />
-          ) : (
-            <SkeletonPlaceholder lines={6} label="Loading limits" />
-          )
+          <>
+            <QuotaLimits />
+            <UsageCredits />
+            {limits.data ? (
+              <>
+                {limits.isError ? <Failure text={failureText(limits.error, "limits")} onRetry={refresh} kept /> : null}
+                <LimitsView limits={limits.data} now={clock} openSession={openSession} />
+              </>
+            ) : limits.isError ? (
+              <Unreadable text={failureText(limits.error, "limits")} onRetry={refresh} />
+            ) : (
+              <SkeletonPlaceholder lines={6} label="Loading limits" />
+            )}
+          </>
         ) : summary.data && merged && everything ? (
           <>
             {summary.isError ? <Failure text={failureText(summary.error, "usage")} onRetry={refresh} kept /> : null}
@@ -354,7 +377,8 @@ export function UsagePage({ close, openSession }: { close: () => void; openSessi
       ) : null}
       {pricing && merged ? (
         <PricesDialog
-          models={merged.models}
+          models={everything?.models ?? merged.models}
+          aliases={aliases}
           prices={prices}
           initial={pricing.initial}
           onSave={savePrice}
@@ -620,7 +644,10 @@ function Overview({
         <Total label="Cached input" value={formatTokens(totals.tokens.cached_input)} />
         <Total label="Cache writes" value={formatTokens(totals.tokens.cache_creation)} />
         <Total label="Output" value={formatTokens(totals.tokens.output)} />
-        <Total label="Cache savings" value={totals.savingsUsd > 0 ? formatUsd(totals.savingsUsd) : "None known"} />
+        <Total
+          label="Cache savings"
+          value={totals.savingsUsd === null ? "Unavailable" : formatUsd(totals.savingsUsd)}
+        />
       </dl>
 
       {shown === "tokens" ? (

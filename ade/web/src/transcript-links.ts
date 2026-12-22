@@ -59,3 +59,18 @@ export function clickTarget(href: string) {
   if (kind === "blocked" || kind === "anchor") return null;
   return kind === "web" ? webUrl(href) : href.trim();
 }
+
+/** Plain command output preserves all punctuation. Match the terminal's split_link boundaries. */
+export function panelLinks(text: string) {
+  const links: { start: number; url: string }[] = [];
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/g)) {
+    const raw = match[0];
+    let closing = 0;
+    for (const char of raw) closing += char === ")" ? 1 : char === "(" ? -1 : 0;
+    let end = raw.length;
+    while (end && (".,;:!?".includes(raw[end - 1]) || (raw[end - 1] === ")" && closing-- > 0))) end--;
+    const url = raw.slice(0, end);
+    if (URL.canParse(url)) links.push({ start: match.index, url });
+  }
+  return links;
+}

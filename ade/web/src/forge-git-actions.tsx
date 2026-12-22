@@ -1,3 +1,4 @@
+import { publishHosts } from "./forge-offers";
 // Git actions for a session's checkout (T3-123, T3-125): initialise, commit the chosen files, push, pull, a new
 // branch, publish a local repository and open a pull request. Rust decides what needs a question first (a commit or
 // push on the default branch, a publish) and the bar here asks it; a running push can be cancelled.
@@ -5,8 +6,8 @@ import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { useGitFetchRepeat } from "./background-probe";
+import { useEffect, useRef, useState } from "react";
+import { useBackgroundRepeat } from "./background-probe";
 import {
   forgeGit,
   forgeGitCancel,
@@ -47,18 +48,25 @@ export function gitSummary(status: ForgeGitStatus) {
   return [where, ...apart, status.files.length > 0 && changed, remote].filter(Boolean).join(" · ");
 }
 
-export function ForgeGitActions({ session }: { session: string }) {
+export function ForgeGitActions({ session, visible = true }: { session: string; visible?: boolean }) {
   const client = useQueryClient();
   const scope = { session };
   const key = ["forge-git", session];
   const settings = useQuery({ queryKey: ["forge-settings"], queryFn: forgeSettings });
+  const state = useConfirmed();
+  const generation = useRef(0);
+  useEffect(() => {
+    setWriting(false);
+    return () => {
+      generation.current++;
+    };
+  }, [session, visible]);
   const status = useQuery({
     queryKey: key,
     queryFn: () => forgeGitStatus(scope),
     // A push runs in Rust: look often while it does, so Cancel goes away when it ends.
-    refetchInterval: (query) => (query.state.data?.pushing ? 1_000 : 15_000),
+    refetchInterval: (query) => (query.state.data?.pushing || state.busy ? 1_000 : 15_000),
   });
-  const state = useConfirmed();
   const [form, setForm] = useState<Form>();
   const [picked, setPicked] = useState<string[]>();
   const [message, setMessage] = useState("");
@@ -68,7 +76,9 @@ export function ForgeGitActions({ session }: { session: string }) {
   const [draft, setDraft] = useState(false);
   const [name, setName] = useState("");
   const [isPrivate, setPrivate] = useState(true);
-  const [provider, setProvider] = useState<Provider>("github");
+  const [chosenHost, setProvider] = useState<Provider>();
+  const destinations = publishHosts(settings.data);
+  const provider = destinations.find(([id]) => id === chosenHost)?.[0] ?? destinations[0]?.[0];
   const [writing, setWriting] = useState(false);
   const [url, setUrl] = useState("");
   const now = status.data;
@@ -88,13 +98,15 @@ export function ForgeGitActions({ session }: { session: string }) {
   // Then again on the background activity profile's Git fetch interval, while the thread's details stay open and
   // nothing else works on the checkout: never beside a command started here, a push or a turn, and not while the
   // profile pauses.
-  useGitFetchRepeat(
+  useBackgroundRepeat(
+    "git_fetch",
     () => forgeGit({ session }, { type: "auto_pull" }).then(refresh),
     Boolean(autoPull),
     () => !state.busy && !state.ask && !form && !writing && !status.data?.pushing,
   );
 
-  if (!now || settings.data?.git_actions_shown === false) return null;
+  // Hiding the controls keeps auto-pull on its existing schedule.
+  if (!visible || !now) return null;
   const offers = gitOffers(now, chosen.length);
   const run = (action: ForgeGitAction, after?: (outcome: ForgeOutcome) => void) =>
     state.run(
@@ -103,10 +115,16 @@ export function ForgeGitActions({ session }: { session: string }) {
         setUrl(isWeb(outcome.url) ? outcome.url : "");
         after?.(outcome);
         await refresh();
-        await client.invalidateQueries({ queryKey: ["forge", session] });
+        await Promise.all(
+          ["forge", "review-checkouts", "review-snapshot"].map((key) =>
+            client.invalidateQueries({ queryKey: [key, session] }),
+          ),
+        );
       },
     );
   const choose = (offer: GitOffer) => {
+    generation.current++;
+    setWriting(false);
     setUrl("");
     if (offer === "cancel") return void forgeGitCancel(scope).then(refresh);
     if (offer === "init") return void run({ type: "init" });
@@ -115,18 +133,22 @@ export function ForgeGitActions({ session }: { session: string }) {
     if (FORMS.includes(offer)) setForm(form === offer ? undefined : (offer as Form));
   };
   const write = async (kind: "commit" | "pull_request") => {
+    const token = ++generation.current;
     setWriting(true);
     try {
       const written = await forgeWrite(session, kind, kind === "commit" ? chosen : []);
+      if (generation.current !== token) return;
       if (kind === "commit") setMessage([written.title, written.body].filter(Boolean).join("\n\n"));
       else {
         setTitle(written.title);
-        setBody(written.body);
+        setBody(kind === "pull_request" && body.trim() && !title.trim() ? body : written.body);
       }
+      return written;
     } catch (failure) {
-      await state.run(() => Promise.reject(failure));
+      if (generation.current === token) await state.run(() => Promise.reject(failure));
+    } finally {
+      if (generation.current === token) setWriting(false);
     }
-    setWriting(false);
   };
   const done = () => {
     setForm(undefined);
@@ -134,18 +156,35 @@ export function ForgeGitActions({ session }: { session: string }) {
     setBranch("");
     setPicked(undefined);
   };
-  const commit = () =>
-    run(
+  const createPR = async () => {
+    const written = title.trim() ? null : await write("pull_request");
+    const summary = title.trim() || written?.title;
+    if (!summary) return;
+    await run(
+      { type: "create_pr", title: summary, body: body.trim() ? body : (written?.body ?? ""), draft, base: "" },
+      () => {
+        setForm(undefined);
+        setTitle("");
+        setBody("");
+      },
+    );
+  };
+  const commit = async () => {
+    const written = message.trim() ? null : await write("commit");
+    const summary = message.trim() || (written && [written.title, written.body].filter(Boolean).join("\n\n"));
+    if (!summary) return;
+    await run(
       {
         type: "commit",
-        message,
-        // No list means every change, also one that appeared since the list was read.
-        paths: chosen.length === paths.length ? [] : chosen,
+        message: summary,
+        paths: chosen,
         push: form === "commit_push",
         branch: form === "commit_branch" ? branch : "",
       },
       done,
     );
+  };
+  const locked = state.busy || !!state.ask || writing;
   const committing = form === "commit" || form === "commit_push" || form === "commit_branch";
   return (
     <section aria-label="Git actions" className="flex flex-col gap-2 text-sm">
@@ -156,7 +195,7 @@ export function ForgeGitActions({ session }: { session: string }) {
             variant={LABELS[offer] === offers.primary ? "secondary" : "ghost"}
             size="sm"
             aria-expanded={FORMS.includes(offer) ? form === offer : undefined}
-            disabled={state.busy && offer !== "cancel"}
+            disabled={locked && offer !== "cancel"}
             onClick={() => choose(offer)}
           >
             {LABELS[offer]}
@@ -175,6 +214,7 @@ export function ForgeGitActions({ session }: { session: string }) {
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    disabled={locked}
                     checked={chosen.includes(file.path)}
                     onChange={(event) =>
                       setPicked(
@@ -189,28 +229,41 @@ export function ForgeGitActions({ session }: { session: string }) {
             ))}
           </ul>
           {form === "commit_branch" && (
-            <Input label="New branch" value={branch} onChange={(event) => setBranch(event.target.value)} />
+            <Input
+              label="New branch"
+              disabled={locked}
+              value={branch}
+              onChange={(event) => setBranch(event.target.value)}
+            />
           )}
           <Textarea
             label="Commit message"
             rows={3}
+            disabled={locked}
+            placeholder="Leave blank to generate a commit message"
             value={message}
             onChange={(event) => setMessage(event.target.value)}
           />
           <span className="flex gap-2">
             <Button
               variant="secondary"
-              disabled={
-                state.busy || !message.trim() || chosen.length === 0 || (form === "commit_branch" && !branch.trim())
-              }
+              disabled={locked || chosen.length === 0 || (form === "commit_branch" && !branch.trim())}
               onClick={() => void commit()}
             >
               {LABELS[form]}
             </Button>
-            <Button variant="ghost" disabled={writing || chosen.length === 0} onClick={() => void write("commit")}>
+            <Button variant="ghost" disabled={locked || chosen.length === 0} onClick={() => void write("commit")}>
               {writing ? "Writing..." : "Write message"}
             </Button>
-            <Button variant="ghost" onClick={() => setForm(undefined)}>
+            <Button
+              variant="ghost"
+              disabled={state.busy || !!state.ask}
+              onClick={() => {
+                generation.current++;
+                setForm(undefined);
+                setWriting(false);
+              }}
+            >
               Close
             </Button>
           </span>
@@ -220,6 +273,7 @@ export function ForgeGitActions({ session }: { session: string }) {
         <div role="group" aria-label="Create branch" className="flex gap-2">
           <Input
             label="New branch"
+            disabled={locked}
             value={branch}
             onChange={(event) => setBranch(event.target.value)}
             className="flex-1"
@@ -237,11 +291,8 @@ export function ForgeGitActions({ session }: { session: string }) {
         <div role="group" aria-label="Publish repository" className="flex flex-wrap items-center gap-2">
           <Pick
             label="Host"
-            value={provider}
-            options={[
-              ["github", "GitHub"],
-              ["gitlab", "GitLab"],
-            ]}
+            value={provider ?? ""}
+            options={destinations}
             onChange={(next) => setProvider(next as Provider)}
           />
           <Input
@@ -257,11 +308,14 @@ export function ForgeGitActions({ session }: { session: string }) {
           </label>
           <Button
             variant="secondary"
-            disabled={state.busy || !name.trim()}
-            onClick={() => void run({ type: "publish", provider, name, private: isPrivate }, done)}
+            disabled={state.busy || !provider || !name.trim()}
+            onClick={() => provider && void run({ type: "publish", provider, name, private: isPrivate }, done)}
           >
             Publish
           </Button>
+          {!provider && (
+            <span role="status">Enable GitHub or GitLab for publishing in Source control &amp; issues.</span>
+          )}
         </div>
       )}
       {form === "create_pr" && (
@@ -270,35 +324,45 @@ export function ForgeGitActions({ session }: { session: string }) {
           aria-label="Create pull request"
           className="flex flex-col gap-2 rounded-md border border-border p-2"
         >
-          <Input label="Pull request title" value={title} onChange={(event) => setTitle(event.target.value)} />
+          <Input
+            label="Pull request title"
+            disabled={locked}
+            placeholder="Leave blank to generate a title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
           <Textarea
             label="Pull request description"
             rows={6}
+            disabled={locked}
             value={body}
             onChange={(event) => setBody(event.target.value)}
           />
           <span className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1">
-              <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+              <input
+                type="checkbox"
+                disabled={locked}
+                checked={draft}
+                onChange={(event) => setDraft(event.target.checked)}
+              />
               Draft
             </label>
-            <Button
-              variant="secondary"
-              disabled={state.busy || !title.trim()}
-              onClick={() =>
-                void run({ type: "create_pr", title, body, draft, base: "" }, () => {
-                  setForm(undefined);
-                  setTitle("");
-                  setBody("");
-                })
-              }
-            >
+            <Button variant="secondary" disabled={locked} onClick={() => void createPR()}>
               Create PR
             </Button>
-            <Button variant="ghost" disabled={writing} onClick={() => void write("pull_request")}>
+            <Button variant="ghost" disabled={locked} onClick={() => void write("pull_request")}>
               {writing ? "Writing..." : now.template ? "Write from template" : "Write description"}
             </Button>
-            <Button variant="ghost" onClick={() => setForm(undefined)}>
+            <Button
+              variant="ghost"
+              disabled={state.busy || !!state.ask}
+              onClick={() => {
+                generation.current++;
+                setForm(undefined);
+                setWriting(false);
+              }}
+            >
               Close
             </Button>
           </span>

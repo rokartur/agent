@@ -3,9 +3,19 @@
 // card with the project and the status on top, the title in the middle and the machine and agent below; a
 // one-line row in a project folder; an outline row under a thread group. They only draw: the list in sidebar.tsx
 // lays them out, drags them and opens their menus.
+import { lines, itemId, resolveLayout, type StoredLayout } from "./sidebar-layout";
 import { cn } from "cn";
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { brands } from "./brands";
+import { projectGlyphs } from "./project-glyphs";
 import { Brand, Icon } from "./icon";
 import type { Status } from "./ipc";
 import {
@@ -25,6 +35,7 @@ export type MenuKind = "row" | "snooze";
 export type SweepAction = "settle" | "unsettle" | "unsnooze";
 
 export type RowHandlers = {
+  pressure?: string[];
   onClick: (id: string, event: Modifiers) => void;
   onMenu: (id: string, anchor: MenuAnchor, kind?: MenuKind) => void;
   onSettle: (id: string) => void;
@@ -38,7 +49,7 @@ export type RowHandlers = {
   /** Commits a new title, or cancels the rename with null. */
   onRename: (id: string, title: string | null) => void;
   onStartRename?: (id: string) => void;
-  onToggleChildren: (id: string) => void;
+  onToggleChildren: (id: string, expand?: boolean) => void;
   onDropFiles: (id: string, files: File[]) => void;
   /** A press on Settle, Un-settle or Wake, which a drag over more rows turns into a sweep (BAR-32). */
   onSweepStart: (id: string, action: SweepAction, event: PointerEvent) => void;
@@ -104,7 +115,16 @@ export function StatusGlyph({ status }: { status: Status }) {
     asleep: <Icon name="moon" className="size-3.5" />,
   }[status];
   return (
-    <span role="img" aria-label={STATUS_LABELS[status]} data-status={status} className="sb-glyph">
+    <span
+      role="img"
+      aria-label={STATUS_LABELS[status]}
+      data-status={status}
+      className={cn(
+        "sb-glyph",
+        status === "working" && "sb-tone-info",
+        (status === "waiting" || status === "asleep") && "sb-tone-muted",
+      )}
+    >
       {glyph}
     </span>
   );
@@ -162,6 +182,15 @@ export function ProjectMark({
   scratch?: boolean;
   className?: string;
 }) {
+  if (icon?.startsWith("iconly:")) {
+    const name = projectGlyphs.find((candidate) => icon === "iconly:" + candidate);
+    if (name)
+      return (
+        <span className={cn("sb-mark", className)} data-glyph={name} aria-hidden>
+          <Icon name={name} className="size-4" />
+        </span>
+      );
+  }
   if (icon && IMAGE.test(icon))
     return (
       <span className={cn("sb-mark sb-mark-image", className)} aria-hidden>
@@ -204,9 +233,15 @@ export function ProjectMark({
   );
 }
 
-function AgentMark({ agent }: { agent: string }) {
+function AgentMark({ agent, accent }: { agent: string; accent?: unknown }) {
+  const color = typeof accent === "string" && /^#[a-fA-F0-9]{6}$/.test(accent) ? accent : undefined;
   return (
-    <span className="sb-agent" title={agent}>
+    <span
+      className="sb-agent"
+      title={agent}
+      data-agent-accent={color}
+      style={color ? { color, boxShadow: "inset 0 -2px " + color } : undefined}
+    >
       <Brand name={brands[agent] ? agent : "agent"} className="size-3.5" />
     </span>
   );
@@ -251,6 +286,7 @@ function RenameField({ id, title, onRename }: { id: string; title: string; onRen
 }
 
 export type ThreadCardProps = {
+  rowLayout?: StoredLayout;
   row: ThreadRow;
   section: ListSection;
   /** A card in the inbox, a one-line row in a project folder, or an outline row under a thread group. */
@@ -301,7 +337,7 @@ export function ThreadCard(props: ThreadCardProps) {
     </span>
   ) : (
     <span className="sb-time">
-      {row.status === "asleep" && <StatusGlyph status="asleep" />}
+      <StatusGlyph status={row.status} />
       {time}
     </span>
   );
@@ -398,8 +434,14 @@ export function ThreadCard(props: ThreadCardProps) {
     <span className="sb-title">{row.title}</span>
   );
   const extraState = row.state && row.state !== STATUS_LABELS[row.status] ? row.state : null;
+  const pressureMark = handlers.pressure?.includes(row.id) && (
+    <span role="img" aria-label="High resource use" title="High resource use">
+      <Icon name="triangle-alert" className="size-3.5 text-warning" />
+    </span>
+  );
   const meta = (
     <>
+      {pressureMark}
       {environment && (
         <span className="sb-environment">
           <Icon name="hard-drive" className="size-3.5" />
@@ -408,7 +450,7 @@ export function ThreadCard(props: ThreadCardProps) {
       )}
       {extraState && <span className="sb-state">{extraState}</span>}
       <span className="sb-spacer" />
-      <AgentMark agent={row.agent} />
+      <AgentMark agent={row.agent} accent={row.info?.sidebar.agentAccent} />
     </>
   );
   const slot = (
@@ -483,8 +525,20 @@ export function ThreadCard(props: ThreadCardProps) {
     </div>
   );
 
+  const pr = info?.sidebar.pullRequestCard;
+  const review =
+    pr && typeof pr === "object" && "number" in pr && typeof pr.number === "number" && pr.number > 0 ? (
+      <div className="sb-line sb-meta" data-testid="sidebar-pr-card">
+        <Icon name="github" className="size-3 shrink-0" />
+        <span className="truncate">
+          {"label" in pr && typeof pr.label === "string" && pr.label ? pr.label : "#" + pr.number}{" "}
+          {"branch" in pr && typeof pr.branch === "string" ? pr.branch : ""}
+        </span>
+        {"waiting" in pr && typeof pr.waiting === "string" && <span className="ml-auto truncate">{pr.waiting}</span>}
+      </div>
+    ) : null;
   if (variant !== "card") {
-    const multiline = variant === "outline" || !!props.multiline;
+    const multiline = variant === "outline" || !!props.multiline || !!review;
     return wrap(
       <div
         {...surface}
@@ -498,6 +552,108 @@ export function ThreadCard(props: ThreadCardProps) {
           {slot}
         </div>
         {multiline && <div className="sb-line sb-meta">{meta}</div>}
+        {review}
+      </div>,
+    );
+  }
+  if (props.rowLayout && Object.keys(props.rowLayout).length) {
+    const layout = resolveLayout(props.rowLayout);
+    const refs = (kind: string) =>
+      info?.links
+        .filter(([type]) => type === kind)
+        .map(([, number]) => "#" + number)
+        .join(", ");
+    const terminals = info?.sidebar.terminalCount;
+    const content = (token: string): ReactNode => {
+      const compact = token.endsWith(":compact");
+      switch (itemId(token)) {
+        case "title":
+          return <span className={cn("min-w-0 flex-1", token === "title:wrap" && "sb-wrap-title")}>{title}</span>;
+        case "time":
+          return slot;
+        case "spacer":
+          return <span className="sb-spacer" />;
+        case "projectIcon":
+          return <ProjectMark label={row.project_label} icon={props.projectIcon} scratch={row.monogram === null} />;
+        case "projectName":
+          return <span className="sb-project">{row.project_label}</span>;
+        case "agents":
+          return <AgentMark agent={row.agent} accent={info?.sidebar.agentAccent} />;
+        case "environment":
+          return (
+            environment && (
+              <span className="sb-environment" title={environment}>
+                <Icon name="hard-drive" className="size-3.5" />
+                {!compact && <span className="truncate">{environment}</span>}
+              </span>
+            )
+          );
+        case "branch":
+          return (
+            info?.branch && (
+              <span className="sb-environment" title={info.branch}>
+                <Icon name="git-branch" className="size-3.5" />
+                {!compact && <span className="truncate">{info.branch}</span>}
+              </span>
+            )
+          );
+        case "terminals":
+          return (
+            typeof terminals === "number" &&
+            terminals > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <Icon name="square-terminal" className="size-3" />
+                {terminals}
+              </span>
+            )
+          );
+        case "subagents":
+          return row.childCount > 0 && <span>{row.childCount} subagents</span>;
+        case "pullRequest":
+          return review ?? refs("pr");
+        case "issues":
+          return refs("issue");
+      }
+    };
+    return wrap(
+      <div {...surface} data-testid="sidebar-row-card" className="sb-row sb-card">
+        {lines.map((line) => {
+          if (line === "hidden") return null;
+          const nodes = layout[line].map((token) => ({ token, node: content(token) }));
+          if (
+            line !== "top" &&
+            !layout.keep?.includes(line) &&
+            !nodes.some(({ token, node }) => token !== "spacer" && node)
+          )
+            return null;
+          return (
+            <div
+              key={line}
+              data-row-line={line}
+              className={cn(
+                "sb-line",
+                line === "top" ? "sb-top" : "sb-meta",
+                layout[line].some((t) => itemId(t) === "title") && "sb-title-line",
+              )}
+            >
+              {line === "top" && (
+                <>
+                  {draftMark}
+                  {pin}
+                  {pressureMark}
+                </>
+              )}
+              {nodes.map(({ node, token }, index) => (
+                <Fragment key={token + index}>{node}</Fragment>
+              ))}
+              {line === "top" && layout.hidden.some((t) => itemId(t) === "time") && controls && (
+                <span className="sb-slot" data-controls="true">
+                  <span className="sb-controls">{controls}</span>
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>,
     );
   }
@@ -514,6 +670,7 @@ export function ThreadCard(props: ThreadCardProps) {
       </div>
       <div className="sb-line sb-title-line">{title}</div>
       <div className="sb-line sb-meta">{meta}</div>
+      {review}
     </div>,
   );
 }
@@ -648,6 +805,7 @@ export function ShelfHeader({
 
 /** A project's folder in the boring sidebar and in Group by project (T3's `SidebarProjectFolderHeader`). */
 export function FolderHeader(props: {
+  draggable?: boolean;
   project: string;
   label: string;
   icon: string | null;
@@ -663,7 +821,12 @@ export function FolderHeader(props: {
   onNewThread: () => void;
 }) {
   return (
-    <div className="sb-folder" data-project={props.project} data-drop={props.target ? "true" : undefined}>
+    <div
+      className="sb-folder"
+      draggable={props.draggable}
+      data-project={props.project}
+      data-drop={props.target ? "true" : undefined}
+    >
       <button
         type="button"
         aria-label={`${props.label} project`}

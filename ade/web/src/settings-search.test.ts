@@ -12,7 +12,7 @@ import {
   sectionSearchItems,
 } from "./settings-sections";
 
-const sections = builtInSections({ project: true });
+const sections = builtInSections({ project: true, phones: true });
 const label = (id: string) => sectionLabel(sections, id);
 const english = { label, translate: (source: string) => source };
 const polish: Record<string, string> = {
@@ -149,6 +149,7 @@ describe("settings search", () => {
       "unpin-confirmation",
       "archive-confirmation",
       "delete-confirmation",
+      "quit-confirmation",
       "terminal-close-confirmation",
     ]);
   });
@@ -163,6 +164,7 @@ describe("settings search", () => {
     expect(ids(searchSettings("agent cli", items, english))[0]).toBe("agent-cli-update");
 
     expect(ids(searchSettings("qr code", items, english))).toEqual(["authorized-clients"]);
+    expect(ids(searchSettings("codex html", items, english))).toEqual(["tool-permissions"]);
     expect(ids(searchSettings("revoke", items, english))).toEqual(["authorized-clients"]);
     expect(ids(searchSettings("interfaces", items, english))).toEqual(["network-access"]);
     expect(ids(searchSettings("client access", items, english))[0]).toBe("network-access");
@@ -236,7 +238,10 @@ describe("settings search", () => {
     const all = [...sectionSearchItems(page), ...generatedSearchItems(view, page)];
     const context = { label: (id: string) => sectionLabel(page, id), translate: (source: string) => source };
     expect(ids(searchSettings("keep awake", all, context))).toEqual(["keep-awake-while-agents-work"]);
-    expect(ids(searchSettings("resume", all, context))).toEqual(["continue-threads-after-server-update"]);
+    expect(ids(searchSettings("resume", all, context))).toEqual([
+      "auto-resume-limited-threads",
+      "continue-threads-after-server-update",
+    ]);
     expect(all.find((item) => item.id === "keep-awake-while-agents-work")?.section).toBe("background");
     for (const id of [fieldAnchor(["keep_awake"]), fieldAnchor(["resume_on_start"])])
       expect(

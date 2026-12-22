@@ -315,6 +315,55 @@ describe("the window's synthesizer (RA-08)", () => {
     expect(log).toEqual(["start", "word 6 5", "word 6 0", "error interrupted", "end"]);
   });
 
+  test("estimates Unicode positions, pauses the estimate, and prefers real boundaries", () => {
+    vi.useFakeTimers();
+    try {
+      const said: Utterance[] = [];
+      vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
+      vi.stubGlobal("window", { speechSynthesis: { ...synthesizer([]), speak: (item: Utterance) => said.push(item) } });
+      const engine = systemSpeechEngine()!;
+      const log: string[] = [];
+      engine.speak("🍂 مرحبا بكم هنا", 1, events(log));
+      said[0].onstart?.();
+      vi.advanceTimersByTime(180);
+      expect(log).toEqual(["start", "word 3 5"]);
+      engine.pause();
+      vi.advanceTimersByTime(2000);
+      expect(log).toHaveLength(2);
+      engine.resume();
+      vi.advanceTimersByTime(180);
+      expect(log.at(-1)).toBe("word 9 3");
+      said[0].onboundary?.({ name: "word", charIndex: 13, charLength: 3 });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(log.at(-1)).toBe("word 13 3");
+      engine.speak("東京 だよ", 1, events(log));
+      engine.pause();
+      said[1].onstart?.();
+      expect(vi.getTimerCount()).toBe(0);
+      engine.resume();
+      expect(vi.getTimerCount()).toBe(1);
+      engine.cancel();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  test("never substitutes a network voice for a missing local voice", () => {
+    vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
+    const speak = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ readAloudVoice: "test-voice" }) });
+    const v = { voiceURI: "test-voice", lang: "pl-PL", localService: false };
+    vi.stubGlobal("window", { speechSynthesis: { speak, getVoices: () => [v] } });
+    const log: string[] = [];
+    const engine = systemSpeechEngine()!;
+    engine.speak("Ala", 1, events(log));
+    expect(log).toEqual(["error voice-unavailable"]);
+    expect(speak).not.toHaveBeenCalled();
+    v.localService = true;
+    engine.speak("Ala", 1, events(log));
+    expect(speak.mock.calls[0][0]).toMatchObject({ voice: v, lang: "pl-PL" });
+  });
+
   test("it asks the window for its synthesizer at each call, and one that cannot pause still stops", () => {
     vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
     const first: string[] = [];

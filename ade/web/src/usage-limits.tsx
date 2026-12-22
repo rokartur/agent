@@ -12,6 +12,7 @@ import {
 import { cn } from "cn";
 import { Icon } from "./icon";
 import type { UsageAccountRow, UsageLimitGroup, UsageLimits, UsageLocalRow } from "./bindings";
+import { useDevicePreferences } from "./settings-store";
 import { ProviderMark } from "./usage-mark";
 import {
   REPORT_STALE_MS,
@@ -19,7 +20,9 @@ import {
   formatCount,
   formatResetsIn,
   formatTokens,
+  limitDisplay,
   limitNotes,
+  pooledLimits,
   providerLabel,
   windowState,
   windowTitle,
@@ -42,6 +45,7 @@ export function LimitsView({
   openSession: (id: string) => void;
 }) {
   const notes = limitNotes(limits);
+  const { usageLimitsShowUsed } = useDevicePreferences();
   const noteList =
     notes.length > 0 ? (
       <ul className="flex flex-col gap-1 text-xs text-secondary" aria-label="About these limits">
@@ -61,7 +65,7 @@ export function LimitsView({
             <Icon name="chart-pie" />
           </EmptyStateIcon>
           <EmptyStateBody>
-            <EmptyStateTitle>No limits reported yet</EmptyStateTitle>
+            <EmptyStateTitle>No local limits reported yet</EmptyStateTitle>
             <EmptyStateDescription>
               Codex and Claude Code report their limits while a session runs here, and Codex also writes them to its own
               history when that is allowed. The Agent CLI reads its own from the provider when you run /usage and does
@@ -79,6 +83,33 @@ export function LimitsView({
         <h2 id="usage-reported" className="text-sm font-medium text-foreground">
           Reported by agents
         </h2>
+        {pooledLimits(limits.groups, now).map((pool) => {
+          const label = `${providerLabel(pool.provider)} · ${windowTitle(pool.window)} · ${pool.accounts} accounts`;
+          const display = limitDisplay(pool.used, usageLimitsShowUsed);
+          return (
+            <div key={label} className="flex flex-col gap-1.5">
+              <div className="flex justify-between gap-3 text-sm font-medium">
+                <span>{label}</span>
+                <span className="shrink-0 tabular-nums">{display.label}</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label={label}
+                aria-valuenow={display.percent}
+                aria-valuetext={display.label}
+                className="usage-meter h-2 overflow-hidden rounded-full bg-surface-muted"
+              >
+                <div
+                  className={cn(
+                    "h-full rounded-full",
+                    pool.used >= 90 ? "bg-danger" : pool.used >= 70 ? "bg-warning" : "bg-accent",
+                  )}
+                  style={{ width: `${display.width}%` }}
+                />
+              </div>
+            </div>
+          );
+        })}
         {limits.groups.length === 0 ? (
           <p className="text-sm text-secondary">
             No agent has reported a limit in the last 7 days. Codex and Claude Code do while a session runs.
@@ -86,7 +117,12 @@ export function LimitsView({
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {limits.groups.map((group) => (
-              <Group key={group.provider} group={group} now={now} openSession={openSession} />
+              <Group
+                key={JSON.stringify([group.provider, group.session])}
+                group={group}
+                now={now}
+                openSession={openSession}
+              />
             ))}
           </div>
         )}
@@ -107,14 +143,16 @@ function Group({
   now: number;
   openSession: (id: string) => void;
 }) {
+  const { usageLimitsShowUsed } = useDevicePreferences();
   const stale = now - group.observed_at > REPORT_STALE_MS;
   return (
     <article
-      aria-label={`${providerLabel(group.provider)} limits`}
+      aria-label={[`${providerLabel(group.provider)} limits`, group.account].filter(Boolean).join(" ")}
       className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-surface p-4"
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{providerLabel(group.provider)}</h3>
+        {group.account ? <span className="text-sm text-secondary">{group.account}</span> : null}
         {group.reached ? <Badge tone="danger">Limit reached</Badge> : null}
         <Badge tone={stale ? "warning" : "neutral"}>{`Reported ${formatAgo(group.observed_at, now)}`}</Badge>
       </header>
@@ -125,6 +163,7 @@ function Group({
           {group.windows.map((window) => {
             const state = windowState(window, now);
             const used = Math.round(state.used);
+            const display = limitDisplay(state.used, usageLimitsShowUsed);
             const outdated = state.kind === "reset";
             return (
               <li key={window.window} className="flex flex-col gap-1.5">
@@ -136,7 +175,7 @@ function Group({
                       outdated ? "text-muted line-through" : "text-foreground",
                     )}
                   >
-                    {used}% used
+                    {display.label}
                   </span>
                 </div>
                 <div
@@ -144,8 +183,8 @@ function Group({
                   aria-label={`${providerLabel(group.provider)} ${windowTitle(window.window)}`}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={used}
-                  aria-valuetext={`${used}% used${outdated ? ", reset since this report" : ""}`}
+                  aria-valuenow={display.percent}
+                  aria-valuetext={`${display.label}${outdated ? ", reset since this report" : ""}`}
                   className="usage-meter relative h-2 overflow-hidden rounded-full bg-surface-muted"
                 >
                   <span
@@ -153,13 +192,13 @@ function Group({
                       "absolute inset-y-0 left-0 rounded-full",
                       outdated ? "bg-muted" : used >= 90 ? "bg-danger" : used >= 70 ? "bg-warning" : "bg-accent",
                     )}
-                    style={{ width: `${state.used}%` }}
+                    style={{ width: `${display.width}%` }}
                   />
                   {state.elapsed !== null ? (
                     <span
                       aria-hidden
                       className="absolute inset-y-0 w-0.5 bg-foreground/70"
-                      style={{ left: `${state.elapsed * 100}%` }}
+                      style={{ left: `${(usageLimitsShowUsed ? state.elapsed : 1 - state.elapsed) * 100}%` }}
                     />
                   ) : null}
                 </div>

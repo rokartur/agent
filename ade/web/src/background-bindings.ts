@@ -78,10 +78,7 @@ export type Resume = {
 export type Schedule = {
 	/**  Seconds between the fetches of automatic pull; 0 while the profile turns the repeat off or a pause holds. */
 	git_fetch_seconds: number,
-	/**
-	 *  Seconds between health checks of the agent providers; 0 while they are off or a pause holds. No check is paced
-	 *  by it yet.
-	 */
+	/**  Seconds between health checks of the agent providers; 0 while they are off or a pause holds. */
 	health_check_seconds: number,
 	/**  Seconds this answer is good for; 0 when the profile pauses for nothing, so no reading can change it. */
 	power_check_seconds: number,
@@ -121,7 +118,7 @@ export type Values = {
 	 *  they open.
 	 */
 	git_fetch_seconds: number,
-	/**  Seconds between health checks of the agent providers; 0 turns them off. No check is paced by it yet. */
+	/**  Seconds between health checks of the agent providers; 0 turns them off. */
 	health_check_seconds: number,
 	/**  Seconds a reading of the lock, the battery and low power mode is good for. */
 	power_check_seconds: number,

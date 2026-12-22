@@ -37,6 +37,7 @@ export function detectTrigger(text: string, caret: number): ComposerTrigger | nu
   });
 
   if (token.startsWith("/")) {
+    if (before.startsWith("!")) return null;
     const query = token.slice(1);
     // A second slash or a backslash makes it a path.
     return /[/\\]/u.test(query) ? null : found("command", tokenStart, query);
@@ -70,4 +71,11 @@ export function replaceTrigger(text: string, trigger: { start: number; end: numb
   let after = text.slice(trigger.end);
   if (replacement.endsWith(" ") && after.startsWith(" ")) after = after.slice(1);
   return { text: before + replacement + after, caret: before.length + replacement.length };
+}
+
+// A slash skill is executable only at the beginning. Keep the arguments and any text after the caret.
+export function insertSkillCommand(text: string, trigger: ComposerTrigger, command: string) {
+  const before = text.slice(0, trigger.start).trimEnd();
+  const after = text.slice(trigger.end);
+  return { text: command + before + after, caret: command.length + before.length };
 }

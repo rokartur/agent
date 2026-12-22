@@ -11,7 +11,8 @@ import { Input } from "@rokartur/ui/input";
 import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { sessionAction, type SessionReply } from "./ipc";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   AUTOMATIONS_KEY,
@@ -163,6 +164,7 @@ export function ScheduledTasksSettings({ project, agent, session, openSession, c
           void act(on ? "Turning webhooks on" : "Turning webhooks off", () => setAutomationSettings({ webhooks: on }))
         }
       />
+      {session && <SessionSchedules key={session.id} session={session} />}
       {open?.kind === "form" && (
         <TaskDialog
           initial={open.form}
@@ -188,6 +190,75 @@ export function ScheduledTasksSettings({ project, agent, session, openSession, c
       {open?.kind === "address" && <AddressDialog task={open.task} onClose={() => setOpen(null)} />}
       {open?.kind === "deliveries" && <DeliveriesDialog task={open.task} now={now} onClose={() => setOpen(null)} />}
     </>
+  );
+}
+
+// Read the running CLI on demand. A session schedule must never become a second persistent automation.
+function SessionSchedules({ session }: { session: OpenSession }) {
+  const [jobs, setJobs] = useState<SessionReply | null>(null);
+  const [detail, setDetail] = useState<{ id: string; text: string } | null>(null);
+  const action = useMutation({
+    retry: false,
+    mutationFn: async ({ id, operation }: { id?: string; operation: "list" | "show" | "stop" }) => {
+      const command = operation === "list" ? "/tasks" : "/tasks " + operation + " job " + id;
+      if (operation !== "list" && !jobs?.choices.some((choice) => choice.command === command))
+        throw new Error("Refresh the session schedules.");
+      const result = await sessionAction(session.id, "command", command);
+      if (operation === "show" && id) return { detail: { id, text: result.text } };
+      if (!result.tasks) throw new Error(result.text || "This session does not provide schedules.");
+      return { jobs: result };
+    },
+    onSuccess(result) {
+      if (result.jobs) setJobs(result.jobs);
+      setDetail(result.detail ?? null);
+    },
+    onError() {
+      setDetail(null);
+      setJobs(null);
+    },
+  });
+  const entries = jobs?.tasks?.filter((task) => task.kind === "job" && /^cr-[0-9]+$/.test(task.id));
+  return (
+    <section aria-label="Session schedules" className="automations-section">
+      <div className="automations-head">
+        <div className="min-w-0 flex-1">
+          <h2>Session schedules</h2>
+          <p className="break-words">Scheduled prompts and wakeups in {session.title} expire when its process exits.</p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={action.isPending}
+          onClick={() => action.mutate({ operation: "list" })}
+        >
+          {jobs ? "Refresh schedules" : "Show schedules"}
+        </Button>
+      </div>
+      {action.isError && <p role="alert">{errorText(action.error)}</p>}
+      {entries?.length === 0 && <p role="status">No scheduled prompts in this session.</p>}
+      {entries?.map(({ id, summary }) => (
+        <div key={id} className="py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1 break-words">{summary}</span>
+            {(["show", "stop"] as const).map(
+              (operation) =>
+                jobs?.choices.some((choice) => choice.command === "/tasks " + operation + " job " + id) && (
+                  <Button
+                    key={operation}
+                    variant="ghost"
+                    size="sm"
+                    disabled={action.isPending}
+                    onClick={() => action.mutate({ operation, id })}
+                  >
+                    {operation === "show" ? "View" : "Cancel"} {id}
+                  </Button>
+                ),
+            )}
+          </div>
+          {detail?.id === id && <pre className="whitespace-pre-wrap break-words select-text">{detail.text}</pre>}
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -284,6 +355,7 @@ export function TasksFace(props: FaceProps) {
               <div className="automations-row-control">
                 <Switch
                   aria-label="Receive webhooks on this computer"
+                  disabled={!view.webhooks_allowed}
                   checked={view.settings.webhooks}
                   onCheckedChange={(on) => props.onWebhooks(on)}
                 />
@@ -299,6 +371,8 @@ export function TasksFace(props: FaceProps) {
 
 function ListenerStatus({ view, hooks }: { view: AutomationsView; hooks: boolean }) {
   const { listener, settings } = view;
+  if (!view.webhooks_allowed)
+    return <p className="automations-status">Webhook tasks are disabled by your administrator.</p>;
   if (listener.error)
     return (
       <p role="alert" className="automations-status" data-tone="danger">
@@ -386,7 +460,12 @@ function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boo
         </div>
       </div>
       <div className="automations-actions">
-        <Button variant="ghost" size="sm" onClick={() => on.onRun(task)} disabled={!!task.blocked || hook}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => on.onRun(task)}
+          disabled={!!task.blocked || hook || task.trigger.type === "opened"}
+        >
           Run now
         </Button>
         <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => on.onExpand(task)}>
@@ -403,9 +482,13 @@ function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boo
           </>
         )}
         <span className="flex-1" />
-        <Button variant="ghost" size="sm" onClick={() => on.onEdit(task)}>
-          Edit
-        </Button>
+        {task.id.startsWith("wf-") ? (
+          <span className="text-xs text-secondary">Edit in Workflows → Definitions</span>
+        ) : (
+          <Button variant="ghost" size="sm" onClick={() => on.onEdit(task)}>
+            Edit
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={() => on.onDelete(task)}>
           Delete
         </Button>

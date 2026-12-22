@@ -12,12 +12,12 @@ import {
   type DiffComment,
 } from "@rokartur/ui/diff-review";
 import { DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
-import { Input } from "@rokartur/ui/input";
 import { Markdown } from "@rokartur/ui/markdown";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { CommentVoice, DiffVoice } from "./review-voice";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useProbeInterval } from "./background-probe";
 import {
   forgeAct,
@@ -70,10 +70,18 @@ type GhItem = {
   labels?: { name: string }[];
   comments?: GhComment[];
   threads?: GhThread[] | null;
+  changedSinceViewed?: string[];
   files?: { path: string }[];
 };
 
-export type PullRequestRef = { number: number; title: string; url: string; head: string; base: string };
+export type PullRequestRef = {
+  revision?: string;
+  number: number;
+  title: string;
+  url: string;
+  head: string;
+  base: string;
+};
 type Act = (action: ForgeAction) => Promise<void>;
 type Tab = "summary" | "timeline" | "code" | "artifacts" | "guide";
 /** A host that names no state means an open one. */
@@ -103,7 +111,7 @@ export function Detail({
   kind: ForgeKind;
   number: number;
   rows: ForgeRow[];
-  settings: ForgeSettings | undefined;
+  settings: Pick<ForgeSettings, "review_guides"> | undefined;
   open: (number: number) => void;
   onWorkOn?: (pr: PullRequestRef) => void;
   onExplain?: (pr: PullRequestRef) => void;
@@ -117,7 +125,8 @@ export function Detail({
   const [tab, setTab] = useState<Tab>("summary");
   const [shown, setShown] = useState<ForgeItem>();
   const [drafts, setDrafts] = useState<DiffComment[]>([]);
-  const [guide, setGuide] = useState<Stop[]>([]);
+  const [tour, setTour] = useState<{ head: string; stops: Stop[] }>();
+  const guide = tour?.stops ?? [];
   const [stop, setStop] = useState(0);
   const state = useConfirmed();
   const watches = useForgeWatches();
@@ -141,11 +150,13 @@ export function Detail({
   if (read.isError && !shown)
     return <p className="flex-1 text-sm whitespace-pre-wrap text-danger">{String(read.error)}</p>;
   if (!shown) return <div className="flex-1" />;
+  const setGuide = (stops: Stop[]) => setTour({ head: shown.head, stops });
   const fields = shown.item as GhItem;
   const url = fields.url ?? "";
   const can = (what: string) => shown.can.includes(what);
   const stale = read.data !== undefined && read.data.head !== shown.head;
   const pr: PullRequestRef = {
+    revision: shown.head,
     number,
     title: fields.title ?? "",
     url,
@@ -239,7 +250,7 @@ export function Detail({
           </span>
         )}
         {kind === "pull_requests" && onWorkOn && (
-          <Button variant="ghost" onClick={() => onWorkOn(pr)}>
+          <Button variant="ghost" disabled={stale} onClick={() => onWorkOn(pr)}>
             Work on PR
           </Button>
         )}
@@ -330,7 +341,7 @@ export function Detail({
               shown={shown}
               drafts={drafts}
               setDrafts={setDrafts}
-              guide={guide}
+              guide={tour?.head === shown.head ? guide : []}
               setGuide={setGuide}
               at={stop}
               setAt={setStop}
@@ -344,7 +355,9 @@ export function Detail({
               number={number}
               guide={guide}
               setGuide={setGuide}
-              stale={stale}
+              head={shown.head}
+              pending={stale}
+              stale={stale || tour?.head !== shown.head}
               go={(at) => {
                 setStop(at);
                 setTab("code");
@@ -808,6 +821,7 @@ function ReviewForm({
   send: (action: ForgeAction) => Promise<void>;
 }) {
   const [text, setText] = useState("");
+  const [field, setField] = useState<HTMLTextAreaElement | null>(null);
   const comments = lineComments(drafts);
   const review = (verdict: string) => {
     void send({ type: "review", verdict, body: text, comments, head: comments.length > 0 ? head : "" });
@@ -815,7 +829,8 @@ function ReviewForm({
   };
   return (
     <div className="flex flex-col gap-2">
-      <Input label="Review comment" value={text} onChange={(event) => setText(event.target.value)} />
+      <Textarea ref={setField} label="Review comment" value={text} onChange={(event) => setText(event.target.value)} />
+      <CommentVoice field={field} />
       {comments.length > 0 && (
         <p className="text-xs text-secondary">
           {`${comments.length} draft line comment${comments.length === 1 ? "" : "s"} will be sent with the review.`}
@@ -868,13 +883,14 @@ function Code({
   setAt: (at: number) => void;
   act: Act;
 }) {
+  const container = useRef<HTMLDivElement>(null);
   const files = useMemo(() => parsePatch(shown.patch), [shown.patch]);
   const [writing, setWriting] = useState(false);
   const [error, setError] = useState("");
   const start = async () => {
     setWriting(true);
     try {
-      setGuide(await forgeGuide(session, number));
+      setGuide(await forgeGuide(session, number, shown.head));
       setAt(0);
       setError("");
     } catch (failure) {
@@ -904,9 +920,11 @@ function Code({
   useEffect(() => {
     if (stop) document.querySelector("[data-slot=diff-review-comment]")?.scrollIntoView({ block: "center" });
   }, [stop]);
-  const paths = ((shown.item as GhItem).files ?? []).map((file) => file.path);
+  const { files: fileList, changedSinceViewed } = shown.item as GhItem;
+  const paths = (fileList ?? []).map((file) => file.path);
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
+    <div ref={container} className="flex min-h-0 flex-1 flex-col gap-2">
+      <DiffVoice container={container} />
       {stop ? (
         <div className="flex items-center gap-2 text-sm">
           <Button variant="ghost" disabled={at === 0} onClick={() => setAt(at - 1)}>
@@ -941,6 +959,7 @@ function Code({
                     onChange={(event) => void act({ type: "viewed", path, viewed: event.target.checked })}
                   />
                   <span className="truncate">{path}</span>
+                  {changedSinceViewed?.includes(path) && <span className="text-xs text-secondary">Changed</span>}
                 </label>
               </li>
             ))}
@@ -970,6 +989,8 @@ function GuideTab({
   number,
   guide,
   setGuide,
+  head,
+  pending,
   stale,
   go,
 }: {
@@ -977,6 +998,8 @@ function GuideTab({
   number: number;
   guide: Stop[];
   setGuide: (stops: Stop[]) => void;
+  head: string;
+  pending: boolean;
   stale: boolean;
   go: (at: number) => void;
 }) {
@@ -985,7 +1008,7 @@ function GuideTab({
   const write = async () => {
     setWriting(true);
     try {
-      setGuide(await forgeGuide(session, number));
+      setGuide(await forgeGuide(session, number, head));
       setError("");
     } catch (failure) {
       setError(String(failure));
@@ -995,7 +1018,7 @@ function GuideTab({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
       <div className="flex items-center gap-2">
-        <Button variant="secondary" disabled={writing} onClick={() => void write()}>
+        <Button variant="secondary" disabled={writing || pending} onClick={() => void write()}>
           {writing ? "Writing the guide..." : guide.length > 0 ? "Rewrite guide" : "Write guide"}
         </Button>
         {stale && guide.length > 0 && (
@@ -1006,10 +1029,16 @@ function GuideTab({
       <ol aria-label="Guide" className="flex flex-col gap-1 text-sm">
         {guide.map((stop, at) => (
           <li key={at}>
-            <button className="text-left" onClick={() => go(at)}>
+            <button className="text-left" disabled={stale} onClick={() => go(at)}>
               <span className="text-xs text-secondary">{`${stop.path}:${stop.line}`}</span>
               <br />
-              {stop.note}
+              {/^Look closely:/i.test(stop.note) ? (
+                <>
+                  <strong className="text-warning">Look closely</strong> {stop.note.slice(13).trim()}
+                </>
+              ) : (
+                stop.note
+              )}
             </button>
           </li>
         ))}
@@ -1031,8 +1060,8 @@ function Artifacts({ session, number, paths }: { session: string; number: number
 
 function Artifact({ session, number, path }: { session: string; number: number; path: string }) {
   const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState(false);
   const html = /\.html?$/i.test(path);
+  const [preview, setPreview] = useState(!html);
   const read = useQuery({
     queryKey: ["forge-artifact", session, number, path],
     queryFn: () => forgeCi({ session }, number, { type: "artifact", path }),
@@ -1044,7 +1073,7 @@ function Artifact({ session, number, path }: { session: string; number: number; 
         <button className="flex-1 truncate text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
           {path}
         </button>
-        {open && html && (
+        {open && (
           <span role="group" aria-label={path} className="flex gap-1">
             <Button variant="ghost" size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
               Source
@@ -1056,7 +1085,14 @@ function Artifact({ session, number, path }: { session: string; number: number; 
         )}
       </span>
       {open && read.isError && <p className="text-sm text-danger">{String(read.error)}</p>}
-      {open && read.data !== undefined && !html && <Markdown text={read.data} smooth={false} />}
+      {open &&
+        read.data !== undefined &&
+        !html &&
+        (preview ? (
+          <Markdown text={read.data} smooth={false} />
+        ) : (
+          <pre className="overflow-auto whitespace-pre-wrap text-xs">{read.data}</pre>
+        ))}
       {open && read.data !== undefined && html && (
         <iframe
           title={path}

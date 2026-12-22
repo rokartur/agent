@@ -1,0 +1,87 @@
+// The Changes row of the thread details card: what is compared, the lines added and removed, and on hover how many of
+// them are code, tests, mocks, generated files and docs. Ported from T3 Code (GitActionsControl.tsx and
+// ChangeBreakdownGrid.tsx at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT license in
+// public/licenses/t3-code-MIT.txt.
+import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
+import { useQuery } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
+import { cn } from "cn";
+import { summarizeChanges, type ChangedFileKind, type LineCount, type Lines } from "./changed-file-kind";
+import { Icon } from "./icon";
+
+type LineCounts = { base: string | null; files: LineCount[] };
+const LABELS: Record<ChangedFileKind, string> = {
+  code: "Code",
+  tests: "Tests",
+  mocks: "Mocks",
+  generated: "Generated",
+  docs: "Docs",
+};
+const ADDED = "text-success";
+const REMOVED = "text-danger";
+const full = new Intl.NumberFormat("en-US");
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+const short = (count: number) => (count >= 100_000 ? compact : full).format(count);
+const spoken = ({ additions, deletions }: Lines) =>
+  `${full.format(additions)} additions, ${full.format(deletions)} deletions`;
+
+export function ThreadChanges({ session, open }: { session: string; open: () => void }) {
+  const { data } = useQuery({
+    queryKey: ["thread-changes", session],
+    queryFn: () => invoke<LineCounts | null>("review_line_counts", { id: session }),
+    refetchInterval: 15000,
+    staleTime: 5000,
+  });
+  if (!data) return null;
+  const { total, kinds } = summarizeChanges(data.files);
+  const base = data.base === null ? "Uncommitted" : `vs ${data.base}`;
+  const row = (
+    <button
+      type="button"
+      className="thread-action w-full"
+      aria-label={[
+        `Changes, ${base}: ${spoken(total)}`,
+        ...kinds.map(([kind, lines]) => `${LABELS[kind]}: ${spoken(lines)}`),
+      ].join(". ")}
+      onClick={open}
+    >
+      <Icon name="file-text" className="size-4 shrink-0 text-muted" />
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="shrink-0">Changes</span>
+        <span className="truncate font-normal text-muted">{base}</span>
+        <span className="ms-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums">
+          <span className={total.additions ? ADDED : "text-muted"}>+{short(total.additions)}</span>
+          <span className={total.deletions ? REMOVED : "text-muted"}>-{short(total.deletions)}</span>
+        </span>
+      </span>
+    </button>
+  );
+  if (!kinds.length) return row;
+  return (
+    <TooltipRoot>
+      <TooltipTrigger>{row}</TooltipTrigger>
+      <TooltipContent
+        side="left"
+        className="max-w-80 border-border bg-[var(--surface-raised)] px-2 py-1 text-foreground"
+      >
+        <span className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
+          {kinds.map(([kind, lines]) => (
+            <BreakdownRow key={kind} label={LABELS[kind]} lines={lines} />
+          ))}
+          <span className="col-span-3 border-t border-border" />
+          <BreakdownRow label="Total" lines={total} />
+        </span>
+      </TooltipContent>
+    </TooltipRoot>
+  );
+}
+
+function BreakdownRow({ label, lines }: { label: string; lines: Lines }) {
+  return (
+    <>
+      <span className="font-sans">{label}</span>
+      <span className={cn("text-right", ADDED)}>+{full.format(lines.additions)}</span>
+      <span className={cn("text-right", REMOVED)}>-{full.format(lines.deletions)}</span>
+    </>
+  );
+}

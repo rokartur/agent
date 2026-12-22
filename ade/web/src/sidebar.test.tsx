@@ -18,6 +18,7 @@ const panel: SidePanel = {
   shown: true,
   compact: false,
   toggle: noop,
+  previewDesktop: noop,
   closeMobile: noop,
   width: 257,
   setWidth: noop,
@@ -97,6 +98,7 @@ function render(
         panel={panel}
         prepareRestart={async () => {}}
         create={noop}
+        startThread={noop}
         addProject={noop}
         current={options.current}
         pristineScratch={options.pristineScratch}
@@ -139,9 +141,9 @@ describe("the sidebar", () => {
     expect(markup).not.toContain('aria-label="Usage"');
   });
 
-  it("disables New thread with neither an open session nor a project, and offers Add project", () => {
+  it("enables New thread with neither an open session nor a project, and offers Add project", () => {
     const markup = render({ projects: [] });
-    expect(markup).toMatch(/<button[^>]*aria-label="New thread"[^>]*disabled=""/);
+    expect(markup).not.toMatch(/<button[^>]*aria-label="New thread"[^>]*disabled=""/);
     expect(text(markup)).toContain("No projects yet");
     expect(text(markup)).toContain("Add project");
   });

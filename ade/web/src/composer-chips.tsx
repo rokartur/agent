@@ -7,6 +7,7 @@ import { promptParts } from "./composer-tokens";
 import { Icon } from "./icon";
 
 const ICONS: Record<ChipKind, IconName> = {
+  project: "folder",
   file: "file",
   thread: "inbox",
   "pull-request": "git-pull-request",
@@ -16,6 +17,7 @@ const ICONS: Record<ChipKind, IconName> = {
 };
 
 const NAMES: Record<ChipKind, string> = {
+  project: "project",
   file: "file",
   thread: "session",
   "pull-request": "pull request",
@@ -88,7 +90,10 @@ export function ChipsRow({
   onOpen?: (chip: Chip) => void;
   onRemove?: (chip: Chip) => void;
 }) {
-  const chips = useMemo(() => (text.length > CHIPS_LIMIT ? [] : chipsOf(promptParts(text), known)), [text, known]);
+  const chips = useMemo(
+    () => (text.length > CHIPS_LIMIT ? [] : chipsOf(promptParts(text, known.projects), known)),
+    [text, known],
+  );
   if (chips.length === 0) return null;
   return (
     <ul
@@ -98,7 +103,16 @@ export function ChipsRow({
     >
       {chips.map((chip) => (
         <li key={`${chip.kind}:${chip.value}`} className="flex min-w-0">
-          <MentionChip chip={chip} onOpen={onOpen} onRemove={onRemove} />
+          <MentionChip
+            chip={chip}
+            onOpen={
+              (chip.kind === "file" && !chip.value.startsWith("attachment:")) ||
+              ["thread", "project", "model", "environment"].includes(chip.kind)
+                ? onOpen
+                : undefined
+            }
+            onRemove={onRemove}
+          />
         </li>
       ))}
     </ul>
@@ -123,7 +137,7 @@ export function PromptText({
   onOpen?: (chip: Chip) => void;
 }) {
   const all = useMemo(() => (sessions ? { ...known, sessions } : (known ?? {})), [known, sessions]);
-  const parts = useMemo(() => promptParts(text), [text]);
+  const parts = useMemo(() => promptParts(text, known?.projects), [text, known?.projects]);
   return (
     <>
       {parts.map((part, index) => {

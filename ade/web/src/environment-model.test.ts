@@ -52,6 +52,7 @@ const view = (hosts: HostView[], over: Partial<EnvironmentsView> = {}): Environm
   local: local({}),
   default_environment: "local",
   balancing: false,
+  remote_only: false,
   hosts,
   devices: [],
   notices: [],

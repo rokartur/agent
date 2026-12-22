@@ -5,12 +5,35 @@ import { useMemo } from "react";
 const policy =
   "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:";
 
-function inertDocument(text: string) {
+export function localImagePaths(text: string) {
+  const source = document.createElement("template");
+  source.innerHTML = text;
+  const paths = new Set<string>();
+  for (const img of source.content.querySelectorAll("img[src]")) {
+    const value = img.getAttribute("src") ?? "";
+    if (
+      !value ||
+      value.length > 4096 ||
+      value.startsWith("//") ||
+      value.includes("\\") ||
+      value.includes(":") ||
+      !/\.(png|jpe?g|gif|webp)$/i.test(value)
+    )
+      continue;
+    paths.add(value);
+    if (paths.size === 12) break;
+  }
+  return [...paths];
+}
+
+export function inertDocument(text: string, theme?: "light" | "dark", images?: Record<string, string>) {
   // Template contents live in a disconnected document. Remove all navigation and
   // fetch targets before the sanitized markup ever reaches a browsing context.
   const source = document.createElement("template");
   source.innerHTML = text;
   for (const node of source.content.querySelectorAll("[src]")) {
+    const raw = node.getAttribute("src") ?? "";
+    if (images && node.localName === "img" && Object.hasOwn(images, raw)) node.setAttribute("src", images[raw]);
     if (!/^data:(?:image|video|audio)\//i.test(node.getAttribute("src") ?? "")) node.removeAttribute("src");
   }
   const clean = DOMPurify.sanitize(source.content, {
@@ -51,7 +74,11 @@ function inertDocument(text: string) {
   return (
     '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' +
     policy +
-    '"></head><body>' +
+    '">' +
+    (theme
+      ? `<style>:root{color-scheme:${theme}}body{color:CanvasText;background:Canvas}img,svg,video{max-width:100%}</style>`
+      : "") +
+    "</head><body>" +
     clean +
     "</body></html>"
   );

@@ -30,6 +30,7 @@ export function pdfAssets(): Plugin {
       }
       const resolve = createRequire(import.meta.url).resolve;
       const licenses = {
+        "heic-to": join(dirname(resolve("heic-to")), "../LICENSE"),
         "sql.js": join(dirname(resolve("sql.js/dist/sql-asm.js")), "../LICENSE"),
         "lucide-static": join(dirname(resolve("lucide-static/package.json")), "LICENSE"),
         pele: join(dirname(resolve("pele")), "../LICENSE"),

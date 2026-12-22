@@ -23,7 +23,7 @@ export function tabKey(tab: Tab) {
   if (tab.kind === "file") return "file:" + tab.id;
   if (tab.kind === "browser" && tab.instance) return "browser:" + tab.instance;
   if (tab.kind === "terminal") return `terminal:${tab.terminal}`;
-  if (tab.kind === "lane") return `lane:${tab.session}`;
+  if ("session" in tab) return `${tab.kind}:${tab.session}`;
   return tab.kind;
 }
 
@@ -180,6 +180,43 @@ export function openLane(workspace: Workspace, session: string): Workspace {
     return { ...workspace, center };
   }
   return splitBeside(workspace, chat.group.id, "right", lane);
+}
+
+/** Cycle only the terminal tabs of the active group, even in a mixed right panel. */
+export function stepTerminal(workspace: Workspace, group: Group, by: -1 | 1): Workspace {
+  for (let distance = 1; distance < group.tabs.length; distance++) {
+    const index = (group.active + distance * by + group.tabs.length) % group.tabs.length;
+    if (group.tabs[index]?.kind === "terminal") return activate(workspace, group.id, index);
+  }
+  return workspace;
+}
+
+/** Session ids may contain hyphens. Only the last component is a shell timestamp or script UUID. */
+export function terminalOwner(terminal: string) {
+  return /^(.+)-[a-z0-9]+$/.exec(terminal)?.[1];
+}
+
+/** Follow a worktree only in panes already showing a terminal. Keep every other tab and its process alive. */
+export function followTerminals(
+  workspace: Workspace,
+  owners: ReadonlySet<string>,
+  recent: readonly string[],
+  opening = false,
+): Workspace {
+  let next = workspace;
+  for (const dock of opening ? [workspace.bottom] : [workspace.bottom, workspace.right]) {
+    if (!dock || (!opening && !dock.open)) continue;
+    for (const group of groups(dock.node)) {
+      const current = group.tabs[group.active];
+      const matches = (tab: Tab) => tab.kind === "terminal" && owners.has(terminalOwner(tab.terminal) ?? "");
+      if ((!opening && current?.kind !== "terminal") || (current && matches(current))) continue;
+      const candidates = group.tabs.filter(matches);
+      const target =
+        recent.map((key) => candidates.find((tab) => tabKey(tab) === key)).find(Boolean) ?? candidates.at(-1);
+      if (target) next = activate(next, group.id, group.tabs.indexOf(target));
+    }
+  }
+  return next;
 }
 
 /** Shows a new terminal in the drawer or the right panel, opening the chosen dock. */

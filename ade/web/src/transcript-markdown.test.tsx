@@ -86,3 +86,68 @@ describe("rendered", () => {
     expect(drawing).toContain("graph TD; A--&gt;B");
   });
 });
+
+describe("assistant ui blocks", () => {
+  const block = (value: unknown) => "```ui\n" + JSON.stringify(value) + "\n```";
+  test("only a real closing fence replaces the source, even while the reply continues", () => {
+    const source = block({ title: "Report", row: [{ text: "**Bold**" }, { stat: 42, delta: "−3" }] });
+    expect(render(source.slice(0, -3), wrapped, true)).toContain('aria-label="Copy code"');
+    const html = render(source, wrapped, true);
+    expect(html).toContain("<strong>Report</strong>");
+    expect(html).toContain("text-danger");
+    expect(html).not.toContain("Copy code");
+    expect(render("```ui\n{\n```")).toContain("Copy code");
+  });
+  test.each([
+    [{ col: [{ text: "ok" }, { oops: 0 }] }, "unknown node"],
+    [{ stat: true }, "`stat` takes a number or a string"],
+    [{ progress: "1" }, "`progress` takes a fraction from 0 to 1"],
+    [{ timeline: [["a", 2, 1]] }, "a timeline row ends before it starts"],
+    [
+      {
+        chart: [
+          ["", "a"],
+          ["b", 2],
+        ],
+        form: "x",
+      },
+      "unknown chart form `x`, use `columns`, `bars`, `line` or `heatmap`",
+    ],
+    [
+      {
+        chart: [
+          ["", "a"],
+          ["b", false],
+        ],
+      },
+      "chart values are numbers",
+    ],
+  ] as const)("keeps the complete source on error %#", (value, message) => {
+    const html = render(block(value));
+    expect(html).toContain("Copy code");
+    expect(html).toContain("ui block: " + message);
+    expect(html).not.toContain("data-ui-block");
+  });
+  test("clamps fractions and draws a flat sparkline and a zero duration", () => {
+    const html = render(block([{ progress: 3 }, { spark: [2, 2] }, { timeline: [["build", 3, 3]] }]));
+    expect(html).toContain("100%");
+    expect(html).toContain("▁▁");
+    expect(html).not.toMatch(/NaN|Infinity/);
+  });
+  test.each(["columns", "bars", "line", "heatmap"])("draws %s and exposes each data point in a table", (form) => {
+    const html = render(
+      block({
+        chart: [
+          ["Day", "A", "B"],
+          ["Mon", -4, 1],
+          ["Tue", 0, null],
+        ],
+        form,
+      }),
+    );
+    expect(html).toContain('data-ui-chart="' + form + '"');
+    expect(html).toContain(">A</th>");
+    expect(html).toContain(">-4</td>");
+    expect(html).not.toMatch(/NaN|Infinity/);
+  });
+});

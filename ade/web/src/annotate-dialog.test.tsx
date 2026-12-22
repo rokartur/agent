@@ -31,13 +31,14 @@ function buttons(markup: string) {
 }
 
 describe("the drawing toolbar (AN-01, AN-02, AN-05)", () => {
-  test("offers four tools, six colours, undo and the two ways out, in that order", () => {
+  test("offers five tools, six colours, undo and the two ways out, in that order", () => {
     const html = renderToStaticMarkup(<AnnotateToolbar {...props} />);
     expect(html).toContain('role="group" aria-label="Drawing tool"');
     expect(html).toContain('role="group" aria-label="Stroke color"');
     expect(buttons(html).map((button) => button.label)).toEqual([
       "Draw",
       "Arrow",
+      "Rectangle",
       "Text",
       "Erase",
       "Accent",
@@ -66,10 +67,10 @@ describe("the drawing toolbar (AN-01, AN-02, AN-05)", () => {
 
   test("each tool names its key, and each colour shows itself", () => {
     const html = renderToStaticMarkup(<AnnotateToolbar {...props} />);
-    for (const title of ["Draw (D)", "Arrow (A)", "Text (T)", "Erase (E)", "Undo (⌘Z)"]) {
+    for (const title of ["Draw (D)", "Arrow (A)", "Rectangle (R)", "Text (T)", "Erase (E)", "Undo (⌘Z)"]) {
       expect(html).toContain(`title="${title}"`);
     }
-    const swatches = buttons(html).slice(4, 10);
+    const swatches = buttons(html).slice(5, 11);
     expect(swatches.map((button) => /style="background:([^"]*)"/.exec(button.attrs)?.[1])).toEqual(ANNOTATION_COLORS);
   });
 

@@ -3,3 +3,12 @@
 :root[data-theme="light"] [data-slot="diff-review"] span[style*="--shiki-light:"] {
   color: var(--shiki-light);
 }
+
+[data-diff-colors="blue-orange"] {
+  --color-success: #0067bc;
+  --color-danger: #a54100;
+}
+:root[data-theme="dark"] [data-diff-colors="blue-orange"] {
+  --color-success: #78baff;
+  --color-danger: #ffad65;
+}

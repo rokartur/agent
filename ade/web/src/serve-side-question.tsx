@@ -3,7 +3,9 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { Input } from "@rokartur/ui/input";
 import { useLayoutEffect, useRef, useState } from "react";
 import { sessionAction, type SessionReply } from "./ipc";
+import { panelCancel } from "./panel-keys";
 import { composing } from "./keys";
+import { PanelText } from "./panel-text";
 
 type Question = { id: string; text: string; answer?: SessionReply; error?: string };
 
@@ -58,21 +60,38 @@ export function useServeSideQuestion(id: string, insert: (draft: string) => void
       else void send(command);
       return true;
     },
-    dialog: shown?.id === id && <SideQuestion question={shown} send={send} close={close} />,
+    dialog: shown?.id === id && (
+      <SideQuestion
+        question={shown}
+        send={send}
+        close={close}
+        interrupt={() => {
+          const current = ++revision.current;
+          active.current = null;
+          show({ ...shown, error: "Side question interrupted." });
+          void sessionAction(id, "command", "/btw cancel").catch((error) => {
+            if (revision.current === current) show({ ...shown, error: String(error) });
+          });
+        }}
+      />
+    ),
   };
 }
 
 function SideQuestion({
   question,
+  interrupt,
   send,
   close,
 }: {
   question: Question;
+  interrupt: () => void;
   send: (text: string) => Promise<void>;
   close: () => void;
 }) {
   const { answer, error } = question;
   const [follow, edit] = useState("");
+  const history = useRef<HTMLPreElement>(null);
   const waiting = !answer && !error;
   const insert = answer?.choices.find((choice) => choice.command === "/btw insert");
   const canFollow = answer?.choices.some((choice) => choice.command === "/btw cancel");
@@ -88,16 +107,44 @@ function SideQuestion({
         if (!open) close();
       }}
     >
-      <DialogPopup className="w-[42rem] max-w-[94vw]">
+      <DialogPopup
+        data-side-question=""
+        className="w-[42rem] max-w-[94vw]"
+        onKeyDownCapture={(event) => {
+          if (composing(event.nativeEvent) || event.defaultPrevented) return;
+          if (panelCancel(event.nativeEvent)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) {
+              if (waiting) interrupt();
+              else close();
+            }
+            return;
+          }
+          if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+          if (event.key === "Tab" && insert && !waiting) {
+            event.preventDefault();
+            if (!event.repeat) void send(insert.command);
+            return;
+          }
+          const node = history.current;
+          if (node && ["ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(event.key)) {
+            event.preventDefault();
+            node.scrollTop +=
+              (event.key.endsWith("Up") ? -1 : 1) * (event.key.startsWith("Page") ? node.clientHeight : 20);
+          }
+        }}
+      >
         <DialogHeader title="/btw" description="This side question stays out of the main conversation." />
         <DialogBody>
           <div className="flex max-h-[72vh] flex-col gap-3 text-sm">
             {(answer?.text || question.text) && (
               <pre
+                ref={history}
                 tabIndex={0}
                 className="min-h-8 shrink overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap select-text"
               >
-                {answer?.text ?? question.text}
+                <PanelText session={question.id} text={answer?.text ?? question.text} />
               </pre>
             )}
             {waiting && <p role="status">Waiting for Agent…</p>}

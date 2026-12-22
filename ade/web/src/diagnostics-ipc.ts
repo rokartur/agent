@@ -151,9 +151,9 @@ export function useDiagnosticsAbout(): Read<DiagnosticsAbout> {
   return read(useQuery({ queryKey: ABOUT_KEY, queryFn: diagnosticsAbout, staleTime: Infinity, retry: false }));
 }
 
-/** The end of the app's log, read again each time a page that shows it opens. */
+/** Refresh the tail while Diagnostics is visible. React Query pauses polling in a hidden window. */
 export function useDiagnosticsLogs(): Read<LogView> {
-  return read(useQuery({ queryKey: LOGS_KEY, queryFn: () => diagnosticsLogs(), staleTime: 0, retry: false }));
+  return read(useQuery({ queryKey: LOGS_KEY, queryFn: () => diagnosticsLogs(), refetchInterval: 3000, retry: false }));
 }
 
 /**

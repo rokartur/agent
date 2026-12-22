@@ -13,6 +13,7 @@ import {
   lineComments,
   parseItemUrl,
   sortRows,
+  restoreView,
   viewOf,
   watchKey,
   watchNote,
@@ -101,6 +102,34 @@ describe("the list", () => {
     expect(dragSelection(order, 7, 9)).toEqual([]);
   });
 
+  test("a saved review status and grouping survive together, including legacy grouping-only views", () => {
+    const view = viewOf("Mine", "pull_requests", { group: "Approved", author: "ann", label: "ui" }, "author", "number");
+    const rows = [row(1, { labels: ["ui"] })];
+    expect(restoreView(view, rows)).toMatchObject({
+      group: "Approved",
+      grouping: "author",
+      author: "ann",
+      label: "ui",
+      sort: "number",
+      dropped: [],
+    });
+    expect(restoreView({ ...view, group: "none", grouping: "" }, rows)).toMatchObject({
+      group: "",
+      grouping: "none",
+      dropped: [],
+    });
+  });
+  test("unknown filter values are reported without discarding other criteria", () => {
+    const view = viewOf("Mine", "issues", { author: "ann", label: "old" }, "review", "title");
+    expect(restoreView({ ...view, group: "obsolete" }, [row(1)])).toMatchObject({
+      author: "ann",
+      label: "",
+      group: "",
+      sort: "title",
+      dropped: ["label", "review status"],
+    });
+  });
+
   test("a saved view keeps the filters under its name", () => {
     const view = viewOf(
       "Mine",
@@ -117,6 +146,7 @@ describe("the list", () => {
       author: "ann",
       label: "",
       group: "Approved",
+      grouping: "review",
       sort: "updated",
     });
   });

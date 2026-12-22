@@ -1,5 +1,6 @@
 // The rows of the composer's menus, after T3 Code's `useComposerMenuItems.ts` and `composerSlashCommandSearch.ts` at
 // 3f4e5a2: what each trigger lists, in which order, and what a pick writes into the draft.
+import { GOAL_HINT } from "./provider-goals";
 import type { TriggerKind } from "./composer-triggers";
 
 export type MenuItemKind =
@@ -93,25 +94,27 @@ function ranked<T>(rows: { item: T; score: number | null; order: number }[]) {
 
 /**
  * The `/` menu: the session's commands, then its skills. Away from the start of the prompt a command of the agent
- * would not run, so only the skills and `/model` are offered there.
+ * would not run, so offer skills there and keep `/model` at the start of each line.
  */
 export function commandMenu({
   commands,
   query,
   atStart,
+  atLineStart = atStart,
   showSkills = true,
   hiddenSkills = [],
 }: {
   commands: readonly CommandLike[];
   query: string;
   atStart: boolean;
+  atLineStart?: boolean;
   showSkills?: boolean;
   hiddenSkills?: readonly string[];
 }): ComposerMenuItem[] {
   const rows = commands.flatMap((command) => {
     const skill = skillOf(command);
-    if (skill !== null && (!showSkills || hiddenSkills.includes(skill))) return [];
-    if (skill === null && !atStart && command.name !== "model") return [];
+    if (command.hint === "fx-skill" || (skill !== null && (!showSkills || hiddenSkills.includes(skill)))) return [];
+    if (skill === null && !atStart && !(atLineStart && command.name === "model")) return [];
     const item: ComposerMenuItem = {
       id: `command:${command.name}`,
       kind: skill === null ? "command" : "skill",
@@ -150,19 +153,31 @@ export function skillMenu({
   const rows = commands.flatMap((command) => {
     const skill = skillOf(command);
     if (skill === null || hiddenSkills.includes(skill)) return [];
+    const fx = command.hint === "fx-skill";
+    if (fx && expand) return [];
     const item: ComposerMenuItem = {
       id: `skill:${skill}`,
       kind: expand ? "expand" : "skill",
       label: `${expand ? ":" : "$"}${skill}`,
       description: command.description || undefined,
-      hint: expand ? undefined : command.hint || undefined,
+      hint: expand || fx ? undefined : command.hint || undefined,
       value: skill,
-      insert: expand ? "" : `/${command.name} `,
+      insert: fx ? `$${skill} ` : expand ? "" : `/${command.name} `,
     };
     const score = best(scoreMatch(skill, query), scoreMatch(command.description, query, 20, false));
     return [{ item, score: query ? score : 0, order: 0 }];
   });
-  return ranked(rows);
+  const seen = new Set<string>();
+  const ordered = ranked(rows);
+  const exact = ordered.find((item) => item.value === query && item.insert.startsWith("$"));
+  return ordered.filter((item) => {
+    if (!item.insert.startsWith("$")) return true;
+    const folded = item.value.toLowerCase();
+    if (exact && exact.value.toLowerCase() === folded) return item === exact;
+    if (seen.has(folded)) return false;
+    seen.add(folded);
+    return true;
+  });
 }
 
 export type MentionSources = {
@@ -174,6 +189,35 @@ export type MentionSources = {
   models?: readonly { id: string; label: string }[];
   environments?: readonly { id: string; label: string; online: boolean }[];
 };
+
+// A file index contains leaf paths. Infer only the immediate children of the
+// directory under the caret. Never offer the directory just inserted again.
+export function mentionPaths(files: readonly string[], query: string): readonly string[] {
+  const slash = query.lastIndexOf("/");
+  const parent = query.slice(0, slash + 1).toLowerCase();
+  const prefix = query.slice(slash + 1).toLowerCase();
+  const folders = new Set<string>();
+  const leaves: string[] = [];
+  for (const path of files) {
+    if (!path.toLowerCase().startsWith(parent)) continue;
+    const remainder = path.slice(parent.length);
+    if (!remainder || (remainder.startsWith(".git/") && !prefix.startsWith("."))) continue;
+    const cut = remainder.indexOf("/");
+    if (cut < 0 || cut === remainder.length - 1) {
+      leaves.push(path);
+      continue;
+    }
+    const name = remainder.slice(0, cut);
+    if (
+      name.toLowerCase().startsWith(prefix) ||
+      (name.startsWith(".") && name.slice(1).toLowerCase().startsWith(prefix))
+    ) {
+      folders.add(path.slice(0, parent.length + cut + 1));
+    }
+    if (!parent && prefix) leaves.push(path);
+  }
+  return [...folders, ...leaves];
+}
 
 const fileParts = (path: string) => {
   const trimmed = path.replace(/\/+$/u, "");
@@ -289,7 +333,7 @@ export function mentionMenu({
           // Shown as the name and its folder, and read as the path it is.
           ...(folder ? { name: path } : {}),
           value: path,
-          insert: `@${path} `,
+          insert: path.endsWith("/") ? `@${path}` : `@${path} `,
         } satisfies ComposerMenuItem,
         score: best(scoreMatch(name, query, 0, false), scoreMatch(path, query, 10)),
         order: 0,
@@ -299,33 +343,40 @@ export function mentionMenu({
   return [...sides, ...threads, ...machines, ...modelRows, ...projectRows, ...fileRows];
 }
 
-/** The `#` menu: the repository's pull requests, the one linked to the session first, twelve at most. */
+type PullRow = { number: number; title: string };
+
+/** A link may be older than the host's recent page. Prefer fresh titles when both sources have it. */
 export function pullRequestMenu({
   rows,
   query,
-  linked = null,
+  links = [],
   limit = 12,
 }: {
-  rows: readonly { number: number; title: string }[];
+  rows: readonly PullRow[];
   query: string;
-  linked?: number | null;
+  links?: readonly (PullRow & { kind: string; error?: string })[];
   limit?: number;
 }): ComposerMenuItem[] {
+  const linked = links.filter((link) => link.kind === "pr" && !link.error);
+  const numbers = new Set(linked.map((link) => link.number));
+  const recent = new Map([...linked, ...rows].map((row) => [row.number, row]));
   return ranked(
-    rows.map((row) => ({
+    [...recent.values()].map((row, order) => ({
       item: {
         id: `pr:${row.number}`,
         kind: "pull-request",
         label: `#${row.number}`,
         description: row.title,
-        hint: row.number === linked ? "Linked" : undefined,
+        hint: numbers.has(row.number) ? "Linked" : undefined,
         value: String(row.number),
         insert: `#${row.number} `,
       } satisfies ComposerMenuItem,
       score: query ? best(scoreMatch(String(row.number), query, 0, false), scoreMatch(row.title, query, 10, false)) : 0,
-      order: row.number === linked ? 0 : 1,
+      order,
     })),
-  ).slice(0, limit);
+  )
+    .sort((a, b) => Number(!!b.hint) - Number(!!a.hint))
+    .slice(0, limit);
 }
 
 /** Why a menu has no rows, in T3 Code's words. `state` is how the pull requests were read. */
@@ -345,4 +396,45 @@ export function stripFrontmatter(text: string) {
   const close = /\n---[ \t]*(?:\n|$)/u.exec(normal.slice(3));
   if (!close) return "";
   return normal.slice(3 + close.index + close[0].length).trim();
+}
+
+// Keep the fixed choices in sync with matching_args in cli/src/tui/complete.rs.
+// The effort levels are specific to the current model, so read its picker.
+const ARGUMENTS = new Map<string, readonly string[]>([
+  ["ponytail", ["off", "lite", "full", "ultra"]],
+  ["caveman", ["off", "full", "ultra", "wenyan"]],
+  ["voice", ["settings"]],
+  ["mcp", ["import global", "import project"]],
+  ["permissions", ["ask", "accept edits", "auto", "full access"]],
+  ["goal", ["pause", "resume", "stop", "done"]],
+  ["plan", ["export", "implement", "exit"]],
+  ["eval-builder", ["reviewer"]],
+  ["context-window", ["auto"]],
+  ["workspace", ["add", "remove", "list"]],
+]);
+
+export function argumentMenu(
+  text: string,
+  commands: readonly CommandLike[],
+  efforts: readonly string[],
+): ComposerMenuItem[] {
+  const match = /^\/([a-z-]+) ([a-z -]*)$/iu.exec(text);
+  if (!match) return [];
+  const [, name, prefix] = match;
+  if (!commands.some((command) => command.name === name)) return [];
+  const choices =
+    name === "goal" && commands.some((item) => item.name === "goal" && item.hint === GOAL_HINT)
+      ? ["pause", "resume", "clear"]
+      : name === "effort" || name === "thinking"
+        ? efforts
+        : (ARGUMENTS.get(name!) ?? []);
+  return choices
+    .filter((value) => value.startsWith(prefix!.toLowerCase()))
+    .map((value) => ({
+      id: "argument:" + name + " " + value,
+      kind: "command",
+      label: "/" + name + " " + value,
+      value,
+      insert: "/" + name + " " + value + " ",
+    }));
 }

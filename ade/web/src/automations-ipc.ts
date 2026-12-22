@@ -39,7 +39,16 @@ export type Delivery = Delivery_Serialize;
 export type Filter = Filter_Serialize;
 export type ListenerView = ListenerView_Serialize;
 export type Question = Question_Serialize;
-export type Run = Run_Serialize;
+// Values below the checkpoint belong to a user script. Render only validated labels.
+export type Run = Run_Serialize & {
+  checkpoint?: {
+    name?: unknown;
+    wait?: { channel?: unknown } | null;
+    history?: Record<string, unknown>;
+    tags?: unknown;
+    subject?: unknown;
+  } | null;
+};
 export type Settings = Settings_Serialize;
 export type SettingsPatch = SettingsPatch_Serialize;
 export type Signature = Signature_Serialize;
@@ -67,11 +76,16 @@ export const setAutomationSettings = (patch: Partial<SettingsPatch>) =>
     patch: { webhooks: null, workflows: null, skipped_runs_kept: null, ...patch },
   });
 
+export const importCandidates = () => invoke<string[]>("workflow_import", { file: null, expected: null });
+export const previewWorkflowImport = (file: string) =>
+  invoke<DefinitionText>("workflow_import", { file, expected: null });
+export const importWorkflow = (file: string, expected: string) =>
+  invoke<Definition>("workflow_import", { file, expected });
 export const workflowDefinitions = () => invoke<Definition[]>("workflow_definitions");
 export const workflowDefinition = (file: string) => invoke<DefinitionText>("workflow_definition", { file });
 /** `expected` is the hash the page read, or null for a new file; Rust refuses to overwrite anything else. */
-export const saveWorkflowDefinition = (file: string, text: string, expected: string | null) =>
-  invoke<Definition>("workflow_definition_save", { file, text, expected });
+export const saveWorkflowDefinition = (file: string, text: string, expected: string | null, enableTriggers = false) =>
+  invoke<Definition>("workflow_definition_save", { file, text, expected, enableTriggers });
 export const deleteWorkflowDefinition = (file: string) => invoke<void>("workflow_definition_delete", { file });
 export const startWorkflow = (file: string, input: string, key: string | null, project: string, command: string[]) =>
   invoke<Run>("workflow_start", { file, input, key, project, command });

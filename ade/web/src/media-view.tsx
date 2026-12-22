@@ -4,7 +4,7 @@ import { Button } from "@rokartur/ui/button";
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger, type ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { claimPlayback } from "./audio";
 import { AudioPlayerView } from "./audio-player";
 import { attachmentPreview } from "./ipc";
@@ -16,6 +16,7 @@ import {
   mediaKind,
   mimeFor,
   nextZoom,
+  relativeMediaPath,
   type AttachmentAction,
 } from "./media";
 import { IconFile, IconMovie, IconZoomIn, IconZoomOut } from "./media-icons";
@@ -114,6 +115,56 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
   /** The size the picture has when it fits, which the zoom multiplies. */
   const [fit, setFit] = useState<{ width: number; height: number } | null>(null);
   const { notice, report } = useNotice();
+  const viewport = useRef<HTMLDivElement>(null);
+  const anchor = useRef<{ x: number; y: number; offsetX: number; offsetY: number } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
+  const moved = useRef(false);
+  const [dragging, setDragging] = useState(false);
+  const changeZoom = useCallback(
+    (value: number, point?: { clientX: number; clientY: number }) => {
+      const view = viewport.current;
+      const next = Math.min(8, Math.max(1, value));
+      if (!view || next === zoom) return;
+      const bounds = view.getBoundingClientRect();
+      const offsetX = point ? point.clientX - bounds.left : view.clientWidth / 2;
+      const offsetY = point ? point.clientY - bounds.top : view.clientHeight / 2;
+      anchor.current = {
+        x: (view.scrollLeft + offsetX) / zoom,
+        y: (view.scrollTop + offsetY) / zoom,
+        offsetX,
+        offsetY,
+      };
+      setZoom(next);
+    },
+    [zoom],
+  );
+  useLayoutEffect(() => {
+    const view = viewport.current;
+    const saved = anchor.current;
+    if (view && saved) view.scrollTo(saved.x * zoom - saved.offsetX, saved.y * zoom - saved.offsetY);
+    anchor.current = null;
+  }, [zoom]);
+  useEffect(() => {
+    const view = viewport.current;
+    if (!view) return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? view.clientHeight : 1;
+      changeZoom(zoom * Math.exp((-event.deltaY * unit) / 100), event);
+    };
+    view.addEventListener("wheel", wheel, { passive: false });
+    return () => view.removeEventListener("wheel", wheel);
+  }, [zoom, changeZoom]);
+  useEffect(() => {
+    const resize = () => setZoom(1);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const cancelDrag = () => {
+    drag.current = null;
+    setDragging(false);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const next =
@@ -126,9 +177,10 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
             : null;
     if (next === null) return;
     event.preventDefault();
-    setZoom(next);
+    changeZoom(next);
   };
   const zoomed = zoom > 1 && fit !== null;
+  const scale = fit ? Math.min(1, (window.innerWidth * 0.92) / fit.width, (window.innerHeight * 0.76) / fit.height) : 1;
   return (
     <Dialog
       open
@@ -137,30 +189,74 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
       }}
     >
       {/* On the dialog itself, so the keys zoom wherever its focus is, also right after it opens. */}
-      <DialogPopup className="w-auto max-w-[96vw]" onKeyDown={onKeyDown}>
+      <DialogPopup className="h-[94vh] w-[96vw] max-w-[96vw]" onKeyDown={onKeyDown}>
         <DialogHeader title={name} />
         <DialogBody>
-          <div className="flex flex-col gap-2">
-            <ViewerBar zoom={zoom} onZoom={setZoom} onCopy={() => report(copyImage(src))} />
+          <div className="flex h-full flex-col items-center justify-center gap-2">
+            <ViewerBar zoom={zoom} onZoom={changeZoom} onCopy={() => report(copyImage(src))} />
             {notice && (
               <p role="status" className="text-xs text-secondary">
                 {notice}
               </p>
             )}
             <div
+              ref={viewport}
+              role="region"
+              aria-description="Click or press Enter to toggle zoom. Pinch or Ctrl+scroll to zoom. Drag to pan."
+              onClick={(event) => {
+                if (moved.current || event.detail > 1) return;
+                changeZoom(zoom > 1 ? 1 : 2, event);
+              }}
+              onKeyDown={(event) => {
+                if (event.ctrlKey || event.metaKey || event.altKey || !["Enter", " "].includes(event.key)) return;
+                event.preventDefault();
+                if (!event.repeat) changeZoom(zoom > 1 ? 1 : 2);
+              }}
+              onPointerDown={(event) => {
+                moved.current = false;
+                if (zoom <= 1 || event.button !== 0 || event.pointerType !== "mouse") return;
+                const view = event.currentTarget;
+                const bounds = view.getBoundingClientRect();
+                if (event.clientX - bounds.left >= view.clientWidth || event.clientY - bounds.top >= view.clientHeight)
+                  return;
+                drag.current = {
+                  id: event.pointerId,
+                  x: event.clientX,
+                  y: event.clientY,
+                  left: view.scrollLeft,
+                  top: view.scrollTop,
+                };
+                view.setPointerCapture(event.pointerId);
+                setDragging(true);
+              }}
+              onPointerMove={(event) => {
+                const start = drag.current;
+                if (!start || start.id !== event.pointerId) return;
+                const x = event.clientX - start.x;
+                const y = event.clientY - start.y;
+                if (Math.hypot(x, y) > 4) moved.current = true;
+                event.currentTarget.scrollTo(start.left - x, start.top - y);
+              }}
+              onLostPointerCapture={cancelDrag}
+              onPointerCancel={cancelDrag}
+              onPointerUp={cancelDrag}
+              style={{ cursor: !zoomed ? "zoom-in" : dragging ? "grabbing" : "grab" }}
               tabIndex={0}
-              aria-label={`${name}, scrollable`}
-              className="max-h-[76vh] max-w-[92vw] overflow-auto rounded-md"
+              aria-label={`${name}, zoomable image`}
+              className="mx-auto max-h-[76vh] max-w-[92vw] overflow-auto overscroll-contain rounded-md"
             >
               <img
+                draggable={false}
                 src={src}
                 alt={name}
                 onLoad={(event) => {
                   const shown = event.currentTarget;
-                  if (zoom === 1) setFit({ width: shown.clientWidth, height: shown.clientHeight });
+                  setFit({ width: shown.naturalWidth, height: shown.naturalHeight });
                 }}
                 className={zoomed ? "block max-w-none" : "block max-h-[76vh] max-w-full object-contain"}
-                style={zoomed && fit ? { width: fit.width * zoom, height: fit.height * zoom } : undefined}
+                style={
+                  zoomed && fit ? { width: fit.width * scale * zoom, height: fit.height * scale * zoom } : undefined
+                }
               />
             </div>
           </div>
@@ -267,7 +363,8 @@ function ImageThumb({ name, src }: { name: string; src: string }) {
 }
 
 /** An attachment of a sent prompt, by the path the app's store keeps it at. */
-export function MediaAttachment({ path }: { path: string }) {
+export function MediaAttachment({ path, cwd }: { path: string; cwd?: string }) {
+  const relative = relativeMediaPath(path, cwd);
   const name = baseName(path);
   const kind = mediaKind(name);
   // A picture the webview cannot draw (a HEIC photo) is a file with a name, not a broken thumbnail.
@@ -284,13 +381,21 @@ export function MediaAttachment({ path }: { path: string }) {
   const run: Record<AttachmentAction, () => void> = {
     "copy-image": () =>
       report(preview.data ? copyImage(preview.data) : Promise.reject(new Error("The image is not loaded yet."))),
-    "copy-path": () => report(navigator.clipboard.writeText(path).then(() => "Copied the path.")),
-    open,
+    "copy-full-path": () => report(navigator.clipboard.writeText(path).then(() => "Copied the path.")),
+    "copy-relative-path": () =>
+      relative && report(navigator.clipboard.writeText(relative).then(() => "Copied the relative path.")),
+    "open-file": open,
     save: () => report(mediaSave(path).then((saved) => `Saved to ${saved}`)),
   };
-  const items: ContextMenuItem[] = attachmentActions(name).map((action) => ({
+  const items: ContextMenuItem[] = attachmentActions(name, undefined, relative).map((action) => ({
     id: action.id,
     label: action.label,
+    disabled:
+      action.id === "copy-image" &&
+      (!preview.data ||
+        typeof navigator === "undefined" ||
+        !navigator.clipboard?.write ||
+        typeof ClipboardItem === "undefined"),
     onSelect: run[action.id],
   }));
   const view =

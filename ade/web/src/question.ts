@@ -4,7 +4,7 @@
 // (ade/core/src/agents/codex.rs), and MCP's and ACP's flat forms. The mapping follows T3 Code's
 // packages/provider-acp/src/server/elicitationForm.ts.
 
-export type Choice = { value: string; label: string; description: string };
+export type Choice = { value: string; label: string; description: string; preview?: string };
 
 export type Question = {
   /** The schema property the answer goes to. */
@@ -318,7 +318,13 @@ function choicesOf(kind: Question["kind"], property: Property): Choice[] | null 
     if (typeof entry.const !== "string") return null;
     const label = text(entry.title) || entry.const.trim() || JSON.stringify(entry.const);
     const description = text(entry.description);
-    choices.push({ value: entry.const, label, description: description === label ? "" : description });
+    const preview = text(entry["x-agent-preview"]);
+    choices.push({
+      value: entry.const,
+      label,
+      description: description === label ? "" : description,
+      ...(preview && { preview }),
+    });
   }
   return choices.length > 0 ? choices : null;
 }

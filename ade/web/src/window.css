@@ -101,17 +101,7 @@
   user-select: none;
 }
 .sidebar-header {
-  isolation: isolate;
   padding: 0 12px 0 var(--window-inset);
-  color: rgb(255 255 255 / 90%);
-}
-.sidebar-header .night-sky {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 80px;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: -1;
 }
 .window-history,
 .title-tools,
@@ -130,7 +120,6 @@
   margin-left: 12px;
   flex: 1;
   white-space: nowrap;
-  color: white;
 }
 .window-tool {
   display: inline-flex;
@@ -148,28 +137,30 @@
 .window-tool:disabled {
   opacity: 0.5;
 }
-.sidebar-header .window-tool:disabled {
-  opacity: 0.7;
-}
 .window-tool:enabled:hover,
 .window-tool[aria-pressed="true"] {
   color: var(--foreground);
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
-.sidebar-header .window-tool:enabled:hover {
-  background: rgb(255 255 255 / 14%);
-  color: white;
-}
 .window-tool:enabled:active {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .sidebar-rail {
-  position: absolute;
+  position: fixed;
   z-index: 4;
-  inset: 0 -8px 0 auto;
+  inset: 0 auto 0 calc(var(--sidebar-width) - 8px);
   width: 16px;
   cursor: col-resize;
   touch-action: none;
+}
+.workspace[data-sidebar="false"] .sidebar-rail {
+  inset: var(--title-height) auto 0 0;
+  width: 8px;
+  cursor: e-resize;
+}
+.workspace[data-sidebar="false"] .sidebar-rail::before {
+  inset: 0 auto 0 0;
+  width: 3px;
 }
 .sidebar-rail::before {
   content: "";
@@ -325,7 +316,6 @@
   width: min(17.5rem, calc(100% - 24px));
   max-height: calc(100% - 20px);
   overflow: auto;
-  padding: 8px 9px 10px;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--details-surface);
@@ -334,6 +324,84 @@
 }
 .thread-details[data-inline="true"] {
   top: 12px;
+}
+/* T3 Code's blocks: a hairline to both edges of the card between neighbors, none around an empty one. */
+.thread-details-section,
+.thread-details-group {
+  padding: 8px 8px 10px;
+}
+.thread-details-unit:not(:has([data-details-block] > :not(:empty))),
+.thread-details-item:not(:has(> [data-details-block] > :not(:empty))) {
+  display: none;
+}
+.thread-details-unit:has([data-details-block] > :not(:empty)) ~ .thread-details-unit {
+  border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
+}
+.thread-details-item {
+  position: relative;
+}
+/* The grip stays out of the flow in the card's left gutter, and shows for the block under the pointer. */
+.thread-details-grip {
+  position: absolute;
+  top: 0;
+  left: -8px;
+  z-index: 1;
+  display: flex;
+  width: 10px;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  cursor: grab;
+  opacity: 0;
+}
+.thread-details-item[data-single="true"] > .thread-details-grip {
+  top: 8px;
+  left: 0;
+}
+.thread-details-item:hover > .thread-details-grip,
+.thread-details-grip:focus-visible {
+  opacity: 1;
+}
+.thread-details-grip:hover {
+  color: var(--foreground);
+}
+.thread-details-item[data-dragging="true"] {
+  opacity: 0.4;
+}
+.thread-details-item[data-drop]::after {
+  position: absolute;
+  inset-inline: 8px;
+  z-index: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  content: "";
+  pointer-events: none;
+}
+.thread-details-item[data-drop="before"]::after {
+  top: -1px;
+}
+.thread-details-item[data-drop="after"]::after {
+  bottom: -1px;
+}
+.thread-location-bare {
+  padding: 8px 8px 0;
+  height: 2.5rem;
+}
+/* At rest the card reads as T3 Code's; its own buttons come with the pointer or the focus. */
+.thread-details-tools,
+.thread-location > .thread-location-folder {
+  display: flex;
+  opacity: 0;
+}
+.thread-details:hover .thread-details-tools,
+.thread-details-tools:focus-within,
+.thread-details-tools:has([aria-expanded="true"]),
+.thread-location:hover > .thread-location-folder,
+.thread-location > .thread-location-folder:focus-visible {
+  opacity: 1;
 }
 .thread-location {
   display: flex;
@@ -353,9 +421,18 @@
   justify-content: center;
   width: 2.375rem;
 }
+.thread-action {
+  transition: scale 150ms;
+}
+.thread-action:active {
+  scale: 0.97;
+}
 .thread-action:hover,
 .thread-location-folder:hover {
-  background: var(--surface-muted);
+  background: rgb(0 0 0 / 3.5%);
+}
+:root[data-theme="dark"] :is(.thread-action, .thread-location-folder):hover {
+  background: rgb(255 255 255 / 8%);
 }
 .thread-details .toolbar-glyph {
   color: var(--text-muted);

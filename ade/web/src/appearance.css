@@ -393,6 +393,10 @@
   transform: translateX(0);
   transition: transform var(--appearance-panel-duration, 0ms) ease-out;
 }
+/* The UI kit keeps a short transition for popup cleanup. The preview needs no completion event. */
+:root[data-reduced-motion="true"] .appearance-panel-demo {
+  transition-property: none !important;
+}
 .appearance-stage[data-open="false"] .appearance-panel-demo {
   transform: translateX(-110%);
 }

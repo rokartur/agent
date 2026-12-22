@@ -8,6 +8,7 @@ import {
   categoryLabel,
   diagnosticsFormat,
   endpointStatus,
+  FEEDBACK_TRACKER_URL,
   feedbackCardPreview,
   feedbackConversationHint,
   feedbackModeDescription,
@@ -377,6 +378,10 @@ describe("an export address", () => {
 });
 
 describe("a feedback report", () => {
+  test("the issue form belongs to Agent and receives no report content in its URL", () => {
+    expect(FEEDBACK_TRACKER_URL).toBe("https://github.com/rokartur/agent/issues/new?template=bug_report.yml");
+  });
+
   const outline: FeedbackTrace = {
     turns: 2,
     text_turns: 0,

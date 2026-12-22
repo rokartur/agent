@@ -21,7 +21,14 @@ let nextPty = 0x7000_0000;
 const KEEPS_OPEN = new Set(["outside-press", "window-blur", "focus-out"]);
 
 /** The terminal of `command` in a dialog while `command` is set. Closing it ends the command when it still runs. */
-export function ProviderAuthTerminal({ command, onClose }: { command: TerminalCommand | null; onClose: () => void }) {
+export function ProviderAuthTerminal({
+  command,
+  onClose,
+}: {
+  command: TerminalCommand | null;
+  onClose: (success?: boolean) => void;
+}) {
+  const popup = useRef<HTMLDivElement>(null);
   return (
     <Dialog
       open={command !== null}
@@ -29,7 +36,11 @@ export function ProviderAuthTerminal({ command, onClose }: { command: TerminalCo
         if (!shown && !KEEPS_OPEN.has(details.reason)) onClose();
       }}
     >
-      <DialogPopup className="w-[46rem] max-w-[94vw]">
+      <DialogPopup
+        ref={popup}
+        initialFocus={() => popup.current?.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea") ?? null}
+        className="w-[46rem] max-w-[94vw]"
+      >
         {command && (
           <>
             <DialogHeader title={command.title} description={command.hint} />
@@ -43,7 +54,7 @@ export function ProviderAuthTerminal({ command, onClose }: { command: TerminalCo
   );
 }
 
-function AuthTerminal({ command, onClose }: { command: string[]; onClose: () => void }) {
+function AuthTerminal({ command, onClose }: { command: string[]; onClose: (success?: boolean) => void }) {
   const host = useRef<HTMLDivElement>(null);
   /** How the command ended, null while it runs. */
   const [ended, setEnded] = useState<string | null>(null);
@@ -138,7 +149,11 @@ function AuthTerminal({ command, onClose }: { command: string[]; onClose: () => 
         <p role="status" className="min-w-0 flex-1 truncate text-xs text-secondary">
           {ended ?? "Running. Closing ends the command."}
         </p>
-        <Button size="sm" variant={ended ? "primary" : "secondary"} onClick={onClose}>
+        <Button
+          size="sm"
+          variant={ended ? "primary" : "secondary"}
+          onClick={() => onClose(ended === "Exited with code 0.")}
+        >
           {ended ? "Done" : "Close"}
         </Button>
       </div>

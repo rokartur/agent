@@ -50,7 +50,10 @@ describe("enterIntent", () => {
   test("Enter sends, Shift+Enter is a new line, another key is not ours", () => {
     expect(enterIntent(key(), state())).toBe("send");
     expect(enterIntent(key("shift"), state())).toBe("newline");
-    expect(enterIntent(key("alt"), state())).toBeNull();
+    expect(enterIntent(key("alt"), state({ working: false }))).toBe("newline");
+    expect(enterIntent(key("alt"), state({ working: true }))).toBe("alternate");
+    expect(enterIntent(key("alt shift"), state())).toBeNull();
+    expect(enterIntent({ ...key(), key: "j", ctrlKey: true }, state())).toBe("newline");
     expect(enterIntent({ ...key(), key: "a" }, state())).toBeNull();
   });
 

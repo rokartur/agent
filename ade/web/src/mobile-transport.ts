@@ -49,6 +49,11 @@ export function offers(known: Me | null | undefined, method: string) {
   return !known?.methods || known.methods.includes(method);
 }
 
+/** Older hosts omit their method list. The granted scope still applies. */
+export function canOperate(known: Me | null | undefined, method: string) {
+  return !!known?.client.scopes.includes(OPERATE) && offers(known, method);
+}
+
 /** A file the computer is taking in pieces. `path` names it once it is whole. */
 export type UploadStatus = {
   id: string;

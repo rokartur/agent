@@ -21,6 +21,7 @@ import type {
   RequestView,
   SessionEvent,
 } from "./linked-hosts-bindings";
+import { linkedHostsInterval } from "./linked-hosts-model";
 import { LINK_REQUEST_EVENT } from "./linked-hosts-request-gate";
 
 export type {
@@ -166,7 +167,7 @@ export function useLinkedHosts({ poll = true }: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: LINKED_HOSTS_QUERY,
     queryFn: linkedHostsView,
-    refetchInterval: poll ? (query) => (query.state.data?.invitations.length ? 5000 : 60_000) : false,
+    refetchInterval: poll ? (query) => linkedHostsInterval(query.state.data) : false,
   });
 }
 

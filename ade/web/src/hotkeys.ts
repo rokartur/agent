@@ -57,17 +57,44 @@ function rulesOf(bindings: Bindings): KeyRule[] {
  */
 export function definitions(
   bindings: Bindings | readonly KeyRule[],
-  run: (id: CommandId) => void,
+  run: (id: CommandId, event?: KeyboardEvent) => void,
   skip: readonly CommandId[] = [],
 ): UseHotkeyDefinition[] {
-  const rules = bindings instanceof Map ? rulesOf(bindings) : bindings;
+  const source = bindings instanceof Map ? rulesOf(bindings) : bindings;
+  // Dvorak types < and > on KeyW and KeyE. Keep the physical comma and period
+  // first on AZERTY, where Comma can type ".". Explicit bindings still win.
+  const fallbacks = new Set<KeyRule>();
+  const rules = source.flatMap((rule) => {
+    if (rule.origin.kind !== "default") return [rule];
+    const key =
+      rule.command === "ade::DecreaseEffort" && rule.stroke.key === ","
+        ? "<"
+        : rule.command === "ade::IncreaseEffort" && rule.stroke.key === "."
+          ? ">"
+          : null;
+    if (!key) return [rule];
+    const fallback = { ...rule, stroke: { ...rule.stroke, key } };
+    fallbacks.add(fallback);
+    return [rule, fallback];
+  });
   // The press a winner was found for: TanStack reads `enabled` for every registration on each press.
   let decided: { event: Event; rule: KeyRule | null } | null = null;
   const winnerFor = (event: KeyboardEvent) => {
     if (decided?.event !== event)
       decided = {
         event,
-        rule: winnerOf(rules, (rule) => matchesKeyboardEvent(event, toChord(rule.stroke)), contextReader()),
+        rule: winnerOf(
+          rules,
+          (rule) => {
+            if (
+              fallbacks.has(rule) &&
+              (event.code === "Comma" || event.code === "Period" || event.key !== rule.stroke.key)
+            )
+              return false;
+            return matchesKeyboardEvent(event, toChord(rule.stroke));
+          },
+          contextReader(),
+        ),
       };
     return decided.rule;
   };
@@ -82,7 +109,7 @@ export function definitions(
         callback: (event: KeyboardEvent) => {
           // A held toggle would flicker, a held New session would make many.
           if (event.repeat && !command.repeats) return;
-          run(rule.command as CommandId);
+          run(rule.command as CommandId, event);
         },
         options: {
           // Read on each press, so the focus decides, and a disabled key goes on to the terminal, editor or field
@@ -93,6 +120,25 @@ export function definitions(
               ? winnerFor(press)
               : winnerOf(rules, (each) => strokeKey(each.stroke) === key, contextReader());
             if (won !== rule) return false;
+            if (
+              press &&
+              rule.command === "ade::ThreadDetails" &&
+              typeof HTMLTextAreaElement !== "undefined" &&
+              press.target instanceof HTMLTextAreaElement &&
+              press.target.closest("[data-cli-worktree]") &&
+              matchesKeyboardEvent(press, "Mod+Shift+B")
+            )
+              return false;
+            // The focused model row owns Mod+D. Let the event reach its star
+            // instead of opening the review tab during the capture phase.
+            if (
+              press &&
+              typeof Element !== "undefined" &&
+              press.target instanceof Element &&
+              press.target.closest("[data-model-picker-row]") &&
+              matchesKeyboardEvent(press, "Mod+D")
+            )
+              return false;
             // A command for the terminal, as New terminal on ctrl-n off macOS (T3 Code's terminal.new), outranks its
             // shell; the Message field's history search keeps plain ctrl-r from every command.
             return (!!command.overShell || !shellOwns(rule.stroke)) && !historyOwns(rule.stroke);
@@ -112,14 +158,18 @@ export function definitions(
  *
  * Quit is held while agents work, so the workspace's useQuitHold takes its key: pass it in `skip`.
  */
-export function useCommandHotkeys(run: (id: CommandId) => void, { skip = [] }: { skip?: readonly CommandId[] } = {}) {
+export function useCommandHotkeys(
+  run: (id: CommandId, event?: KeyboardEvent) => void,
+  { skip = [] }: { skip?: readonly CommandId[] } = {},
+) {
   useKeyFileReload();
   const { rules } = useKeyState();
   const latest = useRef(run);
   latest.current = run;
   const skipped = skip.join(" ");
   const registered = useMemo(
-    () => definitions(rules, (id) => latest.current(id), skipped ? (skipped.split(" ") as CommandId[]) : []),
+    () =>
+      definitions(rules, (id, event) => latest.current(id, event), skipped ? (skipped.split(" ") as CommandId[]) : []),
     [rules, skipped],
   );
   // Several rules may share a key; only the one that wins a press is enabled for it.

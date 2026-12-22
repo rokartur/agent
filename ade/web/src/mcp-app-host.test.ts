@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { McpAppRefusal, makeMcpAppHost, type McpAppHostContext, type McpAppHostOptions } from "./mcp-app-host";
+import {
+  McpAppRefusal,
+  makeMcpAppHost,
+  type McpAppDownload,
+  type McpAppHostContext,
+  type McpAppHostOptions,
+} from "./mcp-app-host";
 
 const context = (theme: "light" | "dark", displayMode: "inline" | "fullscreen"): McpAppHostContext => ({
   theme,
@@ -28,6 +34,7 @@ function setup(overrides: Partial<McpAppHostOptions> = {}) {
     hostContext: () => context(theme, mode),
     openLink: async () => undefined,
     sendMessage: async () => undefined,
+    downloadFile: async () => undefined,
     requestDisplayMode: async (next) => {
       mode = next === "fullscreen" ? "fullscreen" : "inline";
       return mode;
@@ -65,11 +72,12 @@ describe("makeMcpAppHost", () => {
         hostContext: { theme: "dark", displayMode: "inline", platform: "desktop" },
       },
     });
-    // ADE is not the MCP client: it offers no tools, resources, model context or downloads, and no permissions.
+    // Without an agent that connects apps it offers no tools, resources or model context, and never permissions.
     expect((sent[0]!.result as { hostCapabilities: unknown }).hostCapabilities).toEqual({
       openLinks: {},
       logging: {},
       message: { text: {} },
+      downloadFile: {},
       sandbox: { csp: { connectDomains: ["https://api.weather.example"] } },
     });
     host.receive({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
@@ -164,7 +172,7 @@ describe("makeMcpAppHost", () => {
       [1, "tools/call"],
       [2, "resources/read"],
       [3, "ui/update-model-context"],
-      [4, "ui/download-file"],
+      [4, "ui/unknown"],
       [5, "sampling/createMessage"],
     ] as const)
       host.receive({ jsonrpc: "2.0", id, method, params: { name: "refresh", uri: "ui://x" } });
@@ -286,5 +294,109 @@ describe("makeMcpAppHost", () => {
     await flush();
     host.receive({ jsonrpc: "2.0", id: 2, method: "ping" });
     expect(sent).toEqual([]);
+  });
+
+  describe("with an agent that connects the app to its server", () => {
+    const connected = () => {
+      const calls: unknown[] = [];
+      const setUp = setup({
+        server: {
+          callTool: async (name, args) => {
+            calls.push([name, args]);
+            if (name === "broken") throw new Error("no such tool");
+            return { content: [{ type: "text", text: "done" }, { type: "bad" }], structuredContent: { a: 1 } };
+          },
+          readResource: async (uri) => ({ contents: [{ uri, text: "x" }] }),
+          updateModelContext: async (text) => void calls.push(["context", text]),
+        },
+      });
+      const ask = (id: number, method: string, params: object) =>
+        setUp.host.receive({ jsonrpc: "2.0", id, method, params });
+      return { ...setUp, calls, ask };
+    };
+
+    it("offers the server's tools and resources and the model's context", () => {
+      const { host, sent } = connected();
+      initialize(host);
+      expect(sent[0]!.result).toMatchObject({
+        hostCapabilities: {
+          serverTools: {},
+          serverResources: {},
+          updateModelContext: { text: {}, structuredContent: {} },
+        },
+      });
+    });
+
+    it("passes tool calls and reads on and answers with what came back", async () => {
+      const { sent, calls, ask } = connected();
+      ask(1, "tools/call", { name: "save", arguments: { a: 1 } });
+      ask(2, "tools/call", { name: "save" });
+      ask(3, "tools/call", { name: "broken" });
+      ask(4, "resources/read", { uri: "ui://demo/data" });
+      await flush();
+      expect(calls).toEqual([
+        ["save", { a: 1 }],
+        ["save", {}],
+        ["broken", {}],
+      ]);
+      const answer = (id: number) => sent.find((message) => message.id === id);
+      expect(answer(1)?.result).toEqual({ content: [{ type: "text", text: "done" }], structuredContent: { a: 1 } });
+      expect(answer(3)?.error).toEqual({ code: -32000, message: "no such tool" });
+      expect(answer(4)?.result).toEqual({ contents: [{ uri: "ui://demo/data", text: "x" }] });
+    });
+
+    it("joins what the app tells the agent, and refuses what is no text", async () => {
+      const { sent, calls, ask } = connected();
+      ask(1, "ui/update-model-context", { content: [textBlock("picked 3")], structuredContent: { row: 3 } });
+      ask(2, "ui/update-model-context", {});
+      ask(3, "ui/update-model-context", { content: [{ type: "image", data: "" }] });
+      ask(4, "ui/update-model-context", { content: "text" });
+      ask(5, "tools/call", { name: "save", arguments: [] });
+      ask(6, "resources/read", { uri: " " });
+      await flush();
+      expect(calls).toEqual([
+        ["context", 'picked 3\n{"row":3}'],
+        ["context", ""],
+      ]);
+      for (const id of [3, 4, 5, 6])
+        expect(sent.find((message) => message.id === id)?.error).toMatchObject({ code: -32602 });
+    });
+  });
+
+  it("hands over the files an app saves under names a file system takes", async () => {
+    const saved: McpAppDownload[][] = [];
+    const { host, sent } = setup({ downloadFile: async (files) => void saved.push(files) });
+    const ask = (id: number, contents: unknown) =>
+      host.receive({ jsonrpc: "2.0", id, method: "ui/download-file", params: { contents } });
+    ask(1, [
+      { type: "resource", resource: { uri: "file:///a/../report.csv?x=1", mimeType: "text/csv", text: "a,b" } },
+      { type: "resource", resource: { uri: "x", name: "../a:b\u0000.bin", blob: "AAE=" } },
+      { type: "resource_link", uri: "ui://demo/full", name: "full.csv" },
+    ]);
+    for (const [id, contents] of [
+      [2, []],
+      [3, [{ type: "text", text: "x" }]],
+      [4, [{ type: "resource", resource: { uri: "x", blob: "?" } }]],
+    ] as const)
+      ask(id, contents);
+    await flush();
+    expect(saved).toEqual([
+      [
+        { name: "report.csv", mimeType: "text/csv", bytes: new TextEncoder().encode("a,b") },
+        { name: "..-a-b-.bin", bytes: new Uint8Array([0, 1]) },
+        { name: "full.csv", uri: "ui://demo/full" },
+      ],
+    ]);
+    for (const id of [2, 3, 4])
+      expect(sent.find((message) => message.id === id)?.error).toMatchObject({ code: -32602 });
+    const declined = setup({ downloadFile: () => Promise.reject(new McpAppRefusal("Declined by the user.")) });
+    declined.host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/download-file",
+      params: { contents: [{ type: "resource_link", uri: "ui://demo/full" }] },
+    });
+    await flush();
+    expect(declined.sent[0]?.result).toEqual({ isError: true });
   });
 });

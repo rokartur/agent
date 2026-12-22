@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   addTerminal,
+  followTerminals,
   allTabs,
   contains,
   createLayoutWriter,
@@ -16,6 +17,7 @@ import {
   shownGroups,
   splitTab,
   stepTab,
+  stepTerminal,
   touchRecent,
   toSaved,
   type Workspace,
@@ -217,4 +219,32 @@ test("opening the same file twice gives each editor its own stable position", ()
   expect(allTabs(restored).filter((tab) => tab.kind === "file")).toEqual([file, { ...file, id: "copy", line: 50 }]);
   expect(groupOf(restored, "file:copy")?.region).toEqual("right");
   expect(contains(removeTab(restored, "file:copy"), "file:first")).toBe(true);
+});
+
+test("terminal navigation skips other kinds of tab, wraps and stays in the same panel", () => {
+  const first = addTerminal(fromSaved(saved), "one", "right");
+  const side = (workspace: Workspace) => groups(workspace.right!.node)[0]!;
+  expect(stepTerminal(first, side(first), 1)).toBe(first);
+  const two = addTerminal(addTerminal(first, "two", "right"), "bottom");
+  const next = stepTerminal(two, side(two), 1);
+  expect(side(next).tabs[side(next).active]).toEqual({ kind: "terminal", terminal: "one" });
+  expect(stepTerminal(next, side(next), -1)).toEqual(two);
+});
+
+test("the drawer and right panel resume the most recent shell of the chosen worktree independently", () => {
+  const a = addTerminal(addTerminal(fromSaved(saved), "team-a-1"), "team-a-2");
+  const b = addTerminal(addTerminal(a, "team-a-5", "right"), "team-b-3", "right");
+  const both = addTerminal(b, "team-b-4");
+  const active = (workspace: Workspace) =>
+    [workspace.bottom!, workspace.right!].map((dock) => {
+      const group = groups(dock.node)[0]!;
+      return tabKey(group.tabs[group.active]!);
+    });
+  expect(active(both)).toEqual(["terminal:team-b-4", "terminal:team-b-3"]);
+  expect(followTerminals(both, new Set(["unrelated"]), [])).toBe(both);
+  const next = followTerminals(both, new Set(["team-a"]), ["terminal:team-a-1"]);
+  expect(active(next)).toEqual(["terminal:team-a-1", "terminal:team-a-5"]);
+  expect(allTabs(next)).toEqual(allTabs(both));
+  const files = showTab(both, { kind: "files" });
+  expect(active(followTerminals(files, new Set(["team-a"]), []))).toEqual(["terminal:team-a-2", "files"]);
 });

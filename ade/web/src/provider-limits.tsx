@@ -8,6 +8,7 @@ import { Button } from "@rokartur/ui/button";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { sendPrompt, switchAgent } from "./ipc";
+import { LimitRecovery } from "./limit-recovery";
 import { LimitBars } from "./provider-detail";
 import {
   accountLabel,
@@ -132,6 +133,10 @@ export function UsageLimitBanner({
     <>
       <LimitBanner
         limits={limits}
+        recovery={
+          !limits.agent_cli &&
+          !limits.slash_commands && <LimitRecovery id={session} seq={limits.seq} running={running || limits.running} />
+        }
         now={Date.now()}
         running={running || limits.running}
         busy={busy}
@@ -142,6 +147,15 @@ export function UsageLimitBanner({
             `Moved to ${accountLabel(account)}: the next prompt runs there.`,
           )
         }
+        onSwitchModel={(model) =>
+          void act(
+            async () => {
+              const result = await sessionFailover(session, limits.seq, model);
+              if (result.done.type !== "switched_model") throw new Error(outcomeText(result));
+            },
+            "Switched to model " + model + ".",
+          )
+        }
         onSwitchAgent={(name, command) =>
           void act(
             () => switchAgent(session, command),
@@ -149,6 +163,7 @@ export function UsageLimitBanner({
           )
         }
         onDismiss={() => {
+          if (client.getQueryData<{ due: number }>(["limit-recovery", session, limits.seq])?.due) return;
           dismissed.set(session, limits.seq);
           setHidden(limits.seq);
         }}
@@ -221,6 +236,7 @@ export function StoppedPrompt({ resend, failed, onSend, onClose }: StoppedPrompt
 }
 
 export interface LimitBannerProps {
+  recovery?: React.ReactNode;
   limits: SessionLimits;
   /** Milliseconds since the Unix epoch. */
   now: number;
@@ -230,11 +246,13 @@ export interface LimitBannerProps {
   note: string;
   onSwitchAccount: (account: string) => void;
   onSwitchAgent: (name: string, command: string[]) => void;
+  onSwitchModel?: (model: string) => void;
   onDismiss: () => void;
 }
 
 /** The banner itself, from what `session_limits` says; the page and the tests render it alike. */
 export function LimitBanner({
+  recovery,
   limits,
   now,
   running,
@@ -242,6 +260,7 @@ export function LimitBanner({
   note,
   onSwitchAccount,
   onSwitchAgent,
+  onSwitchModel,
   onDismiss,
 }: LimitBannerProps) {
   const reset = formatReset(limits.resets_at, now);
@@ -271,7 +290,11 @@ export function LimitBanner({
             <LimitBars limits={limits.limits} now={now} />
           </div>
         )}
-        {(suggestion.type === "switch_account" || suggestion.type === "switch_agent" || others.length > 0) && (
+        {recovery}
+        {(suggestion.type === "switch_account" ||
+          suggestion.type === "switch_agent" ||
+          suggestion.type === "switch_model" ||
+          others.length > 0) && (
           <div className="mt-2 flex flex-wrap gap-2">
             {suggestion.type === "switch_account" && (
               <Button
@@ -279,6 +302,16 @@ export function LimitBanner({
                 variant="primary"
                 disabled={busy || running}
                 onClick={() => onSwitchAccount(suggestion.account)}
+              >
+                {suggestionText(suggestion, now)}
+              </Button>
+            )}
+            {suggestion.type === "switch_model" && onSwitchModel && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy || running}
+                onClick={() => onSwitchModel(suggestion.model)}
               >
                 {suggestionText(suggestion, now)}
               </Button>

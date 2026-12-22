@@ -1,4 +1,4 @@
-// Startup crashes (MOB-08): kept a week on the device, without what the person wrote, addresses, paths or codes.
+// Startup crashes (MOB-06): kept a week on the device, without what the person wrote, addresses, paths or codes.
 import { describe, expect, it } from "vitest";
 import { buildOf, crashReport, createCrashLog, frame, sanitize, stackOf } from "./mobile-crash";
 
@@ -54,6 +54,50 @@ describe("crash log", () => {
     expect(JSON.stringify(crashes)).not.toContain("after the first screen");
     now += 8 * 86_400_000;
     expect(second.list()).toEqual([]);
+  });
+
+  it("MOB-06: keeps neither an unquoted prompt nor a rejection body, and expires after seven days", () => {
+    const storage = memoryStorage();
+    let now = Date.UTC(2026, 11, 1);
+    const log = createCrashLog(storage, { now: () => now, version: "1.0", build: "mobile-abc" });
+    const text = "Please help with the school play";
+    const error = new Error(text);
+    error.name = text;
+    error.stack = text + "\nsecondLine\n    at render (https://computer.test/assets/mobile.js:5:4)";
+    for (const reason of [error, text]) {
+      log.begin();
+      log.error("rejection", reason);
+      expect(storage.getItem("agent-mobile:crashes")).not.toContain(text);
+    }
+    now += 7 * 86_400_000 - 1;
+    expect(log.list()).toHaveLength(2);
+    expect(log.list()[0]?.stack).toEqual(["render (mobile.js:5:4)"]);
+    now += 2;
+    expect(log.list()).toEqual([]);
+    expect(storage.getItem("agent-mobile:crashes")).toBe("[]");
+  });
+
+  it("MOB-06: removes free text from older entries on startup before opening diagnostics", () => {
+    const storage = memoryStorage();
+    const key = "agent-mobile:crashes";
+    storage.setItem(
+      key,
+      JSON.stringify([
+        {
+          at: 123,
+          kind: "error",
+          name: "SyntaxError",
+          message: "Please call a friend",
+          stack: ["notes", "init (mobile.js:1:2)"],
+          version: "1",
+          build: "abc",
+        },
+      ]),
+    );
+    const log = createCrashLog(storage, { now: () => 456, version: "2", build: "xyz" });
+    log.begin();
+    expect(storage.getItem(key)).not.toMatch(/Please call|notes/);
+    expect(log.list()).toMatchObject([{ name: "SyntaxError", stack: ["init (mobile.js:1:2)"] }]);
   });
 
   it("writes a report to share and names the build by its bundle", () => {

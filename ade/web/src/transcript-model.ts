@@ -90,11 +90,18 @@ export function isRunning(call: Call) {
   return call.status === "pending" || call.status === "in_progress";
 }
 
+/** The CLI gives a direct shell escape its own tool id. Its output is the reply to the user. */
+export function shellResult(call: Call) {
+  return call.kind === "execute" && /^user-bash-\d+$/.test(call.id);
+}
+
 /** A call whose result is the user's to see rather than work: a Page the agent sent, or a Home Screen widget it set.
  * Its card shows in a folded turn and in every mode, as T3 Code keeps its resource cards and its home-widget rows in
  * sight; only the call's own line hides. */
 export function isResult(call: Call) {
-  return pageOfCall(call) !== null || linkedSessionOfCall(call) !== null || widgetOfCall(call) !== null;
+  return (
+    shellResult(call) || pageOfCall(call) !== null || linkedSessionOfCall(call) !== null || widgetOfCall(call) !== null
+  );
 }
 
 const same = (a: readonly Call[], b: readonly Call[]) => a.length === b.length && a.every((call, ix) => call === b[ix]);
@@ -154,7 +161,7 @@ function foldsAway(row: Row, ix: number, final: ReadonlySet<number>) {
 
 /** Whether row `ix` heads a finished turn with nothing to fold: T3 Code draws no head over such a turn. A turn that
  * ended other than by its answer or an error keeps its head, which says how it ended; an error says so in its row. */
-function bareHead(rows: readonly Row[], ix: number, final: ReadonlySet<number>) {
+export function bareHead(rows: readonly Row[], ix: number, final: ReadonlySet<number>) {
   const row = rows[ix];
   if (row.kind !== "footer" || row.ended === null) return false;
   if (row.ended.reason !== "end_turn" && row.ended.reason !== "error") return false;
@@ -167,7 +174,7 @@ function bareHead(rows: readonly Row[], ix: number, final: ReadonlySet<number>) 
  * The rows the transcript draws. `toolCalls` hides calls (approvals, questions, errors, gates, reports, frames, images
  * and the cards of results always show); `zen` also hides thinking, the plan and every reply but a turn's last one once the turn ended, and
  * `streaming: "turn"` the replies of the running turn. A folded turn shows its head, its last reply and what is not
- * work; outside zen a finished turn with no work has no head. Find reveals hidden replies, never hidden calls, so each
+ * work; outside zen an answer alone has a head only when the CLI supplied timing. Find reveals hidden replies, never hidden calls, so each
  * match it steps to is drawn. The running turn's head comes right after its prompt, where it stays once it ends.
  */
 export function shownRows(
@@ -202,7 +209,7 @@ export function shownRows(
         break;
       case "footer":
         if (row.ended !== null && folded?.has(row.id)) fold = true;
-        if (!zen && bareHead(rows, ix, final)) row = null;
+        if (!zen && !row.timing && bareHead(rows, ix, final)) row = null;
         break;
     }
     if (row === null) continue;

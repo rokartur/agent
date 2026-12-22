@@ -47,6 +47,19 @@ const same = (a: DiffComment, b: DiffComment) =>
 /** The main window keeps unsent comments while a tab is detached. Send changes by
  * comment id so a reply or a successful send cannot drop a concurrent addition. */
 export class ReviewDrafts {
+  private revision = 0;
+  private changes = new Set<() => void>();
+  version = () => this.revision;
+  subscribeAll = (listener: () => void) => {
+    this.changes.add(listener);
+    return () => {
+      this.changes.delete(listener);
+    };
+  };
+  forSession(session: string) {
+    const prefix = "[" + JSON.stringify(session) + ",";
+    return [...this.entries].filter(([key]) => key.startsWith(prefix));
+  }
   private entries = new Map<string, DiffComment[]>();
   private listeners = new Map<string, Set<() => void>>();
   private post: (message: ReviewMessage) => void;
@@ -114,6 +127,8 @@ export class ReviewDrafts {
     }
     if (next.length) this.entries.set(key, next);
     else this.entries.delete(key);
+    this.revision++;
+    for (const listener of this.changes) listener();
     for (const listener of this.listeners.get(key) ?? []) listener();
   }
 }

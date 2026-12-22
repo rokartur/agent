@@ -55,6 +55,9 @@ export function McpServerDialog({
   );
   const http = draft.transport === "http";
   const pairs = http ? draft.headers : draft.env;
+  const moved =
+    original &&
+    (original.name !== draft.name.trim() || original.scope !== draft.scope || original.spec.url !== draft.url.trim());
   const setPairs = (next: PairDraft[]) =>
     setDraft((current) => (http ? { ...current, headers: next } : { ...current, env: next }));
   const problemFor = (field: DraftProblem["field"]) =>
@@ -182,10 +185,18 @@ export function McpServerDialog({
                   {http ? "Add header" : "Add variable"}
                 </Button>
               </div>
-              {pairs.length === 0 && (
-                <p className="text-xs text-secondary">
-                  Name a secret as {"${NAME}"} rather than typing it, so the file holds no key.
+              {http ? (
+                <p className="text-xs text-secondary" role="status">
+                  {moved
+                    ? "Re-enter saved headers before changing the name, address or scope. Clear any saved client secret in OAuth settings first."
+                    : "Agent CLI stores header values in a private file on this device. Use ${NAME} to read a value from the environment."}
                 </p>
+              ) : (
+                pairs.length === 0 && (
+                  <p className="text-xs text-secondary">
+                    Name a secret as {"${NAME}"} rather than typing it, so the file holds no key.
+                  </p>
+                )
               )}
               {pairs.map((pair, index) => (
                 <div key={pair.id} className="tool-settings-pair">
@@ -203,7 +214,7 @@ export function McpServerDialog({
                   <Input
                     label={`Value of ${pair.name || (http ? "the header" : "the variable")}`}
                     hideLabel
-                    type={pair.saved ? "password" : "text"}
+                    type={http || pair.saved ? "password" : "text"}
                     value={pair.value}
                     placeholder={pair.saved ? "Saved. Type to replace it." : "Value or ${NAME}"}
                     spellCheck={false}

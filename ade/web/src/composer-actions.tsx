@@ -106,7 +106,12 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
           }
           data-slot="prompt-input-submit"
           data-mode={kind}
-          onClick={run}
+          onClick={(event: MouseEvent<HTMLButtonElement>) => {
+            // Updating a queue entry can turn this same node into a submit button
+            // before the browser runs the click default. Keep the restored draft unsent.
+            event.preventDefault();
+            run();
+          }}
         >
           {icon}
         </Round>
@@ -149,7 +154,7 @@ export function MidTurn({ id, report }: { id: string; report: (error: unknown) =
   const [waiting, setWaiting] = useState(false);
   const current = useRef(text);
   current.current = text;
-  if (!text.trim() || files.length || isCommand(text)) return null;
+  if (!text.trim() || files.length || isCommand(text) || text.trimStart().startsWith("!")) return null;
   const deliver = async (action: "steer" | "queue") => {
     setWaiting(true);
     try {

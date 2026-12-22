@@ -33,10 +33,17 @@ import {
   type Shape,
   type Tool,
 } from "./annotate";
-import { IconArrowBackUp, IconArrowUpRight, IconEraser, IconLetterT, IconPencil } from "./media-icons";
+import { Icon } from "./icon";
+import { IconArrowUpRight, IconEraser, IconLetterT } from "./media-icons";
 
 const COLOR_NAMES = ["Accent", "Red", "Amber", "Green", "White", "Black"];
-const TOOL_ICONS = { draw: IconPencil, arrow: IconArrowUpRight, text: IconLetterT, erase: IconEraser };
+const TOOL_ICONS = {
+  rectangle: () => <Icon name="square" className="size-4" />,
+  draw: () => <Icon name="pencil" className="size-4" />,
+  arrow: IconArrowUpRight,
+  text: IconLetterT,
+  erase: IconEraser,
+};
 const toolButton =
   "inline-flex size-8 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:bg-surface-muted aria-pressed:text-foreground disabled:opacity-40";
 
@@ -109,7 +116,7 @@ export function AnnotateToolbar({
         onClick={onUndo}
         className={toolButton}
       >
-        <IconArrowBackUp className="size-4" />
+        <Icon name="undo-2" className="size-4" />
       </button>
       <span className="flex-1" />
       <Button variant="ghost" disabled={saving} onClick={onCancel}>
@@ -243,7 +250,7 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
     const at = clampPoint(point, bitmap);
     const width = STROKE_CSS_PX * zoom();
     if (tool === "draw") sketch({ kind: "stroke", color, width, points: [at] });
-    else if (tool === "arrow") sketch({ kind: "arrow", color, width, from: at, to: at });
+    else if (tool === "arrow" || tool === "rectangle") sketch({ kind: tool, color, width, from: at, to: at });
     else if (tool === "erase") {
       erasing.current = true;
       erase(point);
@@ -264,7 +271,7 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
     if (shape?.kind === "stroke") {
       const points = addStrokePoint(shape.points, point, bitmap, 1.5 * zoom());
       if (points !== shape.points) sketch({ ...shape, points });
-    } else if (shape?.kind === "arrow") {
+    } else if (shape?.kind === "arrow" || shape?.kind === "rectangle") {
       sketch({ ...shape, to: clampPoint(point, bitmap) });
     }
   };
@@ -273,7 +280,10 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
     const shape = drawn.current;
     if (!shape) return;
     // An arrow too short to have a head was a click, not an arrow.
-    const keep = shape.kind !== "arrow" || arrowHead(shape.from, shape.to, shape.width) !== null;
+    const keep =
+      shape.kind === "rectangle"
+        ? Math.min(Math.abs(shape.from.x - shape.to.x), Math.abs(shape.from.y - shape.to.y)) >= shape.width
+        : shape.kind !== "arrow" || arrowHead(shape.from, shape.to, shape.width) !== null;
     if (keep) setHistory((current) => commit(current, [...current.shapes, shape]));
     sketch(null);
   };
@@ -291,10 +301,8 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
       if (!context) throw new Error("no canvas");
       context.drawImage(bitmap, 0, 0);
       drawShapes(context, history.shapes, resolve);
-      const target = annotatedFile(file.name, file.type);
-      const blob = await new Promise<Blob | null>((taken) => canvas.toBlob(taken, target.type, target.quality));
-      if (!blob) throw new Error("no picture");
-      onDone(new File([blob], target.name, { type: target.type }));
+      const blob = await new Promise<Blob | null>((taken) => canvas.toBlob(taken, "image/png"));
+      onDone(await annotatedFile(file.name, blob));
     } catch {
       setError("The drawing could not be saved. Try again or cancel.");
     } finally {

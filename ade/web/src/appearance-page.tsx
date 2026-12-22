@@ -370,6 +370,22 @@ export function AppearancePage({
               />
             </Row>
             <Row
+              id={ROWS.htmlPreviewWidth}
+              title="HTML preview width"
+              description="How much space visual replies use in a conversation."
+            >
+              <Choice
+                label="HTML preview width"
+                options={[
+                  { value: "chat", label: "Chat" },
+                  { value: "wide", label: "Wide" },
+                  { value: "full", label: "Full" },
+                ]}
+                value={state.shown.htmlPreviewWidth}
+                onChange={(htmlPreviewWidth) => set({ htmlPreviewWidth })}
+              />
+            </Row>
+            <Row
               id={ROWS.sharedPanelWidth}
               title="Share the panel width"
               description="The right panel keeps one width in every session, instead of one per session."
@@ -468,6 +484,7 @@ export function AppearancePage({
                 onClick={() => {
                   store.reset([
                     "chatWidth",
+                    "htmlPreviewWidth",
                     "sharedPanelWidth",
                     "persistComposerContextStrip",
                     "environmentIdentification",

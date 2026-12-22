@@ -1,15 +1,25 @@
-import { UploadError, usePromptInput } from "@rokartur/ui/prompt-input";
+import { type UploadOptions, UploadError, usePromptInput } from "@rokartur/ui/prompt-input";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { devicePreferences } from "./settings-store";
+import { prepareForPrompt } from "./composer-image";
 import { DraftWriter, type Draft } from "./drafts";
 import { draftAttachment, saveAttachment, saveDraft } from "./ipc";
 
 // The UI library owns the File objects. A restored preview already has a blob on disk.
 const restored = new WeakMap<File, string>();
-export async function upload(id: string, file: File) {
+export async function upload(
+  id: string,
+  file: File,
+  checkSize: (prepared: File) => string | null,
+  options?: UploadOptions,
+) {
   const path = restored.get(file);
   if (path) return path;
   try {
-    return await saveAttachment(id, file);
+    const prepared = await prepareForPrompt(file, devicePreferences.get().resizeImageAttachments);
+    const problem = prepared !== file && checkSize(prepared);
+    if (problem) throw new Error(problem);
+    return await saveAttachment(id, prepared, options);
   } catch (reason) {
     const message = String(reason);
     throw new UploadError(message, { retryable: !message.startsWith("Private sessions accept") });
@@ -66,7 +76,16 @@ export function DraftBridge({ id, initial, onError, fresh, held }: Props) {
   useEffect(() => {
     if (!start.paths.length) return;
     let active = true;
-    void Promise.all(start.paths.map((path) => reopen(id, path))).then(
+    // Bound the number of simultaneous IPC reads when restoring a batch of large files.
+    async function restore() {
+      const files: File[] = [];
+      for (const path of start.paths) {
+        if (!active) break;
+        files.push(await reopen(id, path));
+      }
+      return files;
+    }
+    void restore().then(
       (files) => {
         if (!active) return;
         add.current(files);

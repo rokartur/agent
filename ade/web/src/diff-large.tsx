@@ -1,3 +1,4 @@
+import { canCompare } from "./review-image";
 import { DiffReviewFile, useDiffReviewSurface, type ReviewFile } from "@rokartur/ui/diff-review";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -37,18 +38,23 @@ export function findReviewLine(root: HTMLElement, match: DiffSearchMatch): HTMLE
 /** DiffReviewRoot owns all files, their counts, hunk ids and comments. Only
  * actual rows in and around the viewport need DOM nodes and syntax tokens. */
 export function LargeDiffFiles({
+  collapsed,
   match,
   controls,
   selected,
 }: {
   match: DiffSearchMatch | null;
   controls: Controls;
+  collapsed: boolean;
   selected: { path: string } | null;
 }) {
   const { state, actions } = useDiffReviewSurface();
   const { review, layout, paneWidth, listRef, contentRef, followRef } = state;
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const blocks = useMemo(() => diffBlocks(review.files, layout, open), [review.files, layout, open]);
+  const blocks = useMemo(
+    () => diffBlocks(review.files, layout, open, collapsed),
+    [review.files, layout, open, collapsed],
+  );
   const list = useVirtualizer({
     count: blocks.length,
     getScrollElement: () => listRef.current,
@@ -203,7 +209,7 @@ export function LargeDiffFiles({
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {controls(file, block, () => setOpen((old) => new Map(old).set(file.id, !expanded)))}
-              {expanded && (
+              {expanded && !canCompare(file) && (
                 <DiffReviewFile
                   file={body}
                   className={`transition-none starting:grid-rows-[1fr] starting:opacity-100 [&_[data-slot=diff-review-file-header]]:hidden [&_[data-slot=diff-review-gap]]:hidden [&_[data-slot=diff-review-hunk-header]]:top-0 ${block.continuation ? "[&_[data-slot=diff-review-hunk-header]]:hidden" : ""}`}

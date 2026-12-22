@@ -67,11 +67,11 @@ export const worktreeJobLog = (job: string, offset: number) => invoke<LogChunk>(
 export const worktreeApprovals = (project: string) => invoke<ScriptStatus[]>("worktree_approvals", { project });
 
 /** Approves `script`, which must be the text the project's file holds now. */
-export const worktreeApprove = (project: string, script: string) =>
-  invoke<void>("worktree_approve", { project, script });
+export const worktreeApprove = (project: string, script: string, kind?: string) =>
+  invoke<void>("worktree_approve", { project, script, kind });
 
-export const worktreeRevoke = (project: string, script: string) =>
-  invoke<boolean>("worktree_revoke", { project, script });
+export const worktreeRevoke = (project: string, script: string, kind?: string) =>
+  invoke<boolean>("worktree_revoke", { project, script, kind });
 
 /** Every worktree of the project's repositories, with what recovery may do about it. */
 export const worktreeInventory = (project: string) => invoke<Entry[]>("worktree_inventory", { project });
@@ -94,8 +94,8 @@ export const worktreeLayoutDiscard = (project: string, folder: string, confirmed
   invoke<Removal>("worktree_layout_discard", { project, folder, confirmed });
 
 /** `apply: false` only reports what the rules would remove. */
-export const worktreeSweep = (project: string, rules: Rules, apply: boolean) =>
-  invoke<SweepEntry[]>("worktree_sweep", { project, rules, apply });
+export const worktreeSweep = (project: string, rules: Rules, apply: boolean, confirmed: string[] = []) =>
+  invoke<SweepEntry[]>("worktree_sweep", { project, rules, apply, confirmed });
 
 /** Runs the project's settle scripts for the session in `cwd`. */
 export const worktreeSettle = (project: string, cwd: string) => invoke<Settled>("worktree_settle", { project, cwd });
@@ -104,3 +104,6 @@ export const worktreeSettle = (project: string, cwd: string) => invoke<Settled>(
 export function onWorktreeJob(handler: (message: JobEvent) => void): Promise<UnlistenFn> {
   return listen<JobEvent>(JOB_EVENT, (event) => handler(event.payload));
 }
+
+export const worktreeAddRepository = (id: string, project: string, repository: string | null) =>
+  invoke<string[]>("worktree_add_repository", { id, project, repository });

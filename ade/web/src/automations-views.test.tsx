@@ -72,6 +72,7 @@ function view(tasks: Task[], patch: Partial<AutomationsView> = {}): AutomationsV
     tasks,
     settings: { webhooks: false, port: 0, workflows: false, skipped_runs_kept: 500 },
     listener: { running: false, origin: null, error: null },
+    webhooks_allowed: true,
     utc_offset_minutes: 60,
     revision: 1,
     ...patch,
@@ -155,6 +156,12 @@ describe("Settings → Scheduled tasks", () => {
     expect(read).toContain("Listens on 127.0.0.1 only");
     expect(markup).toMatch(/<p class="automations-status">Off<\/p>/);
     expect(button(markup, "New task")?.disabled).toBe(false);
+  });
+
+  test("managed webhook policy explains a disabled listener", () => {
+    const markup = tasks(view([], { webhooks_allowed: false }));
+    expect(text(markup)).toContain("Webhook tasks are disabled by your administrator.");
+    expect(markup).toMatch(/<button[^>]*aria-label="Receive webhooks on this computer"[^>]*disabled/);
   });
 
   test("before Rust answered there is nothing to switch, and a file that does not read is said so", () => {
@@ -456,6 +463,7 @@ describe("the Workflows page", () => {
         onCancel={noop}
         onOpenSession={noop}
         onTurnOn={noop}
+        onImport={noop}
         onNew={noop}
         onEdit={noop}
         onStart={noop}
@@ -509,6 +517,30 @@ describe("the Workflows page", () => {
     expect(text(page([done], "needs"))).toContain("Nothing waits for you.");
     expect(text(page([], "runs"))).toContain("No run yet. Start one from Definitions.");
     expect(text(page([], "runs", { definitions: [] }))).toContain("Save a workflow under Definitions, then start it.");
+  });
+
+  test("a channel wait shows only step labels, and a pending retry can resume now", () => {
+    const sample = run({
+      id: "work",
+      status: "waiting",
+      checkpoint: {
+        tags: ["release", "test"],
+        subject: "issue/42",
+        history: { prepare: { hidden: "do not print" }, approve: true },
+        name: "build",
+        wait: { channel: "CI" },
+      },
+    });
+    const shown = text(page([sample], "runs", { selected: "work" }));
+    expect(shown).toContain("Waiting for channel CI");
+    expect(shown).toContain("issue/42");
+    expect(shown).toContain("release, test");
+    expect(shown).toContain("prepare → approve");
+    expect(shown).not.toContain("do not print");
+    expect(text(page([sample], "needs"))).toContain("Nothing waits for you.");
+    expect(
+      button(page([{ ...sample, status: "queued", retry_at: NOW + MINUTE }], "runs", { selected: "work" }), "Resume"),
+    ).toBeDefined();
   });
 
   test("the selected run's question lists its choices by number, and an answer needs a pick", () => {

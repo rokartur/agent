@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+  argumentMenu,
   commandMenu,
   emptyMenuText,
   mentionMenu,
+  mentionPaths,
   pullRequestMenu,
   scoreMatch,
   skillMenu,
@@ -70,8 +72,9 @@ describe("commandMenu", () => {
     expect(labels(commandMenu({ commands, query: "review", atStart: true }))).toEqual(["/skill:review"]);
   });
 
-  test("later in the prompt only skills and /model are offered", () => {
-    expect(labels(commandMenu({ commands, query: "", atStart: false }))).toEqual([
+  test("only skills follow prose, while /model can start any line", () => {
+    expect(labels(commandMenu({ commands, query: "", atStart: false }))).toEqual(["/skill:review", "/skill:release"]);
+    expect(labels(commandMenu({ commands, query: "", atStart: false, atLineStart: true }))).toEqual([
       "/model",
       "/skill:review",
       "/skill:release",
@@ -245,7 +248,7 @@ describe("pullRequestMenu", () => {
   ];
 
   test("lists the linked pull request first and inserts its number", () => {
-    const items = pullRequestMenu({ rows, query: "", linked: 7 });
+    const items = pullRequestMenu({ rows, query: "", links: [{ kind: "pr", number: 7, title: "Old title" }] });
     expect(labels(items)).toEqual(["#7", "#12", "#120"]);
     expect(items[0]).toMatchObject({
       kind: "pull-request",
@@ -254,6 +257,19 @@ describe("pullRequestMenu", () => {
       value: "7",
       hint: "Linked",
     });
+  });
+
+  test("keeps all linked PRs ahead of other matches, including older links, without duplicating them", () => {
+    const links = [
+      { kind: "pr", number: 3, title: "A new menu" },
+      { kind: "pr", number: 12, title: "Old title" },
+      { kind: "pr", number: 77, title: "Menu", error: "Removed" },
+      { kind: "issue", number: 5, title: "Menu" },
+    ];
+    const items = pullRequestMenu({ rows: [{ number: 8, title: "Menu" }, ...rows], query: "menu", links });
+    expect(labels(items)).toEqual(["#3", "#12", "#8"]);
+    expect(items.map((item) => item.hint)).toEqual(["Linked", "Linked", undefined]);
+    expect(items[1]?.description).toBe("Fix the menu");
   });
 
   test("searches by number and by title", () => {
@@ -293,4 +309,47 @@ describe("stripFrontmatter", () => {
   test("a header that never closes is not content", () => {
     expect(stripFrontmatter("---\nname: review\n# Review")).toBe("");
   });
+});
+
+test("arguments come from offered commands and the current effort levels", () => {
+  const offered = ["ponytail", "mcp", "effort", "workspace"].map((name) => command(name));
+  const options = (text: string) => argumentMenu(text, offered, ["low", "high"]);
+  expect(labels(options("/ponytail "))).toEqual([
+    "/ponytail off",
+    "/ponytail lite",
+    "/ponytail full",
+    "/ponytail ultra",
+  ]);
+  expect(labels(options("/effort "))).toEqual(["/effort low", "/effort high"]);
+  expect(options("/mcp import p")[0]?.insert).toBe("/mcp import project ");
+  expect(options("/workspace add ")).toEqual([]);
+  expect(options("/goal ")).toEqual([]);
+  expect(options("text /effort ")).toEqual([]);
+  expect(options("/effort high\n")).toEqual([]);
+});
+
+test("choosing a directory keeps the mention open and lists only its children", () => {
+  const files = [
+    "garden/Pears.md",
+    "garden/trees/oak.md",
+    "garden/trees/pine.md",
+    "garden/.notes",
+    ".git/",
+    "tools/Pears.md",
+  ];
+  const rows = (query: string) => mentionMenu({ query, files: mentionPaths(files, query) });
+  expect(rows("GARDEN")[0]?.insert).toBe("@garden/");
+  expect(
+    rows("garden/")
+      .map((row) => row.value)
+      .sort(),
+  ).toEqual(["garden/.notes", "garden/Pears.md", "garden/trees/"]);
+  expect(
+    rows("pea")
+      .map((row) => row.value)
+      .sort(),
+  ).toEqual(["garden/Pears.md", "tools/Pears.md"]);
+  expect(rows("git")).toEqual([]);
+  expect(rows(".git")[0]?.insert).toBe("@.git/");
+  expect(rows("NOTES")[0]?.insert).toBe("@garden/.notes ");
 });

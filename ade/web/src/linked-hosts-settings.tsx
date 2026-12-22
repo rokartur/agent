@@ -7,7 +7,7 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
-import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
+import { SegmentedControlItem, SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Confirm } from "./client-access-views";
@@ -444,7 +444,11 @@ export function LinkedHostsSettings() {
             value={shownAs}
             onValueChange={(next) => setShownAs(next === "map" ? "map" : "list")}
           >
-            <SegmentedControlList />
+            <SegmentedControlList
+              renderItem={(option) => (
+                <SegmentedControlItem key={option.value} option={option} className="text-secondary" />
+              )}
+            />
           </SegmentedControlRoot>
           {shownAs === "map" ? (
             <LinkedMap

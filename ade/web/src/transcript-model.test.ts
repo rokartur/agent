@@ -72,6 +72,7 @@ test("the open Agent question replaces only its own running tool preview, with t
     answer: null,
     schema: { properties: { q0: { description: "Which colour?" } } },
   };
+  expect(show([form, banner("Provider error")], "zen")).toEqual(["question", "banner: Provider error"]);
   const row = tools(ask);
   const end = footer(1, null);
   const rows = [user("pick"), row, form, end];
@@ -217,6 +218,16 @@ describe("tool calls in chat (CHAT-53)", () => {
       "footer: end_turn",
       "question",
       "text: done",
+    ]);
+  });
+
+  test("EVT-10 a live CLI summary remains even when its turn has no work to fold", () => {
+    const head = footer(1);
+    if (head.kind !== "footer") throw Error("not a footer");
+    expect(show([user("hi"), { ...head, timing: { elapsed: 350, session: 1900 } }, text("hello")], "all")).toEqual([
+      "user: hi",
+      "footer: end_turn",
+      "text: hello",
     ]);
   });
 
@@ -464,4 +475,14 @@ describe("results the user sees, whatever folds or hides the calls", () => {
     // A call that failed saved no widget: nothing of it stays.
     expect(show([user("widget"), tools(set("failed")), text("done")], "none")).toEqual(["user: widget", "text: done"]);
   });
+});
+
+test("shell replies remain visible among folded tool calls, including zen mode", () => {
+  const head = footer(0);
+  const result = { ...call("Bash echo pears"), id: "user-bash-123" };
+  const work = tools(call("Bash echo apples"), result);
+  for (const toolCalls of ["all", "zen"] as const) {
+    const shown = shownRows([head, work], { toolCalls, streaming: "live", finding: false, folded: new Set([head.id]) });
+    expect(shown.rows.find((row) => row.kind === "tools")).toMatchObject({ cards: [result], calls: [] });
+  }
 });

@@ -1,6 +1,6 @@
 // The welcome page's agents (WIN-31..35), after T3 Code's AgentsSection and WelcomeAgentSetup: Claude Code, Codex and
-// Antigravity first, the other agents on this computer, then Add more agents. Set up queues agents and installs each at
-// once; the page opens the first queued agent that still needs work and walks it through numbered steps. Installs and
+// Antigravity first, the other agents on this computer, then Add more agents. Set up prepares the agents in
+// order; the page opens the first queued agent that still needs work and walks it through numbered steps. Installs and
 // sign-ins run in Rust (`ade/tauri/src/onboarding`); the page asks after them while they run.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
@@ -154,7 +154,7 @@ const withEntry = <V,>(map: ReadonlyMap<string, V>, id: string, value: V | undef
 };
 
 /**
- * Runs Set up for the page's agents. Set up queues agents and installs each one at once; the page opens the first
+ * Runs Set up for the page's agents. Set up installs one agent at a time; the page opens the first
  * queued agent that still needs work, and its sign-in starts once its sign-in step is current.
  */
 export function useWelcomeSetup({
@@ -291,20 +291,27 @@ export function useWelcomeSetup({
     }
   };
 
+  // Global npm installs can write to the same prefix. Reserve each place in the queue before
+  // starting, so cancelling a queued agent or leaving the page also skips its pending install.
+  const installQueue = useRef(Promise.resolve());
   const runPrepare = (id: string) => {
     if (controllers.current.has(id)) return;
     const controller = new AbortController();
     controllers.current.set(id, controller);
     setPreparing((current) => withId(current, id, true));
-    void prepare(id, controller.signal)
-      .catch(() => undefined)
+    installQueue.current = installQueue.current
+      .then(() => (controller.signal.aborted ? undefined : prepare(id, controller.signal)))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setInstallErrors((current) => withEntry(current, id, onboardingError(error) || "Could not install."));
+      })
       .then(() => {
         if (controllers.current.get(id) === controller) controllers.current.delete(id);
         if (!controller.signal.aborted) setPreparing((current) => withId(current, id, false));
       });
   };
 
-  /** Queues agents in the order given and starts their installs at once. */
+  /** Queues agents in the order given. A failed install does not stop the next one. */
   const start = (ids: ReadonlyArray<string>) => {
     // An agent already queued keeps its Set up, including a sign-in handed to a terminal.
     for (const id of ids) if (!queue.includes(id)) signInBegun.current.delete(id);
@@ -589,7 +596,13 @@ export function AgentsSection({
   const canSetUp = agents.view.data !== undefined;
   const toSetUp = firstClass.filter((agent) => setupStep(agent) !== "done");
   const needsWork = (id: string) => toSetUp.some((agent) => agent.entry.id === id);
-  const openId = openSetupAgent(setup.queue, needsWork);
+  const failed = (id: string) =>
+    setup.installErrors.has(id) ||
+    setup.installs.get(id)?.phase === "failed" ||
+    setup.signInErrors.has(id) ||
+    setup.flows.get(id)?.phase === "failed";
+  const openId =
+    openSetupAgent(setup.queue, (id) => needsWork(id) && !failed(id)) ?? openSetupAgent(setup.queue, needsWork);
 
   // A chat banner's Set up opens the page to set up its agent; that waits for the agent to be listed.
   const bannerStarted = useRef(false);

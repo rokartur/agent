@@ -14,6 +14,7 @@ import { Markdown, type Components } from "@rokartur/ui/markdown";
 import { cn } from "cn";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { displayMathAt, markInlineMath, markedMath, type MathSpan } from "./transcript-math";
+import { renderUiBlock } from "./transcript-ui";
 import "./transcript.css";
 
 export type MarkdownOptions = { wordWrap: boolean; math: boolean };
@@ -144,10 +145,12 @@ function Part({ part, options, streaming }: { part: Segment; options: MarkdownOp
   switch (part.kind) {
     case "markdown":
       return <Prose text={part.text} math={options.math} />;
-    case "code":
-      return (
+    case "code": {
+      const fence = (
         <Fence language={part.language} meta={part.meta} code={part.code} open={part.open} wrap={options.wordWrap} />
       );
+      return part.language === "ui" && !part.open ? renderUiBlock(part.code, fence) : fence;
+    }
     case "mermaid":
       return streaming || part.open ? (
         <Fence language="mermaid" meta="" code={part.code} open={part.open} wrap={options.wordWrap} />

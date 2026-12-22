@@ -38,6 +38,13 @@ function readLocal(): Record<string, unknown> {
   }
 }
 
+export const canStartOnBranch = (source: string, branch: string) =>
+  invoke<boolean>("can_start_session_on_branch", { source, branch });
+
+export const toggleThreadRead = (id: string) => invoke("toggle_thread_read", { id });
+
+export const canMarkUnread = (id: string) => invoke<boolean>("can_mark_unread", { id });
+
 export async function viewsState(): Promise<ViewsState> {
   try {
     const state = await invoke<ViewsState_Serialize>("sidebar_views_state");
@@ -76,8 +83,19 @@ export const updateViews = (
 
 export const restoreViews = (previous: Previous[]) => invoke("sidebar_views_restore", { previous });
 
-/** Deletes sessions for good: records, logs and draft attachments. Their folders stay. */
-export const deleteSessions = (ids: string[]) => invoke<string[]>("sidebar_views_delete", { ids });
+/** The sidebar confirms each exclusive Agent checkout before removing its thread. */
+export type Removal = {
+  id: string;
+  path: string;
+  branch: string;
+  revision: string;
+  risk: string[];
+  ignored: string[];
+  cleanup: string | null;
+};
+export const previewDeletion = (ids: string[]) => invoke<Removal[]>("sidebar_views_delete_preview", { ids });
+export const deleteSessions = (ids: string[], confirmed?: Removal[]) =>
+  invoke<string[]>("sidebar_views_delete", { ids, confirmed });
 
 export const moveSession = (id: string, project: string) => invoke("sidebar_views_move", { id, project });
 
@@ -85,3 +103,43 @@ export const turnIntoProject = (id: string) => invoke<string>("sidebar_views_tur
 
 /** Adds files already copied into the store to the session's unsent draft. */
 export const attachToDraft = (id: string, paths: string[]) => invoke("sidebar_views_attach", { id, paths });
+
+export const recoverFolder = (
+  id: string,
+  expected: string,
+  replacement: string | null,
+  scope?: "project" | "scratch",
+) =>
+  invoke<boolean>("sidebar_views_recover_folder", {
+    id,
+    expected,
+    replacement,
+    project: scope === "project",
+    scratch: scope === "scratch",
+  });
+
+/** Resolved on the host that owns each folder. Never interpret a host path as local. */
+export const repositoryQuery = {
+  queryKey: ["sidebar-repositories"],
+  queryFn: async () => {
+    const raw = await invoke<Record<string, unknown>>("sidebar_repositories");
+    const result = new Map<string, { key: string; relative: string }>();
+    for (const [id, hint] of Object.entries(raw)) {
+      if (!hint || typeof hint !== "object" || !("key" in hint) || !("relative" in hint)) continue;
+      const { key, relative } = hint;
+      if (
+        typeof key === "string" &&
+        key.length <= 512 &&
+        /^[\w.-]+(?:\/[\w.-]+){2,}$/.test(key) &&
+        typeof relative === "string" &&
+        relative.length <= 4096 &&
+        !relative.includes("\0")
+      )
+        result.set(id, { key, relative });
+    }
+    return result;
+  },
+  staleTime: 60_000,
+  refetchInterval: 60_000,
+  retry: false,
+};

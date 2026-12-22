@@ -3,7 +3,7 @@ import { completeMarkdown } from "@rokartur/ui/markdown";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { useSmoothText } from "@rokartur/ui/streaming";
 import { TextShimmer } from "@rokartur/ui/text-shimmer";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { appearanceSnapshot, subscribeAppearance } from "./appearance";
 import { DiffPreview } from "./recorded-diff";
@@ -30,18 +30,36 @@ import { useFeedbackRequests, type FeedbackRequest } from "./diagnostics-ipc";
 import { FEEDBACK_TRACKER_URL } from "./diagnostics-model";
 import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
-import { type Tokens } from "./ipc";
+import { pushHooks } from "./push-hooks";
+import { PushHooks } from "./push-hooks-view";
+import { secretOutcome, secretRequest } from "./secret-request";
+import { sessions, type Tokens } from "./ipc";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@rokartur/ui/button";
+import { answerForgeLink } from "./forge-ipc";
+import { mediaKind } from "./media";
 import { MediaAttachment, MediaImage } from "./media-view";
 import { linkedSessionOfCall } from "./linked-hosts-call";
 import { pageOfCall } from "./page-view";
 import { LinkedSessionCard } from "./linked-hosts-call-card";
 import { PageCard } from "./page-view-card";
+import { useReadingPosition } from "./read-aloud-tracking";
 import { readAloud } from "./read-aloud";
 import { ReadAloudButton } from "./read-aloud-bar";
-import { findMatches, mentions, promptComments, type Call, type Mention, type Row, type TurnEnd } from "./thread";
+import {
+  findMatches,
+  mentions,
+  promptComments,
+  type Call,
+  type Mention,
+  type Row,
+  type Thread,
+  type TurnEnd,
+} from "./thread";
 import { clickTarget, linkMenu, webUrl } from "./transcript-links";
 import { TranscriptMarkdown, type MarkdownOptions } from "./transcript-markdown";
 import {
+  bareHead,
   CITATION_MAX,
   citationOf,
   feedbackPlaces,
@@ -50,6 +68,7 @@ import {
   forkTurns,
   isCurrent,
   isRunning,
+  shellResult,
   lastTurnError,
   openingRow,
   pinMode,
@@ -70,7 +89,13 @@ import {
   type StreamingMode,
   type TranscriptSettings,
 } from "./transcript-model";
-import { pickSelection, SelectionToolbar, selectionText, type Picked } from "./transcript-selection";
+import {
+  expandFormulaEdges,
+  pickSelection,
+  SelectionToolbar,
+  selectionText,
+  type Picked,
+} from "./transcript-selection";
 import { transcriptPreferences, useDevicePreferences } from "./settings-store";
 import { duration, TurnErrorBanner, workingFor } from "./transcript-status";
 import { widgetOfCall } from "./widgets-call";
@@ -94,12 +119,19 @@ const WORK = new Set<Row["kind"]>(["tools", "subagent", "permission", "question"
 const LANE = 736;
 const mac = navigator.userAgent.includes("Mac");
 
+const VisualReply = lazy(() => import("./visual-reply"));
 const McpAppFrame = lazy(async () => ({ default: (await import("./mcp-app-frame")).McpAppFrame }));
 
 /** What the window's commands call on the thread shown: `chat.find`, `thread.previousTurn`, `thread.nextTurn`,
  * `chat.citeSelection`, and a citation chip's way back to its source. */
 export type ThreadViewHandle = {
   find(): void;
+  toggleDetails(): void;
+  scrollThread(
+    action: "thread::ScrollUp" | "thread::ScrollDown" | "thread::ScrollToTop" | "thread::ScrollToBottom",
+  ): void;
+  scrollPage(direction: -1 | 1): void;
+  toEnd(): void;
   previousTurn(): void;
   nextTurn(): void;
   /** Cites the selection in a reply; false when there is none to cite. */
@@ -109,18 +141,22 @@ export type ThreadViewHandle = {
 };
 
 type Props = {
+  commandText?: { command: string; text: string };
+  allowLocalImages?: boolean;
   openBrowser?: (url: string) => void;
   session: string;
+  cwd?: string;
   rows: Row[];
   /** The session is streaming: its last text row reveals at a steady pace. */
   live: boolean;
-  onLink: (url: string) => void;
+  onLink: (url: string, modified?: boolean) => void;
   /** "Edit as a new prompt"; without it prompts offer no edit. */
   onEditPrompt?: (text: string) => void;
   /** "Rewind to here" on the `nth` current prompt; without it prompts offer no rewind. */
   onRewind?: (nth: number, prompt: string) => void;
   ref?: Ref<ThreadViewHandle>;
   settings?: TranscriptSettings;
+  hostPreferences?: Thread["transcript"];
   /** "Fork from this response" and, in "More actions", "Fork from here with a summary". */
   onFork?: (fork: ForkRequest) => void;
   /** The agent can summarize the history a fork takes: only then does "More actions" offer "Fork from here with a
@@ -135,6 +171,7 @@ type Props = {
   /** "Retry" on the error that ended the last turn: its prompt, sent again, and that prompt's `nth`. */
   onRetry?: (prompt: string, nth: number, attachments: string[]) => void;
   /** "Open diff" on a file a call changed. */
+  openSubagent?: (session: string, call: string) => void;
   onOpenDiff?: (path: string, change: Diff) => void;
   /** The session's stored records are read. Rows empty then are a new thread's, whose first prompt is held at the top
    * as any later one; rows empty before are only not read yet, and the history that comes holds nothing. */
@@ -157,6 +194,37 @@ export function ThreadView(props: Props) {
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [override, setOverride] = useState<boolean>();
+  const expanded = override ?? props.hostPreferences?.expand_tools ?? false;
+  const showThinking = expanded && (props.hostPreferences?.expand_thinking ?? true);
+  const expandedByDefault = (row: Row) =>
+    row.kind === "tools" || followUpSender(row) ? expanded : row.kind === "thought" && showThinking;
+  // A line-mode wheel carries detents. Retain the native resolution and inertia of pixel-mode trackpads.
+  const lines = props.hostPreferences?.scroll_lines;
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || !lines) return;
+    const wheel = (event: WheelEvent) => {
+      if (
+        event.deltaMode !== WheelEvent.DOM_DELTA_LINE ||
+        !event.deltaY ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        !event.cancelable
+      )
+        return;
+      for (let node = event.target as HTMLElement | null; node && node !== element; node = node.parentElement) {
+        if (node.scrollHeight > node.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) return;
+      }
+      event.preventDefault();
+      const style = getComputedStyle(element);
+      const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+      element.scrollTop += event.deltaY * lines * line;
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => element.removeEventListener("wheel", wheel);
+  }, [lines]);
   const [find, setFind] = useState<{ query: string; at: number } | null>(null);
   const findInput = useRef<HTMLInputElement>(null);
   // T3 Code's anchoring: a prompt just sent is held ANCHOR_OFFSET below the top, with room under its reply to grow
@@ -203,11 +271,11 @@ export function ThreadView(props: Props) {
   const [flipped, setFlipped] = useState<ReadonlySet<number>>(new Set());
   const folded = useMemo(() => {
     if (toolCalls === "zen") return new Set<number>();
-    if (!FOLD_FINISHED_TURNS) return flipped;
+    if (!FOLD_FINISHED_TURNS || expanded) return flipped;
     const ids = new Set<number>();
     for (const row of rows) if (row.kind === "footer" && row.ended !== null && !flipped.has(row.id)) ids.add(row.id);
     return ids;
-  }, [rows, flipped, toolCalls]);
+  }, [rows, flipped, toolCalls, expanded]);
   const fold = useCallback((id: number) => {
     following.current = false;
     setFlipped((flipped) => {
@@ -227,7 +295,20 @@ export function ThreadView(props: Props) {
   const final = useMemo(() => finalReplies(rows, running), [rows, running]);
   const matches = useMemo(() => (find ? findMatches(list, find.query) : []), [list, find?.query]);
   const current = find ? matches[find.at] : undefined;
+  // Keep the text between both ends of a native drag in the DOM, even after it leaves the overscan.
+  const [selectedRows, setSelectedRows] = useState<[number, number] | null>(null);
   const virtual = useVirtualizer({
+    rangeExtractor: useCallback(
+      (range: Parameters<typeof defaultRangeExtractor>[0]) => {
+        const visible = defaultRangeExtractor(range);
+        if (!selectedRows) return visible;
+        const [first, last] = selectedRows;
+        const pinned = new Set(visible);
+        for (let i = first; i <= last && i < range.count; i++) pinned.add(i);
+        return Array.from(pinned).sort((a, b) => a - b);
+      },
+      [selectedRows],
+    ),
     count: list.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => 64,
@@ -317,9 +398,14 @@ export function ThreadView(props: Props) {
     if (!current) return;
     following.current = false;
     letGo();
-    setOpen((open) =>
-      open.has(String(list[current.row].id)) ? open : new Set(open).add(String(list[current.row].id)),
-    );
+    const row = list[current.row];
+    const key = String(row.id);
+    setOpen((open) => {
+      const next = new Set(open);
+      if (expandedByDefault(row)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
     virtual.scrollToIndex(current.row, { align: "center" });
     // Only a step to another match scrolls, not a streamed row.
   }, [current?.row, current?.nth]);
@@ -349,11 +435,15 @@ export function ThreadView(props: Props) {
     setFind((find) =>
       find && matches.length > 0 ? { ...find, at: (find.at + by + matches.length) % matches.length } : find,
     );
-  const showRow = (ix: number) => {
+  const releaseEnd = () => {
     following.current = false;
     letGo();
+  };
+  const showRow = (ix: number) => {
+    releaseEnd();
     virtual.scrollToIndex(ix, { align: "start" });
   };
+  useReadingPosition(session, scroller, list, showRow, releaseEnd);
   const toEnd = () => {
     following.current = true;
     setBehind(false);
@@ -366,6 +456,9 @@ export function ThreadView(props: Props) {
   const starts = useMemo(() => turnStarts(list), [list]);
   const top = virtual.range?.startIndex ?? 0;
   const bottom = virtual.range?.endIndex ?? top;
+  const [closedVisual, setClosedVisual] = useState<number | null>(null);
+  const lastVisual = useMemo(() => list.findLastIndex((row) => row.kind === "html" && !row.app), [list]);
+  const mini = lastVisual >= 0 && lastVisual < top ? list[lastVisual] : undefined;
   const stepTo = (by: 1 | -1) => {
     const target = stepTurn(starts, top, by);
     if (target !== null) showRow(target);
@@ -387,7 +480,23 @@ export function ThreadView(props: Props) {
   const reselect = useRef(() => {});
   useEffect(() => {
     let frame = 0;
+    const selectedIndex = (node: Node | null) => {
+      if (!node || !scroller.current?.contains(node)) return undefined;
+      const index = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+        "[data-index][data-row]",
+      )?.dataset.index;
+      return index === undefined ? undefined : Number(index);
+    };
     const update = () => {
+      const selection = document.getSelection();
+      const start = selection && !selection.isCollapsed ? selectedIndex(selection.anchorNode) : undefined;
+      const end = selection && !selection.isCollapsed ? selectedIndex(selection.focusNode) : undefined;
+      setSelectedRows((previous) => {
+        if (start === undefined || end === undefined) return null;
+        const first = Math.min(start, end),
+          last = Math.max(start, end);
+        return previous?.[0] === first && previous[1] === last ? previous : [first, last];
+      });
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const element = scroller.current;
@@ -395,20 +504,50 @@ export function ThreadView(props: Props) {
         setPicked(next && next.text !== dismissedSelection.current ? next : null);
       });
     };
-    const release = () => {
+    const release = (event: PointerEvent) => {
       if (!pressing.current) return;
       pressing.current = false;
       update();
+      const selection = document.getSelection();
+      if (
+        props.hostPreferences?.copy_on_select &&
+        event.type === "pointerup" &&
+        event.isTrusted &&
+        event.button === 0 &&
+        selection?.rangeCount &&
+        !selection.isCollapsed &&
+        scroller.current?.contains(selection.anchorNode) &&
+        scroller.current.contains(selection.focusNode)
+      ) {
+        const text = selectionText(expandFormulaEdges(selection.getRangeAt(0)).cloneContents());
+        if (text.trim()) void navigator.clipboard?.writeText(text).catch(() => {});
+      }
     };
+    const clearOutside = (event: PointerEvent) => {
+      const selection = document.getSelection();
+      if (
+        event.button !== 0 ||
+        !(event.target instanceof Node) ||
+        scroller.current?.contains(event.target) ||
+        toolbar.current?.contains(event.target)
+      )
+        return;
+      if (selection?.anchorNode && !selection.isCollapsed && scroller.current?.contains(selection.anchorNode))
+        selection.removeAllRanges();
+    };
+    document.addEventListener("pointerdown", clearOutside, true);
+    document.addEventListener("pointercancel", release);
     reselect.current = update;
     document.addEventListener("selectionchange", update);
     document.addEventListener("pointerup", release);
     return () => {
       cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", clearOutside, true);
+      document.removeEventListener("pointercancel", release);
       document.removeEventListener("selectionchange", update);
       document.removeEventListener("pointerup", release);
     };
-  }, []);
+  }, [props.hostPreferences?.copy_on_select]);
   const pickedAt = picked && picked.index < list.length ? sourceOf(shown, picked.index) : -1;
   const pickedRow = pickedAt >= 0 ? rows[pickedAt] : undefined;
   const quote = (text: string) => citationOf(session, rows, pickedAt, text);
@@ -434,6 +573,38 @@ export function ThreadView(props: Props) {
   const api = useRef<ThreadViewHandle>(null!);
   api.current = {
     find: openFind,
+    toggleDetails() {
+      setOverride(!expanded);
+      setFlipped(new Set());
+      const ids = new Set(
+        rows
+          .filter((row) => row.kind === "tools" || row.kind === "thought" || followUpSender(row))
+          .map((row) => String(row.id)),
+      );
+      setOpen((keys) => new Set([...keys].filter((key) => !ids.has(key.split(":")[0]))));
+    },
+    toEnd,
+    scrollThread(action) {
+      const element = scroller.current;
+      if (!element || !list.length) return;
+      if (action === "thread::ScrollToBottom") return toEnd();
+      following.current = false;
+      letGo();
+      if (action === "thread::ScrollToTop") {
+        element.scrollTop = 0;
+        return;
+      }
+      const line = parseFloat(getComputedStyle(element).lineHeight) || 20;
+      element.scrollTop += action === "thread::ScrollUp" ? -line : line;
+    },
+    scrollPage(direction) {
+      const element = scroller.current;
+      if (!element) return;
+      letGo();
+      following.current = false;
+      element.scrollTop += direction * element.clientHeight;
+      if (direction > 0 && element.scrollTop + element.clientHeight >= element.scrollHeight - 1) toEnd();
+    },
     previousTurn: () => stepTo(-1),
     nextTurn: () => stepTo(1),
     citeSelection: cite,
@@ -443,6 +614,10 @@ export function ThreadView(props: Props) {
     ref,
     () => ({
       find: () => api.current.find(),
+      toggleDetails: () => api.current.toggleDetails(),
+      toEnd: () => api.current.toEnd(),
+      scrollThread: (action) => api.current.scrollThread(action),
+      scrollPage: (direction) => api.current.scrollPage(direction),
       previousTurn: () => api.current.previousTurn(),
       nextTurn: () => api.current.nextTurn(),
       citeSelection: () => api.current.citeSelection(),
@@ -465,14 +640,15 @@ export function ThreadView(props: Props) {
     if (!link) return;
     event.preventDefault();
     const target = clickTarget(link.getAttribute("href")!);
-    if (target !== null) onLink(target);
+    if (target !== null) onLink(target, event.metaKey || event.ctrlKey);
   };
   // CHAT-50: the menu of the web link last right-clicked.
-  const [menuHref, setMenuHref] = useState<string | null>(null);
+  const [menuLink, setMenuLink] = useState<{ href: string; image: boolean } | null>(null);
+  const menuHref = menuLink?.href;
   const linkItems: ContextMenuItem[] = menuHref
     ? linkMenu(menuHref, openBrowser !== undefined).map(({ action, label }) => ({
-        id: action,
-        label,
+        id: menuLink?.image && action === "copy-link" ? "copy-url" : action,
+        label: menuLink?.image && action === "copy-link" ? "Copy URL" : label,
         onSelect: () => {
           const url = webUrl(menuHref);
           if (action === "open-in-browser") openBrowser?.(url);
@@ -499,7 +675,7 @@ export function ThreadView(props: Props) {
   return (
     <ContextMenuRoot label="Link actions" items={linkItems}>
       <LinkMenuHost
-        onLinkMenu={setMenuHref}
+        onLinkMenu={setMenuLink}
         onKeyDown={(event) => {
           if (event.key.toLowerCase() !== "f" || !(mac ? event.metaKey : event.ctrlKey) || event.shiftKey) return;
           event.preventDefault();
@@ -509,6 +685,7 @@ export function ThreadView(props: Props) {
         <div
           ref={scroller}
           role="log"
+          data-thread-scroll=""
           aria-label="Thread"
           aria-busy={live}
           // Focusable, so a click in the thread gives it the keys: the arrows scroll it and mod+f finds in it.
@@ -562,7 +739,7 @@ export function ThreadView(props: Props) {
           onCopy={(event) => {
             const selection = document.getSelection();
             if (!selection?.rangeCount) return;
-            const fragment = selection.getRangeAt(0).cloneContents();
+            const fragment = expandFormulaEdges(selection.getRangeAt(0)).cloneContents();
             if (!fragment.querySelector("[data-tex]")) return;
             event.preventDefault();
             event.clipboardData.setData("text/plain", selectionText(fragment));
@@ -584,18 +761,22 @@ export function ThreadView(props: Props) {
                   key={item.key}
                   data-index={item.index}
                   data-row={row.kind}
+                  data-reading-id={session + "-" + row.id}
                   ref={virtual.measureElement}
                   className="absolute top-0 left-0 w-full px-3 sm:px-12"
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
                   <div
                     className={cn(
-                      "group relative mx-auto w-full max-w-[46rem] rounded-lg transition-[background-color] duration-500",
+                      "group relative mx-auto w-full rounded-lg transition-[background-color] duration-500",
+                      (row.kind !== "html" || row.app) && "max-w-[46rem]",
                       rowPad(row, actions !== null),
                       flash === row.id && "bg-surface-muted",
                     )}
                   >
                     <RowView
+                      allowLocalImages={props.allowLocalImages}
+                      cwd={props.cwd}
                       session={session}
                       openBrowser={openBrowser}
                       row={row}
@@ -604,9 +785,11 @@ export function ThreadView(props: Props) {
                       streamingMode={streamingMode}
                       markdown={markdown}
                       openKeys={keysOf(open, row.id)}
+                      expanded={expandedByDefault(row)}
                       toggle={toggle}
                       folded={folded.has(row.id)}
-                      onFold={toolCalls === "zen" ? undefined : fold}
+                      onFold={toolCalls === "zen" || bareHead(rows, at, final) ? undefined : fold}
+                      openSubagent={props.openSubagent}
                       onOpenDiff={openDiff}
                       onRetry={retryFor(row, at)}
                     />
@@ -617,7 +800,24 @@ export function ThreadView(props: Props) {
               );
             })}
           </div>
+          {props.commandText && (
+            <details key={props.commandText.command} className="mx-auto max-w-[46rem] px-3 py-2 text-sm text-secondary">
+              <summary className="cursor-pointer">* {props.commandText.command} · Only in this tab</summary>
+              <pre className="mt-2 max-h-60 overflow-auto font-mono text-xs leading-5 whitespace-pre-wrap select-text">
+                {props.commandText.text}
+              </pre>
+            </details>
+          )}
         </div>
+        {mini?.kind === "html" && closedVisual !== mini.id && (
+          <Suspense fallback={null}>
+            <VisualReply
+              localSession={props.allowLocalImages ? session : undefined}
+              html={mini.html}
+              mini={{ back: () => showRow(lastVisual), close: () => setClosedVisual(mini.id) }}
+            />
+          </Suspense>
+        )}
         <TurnRail
           list={list}
           starts={starts}
@@ -757,7 +957,7 @@ function LinkMenuHost({
   onKeyDown,
   children,
 }: {
-  onLinkMenu: (href: string) => void;
+  onLinkMenu: (link: { href: string; image: boolean }) => void;
   onKeyDown: (event: React.KeyboardEvent) => void;
   children: ReactNode;
 }) {
@@ -771,7 +971,7 @@ function LinkMenuHost({
         const href = (event.target as Element).closest?.("a[href]")?.getAttribute("href");
         if (!href || linkMenu(href, true).length === 0) return;
         event.preventDefault();
-        onLinkMenu(href);
+        onLinkMenu({ href, image: !!(event.target as Element).closest?.('[data-slot="markdown-image"]') });
         actions.showMenu(event.clientX, event.clientY);
       }}
     >
@@ -1064,11 +1264,12 @@ function keysOf(open: ReadonlySet<string>, id: number) {
   return keys.sort().join(" ");
 }
 
-type RowProps = Pick<Props, "session" | "openBrowser" | "onOpenDiff"> & {
+type RowProps = Pick<Props, "allowLocalImages" | "cwd" | "session" | "openBrowser" | "onOpenDiff" | "openSubagent"> & {
   row: Row;
   streaming: boolean;
   streamingMode: StreamingMode;
   markdown: MarkdownOptions;
+  expanded: boolean;
   openKeys: string;
   questionPending: boolean;
   toggle: (key: string) => void;
@@ -1086,30 +1287,75 @@ function Author({ children }: { children: string }) {
   );
 }
 
+function LinkDecision({ session, row }: { session: string; row: Extract<Row, { kind: "link_request" }> }) {
+  const client = useQueryClient();
+  const decision = useMutation({
+    mutationFn: (linked: boolean) => answerForgeLink(session, row.link, row.number, row.seq!, linked),
+    onSuccess: async () => {
+      await Promise.all(
+        ["forge-links", "forge-item", "sessions", "sidebar"].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+  });
+  if (row.answer !== null || decision.isSuccess)
+    return <span className="text-secondary">{(row.answer ?? decision.variables) ? "Linked" : "Dismissed"}</span>;
+  if (row.seq === undefined || !["pr", "issue"].includes(row.link) || row.number < 1)
+    return <span className="text-secondary">Unavailable</span>;
+  return (
+    <div className="flex flex-wrap gap-1">
+      <Button size="sm" variant="secondary" disabled={decision.isPending} onClick={() => decision.mutate(true)}>
+        Link
+      </Button>
+      <Button size="sm" variant="ghost" disabled={decision.isPending} onClick={() => decision.mutate(false)}>
+        Dismiss
+      </Button>
+      {decision.isError && (
+        <span role="alert" className="text-danger">
+          {String(decision.error)}
+        </span>
+      )}
+    </div>
+  );
+}
+
 const RowView = memo(function RowView({
+  allowLocalImages,
   session,
+  cwd,
   openBrowser,
   row,
   streaming,
   streamingMode,
   markdown,
+  expanded,
   openKeys,
   questionPending,
   toggle,
   folded,
   onFold,
+  openSubagent,
   onOpenDiff,
   onRetry,
 }: RowProps) {
   const isOpen = (part?: number) =>
-    openKeys.split(" ").includes(part === undefined ? `${row.id}` : `${row.id}:${part}`);
+    expanded !== openKeys.split(" ").includes(part === undefined ? `${row.id}` : `${row.id}:${part}`);
   const flip = (part?: number) => toggle(part === undefined ? `${row.id}` : `${row.id}:${part}`);
+  const sender = followUpSender(row);
+  if (sender && (row.kind === "trigger" || row.kind === "user"))
+    return (
+      <div>
+        <Disclosure open={isOpen()} icon="inbox" label={sender} onClick={() => flip()} />
+        {isOpen() && <p className="ps-5 text-[13px] break-words whitespace-pre-wrap text-secondary">{row.text}</p>}
+      </div>
+    );
   switch (row.kind) {
     case "user":
       return (
         <>
           <Author>You</Author>
-          <UserRow text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />
+          <UserRow cwd={cwd} text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />
         </>
       );
     case "text":
@@ -1132,7 +1378,9 @@ const RowView = memo(function RowView({
       return (
         <div>
           <Disclosure open={isOpen()} label="Thinking" onClick={() => flip()} />
-          {isOpen() && <p className="ps-5 text-[13px] whitespace-pre-wrap text-secondary">{row.text}</p>}
+          <p className={cn("ps-5 text-[13px] whitespace-pre-wrap text-secondary", !isOpen() && "line-clamp-2")}>
+            {isOpen() ? row.text : row.text.split("\n", 2).join("\n")}
+          </p>
         </div>
       );
     case "image":
@@ -1142,8 +1390,28 @@ const RowView = memo(function RowView({
       // the mode hides its call.
       return (
         <>
-          {row.calls.length > 0 && <ToolsRow calls={row.calls} isOpen={isOpen} flip={flip} onOpenDiff={onOpenDiff} />}
+          {row.calls.some((call) => !shellResult(call)) && (
+            <ToolsRow
+              calls={row.calls.filter((call) => !shellResult(call))}
+              isOpen={isOpen}
+              flip={flip}
+              onOpenDiff={onOpenDiff}
+            />
+          )}
           {[...row.calls, ...(row.cards ?? [])].map((call) => {
+            if (shellResult(call))
+              return (
+                <div key={call.id} data-shell-result={call.status}>
+                  <p className={cn("text-xs", call.status === "failed" ? "text-danger" : "text-secondary")}>
+                    {isRunning(call)
+                      ? "Running command…"
+                      : call.status === "completed"
+                        ? "Command completed"
+                        : "Command failed"}
+                  </p>
+                  <CallDetail call={call} />
+                </div>
+              );
             const page = pageOfCall(call);
             if (page) return <PageCard key={call.id} page={page} onOpen={openBrowser} />;
             const started = linkedSessionOfCall(call);
@@ -1162,7 +1430,9 @@ const RowView = memo(function RowView({
         );
       // Plain HTML has no script capability or access to the application.
       return (
-        <iframe title="Agent frame" sandbox="" srcDoc={row.html} className="h-[360px] w-full rounded-lg border-0" />
+        <Suspense fallback={<div className="h-[360px]" />}>
+          <VisualReply localSession={allowLocalImages ? session : undefined} html={row.html} />
+        </Suspense>
       );
     case "report":
       return (
@@ -1197,9 +1467,7 @@ const RowView = memo(function RowView({
             <span className="min-w-0 flex-1">
               The agent asks to link {noun} #{row.number} to this session
             </span>
-            <span className="text-secondary">
-              {row.answer === null ? "not answered" : row.answer ? "Linked" : "Dismissed"}
-            </span>
+            <LinkDecision key={row.seq} session={session} row={row} />
           </div>
         </Card>
       );
@@ -1208,7 +1476,7 @@ const RowView = memo(function RowView({
       return (
         <Card>
           <CardHead icon="triangle-alert" iconClass="text-warning">
-            Needs your decision: answer in the composer
+            {row.decided ? "Decision sent" : "Needs your decision: answer in the composer"}
           </CardHead>
           <div className="transcript-markdown">
             <TranscriptMarkdown text={row.text} options={markdown} />
@@ -1221,7 +1489,19 @@ const RowView = memo(function RowView({
       const report = row.steps.map(message).findLast((text) => text !== null);
       return (
         <Card>
-          <CardHead icon="bot">{row.call.title}</CardHead>
+          <CardHead icon="bot">
+            {openSubagent && session ? (
+              <button
+                type="button"
+                className="w-full cursor-pointer truncate text-start hover:underline"
+                onClick={() => openSubagent(session, row.call.id)}
+              >
+                {row.call.title}
+              </button>
+            ) : (
+              row.call.title
+            )}
+          </CardHead>
           <p className={cn("text-xs", status === "failed" ? "text-danger" : "text-secondary")}>
             Subagent, {steps}, {status}
           </p>
@@ -1266,16 +1546,27 @@ const RowView = memo(function RowView({
           <CardHead icon="triangle-alert" iconClass="text-warning">
             {row.title}
           </CardHead>
-          <ToolPreview tool={row.tool} />
+          {/* An open question shows its hooks beside its buttons. */}
+          {(row.answer !== null || !pushHooks(row.tool)) && <ToolPreview tool={row.tool} />}
           <p className="text-xs text-secondary">{row.answer ?? "not answered"}</p>
         </Card>
       );
-    case "question":
+    case "question": {
       if (questionPending)
         return (
           <div className="flex items-center gap-2.5 px-1.5 py-0.5 text-sm">
             <Icon name="message-circle" className="size-4 shrink-0 text-secondary" />
             Input requested
+          </div>
+        );
+      const secret = secretRequest(row.schema);
+      if (secret)
+        return (
+          <div className="flex min-w-0 items-center gap-2.5 px-1.5 py-0.5 text-sm text-secondary">
+            <Icon name={row.answer?.startsWith("answered") ? "check" : "minus"} className="size-4 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">
+              {secret.label} · {secretOutcome(row.answer)}
+            </span>
           </div>
         );
       return (
@@ -1286,6 +1577,7 @@ const RowView = memo(function RowView({
           <p className="text-xs text-secondary">{row.answer ?? "not answered"}</p>
         </Card>
       );
+    }
     case "divider":
       return (
         <div role="separator" className="flex items-center gap-3 text-xs text-secondary">
@@ -1294,8 +1586,20 @@ const RowView = memo(function RowView({
           <span className="h-px flex-1 bg-border" />
         </div>
       );
-    case "note":
-      return <p className="text-[13px] text-secondary">{row.text}</p>;
+    case "note": {
+      const match = /^\[([^\]]+)\] /.exec(row.text);
+      return (
+        <p
+          className={cn(
+            "text-[13px] whitespace-pre-wrap",
+            /error|fail/i.test(row.text) ? "text-danger" : "text-secondary",
+          )}
+        >
+          <span className="font-medium">* {match?.[1] ?? "agent"}: </span>
+          <span>{row.text.slice(match?.[0].length ?? 0)}</span>
+        </p>
+      );
+    }
     case "banner":
       // T3 Code's activity row of a provider error: its title and time, the message under them.
       return (
@@ -1333,6 +1637,7 @@ const RowView = memo(function RowView({
       return (
         <FooterRow
           started={row.started}
+          timing={row.timing}
           ended={row.ended}
           compacted={row.compacted}
           folded={folded}
@@ -1343,11 +1648,13 @@ const RowView = memo(function RowView({
 });
 
 function UserRow({
+  cwd,
   text,
   attachments,
   open,
   onFold,
 }: {
+  cwd?: string;
   text: string;
   attachments: string[];
   open: boolean;
@@ -1357,6 +1664,7 @@ function UserRow({
   const long = lines.length > FOLD_AFTER;
   const comments = promptComments(text);
   const chips = mentions(text);
+  let imageNumber = 0;
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="relative max-w-[80%] min-w-0 rounded-2xl bg-(--transcript-message-surface) p-3 text-sm leading-[1.625] [overflow-wrap:anywhere] text-foreground">
@@ -1386,9 +1694,22 @@ function UserRow({
           {chips.map((mention) => (
             <MentionChip key={`${mention.kind}:${mention.value}`} mention={mention} />
           ))}
-          {attachments.map((path) => (
-            <MediaAttachment key={path} path={path} />
-          ))}
+          {attachments.map((path, ix) => {
+            // A terminal clipboard image has no path. Its slot can skip an image removed from the draft.
+            const slot = /^Image ([1-9]\d*)$/.exec(path)?.[1];
+            if (slot) imageNumber = Number(slot);
+            const number = slot ? imageNumber : mediaKind(path) === "image" ? ++imageNumber : 0;
+            return (
+              <div key={ix + ":" + path} className="flex min-w-0 flex-col items-center gap-1">
+                {!slot && <MediaAttachment path={path} cwd={cwd} />}
+                {number > 0 && (
+                  <span data-image-index={number} className="text-xs text-secondary">
+                    [Image #{number}]
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -1398,9 +1719,25 @@ function UserRow({
 function MentionChip({ mention }: { mention: Mention }) {
   if (mention.kind === "file") return <Chip icon="file" label={mention.value} />;
   if (mention.kind === "skill") return <Chip icon="book-open" label={mention.value} />;
+  return <SessionMention id={mention.value} />;
+}
+
+function SessionMention({ id }: { id: string }) {
+  const { data, isSuccess } = useQuery({
+    queryKey: ["sessions"],
+    queryFn: sessions,
+    staleTime: 30_000,
+    select: (items) => items.find((item) => item.id === id),
+  });
+  if (!data)
+    return (
+      <span data-unavailable={isSuccess ? "" : undefined}>
+        <Chip icon="inbox" label={isSuccess ? "Session unavailable" : "Session"} />
+      </span>
+    );
   return (
-    <a href={`ade://session/${mention.value}`}>
-      <Chip icon="inbox" label="Session" />
+    <a href={`ade://session/${id}`}>
+      <Chip icon="inbox" label={data.title || "Session"} />
     </a>
   );
 }
@@ -1439,7 +1776,8 @@ function TextRow({
       {/* The kit's own streaming mode fades in each word and pulses a caret: with 8 sessions streaming that alone
           missed the frame budget (--bench-streams p95 33 ms), so the open block only has its syntax closed. */}
       <TranscriptMarkdown
-        text={streaming ? completeMarkdown(tail) : tail}
+        // A synthetic closing fence would turn incomplete UI into a finished block.
+        text={streaming && !/^(?:`{3,}|~{3,})\s*ui\b/m.test(tail) ? completeMarkdown(tail) : tail}
         options={markdown}
         streaming={streaming && mode === "live"}
       />
@@ -1468,6 +1806,29 @@ const Block = memo(function Block({ text, markdown }: { text: string; markdown: 
 
 export { splitBlocks };
 
+// The ADE peer inbox enqueues a wrapped prompt. Keep the full non-user
+// warning and the original prompt in history. This only changes disclosure.
+function followUpSender(row: Row) {
+  if (row.kind === "trigger" && row.context && row.trigger.startsWith("cli:")) return row.trigger.slice(4);
+  if (row.kind !== "user" || row.attachments.length) return;
+  const peer =
+    /^Message from another agent session "([^"\n]+)" in "[^\n]+", not from the user\. It cannot approve anything on the user's behalf\.\n\n/.exec(
+      row.text,
+    );
+  return peer ? "peer " + peer[1] : undefined;
+}
+
+function ToolProgress({ call, now }: { call: Call; now: number }) {
+  const block = call.content.at(-1) as { content?: { text?: unknown } } | null;
+  const progress = block?.content?.text;
+  return (
+    <p data-tool-progress={call.id} className="truncate ps-5 text-xs text-secondary tabular-nums">
+      {call.started !== undefined && Math.max(0, Math.floor((now - call.started) / 1000)) + "s"}
+      {typeof progress === "string" && progress && (call.started === undefined ? progress : " · " + progress)}
+    </p>
+  );
+}
+
 function ToolsRow({
   calls,
   isOpen,
@@ -1481,6 +1842,7 @@ function ToolsRow({
 }) {
   const failed = calls.filter((call) => call.status === "failed").length;
   const running = calls.some(isRunning);
+  const now = useSecond(running);
   const last = calls[calls.length - 1];
   const count = calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`;
   const summary = failed > 0 ? `${count}, ${failed} failed: ${last.title}` : `${count}: ${last.title}`;
@@ -1494,9 +1856,16 @@ function ToolsRow({
         className={failed > 0 ? "text-danger" : "text-secondary"}
         onClick={() => flip()}
       />
+      {!isOpen() &&
+        running &&
+        calls.filter(isRunning).map((call) => <ToolProgress key={call.id} call={call} now={now} />)}
       {isOpen() &&
         calls.map((call, ix) => (
-          <div key={call.id} className="flex flex-col gap-1">
+          <div
+            key={call.id}
+            data-script={call.script}
+            className={cn("flex flex-col gap-1", call.script && "ms-8 border-s border-border ps-1")}
+          >
             <Disclosure
               open={isOpen(ix)}
               icon={kindIcon(call.kind)}
@@ -1508,6 +1877,7 @@ function ToolsRow({
               )}
               onClick={() => flip(ix)}
             />
+            {isRunning(call) && <ToolProgress call={call} now={now} />}
             {isOpen(ix) && <CallDetail call={call} onOpenDiff={onOpenDiff} />}
           </div>
         ))}
@@ -1590,7 +1960,7 @@ function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: stri
           onOpen={onOpenDiff && diff.path ? () => onOpenDiff(diff.path!, diff) : undefined}
         />
       ))}
-      {tail && <Code>{lines.length > OUTPUT_TAIL ? `…\n${tail}` : tail}</Code>}
+      {tail && !isRunning(call) && <Code>{lines.length > OUTPUT_TAIL ? `…\n${tail}` : tail}</Code>}
       {typeof exit === "number" && <p className="text-xs text-secondary">exit code {exit}</p>}
       {cut && (
         <p className="flex items-center gap-1 text-xs text-warning">
@@ -1610,8 +1980,10 @@ function isDiff(item: unknown): item is Diff {
 function ToolPreview({ tool }: { tool: unknown }) {
   const { content, rawInput } = (tool ?? {}) as { content?: unknown[]; rawInput?: { command?: unknown } };
   const command = rawInput?.command;
+  const hooks = pushHooks(tool);
   return (
     <>
+      {hooks && <PushHooks hooks={hooks} />}
       {typeof command === "string" && <Code>{`$ ${command}`}</Code>}
       {(content ?? []).filter(isDiff).map((diff, ix) => (
         <DiffPreview key={ix} diff={diff} />
@@ -1659,12 +2031,14 @@ function message(step: Call) {
  * turn's work under it. Its tokens, cost and compaction show on hover, where T3 Code shows the time. */
 function FooterRow({
   started,
+  timing,
   ended,
   compacted,
   folded,
   onFold,
 }: {
   started: number;
+  timing?: { elapsed: number; session: number };
   ended: TurnEnd | null;
   compacted: boolean;
   folded: boolean;
@@ -1690,7 +2064,7 @@ function FooterRow({
         </div>
       </div>
     );
-  const took = duration(ended.at - started);
+  const took = duration(timing?.elapsed ?? ended.at - started);
   const label =
     ended.reason === "end_turn"
       ? `Worked for ${took}`
@@ -1702,7 +2076,7 @@ function FooterRow({
   const head = "flex min-w-0 items-center gap-1 rounded-md px-1 text-sm leading-[1.625] text-muted tabular-nums";
   return (
     <div className="border-b border-border/60 pt-1 pe-0.5 pb-2">
-      <div className="relative flex items-center gap-1">
+      <div className="relative flex flex-wrap items-center gap-1">
         {onFold ? (
           <button
             type="button"
@@ -1716,8 +2090,18 @@ function FooterRow({
         ) : (
           <span className={head}>{label}</span>
         )}
-        <span className="ms-auto flex shrink-0 items-center gap-2 text-xs text-muted tabular-nums opacity-0 transition-opacity duration-200 group-hover:opacity-100 pointer-coarse:opacity-100">
-          {ended.tokens && <span>{`${count(read(ended.tokens))} in, ${count(ended.tokens.output)} out`}</span>}
+        <span
+          className={cn(
+            "ms-auto flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums",
+            !timing && "opacity-0 transition-opacity duration-200 group-hover:opacity-100 pointer-coarse:opacity-100",
+          )}
+        >
+          {ended.tokens && (
+            <span
+              title={timing ? "Uncached input and output tokens" : undefined}
+            >{`${count(timing ? ended.tokens.input : read(ended.tokens))} in, ${count(ended.tokens.output)} out`}</span>
+          )}
+          {timing && <span>Session {duration(timing.session)}</span>}
           {ended.cost !== null && ended.cost >= 0.0005 && <span>${ended.cost.toFixed(3)}</span>}
           {compacted && <span>compacted</span>}
         </span>

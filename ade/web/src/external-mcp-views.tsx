@@ -292,7 +292,7 @@ export function ConnectStep({
 }: {
   choice: Choice;
   level: AccessLevel;
-  /** After this many days without a request client access unpairs a client, an app included. */
+  /** An OAuth grant expires this many days after sign-in, even while in use. */
   idleDays: number;
   /** Every address the endpoint answers under. */
   reaches: Reach[];
@@ -409,8 +409,8 @@ export function ConnectStep({
       {code}
       <p className="text-xs text-secondary">
         The app opens a sign-in page of this computer. Type the code there, or approve the sign-in in Agent, where it
-        shows as waiting. Access through {level.title} lasts until you revoke the app, or {idleDays}{" "}
-        {idleDays === 1 ? "day" : "days"} without use.
+        shows as waiting. Access through {level.title} expires {idleDays} {idleDays === 1 ? "day" : "days"} after
+        sign-in. You can revoke it sooner.
       </p>
       {app !== null && (
         <div>

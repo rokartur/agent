@@ -1,5 +1,8 @@
+import { SecretSource } from "./secret-provider";
 // One provider of the providers page: its status, sign-in, accounts, models, limits, variables and diagnostics. It
 // shows what the page hands it and calls back for every change, so the tests render it on the server.
+import { useDevicePreferences } from "./settings-store";
+import { limitDisplay } from "./usage-model";
 import { Badge } from "@rokartur/ui/badge";
 import { accountLabels, useSessionPlugins } from "./plugin-status";
 import { Button } from "@rokartur/ui/button";
@@ -40,6 +43,7 @@ import {
 } from "./providers";
 
 export interface ProviderDetailProps {
+  children?: ReactNode;
   entry: ProviderEntry;
   /** The account the status is of; empty is the agent's own login. */
   account: string;
@@ -57,6 +61,9 @@ export interface ProviderDetailProps {
   onRefresh: () => void;
   onLoadModels: () => void;
   onAuth: (action: AuthAction, method: string | null) => void;
+  setupBusy?: boolean;
+  onInstall?: () => void;
+  onKeyLogin?: () => void;
   /** Resolves whether the change was written; the page shows a refusal. */
   onChange: (change: ProviderChange) => Promise<boolean>;
   onSwitchAccount: (account: string) => void;
@@ -113,11 +120,25 @@ export function ProviderDetail(props: ProviderDetailProps) {
         </div>
       </header>
       <About entry={entry} />
-      {entry.path === null && <Install entry={entry} />}
-      {(entry.can_login || entry.can_logout) && (
-        <SignIn entry={entry} account={props.account} status={status} onAuth={props.onAuth} />
+      {entry.path === null && entry.id !== "antigravity" && (
+        <Install
+          entry={entry}
+          onInstall={props.onInstall}
+          disabled={props.agentsLocked || props.providersLocked || !entry.enabled || props.setupBusy}
+        />
+      )}
+      {entry.id !== "antigravity" && (entry.can_login || entry.can_logout) && (
+        <SignIn
+          entry={entry}
+          account={props.account}
+          status={status}
+          onAuth={props.onAuth}
+          onKeyLogin={props.onKeyLogin}
+          setupBusy={props.setupBusy}
+        />
       )}
       {entry.accounts_supported && <Accounts {...props} />}
+      {props.children}
       {entry.models === "agent_cli" ? (
         <AgentCli session={props.session} onCliCommand={props.onCliCommand} />
       ) : (
@@ -131,16 +152,22 @@ export function ProviderDetail(props: ProviderDetailProps) {
           <LimitBars limits={status.limits} now={now} />
         </Section>
       )}
-      {!entry.custom && <Variables entry={entry} locked={props.agentsLocked} onChange={props.onChange} />}
+      {(!entry.custom || (entry.run === "acp" && entry.command[0] !== "ade-acp-registry")) && (
+        <Variables
+          entry={entry}
+          locked={props.agentsLocked || (entry.custom && props.providersLocked)}
+          onChange={props.onChange}
+        />
+      )}
       <Diagnostics entry={entry} status={status} />
-      {entry.custom && (
+      {entry.custom && entry.command[0] !== "ade-acp-registry" && (
         <Section title="Remove" description="Takes the command off this list. Sessions that ran it keep their history.">
           <div>
             <Button
               size="sm"
               variant="danger"
               disabled={props.providersLocked}
-              onClick={() => void props.onChange({ type: "remove_custom", name: entry.name })}
+              onClick={() => void props.onChange({ type: "remove_custom", name: entry.id.slice("custom:".length) })}
             >
               Remove {entry.name}
             </Button>
@@ -158,6 +185,7 @@ export function ProviderMark({ entry, className }: { entry: ProviderEntry; class
   return (
     <span
       aria-hidden
+      style={entry.accent ? { color: entry.accent, boxShadow: "inset 0 0 0 1px currentColor" } : undefined}
       className={cn(
         "grid size-4 shrink-0 place-items-center rounded-md bg-foreground/10 text-[0.625rem] font-semibold uppercase",
         className,
@@ -168,30 +196,35 @@ export function ProviderMark({ entry, className }: { entry: ProviderEntry; class
   );
 }
 
-/** The used part of each window of `limits`, as a meter with its reset, and the credits. */
+/** The allowance for each window of `limits`, as a meter with its reset, and the credits. */
 export function LimitBars({ limits, now }: { limits: Limits; now: number }) {
+  const { usageLimitsShowUsed } = useDevicePreferences();
   return (
     <div className="space-y-2.5">
       {limits.windows.map((limit, index) => {
         const used = usedPercent(limit);
+        const display = limitDisplay(used, usageLimitsShowUsed);
         const reset = formatReset(limit.resets_at, now);
         const name = windowName(limit.window);
         return (
           <div key={`${limit.window}-${index}`} className="space-y-1">
             <div className="flex items-center gap-2 text-xs">
               <span className="font-medium">{name}</span>
-              <span className="ml-auto text-secondary">{reset ? `${used}% used · ${reset}` : `${used}% used`}</span>
+              <span className="ml-auto text-secondary">{reset ? `${display.label} · ${reset}` : display.label}</span>
             </div>
             <div
               role="meter"
               aria-label={name}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-valuenow={used}
-              aria-valuetext={`${used}% used`}
+              aria-valuenow={display.percent}
+              aria-valuetext={display.label}
               className="h-1.5 overflow-hidden rounded-full bg-foreground/10"
             >
-              <div className={cn("h-full rounded-full", FILL[limitTone(used)])} style={{ width: `${used}%` }} />
+              <div
+                className={cn("h-full rounded-full", FILL[limitTone(used)])}
+                style={{ width: `${display.width}%` }}
+              />
             </div>
           </div>
         );
@@ -260,12 +293,24 @@ function About({ entry }: { entry: ProviderEntry }) {
   );
 }
 
-function Install({ entry }: { entry: ProviderEntry }) {
+function Install({ entry, onInstall, disabled }: { entry: ProviderEntry; onInstall?: () => void; disabled?: boolean }) {
   return (
-    <Section title="Install" description={`${entry.program} is in no folder of PATH. Install it, then refresh.`}>
+    <Section
+      title="Install"
+      description={
+        entry.id === "cursor"
+          ? "Install the pinned SDK in Agent’s private directory. Node.js 22.13+ and npm must be on PATH."
+          : `${entry.program} is in no folder of PATH. Install it, then refresh.`
+      }
+    >
       <Group>
         <div className="flex items-center gap-2 px-3 py-2">
           <code className="min-w-0 flex-1 font-mono text-xs break-all">{entry.install}</code>
+          {(entry.id === "cursor" || entry.id === "codex" || entry.id === "claudeAgent") && onInstall && (
+            <Button size="sm" disabled={disabled} onClick={onInstall}>
+              Install with npm
+            </Button>
+          )}
           <CopyText text={entry.install} label="Copy" />
         </div>
       </Group>
@@ -278,13 +323,21 @@ function SignIn({
   account,
   status,
   onAuth,
+  onKeyLogin,
+  setupBusy,
 }: {
   entry: ProviderEntry;
   account: string;
   status: ProviderStatus | undefined;
   onAuth: (action: AuthAction, method: string | null) => void;
+  onKeyLogin?: () => void;
+  setupBusy?: boolean;
 }) {
-  const runnable = entry.enabled && entry.path !== null;
+  const hasKey = entry.env.some(
+    (variable) =>
+      variable.name === "OPENAI_API_KEY" && (variable.source === "keychain" || variable.source === "1password"),
+  );
+  const runnable = entry.enabled && entry.path !== null && !setupBusy;
   const title = entry.accounts_supported ? `Sign-in · ${accountLabel(account)}` : "Sign-in";
   return (
     <Section title={title} description={authText(status?.auth)}>
@@ -299,12 +352,28 @@ function SignIn({
             {methodLabel(method)}
           </Button>
         ))}
+        {entry.id === "codex" && onKeyLogin && (
+          <Button size="sm" variant="ghost" loading={setupBusy} disabled={!runnable || !hasKey} onClick={onKeyLogin}>
+            Sign in with API key
+          </Button>
+        )}
         {entry.can_logout && (
           <Button size="sm" variant="ghost" disabled={!runnable} onClick={() => onAuth("logout", null)}>
             Sign out
           </Button>
         )}
       </div>
+      {entry.id === "codex" && onKeyLogin && !hasKey && (
+        <p className="text-xs text-secondary">
+          For API key sign-in, add an OPENAI_API_KEY reference to Keychain or 1Password in Variables.
+        </p>
+      )}
+      {entry.id === "claudeAgent" && status?.auth.state === "signed_out" && (
+        <p className="text-xs text-secondary">
+          Choose Claude.ai or the Anthropic Console to try again, or run <code>claude auth login</code> in a terminal
+          and refresh the status.
+        </p>
+      )}
       {entry.can_login && !entry.can_logout && (
         <p className="text-xs text-secondary">The CLI has no sign-out command: it signs out on its own screen.</p>
       )}
@@ -372,11 +441,11 @@ function Accounts({
                   <Button
                     size="sm"
                     variant="ghost"
-                    disabled={own.running}
-                    title={own.running ? "A turn is running: switch once it ends" : undefined}
+                    disabled={own.running && entry.id !== "cursor"}
+                    title={own.running && entry.id !== "cursor" ? "A turn is running: switch once it ends" : undefined}
                     onClick={() => onSwitchAccount(listed)}
                   >
-                    Use in this session
+                    {own.running && entry.id === "cursor" ? "Stop and switch account" : "Use in this session"}
                   </Button>
                 )}
                 {entry.default_account !== listed && (
@@ -475,6 +544,14 @@ function Models({
   }
   return (
     <Section title="Models" description={MODEL_SOURCE[entry.models]} action={load}>
+      {entry.id === "fx" &&
+        status?.steps
+          .filter((step) => step.detail.startsWith("fx login") || step.detail.endsWith("configuration in fx."))
+          .map((step) => (
+            <p key={step.name} className="text-xs text-secondary">
+              {step.name} · <code>{step.detail}</code>
+            </p>
+          ))}
       {models.length >= VIRTUAL_FROM && <VirtualModels models={models} />}
       {models.length > 0 && models.length < VIRTUAL_FROM && (
         <Group>
@@ -552,7 +629,10 @@ function Variables({
 }) {
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
+  const sensitive = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE/i.test(name);
+  const invalid = sensitive && !/^(?:keychain:|op:\/\/).+/.test(value);
   const set = async () => {
+    if (invalid) return;
     if (await onChange({ type: "set_env", id: entry.id, name: name.trim(), value })) {
       setName("");
       setValue("");
@@ -603,15 +683,17 @@ function Variables({
         </div>
         <div className="min-w-0 flex-1">
           <Input
-            label="Value or reference"
+            label={sensitive ? "Secret reference" : "Value or reference"}
+            type={sensitive ? "password" : "text"}
             value={value}
             disabled={locked}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => setValue(event.target.value)}
           />
+          <SecretSource value={value} set={setValue} disabled={locked} onlyReferences={sensitive} />
         </div>
-        <Button type="submit" size="sm" variant="secondary" disabled={locked || !name.trim()}>
+        <Button type="submit" size="sm" variant="secondary" disabled={locked || !name.trim() || invalid}>
           Set
         </Button>
       </form>

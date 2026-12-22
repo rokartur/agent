@@ -11,7 +11,10 @@ import { Input } from "@rokartur/ui/input";
 import { Kbd } from "@rokartur/ui/kbd";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
+import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { sessionRecords } from "./ipc";
+import { readTranscript } from "./linked-hosts-model";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AUTOMATIONS_KEY,
@@ -21,6 +24,9 @@ import {
   cancelRun,
   deleteWorkflowDefinition,
   resumeRun,
+  importCandidates,
+  previewWorkflowImport,
+  importWorkflow,
   saveWorkflowDefinition,
   setAutomationSettings,
   startWorkflow,
@@ -33,7 +39,7 @@ import {
 import {
   CAUSE_LABEL,
   MAX_SKIPPED_KEPT,
-  RUN_STATUS,
+  workflowStatus,
   choiceForDigit,
   ended,
   errorText,
@@ -54,6 +60,7 @@ export type WorkflowTab = "needs" | "runs" | "definitions";
 type Act = (what: string, run: () => Promise<unknown>) => Promise<boolean>;
 
 type Open =
+  | { kind: "import" }
   | { kind: "edit"; file: string | null }
   | { kind: "start"; definition: Definition }
   | { kind: "delete"; definition: Definition }
@@ -85,8 +92,14 @@ export function WorkflowsPage({
     queryKey: [AUTOMATIONS_KEY, "runs", "workflows"],
     queryFn: () => automationRuns(null, true),
   });
-  const definitions = useQuery({ queryKey: [AUTOMATIONS_KEY, "definitions"], queryFn: workflowDefinitions });
   const [tab, setTab] = useState<WorkflowTab | null>(null);
+  const definitions = useQuery({
+    queryKey: [AUTOMATIONS_KEY, "definitions"],
+    queryFn: workflowDefinitions,
+    // Scripts can be created, updated or removed by another editor. Keep an open editor's original hash.
+    refetchInterval: tab === "definitions" ? 2000 : false,
+  });
+  const [linked, setLinked] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [pick, setPick] = useState<Pick | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -117,6 +130,11 @@ export function WorkflowsPage({
   const shown: WorkflowTab = tab ?? (waiting.length ? "needs" : "runs");
   const listed = shown === "needs" ? waiting : shown === "runs" ? all : [];
   const current = listed.find((run) => run.id === selected) ?? listed[0] ?? null;
+  useEffect(() => {
+    root.current
+      ?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [current?.id, shown]);
   const currentPick = pick && current && pick.run === current.id ? pick : null;
 
   const answer = (run: Run, choice: string | null, reason: string) =>
@@ -124,55 +142,79 @@ export function WorkflowsPage({
       answerRun(run.id, choice, reason.trim() || null),
     ).then((sent) => sent && setPick(null));
 
-  const keys = useRef({ listed, current, currentPick, shown });
-  keys.current = { listed, current, currentPick, shown };
-  const showRef = useRef(show);
-  showRef.current = show;
   useEffect(() => {
     root.current?.focus({ preventScroll: true });
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-      // A dialog of the page takes its own keys.
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      const typing =
-        event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]");
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (typing) (event.target as HTMLElement).blur();
-        else close();
-        return;
-      }
-      if (typing) return;
-      const { listed, current, currentPick, shown } = keys.current;
-      if (shown === "definitions") return;
-      const at = current ? listed.findIndex((run) => run.id === current.id) : -1;
-      const moved = moveSelection(at, event.key, listed.length);
-      if (moved !== at && listed[moved]) {
-        event.preventDefault();
-        setSelected(listed[moved].id);
-        return;
-      }
-      if (!current) return;
-      const question = openQuestion(current);
-      const choice = question && choiceForDigit(question, event.key);
-      if (choice) {
-        event.preventDefault();
-        setPick({ run: current.id, choice, reason: currentPick?.reason ?? "" });
-        return;
-      }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        if (question && currentPick?.choice) {
-          const needsReason = question.choices?.find((found) => found.value === currentPick.choice)?.require_reason;
-          if (!needsReason || currentPick.reason.trim()) answer(current, currentPick.choice, currentPick.reason);
-        } else if (current.session) showRef.current(current.session);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // The handler reads the latest state from `keys`.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [close]);
+  }, []);
+  const onKey = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    // A dialog of the page takes its own keys.
+    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    const typing =
+      event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]");
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (typing) (event.target as HTMLElement).blur();
+      else close();
+      return;
+    }
+    if (typing) return;
+    if (shown === "definitions") return;
+    const at = current ? listed.findIndex((run) => run.id === current.id) : -1;
+    const moved = moveSelection(at, /^[JK]$/.test(event.key) ? event.key.toLowerCase() : event.key, listed.length);
+    if (moved !== at && listed[moved]) {
+      event.preventDefault();
+      setSelected(listed[moved].id);
+      return;
+    }
+    if (!current) return;
+    if (event.key.toLowerCase() === "l" && current.session) {
+      event.preventDefault();
+      setLinked((shown) => !shown);
+      return;
+    }
+    const question = openQuestion(current);
+    const choice = question && choiceForDigit(question, event.key);
+    if (choice) {
+      event.preventDefault();
+      setPick({ run: current.id, choice, reason: currentPick?.reason ?? "" });
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (question && currentPick?.choice) {
+        const needsReason = question.choices?.find((found) => found.value === currentPick.choice)?.require_reason;
+        if (!needsReason || currentPick.reason.trim()) answer(current, currentPick.choice, currentPick.reason);
+      } else if (current.session) show(current.session);
+    }
+  };
+  useHotkeys(
+    (
+      [
+        "Escape",
+        "J",
+        "K",
+        "L",
+        "Shift+J",
+        "Shift+K",
+        "Shift+L",
+        "ArrowUp",
+        "ArrowDown",
+        "Home",
+        "End",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "Enter",
+      ] as const
+    ).map((hotkey) => ({ hotkey, callback: onKey, options: { requireReset: hotkey === "Enter" } })),
+    { preventDefault: false, stopPropagation: false, ignoreInputs: false, conflictBehavior: "allow" },
+  );
 
   return (
     <section
@@ -225,6 +267,8 @@ export function WorkflowsPage({
             tab={shown}
             selected={current?.id ?? null}
             pick={currentPick}
+            linked={linked}
+            onToggleLinked={() => setLinked((shown) => !shown)}
             now={now}
             onTab={setTab}
             onSelect={setSelected}
@@ -234,6 +278,7 @@ export function WorkflowsPage({
             onCancel={(run) => setOpen({ kind: "cancel", run })}
             onOpenSession={show}
             onTurnOn={() => void act("Turning workflows on", () => setAutomationSettings({ workflows: true }))}
+            onImport={() => setOpen({ kind: "import" })}
             onNew={() => setOpen({ kind: "edit", file: null })}
             onEdit={(definition) => setOpen({ kind: "edit", file: definition.file })}
             onStart={(definition) => setOpen({ kind: "start", definition })}
@@ -242,6 +287,9 @@ export function WorkflowsPage({
         )}
       </div>
 
+      {open?.kind === "import" && (
+        <ImportDialog definitions={definitions.data ?? []} act={act} onClose={() => setOpen(null)} />
+      )}
       {open?.kind === "edit" && <DefinitionDialog file={open.file} act={act} onClose={() => setOpen(null)} />}
       {open?.kind === "start" && (
         <StartDialog
@@ -280,6 +328,8 @@ export function WorkflowsPage({
 }
 
 type FaceProps = {
+  linked?: boolean;
+  onToggleLinked?: () => void;
   settings: Settings;
   runs: Run[];
   definitions: Definition[];
@@ -295,6 +345,7 @@ type FaceProps = {
   onCancel: (run: Run) => void;
   onOpenSession: (id: string) => void;
   onTurnOn: () => void;
+  onImport: () => void;
   onNew: () => void;
   onEdit: (definition: Definition) => void;
   onStart: (definition: Definition) => void;
@@ -357,7 +408,7 @@ export function WorkflowsFace(props: FaceProps) {
                 className="automations-list"
               >
                 {listed.map((run) => {
-                  const status = RUN_STATUS[run.status];
+                  const status = workflowStatus(run);
                   return (
                     <li
                       key={run.id}
@@ -385,6 +436,11 @@ export function WorkflowsFace(props: FaceProps) {
       )}
       {tab !== "definitions" && listed.length > 0 && (
         <p className="automations-keys">
+          {current?.session && (
+            <>
+              <Kbd keys="l" size="sm" /> linked session ·{" "}
+            </>
+          )}
           <Kbd keys="j" size="sm" /> <Kbd keys="k" size="sm" /> move · <Kbd keys="1" size="sm" />–
           <Kbd keys="9" size="sm" /> pick an answer · <Kbd keys="enter" size="sm" /> send it, or open the session
         </p>
@@ -393,9 +449,83 @@ export function WorkflowsFace(props: FaceProps) {
   );
 }
 
+function LinkedRunSession({ session, live }: { session: string; live: boolean }) {
+  const preview = useQuery({
+    queryKey: ["workflow-session-preview", session],
+    queryFn: async () => readTranscript(await sessionRecords(session)).lines.slice(-40),
+    refetchInterval: live ? 2500 : false,
+    gcTime: 0,
+    retry: false,
+  });
+  return (
+    <section aria-label="Linked session" className="flex flex-col gap-2">
+      {preview.isPending ? (
+        <p>Loading session…</p>
+      ) : preview.isError ? (
+        <p role="alert">Could not load this session.</p>
+      ) : preview.data.length === 0 ? (
+        <p>No messages yet.</p>
+      ) : (
+        preview.data.map((line) => (
+          <div key={line.seq}>
+            <span className="text-xs text-secondary">{line.kind}</span>
+            <pre className="automations-pre">{line.text}</pre>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+function CheckpointLabels({ run }: { run: Run }) {
+  const progress = run.checkpoint;
+  if (!progress) return null;
+  const tags = Array.isArray(progress.tags)
+    ? progress.tags.filter((tag): tag is string => typeof tag === "string")
+    : [];
+  const value = progress.subject;
+  const subject =
+    typeof value === "string"
+      ? value
+      : value && typeof value === "object"
+        ? ["url", "threadId", "id"]
+            .map((key) => (value as Record<string, unknown>)[key])
+            .find((item): item is string => typeof item === "string" && item.length > 0)
+        : null;
+  const completed = Object.keys(progress.history ?? {});
+  return (
+    <>
+      {subject && (
+        <>
+          <dt>Subject</dt>
+          <dd>{subject}</dd>
+        </>
+      )}
+      {tags.length > 0 && (
+        <>
+          <dt>Tags</dt>
+          <dd>{tags.join(", ")}</dd>
+        </>
+      )}
+      {completed.length > 0 && (
+        <>
+          <dt>Completed steps</dt>
+          <dd>{completed.join(" → ")}</dd>
+        </>
+      )}
+      {!ended(run) && typeof progress.name === "string" && (
+        <>
+          <dt>Current step</dt>
+          <dd>{progress.name}</dd>
+        </>
+      )}
+    </>
+  );
+}
+
 function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
   const headingId = useId();
-  const status = RUN_STATUS[run.status];
+  const status = workflowStatus(run);
   const question = openQuestion(run);
   const picked = pick?.run === run.id ? pick : null;
   const choice = question?.choices?.find((found) => found.value === picked?.choice);
@@ -417,6 +547,7 @@ function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
             <dd>{run.workflow}</dd>
           </>
         )}
+        <CheckpointLabels run={run} />
         <dt>Started by</dt>
         <dd>
           {CAUSE_LABEL[run.cause]}, {formatWhen(run.created_at)}
@@ -440,6 +571,14 @@ function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
           </>
         )}
       </dl>
+      {run.session && on.onToggleLinked && (
+        <>
+          <Button variant="ghost" size="sm" aria-expanded={!!on.linked} onClick={on.onToggleLinked}>
+            {on.linked ? "Hide linked session" : "Show linked session"}
+          </Button>
+          {on.linked && <LinkedRunSession key={run.session} session={run.session} live={!ended(run)} />}
+        </>
+      )}
       {!question && <p className="text-sm">{runDetail(run, now)}</p>}
       {run.prompt && (
         <details>
@@ -507,7 +646,7 @@ function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
             Open session
           </Button>
         )}
-        {run.status === "paused" && (
+        {(run.status === "paused" || (run.status === "queued" && !!run.retry_at)) && (
           <Button variant="primary" size="sm" onClick={() => on.onResume(run)}>
             Resume
           </Button>
@@ -527,9 +666,12 @@ function DefinitionList({ settings, definitions, ...on }: FaceProps) {
     <div className="automations-section">
       <div className="automations-head">
         <p className="min-w-0 flex-1">
-          Each is a script for the Agent CLI's Workflow tool, kept in Agent's data folder. A run asks a new session to
-          run it, with your settings and permission mode.
+          Agent keeps JavaScript and TypeScript workflows in its data folder. Agent steps use your settings and
+          permission mode.
         </p>
+        <Button variant="ghost" size="sm" onClick={on.onImport}>
+          Import from T3 Code
+        </Button>
         <Button variant="secondary" size="sm" onClick={on.onNew}>
           New workflow
         </Button>
@@ -655,27 +797,148 @@ function StartDialog({
   );
 }
 
+function ImportDialog({ definitions, act, onClose }: { definitions: Definition[]; act: Act; onClose: () => void }) {
+  const [file, setFile] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const candidates = useQuery({
+    queryKey: [AUTOMATIONS_KEY, "import-candidates"],
+    queryFn: importCandidates,
+    refetchInterval: 2000,
+    gcTime: 0,
+    retry: false,
+  });
+  const preview = useQuery({
+    queryKey: [AUTOMATIONS_KEY, "import-preview", file],
+    queryFn: () => previewWorkflowImport(file!),
+    enabled: file !== null,
+    staleTime: "static",
+    gcTime: 0,
+    retry: false,
+  });
+  const duplicate = definitions.some((definition) => definition.file === file);
+  const copy = async () => {
+    if (!file || !preview.data || duplicate || working) return;
+    const hash = preview.data.definition.hash;
+    setWorking(true);
+    setProblem(null);
+    const ok = await act("Importing the workflow", () =>
+      importWorkflow(file, hash).catch((error: unknown) => {
+        setProblem(errorText(error));
+        throw error;
+      }),
+    );
+    setWorking(false);
+    if (ok) onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
+      <DialogPopup className="w-[min(96vw,52rem)]">
+        <DialogHeader
+          title="Import from T3 Code"
+          description="Review a TypeScript file from ~/.t3/workflows. Agent saves a separate copy with triggers off and leaves the original unchanged."
+        />
+        <DialogBody>
+          <div className="flex flex-col gap-3">
+            {candidates.isPending && <p>Looking for workflows…</p>}
+            {candidates.isError && <p role="alert">{errorText(candidates.error)}</p>}
+            {candidates.data?.length === 0 && <p>No TypeScript workflows found.</p>}
+            <div className="flex max-h-32 flex-wrap gap-1 overflow-auto" role="group" aria-label="Available workflows">
+              {candidates.data?.map((name) => (
+                <Button
+                  key={name}
+                  variant={file === name ? "secondary" : "ghost"}
+                  size="sm"
+                  aria-pressed={file === name}
+                  disabled={working}
+                  onClick={() => {
+                    setFile(name);
+                    setProblem(null);
+                  }}
+                >
+                  {name}
+                </Button>
+              ))}
+            </div>
+            {file && (
+              <>
+                {preview.isError && <p role="alert">{errorText(preview.error)}</p>}
+                {preview.isPending && <p>Loading preview…</p>}
+                {preview.data && (
+                  <Textarea
+                    readOnly
+                    label="Script preview"
+                    rows={12}
+                    value={preview.data.text}
+                    className="automations-script"
+                  />
+                )}
+                {duplicate && <p role="alert">A workflow with this file name already exists.</p>}
+                {problem && <p role="alert">{problem}</p>}
+              </>
+            )}
+            <div className="flex justify-end gap-2">
+              {file && (
+                <Button
+                  variant="ghost"
+                  disabled={working || preview.isFetching}
+                  onClick={() => {
+                    setProblem(null);
+                    void preview.refetch();
+                  }}
+                >
+                  Reload preview
+                </Button>
+              )}
+              <Button variant="ghost" disabled={working} onClick={onClose}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={working}
+                disabled={!file || !preview.data || duplicate || preview.isFetching || preview.isError || !!problem}
+                onClick={() => void copy()}
+              >
+                Import copy
+              </Button>
+            </div>
+          </div>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 function DefinitionDialog({ file, act, onClose }: { file: string | null; act: Act; onClose: () => void }) {
+  const [text, setText] = useState<string | null>(null);
   const saved = useQuery({
     queryKey: [AUTOMATIONS_KEY, "definition", file],
     queryFn: () => workflowDefinition(file!),
-    enabled: file !== null,
+    // After the first edit even a focus refetch or a failed save must not silently adopt a newer hash.
+    enabled: file !== null && text === null,
     gcTime: 0,
   });
   const [name, setName] = useState("");
-  const [text, setText] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   // The saved text arrives once; what the user typed since is not replaced.
   const script = text ?? (file === null ? workflowTemplate(name) : (saved.data?.text ?? ""));
   const target = file ?? workflowFileName(name);
-  const save = async () => {
+  const save = async (enableTriggers = false) => {
     if (!target) return setProblem("Name the workflow with letters, digits, - or _.");
     if (!script.trim()) return setProblem("The script is empty.");
     setProblem(null);
     setWorking(true);
     const done = await act("Saving the workflow", () =>
-      saveWorkflowDefinition(target, script, file === null ? null : (saved.data?.definition.hash ?? null)),
+      saveWorkflowDefinition(
+        target,
+        script,
+        file === null ? null : (saved.data?.definition.hash ?? null),
+        enableTriggers,
+      ).catch((error: unknown) => {
+        setProblem(errorText(error));
+        throw error;
+      }),
     );
     setWorking(false);
     if (done) onClose();
@@ -685,7 +948,11 @@ function DefinitionDialog({ file, act, onClose }: { file: string | null; act: Ac
       <DialogPopup className="w-[min(96vw,52rem)]">
         <DialogHeader
           title={file ? `Edit ${file}` : "New workflow"}
-          description="A script for the Agent CLI's Workflow tool. It starts with export const meta = { name, description, phases }."
+          description={
+            target.endsWith(".ts")
+              ? "Export a T3.workflow definition. Save workflow leaves script triggers off. Save and enable triggers allows automatic runs on schedules, webhook deliveries, new issues and new pull requests. Tracker triggers read the selected projects every minute. Treat incoming content as untrusted."
+              : "Use a .ts name for TypeScript, or start a JavaScript workflow with export const meta = { name, description, phases }."
+          }
         />
         <DialogBody>
           <form
@@ -725,6 +992,16 @@ function DefinitionDialog({ file, act, onClose }: { file: string | null; act: Ac
               <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
                 Cancel
               </Button>
+              {target.endsWith(".ts") && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={working || (file !== null && !saved.data)}
+                  onClick={() => void save(true)}
+                >
+                  Save and enable triggers
+                </Button>
+              )}
               <Button type="submit" variant="primary" loading={working} disabled={file !== null && !saved.data}>
                 Save workflow
               </Button>

@@ -1,7 +1,8 @@
-// The host side of an MCP App's JSON-RPC bridge, after T3 Code's packages/client-runtime/src/mcpApps/host.ts. ADE
-// is not the MCP client of the agent's servers, so it offers apps no tools, resources, model context or downloads:
-// an app can show its call's input and result, send the user's text to the thread, open a link and go full screen,
-// each only as the frame decides (a click in the app, the user's confirmation).
+// The host side of an MCP App's JSON-RPC bridge, after T3 Code's packages/client-runtime/src/mcpApps/host.ts. An app
+// can show its call's input and result, send the user's text to the thread, open a link, save files and go full
+// screen, each only as the frame decides (a click in the app, the user's confirmation). ADE is not the MCP client of
+// the agent's servers: the server's tools, its resources and the model's context are there only when the agent
+// passes the app's requests on (`McpAppServer`).
 
 import { MCP_APP_PROTOCOL_VERSION, type McpAppCsp, type McpAppToolResult } from "./mcp-app";
 
@@ -27,6 +28,19 @@ export type McpAppHostContext = {
   userAgent?: string;
   deviceCapabilities?: { touch?: boolean; hover?: boolean };
   safeAreaInsets?: { top: number; right: number; bottom: number; left: number };
+  /** The tool whose call the app came with, as its server lists it. */
+  toolInfo?: { tool: unknown };
+};
+
+/** A file the app asks to save: its bytes, or the address its server reads it from. */
+export type McpAppDownload = { name: string; mimeType?: string } & ({ bytes: Uint8Array } | { uri: string });
+
+/** The app's own MCP server, reached through the agent. */
+export type McpAppServer = {
+  callTool: (name: string, args: Record<string, unknown>) => Promise<McpAppToolResult>;
+  readResource: (uri: string) => Promise<unknown>;
+  /** Replaces what the app tells the agent with the next message; empty text takes it back. */
+  updateModelContext: (text: string) => Promise<void>;
 };
 
 /** A request the host turned down; its message goes to the app as the JSON-RPC error. */
@@ -46,6 +60,9 @@ export type McpAppHostOptions = {
   openLink: (url: string) => Promise<void>;
   sendMessage: (text: string) => Promise<void>;
   requestDisplayMode: (mode: McpAppDisplayMode) => Promise<McpAppDisplayMode>;
+  downloadFile: (files: McpAppDownload[]) => Promise<void>;
+  /** Absent when the agent cannot pass the app's requests on. */
+  server?: McpAppServer;
   onRequestTeardown: () => void;
   onSizeChanged: (size: { width?: number; height?: number }) => void;
 };
@@ -114,7 +131,49 @@ const errorMessage = (error: unknown) =>
       : "Request failed.";
 
 /** What ADE leaves to the agent's MCP client, which the app would otherwise reach through the host. */
-const NOT_OFFERED = new Set(["tools/call", "resources/read", "ui/update-model-context", "ui/download-file"]);
+const NEEDS_SERVER = new Set(["tools/call", "resources/read", "ui/update-model-context"]);
+
+const MAX_DOWNLOAD_NAME = 120;
+
+/** The bytes of an MCP resource's text or base64 contents. */
+export function mcpResourceBytes(content: unknown): Uint8Array | undefined {
+  if (!isObject(content)) return undefined;
+  if (typeof content.text === "string") return encoder.encode(content.text);
+  if (typeof content.blob !== "string") return undefined;
+  try {
+    return Uint8Array.from(atob(content.blob), (char) => char.charCodeAt(0));
+  } catch {
+    return undefined;
+  }
+}
+
+/** A name the user's file system takes, from the file's own or the end of its address. */
+function downloadName(uri: unknown, name: unknown): string {
+  const last = typeof uri === "string" ? uri.split(/[?#]/, 1)[0]!.split("/").findLast(Boolean) : undefined;
+  const raw = typeof name === "string" && name.trim() !== "" ? name : (last ?? "download");
+  const safe = Array.from(raw, (char) => (/[\\/:*?"<>|]/.test(char) || char.charCodeAt(0) < 32 ? "-" : char));
+  return safe.join("").slice(0, MAX_DOWNLOAD_NAME) || "download";
+}
+
+function readDownloads(contents: unknown): McpAppDownload[] | undefined {
+  if (!Array.isArray(contents) || contents.length === 0) return undefined;
+  const files: McpAppDownload[] = [];
+  for (const entry of contents as unknown[]) {
+    const source = isObject(entry) && entry.type === "resource" ? entry.resource : entry;
+    if (!isObject(entry) || !isObject(source)) return undefined;
+    const file = {
+      name: downloadName(source.uri, source.name),
+      ...(typeof source.mimeType === "string" ? { mimeType: source.mimeType } : {}),
+    };
+    if (entry.type === "resource") {
+      const bytes = mcpResourceBytes(source);
+      if (bytes === undefined) return undefined;
+      files.push({ ...file, bytes });
+    } else if (entry.type === "resource_link" && typeof entry.uri === "string") files.push({ ...file, uri: entry.uri });
+    else return undefined;
+  }
+  return files;
+}
 
 export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
   let initialized = false;
@@ -159,6 +218,34 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
     );
   };
 
+  /** A request only the app's server can answer. */
+  const handleServerRequest = (
+    server: McpAppServer,
+    id: JsonRpcId,
+    method: string,
+    params: Record<string, unknown>,
+  ) => {
+    if (method === "tools/call") {
+      const { name, arguments: args = {} } = params;
+      if (typeof name !== "string" || name.trim() === "" || !isObject(args))
+        return fail(id, -32602, "tools/call needs a tool name and object arguments.");
+      return answer(id, () => server.callTool(name, args).then(normalizeResult));
+    }
+    if (method === "resources/read") {
+      const { uri } = params;
+      if (typeof uri !== "string" || uri.trim() === "") return fail(id, -32602, "resources/read needs a uri.");
+      return answer(id, () => server.readResource(uri));
+    }
+    const { content = [], structuredContent: structured } = params;
+    if (!Array.isArray(content) || (structured !== undefined && !isObject(structured)))
+      return fail(id, -32602, "Model context needs content blocks or an object of structured content.");
+    const texts = content.map((block: unknown) => (isObject(block) && block.type === "text" ? block.text : undefined));
+    if (texts.some((text) => typeof text !== "string"))
+      return fail(id, -32602, "Only text and structured content are supported.");
+    if (structured !== undefined) texts.push(JSON.stringify(structured));
+    return answer(id, () => server.updateModelContext(texts.join("\n")).then(() => ({})));
+  };
+
   const handleRequest = (id: JsonRpcId, method: string, params: Record<string, unknown>) => {
     switch (method) {
       case "ui/initialize": {
@@ -174,6 +261,14 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
             openLinks: {},
             logging: {},
             message: { text: {} },
+            downloadFile: {},
+            ...(options.server
+              ? {
+                  serverTools: {},
+                  serverResources: {},
+                  updateModelContext: { text: {}, structuredContent: {} },
+                }
+              : {}),
             // No permissions: the frame's sandbox grants none, whatever the app asks for.
             sandbox: options.csp === undefined ? {} : { csp: options.csp },
           },
@@ -226,14 +321,24 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
         answer(id, () => options.requestDisplayMode(mode as McpAppDisplayMode).then((result) => ({ mode: result })));
         return;
       }
-      default:
-        fail(
-          id,
-          -32601,
-          NOT_OFFERED.has(method)
-            ? `${method} is not available: ADE does not connect apps to their MCP server.`
-            : `Method not found: ${method}`,
+      case "ui/download-file": {
+        const files = readDownloads(params.contents);
+        if (files === undefined) {
+          fail(id, -32602, "ui/download-file needs embedded resources or resource links.");
+          return;
+        }
+        answer(id, () =>
+          options.downloadFile(files).then(
+            () => ({}),
+            (error: unknown) => (error instanceof McpAppRefusal ? { isError: true } : Promise.reject(error)),
+          ),
         );
+        return;
+      }
+      default:
+        if (!NEEDS_SERVER.has(method)) fail(id, -32601, `Method not found: ${method}`);
+        else if (options.server) handleServerRequest(options.server, id, method, params);
+        else fail(id, -32601, `${method} is not available: this agent does not connect apps to their MCP server.`);
     }
   };
 

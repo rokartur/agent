@@ -2,12 +2,13 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useId, useRef, useState } from "react";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
 type Run = NonNullable<SessionReply["workflows"]>[number];
 type Props = { session: string; initial: SessionReply; close: () => void };
+const focusDetails = (el: HTMLPreElement | null) => el?.focus();
 type Destination = { run: string; agent?: string };
 
 /** Every operation stays on the server that supplied the run. Even keyboard actions
@@ -108,17 +109,73 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
     const available = actions(snapshot, active, agent);
     // A selected agent may finish before the user presses X. Never fall through
     // to stopping the entire workflow when its individual stop has disappeared.
-    perform(key === "toggle" ? available.toggle : agent ? available.stopAgent : available.stop);
+    perform(key === "toggle" ? available.toggle : agent !== undefined ? available.stopAgent : available.stop);
   }
   const keys = { target: popup, requireReset: true, ignoreInputs: false };
   useHotkey("P", (event) => shortcut(event, "toggle"), keys);
   useHotkey("S", (event) => shortcut(event, "save"), keys);
   useHotkey("X", (event) => shortcut(event, "stop"), keys);
+  function navigate(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.metaKey || event.ctrlKey || composing(event.nativeEvent) || update.isPending) return;
+    const target = event.target as HTMLElement;
+    if (saving) {
+      if (event.key === "Tab" && target.hasAttribute("data-destination")) {
+        const choices = popup.current?.querySelectorAll<HTMLButtonElement>("[data-destination]:enabled");
+        if (choices?.length === 2) {
+          event.preventDefault();
+          choices[choices[0] === target ? 1 : 0]?.focus();
+        }
+      }
+      return;
+    }
+    if (details !== undefined) {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        back();
+      }
+      return;
+    }
+    if (event.shiftKey || !list.current) return;
+    const node = target.closest<HTMLElement>("[data-step], [data-phase], [data-run]");
+    if (!node || target.closest("button")) return;
+    const selector = node.hasAttribute("data-step")
+      ? "[data-step]"
+      : node.hasAttribute("data-phase")
+        ? "[data-phase]"
+        : "[data-run]";
+    const items = Array.from(node.parentElement!.querySelectorAll<HTMLElement>(":scope > " + selector));
+    const at = items.indexOf(node);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      items[at + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      const parent = node.parentElement?.closest<HTMLElement>("[data-phase], [data-run]");
+      if (parent) parent.focus();
+      else close();
+    } else if (event.key === "ArrowRight" || event.key === "Enter") {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (node.hasAttribute("data-step")) {
+        if (active && node.dataset.agent) perform(actions(snapshot, active, node.dataset.agent).view);
+      } else node.querySelector<HTMLElement>("[data-phase], [data-step]")?.focus();
+    }
+  }
   function back() {
     show(undefined);
     setSaving(undefined);
     setCopy(undefined);
-    requestAnimationFrame(() => list.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const current = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-run]") ?? []).find(
+        (r) => r.dataset.run === active?.id,
+      );
+      const step =
+        selection?.agent &&
+        Array.from(current?.querySelectorAll<HTMLElement>("[data-agent]") ?? []).find(
+          (s) => s.dataset.agent === selection.agent,
+        );
+      (step || current || list.current)?.focus();
+    });
   }
   async function copyText() {
     const text = details ?? snapshot.text;
@@ -142,15 +199,29 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
           back();
           return;
         }
+        if (reason.reason === "escape-key") {
+          const selected = document.activeElement?.closest<HTMLElement>("[data-step], [data-phase]");
+          const parent = selected?.parentElement?.closest<HTMLElement>("[data-phase], [data-run]");
+          if (parent && list.current?.contains(parent)) {
+            parent.focus();
+            return;
+          }
+        }
         close();
       }}
     >
-      <DialogPopup ref={popup} className="w-[45rem] max-w-[94vw]" initialFocus={() => list.current}>
+      <DialogPopup
+        ref={popup}
+        className="w-[45rem] max-w-[94vw]"
+        initialFocus={() => list.current?.querySelector<HTMLElement>("[data-run]") ?? list.current}
+        onKeyDown={navigate}
+      >
         <DialogHeader title="/workflows" />
         <DialogBody>
           <div className="flex max-h-[72vh] flex-col gap-3 text-sm">
             {details !== undefined ? (
               <pre
+                ref={focusDetails}
                 tabIndex={0}
                 className="overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5 select-text"
               >
@@ -170,12 +241,14 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                   return (
                     <section
                       key={run.id}
+                      tabIndex={-1}
+                      data-run={run.id}
                       aria-label={run.name + " " + run.id}
                       aria-busy={update.isPending}
                       className="space-y-2 rounded-lg border border-border p-3 break-words"
                       onFocus={(event) => {
                         const agent = event.target.closest<HTMLElement>("[data-agent]")?.dataset.agent;
-                        select({ run: run.id, agent });
+                        select({ run: run.id, agent: agent ?? (event.target.closest("[data-step]") ? "" : undefined) });
                       }}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -239,6 +312,8 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                               size="sm"
                               variant="secondary"
                               disabled={disabled}
+                              autoFocus
+                              data-destination=""
                               onClick={() => perform(controls.project)}
                             >
                               Project
@@ -249,6 +324,8 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                               size="sm"
                               variant="secondary"
                               disabled={disabled}
+                              autoFocus={!controls.project}
+                              data-destination=""
                               onClick={() => perform(controls.personal)}
                             >
                               Personal
@@ -261,7 +338,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                       )}
                       {run.description && <p className="text-sm">{run.description}</p>}
                       {run.phases.map((phase, i) => (
-                        <div key={i} className="space-y-1">
+                        <div key={i} data-phase="" tabIndex={-1} className="space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-1 pt-1 text-xs">
                             <h4 className="font-medium">{phase.title}</h4>
                             <span className="text-secondary">{phase.summary}</span>
@@ -271,6 +348,8 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                             return (
                               <div
                                 key={n}
+                                data-step=""
+                                tabIndex={-1}
                                 data-agent={step.agent ?? undefined}
                                 className="flex flex-wrap items-center gap-1 rounded-md bg-surface-muted px-2 py-1 text-xs"
                               >

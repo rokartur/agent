@@ -16,16 +16,20 @@ type Props = {
   onOpen?: (session: string) => void;
   onError: (message: string) => void;
   close?: () => void;
+  /** A suggestion cannot authorize a transfer. Hold only a ticket the owner explicitly accepted. */
+  defer?: (command: string) => boolean;
   manage?: () => void;
 };
 
-export function HandoffWindow({ session, detached, close, manage, onOpen, onError }: Props) {
+export function HandoffWindow({ session, detached, close, manage, onOpen, onError, defer }: Props) {
   const client = useQueryClient();
   const status = transferState(session.transfer);
   const mayChange = !detached && status?.kind !== "moved" && status?.kind !== "unreadable";
+  const waitForIdle = !!close && !defer;
   const support = useQuery({
-    queryKey: ["session-handoff", session.id],
-    queryFn: () => sessionHandoffStatus(session.id),
+    queryKey: ["session-handoff", session.id, waitForIdle],
+    queryFn: () => sessionHandoffStatus(session.id, waitForIdle),
+    refetchInterval: (query) => (query.state.data === null && !query.state.error ? 750 : false),
     enabled: mayChange,
     gcTime: 0,
     retry: false,
@@ -34,6 +38,7 @@ export function HandoffWindow({ session, detached, close, manage, onOpen, onErro
   const environments = useQuery({ queryKey: ["environments"], queryFn: environmentsView, retry: false });
   const machines = environments.data?.hosts.map(({ id, name, icon, label }) => ({ name: name ?? id, icon, label }));
   const control: HandoffControl = async (text, handoff = {}) => {
+    if (text.startsWith("/move confirm ") && defer?.(text)) return { text: "Waiting for the current reply." };
     if (text.startsWith("/move confirm ")) await flushDrafts();
     try {
       return await sessionHandoff(session.id, text, handoff);
@@ -65,7 +70,7 @@ export function HandoffWindow({ session, detached, close, manage, onOpen, onErro
     machines,
   };
   if (!close) return <ThreadHandoffBanner {...common} />;
-  if (mayChange && (support.isPending || support.isError)) {
+  if (mayChange && (support.isPending || support.isError || support.data === null)) {
     return (
       <Dialog open onOpenChange={(shown) => !shown && close()}>
         <DialogPopup>
@@ -79,7 +84,11 @@ export function HandoffWindow({ session, detached, close, manage, onOpen, onErro
                 </Button>
               </>
             ) : (
-              <p role="status">Checking this session…</p>
+              <p role="status">
+                {support.data === null
+                  ? "Waiting for the current turn to finish. You can choose a machine afterward."
+                  : "Checking this session…"}
+              </p>
             )}
             <Button variant="ghost" onClick={close}>
               Cancel

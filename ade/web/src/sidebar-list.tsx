@@ -329,7 +329,7 @@ export function SidebarList(props: ListProps) {
           item.shelf !== "hidden"
         )
           props.onToggleShelf(item.shelf);
-        else if (item.kind === "row" && item.row.childCount > 0) handlers.onToggleChildren(item.row.id);
+        else if (item.kind === "row" && item.row.childCount > 0) handlers.onToggleChildren(item.row.id, expand);
         else return;
         event.preventDefault();
       }
@@ -355,8 +355,10 @@ export function SidebarList(props: ListProps) {
     const surface = from?.closest?.("[data-session]");
     // A group's heading carries its members, as T3's sortable heading does (BAR-60).
     const heading = surface ? null : from?.closest?.('[data-group][draggable="true"]');
-    const id =
-      surface?.getAttribute("data-session") ?? (heading ? `group:${heading.getAttribute("data-group")}` : null);
+    const folder = from?.closest?.('[data-project][draggable="true"]');
+    const id = folder
+      ? `folder:${folder.getAttribute("data-project")}`
+      : (surface?.getAttribute("data-session") ?? (heading ? `group:${heading.getAttribute("data-group")}` : null));
     if (!id) return;
     event.dataTransfer.setData(SESSION_MIME, id);
     event.dataTransfer.effectAllowed = "move";
@@ -476,6 +478,7 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
     case "folder":
       return (
         <FolderHeader
+          draggable={prefs.projectSort === "manual" && !item.hidden}
           project={item.project}
           label={item.label}
           icon={props.projectIcon(item.project)}
@@ -524,6 +527,7 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           row={row}
           section={item.section}
           variant={item.group ? "outline" : item.folder || props.mode === "folders" ? "folder" : "card"}
+          rowLayout={prefs.rowLayout}
           multiline={prefs.multiline}
           depth={item.depth}
           current={row.id === props.current}

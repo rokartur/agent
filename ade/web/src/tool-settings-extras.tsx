@@ -15,6 +15,7 @@ import {
   saveLanguageServer,
   saveToolHooks,
   setCodeMode,
+  setNativeWebSearch,
   setPluginEnabled,
   setPluginSetting,
   type EditHooksFile,
@@ -34,6 +35,19 @@ export function ToolExtras({ view, project, act }: { view: ToolSettingsView; pro
       <Plugins view={view.plugins} act={act} />
       <Hooks view={view.hooks} project={project} act={act} />
       <LanguageServers rows={view.lsp} act={act} />
+      <ToolSection id="tools-web-search" title="Web search">
+        <ToolRow
+          title="Use provider search"
+          description="WebSearch sends plain queries to the provider's own search when it has one, which can cost extra. Off, it uses only the local search chain."
+          control={
+            <Switch
+              aria-label="Use provider search"
+              checked={view.native_web_search}
+              onCheckedChange={(on) => void act("Saving web search", () => setNativeWebSearch(on))}
+            />
+          }
+        />
+      </ToolSection>
       <ToolSection id="tools-code-mode" title="Code mode">
         <ToolRow
           title="Code tool"

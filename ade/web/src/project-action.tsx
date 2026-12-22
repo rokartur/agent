@@ -11,14 +11,18 @@ export type ProjectCommand = { session: SessionInfo; action: Action };
 
 export function ProjectActionDialog({
   request,
+  preview,
   close,
   run,
 }: {
   request: ProjectCommand;
+  preview: (url: string) => void;
   close: () => void;
   run: (terminal: string) => void;
 }) {
   const { session, action } = request;
+  const url = previewUrl(action.preview_url);
+  const [showPreview, setShowPreview] = useState(!!action.auto_open_preview);
   const client = useQueryClient();
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,7 +35,13 @@ export function ProjectActionDialog({
     try {
       const command = await worktreeActionCommand(session.id, session.cwd, action);
       const terminal = session.id + "-" + crypto.randomUUID().replaceAll("-", "");
-      prepareCommandTerminal(terminal, session.cwd, command);
+      prepareCommandTerminal(
+        terminal,
+        session.cwd,
+        command,
+        action.stop_on_settle ? action.id : undefined,
+        url && showPreview ? () => preview(url) : undefined,
+      );
       run(terminal);
     } catch (reason) {
       setProblem(String(reason));
@@ -61,6 +71,16 @@ export function ProjectActionDialog({
             <pre className="max-h-72 overflow-auto rounded-md border border-border p-3 font-mono text-xs whitespace-pre-wrap select-text">
               {action.command}
             </pre>
+            {url && (
+              <label className="flex items-center gap-2 break-all">
+                <input
+                  type="checkbox"
+                  checked={showPreview}
+                  onChange={(event) => setShowPreview(event.target.checked)}
+                />
+                Open preview at {url}
+              </label>
+            )}
             {problem && (
               <p role="alert" className="text-danger">
                 {problem}
@@ -79,4 +99,14 @@ export function ProjectActionDialog({
       </DialogPopup>
     </Dialog>
   );
+}
+
+function previewUrl(raw: string | null | undefined) {
+  if (!raw) return;
+  try {
+    const url = new URL(raw);
+    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {
+    return;
+  }
 }

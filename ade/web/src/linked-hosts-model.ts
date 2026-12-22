@@ -656,3 +656,9 @@ export function severalDraft(view: Pick<LinkedHostsView, "links" | "inbound">, i
   }
   return lines.join("\n");
 }
+
+/** Updating a policy or changing the switch already emits a change event. Never poll a disabled host. */
+export function linkedHostsInterval(view?: LinkedHostsView) {
+  if (!view?.enabled || view.locked) return false;
+  return view.invitations.length ? 5000 : MINUTE;
+}

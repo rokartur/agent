@@ -68,6 +68,17 @@ describe("Settings → Browser", () => {
     expect(section.scope).toBeUndefined();
     expect(section.search).toEqual([
       { id: "browser-profiles", title: "Browser profiles", searchTerms: ["Browsing"] },
+      {
+        id: "browser-floating-preview",
+        title: "Floating browser preview",
+        searchTerms: ["Picture-in-Picture agent pages"],
+      },
+      {
+        id: "browser-recording",
+        title: "Tab recording",
+        searchTerms: ["Frames per second", "Clicks", "Browser shortcuts", "Cursor"],
+      },
+      { id: "browser-open-links", title: "Open links in", searchTerms: ["terminal system built-in"] },
       { id: "browser-default-profile", title: "Default browser profile", targetId: "browser-profiles" },
       {
         id: "browser-search-engine",
@@ -290,8 +301,9 @@ describe("Settings → Browser", () => {
       profiles: added.profiles,
     });
     const markup = renderToStaticMarkup(<BrowserSettings readOnly />);
-    // The engine and its URL; the fold is closed.
-    expect(markup.match(/ inert=""/g)).toHaveLength(2);
+    // Floating preview, recording, link destination, engine and URL with the fold closed.
+    expect(markup.match(/ inert=""/g)).toHaveLength(5);
+    expect(row(markup, "browser-recording")).toBe(true);
     expect(markup).toContain("Saved on this device. Select This device to change it.");
     expect(markup).toContain('value="https://search.example/?q=%s"');
     expect(labels(markup)).not.toContain("Reset search engine to default");
@@ -308,7 +320,7 @@ describe("Settings → Browser", () => {
     // With the fold open its three rows are as inert, and offer no reset.
     browserPreferences.set({ defaultZoom: 1.5 });
     const open = landedOn(DEFAULT_ZOOM_ROW, true);
-    expect(open.match(/ inert=""/g)).toHaveLength(5);
+    expect(open.match(/ inert=""/g)).toHaveLength(8);
     expect(labels(open).filter((label) => label?.startsWith("Reset default browser"))).toEqual([]);
   });
 });

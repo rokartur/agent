@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { UsageBucket, UsageSummary_Serialize as UsageSummary } from "./bindings";
+import type { UsageBucket_Serialize as UsageBucket, UsageSummary_Serialize as UsageSummary } from "./bindings";
 import {
   DEFAULT_PREFERENCES,
   accessChoices,
   accessFailure,
   failureText,
   limitNotes,
+  pooledLimits,
   formatAgo,
   formatPercent,
   formatResetsIn,
@@ -20,6 +21,8 @@ import {
   priceTokens,
   providerLabel,
   providerSlot,
+  readAliases,
+  resolveAliases,
   readPrices,
   readPreferences,
   resolveShortcut,
@@ -51,6 +54,7 @@ function bucket(over: Partial<UsageBucket>): UsageBucket {
     records: 1,
     reported_records: 1,
     priced_records: 0,
+    custom_records: 0,
     unpriced_records: 0,
     unpriced_tokens: tokens(),
     sessions: 1,
@@ -571,6 +575,18 @@ describe("keys", () => {
     expect(resolveShortcut(key({ key: "Escape" }), 30, "cost")).toEqual({ kind: "close" });
   });
 
+  it("uses physical period keys with the platform modifier and leaves system shortcuts alone", () => {
+    const mac = { mac: true, metaKey: true, code: "Digit3", key: "£" };
+    expect(resolveShortcut(key({ ...mac, altKey: true }), 7, "tokens")).toEqual({ kind: "window", days: 30 });
+    expect(resolveShortcut(key({ ...mac, shiftKey: true }), 7, "tokens")).toBeNull();
+    expect(resolveShortcut(key({ ...mac, altKey: true, inField: true }), 7, "tokens")).toBeNull();
+    expect(resolveShortcut(key({ ...mac, altKey: true }), 7, "limits")).toBeNull();
+    expect(resolveShortcut(key({ key: "$", code: "Digit4", ctrlKey: true, shiftKey: true }), 7, "cost")).toEqual({
+      kind: "window",
+      days: 90,
+    });
+  });
+
   it("also takes T3 Code's letters for the metric", () => {
     expect(resolveShortcut(key({ key: "c" }), 30, "limits")).toEqual({ kind: "metric", metric: "cost" });
     expect(resolveShortcut(key({ key: "t" }), 30, "cost")).toEqual({ kind: "metric", metric: "tokens" });
@@ -646,4 +662,52 @@ describe("chart scale and series", () => {
     ).toEqual([2, 3, 0]);
     expect(modelSeries(rows, "anthropic:m", 3).map((p) => p.totalTokens)).toEqual([110, 1_000_000, 0]);
   });
+});
+
+it("keeps an unknown cache rate distinct from zero even when other savings are known", () => {
+  const data = summary([
+    bucket({ cache_savings_usd: 2 }),
+    bucket({ model: "missing", tokens: tokens(1, 2, 500000), cache_savings_usd: null }),
+  ]);
+  expect(merge(data, 1).totals.savingsUsd).toBeNull();
+  expect(
+    merge(data, 1, new Set(), { missing: { input: 4, output: 1, cacheRead: 2, cacheWrite: 1 } }).totals.savingsUsd,
+  ).toBe(3);
+  expect(merge(summary([bucket({})]), 1).totals.savingsUsd).toBe(0);
+});
+
+it("resolves model chains without following cycles or inherited property names", () => {
+  const aliases = { short: "mid", mid: "long", bad: "cycle", cycle: "bad", broken: "bad", constructor: "real" };
+  expect(resolveAliases(aliases)).toEqual({ short: "long", mid: "long", constructor: "real" });
+  const saved = store({ "ade:usage-aliases:v1": JSON.stringify({ ...aliases, blank: " ", notText: 2 }) });
+  expect(readAliases(saved)).toEqual({ short: "mid", mid: "long", constructor: "real" });
+});
+
+it("pools only matching current windows, once per account, with no guess for missing percentages", () => {
+  const group = (provider: string, used: number | null, resets_at = 0, window = "5h") => ({
+    provider,
+    account: "",
+    session: "",
+    title: "",
+    credits: "",
+    reached: false,
+    observed_at: 0,
+    windows: [
+      { window, used, resets_at },
+      { window, used, resets_at },
+    ],
+  });
+  expect(
+    pooledLimits(
+      [
+        group("codex", 0),
+        group("codex", 80),
+        group("codex", 100, 1),
+        group("codex", null),
+        group("codex", 90, 0, "7d"),
+        group("claude", 25),
+      ],
+      2000,
+    ),
+  ).toEqual([{ provider: "codex", window: "5h", accounts: 2, used: 40 }]);
 });

@@ -1,9 +1,13 @@
+import { TextGenerators } from "./text-generators";
+import { ProviderMaintenance, useProviderMaintenance } from "./provider-maintenance";
+import { UsageProviders } from "./usage-quota";
 // Settings → Providers: every agent the window can run, T3's providers among them, with its status, accounts, models
 // and limits, and what a session does when its account's limit is reached. T3's layout: from 48rem a list of 17rem
 // beside the provider's detail, one column below.
 import { AlertContent, AlertDescription, AlertDismiss, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { AcpRegistry, RegistryInstallation } from "./provider-registry";
 import { Input } from "@rokartur/ui/input";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger, type SelectOption } from "@rokartur/ui/select";
@@ -12,10 +16,23 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { invoke } from "@tauri-apps/api/core";
 import { cn } from "cn";
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useBackgroundRepeat } from "./background-probe";
 import { Icon } from "./icon";
 import { sessionAction } from "./ipc";
+import { DeviceAccountButtons } from "./device-accounts";
+import { AgentPreferences } from "./agent-preferences";
+import { ProviderSessions } from "./provider-sessions";
+import { ProviderModelOptions } from "./provider-model-options";
+import { ProviderLaunchOptions } from "./provider-launch-options";
+import { AntigravityAuth } from "./antigravity-auth";
+import { OpenCodeServer } from "./opencode-server";
+import { GrokKey } from "./grok-key";
+import { AntigravityRuntime } from "./antigravity-runtime";
+import { AcpLogin } from "./provider-acp-login";
+import { ProviderProfile } from "./provider-profile";
 import { ProviderDetail, ProviderMark } from "./provider-detail";
 import {
   commandLines,
@@ -85,20 +102,43 @@ const ALL_LIMITED: { value: AllLimited; label: string }[] = [
 export const statusKey = (id: string, account: string) => ["provider-status", id, account];
 
 /** The page; `session` is the chat's session, for the account it runs on and its Agent CLI. */
-export function ProvidersPage({ session }: { session?: string }) {
+export function ProvidersPage({
+  session,
+  project,
+  openSession,
+}: {
+  session?: string;
+  project?: string;
+  openSession?: (id: string) => void;
+}) {
   const client = useQueryClient();
   const region = useRef<HTMLElement>(null);
   const now = useNow();
+  const maintenance = useProviderMaintenance();
   const view = useQuery({ queryKey: ["providers"], queryFn: providersView });
   const providers = view.data?.providers ?? [];
   const [picked, setPicked] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
-  const [signIn, setSignIn] = useState<{ command: TerminalCommand; id: string; account: string } | null>(null);
+  const [confirmFx, setConfirmFx] = useState(false);
+  const [signIn, setSignIn] = useState<{
+    command: TerminalCommand;
+    id: string;
+    account: string;
+    verifyChatGpt?: boolean;
+  } | null>(null);
+  const [setupBusy, setSetupBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const selected = providers.find((entry) => entry.id === picked) ?? providers[0];
   const account = selected ? shownAccount(selected, accounts[selected.id]) : "";
   const runnable = !!selected && selected.enabled && selected.path !== null;
+  const connection = useQuery({
+    queryKey: ["codex-chatgpt", account],
+    queryFn: () => invoke<{ active: boolean; locked: boolean }>("provider_chatgpt", { account, action: "read" }),
+    enabled: selected?.id === "codex",
+    retry: false,
+  });
+  const managed = selected?.id === "codex" && connection.data?.active;
   const listed = useQueries({
     queries: providers.map((entry) => ({
       queryKey: statusKey(entry.id, entry.default_account),
@@ -124,6 +164,10 @@ export function ProvidersPage({ session }: { session?: string }) {
 
   /** Checks provider `id` under `account` again; `loadModels` lets an ACP agent start to name its models. */
   const check = async (id: string, account: string, loadModels = false) => {
+    if (loadModels && maintenance.data?.checks === false) {
+      setError("Enable Provider update checks to refresh models.");
+      return;
+    }
     try {
       await client.fetchQuery({
         queryKey: statusKey(id, account),
@@ -140,6 +184,38 @@ export function ProvidersPage({ session }: { session?: string }) {
       if (entry.enabled && entry.path !== null) void check(entry.id, entry.default_account);
     }
   };
+  // Check only accounts shown on the page. A health check must never start an ACP session to list models.
+  const visible = providers.filter((entry) => entry.enabled && entry.path !== null);
+  useBackgroundRepeat(
+    "health_check",
+    async () => {
+      const checks = visible.flatMap((entry) => {
+        const names = new Set([entry.default_account]);
+        if (entry.id === selected?.id) names.add(account);
+        return [...names].map((name) => {
+          const key = statusKey(entry.id, name);
+          return client.fetchQuery({
+            queryKey: key,
+            queryFn: async () => {
+              const next = await providerStatus(entry.id, name, true);
+              const previous = client.getQueryData<ProviderStatus>(key);
+              if (entry.models === "session" && previous?.models.length && next.models.length === 0)
+                return { ...next, models: previous.models };
+              return next;
+            },
+            staleTime: 0,
+            retry: false,
+          });
+        });
+      });
+      const results = await Promise.allSettled(checks);
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
+    },
+    visible.length > 0,
+    () => !adding && !signIn && !client.isFetching({ queryKey: ["provider-status"] }),
+    maintenance.data?.seconds,
+  );
   useHotkey(
     "Mod+R",
     (event) => {
@@ -176,16 +252,71 @@ export function ProvidersPage({ session }: { session?: string }) {
       setError(String(failure));
     }
   };
-  const endSignIn = () => {
+  const setup = async (action: "install" | "key" | "fx-update") => {
+    if (!selected || setupBusy || signIn) return;
+    setSetupBusy(true);
+    setError("");
+    try {
+      if (action === "fx-update" && selected.id === "fx" && confirmFx) {
+        const command = await invoke<TerminalCommand>("provider_fx_update", { confirmed: true });
+        setSignIn({ command, id: selected.id, account });
+        setConfirmFx(false);
+      } else if (action === "install") {
+        const command = await invoke<TerminalCommand>("provider_install_command", { id: selected.id });
+        setSignIn({ command, id: selected.id, account });
+      } else if (selected.id === "codex") {
+        await invoke("provider_codex_key_login", { account });
+        await check(selected.id, account);
+      }
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+  const chatGpt = async (action: "connect" | "usage" | "activate" | "existing", name = account) => {
+    setSetupBusy(true);
+    setError("");
+    try {
+      const args = { action, account: name };
+      if (action === "connect") {
+        const command = await invoke<TerminalCommand>("provider_chatgpt", args);
+        setSignIn({ command, id: "codex", account: name, verifyChatGpt: true });
+      } else if (action === "usage") {
+        await invoke("provider_chatgpt", args);
+      } else {
+        const updated = await invoke<{ active: boolean; locked: boolean }>("provider_chatgpt", args);
+        await client.cancelQueries({ queryKey: ["codex-chatgpt", name] });
+        client.setQueryData(["codex-chatgpt", name], updated);
+        void client.invalidateQueries({ queryKey: ["providers"] });
+        void client.invalidateQueries({ queryKey: ["session-limits"] });
+        await check("codex", name);
+      }
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+  const endSignIn = (success?: boolean) => {
     const ended = signIn;
     setSignIn(null);
+    if (ended?.verifyChatGpt) {
+      if (success) void chatGpt("activate", ended.account);
+      return;
+    }
     // The CLI may have signed in or out: check again rather than show what was.
-    if (ended) void check(ended.id, ended.account);
+    if (ended) {
+      void client.invalidateQueries({ queryKey: ["providers"] });
+      void check(ended.id, ended.account);
+    }
   };
   const switchSession = async (to: string) => {
     if (!session) return;
     try {
-      await sessionSwitchAccount(session, to);
+      if (selected?.id === "cursor" && linked.data?.running && linked.data.session === session) {
+        await invoke("provider_grok_switch", { id: session, expected: linked.data.account, account: to });
+      } else await sessionSwitchAccount(session, to);
       setError("");
     } catch (failure) {
       setError(String(failure));
@@ -222,6 +353,8 @@ export function ProvidersPage({ session }: { session?: string }) {
           </span>
         </Button>
       </header>
+      <ProviderMaintenance />
+      <TextGenerators />
       {error && (
         <AlertRoot tone="danger" role="alert" onDismiss={() => setError("")}>
           <AlertIcon />
@@ -249,6 +382,7 @@ export function ProvidersPage({ session }: { session?: string }) {
           Reading the providers…
         </p>
       )}
+      <UsageProviders />
       {view.data && <Locks view={view.data} />}
       {view.data && selected && (
         <div className="overflow-hidden rounded-xl border border-border/60 bg-surface @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]">
@@ -277,15 +411,152 @@ export function ProvidersPage({ session }: { session?: string }) {
             onRefresh={() => void check(selected.id, account)}
             onLoadModels={() => void check(selected.id, account, true)}
             onAuth={(action, method) => void auth(action, method)}
+            setupBusy={setupBusy}
+            onInstall={() => void setup("install")}
+            onKeyLogin={managed ? undefined : () => void setup("key")}
             onChange={change}
             onSwitchAccount={(to) => void switchSession(to)}
             onCliCommand={(text) => sessionAction(session ?? "", "command", text)}
-          />
+          >
+            {selected.id === "codex" && connection.data && (
+              <section aria-label="ChatGPT connection" className="space-y-2 text-sm">
+                <p className="text-muted-foreground">
+                  {managed
+                    ? "ChatGPT manages usage and credits for this account. Switching back keeps the separate ChatGPT sign-in."
+                    : "Sign in with the installed Codex CLI in a separate profile. Changes apply to new connections."}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    disabled={setupBusy || !!signIn || connection.data.locked || (!managed && !runnable)}
+                    onClick={() => void chatGpt(managed ? "existing" : "connect")}
+                  >
+                    {managed ? "Use existing CLI" : "Connect a ChatGPT account instead"}
+                  </Button>
+                  {managed && (
+                    <Button size="sm" variant="ghost" disabled={setupBusy} onClick={() => void chatGpt("usage")}>
+                      Manage usage
+                    </Button>
+                  )}
+                </div>
+              </section>
+            )}
+            {selected.custom && selected.run === "acp" && runnable && (
+              <AcpLogin
+                key={selected.id}
+                id={selected.id}
+                locked={view.data.providers_locked || view.data.agents_locked}
+                onTerminal={(command) => setSignIn({ command, id: selected.id, account })}
+                onRefresh={() => check(selected.id, account, true)}
+              />
+            )}
+            {selected.id === "antigravity" && (
+              <AntigravityRuntime
+                enabled={selected.enabled}
+                locked={view.data.providers_locked || view.data.agents_locked}
+              />
+            )}
+            {selected.id === "antigravity" && (
+              <AntigravityAuth
+                key={"antigravity:" + account}
+                account={account}
+                enabled={selected.enabled}
+                installed={selected.path !== null}
+                locked={view.data.providers_locked || view.data.agents_locked}
+                onAuth={(action) => void auth(action, null)}
+              />
+            )}
+            {selected.id === "cursor" && selected.enabled && (
+              <GrokKey
+                key={"grok:" + account}
+                account={account}
+                locked={view.data.providers_locked || view.data.agents_locked}
+              />
+            )}
+            {selected.id === "fx" &&
+              selected.enabled &&
+              selected.path &&
+              !view.data.providers_locked &&
+              !view.data.agents_locked && (
+                <div className="flex flex-col gap-2 border-t py-3">
+                  <p className="text-xs text-muted-foreground">
+                    Update the standalone fx CLI or the Homebrew fx-agent formula. Use the original package manager for
+                    other installations. Changing permission modes reloads the session and can also update the CLI
+                    default.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="secondary"
+                      disabled={setupBusy || !!signIn}
+                      onClick={() => setConfirmFx(!confirmFx)}
+                    >
+                      {confirmFx ? "Cancel" : "Update fx"}
+                    </Button>
+                    {confirmFx && (
+                      <Button disabled={setupBusy || !!signIn} onClick={() => void setup("fx-update")}>
+                        Confirm update
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            {selected.id === "opencode" && (
+              <OpenCodeServer
+                locked={!selected.enabled || view.data.providers_locked || view.data.agents_locked}
+                onUpdate={(command) => setSignIn({ command, id: selected.id, account })}
+              />
+            )}
+            {(selected.run === "acp" || selected.run === "codex") && (
+              <ProviderModelOptions
+                key={"models:" + selected.id}
+                id={selected.id}
+                locked={view.data.providers_locked || view.data.agents_locked}
+              />
+            )}
+            <ProviderLaunchOptions
+              project={project}
+              key={selected.id}
+              id={selected.id}
+              locked={view.data.providers_locked || view.data.agents_locked}
+            />
+            {(selected.id === "codex" ||
+              selected.id === "claudeAgent" ||
+              selected.id === "pi" ||
+              selected.id === "kiro" ||
+              selected.id === "fx" ||
+              selected.id === "muse") && (
+              <ProviderProfile
+                launchLocked={Boolean(view.data.max_mode)}
+                key={selected.id + ":" + account}
+                id={selected.id}
+                account={account}
+                locked={view.data.providers_locked || view.data.agents_locked}
+              />
+            )}
+            {openSession && runnable && selected.run === "acp" && (
+              <ProviderSessions
+                key={"history:" + account}
+                provider={selected.id}
+                account={account}
+                project={project}
+                openSession={openSession}
+              />
+            )}
+            {selected.command[0] === "ade-acp-registry" && selected.command[1] && (
+              <RegistryInstallation
+                key={selected.id}
+                id={selected.command[1]}
+                locked={view.data.providers_locked || view.data.agents_locked}
+              />
+            )}
+          </ProviderDetail>
         </div>
       )}
       {view.data && (
         <FailoverSettings view={view.data} onChange={(policy) => void change({ type: "failover", policy })} />
       )}
+      {view.data && <DeviceAccountButtons locked={view.data.providers_locked || view.data.agents_locked} />}
+      {view.data && <AgentPreferences locked={view.data.providers_locked || view.data.agents_locked} />}
       {signIn && (
         <Suspense fallback={null}>
           <ProviderAuthTerminal command={signIn.command} onClose={endSignIn} />
@@ -293,6 +564,10 @@ export function ProvidersPage({ session }: { session?: string }) {
       )}
       <AddProvider
         open={adding}
+        onRegistryAdded={(id) => {
+          setPicked(id);
+          setAdding(false);
+        }}
         onClose={() => setAdding(false)}
         onAdd={async (name, command) => {
           const failure = await apply({ type: "add_custom", name, command });
@@ -600,15 +875,18 @@ function Pick({
 
 /** T3's "Local ACP command": a name, a program and its literal arguments, run without a shell. */
 export function AddProvider({
+  onRegistryAdded,
   open,
   onClose,
   onAdd,
 }: {
   open: boolean;
   onClose: () => void;
+  onRegistryAdded?: (id: string) => void;
   /** Resolves with why the agent was refused, empty once it is added. */
   onAdd: (name: string, command: string[]) => Promise<string>;
 }) {
+  const [registry, setRegistry] = useState(false);
   const [name, setName] = useState("");
   const [program, setProgram] = useState("");
   const [args, setArgs] = useState("");
@@ -626,54 +904,71 @@ export function AddProvider({
     <Dialog
       open={open}
       onOpenChange={(shown) => {
-        if (!shown) onClose();
+        if (!shown) {
+          setRegistry(false);
+          onClose();
+        }
       }}
     >
       <DialogPopup className="w-[32rem] max-w-[94vw]">
         <DialogHeader
-          title="Add a local ACP agent"
+          title={registry ? "ACP Registry" : "Add a local ACP agent"}
           description="An agent that speaks the Agent Client Protocol on its standard input and output. It runs on its own login, as a session's agent."
         />
         <DialogBody>
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
-            <Input label="Name" value={name} autoComplete="off" onChange={(event) => setName(event.target.value)} />
-            <Input
-              label="Program"
-              description="A program on PATH or its full path. It runs without a shell."
-              value={program}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setProgram(event.target.value)}
+          {onRegistryAdded && (
+            <Button type="button" className="mb-3" variant="secondary" onClick={() => setRegistry((v) => !v)}>
+              {registry ? "Local ACP command" : "Search ACP Registry"}
+            </Button>
+          )}
+          {registry && onRegistryAdded ? (
+            <AcpRegistry
+              onAdded={(id) => {
+                setRegistry(false);
+                onRegistryAdded(id);
+              }}
             />
-            <Textarea
-              label="Arguments"
-              description="One argument a line, as written: nothing is quoted or expanded."
-              rows={3}
-              value={args}
-              placeholder="acp"
-              spellCheck={false}
-              onChange={(event) => setArgs(event.target.value)}
-            />
-            {error && (
-              <p role="alert" className="text-sm text-danger">
-                {error}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={!name.trim() || !program.trim()}>
-                Add agent
-              </Button>
-            </div>
-          </form>
+          ) : (
+            <form
+              className="flex flex-col gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              <Input label="Name" value={name} autoComplete="off" onChange={(event) => setName(event.target.value)} />
+              <Input
+                label="Program"
+                description="A program on PATH or its full path. It runs without a shell."
+                value={program}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setProgram(event.target.value)}
+              />
+              <Textarea
+                label="Arguments"
+                description="One argument a line, as written: nothing is quoted or expanded."
+                rows={3}
+                value={args}
+                placeholder="acp"
+                spellCheck={false}
+                onChange={(event) => setArgs(event.target.value)}
+              />
+              {error && (
+                <p role="alert" className="text-sm text-danger">
+                  {error}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={onClose}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" disabled={!name.trim() || !program.trim()}>
+                  Add agent
+                </Button>
+              </div>
+            </form>
+          )}
         </DialogBody>
       </DialogPopup>
     </Dialog>

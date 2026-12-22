@@ -400,6 +400,22 @@ describe("the paired device's IPC", () => {
     expect(calls.map((call) => call.method)).toEqual(["sessions"]);
   });
 
+  it("CHAT-30: a paired upload preserves its Blob and reads only the requested draft piece", async () => {
+    const args = { id: PUBLIC, path: "/attachments/log.txt", offset: 4 * 1024 * 1024 };
+    const tail = new Uint8Array([5, 6]).buffer;
+    const client = setup({ ...answers, draft_attachment: () => tail }, me(["resumable-uploads", "draft-chunks"]));
+    await client.ipc.invoke("sessions");
+    const file = new Blob(["abcdef"]);
+    const headers = { "name-base64": nameHeader("log.txt"), "agent-session": PUBLIC };
+    expect(await client.ipc.invoke("save_attachment", { file }, { headers })).toBe(args.path);
+    expect(client.uploads).toEqual([{ name: "log.txt", session: PUBLIC, size: 6 }]);
+    expect(await client.ipc.invoke("draft_attachment", args)).toEqual(tail);
+    expect(client.calls.at(-1)?.args).toEqual(args);
+    const old = setup({ ...answers, draft_attachment: () => new Uint8Array(args.offset + 2).buffer }, me());
+    expect(((await old.ipc.invoke("draft_attachment", args)) as ArrayBuffer).byteLength).toBe(2);
+    expect(old.calls.at(-1)?.args).toEqual({ id: PUBLIC, path: args.path });
+  });
+
   it("resumes an attachment whose upload broke off, from where the computer has it", async () => {
     const { ipc, store, ...fake } = setup(answers, me(["resumable-uploads"]));
     await ipc.invoke("sessions");

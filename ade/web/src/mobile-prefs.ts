@@ -8,6 +8,7 @@ export type ReturnKey = "send" | "newline";
 
 export type Prefs = {
   returnKey: ReturnKey;
+  nextComputer: string;
   /** The project path each computer's last new session used, by the computer's id. */
   lastProject: Record<string, string>;
   /** The widgets placed on Home, in order, by the computer's id; `usage` is the Subscription usage widget. */
@@ -16,7 +17,13 @@ export type Prefs = {
   readAloudBackground: boolean;
 };
 
-export const DEFAULT_PREFS: Prefs = { returnKey: "send", lastProject: {}, placed: {}, readAloudBackground: true };
+export const DEFAULT_PREFS: Prefs = {
+  nextComputer: "",
+  returnKey: "send",
+  lastProject: {},
+  placed: {},
+  readAloudBackground: true,
+};
 export const USAGE_WIDGET = "usage";
 const KEY = "agent-mobile:prefs";
 
@@ -29,6 +36,7 @@ function parse(text: string | null | undefined): Prefs {
     const record = (field: unknown) =>
       field && typeof field === "object" && !Array.isArray(field) ? (field as Record<string, never>) : {};
     return {
+      nextComputer: typeof value.nextComputer === "string" ? value.nextComputer : "",
       returnKey: value.returnKey === "newline" ? "newline" : "send",
       lastProject: record(value.lastProject),
       placed: record(value.placed),

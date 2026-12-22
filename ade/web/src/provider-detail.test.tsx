@@ -129,8 +129,8 @@ describe("a provider's detail", () => {
     expect(buttons(out).find((found) => found.attrs.includes('aria-label="Move work down"'))?.disabled).toBe(false);
     expect(out).toContain("GPT-5.5");
     expect(out).toContain("Reasoning: low, medium (default), high");
-    expect(out).toContain('aria-valuenow="64"');
-    expect(out).toContain("64% used · resets in 1 h");
+    expect(out).toContain('aria-valuenow="36"');
+    expect(out).toContain("36% remaining · resets in 1 h");
     expect(out).toContain("account/rateLimits/read failed: [secret]");
     expect(button(out, "Copy diagnostics")).toBeDefined();
   });
@@ -193,7 +193,8 @@ describe("a provider's detail", () => {
     const out = detail({ entry: custom, status: status({ id: custom.id, account: "", models: [], limits: null }) });
     expect(button(out, "Load models")?.disabled).toBe(false);
     expect(button(out, "Remove Devin")).toBeDefined();
-    expect(out).not.toContain("Environment");
+    expect(out).toContain("Environment");
+    expect(out).toContain("Value or reference");
     expect(out).not.toContain("Sign-in");
   });
 
@@ -346,7 +347,7 @@ describe("the banner", () => {
     const out = banner(limits());
     expect(out).toContain("Usage limit reached");
     expect(out).toContain("Codex · work · resets in 2 h");
-    expect(out).toContain('aria-valuenow="100"');
+    expect(out).toContain('aria-valuenow="0"');
     const offered = buttons(out).filter((found) => found.text.startsWith("Switch to"));
     expect(offered.map((found) => found.text)).toEqual(["Switch to personal", "Switch to spare"]);
   });

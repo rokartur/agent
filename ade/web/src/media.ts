@@ -5,7 +5,13 @@ import type { MediaFile } from "./media-ipc";
 export const MIB = 1024 * 1024;
 
 /** T3 Code's limits for one message. */
-export const ATTACHMENT_LIMITS = { files: 100, image: 10 * MIB, images: 80 * MIB, other: 50 * MIB } as const;
+export const ATTACHMENT_LIMITS = {
+  files: 100,
+  image: 10 * MIB,
+  images: 80 * MIB,
+  other: 50 * MIB,
+  otherLocal: 2048 * MIB,
+} as const;
 
 export type MediaKind = "image" | "audio" | "video" | "text" | "file";
 
@@ -101,15 +107,31 @@ export function formatDuration(seconds: number) {
   return hours ? `${hours}:${pad(minutes)}:${pad(whole % 60)}` : `${minutes}:${pad(whole % 60)}`;
 }
 
+/** The host still checks the pairing and request origin before accepting a large upload. */
+export function largeAttachmentsAllowed(location: Pick<Location, "hostname" | "protocol"> = globalThis.location) {
+  if (!location) return false;
+  const host = location.hostname.toLowerCase();
+  return (
+    location.protocol === "tauri:" ||
+    host === "tauri.localhost" ||
+    host === "localhost" ||
+    host === "[::1]" ||
+    host.endsWith(".ts.net") ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) ||
+    /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    host.startsWith("[fd7a:115c:a1e0:")
+  );
+}
+
 /** Why `file` cannot join `others` in one message, or null when it can. */
-export function attachmentProblem(file: Sized, others: Sized[]): string | null {
+export function attachmentProblem(file: Sized, others: Sized[], large = false): string | null {
   if (others.length >= ATTACHMENT_LIMITS.files) {
     return `Only ${ATTACHMENT_LIMITS.files} files fit in one message. ${file.name} was left out.`;
   }
   const image = mediaKind(file.name, file.type) === "image";
   if (!image) {
-    return file.size > ATTACHMENT_LIMITS.other
-      ? `${file.name} is ${formatSize(file.size)}. Files can be up to 50 MB.`
+    return file.size > (large ? ATTACHMENT_LIMITS.otherLocal : ATTACHMENT_LIMITS.other)
+      ? `${file.name} is ${formatSize(file.size)}. Files can be up to ${large ? "2 GB" : "50 MB"}.`
       : null;
   }
   if (file.size > ATTACHMENT_LIMITS.image)
@@ -125,11 +147,11 @@ export function attachmentProblem(file: Sized, others: Sized[]): string | null {
 }
 
 /** Splits `incoming` into the files that fit beside `existing` and the ones left out, each with its reason. */
-export function checkAttachments<T extends Sized>(existing: Sized[], incoming: T[]) {
+export function checkAttachments<T extends Sized>(existing: Sized[], incoming: T[], large = false) {
   const accepted: T[] = [];
   const rejected: { file: T; reason: string }[] = [];
   for (const file of incoming) {
-    const reason = attachmentProblem(file, [...existing, ...accepted]);
+    const reason = attachmentProblem(file, [...existing, ...accepted], large);
     if (reason) rejected.push({ file, reason });
     else accepted.push(file);
   }
@@ -174,14 +196,30 @@ export function nextZoom(zoom: number, direction: 1 | -1) {
   return ZOOM_LEVELS.findLast((level) => level < zoom) ?? ZOOM_LEVELS[0];
 }
 
-export type AttachmentAction = "copy-image" | "copy-path" | "open" | "save";
+/** Never present a path outside the conversation folder as a project-relative reference. */
+export function relativeMediaPath(path: string, cwd?: string) {
+  if (!cwd) return;
+  const root = cwd.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+  const file = path.replaceAll("\\", "/");
+  if (!(file.startsWith(root) || (/^[a-z]:\//i.test(root) && file.toLowerCase().startsWith(root.toLowerCase()))))
+    return;
+  const relative = file.slice(root.length);
+  if (!relative.split("/").some((part) => !part || part === "." || part === "..")) return relative;
+}
+
+export type AttachmentAction = "copy-image" | "copy-full-path" | "copy-relative-path" | "open-file" | "save";
 
 /** What the context menu of an attachment offers: copying the picture needs a picture the webview can draw. */
-export function attachmentActions(name: string, type?: string): { id: AttachmentAction; label: string }[] {
+export function attachmentActions(
+  name: string,
+  type?: string,
+  relative?: string,
+): { id: AttachmentAction; label: string }[] {
   const all: { id: AttachmentAction; label: string }[] = [
     { id: "copy-image", label: "Copy image" },
-    { id: "copy-path", label: "Copy path" },
-    { id: "open", label: "Open" },
+    { id: "copy-full-path", label: "Copy full path" },
+    ...(relative ? [{ id: "copy-relative-path" as const, label: "Copy relative path" }] : []),
+    { id: "open-file", label: "Open" },
     { id: "save", label: "Save to Downloads" },
   ];
   return decodable(name, type) ? all : all.slice(1);

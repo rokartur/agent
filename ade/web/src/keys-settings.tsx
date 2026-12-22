@@ -28,7 +28,16 @@ import { useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from 
 import { notify } from "./add-project-toasts";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
-import { COMMANDS, label, labelParts, RULE_CONTEXT, useKeyState, written, type CommandId } from "./keys";
+import {
+  COMMANDS,
+  label,
+  labelParts,
+  RULE_CONTEXT,
+  useRuleContext,
+  useKeyState,
+  written,
+  type CommandId,
+} from "./keys";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
 import { editKeyFile, useKeyFile, useKeyFileReload } from "./keys-file";
 import { gpuiReads, parseKey, parseWhen, t3Key, whenError, type Edit, type KeyState } from "./keys-rules";
@@ -48,7 +57,9 @@ import {
   type KeyRow,
 } from "./keys-settings-model";
 import { failureText, openKeyFileOrWarn } from "./keys-warning";
-import { SettingsGroup, SettingsSection } from "./settings-layout";
+import { Switch } from "@rokartur/ui/switch";
+import { devicePreferences } from "./settings-store";
+import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 
 /** A row's key and condition as the editor has them; the row's own until changed. */
 type Draft = { key: string; when: string };
@@ -116,7 +127,8 @@ export function KeybindingsSettings() {
   useKeyFileReload();
   const file = useKeyFile().data;
   const state = useKeyState();
-  const rows = useMemo(() => keyRows(state), [state]);
+  const context = useRuleContext();
+  const rows = useMemo(() => keyRows(state, context), [state, context]);
   const [query, setQuery] = useState("");
   // Building the rows takes a frame; the search keeps up with typing.
   const groups = useDeferredValue(useMemo(() => groupRows(filterRows(rows, query)), [rows, query]));
@@ -190,7 +202,7 @@ export function KeybindingsSettings() {
   const apply = async (id: string, edit: (current: KeyState) => Edit, failure: "save" | "remove") => {
     setSaving(id);
     try {
-      await editKeyFile(client, RULE_CONTEXT, edit);
+      await editKeyFile(client, context, edit);
       dropDraft(id);
       if (id === NEW) {
         setAdding(false);
@@ -212,7 +224,7 @@ export function KeybindingsSettings() {
     const draft = draftOf(row);
     void apply(
       row?.id ?? NEW,
-      (current) => saveRow(current, row, { command, key: draft.key, when: draft.when }),
+      (current) => saveRow(current, row, { command, key: draft.key, when: draft.when }, context),
       "save",
     );
   };
@@ -333,7 +345,10 @@ export function KeybindingsSettings() {
           </MenuTrigger>
           <MenuContent align="end">
             {actions.reset && (
-              <MenuItem disabled={busy} onClick={() => void apply(row.id, (current) => resetRow(current, row), "save")}>
+              <MenuItem
+                disabled={busy}
+                onClick={() => void apply(row.id, (current) => resetRow(current, row, context), "save")}
+              >
                 {t("Reset to default")}
               </MenuItem>
             )}
@@ -341,7 +356,7 @@ export function KeybindingsSettings() {
               <MenuItem
                 variant="danger"
                 disabled={busy}
-                onClick={() => void apply(row.id, (current) => unassignRow(current, row), "save")}
+                onClick={() => void apply(row.id, (current) => unassignRow(current, row, context), "save")}
               >
                 {t("Unassign")}
               </MenuItem>
@@ -350,7 +365,7 @@ export function KeybindingsSettings() {
               <MenuItem
                 variant="danger"
                 disabled={busy}
-                onClick={() => void apply(row.id, (current) => removeRow(current, row), "remove")}
+                onClick={() => void apply(row.id, (current) => removeRow(current, row, context), "remove")}
               >
                 {t("Remove")}
               </MenuItem>
@@ -473,6 +488,24 @@ export function KeybindingsSettings() {
         title={t("Keybindings")}
         description={file?.path || "~/.agents/app/keybindings.json"}
       >
+        <SettingsGroup>
+          <SettingsRow
+            id="ade-navigation-keys"
+            title={t("Use ADE navigation shortcuts")}
+            description={t(
+              "Press {keys} with J to search sessions, G to choose a workspace, or B to choose a branch. Custom shortcuts take priority.",
+              { keys: context.mac ? "⌘⇧" : "Ctrl+Shift" },
+            )}
+            control={
+              <Switch
+                aria-label={t("Use ADE navigation shortcuts")}
+                checked={context !== RULE_CONTEXT}
+                disabled={!!saving || !!recording || adding || Object.keys(drafts).length > 0}
+                onCheckedChange={(on) => devicePreferences.set({ adeNavigationKeys: !!on })}
+              />
+            }
+          />
+        </SettingsGroup>
         {legacy && (
           <p role="status" className="px-3 text-sm text-secondary">
             {t("This version of Agent lists the keybindings here; update it to change them, or edit keybindings.json.")}

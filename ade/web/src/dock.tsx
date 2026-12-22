@@ -1,3 +1,4 @@
+import { SessionHover } from "./session-card";
 import { useDevicePreferences } from "./settings-store";
 import { platformContext } from "./keys-context";
 // The window's panes: splits with handles to resize them, groups of tabs, docks on three sides. A tab's content lives in
@@ -13,6 +14,7 @@ import {
   type TabRange,
   type CloseAction,
 } from "./panel-tabs";
+import { DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import {
@@ -46,13 +48,18 @@ import {
   type Workspace,
   type Zone,
 } from "./layout";
-import { useTerminalTitle } from "./terminal-view";
+import { useTerminalDirectory, useTerminalTitle, useTerminalWorking } from "./terminal-view";
 
 type PanelCommands = {
   selection: TabRange;
   select: (range: TabRange) => void;
   close: (tabs: Tab[]) => void;
   openMain: (id: string) => void;
+  copyId: (kind: "session" | "terminal", id: string) => void;
+  newTab: (
+    action: "ade::NewSession" | "terminal::NewTerminal" | "ade::ShowFiles" | "ade::OpenBrowser",
+    lane: string,
+  ) => void;
   keepFile: () => void;
   copyPath: (tab: Tab, path: string) => void;
   browsers: BrowserViews;
@@ -200,6 +207,7 @@ export function DockView({
         <div
           key={tabKey(tab)}
           data-tab-content={tabKey(tab)}
+          onFocusCapture={() => commands.visit(tabKey(tab))}
           data-panel-content={right || undefined}
           inert={sheet && !right}
           hidden={!shown || !slots[group]}
@@ -273,6 +281,10 @@ const tabIcons = {
   lane: "message-circle",
   terminal: "square-terminal",
   diff: "git-branch",
+  review_diff: "git-branch",
+  pull_request: "git-pull-request",
+  linked_items: "external-link",
+  subagents: "bot",
   files: "folder",
   overview: "file-text",
   browser: "globe",
@@ -340,10 +352,23 @@ function GroupView({
               const browser = tab.kind === "browser" ? commands.browsers[key] : undefined;
               const items: { id: string; label: string; disabled?: boolean; onSelect: () => void }[] = [];
               if (tab.kind === "lane" && place(tab))
+                items.push(
+                  {
+                    id: "copy-session-id",
+                    label: "Copy session ID",
+                    onSelect: () => commands.copyId("session", tab.session),
+                  },
+                  {
+                    id: "open-in-main-view",
+                    label: "Open in main view",
+                    onSelect: () => commands.openMain(tab.session),
+                  },
+                );
+              if (tab.kind === "terminal")
                 items.push({
-                  id: "open-in-main-view",
-                  label: "Open in main view",
-                  onSelect: () => commands.openMain(tab.session),
+                  id: "copy-terminal-id",
+                  label: "Copy terminal ID",
+                  onSelect: () => commands.copyId("terminal", tab.terminal),
                 });
               if (tab.kind === "files" && preview)
                 items.push({ id: "keep-open", label: "Keep open", onSelect: commands.keepFile });
@@ -451,7 +476,9 @@ function GroupView({
                         )}
                       >
                         <Icon className="size-3.5" name={tabIcons[tab.kind]} />
-                        <span className="truncate">{browser?.title || <TabLabel tab={tab} place={place} />}</span>
+                        <SessionHover session={tab.kind === "chat" || tab.kind === "lane" ? place(tab) : undefined}>
+                          <span className="truncate">{browser?.title || <TabLabel tab={tab} place={place} />}</span>
+                        </SessionHover>
                         {browser?.audible && (
                           <button
                             type="button"
@@ -483,6 +510,33 @@ function GroupView({
             </span>
           )}
         </div>
+        {shown?.kind === "lane" && !rightHeader && (
+          <DropdownMenuRoot>
+            <DropdownMenuTrigger aria-label="New tab" label="New tab" className="me-1 border-0 bg-transparent p-1.5">
+              <Icon name="plus" className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuPanel
+              items={[
+                {
+                  label: "New session",
+                  onSelect: () => commands.newTab("ade::NewSession", shown.session),
+                },
+                {
+                  label: "New terminal",
+                  onSelect: () => commands.newTab("terminal::NewTerminal", shown.session),
+                },
+                {
+                  label: "Files",
+                  onSelect: () => commands.newTab("ade::ShowFiles", shown.session),
+                },
+                {
+                  label: "Browser",
+                  onSelect: () => commands.newTab("ade::OpenBrowser", shown.session),
+                },
+              ]}
+            />
+          </DropdownMenuRoot>
+        )}
         {rightHeader && panelMenu}
         {rightHeader && panelControls}
       </div>
@@ -758,15 +812,28 @@ function TabLabel({ tab, place }: { tab: Tab; place: (tab: Tab) => SessionInfo |
   const file = useContext(OpenFilePath);
   if (tab.kind === "files" && file) return <span title={file}>{file.split("/").at(-1)}</span>;
   if (tab.kind === "lane") return place(tab)?.title ?? "Session";
-  if (tab.kind === "terminal") return <TerminalTitle terminal={tab.terminal} />;
+  if (tab.kind === "terminal") return <TerminalTitle terminal={tab.terminal} initial={place(tab)?.cwd} />;
   return title(tab);
 }
 
-function TerminalTitle({ terminal }: { terminal: string }) {
-  return useTerminalTitle(terminal) || "Terminal";
+function TerminalTitle({ terminal, initial }: { terminal: string; initial?: string }) {
+  const directory = useTerminalDirectory(terminal) ?? initial;
+  const title = useTerminalTitle(terminal) || "Terminal";
+  const working = useTerminalWorking(terminal);
+  return (
+    <>
+      {working && (
+        <span role="img" aria-label="Agent working" className="me-1 inline-block size-2 rounded-full bg-accent" />
+      )}
+      <span title={directory}>{title}</span>
+    </>
+  );
 }
 
 export function title(tab: Tab) {
+  if (tab.kind === "review_diff") return "Diff";
+  if (tab.kind === "pull_request") return "Pull request";
+  if (tab.kind === "linked_items") return "Linked items";
   if (tab.kind === "device" && tab.name) return tab.name;
   if (tab.kind === "file") return tab.path.split("/").at(-1) || tab.path;
   if (tab.kind === "terminal") return "Terminal";

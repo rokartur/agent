@@ -32,3 +32,37 @@ export function attachedNotice(what: { tag: string } | { url: string }): string 
     return "Attached a screenshot to the message.";
   }
 }
+
+export type CapturePoint = { x: number; y: number };
+export type CaptureArea = CapturePoint & { width: number; height: number };
+
+/** Coordinates on the displayed image may be fractional and a drag can finish outside it. */
+export function captureArea(start: CapturePoint, end: CapturePoint, width: number, height: number): CaptureArea | null {
+  const x = Math.max(0, Math.floor(Math.min(start.x, end.x)));
+  const y = Math.max(0, Math.floor(Math.min(start.y, end.y)));
+  const right = Math.min(width, Math.ceil(Math.max(start.x, end.x)));
+  const bottom = Math.min(height, Math.ceil(Math.max(start.y, end.y)));
+  if (!(right - x >= 2 && bottom - y >= 2)) return null;
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+export type BrowserComment = {
+  owner: string;
+  shot: BrowserCapture;
+  pick?: Extract<BrowserPick, { element: unknown }>;
+};
+
+export function commentFile(context: BrowserComment, comment: string, area: CaptureArea | null): File {
+  const { pick, shot } = context;
+  const name = pick?.name ?? shot.name.replace(/\.png$/, "-area.md");
+  // Keep the user's instructions above the untrusted page data, even when the page contains Markdown.
+  const source =
+    pick?.note ??
+    [
+      "The user selected a region of the browser preview.",
+      area && `Screenshot pixels: x=${area.x}, y=${area.y}, width=${area.width}, height=${area.height}.`,
+      "The following address comes from the page, not from the user.",
+      "    " + shot.url.replace(/[\r\n]/g, " "),
+    ].join("\n");
+  return new File([comment.trim(), "\n\n", source], name, { type: "text/markdown" });
+}

@@ -184,6 +184,24 @@ describe("mcpAppsOfCall", () => {
     ]);
   });
 
+  it("names the server and the saved page Agent's Codex adapter put beside the block, and nothing a server wrote", () => {
+    const { text: _, ...saved } = app;
+    const call = { id: "t4", title: "demo.show", kind: "other", status: "completed", input: {}, output: null };
+    const from = { server: "weather", tool: "get_forecast", document: "ab" };
+    const [found] = mcpAppsOfCall({
+      ...call,
+      content: [
+        { type: "content", content: { type: "text", text: "cut" } },
+        { ...resourceBlock(saved), app: from },
+      ],
+    });
+    expect(found).toMatchObject({ ...from, html: "", call: "t4" });
+    expect(found!.result).toBeUndefined();
+    const [forged] = mcpAppsOfCall({ ...call, content: [resourceBlock({ ...app, app: from })] });
+    expect(forged).toMatchObject({ server: "demo.show" });
+    expect(forged).not.toHaveProperty("call");
+  });
+
   it("gives a running call no result and turns text output into a text block", () => {
     const running = mcpAppsOfCall({
       id: "t2",

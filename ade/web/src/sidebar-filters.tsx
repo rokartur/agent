@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Icon, IconButton, ToolbarGlyph } from "./icon";
 import type { Row, View } from "./ipc";
-import { LOCAL_ENVIRONMENT, STATUS_CHIPS, UNDO_MS } from "./sidebar-model";
+import { activeSpace, LOCAL_ENVIRONMENT, saveSpace, STATUS_CHIPS, UNDO_MS, type Space } from "./sidebar-model";
 import { ProjectMark } from "./sidebar-row";
 
 export type ScopeProject = {
@@ -56,6 +56,8 @@ export function ProjectScopeMenu({
   onSettings,
   onAddProject,
   onEnvironments,
+  spaces,
+  onSpaces,
 }: {
   projects: ScopeProject[];
   scope: string[];
@@ -67,6 +69,8 @@ export function ProjectScopeMenu({
   onSettings?: (project: string) => void;
   onAddProject: () => void;
   onEnvironments: (hidden: string[]) => void;
+  spaces: Space[];
+  onSpaces: (spaces: Space[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -252,12 +256,101 @@ export function ProjectScopeMenu({
               })}
             </div>
           )}
+          {scope.length > 0 && <SpaceForm scope={scope} spaces={spaces} onChange={onSpaces} />}
           {showEnvironments && (
             <EnvironmentFilter environments={environments} hidden={hiddenEnvironments} onChange={onEnvironments} />
           )}
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Names the scope as a space, or deletes the space the scope already is. */
+export function SpaceForm({
+  scope,
+  spaces,
+  onChange,
+}: {
+  scope: string[];
+  spaces: Space[];
+  onChange: (spaces: Space[]) => void;
+}) {
+  const [name, setName] = useState("");
+  const active = activeSpace(spaces, scope);
+  if (active)
+    return (
+      <div className="sb-space-form">
+        <span className="sb-scope-name">{active.name}</span>
+        <button
+          type="button"
+          className="sb-text-button"
+          onClick={() => onChange(spaces.filter((space) => space !== active))}
+        >
+          Delete space
+        </button>
+      </div>
+    );
+  return (
+    <form
+      className="sb-space-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!name.trim()) return;
+        onChange(saveSpace(spaces, name, scope));
+        setName("");
+      }}
+    >
+      <input
+        className="sb-scope-search sb-scope-name"
+        aria-label="Space name"
+        placeholder="Save these projects as a space"
+        maxLength={40}
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+      />
+      <button type="submit" className="sb-text-button" disabled={!name.trim()}>
+        Save
+      </button>
+    </form>
+  );
+}
+
+/** One click between saved sets of projects. */
+export function SpaceBar({
+  spaces,
+  scope,
+  onScope,
+}: {
+  spaces: Space[];
+  scope: string[];
+  onScope: (scope: string[]) => void;
+}) {
+  if (!spaces.length) return null;
+  const active = activeSpace(spaces, scope);
+  return (
+    <div role="group" aria-label="Spaces" className="sb-chips">
+      <button
+        type="button"
+        aria-pressed={!scope.length}
+        className={cn("sb-chip", !scope.length && "sb-chip-on")}
+        onClick={() => onScope([])}
+      >
+        All
+      </button>
+      {spaces.map((space) => (
+        <button
+          key={space.name}
+          type="button"
+          aria-pressed={space === active}
+          title={space.name}
+          className={cn("sb-chip sb-space", space === active && "sb-chip-on")}
+          onClick={() => onScope(space.projects)}
+        >
+          {space.name}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -385,6 +478,7 @@ export function SelectionBar({
   onArchive,
   onPin,
   onSettle,
+  onSnooze,
   onMarkRead,
   onClear,
 }: {
@@ -395,6 +489,7 @@ export function SelectionBar({
   onArchive: () => void;
   onPin: () => void;
   onSettle: () => void;
+  onSnooze: () => void;
   onMarkRead: () => void;
   onClear: () => void;
 }) {
@@ -404,6 +499,7 @@ export function SelectionBar({
       {!archived && (
         <>
           <IconButton label={pinned ? "Unpin selected" : "Pin selected"} icon="pin" onClick={onPin} />
+          <IconButton label="Snooze selected" icon="clock" onClick={onSnooze} />
           <IconButton label={settled ? "Un-settle selected" : "Settle selected"} icon="check" onClick={onSettle} />
         </>
       )}

@@ -3,13 +3,17 @@
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { useHotkey } from "@tanstack/react-hotkeys";
+import { composing } from "./keys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EnvironmentIcon } from "./environment-icons";
 import {
   AUTO,
   LOCAL,
   environmentLaunch,
+  environmentSave,
+  environmentUnsave,
   environmentPlace,
   environmentsRefresh,
   environmentsView,
@@ -19,12 +23,16 @@ import { ENVIRONMENTS_QUERY } from "./environment-page";
 
 export function EnvironmentPicker({
   cwd,
+  cycleFrom,
+  current,
   start,
   manage,
   close,
 }: {
   /** The folder the session starts in, which load balancing weighs. */
   cwd: string;
+  cycleFrom?: string;
+  current?: string;
   start: (command: string[], environment: string) => void | Promise<void>;
   /** Opens the environments page, when the window can. */
   manage?: () => void;
@@ -47,7 +55,60 @@ export function EnvironmentPicker({
     };
   }, [client]);
 
+  const list = useRef<HTMLUListElement>(null);
+  const cycled = useRef(false);
+  useEffect(() => {
+    if (asking || !cycleFrom || cycled.current || !list.current) return;
+    const hosts = Array.from(list.current.querySelectorAll<HTMLButtonElement>("button[data-host]:enabled"));
+    if (!hosts.length) return;
+    const current = hosts.findIndex((button) => button.dataset.host === cycleFrom);
+    hosts[(current + 1) % hosts.length]?.focus();
+    cycled.current = true;
+  }, [asking, cycleFrom, view.data]);
+  const [name, setName] = useState<string | null>(null);
+  const [armed, arm] = useState<string | null>(null);
+  // TanStack publishes the changed list asynchronously. Wait for the saved
+  // row to mount before returning focus from the name field.
+  const [focusHost, setFocusHost] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (!focusHost || name !== null || busy) return;
+    const target = Array.from(list.current?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
+      (button) => button.dataset.host === focusHost,
+    );
+    if (!target || target.disabled) return;
+    target.focus();
+    setFocusHost(null);
+  }, [focusHost, name, busy, view.data]);
+  const save = async (value: string, remove: boolean) => {
+    if (busy || asking) return;
+    arm(null);
+    setBusy(value);
+    setError("");
+    try {
+      const next = await (remove ? environmentUnsave(value) : environmentSave(value));
+      client.setQueryData(ENVIRONMENTS_QUERY, next);
+      setName(null);
+      setFocusHost(remove ? LOCAL : value);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy("");
+    }
+  };
+  useHotkey(
+    "D",
+    (event) => {
+      if (event.repeat || composing(event) || !(event.target instanceof HTMLButtonElement)) return;
+      const id = event.target.dataset.saved;
+      const host = view.data?.hosts.find((h) => h.id === id && h.saved);
+      if (!host) return;
+      if (armed === host.id) void save(host.id, true);
+      else arm(host.id);
+    },
+    { target: list, enabled: !!current && !asking && !busy && name === null, requireReset: true },
+  );
   const pick = async (id: string) => {
+    if (busy || id === current) return;
     setBusy(id);
     setError("");
     try {
@@ -66,8 +127,21 @@ export function EnvironmentPicker({
   const row =
     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-muted disabled:opacity-60 disabled:hover:bg-transparent";
   return (
-    <Dialog open onOpenChange={(shown) => !shown && !busy && close()}>
-      <DialogPopup className="w-[32rem] max-w-[94vw]">
+    <Dialog
+      open
+      onOpenChange={(shown, details) => {
+        if (shown || busy) return;
+        if (name !== null && details.reason === "escape-key") {
+          setName(null);
+          setError("");
+          setFocusHost(LOCAL);
+        } else close();
+      }}
+    >
+      <DialogPopup
+        className="w-[32rem] max-w-[94vw]"
+        initialFocus={current ? () => list.current?.querySelector("button:enabled") ?? null : undefined}
+      >
         <DialogHeader title="Start a session on" description="Sessions reach your other computers over your tailnet." />
         <DialogBody>
           {error && (
@@ -75,12 +149,68 @@ export function EnvironmentPicker({
               {error}
             </p>
           )}
-          <ul aria-label="Environments" className="grid gap-1">
+          {name !== null && (
+            <form
+              className="flex items-end gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (name.trim()) void save(name.trim(), false);
+              }}
+            >
+              <label className="grid flex-1 gap-1 text-sm">
+                Tailscale name
+                <input
+                  autoFocus
+                  className="rounded-md border border-border px-2 py-1"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  disabled={!!busy}
+                />
+              </label>
+              <Button type="submit" disabled={!!busy || !name.trim()}>
+                Save
+              </Button>
+            </form>
+          )}
+          <ul
+            ref={list}
+            aria-label="Environments"
+            hidden={name !== null}
+            className={name !== null ? "hidden" : "grid gap-1"}
+            onBlur={() => arm(null)}
+            onKeyDown={(event) => {
+              if (event.key.toLowerCase() !== "d") arm(null);
+              if (
+                busy ||
+                composing(event.nativeEvent) ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey
+              )
+                return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+                const index = buttons.indexOf(event.target as HTMLButtonElement);
+                buttons[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+              }
+              if (event.key === "Enter" && event.repeat) event.preventDefault();
+            }}
+          >
             <li>
-              <button type="button" disabled={Boolean(busy)} onClick={() => void pick(LOCAL)} className={row}>
+              <button
+                type="button"
+                disabled={Boolean(busy) || data?.remote_only}
+                data-host={LOCAL}
+                aria-disabled={current === LOCAL}
+                onClick={() => void pick(LOCAL)}
+                className={row}
+              >
                 <EnvironmentIcon name="" fallback="laptop" className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">This computer</span>
-                {data?.default_environment === LOCAL && (
+                {current === LOCAL && <span className="text-xs text-secondary">This session</span>}
+                {!data?.remote_only && data?.default_environment === LOCAL && (
                   <Badge tone="neutral" size="sm">
                     Default
                   </Badge>
@@ -94,9 +224,14 @@ export function EnvironmentPicker({
                   <li key={host.id}>
                     <button
                       type="button"
-                      disabled={Boolean(busy) || !host.online}
+                      data-host={host.name ?? host.id}
+                      data-saved={host.saved ? host.id : undefined}
+                      disabled={Boolean(busy) || (!current && (asking || view.isError || !host.online))}
+                      aria-disabled={asking || view.isError || !host.online || current === host.name}
                       title={status.detail}
-                      onClick={() => void pick(host.name ?? host.id)}
+                      onClick={() => {
+                        if (!asking && !view.isError && host.online) void pick(host.name ?? host.id);
+                      }}
                       className={row}
                     >
                       <EnvironmentIcon name={host.icon} fallback="desktop" className="size-4 shrink-0" />
@@ -106,7 +241,9 @@ export function EnvironmentPicker({
                           Default
                         </Badge>
                       )}
-                      <span className="text-xs text-secondary">{busy === host.name ? "Starting…" : status.label}</span>
+                      <span className="text-xs text-secondary">
+                        {current === host.name ? "This session" : busy === host.name ? "Working…" : status.label}
+                      </span>
                     </button>
                   </li>
                 );
@@ -120,7 +257,27 @@ export function EnvironmentPicker({
                 </button>
               </li>
             )}
+            {current === LOCAL && (
+              <li>
+                <button
+                  type="button"
+                  className={row}
+                  disabled={!!busy || asking}
+                  onClick={() => {
+                    setName("");
+                    setError("");
+                  }}
+                >
+                  Add environment
+                </button>
+              </li>
+            )}
           </ul>
+          {armed && (
+            <p role="status" className="mt-2 text-sm">
+              Press D again to forget {armed}. Any other key keeps it.
+            </p>
+          )}
           <div className="mt-3 flex items-center justify-end gap-2">
             {asking && (
               <span role="status" className="mr-auto text-xs text-secondary">

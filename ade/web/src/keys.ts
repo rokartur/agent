@@ -2,6 +2,7 @@
 // `~/.agents/app/keybindings.json` maps an id to its key, or to null for no key, so a user's file works unchanged in
 // both apps; the file may also hold T3 Code's rules with `when` conditions (keys-rules.ts), read again on every change.
 import { useMemo } from "react";
+import { useDevicePreferences } from "./settings-store";
 import { T3_COMMAND_ALIASES } from "./keys-aliases";
 import { contextReader, platformContext } from "./keys-context";
 import { stateOfFile, useKeyFile } from "./keys-file";
@@ -13,6 +14,7 @@ import {
   keyState,
   never,
   parseKey,
+  isScriptCommand,
   parseWhen,
   strokeKey,
   whensOverlap,
@@ -28,7 +30,7 @@ const mac = navigator.userAgent.includes("Mac");
  * is in the file editor, `Browser` while it is in a browser tab (its address field and the page), `!` for outside it,
  * `&&` for both. None is the whole window.
  */
-export type KeyContext = "Terminal" | "!Terminal" | "!Editor" | "!Terminal && !Editor" | "!Browser";
+export type KeyContext = "Thread" | "Terminal" | "!Terminal" | "!Editor" | "!Terminal && !Editor" | "!Browser";
 
 type Command = {
   id: string;
@@ -45,6 +47,13 @@ type Command = {
   /** Whether its ctrl-letter key works in a focused terminal too, where the shell has every other such key. */
   overShell?: boolean;
 };
+
+const jumpCommands = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((slot) => ({
+  id: `ade::JumpThread${slot}` as const,
+  title: `Open session ${slot}`,
+  key: `secondary-${slot}`,
+  when: "!modelPickerOpen && isDesktop",
+}));
 
 /**
  * The commands the page runs from a key or the command palette. The default keys are T3 Code's for the same action
@@ -95,6 +104,13 @@ export const COMMANDS = [
     alternates: ["secondary-shift-o"],
     context: "!Terminal",
   },
+  { id: "ade::NewLocalSession", title: "New session in this checkout", key: "secondary-shift-n", context: "!Terminal" },
+  {
+    id: "ade::NewScratchSession",
+    title: "New session without a project",
+    key: "secondary-alt-n",
+    context: "!Terminal",
+  },
   { id: "ade::OpenSettings", title: "Open settings", key: "secondary-," },
   // T3 Code has no session jumper and gives mod+j to the terminal; the command palette lists the sessions.
   { id: "ade::JumpPalette", title: "Jump to session", key: null },
@@ -102,7 +118,7 @@ export const COMMANDS = [
   // The file editor comments a line on mod+/.
   { id: "ade::ShowShortcuts", title: "Keyboard shortcuts", key: "secondary-/", context: "!Editor" },
   { id: "ade::QuickOpen", title: "Open a file", key: "secondary-p" },
-  { id: "ade::SearchFiles", title: "Search the files", key: "secondary-shift-f" },
+  { id: "ade::SearchFiles", title: "Search the files", key: "secondary-shift-f", context: "!Terminal" },
   { id: "ade::SearchSessions", title: "Search the sessions", key: "secondary-alt-f", context: "!Terminal" },
   { id: "ade::OpenBrowser", title: "Open browser", key: "secondary-shift-j" },
   { id: "ade::GoBack", title: "Go back", key: "secondary-[", context: "!Terminal" },
@@ -123,6 +139,10 @@ export const COMMANDS = [
   },
   { id: "ade::PreviousTurn", title: "Previous turn", key: null },
   { id: "ade::NextTurn", title: "Next turn", key: null },
+  { id: "thread::ScrollUp", title: "Thread scroll up", key: "up", context: "Thread", repeats: true },
+  { id: "thread::ScrollDown", title: "Thread scroll down", key: "down", context: "Thread", repeats: true },
+  { id: "thread::ScrollToTop", title: "Thread scroll to top", key: "home", context: "Thread" },
+  { id: "thread::ScrollToBottom", title: "Thread scroll to bottom", key: "end", context: "Thread" },
   { id: "ade::ForkThread", title: "Fork thread", key: null },
   // T3's Settle takes mod+shift+s. Keep a distinct chord and the ADE action id for a user's override.
   { id: "ade::SideChat", title: "Open a side chat", key: "secondary-alt-shift-s", context: "!Terminal" },
@@ -132,8 +152,20 @@ export const COMMANDS = [
   { id: "ade::Appearance", title: "Appearance", key: null },
   { id: "ade::Tools", title: "Tools, MCP servers and skills", key: null },
   { id: "ade::TogglePanel", title: "Toggle panel", key: "secondary-alt-b" },
-  { id: "ade::NextTab", title: "Next tab", key: "secondary-shift-]", when: "!multipleThreads", repeats: true },
-  { id: "ade::PreviousTab", title: "Previous tab", key: "secondary-shift-[", when: "!multipleThreads", repeats: true },
+  {
+    id: "ade::NextTab",
+    title: "Next tab",
+    key: "secondary-shift-]",
+    when: "!multipleThreads && !terminalFocus",
+    repeats: true,
+  },
+  {
+    id: "ade::PreviousTab",
+    title: "Previous tab",
+    key: "secondary-shift-[",
+    when: "!multipleThreads && !terminalFocus",
+    repeats: true,
+  },
   { id: "ade::CloseTab", title: "Close tab", key: "secondary-w", context: "!Terminal", repeats: true },
   { id: "ade::CloseOtherTabs", title: "Close other tabs", key: null, context: "!Terminal" },
   {
@@ -158,7 +190,7 @@ export const COMMANDS = [
     title: "Next thread",
     key: "secondary-shift-]",
     alternates: ["ctrl-tab"],
-    when: "multipleThreads",
+    when: "multipleThreads && !terminalFocus",
     repeats: true,
   },
   {
@@ -166,9 +198,12 @@ export const COMMANDS = [
     title: "Previous thread",
     key: "secondary-shift-[",
     alternates: ["ctrl-shift-tab"],
-    when: "multipleThreads",
+    when: "multipleThreads && !terminalFocus",
     repeats: true,
   },
+  { id: "ade::RecentThreadNext", title: "Next recent session", key: null, repeats: true },
+  { id: "ade::RecentThreadPrevious", title: "Previous recent session", key: null, repeats: true },
+  ...jumpCommands,
   { id: "ade::CiteSelection", title: "Cite selection", key: null },
   // F6 walks the panes as in VS Code and Windows; Tab stays with the controls inside a pane. T3 Code adds mod-F6, which
   // reaches the page where the browser keeps plain F6 for itself.
@@ -179,6 +214,19 @@ export const COMMANDS = [
     key: "shift-f6",
     alternates: ["secondary-shift-f6"],
     repeats: true,
+  },
+  { id: "ade::PickEffort", title: "Choose reasoning effort", key: "secondary-shift-e", when: "!terminalFocus" },
+  {
+    id: "ade::IncreaseEffort",
+    title: "Increase reasoning effort",
+    key: "ctrl-shift-.",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
+  {
+    id: "ade::DecreaseEffort",
+    title: "Decrease reasoning effort",
+    key: "ctrl-shift-,",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
   },
   { id: "ade::ShowFiles", title: "Show files", key: null },
   { id: "ade::OpenFavoriteEditor", title: "Open in preferred editor", key: "secondary-o" },
@@ -201,11 +249,38 @@ export const COMMANDS = [
   },
   { id: "ade::BaseBranch", title: "Choose base branch", key: "secondary-shift-g", context: "!Terminal && !Editor" },
   { id: "ade::AddProject", title: "Add project", key: null },
+  { id: "ade::PickModel", title: "Toggle model picker", key: "secondary-shift-m", context: "!Terminal" },
+  {
+    id: "modelPicker.previousProvider",
+    title: "Previous model provider",
+    key: "secondary-shift-up",
+    when: "modelPickerOpen",
+  },
+  {
+    id: "modelPicker.nextProvider",
+    title: "Next model provider",
+    key: "secondary-shift-down",
+    when: "modelPickerOpen",
+  },
+  ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => ({
+    id: `modelPicker.jump.${n}` as const,
+    title: "Choose model " + n,
+    key: "secondary-" + n,
+    when: "modelPickerOpen && isDesktop",
+  })),
   { id: "ade::Providers", title: "Providers", key: null },
   { id: "ade::Environments", title: "Environments", key: null },
-  { id: "ade::EnvironmentPicker", title: "Start a session on another environment", key: null },
+  {
+    id: "ade::EnvironmentPicker",
+    title: "Start a session on another environment",
+    key: "secondary-shift-h",
+    context: "!Terminal && !Editor",
+  },
+  { id: "ade::CycleHost", title: "Cycle session host", key: null },
   { id: "ade::Handoff", title: "Continue on another machine…", key: null },
   { id: "ade::OpenWorkflows", title: "Open workflows", key: null },
+  { id: "ade::ShowSchedules", title: "Show schedules", key: null },
+  { id: "ade::ShowHistory", title: "Import Claude Code or Codex history", key: null },
   { id: "ade::ScheduledTasks", title: "Scheduled tasks", key: null },
   { id: "ade::ShowUsage", title: "Usage", key: "secondary-u", context: "!Terminal" },
   { id: "ade::ShowActivity", title: "Show activity", key: null },
@@ -220,6 +295,23 @@ export const COMMANDS = [
     alternates: ["ctrl-`"],
     overShell: true,
   },
+  {
+    id: "terminal::Previous",
+    title: "Previous terminal",
+    key: mac ? "secondary-shift-[" : "ctrl-alt-[",
+    context: "Terminal",
+    repeats: true,
+  },
+  {
+    id: "terminal::Next",
+    title: "Next terminal",
+    key: mac ? "secondary-shift-]" : "ctrl-alt-]",
+    context: "Terminal",
+    repeats: true,
+  },
+  { id: "terminal::Split", title: "Split terminal right", key: "secondary-d", context: "Terminal", overShell: true },
+  { id: "terminal::SplitVertical", title: "Split terminal down", key: "secondary-shift-d", context: "Terminal" },
+  { id: "terminal::FloatTerminal", title: "Floating terminal", key: "ctrl-shift-`" },
   // T3 Code: terminal.new on mod+n in a terminal.
   { id: "terminal::NewTerminal", title: "New terminal", key: "secondary-n", context: "Terminal", overShell: true },
 ] as const satisfies readonly Command[];
@@ -228,6 +320,27 @@ export const COMMANDS = [
 export const RULE_CONTEXT: RuleContext = { commands: COMMANDS, mac, aliases: T3_COMMAND_ALIASES };
 
 export type CommandId = (typeof COMMANDS)[number]["id"];
+// These three gpui keys overlap T3 defaults. Change defaults before parsing the
+// user's file so custom rules, unassignments and conditions always win.
+const navigationKeys: Partial<Record<CommandId, string>> = {
+  "ade::SearchSessions": "secondary-shift-j",
+  "ade::ChooseWorkspace": "secondary-shift-g",
+  "ade::BaseBranch": "secondary-shift-b",
+  "ade::OpenBrowser": "secondary-alt-j",
+  "ade::ThreadDetails": "secondary-alt-shift-b",
+};
+export const ADE_NAVIGATION_CONTEXT: RuleContext = {
+  ...RULE_CONTEXT,
+  commands: COMMANDS.map((command) => {
+    const key = navigationKeys[command.id];
+    return key ? { ...command, key } : command;
+  }),
+};
+
+export function useRuleContext() {
+  return useDevicePreferences().adeNavigationKeys ? ADE_NAVIGATION_CONTEXT : RULE_CONTEXT;
+}
+
 export type Stroke = { key: string; ctrl: boolean; alt: boolean; shift: boolean; meta: boolean };
 /** A command's keys: the first is the one a hint shows. Empty for a command with none. */
 export type Bindings = Map<CommandId, Stroke[]>;
@@ -236,13 +349,15 @@ type Overrides = Record<string, string | null>;
 const byId = new Map<string, Command>(COMMANDS.map((command) => [command.id, command]));
 
 export function commandOf(id: CommandId): Command {
+  if (isScriptCommand(id)) return { id, title: "Run project script", key: null };
   return byId.get(id)!;
 }
 
 /** keybindings.json's rules in force and what the window cannot use of the file, read again whenever it changes. */
 export function useKeyState(): KeyState {
   const file = useKeyFile().data;
-  return useMemo(() => stateOfFile(file, RULE_CONTEXT), [file]);
+  const context = useRuleContext();
+  return useMemo(() => stateOfFile(file, context), [file, context]);
 }
 
 /** Each command's key under the user's `keybindings.json`; a command the file unassigns has none. */
@@ -296,8 +411,9 @@ export function bindingsOf(rules: readonly KeyRule[]): Bindings {
 }
 
 /** A command's default keys, as the sheet's Reset restores them. */
-export function defaultStrokes(id: CommandId) {
-  return defaultRules({ ...RULE_CONTEXT, commands: [commandOf(id)] }).map((rule) => rule.stroke);
+export function defaultStrokes(id: CommandId, context = RULE_CONTEXT) {
+  const command = context.commands.find((candidate) => candidate.id === id) ?? commandOf(id);
+  return defaultRules({ ...context, commands: [command] }).map((rule) => rule.stroke);
 }
 
 /**

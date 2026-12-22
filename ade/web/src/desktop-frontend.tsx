@@ -6,6 +6,7 @@
 // page as the shell and draws the custom frontend in a sandboxed frame above it (ade/tauri/src/desktop/frontend.rs):
 // the frame has no way to call the app. So the texts here say what is true for Agent, and the shell's bar with
 // "Use bundled frontend" stays on screen whatever the frame draws.
+import { useTranslation } from "./internationalization";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
@@ -258,6 +259,7 @@ export function FrontendUnavailable({
   onRetry: () => void;
   onRestore: () => void;
 }) {
+  const t = useTranslation();
   return (
     <div role="alert" className="m-auto grid max-w-lg gap-3 p-6 text-sm">
       <h1 className="text-lg font-medium">Custom frontend unavailable</h1>
@@ -271,10 +273,10 @@ export function FrontendUnavailable({
       </p>
       <div className="flex gap-2">
         <Button size="sm" variant="primary" disabled={busy} onClick={onRetry}>
-          Try again
+          {t("Try again")}
         </Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={onRestore}>
-          Use bundled frontend
+          {t("Use bundled frontend")}
         </Button>
       </div>
     </div>
@@ -295,6 +297,7 @@ export function FrontendBar({
   busy: boolean;
   onRestore: () => void;
 }) {
+  const t = useTranslation();
   return (
     <header
       data-tauri-drag-region
@@ -312,7 +315,7 @@ export function FrontendBar({
         </span>
       )}
       <Button size="sm" variant="secondary" disabled={busy} onClick={onRestore}>
-        Use bundled frontend
+        {t("Use bundled frontend")}
       </Button>
     </header>
   );
@@ -365,19 +368,65 @@ export function FrontendLayer() {
           onRestore={() => restore.mutate()}
         />
       ) : (
-        <iframe
+        <FrontendFrame
           key={frameKey(state)}
-          title="Custom frontend"
-          src={state.url}
+          url={state.url}
+          busy={busy}
+          onRetry={() => retry.mutate()}
           onLoad={() => {
             // Error documents also fire load. Reconcile if the event preceded listener registration.
             void frontendState().then((next) => cacheFrontend(client, next), settle.onError);
           }}
-          sandbox={FRAME_SANDBOX}
-          referrerPolicy="no-referrer"
-          className="min-h-0 w-full flex-1 border-0 bg-background"
         />
       )}
     </div>
+  );
+}
+
+// A navigation can stall before the local server sees a request. Keep the frame
+// mounted so a late response can still load. Each generation owns its timer.
+function FrontendFrame({
+  url,
+  busy,
+  onRetry,
+  onLoad,
+}: {
+  url: string;
+  busy: boolean;
+  onRetry: () => void;
+  onLoad: () => void;
+}) {
+  const t = useTranslation();
+  const [phase, setPhase] = useState<"loading" | "slow" | "loaded">("loading");
+  useEffect(() => {
+    if (phase !== "loading") return;
+    const timer = setTimeout(() => setPhase((current) => (current === "loading" ? "slow" : current)), 8000);
+    return () => clearTimeout(timer);
+  }, [phase]);
+  return (
+    <>
+      {phase === "slow" && (
+        <div
+          role="status"
+          className="flex flex-none items-center justify-center gap-3 border-b border-border bg-surface px-3 py-2 text-sm"
+        >
+          <span>{t("Still waiting for the custom frontend to load.")}</span>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={onRetry}>
+            {t("Try again")}
+          </Button>
+        </div>
+      )}
+      <iframe
+        title="Custom frontend"
+        src={url}
+        onLoad={() => {
+          setPhase("loaded");
+          onLoad();
+        }}
+        sandbox={FRAME_SANDBOX}
+        referrerPolicy="no-referrer"
+        className="min-h-0 w-full flex-1 border-0 bg-background"
+      />
+    </>
   );
 }

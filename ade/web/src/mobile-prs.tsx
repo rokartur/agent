@@ -1,4 +1,4 @@
-// Pull requests and issues of a project on the paired device (MOB-05): the computer's forge list for the project and
+// Pull requests and issues of a project on the paired device (MOB-04): the computer's forge list for the project and
 // the shared detail view (forge-detail.tsx) of one. Reading works offline from what was read last, labelled stale.
 // Writes the computer's own window makes, such as merging, rerunning CI or editing forge settings, are not offered.
 import { Button } from "@rokartur/ui/button";
@@ -13,6 +13,7 @@ import { linkSession, projects, saveDraft, sessionRecords, sessions, startSessio
 import { usePrefs } from "./mobile-prefs";
 import { go, type Screen } from "./mobile-routes";
 import { ago, runtime, useConnection, useKnown, useStaleAt } from "./mobile-runtime";
+import { OPERATE, offers } from "./mobile-transport";
 import { ScreenTitle, StaleNote } from "./mobile-ui";
 
 const KINDS = [
@@ -200,6 +201,9 @@ export function PrScreen({ screen }: { screen: Extract<Screen, { name: "pr" }> }
   const all = useQuery({ queryKey: ["sessions"], queryFn: sessions });
   const project = screen.project ?? all.data?.find((info) => info.id === screen.session)?.project ?? "";
   const stale = useStaleAt("forge_item", { id: screen.session, kind: screen.kind, number: screen.number });
+  const known = useKnown();
+  const canGuide = !!known?.client.scopes.includes(OPERATE) && offers(known, "forge_guide");
+  const guideAt = useStaleAt("forge_guide", { id: screen.session, number: screen.number });
   const work = useWorkOn(project);
   const explain = async (pr: PullRequestRef) => {
     // The question waits in the session's composer: nothing is sent before the user sends it.
@@ -222,13 +226,14 @@ export function PrScreen({ screen }: { screen: Extract<Screen, { name: "pr" }> }
         </span>
       </ScreenTitle>
       <StaleNote at={stale} what={screen.kind === "issues" ? "this issue" : "this pull request"} />
+      <StaleNote at={guideAt} what="this guide" />
       <div className="m-pr-detail">
         <Detail
           session={screen.session}
           kind={screen.kind}
           number={screen.number}
           rows={rows.data ?? []}
-          settings={undefined}
+          settings={{ review_guides: canGuide }}
           open={(number) => go({ ...screen, number })}
           onWorkOn={project ? (pr) => work.mutate(pr) : undefined}
           onExplain={(pr) => void explain(pr)}

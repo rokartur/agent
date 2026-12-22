@@ -3,6 +3,7 @@
 // same editor with the files, the worktree layout and the approvals around it, for a project's settings page. The
 // parts that take plain props are in project-settings-views.tsx; the rules are in project-settings-model.ts.
 
+import { ProjectIconPicker } from "./project-icon-picker";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -402,8 +403,9 @@ export function ProjectScriptDialog(props: ProjectScriptDialogProps) {
 }
 
 /** A project's actions, files, worktree layout and approvals, for its settings page. */
-export function ProjectSettings({ project }: { project: string }) {
-  const target: Target = { project };
+export function ProjectSettings({ project, session }: { project: string; session?: string }) {
+  // A session can have a working directory before it is added to Projects.
+  const target: Target = session ? { session } : { project };
   const { query } = useSnapshot(target);
   const client = useQueryClient();
   const snapshot = query.data;
@@ -433,6 +435,7 @@ export function ProjectSettings({ project }: { project: string }) {
   }
   return (
     <div className="flex flex-col gap-6">
+      <ProjectIconPicker key={project} path={project} label={project.split(/[\\/]/).at(-1) || project} />
       <section aria-labelledby="ps-actions" className="flex flex-col gap-2">
         <h2 id="ps-actions" className="text-sm font-medium">
           Actions
@@ -478,10 +481,13 @@ export function ProjectSettings({ project }: { project: string }) {
           <ApprovalsView
             scripts={approvals.data}
             onApprove={(script) =>
-              void worktreeApprove(snapshot.project, script.script).then(refreshApprovals, refreshApprovals)
+              void worktreeApprove(snapshot.project, script.script, script.kind).then(
+                refreshApprovals,
+                refreshApprovals,
+              )
             }
             onRevoke={(script) =>
-              void worktreeRevoke(snapshot.project, script.script).then(refreshApprovals, refreshApprovals)
+              void worktreeRevoke(snapshot.project, script.script, script.kind).then(refreshApprovals, refreshApprovals)
             }
           />
         )}

@@ -1,5 +1,5 @@
 import { Button } from "@rokartur/ui/button";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { DiffBlock } from "./diff-large-model";
 import { Icon } from "./icon";
 import type { CheckoutInfo, DiffScope, FileStatusEntry, HunkAction } from "./review-ipc";
@@ -33,6 +33,7 @@ export function ReviewCheckout({ checkouts, selectedCheckout, onSelectCheckout }
 }
 
 type GitSidebarProps = {
+  filtered: boolean;
   files: FileStatusEntry[];
   busy: boolean;
   onSelectFile: (path: string) => void;
@@ -43,6 +44,7 @@ type GitSidebarProps = {
 
 /** Staged, unstaged, untracked and conflicted files in the selected checkout. */
 export function ReviewGitSidebar({
+  filtered,
   files,
   busy,
   onSelectFile,
@@ -56,7 +58,7 @@ export function ReviewGitSidebar({
 
   return (
     <div className="flex flex-col gap-2 text-xs" data-testid="review-git-sidebar">
-      {files.length > 0 && (
+      {!filtered && files.length > 0 && (
         <div className="flex items-center gap-1 px-1">
           <Button
             variant="ghost"
@@ -83,22 +85,24 @@ export function ReviewGitSidebar({
             <span>Staged</span>
             <span>{stagedFiles.length}</span>
           </div>
-          {stagedFiles.map((file) => (
-            <FileRow
-              key={`staged:${file.path}`}
-              file={file}
-              checked
-              additions={file.staged_additions}
-              deletions={file.staged_deletions}
-              busy={busy}
-              confirmingDiscard={false}
-              onSelect={() => onSelectFile(file.path)}
-              onToggleStage={() => onStageFile(file.path, false)}
-              onRequestDiscard={null}
-              onConfirmDiscard={null}
-              onCancelDiscard={null}
-            />
-          ))}
+          <FileTree files={stagedFiles}>
+            {(file) => (
+              <FileRow
+                key={`staged:${file.path}`}
+                file={file}
+                checked
+                additions={file.staged_additions}
+                deletions={file.staged_deletions}
+                busy={busy}
+                confirmingDiscard={false}
+                onSelect={() => onSelectFile(file.path)}
+                onToggleStage={() => onStageFile(file.path, false)}
+                onRequestDiscard={null}
+                onConfirmDiscard={null}
+                onCancelDiscard={null}
+              />
+            )}
+          </FileTree>
         </section>
       )}
 
@@ -108,30 +112,76 @@ export function ReviewGitSidebar({
             <span>Unstaged</span>
             <span>{unstagedFiles.length}</span>
           </div>
-          {unstagedFiles.map((file) => (
-            <FileRow
-              key={`unstaged:${file.path}`}
-              file={file}
-              checked={false}
-              additions={file.unstaged_additions}
-              deletions={file.unstaged_deletions}
-              busy={busy}
-              confirmingDiscard={confirmDiscardPath === file.path}
-              onSelect={() => onSelectFile(file.path)}
-              onToggleStage={() => onStageFile(file.path, true)}
-              onRequestDiscard={() => setConfirmDiscardPath(file.path)}
-              onConfirmDiscard={() => {
-                setConfirmDiscardPath(null);
-                onDiscardFile(file.path, file.untracked);
-              }}
-              onCancelDiscard={() => setConfirmDiscardPath(null)}
-            />
-          ))}
+          <FileTree files={unstagedFiles}>
+            {(file) => (
+              <FileRow
+                key={`unstaged:${file.path}`}
+                file={file}
+                checked={false}
+                additions={file.unstaged_additions}
+                deletions={file.unstaged_deletions}
+                busy={busy}
+                confirmingDiscard={confirmDiscardPath === file.path}
+                onSelect={() => onSelectFile(file.path)}
+                onToggleStage={() => onStageFile(file.path, true)}
+                onRequestDiscard={() => setConfirmDiscardPath(file.path)}
+                onConfirmDiscard={() => {
+                  setConfirmDiscardPath(null);
+                  onDiscardFile(file.path, file.untracked);
+                }}
+                onCancelDiscard={() => setConfirmDiscardPath(null)}
+              />
+            )}
+          </FileTree>
         </section>
       )}
 
-      {files.length === 0 && <p className="px-2 py-3 text-secondary">Working tree is clean.</p>}
+      {files.length === 0 && (
+        <p className="px-2 py-3 text-secondary">
+          {filtered ? "All changed files are hidden." : "Working tree is clean."}
+        </p>
+      )}
     </div>
+  );
+}
+
+function FileTree({
+  files,
+  children,
+  depth = 0,
+}: {
+  files: FileStatusEntry[];
+  children: (file: FileStatusEntry) => ReactNode;
+  depth?: number;
+}) {
+  const folders = new Map<string, FileStatusEntry[]>();
+  const leaves: FileStatusEntry[] = [];
+  for (const file of files) {
+    const path = file.path.split("/");
+    if (path.length <= depth + 1) {
+      leaves.push(file);
+      continue;
+    }
+    const name = path[depth]!;
+    if (!folders.has(name)) folders.set(name, []);
+    folders.get(name)!.push(file);
+  }
+  return (
+    <>
+      {[...folders].map(([name, group]) => (
+        <details key={name} open>
+          <summary className="cursor-pointer truncate px-1 py-1 text-secondary" title={name}>
+            {name}
+          </summary>
+          <div className="ms-2 border-s border-border ps-1">
+            <FileTree files={group} depth={depth + 1}>
+              {children}
+            </FileTree>
+          </div>
+        </details>
+      ))}
+      {leaves.map(children)}
+    </>
   );
 }
 
@@ -184,9 +234,10 @@ function FileRow({
           type="button"
           onClick={onSelect}
           title={file.path}
+          aria-label={file.path}
           className="min-w-0 flex-1 truncate text-left text-foreground"
         >
-          {file.path}
+          {file.path.split("/").at(-1)}
         </button>
         {(additions > 0 || deletions > 0) && (
           <span className="shrink-0 font-mono text-[10px] text-secondary">

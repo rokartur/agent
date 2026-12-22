@@ -176,7 +176,7 @@ describe("what the window reads from the session", () => {
   });
 
   test("a project path is an absolute path on the other computer, without parent parts, controls or a URL", () => {
-    for (const good of ["/Users/me/agent", "/srv/a/./b", "C:\\Users\\me\\agent", "D:/work/agent"])
+    for (const good of ["/Users/me/agent", "C:\\Users\\me\\agent", "D:/work/agent"])
       expect(projectProblem(good)).toBeNull();
     for (const bad of [
       "",
@@ -185,6 +185,8 @@ describe("what the window reads from the session", () => {
       "~/agent",
       "./agent",
       "/a/../b",
+      "/srv/a/./b",
+      "//host/project",
       "..",
       "/a/b\n",
       "/a\u0007b",
@@ -490,13 +492,16 @@ describe("moving a thread from the dialog", () => {
     expect(calls).toHaveLength(3);
 
     await flow.addProject("");
+    expect(flow.step()).toMatchObject({ kind: "missing", problem: PATH_PROBLEM });
+    expect(calls).toHaveLength(3);
+    await flow.addProject("/work/agent");
     expect(flow.step()).toMatchObject({
       kind: "confirm",
       accept: { label: "Add project and move", command: "/move confirm 2" },
     });
     await flow.back();
     expect(flow.step()).toMatchObject({ kind: "pick", chosen: "studio" });
-    expect(asked).toEqual([{}, { addProject: true }]);
+    expect(asked).toEqual([{}, { addProject: true, project: "/work/agent" }]);
 
     const second = session({ "/move": LIST, "/move studio": ask(), "/move confirm 7": MISSING });
     const again = drive({ control: second.control });

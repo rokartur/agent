@@ -54,6 +54,12 @@ export const newProfileId = () => `profile-${crypto.randomUUID()}`;
 export const APPEARANCE_IDS: readonly BrowserAppearance[] = ["system", "light", "dark"];
 
 export interface BrowserPreferences {
+  readonly browserRecordingFrameRate: 30 | 60;
+  readonly browserRecordingShowCursor: boolean;
+  readonly browserRecordingShowMousePresses: boolean;
+  readonly browserRecordingShowKeyPresses: boolean;
+  readonly browserAutoShowFloatingPreview: boolean;
+  readonly openLinksIn: "system" | "builtin";
   /** What the address bar searches with when the input is not an address. */
   readonly searchEngine: SearchEngine;
   /** The "custom" engine's URL, with `%s` for the query. Kept while another engine is chosen, so switching back restores it. */
@@ -74,6 +80,12 @@ export const BROWSER_PREFERENCES_KEY = "agent.browser.device.v1";
 export const BROWSER_PREFERENCES_VERSION = 1;
 
 export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = Object.freeze({
+  browserRecordingFrameRate: 30,
+  browserRecordingShowCursor: true,
+  browserRecordingShowMousePresses: false,
+  browserRecordingShowKeyPresses: false,
+  browserAutoShowFloatingPreview: true,
+  openLinksIn: "system",
   searchEngine: DEFAULT_SEARCH_ENGINE,
   customSearchUrl: "",
   defaultViewport: FILL_VIEWPORT,
@@ -85,6 +97,12 @@ export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = Object.freeze({
 
 /** What "Restore device defaults" puts back. The profiles stay: they stand for logins on disk, not for a choice. */
 export const RESETTABLE_BROWSER_PREFERENCES: readonly (keyof BrowserPreferences)[] = [
+  "browserRecordingFrameRate",
+  "browserRecordingShowCursor",
+  "browserRecordingShowMousePresses",
+  "browserRecordingShowKeyPresses",
+  "browserAutoShowFloatingPreview",
+  "openLinksIn",
   "searchEngine",
   "customSearchUrl",
   "defaultViewport",
@@ -111,6 +129,12 @@ export function parseBrowserPreferences(text: string | null | undefined): {
   }
   if (!isRecord(stored)) return { preferences: DEFAULT_BROWSER_PREFERENCES, rest: {} };
   const {
+    browserRecordingFrameRate,
+    browserRecordingShowCursor,
+    browserRecordingShowMousePresses,
+    browserRecordingShowKeyPresses,
+    browserAutoShowFloatingPreview,
+    openLinksIn,
     searchEngine,
     customSearchUrl,
     defaultViewport,
@@ -125,6 +149,12 @@ export function parseBrowserPreferences(text: string | null | undefined): {
   const profiles = parseProfiles(storedProfiles);
   return {
     preferences: {
+      browserRecordingFrameRate: browserRecordingFrameRate === 60 ? 60 : 30,
+      browserRecordingShowCursor: browserRecordingShowCursor !== false,
+      browserRecordingShowMousePresses: browserRecordingShowMousePresses === true,
+      browserRecordingShowKeyPresses: browserRecordingShowKeyPresses === true,
+      browserAutoShowFloatingPreview: browserAutoShowFloatingPreview !== false,
+      openLinksIn: openLinksIn === "builtin" ? "builtin" : "system",
       searchEngine: SEARCH_ENGINE_IDS.includes(searchEngine as SearchEngine)
         ? (searchEngine as SearchEngine)
         : DEFAULT_BROWSER_PREFERENCES.searchEngine,
@@ -237,9 +267,15 @@ const sameProfiles = (left: readonly BrowserProfile[], right: readonly BrowserPr
   left.every((profile, index) => profile.id === right[index]!.id && profile.name === right[index]!.name);
 
 const same = (left: BrowserPreferences, right: BrowserPreferences) =>
+  left.browserRecordingFrameRate === right.browserRecordingFrameRate &&
+  left.browserRecordingShowCursor === right.browserRecordingShowCursor &&
+  left.browserRecordingShowMousePresses === right.browserRecordingShowMousePresses &&
+  left.browserRecordingShowKeyPresses === right.browserRecordingShowKeyPresses &&
   left.searchEngine === right.searchEngine &&
   left.customSearchUrl === right.customSearchUrl &&
   viewportKey(left.defaultViewport) === viewportKey(right.defaultViewport) &&
+  left.browserAutoShowFloatingPreview === right.browserAutoShowFloatingPreview &&
+  left.openLinksIn === right.openLinksIn &&
   left.defaultZoom === right.defaultZoom &&
   left.defaultAppearance === right.defaultAppearance &&
   left.defaultProfileId === right.defaultProfileId &&
@@ -326,6 +362,18 @@ export function changedBrowserPreferences(preferences: BrowserPreferences): stri
       preferences.searchEngine !== defaults.searchEngine || preferences.customSearchUrl !== defaults.customSearchUrl,
       "Search engine",
     ],
+    [
+      preferences.browserAutoShowFloatingPreview !== defaults.browserAutoShowFloatingPreview,
+      "Floating browser preview",
+    ],
+    [
+      preferences.browserRecordingFrameRate !== defaults.browserRecordingFrameRate ||
+        preferences.browserRecordingShowCursor !== defaults.browserRecordingShowCursor ||
+        preferences.browserRecordingShowMousePresses !== defaults.browserRecordingShowMousePresses ||
+        preferences.browserRecordingShowKeyPresses !== defaults.browserRecordingShowKeyPresses,
+      "Tab recording",
+    ],
+    [preferences.openLinksIn !== defaults.openLinksIn, "Open links in"],
     [preferences.defaultProfileId !== defaults.defaultProfileId, "Default browser profile"],
     [viewportKey(preferences.defaultViewport) !== viewportKey(defaults.defaultViewport), "Default browser viewport"],
     [preferences.defaultZoom !== defaults.defaultZoom, "Default browser zoom"],

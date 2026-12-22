@@ -24,7 +24,7 @@ export const addFolder = (path: string, cwd: string | null, create: boolean) =>
   invoke<AddedFolder>("project_add_folder", { path, cwd, create });
 
 export const createNewProject = (name: string, folder: string) =>
-  invoke<NewProject>("project_create_new", { name, folder });
+  invoke<NewProject>("project_create_new", { name, folder, exactFolder: true });
 
 export const startClone = (remoteUrl: string, destination: string, cwd: string | null, repository: string | null) =>
   invoke<CloneSnapshot>("project_clone_start", { remoteUrl, destination, cwd, repository });

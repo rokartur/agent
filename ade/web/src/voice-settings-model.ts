@@ -3,7 +3,7 @@
 import type { VoiceEngine, VoiceModel, VoiceStatus } from "./media-ipc";
 import { READ_ALOUD_SPEEDS } from "./read-aloud";
 
-export type Choice = { value: string; label: string };
+export type Choice = { value: string; label: string; disabled?: boolean };
 
 /** The CLI's `VOICE_LANGUAGES`, in its order, with the names a list shows. */
 export const VOICE_LANGUAGES: readonly Choice[] = [
@@ -22,10 +22,12 @@ export const VOICE_LANGUAGES: readonly Choice[] = [
 ];
 
 /** The languages to choose from: the CLI's, and the one in settings.json when it is another whisper code. */
-export function languageChoices(current: string): Choice[] {
+export function languageChoices(current: string, model = ""): Choice[] {
   const listed = VOICE_LANGUAGES.map((language) => ({ ...language }));
-  if (!current || listed.some((language) => language.value === current)) return listed;
-  return [...listed, { value: current, label: current }];
+  if (current && !listed.some((language) => language.value === current))
+    listed.push({ value: current, label: current });
+  if (!englishOnly(model)) return listed;
+  return listed.map((item) => (item.value === "auto" || item.value === "en" ? item : { ...item, disabled: true }));
 }
 
 /** The engines to choose from: the app's own choice first, named by what it would pick now. An engine that cannot
@@ -103,9 +105,10 @@ export function modelRow(model: VoiceModel, chosen: string): ModelRow {
 }
 
 /** The rows the page lists, in the CLI's order: the models whose name has every word of `query`. */
-export function modelRows(status: Pick<VoiceStatus, "models" | "model">, query: string): ModelRow[] {
+export function modelRows(status: Pick<VoiceStatus, "models" | "model">, query: string, filter = "auto"): ModelRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return status.models
+    .filter((model) => filter === "auto" || filter === "en" || !englishOnly(model.name))
     .filter((model) => words.every((word) => model.name.toLowerCase().includes(word)))
     .map((model) => modelRow(model, status.model));
 }

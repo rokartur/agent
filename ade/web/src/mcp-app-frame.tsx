@@ -2,12 +2,21 @@
 // (ade/tauri/src/local_page.rs): another origin than the app's own, sandboxed without same-origin, popups or any
 // permission, so it reaches neither the app's IPC nor the user's data. The bridge (mcp-app-host.ts) answers only the
 // document that proved it is the one served (mcp-app-link.ts). A link opens only from a click in the app, a message
-// reaches the thread only once the user accepts it, and full screen only follows a click.
+// reaches the thread only once the user accepts it, and full screen only follows a click. When the agent connects apps
+// to their server, a tool that is not read-only runs, and a file is saved, only once the user accepts that too.
 
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { releaseMcpApp, serveMcpApp } from "./browser-ipc";
+import {
+  callMcpAppTool,
+  mcpAppTool,
+  readMcpAppResource,
+  releaseMcpApp,
+  serveMcpApp,
+  setMcpAppContext,
+  storedMcpApp,
+} from "./browser-ipc";
 import { attachToComposer } from "./composer-attachments";
 import { Icon, IconButton } from "./icon";
 import { appVersion, openLink } from "./ipc";
@@ -21,23 +30,79 @@ import {
   mcpAppDocument,
   mcpAppStyleVariables,
   type McpApp,
+  type McpAppToolResult,
 } from "./mcp-app";
 import {
   makeMcpAppHost,
   McpAppRefusal,
+  mcpResourceBytes,
   type McpAppDisplayMode,
+  type McpAppDownload,
   type McpAppHost,
   type McpAppHostContext,
+  type McpAppServer,
 } from "./mcp-app-host";
 import { attachMcpAppLink, type McpAppStop } from "./mcp-app-link";
 
 type Phase =
   | { kind: "starting" }
-  | { kind: "running"; url: string; src: string; proof: string; version: string }
+  | { kind: "running"; url: string; src: string; proof: string; version: string; result?: McpAppToolResult }
   | { kind: "stopped"; reason: McpAppStop | "failed"; detail?: string }
   | { kind: "closed" };
 
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/** T3 Code's limit on a file an app saves. */
+const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+
+/** What an app waits for the user to allow. */
+type Question = { title: string; description: string; text: string; yes: string; no: string };
+
+const wording = {
+  link: (server: string, url: string): Question => ({
+    title: `Open this link from ${server}?`,
+    description: "Check the address before opening it.",
+    text: url,
+    yes: "Open link",
+    no: "Don't open",
+  }),
+  message: (server: string, text: string, sends: boolean): Question => ({
+    title: `Send this message from ${server}?`,
+    description: "The app wrote it. It goes to the chat as your message only if you send it.",
+    text,
+    yes: sends ? "Send" : "Attach to the message",
+    no: "Don't send",
+  }),
+  tool: (server: string, tool: string, args: unknown): Question => ({
+    title: `Allow ${server} to run ${tool}?`,
+    description: "The app asks its MCP server to run this tool, which may change something.",
+    text: JSON.stringify(args, null, 2),
+    yes: "Run tool",
+    no: "Don't run",
+  }),
+  save: (server: string, files: McpAppDownload[]): Question => ({
+    title: files.length === 1 ? `Save this file from ${server}?` : `Save these files from ${server}?`,
+    description: "Save only files you expect from this app.",
+    text: files.map((file) => file.name).join("\n"),
+    yes: "Save",
+    no: "Don't save",
+  }),
+};
+
+/** A backend command's failure as the app may read it: the bridge passes on the words of an Error alone. */
+const passed = <T,>(command: Promise<T>) =>
+  command.catch((cause: unknown) => {
+    throw new Error(message(cause));
+  });
+
+function saveFile(name: string, bytes: Uint8Array, mimeType = "application/octet-stream") {
+  const url = URL.createObjectURL(new Blob([bytes.slice()], { type: mimeType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
 
 /** The secret only the served document and this frame know: 128 random bits as hex. */
 export function newProof(fill: (bytes: Uint8Array<ArrayBuffer>) => unknown = (bytes) => crypto.getRandomValues(bytes)) {
@@ -62,6 +127,7 @@ export function mcpAppHostContext(input: {
   height: number;
   locale?: string;
   timeZone?: string;
+  tool?: unknown;
 }): McpAppHostContext {
   const width = Math.max(0, Math.round(input.width));
   return {
@@ -77,13 +143,17 @@ export function mcpAppHostContext(input: {
     ...(input.locale ? { locale: input.locale } : {}),
     ...(input.timeZone ? { timeZone: input.timeZone } : {}),
     deviceCapabilities: { touch: false, hover: true },
+    ...(input.tool === undefined ? {} : { toolInfo: { tool: input.tool } }),
   };
 }
 
 /** Why an app is not showing, in the words the frame uses. */
+const tooLarge = "This app's page is larger than 5 MB, so Agent does not show it.";
+
 export function stoppedCopy(reason: McpAppStop | "failed", detail?: string) {
   if (reason === "missing") return "The app's page did not start.";
   if (reason === "navigated") return "The app left its page.";
+  if (detail === tooLarge) return tooLarge;
   return detail ? `The app could not start: ${detail}` : "The app could not start.";
 }
 
@@ -145,7 +215,9 @@ export function McpAppFrame({
   const [phase, setPhase] = useState<Phase>({ kind: "starting" });
   const [height, setHeight] = useState(MCP_APP_DEFAULT_HEIGHT);
   const [mode, setMode] = useState<McpAppDisplayMode>("inline");
-  const [asking, setAsking] = useState<{ text: string; answer: (yes: boolean) => void } | null>(null);
+  const [asking, setAsking] = useState<(Question & { answer: (yes: boolean) => void }) | null>(null);
+  /** The app's own tool as its server lists it, once the agent told. */
+  const definition = useRef<unknown>(undefined);
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const host = useRef<McpAppHost | null>(null);
@@ -165,20 +237,22 @@ export function McpAppFrame({
     let served: string | undefined;
     setPhase({ kind: "starting" });
     const proof = newProof();
-    const page = mcpAppDocument(app.html, app.csp, proof);
-    if (new TextEncoder().encode(page).byteLength > MCP_APP_MAX_HTML_BYTES) {
-      setPhase({ kind: "stopped", reason: "failed", detail: "it is larger than 5 MB." });
-      return;
-    }
-    void Promise.all([serveMcpApp(page, app.csp), appVersion().catch(() => "")]).then(
-      ([{ url }, version]) => {
+    const serve = async () => {
+      const saved = app.document ? await storedMcpApp(app.document) : undefined;
+      const page = mcpAppDocument(saved?.html ?? app.html, app.csp, proof);
+      if (new TextEncoder().encode(page).byteLength > MCP_APP_MAX_HTML_BYTES) throw new Error(tooLarge);
+      const [{ url }, version] = await Promise.all([serveMcpApp(page, app.csp), appVersion().catch(() => "")]);
+      return { url, version, result: saved?.result };
+    };
+    void serve().then(
+      ({ url, version, result }) => {
         if (gone) {
           void releaseMcpApp(url).catch(() => undefined);
           return;
         }
         served = url;
         // The address stays as it is: a frame that loads another one has left the document the bridge trusts.
-        setPhase({ kind: "running", url, src: frameSource(url, isDark()), proof, version });
+        setPhase({ kind: "running", url, src: frameSource(url, isDark()), proof, version, result });
       },
       (cause: unknown) => {
         if (!gone) setPhase({ kind: "stopped", reason: "failed", detail: message(cause) });
@@ -190,7 +264,7 @@ export function McpAppFrame({
     };
     // `csp` stands for `app.csp`, which a re-render hands over as a new object.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [app.html, csp, attempt, closed]);
+  }, [app.html, app.document, csp, attempt, closed]);
 
   // The bridge to the document just served; it ends with the document, the frame or a reload.
   useLayoutEffect(() => {
@@ -202,7 +276,7 @@ export function McpAppFrame({
      * the frame lets it go, which is no reason to show the app as stopped, nor to drop the bridge of the next one.
      */
     let leaving = false;
-    const ask = (text: string) =>
+    const ask = (asked: Question) =>
       new Promise<boolean>((resolve) => {
         // One question at a time: a message that comes while the user decides on another is declined.
         if (question.current) {
@@ -215,8 +289,28 @@ export function McpAppFrame({
           resolve(yes);
         };
         question.current = answer;
-        setAsking({ text, answer });
+        setAsking({ ...asked, answer });
       });
+    /** The user's yes to `asked`, while the app that asked is still the one shown. */
+    const allow = async (asked: Question) => {
+      if (!(await ask(asked))) throw new McpAppRefusal("Declined by the user.");
+      if (leaving) throw new McpAppRefusal("The app was closed.");
+    };
+    const { server, call } = live.current.app;
+    const { session: id } = live.current;
+    const through: McpAppServer | undefined =
+      call === undefined || id === undefined
+        ? undefined
+        : {
+            callTool: async (name, args) => {
+              const tool = await passed(mcpAppTool(id, server, name));
+              if (leaving) throw new McpAppRefusal("The app was closed.");
+              if (!tool.readOnly) await allow(wording.tool(server, tool.title ?? name, args));
+              return passed(callMcpAppTool(id, server, name, args, !tool.readOnly));
+            },
+            readResource: (uri) => passed(readMcpAppResource(id, server, uri)),
+            updateModelContext: (text) => passed(setMcpAppContext(id, call, text)),
+          };
     const link = attachMcpAppLink(
       element,
       phase.proof,
@@ -227,6 +321,10 @@ export function McpAppFrame({
         host.current = null;
         setMode("inline");
         setPhase({ kind: "stopped", reason });
+      },
+      window,
+      () => {
+        if (!leaving && !question.current) setMode("inline");
       },
     );
     bridge = makeMcpAppHost({
@@ -242,11 +340,32 @@ export function McpAppFrame({
           height: box.current?.clientHeight ?? 0,
           locale: navigator.language,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          tool: definition.current,
         }),
+      ...(through ? { server: through } : {}),
+      downloadFile: async (files) => {
+        await allow(wording.save(server, files));
+        for (const file of files) {
+          let { mimeType } = file;
+          let bytes = "bytes" in file ? file.bytes : undefined;
+          if ("uri" in file) {
+            if (!through) throw new McpAppRefusal("This agent does not connect apps to their MCP server.");
+            const read = (await through.readResource(file.uri)) as { contents?: unknown[] };
+            const content = read.contents?.[0] as { mimeType?: unknown } | undefined;
+            bytes = mcpResourceBytes(content);
+            if (typeof content?.mimeType === "string") mimeType = content.mimeType;
+          }
+          if (leaving) throw new McpAppRefusal("The app was closed.");
+          if (bytes === undefined) throw new McpAppRefusal(`${file.name} has no contents.`);
+          if (bytes.byteLength > MAX_DOWNLOAD_BYTES) throw new McpAppRefusal(`${file.name} is too large to save.`);
+          saveFile(file.name, bytes, mimeType);
+        }
+      },
       openLink: async (url) => {
         // The frame has the focus and the user just clicked or typed in it: an app cannot open pages by itself.
         if (document.activeElement !== element || !navigator.userActivation?.isActive)
           throw new McpAppRefusal("Links open only from a click in the app.");
+        await allow(wording.link(server, url));
         const open = live.current.onOpenLink;
         if (open) open(url);
         else await openLink("", url);
@@ -254,7 +373,7 @@ export function McpAppFrame({
       sendMessage: async (text) => {
         const { onSendMessage: send, session: target } = live.current;
         if (!send && !target) throw new McpAppRefusal("Messages are not available here.");
-        if (!(await ask(text))) throw new McpAppRefusal("Declined by the user.");
+        await allow(wording.message(server, text, send !== undefined));
         if (send) return send(text);
         const name = `message-from-${slug(live.current.app.server)}.md`;
         attachToComposer(target!, [new File([text], name, { type: "text/markdown" })]);
@@ -272,7 +391,16 @@ export function McpAppFrame({
       },
     });
     host.current = bridge;
-    bridge.setToolCall({ arguments: live.current.app.input, result: live.current.app.result });
+    bridge.setToolCall({ arguments: live.current.app.input, result: live.current.app.result ?? phase.result });
+    // The app may run while its thread's agent does not, and then goes without its tool's definition.
+    if (through)
+      void mcpAppTool(id!, server, live.current.app.tool).then(
+        ({ tool }) => {
+          definition.current = tool;
+          if (!leaving) bridge?.updateHostContext();
+        },
+        () => undefined,
+      );
     return () => {
       leaving = true;
       const ending = bridge;
@@ -284,8 +412,9 @@ export function McpAppFrame({
 
   // The call's input and result, as the thread learns them.
   useEffect(() => {
-    host.current?.setToolCall({ arguments: app.input, result: app.result });
-  }, [app.input, app.result]);
+    // A saved page's result came with the page.
+    if (!app.document) host.current?.setToolCall({ arguments: app.input, result: app.result });
+  }, [app.document, app.input, app.result]);
 
   // The app hears of a new theme, width or display mode.
   useEffect(() => {
@@ -364,10 +493,7 @@ export function McpAppFrame({
         }}
       >
         <DialogPopup>
-          <DialogHeader
-            title={`Send this message from ${app.server}?`}
-            description="The app wrote it. It goes to the chat as your message only if you send it."
-          />
+          <DialogHeader title={asking?.title ?? ""} description={asking?.description ?? ""} />
           <DialogBody>
             <div className="flex flex-col gap-3">
               <pre className="max-h-60 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap">
@@ -375,9 +501,9 @@ export function McpAppFrame({
               </pre>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => asking?.answer(false)}>
-                  Don't send
+                  {asking?.no}
                 </Button>
-                <Button onClick={() => asking?.answer(true)}>{onSendMessage ? "Send" : "Attach to the message"}</Button>
+                <Button onClick={() => asking?.answer(true)}>{asking?.yes}</Button>
               </div>
             </div>
           </DialogBody>

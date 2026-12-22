@@ -177,16 +177,19 @@ describe("flattening onto the picture (AN-06, AN-07)", () => {
     expect(scaleFor({ width: 100, height: 100 }, { width: 0, height: 0 })).toBe(1);
   });
 
-  test("JPEG and WebP keep their type, everything else becomes PNG, and the name keeps its stem", () => {
-    expect(annotatedFile("photo.final.jpg", "image/jpeg")).toEqual({
-      name: "photo.final.jpg",
-      type: "image/jpeg",
-      quality: 0.92,
-    });
-    expect(annotatedFile("shot.webp", "image/webp")).toEqual({ name: "shot.webp", type: "image/webp", quality: 0.92 });
-    expect(annotatedFile("diagram.gif", "image/gif")).toEqual({ name: "diagram.png", type: "image/png" });
-    expect(annotatedFile("screen.PNG", "")).toEqual({ name: "screen.png", type: "image/png" });
-    expect(annotatedFile("pasted", "image/png")).toEqual({ name: "pasted.png", type: "image/png" });
+  test("marked copies require PNG bytes and keep the original stem", async () => {
+    const header = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
+    const png = new Blob([header], { type: "image/png" });
+    for (const [source, name] of [
+      ["photo.final.jpg", "photo.final.png"],
+      ["shot.webp", "shot.png"],
+      ["pasted", "pasted.png"],
+    ] as const) {
+      expect(await annotatedFile(source, png)).toMatchObject({ name, type: "image/png" });
+    }
+    await expect(annotatedFile("a.png", null)).rejects.toThrow();
+    await expect(annotatedFile("a.png", new Blob([header], { type: "image/jpeg" }))).rejects.toThrow();
+    await expect(annotatedFile("a.png", new Blob(["wrong"], { type: "image/png" }))).rejects.toThrow();
   });
 
   test("shapes are painted in order with round joins, the label outlined before it is filled", () => {

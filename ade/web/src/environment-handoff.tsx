@@ -165,7 +165,7 @@ function MissingProject({
         <Input
           type="text"
           label={`Project folder on ${label}`}
-          description="Leave it empty to add the project at the same place as here."
+          description="Enter an absolute path on the destination computer."
           error={step.problem || undefined}
           value={path}
           onChange={(event) => setPath(event.target.value)}
@@ -180,7 +180,7 @@ function MissingProject({
         <Button variant="secondary" size="sm" disabled={!path.trim()} onClick={() => act.useCheckout(path)}>
           Use this checkout
         </Button>
-        <Button size="sm" onClick={() => act.addProject(path)}>
+        <Button size="sm" disabled={!path.trim()} onClick={() => act.addProject(path)}>
           Add project and move
         </Button>
       </Footer>

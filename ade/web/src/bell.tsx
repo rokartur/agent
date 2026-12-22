@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Icon } from "./icon";
 import { activity, setUnread } from "./ipc";
+import { StatusGlyph } from "./sidebar-row";
 
 export function Bell({ open, showActivity }: { open: (id: string) => void; showActivity: () => void }) {
   const [shown, setShown] = useState(false);
@@ -50,8 +51,19 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
                   className="flex w-full flex-col rounded-md px-2 py-1 text-left hover:bg-surface-muted"
                 >
                   <span className="truncate text-sm">{entry.title}</span>
-                  <span className={`text-xs ${entry.kind === "needs_you" ? "text-warning" : "text-secondary"}`}>
-                    {entry.kind === "needs_you" ? "Needs you" : "Finished"}
+                  <span className="flex items-center gap-1 text-xs text-secondary">
+                    {entry.kind !== "new_worktree" && (
+                      <span aria-hidden="true">
+                        <StatusGlyph status={entry.kind === "finished" ? "done" : entry.kind} />
+                      </span>
+                    )}
+                    {entry.kind === "needs_you"
+                      ? "Needs you"
+                      : entry.kind === "failed"
+                        ? "Failed"
+                        : entry.kind === "new_worktree"
+                          ? "New worktree"
+                          : "Finished"}
                   </span>
                 </button>
               </li>

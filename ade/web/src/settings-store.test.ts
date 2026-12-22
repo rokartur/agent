@@ -25,13 +25,30 @@ describe("device preferences", () => {
   test("a device that never chose starts on the defaults: no language of its own, the system clock, nothing hidden", () => {
     const store = createDevicePreferencesStore(memory());
     expect(store.get()).toEqual({
+      screenReaderAnnouncements: "status",
+      screenReaderWindowTitle: false,
       language: null,
+      sendShortcut: null,
+      effortDisplay: "label",
+      showSkillsInSlashMenu: true,
+      composerRichTextEnabled: true,
+      resizeImageAttachments: true,
+      followUpBehavior: "steer",
+      followUpOverride: false,
       timestampFormat: "locale",
       broadcastMode: false,
       threadPopoutWindowsEnabled: false,
       labsWarningAccepted: false,
+      proactivePanelsEnabled: false,
       // As T3 Code: closing a terminal asks first.
+      confirmQuit: "hold",
       confirmTerminalClose: true,
+      diffLayout: "stacked",
+      diffColorScheme: "red-green",
+      diffIgnoreWhitespace: false,
+      diffFilesCollapsed: false,
+      usageLimitsShowUsed: false,
+      adeNavigationKeys: false,
       // A thread reads as it did before this device chose: every chunk as it arrives, code wrapped, TeX as text,
       // opened at its end.
       responseStreamingMode: "live",
@@ -39,6 +56,38 @@ describe("device preferences", () => {
       math: false,
       openAtLastPrompt: false,
     });
+  });
+
+  test("composer choices persist, reset to the project and ignore unknown modes", () => {
+    const storage = memory();
+    const here = createDevicePreferencesStore(storage);
+    here.set({ sendShortcut: "mod-enter-multiline", followUpBehavior: "queue" });
+    const reopened = createDevicePreferencesStore(storage);
+    expect(reopened.get()).toMatchObject({ sendShortcut: "mod-enter-multiline", followUpBehavior: "queue" });
+    expect(changedDevicePreferences(reopened.get())).toEqual(["Send shortcut", "Follow-up behavior"]);
+    reopened.reset(["sendShortcut", "followUpBehavior"]);
+    expect(createDevicePreferencesStore(storage).get()).toEqual(DEFAULT_DEVICE_PREFERENCES);
+    expect(parseDevicePreferences('{"sendShortcut":"bad","followUpBehavior":true}').preferences).toEqual(
+      DEFAULT_DEVICE_PREFERENCES,
+    );
+  });
+
+  test("explicit steer overrides the host until reset and legacy queue remains explicit", () => {
+    const storage = memory();
+    const store = createDevicePreferencesStore(storage);
+    store.set({ followUpBehavior: "steer" });
+    expect(createDevicePreferencesStore(storage).get().followUpOverride).toBe(true);
+    expect(changedDevicePreferences(store.get())).toEqual(["Follow-up behavior"]);
+    store.reset(["followUpBehavior"]);
+    expect(createDevicePreferencesStore(storage).get().followUpOverride).toBe(false);
+    expect(parseDevicePreferences('{"followUpBehavior":"queue"}').preferences.followUpOverride).toBe(true);
+  });
+
+  test("the quit shortcut falls back to hold for unknown settings", () => {
+    const read = (confirmQuit: unknown) =>
+      parseDevicePreferences(JSON.stringify({ confirmQuit })).preferences.confirmQuit;
+    for (const mode of ["direct", "double-click", "hold"]) expect(read(mode)).toBe(mode);
+    for (const invalid of ["quit", null, 0, true, ["direct"]]) expect(read(invalid)).toBe("hold");
   });
 
   test("a reply streams in one of three modes, T3 Code's two and ADE's own; anything else reads as the default", () => {
@@ -57,6 +106,8 @@ describe("device preferences", () => {
     for (const value of [true, "false", 0, null])
       expect(read({ wordWrap: value }).wordWrap, JSON.stringify(value)).toBe(true);
     expect(read({ math: true }).math).toBe(true);
+    expect(read({ proactivePanelsEnabled: true }).proactivePanelsEnabled).toBe(true);
+    expect(read({ proactivePanelsEnabled: "true" }).proactivePanelsEnabled).toBe(false);
     expect(read({ openAtLastPrompt: true }).openAtLastPrompt).toBe(true);
     for (const value of [false, "true", 1, null, {}]) {
       expect(read({ math: value }).math, JSON.stringify(value)).toBe(false);
@@ -233,12 +284,15 @@ describe("device preferences", () => {
     expect(changedDevicePreferences(DEFAULT_DEVICE_PREFERENCES)).toEqual([]);
     expect(
       changedDevicePreferences({
+        ...DEFAULT_DEVICE_PREFERENCES,
         language: "pl",
         timestampFormat: "24-hour",
         broadcastMode: true,
         threadPopoutWindowsEnabled: true,
         labsWarningAccepted: true,
+        confirmQuit: "direct",
         confirmTerminalClose: false,
+        usageLimitsShowUsed: true,
         responseStreamingMode: "turn",
         wordWrap: false,
         math: true,
@@ -250,7 +304,9 @@ describe("device preferences", () => {
       "Time format",
       "Broadcast mode",
       "Thread pop-out windows",
+      "Quit shortcut",
       "Terminal close confirmation",
+      "Show usage consumed",
       "Render math",
       "Word wrap",
       "Open threads at your last message",
@@ -264,4 +320,31 @@ describe("device preferences", () => {
   test("the written document carries its version", () => {
     expect(JSON.parse(serializeDevicePreferences(DEFAULT_DEVICE_PREFERENCES)).version).toBe(1);
   });
+});
+
+test("Diff preferences survive reload, restore defaults and reject malformed stored options", () => {
+  const storage = memory();
+  const here = createDevicePreferencesStore(storage);
+  const chosen = {
+    diffLayout: "split",
+    diffColorScheme: "blue-orange",
+    diffFilesCollapsed: true,
+    diffIgnoreWhitespace: true,
+  } as const;
+  here.set(chosen);
+  const other = createDevicePreferencesStore(storage);
+  expect(other.get()).toMatchObject(chosen);
+  other.reset(["diffLayout", "diffColorScheme", "diffFilesCollapsed", "diffIgnoreWhitespace"]);
+  expect(other.get()).toEqual(DEFAULT_DEVICE_PREFERENCES);
+  expect(
+    parseDevicePreferences(
+      JSON.stringify({
+        version: 1,
+        diffLayout: "wide",
+        diffColorScheme: "green",
+        diffFilesCollapsed: "true",
+        diffIgnoreWhitespace: 1,
+      }),
+    ).preferences,
+  ).toEqual(DEFAULT_DEVICE_PREFERENCES);
 });

@@ -4,9 +4,23 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useCallback, useMemo } from "react";
 import { flushDrafts } from "./drafts";
 import { normalizePrefs, prefsPatch, type PrefField, type SidebarPrefs } from "./sidebar-model";
-import { setPref, viewsState, type ViewsState } from "./sidebar-ipc";
+import { canMarkUnread, setPref, viewsState, type ViewsState } from "./sidebar-ipc";
 
 export const VIEWS_KEY = ["sidebar-views"] as const;
+
+// A title is not proof of a finished run. Ask about only the open menu's
+// target and share the sidebar's invalidation on turn and session changes.
+export function useCanMarkUnread(id?: string) {
+  const result = useQuery({
+    queryKey: [...VIEWS_KEY, "can-mark-unread", id],
+    enabled: !!id,
+    queryFn: () => canMarkUnread(id!),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  return !!id && result.data === true && !result.isError;
+}
 
 export function useViews() {
   return useQuery({ queryKey: VIEWS_KEY, queryFn: viewsState });

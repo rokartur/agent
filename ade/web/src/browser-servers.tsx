@@ -3,17 +3,29 @@
 // the network, and none for a session on another host.
 
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
-import { useQuery } from "@tanstack/react-query";
+import type { SessionInfo } from "./ipc";
+import { usePreviewPorts } from "./preview-ports";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { browserServers } from "./browser-ipc";
 
 export function useServers(session: string | undefined, enabled: boolean) {
-  return useQuery({
+  const remote = useQueryClient()
+    .getQueryData<SessionInfo[]>(["sessions"])
+    ?.find((item) => item.id === session)?.remote_host;
+  const forwards = usePreviewPorts(remote ? session : undefined, enabled);
+  const local = useQuery({
     queryKey: ["browser-servers", session],
     queryFn: () => browserServers(session!),
-    enabled: !!session && enabled,
+    enabled: !!session && enabled && !remote,
     staleTime: 5_000,
     refetchInterval: 5_000,
   });
+  return remote
+    ? {
+        ...forwards,
+        data: forwards.data?.items.map((item) => ({ port: item.local, command: remote + ":" + item.port })),
+      }
+    : local;
 }
 
 /** The worktree's servers in the workspace's footer, each opening in the browser tab. Nothing while there are none. */

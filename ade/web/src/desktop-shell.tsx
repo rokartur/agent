@@ -9,7 +9,9 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { openNotification } from "./session-notifications";
 import { CLONES_KEY, notify } from "./add-project-toasts";
+import { useLocale } from "./internationalization";
 import { MENU_ORIGIN_Y, watchAltMenuTap } from "./desktop-alt-tap";
 import { copyPromptLink, copySessionReference, type CopyWorld } from "./desktop-copy";
 import { FrontendLayer, FrontendPicker } from "./desktop-frontend";
@@ -22,6 +24,7 @@ import {
   LINKS_EVENT,
   MENU_EVENT,
   menuAction,
+  menuLocale,
   menuPopup,
   NOTICE_EVENT,
   OPENED_EVENT,
@@ -65,7 +68,7 @@ import { addFolder, sourcesInfo, startClone } from "./project-sources-ipc";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
-  getCloneDirectoryName,
+  getCloneDirectoryPath,
   resolveProjectPathForDispatch,
 } from "./project-sources-model";
 import { providerAgents } from "./providers";
@@ -177,6 +180,7 @@ export type DesktopProps = {
   openSettings: (title?: string) => void;
   /** Brings session `id` to the front. */
   openSession: (id: string) => void;
+  revealNotification: (id: string) => void;
   /** Opens the project at `path`: its session when it has one, else a new one. */
   openProject: (path: string) => Promise<void>;
   /** Starts a session in `project` ("" for none) with the agent `command` ([] for the default); resolves to its id. */
@@ -258,10 +262,11 @@ export function LinkQuestionBody({
 }
 
 /** The agents a link's `provider` may name: the enabled, installed ones, as the composer's picker lists them. */
-async function startableAgents(client: QueryClient) {
+async function startableAgents(client: QueryClient, project: string) {
   try {
     return providerAgents(
       await client.fetchQuery({ queryKey: ["providers"], queryFn: providersView, staleTime: 30_000 }),
+      project,
     );
   } catch {
     // An installation that only finds agents on PATH.
@@ -282,6 +287,10 @@ const ARRIVAL_FAILED: Record<Arrival, string> = {
 };
 
 export function Desktop(props: DesktopProps) {
+  const { catalogLocale } = useLocale();
+  useEffect(() => {
+    void menuLocale(catalogLocale).catch(failed("The application menu language did not change"));
+  }, [catalogLocale]);
   const client = useQueryClient();
   const [picker, setPicker] = useState(false);
   const [asked, setAsked] = useState<Asked | null>(null);
@@ -330,7 +339,7 @@ export function Desktop(props: DesktopProps) {
     let provider: string | null = null;
     const notes: string[] = [];
     if (link.kind === "new" && link.provider !== null) {
-      const agent = agentFor(link.provider, await startableAgents(client));
+      const agent = agentFor(link.provider, await startableAgents(client, project));
       if (agent === null) notes.push(providerNote(link.provider));
       else {
         command = [...agent.command];
@@ -357,8 +366,11 @@ export function Desktop(props: DesktopProps) {
   };
 
   const cloneDestination = async (repository: PromptLinkRepository) => {
-    const { platform } = await sourcesInfo();
-    const typed = getCloneDestinationPath(getAddProjectInitialQuery(null), getCloneDirectoryName(repository.url));
+    const { platform, add_project_base_directory, ghq_clone_layout } = await sourcesInfo();
+    const typed = getCloneDestinationPath(
+      getAddProjectInitialQuery(add_project_base_directory),
+      getCloneDirectoryPath(repository.url, ghq_clone_layout),
+    );
     return resolveProjectPathForDispatch(typed, null, platform);
   };
 
@@ -496,8 +508,7 @@ export function Desktop(props: DesktopProps) {
             }),
           );
         } else if (item.kind === "session") {
-          const id = String(item.session);
-          if (props.sessions?.some((session) => session.id === id)) props.openSession(id);
+          await openNotification(client, String(item.session), props.revealNotification);
         }
       }
       return;

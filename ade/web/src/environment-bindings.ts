@@ -62,6 +62,7 @@ export type EnvironmentsView_Deserialize = {
   local: LocalView_Deserialize;
   default_environment: string;
   balancing: boolean;
+  remote_only: boolean;
   hosts: HostView_Deserialize[];
   /**  The tailnet's devices as this computer's listener judges them. */
   devices: Device[];
@@ -78,6 +79,7 @@ export type EnvironmentsView_Serialize = {
   local: LocalView_Serialize;
   default_environment: string;
   balancing: boolean;
+  remote_only: boolean;
   hosts: HostView_Serialize[];
   /**  The tailnet's devices as this computer's listener judges them. */
   devices: Device[];

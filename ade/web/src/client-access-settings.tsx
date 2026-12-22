@@ -2,6 +2,7 @@
 // one-time code shown as a link, a QR code and the code itself, and sees and revokes the paired devices
 // (`plans/ade-t3-evidence/client-access.md`). A change that ends live connections is asked about first. A pairing's
 // code lives in this component's state while its dialog is open, and nowhere else in the page.
+import { environmentTailscaleHttps } from "./environment-ipc";
 import { PairedTerminals } from "./paired-terminals";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
@@ -106,7 +107,8 @@ function asked(
   }
 }
 
-export function ClientAccessSettings() {
+export type PairReview = { label: string; scopes: Scope[]; address: string };
+export function ClientAccessSettings({ review, close }: { review?: PairReview; close?: () => void } = {}) {
   const client = useQueryClient();
   const state = useClientAccess();
   const [error, setError] = useState("");
@@ -117,7 +119,23 @@ export function ClientAccessSettings() {
   const [change, setChange] = useState<Asked | null>(null);
   const [changeError, setChangeError] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null);
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [pairing, setPairing] = useState<Pairing | null>(() =>
+    review
+      ? {
+          step: "form",
+          label: review.label,
+          scopes: review.scopes,
+          address: review.address,
+          terminal: false,
+          confirmed: false,
+          error: "",
+        }
+      : null,
+  );
+  const closePairing = () => {
+    setPairing(null);
+    close?.();
+  };
   const [copied, setCopied] = useState<"link" | "code" | null>(null);
   const view = state.data;
 
@@ -137,6 +155,17 @@ export function ClientAccessSettings() {
       setBusy(false);
     }
   };
+  const suggestAddress = async () => {
+    setBusy(true);
+    try {
+      setAddressText(await environmentTailscaleHttps());
+      setError("");
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
   const copy = async (text: string, what: "link" | "code" | null = null) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -148,6 +177,18 @@ export function ClientAccessSettings() {
   };
 
   if (!view) {
+    if (review)
+      return (
+        <Dialog open onOpenChange={(shown) => !shown && closePairing()}>
+          <DialogPopup>
+            <DialogHeader title="Review pairing request" />
+            <DialogBody>
+              {state.isPending ? "Reading client access…" : String(state.error)}
+              <Button onClick={closePairing}>Cancel</Button>
+            </DialogBody>
+          </DialogPopup>
+        </Dialog>
+      );
     return state.isPending ? (
       <p role="status" className="text-sm text-secondary">
         Reading client access…
@@ -232,6 +273,67 @@ export function ClientAccessSettings() {
   };
   const question = change && asked(view, change);
 
+  const pairingDialog = pairing && (
+    <Dialog open onOpenChange={(shown) => !shown && !busy && closePairing()}>
+      <DialogPopup className="w-[32rem] max-w-[94vw]">
+        <DialogHeader
+          title={
+            pairing.step === "form"
+              ? pairing.terminal
+                ? "Create terminal link"
+                : review
+                  ? "Review pairing request"
+                  : "Create pairing link"
+              : "Pair a device"
+          }
+          description={
+            pairing.step === "form"
+              ? "Generate a one-time link that another device can use to pair with this computer as an authorized client."
+              : undefined
+          }
+        />
+        <DialogBody>
+          {pairing.step === "form" ? (
+            <PairingForm
+              view={view}
+              label={pairing.label}
+              scopes={pairing.scopes}
+              requested={!!review}
+              terminal={pairing.terminal}
+              confirmed={pairing.confirmed}
+              onConfirm={(confirmed) => setPairing({ ...pairing, confirmed })}
+              address={pairing.address}
+              busy={busy}
+              error={pairing.error}
+              onLabel={(label) => setPairing({ ...pairing, label })}
+              onScope={(scope, checked) =>
+                setPairing({
+                  ...pairing,
+                  confirmed: false,
+                  scopes: toggleScope(pairing.scopes, scope, checked, view.scopes),
+                })
+              }
+              onPreset={(preset) =>
+                setPairing({ ...pairing, confirmed: false, scopes: presetScopes(view.scopes, preset) })
+              }
+              onAddress={(address) => setPairing({ ...pairing, address, confirmed: false })}
+              onSubmit={() => void createLink(pairing)}
+              onCancel={() => closePairing()}
+            />
+          ) : (
+            <Ticket
+              ticket={pairing.ticket}
+              view={view}
+              copied={copied}
+              onCopy={(what, text) => void copy(text, what)}
+              onDone={() => closePairing()}
+            />
+          )}
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+  if (review) return pairingDialog;
   return (
     <section aria-label="Client access" className="flex flex-col gap-5">
       {error && (
@@ -294,6 +396,7 @@ export function ClientAccessSettings() {
         text={addressText}
         busy={busy}
         onText={setAddressText}
+        onSuggest={() => void suggestAddress()}
         onAdd={() => void run(() => clientAccessAddAddress(addressText)).then((done) => done && setAddressText(""))}
         onRemove={(origin) => {
           setChangeError("");
@@ -386,57 +489,7 @@ export function ClientAccessSettings() {
           </DialogPopup>
         </Dialog>
       )}
-      {pairing && (
-        <Dialog open onOpenChange={(shown) => !shown && !busy && setPairing(null)}>
-          <DialogPopup className="w-[32rem] max-w-[94vw]">
-            <DialogHeader
-              title={
-                pairing.step === "form"
-                  ? pairing.terminal
-                    ? "Create terminal link"
-                    : "Create pairing link"
-                  : "Pair a device"
-              }
-              description={
-                pairing.step === "form"
-                  ? "Generate a one-time link that another device can use to pair with this computer as an authorized client."
-                  : undefined
-              }
-            />
-            <DialogBody>
-              {pairing.step === "form" ? (
-                <PairingForm
-                  view={view}
-                  label={pairing.label}
-                  scopes={pairing.scopes}
-                  terminal={pairing.terminal}
-                  confirmed={pairing.confirmed}
-                  onConfirm={(confirmed) => setPairing({ ...pairing, confirmed })}
-                  address={pairing.address}
-                  busy={busy}
-                  error={pairing.error}
-                  onLabel={(label) => setPairing({ ...pairing, label })}
-                  onScope={(scope, checked) =>
-                    setPairing({ ...pairing, scopes: toggleScope(pairing.scopes, scope, checked, view.scopes) })
-                  }
-                  onPreset={(preset) => setPairing({ ...pairing, scopes: presetScopes(view.scopes, preset) })}
-                  onAddress={(address) => setPairing({ ...pairing, address, confirmed: false })}
-                  onSubmit={() => void createLink(pairing)}
-                  onCancel={() => setPairing(null)}
-                />
-              ) : (
-                <Ticket
-                  ticket={pairing.ticket}
-                  view={view}
-                  copied={copied}
-                  onCopy={(what, text) => void copy(text, what)}
-                  onDone={() => setPairing(null)}
-                />
-              )}
-            </DialogBody>
-          </DialogPopup>
-        </Dialog>
-      )}
+      {pairingDialog}
     </section>
   );
 }
