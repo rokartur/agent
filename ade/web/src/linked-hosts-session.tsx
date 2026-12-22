@@ -5,6 +5,7 @@ import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
+import { useWatchPressure } from "./host-pressure";
 import { openLink } from "./ipc";
 import {
   linkedHostsConnect,
@@ -34,6 +35,7 @@ export function LinkedSessions({ link }: { link: Pick<LinkView, "id" | "label" |
     queryFn: async () => readSessions(await linkedHostsSessions(link.id)),
   });
   const [open, setOpen] = useState<RemoteSession | null>(null);
+  useWatchPressure(link.id, sessions.isSuccess && !open);
   if (open) {
     return (
       <div className="grid gap-2">
@@ -123,6 +125,7 @@ export function LinkedSessionPane({
     },
     [session, link.label],
   );
+  useWatchPressure(link.id, transcript.isSuccess && !stream.closed);
   useLinkedSessionEvents(link.id, session, heard);
   const lines = mergeLines(transcript.data?.lines ?? [], stream.lines);
   const working = stream.working ?? transcript.data?.working ?? false;

@@ -1,3 +1,4 @@
+import { unfold } from "./sidebar-helpers";
 import type { Page } from "@playwright/test";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,7 +105,7 @@ for (const width of [1100, 720] as const)
   });
 
 test("/reload reattaches to the same PID and session after a local exec with a new generation", async ({ shared }) => {
-  const { page, id, server } = await openSource(shared);
+  const { page, id, server } = await openSource(shared, { trustProject: true });
   const { pid, session, managed } = server;
   const before = await managed();
   const generation = before.lines[0]!.generation;
@@ -112,7 +113,30 @@ test("/reload reattaches to the same PID and session after a local exec with a n
   const socket = join(shared.home, ".agents", "serve", pid + ".sock");
   const changedAt = () => statSync(socket, { bigint: true, throwIfNoEntry: false })?.ctimeNs;
   const first = changedAt();
-  await submit(page, "/reload ");
+  const root = join(shared.home, ".agents");
+  const skill = join(root, "skills", "harvest");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: harvest\ndescription: Inspect harvest.\n---\nReview harvest.\n");
+  const plugin = join(root, "plugins", "receipts");
+  mkdirSync(plugin, { recursive: true });
+  copyFileSync("e2e/fixtures/serve-panel.cjs", join(plugin, "panel.cjs"));
+  writeFileSync(
+    join(plugin, "plugin.json"),
+    JSON.stringify({
+      version: "1.0.0",
+      command: [process.execPath, "panel.cjs"],
+      commands: [{ name: "pick", description: "Choose an entry" }],
+    }),
+  );
+  for (const name of ["AGENTS.md", "CLAUDE.md"]) writeFileSync(join(shared.cwd, name), "Instruction 7921 from " + name);
+  const settings = join(root, "settings.json");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), disabled_mcp: ["orchard"] }));
+  writeFileSync(join(root, "mcp.json"), JSON.stringify({ mcpServers: { orchard: { command: "fixture-orchard" } } }));
+  await input(page).fill("An unsent note.");
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByPlaceholder("Run a command...").fill("Restart agent session");
+  await palette.getByRole("option", { name: "Restart agent session" }).click();
   if (process.platform === "win32") {
     await expect(chat(page).getByRole("alert")).toContainText("needs Unix exec");
     return;
@@ -122,6 +146,11 @@ test("/reload reattaches to the same PID and session after a local exec with a n
   await expect(panel.locator("pre")).toHaveText(
     `Restart session ${session} in ${shared.cwd}? Every client will reconnect. Private panels and side chats will close.`,
   );
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(input(page)).toHaveValue("An unsent note.");
+  expect(changedAt()).toBe(first);
+  await submit(page, "/reload ");
   await panel.getByRole("button", { name: "Restart this session", exact: true }).click();
   await expect(panel).toHaveCount(0);
   await expect.poll(() => before.lines.filter((line) => line.reloading)).toHaveLength(1);
@@ -150,6 +179,15 @@ test("/reload reattaches to the same PID and session after a local exec with a n
   expect(shared.model.requests).toHaveLength(2);
   expect(JSON.stringify(shared.model.requests[1]!.messages)).toContain(original);
   expect(server.history().filter((message) => JSON.stringify(message.content).includes(original))).toHaveLength(1);
+  const offered = () =>
+    replay.lines
+      .findLast((event) => event.update?.sessionUpdate === "available_commands_update")
+      ?.update?.availableCommands?.map((row) => row.name);
+  await expect.poll(offered).toEqual(expect.arrayContaining(["pick", "skill:harvest"]));
+  for (const name of ["AGENTS.md", "CLAUDE.md"])
+    expect(shared.model.received("Instruction 7921 from " + name)).toBe(true);
+  await submit(page, "/mcp ");
+  await expect(dialog(page, "/mcp")).toContainText("orchard · disabled · fixture-orchard");
 });
 
 test("a local plugin panel keeps private rows out of chat and dispatches a selection once", async ({ shared }) => {
@@ -218,8 +256,8 @@ async function openMemory(shared: Shared, { trustProject = true, relayWindow = f
   const save = editor.getByRole("button", { name: "Save", exact: true });
   async function select() {
     await submit(page, "/memory ");
-    await panel.getByRole("button", { name: /^Project memory folder/ }).click();
-    await panel.getByRole("button", { name: "MEMORY.md", exact: true }).click();
+    await panel.getByRole("button", { name: /^Project memory folder/ }).press("Enter");
+    await panel.getByRole("button", { name: "MEMORY.md", exact: true }).press("Enter");
   }
   async function discard() {
     await page.keyboard.press("Escape");
@@ -235,6 +273,20 @@ async function openMemory(shared: Shared, { trustProject = true, relayWindow = f
   }
   return { page, file, read, initial, panel, editor, field, save, select, discard, checkPrivacy, relay: source.relay };
 }
+
+test("PKEY-14: Space and Enter switch memory without sending a prompt", async ({ shared }) => {
+  const { page, panel } = await openMemory(shared);
+  for (const [label, key, mode] of [
+    ["Disable memory", "Space", "off"],
+    ["Enable memory", "Enter", "on"],
+  ] as const) {
+    await submit(page, "/memory ");
+    await panel.getByRole("button", { name: label }).press(key);
+    await expect(panel).toContainText("Memory mode " + mode);
+    await panel.getByRole("button", { name: "Done" }).click();
+  }
+  expect(shared.model.requests).toHaveLength(1);
+});
 
 test("/memory only offers the project's files after /trust is confirmed", async ({ shared }) => {
   const { page, file, read, panel, editor, field, select, checkPrivacy } = await openMemory(shared, {
@@ -265,7 +317,7 @@ test("/memory only offers the project's files after /trust is confirmed", async 
   await select();
   await expect(field).toHaveValue("Private journal.\n");
   await field.fill("Private journal 5824.\n");
-  await field.press("ControlOrMeta+s");
+  await field.press("Control+s");
   await expect(editor.getByRole("status")).toHaveText("Saved the memory document.");
   await editor.getByRole("button", { name: "Done" }).click();
   expect(read()).toBe("\uFEFFPrivate journal 5824.\r\n");
@@ -382,6 +434,10 @@ test("/todos changes only the chosen rows and restores saved edits in a fresh CL
   );
   await submit(page, "Make two tasks.");
   await expect(replies(page).last()).toContainText("Two tasks recorded.");
+  const above = page.locator('[data-slot="composer-todos"]');
+  await expect(above.locator("summary")).toContainText("Tasks 0/2");
+  await above.locator("summary").click();
+  await expect(above.locator("li")).toContainText(["Check the invoice", "Write a summary"]);
   const initial = server.history();
   await submit(page, "/todos ");
   const panel = dialog(page, "/todos");
@@ -389,17 +445,26 @@ test("/todos changes only the chosen rows and restores saved edits in a fresh CL
   const second = "#2 · pending · Write a summary";
   await expect(text).toHaveText("Todos · 2\n#1 · pending · Check the invoice\n" + second);
   await capture(page, "todos");
+  const cycle = (id: number) => panel.getByRole("button", { name: "Change status of #" + id });
+  await expect(cycle(1)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(cycle(2)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(cycle(1)).toBeFocused();
   for (const status of ["in_progress", "completed", "pending"]) {
-    await panel.getByRole("button", { name: "Change status of #1" }).click();
+    await page.keyboard.press("Space");
     await expect(text).toHaveText("Todos · 2\n#1 · " + status + " · Check the invoice\n" + second);
   }
-  await panel.getByRole("button", { name: "Delete #1" }).click();
+  await page.keyboard.press("d");
   await expect(text).toHaveText("Todos · 1\n" + second);
   await expect(panel.getByRole("button", { name: /#1$/ })).toHaveCount(0);
   await panel.getByRole("button", { name: "Change status of #2" }).click();
   const remaining = "Todos · 1\n#2 · in_progress · Write a summary";
   await expect(text).toHaveText(remaining);
   await capture(page, "todos-edited");
+  await expect(above.locator("summary")).toContainText("Tasks 0/1");
+  await expect(above.locator("li")).toHaveCount(1);
+  await expect(above.locator("li")).toContainText("Write a summary");
   await panel.getByRole("button", { name: "Done" }).click();
   expect(server.history()).toEqual(initial);
   expect(model.requests).toHaveLength(4);
@@ -466,12 +531,14 @@ test("/todos saves an edit even when the CLI stops before the next prompt", asyn
   expect(shared.model.requests).toHaveLength(3);
 });
 
-test("/tasks inspects and stops a running background terminal after a real permission decision", async ({ shared }) => {
+test("CHAT-62 BAR-29 /tasks inspects and stops a running background terminal after a real permission decision", async ({
+  shared,
+}) => {
   const { app, page } = await openSource(shared);
   const { cwd, model } = shared;
   copyFileSync("e2e/fixtures/serve-report.cjs", join(cwd, "report.cjs"));
   const runner = process.execPath.replaceAll("\\", "/").replaceAll("'", "'\\''");
-  const command = `'${runner}' report.cjs`;
+  const command = `'${runner}' -e 'console.log("report-row ".repeat(1100));require("./report.cjs")'`;
   model.replies.push(
     {
       tool: { id: "local-job", name: "Bash", input: { command, description: "Local report", run_in_background: true } },
@@ -487,6 +554,10 @@ test("/tasks inspects and stops a running background terminal after a real permi
   await allow.click();
   await expect(replies(page).last()).toContainText("Report started.");
   await expect.poll(() => existsSync(pidFile)).toBe(true);
+  await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
+  await expect(chat(page).locator("[data-status-line]")).toHaveText("Waiting for background work");
+  const thread = await chat(page).getAttribute("data-thread");
+  await expect(page.locator(`[data-session="${thread}"]`)).toHaveAttribute("data-section", "working");
   const pid = Number(readFileSync(pidFile, "utf8"));
   expect(Number.isInteger(pid) && pid > 1).toBe(true);
   const running = () => {
@@ -501,19 +572,34 @@ test("/tasks inspects and stops a running background terminal after a real permi
   const panel = dialog(page, "/tasks");
   const text = panel.locator("pre");
   await expect(text).toHaveText("bt-1 · running · Local report");
-  await panel.getByRole("button", { name: "View terminal bt-1" }).click();
+  await expect(panel.getByRole("group", { name: "Terminal bt-1" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(text).toContainText("first-line");
   await expect(text).not.toContainText("second-line");
+  await expect(text).toBeFocused();
+  const top = () => text.evaluate((el) => el.scrollTop);
+  for (const [up, down] of [
+    ["ArrowUp", "ArrowDown"],
+    ["PageUp", "PageDown"],
+  ] as const) {
+    const bottom = await top();
+    await page.keyboard.press(up);
+    await expect.poll(top).toBeLessThan(bottom);
+    await page.keyboard.press(down);
+    await expect.poll(top).toBe(bottom);
+  }
   writeFileSync(join(cwd, "refresh"), "");
   await expect.poll(() => existsSync(join(cwd, "printed"))).toBe(true);
   await panel.getByRole("button", { name: "Refresh" }).click();
   await expect(text).toContainText("first-line\nsecond-line");
-  await panel.getByRole("button", { name: "Back to tasks" }).click();
+  await page.keyboard.press("Escape");
   const stop = panel.getByRole("button", { name: "Stop bt-1" });
   await expect(stop).toBeVisible();
   expect(running()).toBe(true);
   expect(model.requests).toHaveLength(3);
-  await stop.click();
+  await panel.getByRole("button", { name: "View terminal bt-1" }).click();
+  await expect(text).toBeFocused();
+  await page.keyboard.press("x");
   // Windows stops the whole Job Object. On Unix we can also observe SIGTERM before the process exits.
   if (process.platform !== "win32") await expect.poll(() => existsSync(join(cwd, "stopped"))).toBe(true);
   await expect(text).toHaveText("bt-1 · killed · Local report");
@@ -540,7 +626,15 @@ test("/memory approves only the reviewed instruction file and forgets the approv
   writeFileSync(parent, "@../external.md");
   // Keep the project trusted across both processes. Only approval for this particular import must expire.
   const settings = join(home, ".agents", "settings.json");
-  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), trusted_projects: [cwd] }));
+  // The start-up question about imports outside the project is answered no: this is about approving one of them.
+  writeFileSync(
+    settings,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(settings, "utf8")),
+      trusted_projects: [cwd],
+      external_imports: { [cwd]: false },
+    }),
+  );
   const { app, page, server, id } = await openSource(shared);
   const observer = await server.watch(undefined, ["events", "session_controls", "memory_documents"]);
   const panel = dialog(page, "/memory");
@@ -580,7 +674,7 @@ test("/memory approves only the reviewed instruction file and forgets the approv
   await done.click();
   writeFileSync(target, approved);
   await review(page);
-  await allow.click();
+  await allow.press("a");
   await expect(panel).toContainText("Import allowed for this workspace until the session process exits.");
   await done.click();
   expect(model.requests).toHaveLength(2);
@@ -892,6 +986,8 @@ test("Mark all read clears a background turn but keeps a pending request active 
   await submit(page, "Ask about the file.");
   const reject = chat(page).getByRole("button", { name: "Reject", exact: true });
   await expect(reject).toBeVisible();
+  // Reordering puts the finished row under the pointer. Hovering it replaces Done with Settle.
+  await reject.hover();
   release();
   await expect.poll(() => unread(copy)).toBe(true);
   await expect(selected(copy).getByRole("img", { name: "Done" })).toBeVisible();
@@ -1045,4 +1141,75 @@ test("SES-24: a reconnected client or a new turn invalidates a reviewed permissi
     await expect(picker).toHaveAccessibleName(/^Mode: ask$/i);
   }
   expect(shared.model.requests).toHaveLength(2);
+});
+
+test("WIN-107: a missing choice or an in-flight turn leaves the current mode unchanged", async ({ shared }) => {
+  const { page, id } = await openSource(shared);
+  const picker = chat(page).getByRole("button", { name: /^Mode:/ });
+  const denied = async (value: string, reason: string) => {
+    const option = await modeOption(page, id);
+    expect(option.current).toBe("ask");
+    const refusal = await invoke(page, "set_option", { id, option, value, confirmed: true }).then(
+      () => null,
+      (error: unknown) => String(error),
+    );
+    expect(refusal).toContain(reason);
+    expect((await modeOption(page, id)).current).toBe("ask");
+    await expect(picker).toHaveAccessibleName(/^Mode: ask$/i);
+  };
+  await denied("missing-mode", "The agent did not offer this value");
+  const release = shared.model.pause({ text: "Working in ask mode." });
+  try {
+    await submit(page, "Hold the current turn.");
+    await expect(replies(page).last()).toContainText("Working in ask mode.");
+    await denied("full-access", "Wait for the current turn to finish");
+  } finally {
+    release();
+  }
+  await expect.poll(() => invoke(page, "working")).toBe(false);
+  await expect(picker).toHaveAccessibleName(/^Mode: ask$/i);
+});
+
+test("TOOL-15: TaskOutput lists jobs, returns on timeout, and waits for both output tails", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const { model, cwd } = shared;
+  const runner = process.execPath.replaceAll("\\", "/").replaceAll("'", "'\\''");
+  writeFileSync(
+    join(cwd, "tail-job.cjs"),
+    `
+    const fs = require("node:fs");
+    console.log("first-row");
+    const timer=setInterval(()=>{
+      if(fs.existsSync("finish-job")){
+        clearInterval(timer);
+        console.log("final-report");
+        console.error("final-diagnostic");
+      }
+    },25);
+    setTimeout(()=>process.exit(1),20000).unref();
+  `,
+  );
+  const task = (id: string, input: Record<string, unknown>) => ({ tool: { id, name: "TaskOutput", input } });
+  model.replies.push(
+    {
+      tool: {
+        id: "run",
+        name: "Bash",
+        input: { command: "'" + runner + "' tail-job.cjs", description: "Tail report", run_in_background: true },
+      },
+    },
+    task("list", {}),
+    task("short", { task_id: "bt-1", block: true, timeout: 100 }),
+    task("long", { task_id: "bt-1", block: true, timeout: 12000 }),
+    { text: "Collected report." },
+  );
+  await submit(page, "Run the report and collect its output.");
+  await chat(page).getByRole("button", { name: "Allow once" }).click();
+  const last = (i: number) => JSON.stringify(model.requests[i]?.messages.at(-1) ?? "");
+  await expect.poll(() => last(3)).toMatch(/bt-1.*running.*Tail report.*pid [0-9]+.*exit -.*stdout.*stderr/);
+  await expect.poll(() => last(4)).toContain("Still running");
+  writeFileSync(join(cwd, "finish-job"), "done");
+  await expect.poll(() => last(5)).toContain("final-diagnostic");
+  expect(last(5)).toMatch(/bt-1.*done.*exit 0.*first-row.*final-report/);
+  await expect(replies(page).last()).toContainText("Collected report.");
 });

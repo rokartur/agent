@@ -7,7 +7,7 @@
 //! a layout and alone.
 
 use super::job::{self, Control, Created, Event, Failure, Log, Stage, Stop, WorktreeInfo};
-use super::plan::{check_start_ref, discover_repos};
+use super::plan::{attached_folders, check_start_ref, layout_relative, project_repos};
 use super::*;
 
 /// One repository's worktree inside a layout.
@@ -83,11 +83,14 @@ pub(super) fn base_ref(repo: &Path, base: &str) -> Result<String, String> {
 /// each starting from `base` where it has that ref and from its own default where it does not.
 pub fn create(root: &Path, selection: Selection<'_>, layers: &Layers, control: &Control, log: &mut Log, emit: &mut dyn FnMut(Event)) -> Result<Layout, Stop> {
     let Selection { project, selected, base, id } = selection;
-    let known = discover_repos(project).map_err(|error| failed(Stage::Validate, error))?;
+    let known = project_repos(project, layers).map_err(|error| failed(Stage::Validate, error))?;
     let repos = selected_repositories(&known, selected, project).map_err(|err| failed(Stage::Validate, err))?;
     let folder = layout_path(root, project, id);
     if folder.symlink_metadata().is_ok() {
         return Err(failed(Stage::Validate, format!("{} already exists; Agent does not share a worktree between sessions.", folder.display())));
+    }
+    if let Some(text) = custom::checked(root, project, layers, custom::CREATE).map_err(|why| failed(Stage::Validate, why))? {
+        return custom_create(project, &folder, &repos, base, id, &text, control).map_err(|why| failed(Stage::Worktree, why));
     }
     let mut made: Vec<(String, Created)> = Vec::new();
     let undo_all = |made: &[(String, Created)]| {
@@ -101,10 +104,12 @@ pub fn create(root: &Path, selection: Selection<'_>, layers: &Layers, control: &
         let _ = std::fs::remove_dir(&folder);
     };
     for repo in &repos {
-        let rel = repo.strip_prefix(project).unwrap_or(repo).to_string_lossy().into_owned();
-        let start = base_ref(repo, base).map_err(|error| failed(Stage::Validate, error))?;
+        let rel = layout_relative(project, repo).map_err(|error| failed(Stage::Validate, error))?.to_string_lossy().into_owned();
+        let start = super::plan::preferred_base(repo, base_ref(repo, base).map_err(|error| failed(Stage::Validate, error))?, layers);
         emit(Event::Step { text: format!("{rel}: starting from {start}") });
         let creation = Creation { repo: repo.clone(), path: folder.join(&rel), name: id.to_string(), start_from: start };
+        let external = control.for_review();
+        let control = if repo.starts_with(project) { control } else { &external };
         match job::run(&creation, root, layers, None, control, log, emit) {
             Ok(created) => made.push((rel, created)),
             Err(stop) => {
@@ -122,7 +127,22 @@ pub fn create(root: &Path, selection: Selection<'_>, layers: &Layers, control: &
     let mut links = Vec::new();
     let mut warnings = Vec::new();
     let every_repo: Vec<PathBuf> = known.iter().map(|choice| PathBuf::from(&choice.path)).collect();
-    if let Err(error) = link_the_rest(project, &folder, &every_repo, &mut links, &mut warnings) {
+    let mut add_links = || -> Result<(), String> {
+        if !project.join(".git").exists() {
+            let local: Vec<_> = every_repo.iter().filter(|dir| dir.starts_with(project)).cloned().collect();
+            link_the_rest(project, &folder, &local, &mut links, &mut warnings)?;
+        }
+        for dir in attached_folders(project, layers) {
+            if dir.starts_with(project) || dir.join(".git").exists() || folder.starts_with(&dir) {
+                continue;
+            }
+            let name = layout_relative(project, &dir)?;
+            link(&dir, &folder.join(&name))?;
+            links.push(name.to_string_lossy().into_owned());
+        }
+        Ok(())
+    };
+    if let Err(error) = add_links() {
         undo_all(&made);
         return Err(failed(Stage::Link, format!("{error}\nThe worktrees were removed again; nothing is left behind.")));
     }
@@ -132,6 +152,105 @@ pub fn create(root: &Path, selection: Selection<'_>, layers: &Layers, control: &
         links,
         warnings,
     })
+}
+
+/// A single project command creates all selected worktrees. Never adopt a clone
+/// or a pre-existing branch, including when a later checkout in the list fails.
+fn custom_create(project: &Path, folder: &Path, repos: &[PathBuf], base: &str, id: &str, text: &str, control: &Control) -> Result<Layout, String> {
+    if !control.layout_allowed() {
+        return Err("Project layout commands require Full access.".into());
+    }
+    let branch = format!("ade/{id}");
+    if let Some(reason) = super::plan::branch_rule(&branch) {
+        return Err(reason);
+    }
+    let mut expected = Vec::new();
+    for repo in repos {
+        let rel = layout_relative(project, repo)?;
+        if rel.to_string_lossy().contains(['\n', '\r']) {
+            return Err("Repository paths cannot contain line breaks.".into());
+        }
+        if git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok() {
+            return Err(format!("The branch {branch} already exists in {}.", repo.display()));
+        }
+        let start_from = base_ref(repo, base)?;
+        let commit = git(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{start_from}^{{commit}}")])?;
+        expected.push((rel.to_string_lossy().into_owned(), Worktree { repo: repo.clone(), path: folder.join(rel), branch: branch.clone(), base: commit, start_from }));
+    }
+    let names = expected.iter().map(|(rel, _)| rel.as_str()).collect::<Vec<_>>().join("\n");
+    let parent = folder.parent().ok_or("Missing parent for layout.")?;
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let location = parent.canonicalize().map_err(|error| error.to_string())?.join(id);
+    let result = custom::execute(text, project, folder, &branch, base, &names, Some(control.cancellation()));
+    let valid = |(rel, tree): &(String, Worktree)| -> Result<(), String> {
+        if !tree.path.canonicalize().is_ok_and(|path| path == location.join(rel)) {
+            return Err(format!("Expected a linked worktree in {}.", tree.path.display()));
+        }
+        custom::validate(tree)
+    };
+    let done = result.and_then(|()| expected.iter().try_for_each(valid)).and_then(|()| {
+        let _writing = writing();
+        for (_, tree) in &expected {
+            git(&tree.repo, &["config", &format!("branch.{branch}.{BASE_KEY}"), &tree.base])?;
+            git(&tree.repo, &["config", &format!("branch.{branch}.{START_KEY}"), &tree.start_from])?;
+        }
+        Ok(())
+    });
+    if let Err(mut why) = done {
+        for entry in expected.iter().rev() {
+            if valid(entry).is_ok()
+                && let Err(note) = job::undo(&entry.1, None, true)
+            {
+                why.push_str(&format!(" {note}"))
+            }
+        }
+        let _ = std::fs::remove_dir(folder);
+        if folder.exists() {
+            why.push_str(&format!(" Review remaining files in {}.", folder.display()))
+        }
+        return Err(why);
+    }
+    Ok(Layout {
+        root: folder.to_string_lossy().into_owned(),
+        repos: expected.into_iter().map(|(rel, tree)| LayoutRepo { rel, worktree: WorktreeInfo::from(&tree), setup_failure: None }).collect(),
+        links: Vec::new(),
+        warnings: Vec::new(),
+    })
+}
+
+/// Run the parent command only after the actual layout and its risks have been checked.
+pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, confirmed: &[String], layers: &Layers) -> Result<Discard, String> {
+    let risk = at_risk_of(layout)?;
+    if risk.iter().any(|entry| !confirmed.contains(entry)) {
+        return Ok(Discard::Confirm(risk));
+    }
+    if let Some(text) = custom::checked(root, project, layers, custom::REMOVE)? {
+        let first = layout.repos.first().ok_or("No linked worktrees.")?;
+        let names = layout.repos.iter().map(|entry| entry.rel.as_str()).collect::<Vec<_>>().join("\n");
+        let folder = Path::new(&layout.root);
+        let original = folder.canonicalize().map_err(|error| error.to_string())?;
+        custom::execute(&text, project, folder, &first.worktree.branch, &first.worktree.start_from, &names, None)?;
+        if !folder.exists() {
+            return Ok(Discard::Removed(None));
+        }
+        if !folder.symlink_metadata().is_ok_and(|info| info.is_dir()) || !folder.canonicalize().is_ok_and(|path| path == original) {
+            return Err("The layout folder changed. Review it before continuing.".into());
+        }
+        let mut remaining = layout.clone();
+        remaining.repos.retain(|entry| Path::new(&entry.worktree.path).exists());
+        for entry in &remaining.repos {
+            let now = Worktree::of(Path::new(&entry.worktree.path))?;
+            if !now.path.canonicalize().is_ok_and(|path| path == original.join(&entry.rel))
+                || !now.made_by_ade()
+                || now.branch != entry.worktree.branch
+                || !same_dir(&now.repo, Path::new(&entry.worktree.repo))
+            {
+                return Err("The layout changed during removal. Review it before continuing.".into());
+            }
+        }
+        return discard_layout(root, &remaining, confirmed, layers);
+    }
+    discard_layout(root, layout, confirmed, layers)
 }
 
 /// Links what the project folder holds besides its repositories into `folder`: top-level entries as one link each, and
@@ -145,7 +264,10 @@ fn link_the_rest(project: &Path, folder: &Path, repos: &[PathBuf], links: &mut V
         for entry in std::fs::read_dir(from).map_err(|error| format!("Cannot read {}: {error}", from.display()))?.flatten() {
             let name = entry.file_name();
             let path = entry.path();
-            if name.to_string_lossy().starts_with('.') || repos.contains(&path) || (holds_repo(&path) && prefix.is_empty()) || folder.starts_with(&path) {
+            // Ignored repositories, linked worktrees and submodules are excluded
+            // from discovery as well. Never expose their main files via a link.
+            if path.join(".git").symlink_metadata().is_ok() || name.to_string_lossy().starts_with('.') || repos.contains(&path) || (holds_repo(&path) && prefix.is_empty()) || folder.starts_with(&path)
+            {
                 continue;
             }
             let target = to.join(&name);
@@ -189,13 +311,23 @@ fn link(source: &Path, link: &Path) -> Result<(), String> {
 /// The layout in `folder` as it is on disk: for each repository of `project`, its worktrees under `folder` that Agent
 /// made. The page names the folder; nothing else it says is believed. Only a folder under `<root>/worktrees/<project>`.
 pub fn load(root: &Path, project: &Path, folder: &Path) -> Result<Layout, String> {
-    if !folder.starts_with(worktrees_of(root, project)) || folder.components().any(|part| matches!(part, std::path::Component::ParentDir)) || !folder.is_dir() {
+    load_with_layers(root, project, folder, &Layers::default())
+}
+
+pub fn load_with_layers(root: &Path, project: &Path, folder: &Path, layers: &Layers) -> Result<Layout, String> {
+    if !managed_worktree_folder(root, project, folder) || folder.components().any(|part| matches!(part, std::path::Component::ParentDir)) || !folder.is_dir() {
         return Err(format!("{} is not a layout folder of {}.", folder.display(), project.display()));
     }
     let inside = folder.canonicalize().map_err(|error| format!("Cannot read {}: {error}", folder.display()))?;
     let mut repos = Vec::new();
-    for choice in discover_repos(project)? {
-        for listed in super::plan::list_worktrees(Path::new(&choice.path))? {
+    let mut roots: Vec<PathBuf> = project_repos(project, layers)?.into_iter().map(|choice| PathBuf::from(choice.path)).collect();
+    for dir in layers.project["previousAttachedFolders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from) {
+        if !roots.contains(&dir) && dir.canonicalize().is_ok_and(|real| real == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
+            roots.push(dir);
+        }
+    }
+    for repo in roots {
+        for listed in super::plan::list_worktrees(&repo)? {
             let Ok(real) = listed.path.canonicalize() else { continue };
             let Ok(rel) = real.strip_prefix(&inside) else { continue };
             if let Ok(worktree) = Worktree::of(&listed.path)
@@ -287,6 +419,31 @@ mod tests {
         create(&folder.join("app"), Selection { project: folder, selected: &paths, base, id }, &Layers::default(), &Control::default(), &mut Log::none(), &mut |_| {})
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn project_layout_uses_one_command_checks_each_checkout_and_rechecks_removal() {
+        let folder = folder_with_repos("wt-custom-layout", &["api", "web"]);
+        let root = folder.join("app");
+        let text = r#"set -e
+echo once >> count
+for repo in $T3_WORKTREE_REPOSITORIES; do
+git -C "$repo" worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/$repo" "$T3_WORKTREE_BASE"
+done"#;
+        let remove = "echo removed > removed";
+        std::fs::write(folder.join("t3.json"), serde_json::json!({"worktreeLayout":{"create":text,"remove":remove}}).to_string()).unwrap();
+        assert!(make(&folder, &["api", "web"], "main", "s1").is_err());
+        assert!(!folder.join("count").exists());
+        custom::allow(&root, &folder, custom::CREATE, text).unwrap();
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join("count")).unwrap(), "once\n");
+        assert_eq!(layout.repos.len(), 2);
+        let discard = || discard_project_layout(&root, &folder, &layout, &[], &Layers::default());
+        assert!(discard().is_err());
+        custom::allow(&root, &folder, custom::REMOVE, remove).unwrap();
+        assert!(matches!(discard().unwrap(), Discard::Removed(_)));
+        assert!(folder.join("removed").exists());
+        assert!(!Path::new(&layout.root).exists());
+    }
     // WT-30
     #[test]
     fn a_layout_has_a_worktree_of_each_chosen_repository_on_the_same_branch_name() {
@@ -355,6 +512,8 @@ mod tests {
         std::fs::write(folder.join("scripts/build.sh"), "x").unwrap();
         std::fs::write(folder.join("packages/shared.json"), "{}").unwrap();
         std::fs::write(folder.join(".secret"), "hidden").unwrap();
+        std::fs::create_dir_all(folder.join("checkout")).unwrap();
+        std::fs::write(folder.join("checkout/.git"), "gitdir: redirected").unwrap();
         std::os::unix::fs::symlink(&outside, folder.join("escape")).unwrap();
         let layout = make(&folder, &["api", "packages/ui"], "main", "s1").unwrap();
         let root = PathBuf::from(&layout.root);
@@ -366,7 +525,7 @@ mod tests {
         assert!(root.join("README.md").symlink_metadata().unwrap().file_type().is_symlink());
         assert!(root.join("packages").is_dir() && !root.join("packages").symlink_metadata().unwrap().file_type().is_symlink(), "packages holds a repository, so it is a real folder");
         assert!(root.join("packages/ui/f").exists() && root.join("scripts/build.sh").exists());
-        assert!(!root.join(".secret").exists() && !root.join("escape").exists());
+        assert!(!root.join(".secret").exists() && !root.join("escape").exists() && !root.join("checkout").exists());
         assert!(layout.warnings.iter().any(|warning| warning.contains("escape leads outside")), "{:?}", layout.warnings);
         // Editing through a link edits the project's own file: that is what a link is.
         std::fs::write(root.join("README.md"), "edited\n").unwrap();

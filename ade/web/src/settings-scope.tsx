@@ -79,7 +79,7 @@ export function SettingInheritance({
   /** Drops the project's own value, so this device's applies again. */
   resetOverride?: () => void;
   /** Shows the row at the project's scope. */
-  openProject?: () => void;
+  openProject?: (path?: string) => void;
 }) {
   const t = useTranslation();
   const summary = t(inheritance.message.source, inheritance.message.values);
@@ -128,9 +128,14 @@ export function SettingInheritance({
             </div>
             <ul className="settings-inheritance-projects">
               {overriddenBy.map((entry) => (
-                <li key={entry.project}>
+                <li key={entry.path ?? entry.project}>
                   {openProject ? (
-                    <button type="button" className="settings-link" onClick={openProject}>
+                    <button
+                      type="button"
+                      className="settings-link"
+                      title={entry.path}
+                      onClick={() => openProject(entry.path)}
+                    >
                       {entry.project}
                     </button>
                   ) : (

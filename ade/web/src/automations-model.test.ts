@@ -366,6 +366,9 @@ describe("workflows and addresses", () => {
   test("a name becomes the file a new workflow is saved as", () => {
     expect(workflowFileName("Nightly triage")).toBe("nightly-triage.js");
     expect(workflowFileName(" review.js ")).toBe("review.js");
+    expect(workflowFileName(" Nightly triage.TS ")).toBe("nightly-triage.ts");
+    expect(workflowTemplate("Nightly triage.ts")).toContain("export default workflow(");
+    expect(workflowFileName(".ts")).toBe("");
     expect(workflowFileName("../../etc/passwd")).toBe("etc-passwd.js");
     expect(workflowFileName(".hidden")).toBe("hidden.js");
     expect(workflowFileName(" ./- ")).toBe("");

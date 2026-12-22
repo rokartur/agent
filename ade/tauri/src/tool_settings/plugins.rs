@@ -109,6 +109,9 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
     if !json["command"].as_array().is_some_and(|command| command.iter().any(Value::is_string)) {
         return Err("`command` needs at least the program to run.".into());
     }
+    if json["providers"].as_array().into_iter().flatten().any(|entry| !entry["name"].is_string() || entry["type"] != "usagefleet") {
+        return Err(r#"every entry in `providers` needs a `name` and the `type` "usagefleet"."#.into());
+    }
     let names = |key: &str| -> Vec<String> { json[key].as_array().into_iter().flatten().filter_map(|entry| entry["name"].as_str().map(String::from)).collect() };
     let settings: Vec<Value> = json["settings"].as_array().cloned().unwrap_or_default();
     if settings.iter().any(|entry| !entry["key"].is_string() || !(entry["default"].is_boolean() || entry["default"].is_string())) {

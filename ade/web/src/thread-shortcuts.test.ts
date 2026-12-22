@@ -39,3 +39,21 @@ test("Ctrl+Tab keeps the single-thread workspace's most recent tab and Ctrl+Shif
   expect(switchTab(true, false)).toBe("ade::NextThread");
   expect(switchTab(true, true)).toBe("ade::PreviousThread");
 });
+
+test("numbered thread jumps stay on the desktop outside model selection unless explicitly rebound", () => {
+  function digit(slot: number, desktop: boolean, picker: boolean, config: string | null = null) {
+    const { rules } = keyState(config, { ...RULE_CONTEXT, mac: true });
+    return winnerOf(
+      rules,
+      (r) => r.stroke.key === String(slot) && r.stroke.meta,
+      (name) => (name === "isDesktop" ? desktop : name === "modelPickerOpen" && picker),
+    )?.command;
+  }
+  for (let i = 1; i <= 9; i++) {
+    expect(digit(i, true, false)).toBe("ade::JumpThread" + i);
+    expect(digit(i, false, false)).toBeUndefined();
+    expect(digit(i, true, true)).not.toBe("ade::JumpThread" + i);
+    const config = JSON.stringify([{ key: "mod+" + i, command: "thread.jump." + i, when: "isWeb || !isDesktop" }]);
+    expect(digit(i, false, false, config)).toBe("ade::JumpThread" + i);
+  }
+});

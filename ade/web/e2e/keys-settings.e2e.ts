@@ -89,6 +89,17 @@ test("a key recorded in Settings is saved in gpui's words, works on the next pre
   await expect(key).toHaveAccessibleName(named("⌘B", "Ctrl+B"));
   await expect(row.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
 
+  // CFG-10. Neither cancellation key should be bound or dismiss the settings sheet.
+  for (const cancel of ["Escape", "Backspace"]) {
+    await key.click();
+    await expect(key).toHaveText("Press shortcut");
+    await app.page.keyboard.press(cancel);
+    await expect(settings).toBeVisible();
+    await expect(key).toHaveAccessibleName(named("⌘B", "Ctrl+B"));
+    await expect(row.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    expect(saved(file)).toBeNull();
+  }
+
   // A key another command has is drafted with T3 Code's warning, and nothing is written until Save.
   await key.click();
   await expect(key).toHaveText("Press shortcut");

@@ -1,0 +1,208 @@
+import { Button } from "@rokartur/ui/button";
+import { Input } from "@rokartur/ui/input";
+import { useQueryClient } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
+import { msg } from "./internationalization";
+import type { SettingsSectionDefinition } from "./settings-sections";
+
+type Settings = { enabled: boolean; locked: boolean; mode: string };
+const call = (action: string, fields: Record<string, string> = {}) =>
+  invoke<Settings>("secret_provider", { request: { action, ...fields } });
+let current: Settings | undefined;
+export async function secretSettingsSection(): Promise<SettingsSectionDefinition[]> {
+  current = await call("read").catch(() => undefined);
+  if (!current?.enabled) return [];
+  return [
+    {
+      id: "secrets",
+      group: "agents",
+      scope: "device",
+      icon: "key-round",
+      after: "providers",
+      title: msg("Secrets"),
+      search: [
+        {
+          id: "secret-providers",
+          title: msg("Secret providers"),
+          searchTerms: ["1Password", "op://", "Service Account", "Connect"],
+        },
+        { id: "secret-providers-add", title: msg("Add secret provider"), searchTerms: ["1Password CLI"] },
+      ],
+      render: () => <Secrets />,
+    },
+  ];
+}
+const options = [
+  ["desktop", "1Password CLI", "Unlock the desktop app and enable CLI integration."],
+  ["service", "Service Account", "Set OP_SERVICE_ACCOUNT_TOKEN in the environment that starts Agent."],
+  ["connect", "1Password Connect", "Set OP_CONNECT_HOST and OP_CONNECT_TOKEN in the environment that starts Agent."],
+] as const;
+function Secrets() {
+  const [active, setActive] = useState(current?.mode ?? "");
+  const [selected, select] = useState(active || "desktop");
+  const [reference, setReference] = useState("");
+  const [pending, setPending] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState("");
+  const client = useQueryClient();
+  async function update(remove: boolean) {
+    setPending(true);
+    setError("");
+    try {
+      current = await call(remove ? "remove" : "save", remove ? {} : { mode: selected });
+      setActive(current.mode);
+      setReference("");
+      setConfirm(false);
+      await Promise.all(
+        [
+          "text-generators",
+          "providers",
+          "provider-status",
+          "grok-connection",
+          "opencode-connection",
+          "forge-settings",
+        ].map((k) => client.invalidateQueries({ queryKey: [k] })),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section id="secret-providers" className="space-y-3">
+      <h2 className="text-sm font-medium">1Password</h2>
+      <p className="text-xs text-secondary">
+        Install the 1Password CLI on this device. All three connections use op. Agent saves the connection type and
+        references. Keep service tokens outside Agent.
+      </p>
+      {current?.locked ? (
+        <p>Secret providers are managed on this device.</p>
+      ) : (
+        <>
+          <fieldset disabled={pending} className="space-y-2" id="secret-providers-add">
+            <legend className="text-sm font-medium">Connection on this device</legend>
+            {options.map(([id, label, description]) => (
+              <label key={id} className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="onepassword"
+                  value={id}
+                  checked={selected === id}
+                  onChange={() => {
+                    select(id);
+                    setConfirm(false);
+                  }}
+                />
+                <span>
+                  {label}
+                  <span className="block text-xs text-secondary">{description}</span>
+                </span>
+              </label>
+            ))}
+            <div className="flex gap-2">
+              <Button size="sm" disabled={active === selected} onClick={() => void update(false)}>
+                {active ? "Save connection" : "Add 1Password"}
+              </Button>
+              {active && (
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
+                  Remove 1Password
+                </Button>
+              )}
+            </div>
+            {confirm && (
+              <div className="space-y-2">
+                <p role="alert">
+                  Clear 1Password references from device agent variables, accounts, text generators, source control and
+                  issue trackers? Vault items, project overrides and existing sessions stay unchanged.
+                </p>
+                <Button size="sm" onClick={() => void update(true)}>
+                  Remove and clear references
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+                  Cancel
+                </Button>
+              </div>
+            )}
+          </fieldset>
+          {active && (
+            <div className="space-y-2" key={active}>
+              <p role="status">Active connection · {options.find(([id]) => id === active)?.[1]}</p>
+              <Input
+                label="1Password reference"
+                placeholder="op://vault/item/field"
+                autoComplete="off"
+                spellCheck={false}
+                value={reference}
+                onChange={(event) => setReference(event.target.value)}
+              />
+              <Verify key={reference} value={reference} />
+            </div>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </>
+      )}
+    </section>
+  );
+}
+function Verify({ value }: { value: string }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [passed, setPassed] = useState(false);
+  async function perform(action: "check" | "unlock") {
+    setPending(true);
+    setPassed(false);
+    setError("");
+    try {
+      await call(action, action === "check" ? { reference: value } : {});
+      setPassed(action === "check");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        disabled={!value.startsWith("op://") || pending}
+        onClick={() => void perform("check")}
+      >
+        {pending ? "Checking…" : "Check reference"}
+      </Button>
+      {passed && <span role="status">Reference verified</span>}
+      {error && <span role="alert">{error}</span>}
+      {error && current?.mode === "desktop" && (
+        <Button type="button" variant="ghost" size="sm" onClick={() => void perform("unlock")}>
+          Open 1Password to unlock
+        </Button>
+      )}
+    </div>
+  );
+}
+export function SecretSource({
+  value,
+  set,
+  disabled = false,
+  onlyReferences = false,
+}: {
+  value: string;
+  set: (value: string) => void;
+  disabled?: boolean;
+  onlyReferences?: boolean;
+}) {
+  if (!current?.enabled || !current.mode || current.locked) return null;
+  const reference = value.startsWith("op://");
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => set(reference ? "" : "op://")}>
+        {reference ? (onlyReferences ? "Use Keychain" : "Use value") : "Use 1Password"}
+      </Button>
+      {reference && !disabled && <Verify key={value} value={value} />}
+    </div>
+  );
+}

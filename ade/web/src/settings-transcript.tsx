@@ -116,10 +116,40 @@ export function ResponseStreamingSettings() {
  */
 export function TranscriptAppearanceSettings() {
   const t = useTranslation();
-  const { math, wordWrap } = useDevicePreferences();
+  const { math, wordWrap, effortDisplay } = useDevicePreferences();
   return (
     <SettingsSection title={t("Messages")} hideTitle>
       <SettingsGroup>
+        <SettingsRow
+          id="effort-display"
+          title={t("Effort display")}
+          description={t("Show reasoning effort in the composer as a label or bars.")}
+          reset={
+            effortDisplay !== DEFAULT_DEVICE_PREFERENCES.effortDisplay ? (
+              <SettingResetButton
+                label={t("Reset effort display to default")}
+                onReset={() => devicePreferences.reset(["effortDisplay"])}
+              />
+            ) : undefined
+          }
+          control={
+            <SelectRoot
+              label={t("Effort display")}
+              options={[
+                { value: "label", label: t("Label") },
+                { value: "bars", label: t("Bars") },
+              ]}
+              value={effortDisplay}
+              onValueChange={(value) => devicePreferences.set({ effortDisplay: value === "bars" ? "bars" : "label" })}
+            >
+              <SelectLabel className="sr-only" />
+              <SelectControl>
+                <SelectTrigger />
+                <SelectPopup />
+              </SelectControl>
+            </SelectRoot>
+          }
+        />
         <SettingsRow
           id={MATH_ROW}
           title={t("Render math")}
@@ -164,5 +194,169 @@ export function TranscriptAppearanceSettings() {
         />
       </SettingsGroup>
     </SettingsSection>
+  );
+}
+
+/** A reset follows the current project's Enter sends setting again. */
+export function ComposerSettings({ enterSends }: { enterSends: boolean }) {
+  const t = useTranslation();
+  const {
+    sendShortcut,
+    followUpBehavior,
+    followUpOverride,
+    composerRichTextEnabled,
+    showSkillsInSlashMenu,
+    resizeImageAttachments,
+  } = useDevicePreferences();
+  const modifier = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac") ? "⌘" : "Ctrl";
+  const shortcut = sendShortcut ?? (enterSends ? "enter" : "mod-enter");
+  const alternate =
+    shortcut === "mod-enter-multiline"
+      ? t(
+          "Press {modifier} + Enter for single-line prompts or {modifier} + Shift + Enter for multiline prompts to do the opposite for one message.",
+          { modifier },
+        )
+      : t("Press {keys} to do the opposite for one message.", {
+          keys: modifier + (shortcut === "enter" ? " + Enter" : " + Shift + Enter"),
+        });
+  return (
+    <>
+      <SettingsSection id="composer" title={t("Composer")}>
+        <SettingsGroup>
+          <SettingsRow
+            id="show-skills-in-slash-menu"
+            title={t("Show skills in the slash menu")}
+            description={t("Include skills alongside commands when typing /.")}
+            reset={
+              !showSkillsInSlashMenu ? (
+                <SettingResetButton
+                  label={t("Reset skills in the slash menu to default")}
+                  onReset={() => devicePreferences.reset(["showSkillsInSlashMenu"])}
+                />
+              ) : undefined
+            }
+            control={
+              <Switch
+                aria-label={t("Show skills in the slash menu")}
+                checked={showSkillsInSlashMenu}
+                onCheckedChange={(on) => devicePreferences.set({ showSkillsInSlashMenu: !!on })}
+              />
+            }
+          />
+          <SettingsRow
+            id="composer-rich-text"
+            title={t("Rich text composer")}
+            description={t("Show formatted Markdown as you type.")}
+            reset={
+              !composerRichTextEnabled ? (
+                <SettingResetButton
+                  label={t("Reset rich text composer to default")}
+                  onReset={() => devicePreferences.reset(["composerRichTextEnabled"])}
+                />
+              ) : undefined
+            }
+            control={
+              <Switch
+                aria-label={t("Rich text composer")}
+                checked={composerRichTextEnabled}
+                onCheckedChange={(on) => devicePreferences.set({ composerRichTextEnabled: !!on })}
+              />
+            }
+          />
+          <SettingsRow
+            id="resize-image-attachments"
+            title={t("Resize image attachments")}
+            description={t("Scale large images to 2,000 pixels on the longest side before sending.")}
+            reset={
+              !resizeImageAttachments ? (
+                <SettingResetButton
+                  label={t("Reset resize image attachments to default")}
+                  onReset={() => devicePreferences.reset(["resizeImageAttachments"])}
+                />
+              ) : undefined
+            }
+            control={
+              <Switch
+                aria-label={t("Resize image attachments")}
+                checked={resizeImageAttachments}
+                onCheckedChange={(on) => devicePreferences.set({ resizeImageAttachments: !!on })}
+              />
+            }
+          />
+          <SettingsRow
+            id="send-shortcut"
+            title={t("Send shortcut")}
+            description={t("Choose when Enter sends a prompt or inserts a new line.")}
+            reset={
+              sendShortcut !== null ? (
+                <SettingResetButton
+                  label={t("Reset send shortcut to default")}
+                  onReset={() => devicePreferences.reset(["sendShortcut"])}
+                />
+              ) : undefined
+            }
+            control={
+              <SelectRoot
+                label={t("Send shortcut")}
+                options={[
+                  { value: "enter", label: "Enter" },
+                  { value: "mod-enter-multiline", label: t("{modifier} + Enter for multiline prompts", { modifier }) },
+                  { value: "mod-enter", label: t("{modifier} + Enter always", { modifier }) },
+                ]}
+                value={shortcut}
+                onValueChange={(value) => {
+                  if (value === "enter" || value === "mod-enter" || value === "mod-enter-multiline")
+                    devicePreferences.set({ sendShortcut: value });
+                }}
+              >
+                <SelectLabel className="sr-only" />
+                <SelectControl>
+                  <SelectTrigger />
+                  <SelectPopup />
+                </SelectControl>
+              </SelectRoot>
+            }
+          />
+        </SettingsGroup>
+      </SettingsSection>
+      <SettingsSection id="follow-ups" title={t("Follow-ups")}>
+        <SettingsGroup>
+          <SettingsRow
+            id="follow-up-behavior"
+            title={t("Follow-up behavior")}
+            description={t("Queue follow-ups while the agent runs or steer the current run.") + " " + alternate}
+            reset={
+              followUpOverride ? (
+                <SettingResetButton
+                  label={t("Reset follow-up behavior to default")}
+                  onReset={() => devicePreferences.reset(["followUpBehavior"])}
+                />
+              ) : undefined
+            }
+            control={
+              <SelectRoot
+                label={t("Follow-up behavior")}
+                options={[
+                  { value: "default", label: t("Default") },
+                  { value: "queue", label: t("Queue") },
+                  { value: "steer", label: t("Steer") },
+                ]}
+                value={followUpOverride ? followUpBehavior : "default"}
+                onValueChange={(value) => {
+                  if (value === "default") devicePreferences.reset(["followUpBehavior"]);
+                  else if (value === "steer" || value === "queue") devicePreferences.set({ followUpBehavior: value });
+                }}
+              >
+                <SelectLabel className="sr-only" />
+                <SelectControl>
+                  <SelectTrigger />
+                  <SelectPopup />
+                </SelectControl>
+              </SelectRoot>
+            }
+          />
+        </SettingsGroup>
+      </SettingsSection>
+    </>
   );
 }

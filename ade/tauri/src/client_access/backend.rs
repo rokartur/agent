@@ -127,6 +127,7 @@ struct OfPath {
 #[serde(deny_unknown_fields)]
 struct DraftFile {
     id: String,
+    offset: Option<u64>,
     path: String,
 }
 
@@ -190,6 +191,8 @@ struct Query {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewSession {
+    #[serde(skip)]
+    worktree: bool,
     #[serde(default)]
     command: Vec<String>,
     #[serde(default)]
@@ -437,8 +440,9 @@ const AT_THE_COMPUTER: &str = "This works only on the computer. Open Agent there
 /// A new session as a client may ask for one: the app's default agent or a known one, in a scratch folder or in a
 /// project a client may see. Nothing else of what it sent reaches the command.
 fn asked_session(params: Value, known: &[(String, Vec<String>)], store: &Store) -> Result<NewSession, Failure> {
-    let asked: NewSession = read(params)?;
+    let mut asked: NewSession = read(params)?;
     known_command(known, &asked.command).and_then(|()| known_folder(store, &asked.cwd)).map_err(Failure::Refused)?;
+    asked.worktree = crate::ipc::unattended_mode(store, &asked.cwd).map_err(Failure::Refused)?;
     Ok(asked)
 }
 
@@ -476,11 +480,6 @@ fn asked_draft_file(params: Value, store: &Store) -> Result<DraftFile, Failure> 
     Ok(asked)
 }
 
-/// The bytes of a draft's file `draft_allowed` let through.
-pub fn draft_bytes(path: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|error| format!("Cannot reopen this attachment ({error}). Attach it again."))
-}
-
 impl App {
     fn store(&self) -> tauri::State<'_, Mutex<Store>> {
         self.app.state::<Mutex<Store>>()
@@ -505,6 +504,27 @@ impl Backend for App {
             "sessions" => {
                 let Nothing {} = read(params)?;
                 self.shared(wait(LIMIT, async move { Ok(crate::window::sessions(app).await) }))
+            }
+            "theme_read" => {
+                let Nothing {} = read(params)?;
+                Ok(Reply::Json(crate::sidebar::layout::read(&self.store().lock().unwrap())))
+            }
+            "theme_set" => {
+                use tauri::Emitter;
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields, rename_all = "camelCase")]
+                struct Layout {
+                    sidebar_row_layout: Value,
+                }
+                let layout: Layout = read(params)?;
+                let saved = {
+                    let state = self.store();
+                    let mut store = state.lock().unwrap();
+                    crate::sidebar::layout::write(&mut store, layout.sidebar_row_layout, true).map_err(Failure::Refused)?;
+                    crate::sidebar::layout::read(&store)
+                };
+                let _ = app.emit("sidebar-layout-changed", ());
+                Ok(Reply::Json(saved))
             }
             "sidebar" => {
                 let Listed { view } = read(params)?;
@@ -557,8 +577,8 @@ impl Backend for App {
             }
             "draft_attachment" => {
                 // Checked with the store locked, read without: a large file does not hold up the app.
-                let DraftFile { path, .. } = asked_draft_file(params, &self.store().lock().unwrap())?;
-                draft_bytes(&path).map(Reply::Bytes).map_err(Failure::Refused)
+                let DraftFile { path, offset, .. } = asked_draft_file(params, &self.store().lock().unwrap())?;
+                crate::thread::draft_bytes(&path, offset).map(Reply::Bytes).map_err(Failure::Refused)
             }
             "session_limits" => {
                 let OfSession { id } = read(params)?;
@@ -598,7 +618,7 @@ impl Backend for App {
             }
             "forge_guide" => {
                 let ForgeGuide { id, number } = read(params)?;
-                written(wait(GUIDE_LIMIT, async move { crate::forge::forge_guide(app.state(), id, number).await }))
+                written(wait(GUIDE_LIMIT, async move { crate::forge::forge_guide(app.state(), id, number, None).await }))
             }
             "link_session" | "unlink_session" => {
                 let ForgeOne { id, kind, number } = read(params)?;
@@ -609,8 +629,8 @@ impl Backend for App {
                 written(wait(LIMIT, async move { crate::thread::session_files(app.state(), id).await }))
             }
             "start_session" => {
-                let NewSession { command, cwd } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
-                written(crate::ipc::start_session(self.store(), command, cwd))
+                let NewSession { command, cwd, worktree } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
+                written(wait(LIMIT, crate::ipc::start_unattended(app, command, cwd, worktree)))
             }
             "switch_agent" => {
                 let Switch { id, command } = asked_switch(params, &known_agents())?;
@@ -662,11 +682,11 @@ impl Backend for App {
             }
             "set_unread" => {
                 let Unread { ids, unread } = read(params)?;
-                written(crate::sidebar::set_unread(self.store(), ids, unread))
+                written(crate::sidebar::set_unread(self.store(), self.sessions(), ids, unread))
             }
             "session_failover" => {
                 let Failover { id, seq } = read(params)?;
-                written(crate::providers::session_failover(app, id, seq))
+                written(tauri::async_runtime::block_on(crate::providers::session_failover(app, id, seq, None)))
             }
             "session_switch_account" => {
                 let Account { id, account } = read(params)?;
@@ -798,6 +818,27 @@ mod tests {
             Err(other) => panic!("{other:?}"),
             Ok(_) => panic!("it was let through"),
         }
+    }
+
+    #[test]
+    fn mobile_and_mcp_agent_starts_cannot_approve_or_bypass_a_custom_layout() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, project, _) = store(root.path());
+        let target = std::path::Path::new(&project);
+        let text = "echo blocked > proof";
+        let config = |script: &str| std::fs::write(target.join("t3.json"), json!({"defaultThreadEnvMode":"worktree","worktreeLayout":{"create":script}}).to_string()).unwrap();
+        config(text);
+        let mobile = json!({"cwd":project});
+        let mcp = json!({"cwd":project,"command":["agent","serve"]});
+        for input in [&mobile, &mcp] {
+            assert!(refused(asked_session(input.clone(), &known(), &store)).contains("worktreeLayout.create"));
+        }
+        assert!(matches!(asked_session(json!({"cwd":project,"consent":text}), &known(), &store), Err(Failure::Params(_))));
+        ade_core::workspace::custom::allow(&store.root, target, ade_core::workspace::custom::CREATE, text).unwrap();
+        assert!(asked_session(mcp.clone(), &known(), &store).unwrap().worktree);
+        config(&format!("{text} "));
+        assert!(refused(asked_session(mcp, &known(), &store)).contains("worktreeLayout.create"));
+        assert!(!target.join("proof").exists());
     }
 
     /// `App::call` reads these methods' parameters with the functions below, so what they refuse never reaches a command.
@@ -933,7 +974,7 @@ mod tests {
         let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
         // As `App::call` reads a draft's file: the parameters are let through first, then the bytes are read.
         let draft_file = |store: &Store, id: &str, path: &str| match asked_draft_file(json!({"id": id, "path": path}), store) {
-            Ok(asked) => draft_bytes(&asked.path),
+            Ok(asked) => crate::thread::draft_bytes(&asked.path, asked.offset),
             Err(Failure::Refused(said)) => Err(said),
             Err(other) => panic!("{other:?}"),
         };

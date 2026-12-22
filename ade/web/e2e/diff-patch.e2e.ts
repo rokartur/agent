@@ -250,7 +250,7 @@ test("image review decodes each Git base and worktree side, including adds, dele
     await expect(base).toBeVisible({ timeout: 30_000 });
     const expectSizes = async (path: string, widths: (number | null)[]) => {
       await diff.getByRole("button", { name: `Collapse ${path}`, exact: true }).scrollIntoViewIfNeeded();
-      const group = diff.getByRole("group", { name: `Image comparison for ${path}`, exact: true });
+      const group = diff.getByRole("region", { name: `Image comparison for ${path}`, exact: true });
       await expect(group).toBeVisible({ timeout: 20_000 });
       await expect
         .poll(() =>
@@ -262,7 +262,7 @@ test("image review decodes each Git base and worktree side, including adds, dele
     };
     await expectSizes("sample.png", [2, 3]);
     await expectSizes("new.png", [null, 1]);
-    await expect(diff.getByRole("group", { name: "Image comparison for broken.png" })).toContainText(
+    await expect(diff.getByRole("region", { name: "Image comparison for broken.png" })).toContainText(
       "Cannot display this image",
     );
     await expectSizes("new name.png", [3, 3]);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { MAX_STASH_ENTRIES, STASH_FULL } from "./composer-stash";
+import { canRestoreStash, MAX_STASH_ENTRIES, STASH_FULL } from "./composer-stash";
 import { STASH_STORAGE_KEY, createStashStore } from "./composer-stash-store";
 
 function memory(initial: Record<string, string> = {}) {
@@ -107,4 +107,24 @@ test("listeners hear every change, and storage that throws is survived", () => {
   stop();
   store.add(draft("b"));
   expect(told).toBe(2);
+});
+
+test("uploaded files stay on their original host and expire at 24 hours, leaving the prompt", () => {
+  let clock = 123;
+  const storage = memory();
+  const store = createStashStore(storage, () => clock);
+  const files = [new File(["abc"], "notes.txt")];
+  store.add({ ...draft("read this", { files }), environment: "host:one" });
+  const [entry] = store.list();
+  expect(canRestoreStash(entry!, "host:one", "other")).toBe(true);
+  expect(canRestoreStash(entry!, "host:two", "s")).toBe(false);
+  expect(canRestoreStash(entry!, "local", "s")).toBe(false);
+  const restored = createStashStore(storage).list()[0]!;
+  expect(canRestoreStash(restored, "host:two", "s")).toBe(false);
+  clock += 24 * 60 * 60 * 1000 - 1;
+  expect(store.hasFiles(entry!.id)).toBe(true);
+  clock++;
+  expect(store.hasFiles(entry!.id)).toBe(false);
+  expect(store.take(entry!.id)).toEqual({ entry, files: null });
+  expect(canRestoreStash({ ...restored, files: [] }, "local", "other")).toBe(true);
 });

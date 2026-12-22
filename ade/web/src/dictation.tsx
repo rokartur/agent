@@ -12,11 +12,13 @@ import {
   useId,
   useImperativeHandle,
   useMemo,
+  useContext,
   useRef,
   useState,
   useSyncExternalStore,
   type Ref,
 } from "react";
+import { useTranslation } from "./internationalization";
 import { ToolbarGlyph } from "./icon";
 import { formatDuration } from "./media";
 import { IconAlertTriangle, IconLoader2, IconPlayerStopFilled, IconX } from "./media-icons";
@@ -27,9 +29,14 @@ import {
   dictationStart,
   dictationStop,
   mediaOpenPrivacy,
+  voiceCleanup,
   voiceStatus,
 } from "./media-ipc";
-import { loadPrefs } from "./media-prefs";
+import { transcriptWords } from "./voice-filler";
+import { correctSpeech, dictionary, SpeechProject } from "./speech-dictionary";
+import { loadPrefs, useMediaPrefs } from "./media-prefs";
+import { platformContext } from "./keys-context";
+import { browserAudio, browserRecorderAvailable } from "./browser-audio";
 import {
   LEVEL_BARS,
   createVoiceController,
@@ -54,26 +61,132 @@ export const DICTATION_SHORTCUT = "Mod+Shift+D";
 let shared: VoiceController | null = null;
 /** The composer, or dialog, whose recording runs: a window has one microphone and so one recording. */
 let holder: string | null = null;
+let generation = 0;
+let starting: Promise<void> = Promise.resolve();
+let clearHeld: (() => void) | undefined;
+
+// T3's auto mode treats a 300 ms press as push-to-talk. macOS can omit KeyD's
+// keyup under Command, so releasing any chord modifier also ends the press.
+export function pressDictation(event: KeyboardEvent, toggle: () => void) {
+  if (event.repeat || event.isComposing) return;
+  const before = generation;
+  const mode = loadPrefs().voiceShortcutMode;
+  const since = performance.now();
+  clearHeld?.();
+  toggle();
+  if (mode === "toggle" || before === generation) return;
+  const current = generation;
+  const release = (up?: KeyboardEvent) => {
+    if (
+      up &&
+      (up.code || up.key) !== (event.code || event.key) &&
+      !(up.key === "Meta" && event.metaKey) &&
+      !(up.key === "Control" && event.ctrlKey) &&
+      !(up.key === "Shift" && event.shiftKey) &&
+      !(up.key === "Alt" && event.altKey)
+    )
+      return;
+    clearHeld?.();
+    if (mode === "hold" || performance.now() - since >= 300) {
+      void starting.then(() => {
+        if (generation === current) return voiceInput().stop();
+      });
+    }
+  };
+  const blur = () => release();
+  window.addEventListener("keyup", release, true);
+  window.addEventListener("blur", blur);
+  clearHeld = () => {
+    window.removeEventListener("keyup", release, true);
+    window.removeEventListener("blur", blur);
+    clearHeld = undefined;
+  };
+}
 
 /** The window's voice input, shared by its composers and the audio recorder. */
 export function voiceInput() {
-  shared ??= createVoiceController({
-    start: dictationStart,
-    stop: dictationStop,
-    cancel: dictationCancel,
-    audio: dictationAudio,
-  });
+  shared ??= createVoiceController(
+    platformContext().isWeb
+      ? browserAudio()
+      : {
+          start: (options, onEvent) => {
+            const prefs = loadPrefs();
+            if (options.mode === "transcribe" && prefs.voiceEngine === "off")
+              return Promise.reject(new Error("unavailable: Transcription is turned off."));
+            return dictationStart(
+              {
+                ...options,
+                translate: options.mode === "transcribe" && prefs.speechTranslateToEnglish,
+                acceleration: prefs.speechAcceleration,
+                unload_timeout: prefs.speechModelUnloadTimeout,
+                streaming: prefs.speechStreaming,
+                microphones: prefs.voiceMicrophones,
+                silence_filtering: prefs.speechSilenceFiltering !== false,
+              },
+              onEvent,
+            );
+          },
+
+          stop: dictationStop,
+          cancel: dictationCancel,
+          audio: dictationAudio,
+        },
+  );
   return shared;
 }
 
 /** Starts a recording for `owner`; while it runs, the other composers show a busy microphone. Resolves once the app
  * has answered the start, and never rejects: a refused start is the controller's `error` phase. */
-export function startVoice(owner: string, mode: VoiceMode, sink: VoiceSink): Promise<void> {
+export function startVoice(owner: string, mode: VoiceMode, sink: VoiceSink, project?: string): Promise<void> {
   const voice = voiceInput();
   if (voice.active()) return Promise.resolve();
+  clearHeld?.();
+  generation++;
   holder = owner;
-  const engine = loadPrefs().voiceEngine;
-  return voice.start(mode, sink, { engine: engine === "auto" ? null : engine });
+  const prefs = loadPrefs();
+  const engine = prefs.voiceEngine;
+  let language = "auto";
+  if (mode === "transcribe" && prefs.speechRemoveFillerWords !== false && !platformContext().isWeb) {
+    void voiceStatus().then(
+      (current) => {
+        language = current.model.includes(".en") ? "en" : current.language;
+      },
+      () => {},
+    );
+  }
+  const target: VoiceSink = {
+    audio: sink.audio,
+    text: sink.text,
+    prepare: (raw) => {
+      const actual = voice.state().engine;
+      const model = prefs.speechPostProcessingModelSelection;
+      const cue = prefs.speechCorrectionWord ?? "";
+      const eligible = actual === "whisper" || actual === "fake" || actual === "apple";
+      const clean = eligible && !!model && !platformContext().isWeb;
+      const text = transcriptWords(
+        raw,
+        actual,
+        language,
+        prefs.speechRemoveFillerWords !== false,
+        cue,
+        clean,
+        (words) => correctSpeech(words, dictionary(), project ? dictionary(project) : []),
+      );
+      if (!clean || !model || !text) return { text };
+      return {
+        text,
+        clean: () =>
+          voiceCleanup(
+            model,
+            text,
+            prefs.speechPostProcessingPrompt ?? "Correct punctuation and spelling without changing meaning.",
+            cue,
+          ),
+      };
+    },
+  };
+  starting = voice.start(mode, target, { engine: engine === "auto" ? null : engine });
+  return starting;
 }
 
 /** Whether the running recording, if any, was started by `owner`. */
@@ -168,15 +281,21 @@ export function VoicePill({
   hint,
   onCancel,
 }: {
-  state: Pick<VoiceState, "phase" | "partial" | "levels" | "mode">;
+  state: Pick<VoiceState, "phase" | "partial" | "levels" | "mode" | "skipCleanup">;
   /** Seconds since the recording started. */
   elapsed: number;
   /** The key that ends the recording, where it is not the one the button's tooltip names. */
   hint?: string;
   onCancel: () => void;
 }) {
-  const phase =
-    state.phase === "preparing" ? "Starting…" : state.phase === "transcribing" ? "Transcribing…" : "Listening…";
+  const t = useTranslation();
+  const phase = state.skipCleanup
+    ? t("Cleaning transcript…")
+    : state.phase === "preparing"
+      ? "Starting…"
+      : state.phase === "transcribing"
+        ? "Transcribing…"
+        : "Listening…";
   return (
     <div
       role="group"
@@ -198,6 +317,11 @@ export function VoicePill({
         <span role="status">{phase}</span>
       )}
       {state.phase === "recording" && <span className="tabular-nums">{formatDuration(elapsed)}</span>}
+      {state.skipCleanup && (
+        <button type="button" className="font-medium underline" onClick={state.skipCleanup}>
+          {t("Skip")}
+        </button>
+      )}
       {hint && state.phase !== "transcribing" && <span className="whitespace-nowrap text-muted">{hint}</span>}
       {state.phase !== "transcribing" && (
         <button
@@ -328,6 +452,7 @@ export type DictationHandle = {
 };
 
 type Props = {
+  acceptsAudio?: boolean;
   /** The key that starts and ends voice input while the composer has the focus; false for none. */
   shortcut?: string | false;
   disabled?: boolean;
@@ -341,8 +466,25 @@ type Props = {
 };
 
 /** The mic button of a composer, for `PromptInputActions`. Nothing shows when the app has no voice engine. */
-export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = false, target, ref }: Props) {
+export function DictationControls({
+  shortcut = DICTATION_SHORTCUT,
+  disabled = false,
+  acceptsAudio = false,
+  target,
+  ref,
+}: Props) {
   const owner = useId();
+  const project = useContext(SpeechProject);
+  const prefs = useMediaPrefs();
+  const wantsAudio = prefs.rawAudio && acceptsAudio && target === undefined;
+  const web = platformContext().isWeb;
+  const recorder = useQuery({
+    queryKey: ["voice-status"],
+    queryFn: voiceStatus,
+    enabled: wantsAudio && !web,
+    retry: false,
+  });
+  const raw = wantsAudio && (web ? browserRecorderAvailable() : !!recorder.data && !recorder.data.recorder);
   const prompt = usePromptInput();
   const { voice, mine, state, busy } = useVoice(owner);
   const elapsed = useElapsed(mine ? state.startedAt : null);
@@ -406,15 +548,17 @@ export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = fa
   const begin = (mode: DictationEnter) => {
     const field = aim.current;
     // In an answer Enter only ends the recording: sending the answer is its form's own step.
-    const key = field === undefined ? mode : "stop";
+    // A microphone click with raw audio enabled adds a file for review. /voice and answers always dictate.
+    const audio = field === undefined && raw && mode === "send";
+    const key = field === undefined && !audio ? mode : "stop";
     enter.current = key;
     setEnterKey(key);
-    if (field === undefined) return startVoice(owner, "transcribe", sink);
+    if (field === undefined) return startVoice(owner, audio ? "audio" : "transcribe", sink, project);
     setSaid("");
     if (!takesDictation(field, field)) return Promise.resolve();
-    return startVoice(owner, "transcribe", answerSink(field));
+    return startVoice(owner, "transcribe", answerSink(field), project);
   };
-  const off = disabled || prompt.disabled || target === null;
+  const off = disabled || prompt.disabled || target === null || (wantsAudio && !web && recorder.isPending);
   const toggle = () => {
     if (off || busy) return;
     if (mine && (state.phase === "preparing" || state.phase === "recording")) return void voice.stop();
@@ -452,14 +596,14 @@ export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = fa
         }),
       stop: () => (holder === owner ? voice.finish() : Promise.resolve()),
       cancel: () => (holder === owner ? voice.cancel() : Promise.resolve()),
-      recording: () => holder === owner && voice.active() && voice.state().mode === "transcribe",
+      recording: () => holder === owner && voice.active(),
     }),
     [owner, voice, refetch],
   );
 
-  const shows = available.data === true;
+  const shows = mine || raw || (available.data === true && prefs.voiceEngine !== "off");
   useEffect(() => {
-    const recording = () => holder === owner && voice.active() && voice.state().mode === "transcribe";
+    const recording = () => holder === owner && voice.active();
     const take = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -473,9 +617,9 @@ export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = fa
       const onAnswerKey = (event: Event) => {
         if (!(event instanceof KeyboardEvent)) return;
         const now = latest.current;
-        if (now.shortcut && matchesHotkey(event, now.shortcut)) {
+        if (shows && now.shortcut && matchesHotkey(event, now.shortcut)) {
           take(event);
-          now.toggle();
+          pressDictation(event, now.toggle);
           return;
         }
         if (!recording()) return;
@@ -506,9 +650,9 @@ export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = fa
     };
     const onKey = (event: KeyboardEvent) => {
       const now = latest.current;
-      if (now.shortcut && matchesHotkey(event, now.shortcut)) {
+      if (shows && now.shortcut && matchesHotkey(event, now.shortcut)) {
         take(event);
-        now.toggle();
+        pressDictation(event, now.toggle);
         return;
       }
       if (!recording()) return;
@@ -547,7 +691,7 @@ export function DictationControls({ shortcut = DICTATION_SHORTCUT, disabled = fa
   );
 
   if (!shows) return null;
-  const shown = mine && state.mode === "transcribe";
+  const shown = mine;
   return (
     <div ref={root} className="flex min-w-0 items-center gap-1.5" data-voice={shown ? state.phase : "idle"}>
       {target !== undefined && (

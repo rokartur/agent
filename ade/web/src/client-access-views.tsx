@@ -128,6 +128,7 @@ export function Addresses({
   busy,
   onText,
   onAdd,
+  onSuggest,
   onRemove,
   onCopy,
 }: {
@@ -136,6 +137,7 @@ export function Addresses({
   busy: boolean;
   onText: (text: string) => void;
   onAdd: () => void;
+  onSuggest?: () => void;
   onRemove: (origin: string) => void;
   onCopy: (text: string) => void;
 }) {
@@ -195,6 +197,16 @@ export function Addresses({
           Add address
         </Button>
       </form>
+      {onSuggest && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="secondary" disabled={busy || view.locked || !!text.trim()} onClick={onSuggest}>
+            Find Tailscale HTTPS address
+          </Button>
+          <p className="min-w-52 flex-1 text-xs text-secondary">
+            Checks this computer’s MagicDNS name. Set up Tailscale Serve for this port before adding the address.
+          </p>
+        </div>
+      )}
       {view.port > 0 && (
         <details className="text-sm text-secondary">
           <summary className="cursor-pointer">How to route an address to this computer</summary>
@@ -371,6 +383,7 @@ export function PairingRow({
 /** What the pairing dialog asks: a name, what the device may do, and the address its link opens. */
 export function PairingForm({
   view,
+  requested = false,
   terminal = false,
   confirmed = false,
   onConfirm,
@@ -387,6 +400,7 @@ export function PairingForm({
   onCancel,
 }: {
   view: ClientAccessView;
+  requested?: boolean;
   terminal?: boolean;
   confirmed?: boolean;
   onConfirm?: (confirmed: boolean) => void;
@@ -408,6 +422,7 @@ export function PairingForm({
   const canCreate =
     !busy &&
     scopes.length > 0 &&
+    (!requested || (confirmed && view.running && choices.some((choice) => choice.value === address))) &&
     (!terminal || (view.terminals && confirmed && choices.some((choice) => choice.value === address)));
   return (
     <form
@@ -485,6 +500,15 @@ export function PairingForm({
           </p>
         )}
       </fieldset>
+      {requested && (
+        <Checkbox
+          label="I requested this pairing and reviewed its permissions"
+          checked={confirmed}
+          disabled={busy}
+          onCheckedChange={(checked) => onConfirm?.(checked)}
+          description="A local command requested this link. Cancel if you did not run it."
+        />
+      )}
       {scopes.length === 0 && (
         <p role="alert" className="text-sm text-danger">
           Select at least one permission.

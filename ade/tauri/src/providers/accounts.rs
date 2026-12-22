@@ -17,10 +17,22 @@ use super::{AllLimited, AuthAction, ProviderChange, RunPath, TerminalCommand};
 
 /// Makes `change` in `settings.json`. Returns the provider whose remembered statuses no longer hold.
 pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<String>, String> {
+    if matches!(change, ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::SetEnv { .. } | ProviderChange::RemoveEnv { .. }) && !store.policy.max_mode.is_empty()
+    {
+        return Err(format!("{} locks provider launch settings.", store.policy.owner()));
+    }
+    if matches!(change, ProviderChange::AddCustom { .. }) && !store.policy.allows_driver("acpRegistry") {
+        return Err(format!("{} does not allow custom ACP providers.", store.policy.owner()));
+    }
     match change {
         ProviderChange::Enable { id, enabled } => {
             let provider = catalog::find(store, &id)?;
+            if provider.id == "muse" {
+                write(store, &["providers", "museEnabled"], json!(enabled))?;
+                return Ok(Some(provider.id));
+            }
             let mut disabled = config::read(store).disabled;
+            disabled.retain(|id| id != "muse");
             disabled.retain(|listed| *listed != provider.id);
             if !enabled {
                 disabled.push(provider.id.clone());
@@ -79,6 +91,9 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
         ProviderChange::AddCustom { name, command } => {
             let custom = custom(store, &name, command)?;
             let mut all = config::read(store).custom;
+            if all.iter().any(|entry| entry.command == custom.command) {
+                return Err("Use distinct arguments for each local ACP instance.".into());
+            }
             all.push(custom);
             write(store, &["providers", "custom"], json!(all))?;
             Ok(None)
@@ -86,6 +101,9 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
         ProviderChange::RemoveCustom { name } => {
             let mut all = config::read(store).custom;
             let before = all.len();
+            if all.iter().any(|c| c.name == name && c.registry.is_some()) {
+                return Err("Use Uninstall in the ACP Registry to remove this provider.".into());
+            }
             all.retain(|custom| custom.name != name);
             if all.len() == before {
                 return Err(format!("There is no agent {name} to remove."));
@@ -107,6 +125,9 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
             Ok(None)
         }
         ProviderChange::SetEnv { id, name, value } => {
+            if id.starts_with("custom:") {
+                return custom_variable(store, id, name, Some(value));
+            }
             let (provider, known) = with_settings(store, &id)?;
             if !config::valid_name(&name) {
                 return Err(format!("{name} is not a variable name: a letter or _, then letters, digits and _."));
@@ -128,6 +149,9 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
             Ok(Some(provider.id))
         }
         ProviderChange::RemoveEnv { id, name } => {
+            if id.starts_with("custom:") {
+                return custom_variable(store, id, name, None);
+            }
             let (provider, known) = with_settings(store, &id)?;
             if !own(store, known).env.contains_key(&name) {
                 return Err(format!("{} has no variable {name}.", provider.name));
@@ -142,6 +166,15 @@ pub(super) fn apply(store: &mut Store, change: ProviderChange) -> Result<Option<
 /// config directory. It holds the CLI, its arguments and that directory: never a secret.
 pub(super) fn auth_command(store: &Store, id: &str, account: &str, action: AuthAction, method: Option<&str>) -> Result<TerminalCommand, String> {
     let provider = catalog::find(store, id)?;
+    if id == "codex" && super::chatgpt::active(store, account) {
+        return super::chatgpt::terminal(store, account, action);
+    }
+    if id == "cursor" {
+        return super::grok::auth(store, account, action);
+    }
+    if id == "antigravity" {
+        return super::antigravity_auth::sign_in(store, account, action);
+    }
     let (mut args, doing) = match action {
         AuthAction::Login => (provider.login.clone(), "Sign in to"),
         AuthAction::Logout => (provider.logout.clone(), "Sign out of"),
@@ -158,11 +191,29 @@ pub(super) fn auth_command(store: &Store, id: &str, account: &str, action: AuthA
         args.extend(extra.iter().map(|arg| arg.to_string()));
     }
     // The program the agent's settings point at, when the CLI is that program, as at another path.
-    let run = catalog::command_of(store, &store.settings(None), &provider);
+    let (mut run, _) = agents::launch(&store.settings(None), &provider.command, Some(account), &store.accounts());
+    let mut profile_env = Vec::new();
+    if let Some(known) = provider.known {
+        super::profile::apply(store, known.name, account, &mut run, &mut profile_env);
+    }
     let program = catalog::program_of(&run);
-    if Path::new(program).file_name() == Some(OsStr::new(&args[0])) {
+    if matches!(id, "codex" | "kiro" | "pi" | "fx" | "muse") || Path::new(program).file_name() == Some(OsStr::new(&args[0])) {
         args[0] = program.to_string();
     }
+    let mut env = login_environment(store, &provider, account, profile_env)?;
+    if id == "muse" {
+        if config::read(store).disabled.contains(&provider.id) {
+            return Err("Enable Muse Code before signing in.".into());
+        }
+        // Interactive login must not inherit credentials intended for a different client.
+        env.push(("META_API_KEY".into(), String::new()));
+    }
+    let login = if account.is_empty() { "its own login".to_string() } else { account.to_string() };
+    Ok(TerminalCommand { command: with_env(&env, args), title: format!("{doing} {} · {login}", provider.name), hint: provider.hint.to_string() })
+}
+
+pub(super) fn login_environment(store: &Store, provider: &Provider, account: &str, profile_env: Vec<(String, String)>) -> Result<Vec<(String, String)>, String> {
+    let id = &provider.id;
     let mut env = Vec::new();
     if !account.is_empty() {
         let (_, known) = with_accounts(store, id)?;
@@ -173,8 +224,13 @@ pub(super) fn auth_command(store: &Store, id: &str, account: &str, action: AuthA
         ensure_dir(&dir)?;
         env.push((provider.home().to_string(), dir.to_string_lossy().into_owned()));
     }
-    let login = if account.is_empty() { "its own login".to_string() } else { account.to_string() };
-    Ok(TerminalCommand { command: with_env(&env, args), title: format!("{doing} {} · {login}", provider.name), hint: provider.hint.to_string() })
+    for (key, value) in profile_env {
+        if key == provider.home() || key == "CODEX_SQLITE_HOME" {
+            env.retain(|(name, _)| name != &key);
+            env.push((key, value));
+        }
+    }
+    Ok(env)
 }
 
 /// An account's name, which names its config directory: one path component, without a dot first, at most 64
@@ -200,7 +256,7 @@ pub(super) fn ensure_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// `args` run with `env` set: `env` in front on Unix, PowerShell on Windows, since the terminal takes no variables.
-fn with_env(env: &[(String, String)], args: Vec<String>) -> Vec<String> {
+pub(super) fn with_env(env: &[(String, String)], args: Vec<String>) -> Vec<String> {
     if env.is_empty() {
         return args;
     }
@@ -214,6 +270,25 @@ fn with_env(env: &[(String, String)], args: Vec<String>) -> Vec<String> {
     command.extend(env.iter().map(|(name, value)| format!("{name}={value}")));
     command.extend(args);
     command
+}
+
+fn custom_variable(store: &mut Store, id: String, name: String, value: Option<String>) -> Result<Option<String>, String> {
+    if store.locked(&["agents"]) || store.locked(&["providers"]) {
+        return Err("Provider settings are managed on this device.".into());
+    }
+    let mut items = config::read(store).custom;
+    let entry = items.iter_mut().find(|c| catalog::custom_id(&c.name) == id && c.registry.is_none() && catalog::run_path(&c.command) == RunPath::Acp).ok_or("Choose a local ACP command.")?;
+    if let Some(value) = value {
+        config::validate_variable(&name, &value)?;
+        if entry.credentials.contains_key(&name) {
+            return Err("Change this credential in ACP sign-in.".into());
+        }
+        entry.instance.env.insert(name, value);
+    } else if entry.instance.env.remove(&name).is_none() {
+        return Err("This variable no longer exists.".into());
+    }
+    write(store, &["providers", "custom"], json!(items))?;
+    Ok(Some(id))
 }
 
 /// A local ACP command for `providers.custom`: a name no provider has, a program and its literal arguments.
@@ -240,7 +315,7 @@ fn custom(store: &Store, name: &str, mut command: Vec<String>) -> Result<Custom,
     if agents::known(&command).is_some() {
         return Err("This is the command line of an agent the list already has.".into());
     }
-    Ok(Custom { name: name.to_string(), command })
+    Ok(Custom { instance: Default::default(), credentials: Default::default(), registry: None, name: name.to_string(), command })
 }
 
 /// Provider `id` with its agent's name in `KNOWN`, when the agent keeps a login per config directory.
@@ -327,22 +402,77 @@ mod tests {
     }
 
     #[test]
+    fn managed_drivers_constrain_catalog_commands_and_launch_edits() {
+        let (_dir, mut store) = store();
+        let other = catalog::find(&store, "claudeAgent").unwrap().command;
+        let codex = catalog::find(&store, "codex").unwrap().command;
+        store.policy = ade_core::policy::parse(json!({"schemaVersion":1,"organization":"Orchard","limits":{
+            "maxRuntimeMode":"approval-required","providers":{"allowedDrivers":["codex"]},"browserCookieImport":false
+        }}))
+        .unwrap();
+        assert_eq!(store.policy.browser_cookie_import, Some(false));
+        assert_eq!(catalog::view(&store).providers.len(), 1);
+        assert!(catalog::find(&store, "claudeAgent").is_err());
+        let enabled = super::super::require_enabled;
+        assert!(enabled(&store, &codex, "").is_ok());
+        assert!(enabled(&store, &other, "").is_err());
+        assert!(enabled(&store, &["unknown".into()], "").is_err());
+        assert!(change(&mut store, ProviderChange::SetEnv { id: "codex".into(), name: "TEST".into(), value: "value".into() }).is_err());
+        assert!(change(&mut store, ProviderChange::AddCustom { name: "Test".into(), command: vec!["test".into()] }).is_err());
+        store.policy.allowed_drivers = Some(vec![]);
+        assert!(enabled(&store, &codex, "").is_err());
+        assert!(catalog::view(&store).providers.is_empty());
+    }
+
+    #[test]
     fn providers_turn_off_and_on_and_custom_agents_are_checked() {
         let (_dir, mut store) = store();
         change(&mut store, ProviderChange::Enable { id: "gemini".into(), enabled: false }).unwrap();
         change(&mut store, ProviderChange::Enable { id: "kiro".into(), enabled: false }).unwrap();
         change(&mut store, ProviderChange::Enable { id: "gemini".into(), enabled: true }).unwrap();
+        assert_eq!(config::read(&store).disabled, ["kiro", "muse"]);
+        change(&mut store, ProviderChange::Enable { id: "muse".into(), enabled: true }).unwrap();
         assert_eq!(config::read(&store).disabled, ["kiro"]);
         assert!(change(&mut store, ProviderChange::Enable { id: "nope".into(), enabled: false }).is_err());
         let custom = |name: &str, command: &[&str]| ProviderChange::AddCustom { name: name.into(), command: command.iter().map(|arg| arg.to_string()).collect() };
         change(&mut store, custom(" Devin ", &[" dsh ", "--profile", "work acct", "acp"])).unwrap();
-        assert_eq!(config::read(&store).custom, [Custom { name: "Devin".into(), command: vec!["dsh".into(), "--profile".into(), "work acct".into(), "acp".into()] }]);
+        assert_eq!(
+            config::read(&store).custom,
+            [Custom {
+                instance: Default::default(),
+                credentials: Default::default(),
+                registry: None,
+                name: "Devin".into(),
+                command: vec!["dsh".into(), "--profile".into(), "work acct".into(), "acp".into()]
+            }]
+        );
         let refused: [(&str, &[&str]); 6] = [("Devin", &["x"]), ("Codex", &["x"]), ("Empty", &[" "]), ("Lines", &["x", "a\nb"]), ("Bare", &["terminal"]), ("Again", &["gemini", "--experimental-acp"])];
         for (name, command) in refused {
             assert!(change(&mut store, custom(name, command)).is_err(), "{name}");
         }
         assert_eq!(change(&mut store, ProviderChange::RemoveCustom { name: "Devin".into() }).unwrap(), Some("custom:Devin".into()));
         assert!(change(&mut store, ProviderChange::RemoveCustom { name: "Devin".into() }).is_err());
+    }
+
+    #[test]
+    fn instance_environment_is_scoped_and_never_lists_stored_values() {
+        let (_dir, mut store) = store();
+        let name = String::from("Demo");
+        let command = vec![String::from("my-app"), String::from("acp")];
+        let id = catalog::custom_id(&name);
+        change(&mut store, ProviderChange::AddCustom { name, command: command.clone() }).unwrap();
+        let set = |k: &str, v: &str| ProviderChange::SetEnv { id: id.clone(), name: k.into(), value: v.into() };
+        assert!(change(&mut store, set("PATH", "ignored")).is_err());
+        assert!(change(&mut store, set("DEMO_API_KEY", "plain")).is_err());
+        change(&mut store, set("DEMO_PROFILE", "night")).unwrap();
+        change(&mut store, set("DEMO_API_KEY", "keychain:demo")).unwrap();
+        let mut launch = agents::Launch::default();
+        super::super::acp_login::configure(&store, &command, &mut launch).unwrap();
+        assert!(launch.env.contains(&("DEMO_PROFILE".into(), "night".into())));
+        let listed = serde_json::to_string(&catalog::view(&store)).unwrap();
+        assert!(listed.contains("DEMO_API_KEY") && !listed.contains("keychain:demo"));
+        change(&mut store, ProviderChange::RemoveEnv { id, name: "DEMO_PROFILE".into() }).unwrap();
+        assert!(!serde_json::to_string(&catalog::view(&store)).unwrap().contains("DEMO_PROFILE"));
     }
 
     #[test]
@@ -362,10 +492,13 @@ mod tests {
         assert_eq!(own(&store, "Claude Code").env.get("ANTHROPIC_API_KEY").map(String::as_str), Some("keychain:anthropic"));
         change(&mut store, ProviderChange::RemoveEnv { id: "claudeAgent".into(), name: "HTTP_PROXY".into() }).unwrap();
         assert!(!own(&store, "Claude Code").env.contains_key("HTTP_PROXY"));
-        assert!(change(&mut store, ProviderChange::SetEnv { id: "kiro".into(), name: "A".into(), value: "b".into() }).is_err());
+        assert!(change(&mut store, ProviderChange::SetEnv { id: "missing".into(), name: "A".into(), value: "b".into() }).is_err());
+        assert!(change(&mut store, ProviderChange::SetEnv { id: "kiro".into(), name: "KIRO_API_KEY".into(), value: "plain".into() }).is_err());
+        change(&mut store, ProviderChange::SetEnv { id: "kiro".into(), name: "KIRO_API_KEY".into(), value: "keychain:kiro".into() }).unwrap();
+        assert_eq!(own(&store, "Kiro").env.get("KIRO_API_KEY").map(String::as_str), Some("keychain:kiro"));
         let policy = |fallback: &str, when: AllLimited| FailoverPolicy { mode: FailoverMode::Auto, when_all_limited: when, resume: true, fallback: fallback.into() };
         assert!(change(&mut store, ProviderChange::Failover { policy: policy("", AllLimited::Fallback) }).is_err());
-        assert!(change(&mut store, ProviderChange::Failover { policy: policy("muse", AllLimited::Fallback) }).is_err(), "a terminal agent is no fallback");
+        assert!(change(&mut store, ProviderChange::Failover { policy: policy("muse", AllLimited::Fallback) }).is_err(), "a disabled agent is no fallback");
         change(&mut store, ProviderChange::Failover { policy: policy("codex", AllLimited::Fallback) }).unwrap();
         assert_eq!(config::read(&store).failover, policy("codex", AllLimited::Fallback));
     }

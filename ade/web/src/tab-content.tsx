@@ -1,8 +1,20 @@
+import { MoveProposal } from "./move-proposal";
+import { IdleCompaction } from "./idle-compaction";
+import { useThreadDetailsSource } from "./thread-details-source";
+import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { Button } from "@rokartur/ui/button";
+import { RewindPicker } from "./rewind-picker";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useProjectClone, cloneBannerFor, cloneSendBlockReason, CLONES_KEY } from "./add-project-toasts";
-import { cancelClone, retryClone, errorText } from "./project-sources-ipc";
+import { dispatchQueue } from "./composer-queue-store";
+import { recoverFolder } from "./sidebar-ipc";
+import { pickFolder, cancelClone, discardClone, retryClone, errorText } from "./project-sources-ipc";
+import { useSkillVisibility } from "./skill-visibility";
+import { useTurnDetail, type ReaderState } from "./turn-announcements";
+import { runModelCommand } from "./model-picker";
+import { useDevicePreferences } from "./settings-store";
 import { flushDrafts } from "./drafts";
+import type { ForgeKind } from "./forge-ipc";
 import { forgetFreshSession, rememberFreshSession } from "./fresh-session";
 import { usePreviousSession } from "./session-previous";
 import { questionDrafts } from "./question-drafts";
@@ -13,6 +25,7 @@ import { useSideChat, type Opener } from "./side-chat-actions";
 import type { SideThreadOpenTarget } from "./side-chat-model";
 import type { Mention } from "./bindings";
 import { handoffSendBlock, transferState } from "./environment-handoff-model";
+import { ThreadNow } from "./thread-now";
 import { BotAnswers } from "./bots-session";
 import { Composer, type ComposerHandle } from "./composer";
 import type { OpenFile } from "./files-tab";
@@ -24,9 +37,12 @@ import {
   markSeen,
   openLink,
   rewindSession,
+  composerSkill,
+  sessionFiles,
   sessionRecords,
   showThread,
   warmSession,
+  restartTerminalAgent,
   type SessionInfo,
   type SessionRecord,
   type Tab,
@@ -34,25 +50,31 @@ import {
 import { connected, onRecords } from "./live";
 import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
+import { ForwardedPorts, loopbackLink } from "./preview-ports";
 import { useAppearance } from "./appearance";
 import type { BrowserRequest } from "./browser-tab";
 import type { BrowserView } from "./panel-tabs";
 import { tabKey } from "./layout";
+import { SpeechProject } from "./speech-dictionary";
+import { RenderErrorBoundary } from "./render-error-boundary";
 import type { DiffRequest } from "./diff-request";
 import { usePluginFeed } from "./plugin-status";
 import { LinkRequestsGate } from "./linked-hosts-request-gate";
+import { SubagentBar } from "./subagent-bar";
 import { ThreadView, type ThreadViewHandle } from "./thread-view";
-import { NoProjects } from "./window-controls";
+import { NoActiveThreadState, NoProjects } from "./window-controls";
 import { isTriagePrompt, TriageHero } from "./diagnostics-triage";
 
 export const DevicePanel = lazy(async () => ({ default: (await import("./device-panel")).DevicePanel }));
 const SideChatPane = lazy(async () => ({ default: (await import("./side-chat-pane")).SideChatPane }));
 const HandoffWindow = lazy(async () => ({ default: (await import("./handoff-window")).HandoffWindow }));
 const BrowserTab = lazy(async () => ({ default: (await import("./browser-tab")).BrowserTab }));
+const McpSignInCard = lazy(async () => ({ default: (await import("./mcp-sign-in")).McpSignInCard }));
 const UsageLimitBanner = lazy(async () => ({ default: (await import("./provider-limits")).UsageLimitBanner }));
 const WorktreeProgress = lazy(async () => ({ default: (await import("./workspace-progress")).WorktreeProgress }));
 
 // A diff, the files and a workspace HTML document load with the first tab of their kind, not with the window.
+const ConversationPanel = lazy(() => import("./conversation-panel"));
 const DiffTab = lazy(async () => ({ default: (await import("./diff-tab")).DiffTab }));
 const FilesTab = lazy(async () => ({ default: (await import("./files-tab")).FilesTab }));
 const WorkspaceHtmlDocument = lazy(async () => ({ default: (await import("./file-preview")).WorkspaceHtmlDocument }));
@@ -60,32 +82,46 @@ const OutsideFilePreview = lazy(() => import("./outside-file"));
 
 export type ThreadActions = {
   id: string;
+  working: boolean;
   sideChat: (opener?: Opener) => void;
   fork: () => void;
   find: () => void;
+  scrollThread: ThreadViewHandle["scrollThread"];
+  effort: ComposerHandle["effort"];
   cite: () => boolean;
   step: (direction: -1 | 1) => void;
 };
 
 type Actions = {
+  openSubagent?: (session: string, call: string, automatic?: boolean) => void;
+  subagentRequest?: { session: string; call: string; automatic: boolean };
+  /** The linked pull request or issue the panel should show, a new object for each ask. */
+  linkedRequest?: { session: string; kind: ForgeKind; number: number };
+  onSendIntent?: (intent: "background" | "new" | "next", nextId?: string) => void;
   openDiff?: (request: DiffRequest) => void;
+  onReaderState?: (state: ReaderState) => void;
   threadActions?: React.RefObject<ThreadActions | null>;
   showRelated?: (id: string, target: SideThreadOpenTarget) => void;
   panelAvailable?: boolean;
   onCloseSide?: (id: string, parent: string) => void;
   mentionSession?: (mention: Mention) => void;
+  takeTerminalContext?: () => string | undefined;
   takeSessionMention?: () => string | undefined;
   takeFocus?: () => boolean;
   takeMention?: () => string | undefined;
   workspaceControls?: ReactNode;
   openBrowser?: (url: string) => void;
+  onWorktreeRemoved?: (repo: string) => void;
   start?: () => void;
+  mentionProject?: (path: string) => void;
+  mentionEnvironment?: () => void;
   projects?: () => void;
   providers?: () => void;
   windowAction?: (command: string) => boolean | Promise<boolean>;
 };
 type Props = Actions & {
   tab: Tab;
+  hasThreads?: boolean;
   visible?: boolean;
   browserRequest?: BrowserRequest;
   browserView?: BrowserView;
@@ -99,14 +135,28 @@ type Props = Actions & {
   onDiffTaken?: (request: DiffRequest) => void;
   onFileChange?: (file: OpenFile | null, origin: "request" | "navigation") => void;
   openInTab?: (file: OpenFile, document?: boolean) => void;
+  openTerminalWeb?: (url: string) => void;
+  terminalReady?: () => void;
+  addTerminalContext?: (markdown: string) => void;
   mentionFile?: (path: string) => void;
   deviceHidden?: boolean;
   onFloat?: (floating: boolean) => void;
   onClose?: () => void;
 };
 
-export function TabContent({
+export function TabContent(props: Props) {
+  return (
+    <RenderErrorBoundary resetKey={JSON.stringify([tabKey(props.tab), props.session?.id])}>
+      <SpeechProject.Provider value={props.session && !isScratch(props.session) ? props.session.project : undefined}>
+        <TabBody {...props} />
+      </SpeechProject.Provider>
+    </RenderErrorBoundary>
+  );
+}
+
+function TabBody({
   tab,
+  hasThreads,
   visible = true,
   session,
   openSession,
@@ -115,6 +165,9 @@ export function TabContent({
   onDiffTaken,
   onFileChange,
   openInTab,
+  openTerminalWeb,
+  terminalReady,
+  addTerminalContext,
   mentionFile,
   deviceHidden,
   onFloat,
@@ -148,8 +201,10 @@ export function TabContent({
         className="h-full"
         style={chatInset ? { paddingInlineEnd: chatInset } : undefined}
       >
+        {tab.kind === "chat" && <h1 className="sr-only">{session.title || "Agent"}</h1>}
         <SessionThread
           {...actions}
+          visible={visible}
           inPanel={tab.kind === "lane"}
           key={session.id}
           session={session}
@@ -158,14 +213,30 @@ export function TabContent({
         />
       </div>
     );
-  if (tab.kind === "diff" && session)
+  if ((tab.kind === "pull_request" || tab.kind === "linked_items" || tab.kind === "subagents") && session)
+    return (
+      <Suspense fallback={<p role="status">Opening the panel…</p>}>
+        <ConversationPanel
+          key={session.id}
+          tab={tab}
+          session={session}
+          request={actions.subagentRequest?.session === session.id ? actions.subagentRequest : undefined}
+          linked={actions.linkedRequest?.session === session.id ? actions.linkedRequest : undefined}
+          active={visible}
+          close={onClose}
+          openSession={session.remote_cwd || session.remote_host ? undefined : openSession}
+        />
+      </Suspense>
+    );
+  if ((tab.kind === "diff" || tab.kind === "review_diff") && session)
     return (
       <div data-testid={label} className="h-full">
         <Suspense fallback={<p role="status">Opening the diff…</p>}>
           <DiffTab
-            key={session.id}
+            key={JSON.stringify([session.id, session.cwd, session.remote_cwd])}
             session={session}
             request={visible && diffRequest?.owner === session.id ? diffRequest : undefined}
+            onWorktreeRemoved={actions.onWorktreeRemoved}
             onTaken={onDiffTaken}
           />
         </Suspense>
@@ -230,7 +301,15 @@ export function TabContent({
   if (tab.kind === "terminal")
     return (
       <div data-testid={label} className="h-full">
-        <TerminalView terminal={tab.terminal} cwd={session?.cwd ?? null} />
+        <TerminalView
+          allowDiskHistory={!!session && !session.private && !session.side_parent && !session.remote_host}
+          visible={visible}
+          openWeb={openTerminalWeb}
+          onReady={terminalReady}
+          terminal={tab.terminal}
+          cwd={session?.cwd ?? null}
+          addToChat={addTerminalContext}
+        />
       </div>
     );
   if (tab.kind === "overview" && session) {
@@ -257,7 +336,9 @@ export function TabContent({
   }
   return (
     <div data-testid={label} className="grid h-full place-items-center">
-      {tab.kind === "chat" && actions.start && actions.projects ? (
+      {tab.kind === "chat" && hasThreads ? (
+        <NoActiveThreadState />
+      ) : tab.kind === "chat" && actions.start && actions.projects ? (
         <NoProjects start={actions.start} add={actions.projects} />
       ) : (
         <p className="text-sm text-secondary">Select a session</p>
@@ -286,18 +367,25 @@ function Welcome({ session, projects }: { session: SessionInfo; projects?: () =>
 
 /** A stored session's thread, with the records its agent adds while it shows, over its composer. */
 function SessionThread({
+  onSendIntent,
   inPanel,
+  visible,
+  openSubagent,
   openDiff,
   threadActions,
+  onReaderState,
   showRelated,
   panelAvailable = false,
   onCloseSide,
   mentionSession,
+  takeTerminalContext,
   takeSessionMention,
   session,
   openSession,
   openInTab,
   projects,
+  mentionProject,
+  mentionEnvironment,
   providers,
   workspaceControls,
   openBrowser,
@@ -305,6 +393,7 @@ function SessionThread({
   takeMention,
   windowAction,
 }: Actions & {
+  visible: boolean;
   inPanel: boolean;
   session: SessionInfo;
   openSession?: (id: string) => void;
@@ -314,18 +403,30 @@ function SessionThread({
   const moveBlock = handoffSendBlock(session.transfer);
   const view = useId();
   const [detached, setDetached] = useState(false);
+  const [stopped, setStopped] = useState(false);
   const composer = useRef<ComposerHandle>(null);
   const threadView = useRef<ThreadViewHandle>(null);
   const clone = useProjectClone(session.project);
   const banner = cloneBannerFor(clone);
   const cloneReason = cloneSendBlockReason(clone);
   const [changingClone, setChangingClone] = useState(false);
-  const changeClone = async () => {
+  const [discarding, setDiscarding] = useState<typeof clone | undefined>(undefined);
+  const changeClone = async (discard = false) => {
     if (!clone || !banner || changingClone) return;
     setChangingClone(true);
     setProblem("");
     try {
-      if (banner.action === "cancel") await cancelClone(clone.path);
+      if (discard) {
+        setDiscarding(undefined);
+        if (banner.action !== "retry" || discarding?.path !== clone.path || discarding.started_at !== clone.started_at)
+          return;
+        // Removing the clone gate must never deliver a queued prompt to an empty checkout.
+        dispatchQueue(id, { type: "pause" });
+        for (const other of client.getQueryData<SessionInfo[]>(["sessions"]) ?? []) {
+          if (other.project === clone.path && other.id !== id) dispatchQueue(other.id, { type: "pause" });
+        }
+        await discardClone(clone.path);
+      } else if (banner.action === "cancel") await cancelClone(clone.path);
       else await retryClone(clone.path);
     } catch (error) {
       setProblem(errorText(error, "Could not change the clone. Your draft is still here. Try again."));
@@ -336,10 +437,28 @@ function SessionThread({
   };
   const [reset, remount] = useState(0);
   const [rewind, confirmRewind] = useState<{ nth: number; expected: string } | null>(null);
+  const [rewindOptions, setRewindOptions] = useState<string[] | null>(null);
+  const escapeAt = useRef<number | null>(null);
+  const [rewindHint, setRewindHint] = useState(false);
+  useEffect(() => {
+    if (!rewindHint) return;
+    const timer = setTimeout(() => setRewindHint(false), 1000);
+    return () => clearTimeout(timer);
+  }, [rewindHint]);
   const [rewinding, setRewinding] = useState(false);
   const [notice, setNotice] = useState("");
   const [problem, setProblem] = useState("");
   const arriving = useRef<SessionRecord[] | null>([]);
+  const {
+    proactivePanelsEnabled,
+    screenReaderAnnouncements,
+    sendShortcut,
+    followUpBehavior,
+    followUpOverride,
+    composerRichTextEnabled,
+    showSkillsInSlashMenu,
+  } = useDevicePreferences();
+  const visibility = useSkillVisibility(session);
   const records = useQuery({
     queryKey: ["records", id],
     enabled: !detached,
@@ -368,14 +487,17 @@ function SessionThread({
   // The live state folds onto the stored records it was made from; a refetch starts it over from the new ones.
   const [live, setLive] = useState({ from: stored, live: stored });
   const current = live.from === stored ? live.live : stored;
+  useThreadDetailsSource(id, current.thread, current.working);
   useLayoutEffect(() => {
     if (!composer.current) return;
     if (takeFocus?.()) composer.current.focus();
     const path = takeMention?.();
     if (path) composer.current.mentionFile(path);
+    const terminal = takeTerminalContext?.();
+    if (terminal) composer.current.appendTerminal(terminal);
     const link = takeSessionMention?.();
     if (link) composer.current.appendMention(link);
-  }, [records.data, takeFocus, takeMention, takeSessionMention]);
+  }, [records.data, takeFocus, takeMention, takeTerminalContext, takeSessionMention]);
   useLayoutEffect(() => {
     // A loading view has no rows yet. Only a settled snapshot can retire a pending answer.
     if (!detached && records.data && !records.isFetching) {
@@ -408,9 +530,55 @@ function SessionThread({
     };
   }, [id, client, view, detached]);
   const setup = records.data?.setup_status;
-  const blocked = setup === "failed" || setup === "interrupted" || setup === "missing";
+  const checkFolder =
+    !!records.data &&
+    !detached &&
+    !session.remote_cwd &&
+    !session.remote_host &&
+    !session.transfer &&
+    !banner &&
+    setup !== "preparing" &&
+    !!session.cwd;
+  const folder = useQuery({
+    queryKey: ["session-folder", id, session.cwd],
+    queryFn: () => recoverFolder(id, session.cwd, null),
+    enabled: checkFolder,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+  });
+  const missingFolder = checkFolder && folder.data === false;
+  const [choosing, setChoosing] = useState(false);
+  const [folderError, setFolderError] = useState("");
+  const projectFolder = session.cwd === session.project && !isScratch(session);
+  const recover = async (action: "pick" | "check" | "scratch") => {
+    if (choosing) return;
+    setChoosing(true);
+    setFolderError("");
+    try {
+      if (action !== "check") {
+        const scratch = action === "scratch";
+        const replacement = scratch ? null : await pickFolder(session.cwd);
+        if (!scratch && !replacement) return;
+        await recoverFolder(id, session.cwd, replacement, scratch ? "scratch" : projectFolder ? "project" : undefined);
+        await Promise.all(
+          ["sessions", "sidebar", "projects", "records", "activity"].map((key) =>
+            client.invalidateQueries({ queryKey: [key] }),
+          ),
+        );
+      } else {
+        const result = await folder.refetch({ throwOnError: true });
+        if (!result.data) setFolderError("The folder is still missing.");
+      }
+    } catch (error) {
+      setFolderError(errorText(error, "Could not reopen the folder."));
+    } finally {
+      setChoosing(false);
+    }
+  };
+  const blocked = missingFolder || setup === "failed" || setup === "interrupted" || setup === "missing";
   const warm = useQuery({
-    queryKey: ["warm", id, records.data?.command, !!banner],
+    queryKey: ["warm", id, records.data?.command, !!banner, session.cwd, missingFolder],
     queryFn: async () => {
       await warmSession(id);
       return true;
@@ -419,9 +587,13 @@ function SessionThread({
       !detached &&
       !!records.data &&
       !banner &&
-      !blocked &&
+      (!blocked || (setup === "failed" && !missingFolder)) &&
+      (!checkFolder || !folder.isPending) &&
       setup !== "preparing" &&
-      (records.data.served || !records.data.records.length),
+      (setup === "failed" ||
+        records.data.served ||
+        records.data.command[0] === "terminal" ||
+        !records.data.records.length),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -433,6 +605,10 @@ function SessionThread({
     controls: previousControls,
     promptHistory,
   } = usePreviousSession(id, records.data?.previous_session, !detached && warm.isSuccess, current.thread.rows);
+  // The registry can include private plugin names. Only the requesting tab may show
+  // this result. Never append it to the shared session, exports or the model context.
+  const [commandText, setCommandText] = useState<{ command: string; text: string; prompt?: number }>();
+  const promptId = commandText ? visibleRows.findLast((row) => row.kind === "user")?.id : undefined;
   const openRelated = showRelated ?? ((next: string) => openSession?.(next));
   const branch = useSideChat({
     session: id,
@@ -446,18 +622,22 @@ function SessionThread({
   usePluginFeed(
     records.data?.served && !detached && !moveBlock && !session.private && !session.remote_host ? id : undefined,
   );
-  const canCompose = !!records.data && !detached && !moveBlock;
+  const offline = current.thread.offline || (!!session.remote_host && warm.isError);
+  const canCompose = !!records.data && !detached && !moveBlock && !offline;
   const canBranch = canCompose && !!openSession;
   useLayoutEffect(() => {
     if (!threadActions) return;
     const actions: ThreadActions = {
       id,
+      working: current.working,
       sideChat: (at) =>
         canBranch
           ? void branch.sideChat(undefined, at)
           : setProblem("Open an active conversation to start a side chat."),
       fork: () => (canBranch ? void branch.forkThread() : setProblem("Open an active conversation to fork it.")),
       find: () => threadView.current?.find(),
+      scrollThread: (action) => threadView.current?.scrollThread(action),
+      effort: (direction) => composer.current?.effort(direction),
       cite: () => threadView.current?.citeSelection() ?? false,
       step: (direction) => (direction > 0 ? threadView.current?.nextTurn() : threadView.current?.previousTurn()),
     };
@@ -479,7 +659,9 @@ function SessionThread({
     [id, client],
   );
   const [outside, setOutside] = useState<OutsideFile>();
-  const onLink = (url: string) => {
+  const [preview, setPreview] = useState<{ session: string; url: string } | null>(null);
+  const onLink = (url: string, modified = false) => {
+    if (modified && session.remote_host && openBrowser && loopbackLink(url)) return setPreview({ session: id, url });
     if (url.startsWith("ade://session/")) return openSession?.(url.slice("ade://session/".length));
     const kind = linkKind(url);
     if (kind === "web" || kind === "mail") {
@@ -497,11 +679,10 @@ function SessionThread({
     else setNotice("Open this conversation in the workspace to view files.");
   };
   const reload = () => client.invalidateQueries({ queryKey: ["records", id] });
-  const action = async (command: string) => {
-    if (canBranch && (await branch.handle(command))) return true;
-    if (command !== "/detach") return (await windowAction?.(command)) ?? false;
+  const leaveSession = async (stop: boolean) => {
     await flushDrafts();
-    await closeSession(id, view);
+    await closeSession(id, view, stop);
+    setStopped(stop);
     forgetFreshSession(id);
     setDetached(true);
     await Promise.all([
@@ -509,6 +690,11 @@ function SessionThread({
       client.invalidateQueries({ queryKey: ["records", id], refetchType: "none" }),
       client.invalidateQueries({ queryKey: ["sidebar"] }),
     ]);
+  };
+  const action = async (command: string) => {
+    if (canBranch && (await branch.handle(command))) return true;
+    if (command !== "/detach") return (await windowAction?.(command)) ?? false;
+    await leaveSession(false);
     return true;
   };
   const restore = async (target: { nth: number; expected: string }, files: boolean) => {
@@ -546,11 +732,45 @@ function SessionThread({
     }
   };
   const request = current.working ? openRequest(current.thread.rows) : undefined;
+  const readerStatus =
+    request?.kind === "permission"
+      ? "Needs approval"
+      : request
+        ? "Needs your input"
+        : current.working
+          ? "Working"
+          : current.thread.failed
+            ? "Failed"
+            : "Idle";
+  useEffect(() => {
+    onReaderState?.({ id, status: readerStatus });
+  }, [id, onReaderState, readerStatus]);
+  const detail = useTurnDetail(id, screenReaderAnnouncements);
   const said = useAnnouncement(
-    request ? "needs_you" : current.working ? "working" : current.thread.failed ? "failed" : "idle",
+    request?.kind ?? (current.working ? "working" : current.thread.failed ? "failed" : "idle"),
   );
   const missingAgent = !!(warm.isError && records.data?.served && String(warm.error).includes("not found on PATH"));
   const { shown: appearance } = useAppearance();
+  if (
+    records.data?.command[0] === "terminal" &&
+    !blocked &&
+    !banner &&
+    !detached &&
+    setup !== "preparing" &&
+    !warm.isError
+  ) {
+    return warm.isSuccess ? (
+      <AgentTerminal
+        key={id}
+        id={id}
+        cwd={session.cwd}
+        visible={visible}
+        claude={records.data.command[1]?.split(/[\\/]/).at(-1) === "claude"}
+      />
+    ) : (
+      <p role="status">Connecting terminal…</p>
+    );
+  }
   const blank =
     !!records.data &&
     !current.working &&
@@ -559,7 +779,78 @@ function SessionThread({
     !setup &&
     !current.thread.offline;
   return (
-    <div className="chat-body flex h-full flex-col" data-empty={blank}>
+    <div
+      className="chat-body flex h-full flex-col"
+      data-empty={blank}
+      onKeyDown={(event) => {
+        setRewindHint(false);
+        const previous = escapeAt.current;
+        escapeAt.current = null;
+        const key = event.nativeEvent;
+        if (
+          !canCompose ||
+          !records.data?.served ||
+          event.defaultPrevented ||
+          key.isComposing ||
+          key.keyCode === 229 ||
+          !(event.target instanceof HTMLTextAreaElement) ||
+          event.target.name !== "message" ||
+          event.target.closest("[role=dialog]") ||
+          event.target.getAttribute("aria-expanded") === "true"
+        )
+          return;
+        if (matchesKeyboardEvent(key, "Control+O")) {
+          event.preventDefault();
+          if (!key.repeat) threadView.current?.toggleDetails();
+          return;
+        }
+        if (matchesKeyboardEvent(key, "PageUp") || matchesKeyboardEvent(key, "PageDown")) {
+          event.preventDefault();
+          threadView.current?.scrollPage(key.key === "PageUp" ? -1 : 1);
+          return;
+        }
+        if (key.key === "ArrowDown" && key.altKey && !key.ctrlKey && !key.shiftKey && !key.metaKey) {
+          event.preventDefault();
+          threadView.current?.toEnd();
+          return;
+        }
+        if (
+          current.working ||
+          rewind ||
+          rewinding ||
+          rewindOptions ||
+          event.repeat ||
+          !matchesKeyboardEvent(key, "Escape")
+        )
+          return;
+        const now = performance.now();
+        if (previous === null || now - previous > 1000) {
+          escapeAt.current = now;
+          setRewindHint(current.thread.rows.some((row) => row.kind === "user"));
+          return;
+        }
+        const prompts = current.thread.rows.flatMap((row) => (row.kind === "user" ? [row.text] : []));
+        if (!prompts.length) return;
+        event.preventDefault();
+        setRewindOptions(prompts);
+      }}
+      onBlur={() => {
+        setRewindHint(false);
+        escapeAt.current = null;
+      }}
+    >
+      {rewindOptions && (
+        <RewindPicker
+          prompts={rewindOptions}
+          close={() => setRewindOptions(null)}
+          choose={(target) => {
+            setRewindOptions(null);
+            if (!canCompose || current.working) return;
+            setProblem("");
+            confirmRewind(target);
+          }}
+        />
+      )}
       {branch.dialog}
       {session.side_parent && showRelated && onCloseSide && (
         <Suspense fallback={null}>
@@ -581,8 +872,11 @@ function SessionThread({
         </Suspense>
       )}
       {/* Read by VoiceOver, NVDA and Orca as the turn's status changes, without moving focus. */}
-      <p role="status" className="sr-only">
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
         {said}
+      </p>
+      <p data-turn-detail aria-live="polite" aria-atomic="true" className="sr-only">
+        {detail}
       </p>
       {rewind && (
         <Dialog
@@ -609,10 +903,10 @@ function SessionThread({
                   Cancel
                 </Button>
                 <Button size="sm" disabled={rewinding} variant="secondary" onClick={() => void restore(rewind, false)}>
-                  Rewind conversation
+                  Revert and keep changes
                 </Button>
                 <Button size="sm" disabled={rewinding} variant="primary" onClick={() => void restore(rewind, true)}>
-                  Rewind conversation and files
+                  Revert files too
                 </Button>
               </div>
             </DialogBody>
@@ -632,22 +926,14 @@ function SessionThread({
           {records.data?.worktree_setup.length ? (
             <SetupLog key={setup} blocked={blocked} lines={records.data.worktree_setup} />
           ) : null}
-          {blocked && setup !== "missing" && (
+          {blocked && !missingFolder && setup !== "missing" && (
             <Button size="sm" variant="secondary" onClick={() => void resumeSetup()}>
               Continue without setup
             </Button>
           )}
         </section>
       )}
-      {!detached && current.thread.offline && (
-        <p role="status" className="px-4 py-2 text-sm">
-          Disconnected. Your draft is saved here.{" "}
-          <Button variant="ghost" size="sm" onClick={() => void warm.refetch()}>
-            Reconnect
-          </Button>
-        </p>
-      )}
-      {!detached && warm.isError && !missingAgent && !blocked && !banner && (
+      {!detached && warm.isError && !offline && !missingAgent && !blocked && !banner && (
         <div role="alert" className="px-4 py-2 text-sm break-words text-danger">
           {String(warm.error)}{" "}
           <Button variant="ghost" size="sm" onClick={() => void warm.refetch()}>
@@ -660,6 +946,11 @@ function SessionThread({
           {problem}
         </p>
       )}
+      {rewindHint && !current.working && (
+        <p role="status" className="text-center text-xs text-secondary">
+          Press Esc again to rewind
+        </p>
+      )}
       {notice && (
         <p role="status" className="px-4 py-2 text-sm">
           {notice}
@@ -668,10 +959,27 @@ function SessionThread({
           </Button>
         </p>
       )}
+      {records.data?.served &&
+        !offline &&
+        !detached &&
+        !session.private &&
+        !session.remote_host &&
+        !transferState(session.transfer) && (
+          <MoveProposal key={id} session={session} onOpen={openSession} onError={setProblem} />
+        )}
       {transferState(session.transfer) && (
         <Suspense fallback={<p role="status">Reading transfer status…</p>}>
           <HandoffWindow session={session} detached={detached} onOpen={openSession} onError={setProblem} />
         </Suspense>
+      )}
+      {preview?.session === id && session.remote_host && openBrowser && (
+        <ForwardedPorts
+          id={id}
+          host={session.remote_host}
+          url={preview.url}
+          open={openBrowser}
+          close={() => setPreview(null)}
+        />
       )}
       {previousControls}
       <div className="transcript relative min-h-0 flex-1">
@@ -687,14 +995,29 @@ function SessionThread({
             <Welcome session={session} projects={projects} />
           ))}
         <ThreadView
+          openSubagent={openSubagent}
+          allowLocalImages={
+            !session.private &&
+            !session.remote_host &&
+            !session.remote_cwd &&
+            !records.data?.served &&
+            current.thread.config.some(
+              (option) =>
+                option.category === "mode" &&
+                (option.current === "full-access" || option.current === "bypassPermissions"),
+            )
+          }
           ref={threadView}
           openBrowser={openBrowser}
           session={id}
+          cwd={session.remote_host || session.remote_cwd ? undefined : session.cwd}
           rows={visibleRows}
+          commandText={commandText?.prompt === promptId ? commandText : undefined}
           loaded={!!records.data}
           onOpenDiff={openDiff ? (path, change) => openDiff({ owner: id, path, change }) : undefined}
           live={!detached && current.working}
           onLink={onLink}
+          hostPreferences={records.data?.served ? current.thread.transcript : undefined}
           settings={{ toolCalls: records.data?.tool_calls }}
           onCite={canCompose ? (citation) => composer.current?.cite(citation) ?? false : undefined}
           onReply={canCompose ? (citation) => void composer.current?.cite(citation, "reply") : undefined}
@@ -708,11 +1031,71 @@ function SessionThread({
           onAskInSideChat={
             canBranch && !branch.sideChatReason ? (citation) => void branch.sideChat(citation) : undefined
           }
-          onEditPrompt={moveBlock ? undefined : (text) => composer.current?.editPrompt(text)}
-          onRewind={moveBlock || detached || current.working ? undefined : onRewind}
+          onEditPrompt={!canCompose ? undefined : (text) => composer.current?.editPrompt(text)}
+          onRewind={!canCompose || current.working ? undefined : onRewind}
         />
       </div>
+      {missingFolder && (
+        <section
+          aria-label="Missing folder"
+          className="flex flex-wrap items-center gap-2 border-t border-torder px-4 py-2 text-sm"
+        >
+          <p role="alert" className="min-w-0 flex-1 break-all">
+            Folder {session.cwd} is missing.
+          </p>
+          <Button size="sm" variant="secondary" disabled={choosing} onClick={() => void recover("check")}>
+            Check again
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={choosing || current.working}
+            onClick={() => void recover("pick")}
+          >
+            {projectFolder ? "Change project folder" : "Choose folder"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={choosing || current.working}
+            onClick={() => void recover("scratch")}
+          >
+            Continue without project
+          </Button>
+          {projectFolder && (
+            <p className="w-full text-xs text-muted-foreground">
+              Changing the project folder updates conversations using that folder. Continuing without a project moves
+              only this conversation to a new empty folder.
+            </p>
+          )}
+          {folderError && (
+            <p role="status" className="w-full">
+              {folderError}
+            </p>
+          )}
+        </section>
+      )}
+      {openSubagent && current.working && !detached && visible && (
+        <SubagentBar
+          session={id}
+          rows={current.thread.rows}
+          open={openSubagent}
+          proactive={!inPanel && proactivePanelsEnabled}
+        />
+      )}
       <LinkRequestsGate session={id} />
+      {visible &&
+        records.data &&
+        !session.private &&
+        !session.remote_host &&
+        !session.remote_cwd &&
+        !detached &&
+        !banner &&
+        !blocked && (
+          <Suspense fallback={null}>
+            <McpSignInCard session={id} />
+          </Suspense>
+        )}
       {records.data && !banner && !records.data.served && !blocked && (
         <Suspense fallback={null}>
           <UsageLimitBanner session={id} running={current.working} revision={current.thread.limitsRevision} />
@@ -724,6 +1107,39 @@ function SessionThread({
             <strong>{banner.title}</strong>
             <p>{banner.description}</p>
           </div>
+          {clone && banner.action === "retry" && (
+            <>
+              <Button size="sm" variant="secondary" disabled={changingClone} onClick={() => setDiscarding(clone)}>
+                Discard clone
+              </Button>
+              {discarding?.path === clone.path && discarding.started_at === clone.started_at && (
+                <Dialog
+                  open
+                  onOpenChange={(open) => {
+                    if (!open) setDiscarding(undefined);
+                  }}
+                >
+                  <DialogPopup>
+                    <DialogHeader
+                      title="Discard unfinished clone?"
+                      description="This removes the incomplete checkout. The project, folder and draft will stay. Queued messages will pause."
+                    />
+                    <DialogBody>
+                      <p className="mb-3 text-sm break-all">{clone.path}</p>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <Button variant="secondary" onClick={() => setDiscarding(undefined)}>
+                          Cancel
+                        </Button>
+                        <Button disabled={changingClone} onClick={() => void changeClone(true)}>
+                          Discard clone
+                        </Button>
+                      </div>
+                    </DialogBody>
+                  </DialogPopup>
+                </Dialog>
+              )}
+            </>
+          )}
           <Button size="sm" variant="secondary" disabled={changingClone} onClick={() => void changeClone()}>
             {banner.action === "cancel" ? "Cancel clone" : "Retry clone"}
           </Button>
@@ -731,17 +1147,27 @@ function SessionThread({
       )}
       {detached && (
         <section className="mx-auto flex items-center gap-3 p-4 text-sm">
-          <p role="status">Detached. Your session is still running.</p>
-          <Button
-            size="sm"
-            onClick={() => {
-              arriving.current = [];
-              setDetached(false);
-            }}
-          >
+          <p role="status">{stopped ? "Session stopped." : "Detached. Your session is still running."}</p>
+          {!(stopped && session.private) && (
+            <Button
+              size="sm"
+              onClick={() => {
+                arriving.current = [];
+                setDetached(false);
+              }}
+            >
+              {stopped ? "Resume session" : "Reconnect"}
+            </Button>
+          )}
+        </section>
+      )}
+      {!detached && !moveBlock && offline && (
+        <p role="status" className="mx-auto flex items-center gap-3 p-4 text-sm">
+          Disconnected. This thread is read-only. Your draft is saved here.
+          <Button variant="ghost" size="sm" disabled={warm.isFetching} onClick={() => void warm.refetch()}>
             Reconnect
           </Button>
-        </section>
+        </p>
       )}
       {moveBlock && (
         <p role="status" className="mx-auto p-4 text-sm text-secondary">
@@ -750,12 +1176,56 @@ function SessionThread({
       )}
       <BotAnswers session={id} onUse={canCompose ? (text) => composer.current?.append(text) : undefined} />
       {!moveBlock && !detached && records.data && !records.isPending && (
+        <ThreadNow id={id} current={current} connected={records.data.served && warm.isSuccess && !banner && !blocked} />
+      )}
+      {!moveBlock &&
+        !detached &&
+        !blocked &&
+        !banner &&
+        !offline &&
+        !session.private &&
+        !session.remote_host &&
+        !session.side_parent &&
+        records.data &&
+        !records.data.served &&
+        session.command[0] === "claude-agent-acp" && (
+          <IdleCompaction key={id} id={id} records={records.data.records} current={current} />
+        )}
+      {!moveBlock && !detached && records.data && !records.isPending && (
         <Composer
+          onCommandText={(command, text) =>
+            setCommandText({ command, text, prompt: visibleRows.findLast((row) => row.kind === "user")?.id })
+          }
+          onSendIntent={onSendIntent}
+          project={session.project || session.cwd}
           pristine={blank}
-          persistContextRow={appearance.persistComposerContextStrip}
+          persistContextRow={appearance.persistComposerContextStrip && !!session.branch}
           onSidePrompt={canBranch ? branch.handle : undefined}
+          onOpenMention={(chip) => {
+            if (chip.kind === "thread") openSession?.(chip.value);
+            if (chip.kind === "project") return mentionProject?.(chip.value);
+            if (chip.kind === "model") return runModelCommand("ade::PickModel", id);
+            if (chip.kind === "environment") return mentionEnvironment?.();
+            if (chip.kind !== "file") return;
+            const unavailable = () => setNotice("File unavailable: " + chip.value);
+            const open = () => onLink(chip.value.split("/").map(encodeURIComponent).join("/"));
+            if (session.remote_host || session.remote_cwd) return open();
+            void sessionFiles(id).then((paths) => (paths.includes(chip.value) ? open() : unavailable()), unavailable);
+          }}
           onRevealCitation={(row) => threadView.current?.reveal(row) ?? false}
-          cloneReason={cloneReason}
+          offline={offline}
+          preparing={clone?.phase === "running" ? "clone" : setup === "preparing" ? "worktree" : undefined}
+          cloneReason={
+            offline
+              ? "This thread is offline"
+              : missingFolder
+                ? "The session folder is missing"
+                : blocked
+                  ? "Worktree setup is blocked"
+                  : clone?.phase === "running"
+                    ? null
+                    : cloneReason
+          }
           key={reset}
           ref={composer}
           missingAgent={missingAgent}
@@ -770,17 +1240,31 @@ function SessionThread({
             })
           }
           windowAction={action}
+          onStopSession={() => leaveSession(true)}
           workspaceControls={workspaceControls}
           served={records.data.served}
+          stashEnvironment={
+            session.remote_host ? "host:" + session.remote_host : session.remote_cwd ? "remote-session:" + id : "local"
+          }
+          privateSession={session.private}
+          hostPreferences={records.data.served ? current.thread.transcript : undefined}
           draftAttachments={records.data.draft_attachments}
           draftFresh={records.data.draft_fresh}
           promptHistory={promptHistory}
+          turnRows={current.thread.rows}
           id={id}
           draft={records.data.draft}
           working={current.working}
           enterSends={records.data.enter_sends}
+          richText={composerRichTextEnabled}
+          showSkillsInSlashMenu={showSkillsInSlashMenu}
+          hiddenSkills={[...(records.data.hidden_skills ?? []), ...visibility.environment, ...visibility.project]}
+          expandSkill={session.remote_host || session.remote_cwd ? undefined : (name) => composerSkill(id, name)}
+          sendShortcut={sendShortcut ?? undefined}
+          followUp={followUpOverride ? followUpBehavior : undefined}
           config={current.thread.config}
           commands={current.thread.commands}
+          agentVersion={current.thread.agentVersion}
           agent={records.data.command}
           onAgentSwitched={() => client.invalidateQueries({ queryKey: ["records", id] })}
           usage={current.thread.usage}
@@ -802,11 +1286,13 @@ function SetupLog({ blocked, lines }: { blocked: boolean; lines: string[] }) {
   );
 }
 
-type TurnStatus = "working" | "needs_you" | "failed" | "idle";
+type TurnStatus = "permission" | "question" | "working" | "needs_you" | "failed" | "idle";
 
 /** What a screen reader says when the shown session's status turns from `before` to `after`, as the gpui ADE does. */
 export function announcement(before: TurnStatus, after: TurnStatus) {
   if (after === before) return null;
+  if (after === "permission") return "Needs approval";
+  if (after === "question") return "Needs your input";
   if (after === "failed") return "Agent failed";
   if (after === "working") return "Agent working";
   if (after === "needs_you") return "Agent needs you";
@@ -818,4 +1304,45 @@ function useAnnouncement(status: TurnStatus) {
   const [said, setSaid] = useState({ status, text: "" });
   if (said.status !== status) setSaid({ status, text: announcement(said.status, status) ?? said.text });
   return said.text;
+}
+
+function AgentTerminal({ id, cwd, visible, claude }: { id: string; cwd: string; visible: boolean; claude: boolean }) {
+  const client = useQueryClient();
+  const instance = useId();
+  const [generation, setGeneration] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const change = async (action: "chat" | "restart") => {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      await restartTerminalAgent(id, action);
+      await warmSession(id);
+      if (action === "restart") setGeneration((n) => n + 1);
+    } catch (error) {
+      setProblem(errorText(error, "Could not restart this agent."));
+    } finally {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["records", id] }),
+        client.invalidateQueries({ queryKey: ["sessions"] }),
+      ]);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-agent-terminal={id}>
+      {problem && <p role="alert">{problem}</p>}
+      <TerminalView
+        key={generation}
+        terminal={`agent-${instance}-${generation}`}
+        cwd={cwd}
+        visible={visible}
+        agentSession={id}
+        agentBusy={busy}
+        onAgentRestart={() => void change("restart")}
+        onAgentResume={claude ? () => void change("chat") : undefined}
+      />
+    </div>
+  );
 }

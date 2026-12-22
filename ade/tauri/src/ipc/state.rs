@@ -1,26 +1,79 @@
 //! State reconstructed from the adapter. The page can select an offered value but cannot supply the
 //! choice list, raise the policy limit, approve an expired request, or authorize a different request.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::turn::{Effect, Turn};
 use serde_json::Value;
 
+/// A scheduled turn can emit tools and thoughts without leaving a reply. Track
+/// its visible output across batches, including when a server replays history.
+#[derive(Default)]
+pub(super) struct LatestRun {
+    scheduled_next: bool,
+    scheduled: bool,
+    replied: bool,
+    pub readable: bool,
+}
+
+impl LatestRun {
+    pub fn from_records(records: &[Record]) -> Self {
+        let mut run = Self::default();
+        for record in records {
+            run.observe(&record.event);
+        }
+        run
+    }
+
+    fn observe(&mut self, event: &Event) {
+        match event {
+            Event::Replay | Event::Handoff { .. } => *self = Self::default(),
+            Event::Woke { kind, context: false, .. } => self.scheduled_next = kind == "schedule",
+            Event::TurnStart => {
+                self.scheduled = std::mem::take(&mut self.scheduled_next);
+                self.replied = false;
+                self.readable = false;
+            }
+            Event::AgentText { text } => self.replied |= !text.trim().is_empty(),
+            Event::AgentImage { data, .. } => self.replied |= !data.is_empty(),
+            Event::AgentHtml { html, .. } => self.replied |= !html.trim().is_empty(),
+            Event::TurnEnd { stop_reason, .. } => {
+                self.readable = match stop_reason.as_str() {
+                    "cancelled" | "interrupted" => false,
+                    "error" => true,
+                    _ => !self.scheduled || self.replied,
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SessionState {
     pub turn: Turn,
+    pub latest: LatestRun,
+    pub wake_notes: super::command_wake::Notes,
+    pub window_size: u64,
+    pub next_seq: u64,
+    pub has_prompt: bool,
+    pub config_version: u64,
     /// For agent serve only. Its history lives on the server. No second conversation file is written.
     pub mirror: Option<Vec<Record>>,
     pub options: Vec<ConfigOption>,
     pub max_mode: String,
     answering: HashSet<String>,
+    /// A JSON-RPC id is only unique in one pending batch. Retire parent cards even if an adapter reuses ids.
+    pub(super) approval_tokens: HashMap<String, String>,
+    pub link_requests: HashMap<(String, u64), u64>,
 }
 
 impl SessionState {
     pub fn new(records: Vec<Record>, served: bool, max_mode: String) -> Self {
         let turn = Turn::of(&records);
-        let mut state = Self { turn, max_mode, ..Default::default() };
+        let mut state = Self { turn, max_mode, wake_notes: super::command_wake::Notes::restore(&records), ..Default::default() };
         for record in &records {
+            state.next_seq = record.seq + 1;
             state.pick(&record.event);
         }
         if served {
@@ -30,9 +83,25 @@ impl SessionState {
     }
 
     fn pick(&mut self, event: &Event) {
+        self.latest.observe(event);
         match event {
-            Event::Replay | Event::Handoff { .. } => self.options.clear(),
-            Event::Config { options } => self.options.clone_from(options),
+            Event::Replay | Event::Handoff { .. } => {
+                self.link_requests.clear();
+                self.options.clear();
+                self.window_size = 0;
+            }
+            Event::LinkRequest { kind, number } if *number > 0 && matches!(kind.as_str(), "pr" | "issue") => {
+                self.link_requests.insert((kind.clone(), *number), self.next_seq - 1);
+            }
+            Event::LinkAnswered { kind, number, .. } => {
+                self.link_requests.remove(&(kind.clone(), *number));
+            }
+            Event::User { .. } => self.has_prompt = true,
+            Event::Usage { size, .. } if *size > 0 => self.window_size = *size,
+            Event::Config { options } => {
+                self.config_version += 1;
+                self.options.clone_from(options);
+            }
             Event::Mode { id } => self.options = event::with_mode(&self.options, id),
             _ => {}
         }
@@ -46,10 +115,20 @@ impl SessionState {
                         history.clear();
                     }
                     self.answering.clear();
+                    self.approval_tokens.clear();
                 }
-                Event::TurnStart | Event::TurnEnd { .. } | Event::Link { up: false } => self.answering.clear(),
+                Event::TurnStart | Event::TurnEnd { .. } | Event::Link { up: false } | Event::Handoff { .. } => {
+                    self.answering.clear();
+                    self.approval_tokens.clear();
+                }
+                Event::Permission { request, .. } => {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static NEXT: AtomicU64 = AtomicU64::new(1);
+                    self.approval_tokens.insert(request.to_string(), NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+                }
                 Event::Answered { request, .. } => {
                     self.answering.remove(&request.to_string());
+                    self.approval_tokens.remove(&request.to_string());
                 }
                 Event::Config { options } if !self.max_mode.is_empty() => {
                     for mode in options.iter_mut().filter(|option| option.category == "mode") {
@@ -58,6 +137,7 @@ impl SessionState {
                 }
                 _ => {}
             }
+            self.next_seq = record.seq + 1;
             self.pick(&record.event);
             if let Some(history) = &mut self.mirror {
                 history.push(record.clone());
@@ -153,6 +233,30 @@ mod tests {
 
     fn records(events: Vec<Event>) -> Vec<Record> {
         events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 0, event }).collect()
+    }
+
+    #[test]
+    fn unread_requires_the_latest_completed_non_quiet_turn() {
+        let end = |reason: &str| Event::TurnEnd { stop_reason: reason.into(), tokens: None };
+        let wake = || Event::Woke { kind: "schedule".into(), text: "Check".into(), context: false };
+        let mut state = SessionState::new(records(vec![Event::TurnStart, end("end_turn")]), true, String::new());
+        assert!(state.latest.readable);
+        for (events, allowed) in [
+            (vec![Event::TurnStart], false),
+            (vec![end("cancelled")], false),
+            (vec![Event::TurnStart, end("interrupted")], false),
+            (vec![wake(), Event::TurnStart, Event::AgentText { text: " ".into() }], false),
+            (vec![end("end_turn")], false),
+            (vec![wake(), Event::TurnStart, Event::AgentText { text: "Done".into() }], false),
+            (vec![end("end_turn")], true),
+            (vec![Event::Replay], false),
+            (vec![wake(), Event::TurnStart, end("error")], true),
+            (vec![Event::TurnStart, end("end_turn")], true),
+        ] {
+            state.apply(&mut records(events), false);
+            assert_eq!(state.latest.readable, allowed);
+            assert_eq!(LatestRun::from_records(state.mirror.as_ref().unwrap()).readable, allowed);
+        }
     }
 
     #[test]

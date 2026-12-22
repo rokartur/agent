@@ -11,9 +11,11 @@ import { applyEdit } from "./composer-editor";
 import {
   MENU_LABELS,
   MENU_LOADING,
+  argumentMenu,
   commandMenu,
   emptyMenuText,
   mentionMenu,
+  mentionPaths,
   pullRequestMenu,
   skillMenu,
   stripFrontmatter,
@@ -21,17 +23,19 @@ import {
   type MentionSources,
 } from "./composer-menu-items";
 import { NARROW_VIEW } from "./composer-layout";
-import { detectTrigger, replaceTrigger } from "./composer-triggers";
-import { forgeLinks } from "./forge-ipc";
+import { detectTrigger, insertSkillCommand, replaceTrigger } from "./composer-triggers";
+import { forgeLinks, forgeRepo, forgeQuery } from "./forge-ipc";
 import { Icon } from "./icon";
-import { forgeList, projects, sessionFiles, sessions, type Command } from "./ipc";
+import { projects, sessionAction, sessionFiles, sessions, type Command, type ConfigOption } from "./ipc";
 import { RELATIONS_KEY } from "./side-chat-actions";
 import { branchRelations } from "./side-chat-ipc";
 import { mentionChoices } from "./side-chat-model";
 
 type Props = {
   session: string;
+  remote?: boolean;
   commands: Command[];
+  config?: readonly ConfigOption[];
   /** Whether the `/` menu lists the skills too. */
   showSkills: boolean;
   hiddenSkills: readonly string[];
@@ -79,7 +83,9 @@ export function nextEnabled(items: readonly { disabled?: boolean }[], from: numb
 
 export function ComposerMenu({
   session,
+  remote,
   commands,
+  config,
   showSkills,
   hiddenSkills,
   expandSkill,
@@ -96,7 +102,20 @@ export function ComposerMenu({
   const [expanding, setExpanding] = useState(false);
 
   const found = focused && !disabled && !suspended ? detectTrigger(text, caret) : null;
-  const trigger = found && (found.kind !== "expand" || expandSkill) ? found : null;
+  const argumentsForCommand = useMemo(() => {
+    if (!config || !focused || disabled || suspended || found || caret !== text.length || !text.startsWith("/"))
+      return [];
+    return argumentMenu(
+      text,
+      commands,
+      config.find((option) => option.id === "effort")?.choices.map((choice) => choice.value) ?? [],
+    );
+  }, [config, focused, disabled, suspended, found, caret, text, commands]);
+  const trigger = argumentsForCommand.length
+    ? { kind: "command" as const, query: text.slice(1), start: 0, end: text.length, atStart: true }
+    : found && (found.kind !== "expand" || expandSkill)
+      ? found
+      : null;
   const kind = trigger?.kind;
   const start = trigger?.start;
   const query = trigger?.query ?? "";
@@ -115,6 +134,29 @@ export function ComposerMenu({
     staleTime: 60_000,
   });
   const mentioning = kind === "mention";
+  // The host knows which extra directories belong to a served session. Older
+  // hosts, untrusted projects and non-CLI adapters retain the local index.
+  const [requested, request] = useState<string>();
+  const complete = !!config && mentioning && dismissed !== start && query.length > 0;
+  useEffect(() => {
+    if (!complete) return;
+    const timer = setTimeout(() => request(query), 120);
+    return () => clearTimeout(timer);
+  }, [complete, query]);
+  const hostPaths = useQuery({
+    queryKey: ["mention-paths", session, complete ? requested : undefined],
+    queryFn: async () => {
+      const result = await sessionAction(session, "workspace_paths", "@" + requested);
+      return result.choices
+        .filter((row) => row.command === "@" + row.label && !/[\r\n\0]/u.test(row.label))
+        .map((row) => row.label);
+    },
+    enabled: complete && requested === query,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const matches = complete && requested === query && hostPaths.data?.length ? hostPaths.data : undefined;
   const listedSessions = useQuery({
     queryKey: ["sessions"],
     queryFn: sessions,
@@ -134,28 +176,47 @@ export function ComposerMenu({
     enabled: mentioning && !sources?.sideChats,
   });
   const pulling = kind === "pull-request";
+  // The generic forge client defaults to GitHub without a remote. The composer
+  // must not query that fallback for a local-only repo or a remote session's scratch directory.
+  const repo = useQuery({
+    queryKey: ["forge-repo", session],
+    queryFn: () => forgeRepo({ session }),
+    enabled: pulling && !remote,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const unavailable = !!remote || !!repo.data?.blocked || (!!repo.data && !repo.data.remote);
+  const canList = pulling && !!repo.data && !unavailable;
   const pulls = useQuery({
-    queryKey: ["composer-pull-requests", session],
-    queryFn: () => forgeList(session, "pull_requests"),
-    enabled: pulling,
+    queryKey: ["composer-pull-requests", session, repo.data?.remote],
+    queryFn: () => forgeQuery({ session }, "pull_requests", { state: "all" }),
+    enabled: canList,
     staleTime: 60_000,
     retry: false,
   });
   const links = useQuery({
     queryKey: ["forge-links", session],
     queryFn: () => forgeLinks(session),
-    enabled: pulling,
+    enabled: canList,
     staleTime: 60_000,
     retry: false,
   });
-  const linked = links.data?.find((link) => link.kind === "pr")?.number ?? null;
 
+  const atLineStart = kind === "command" && text.slice(text.lastIndexOf("\n", start) + 1, start).trim() === "";
   const items = useMemo((): ComposerMenuItem[] => {
     switch (kind) {
       case undefined:
         return [];
       case "command":
-        return commandMenu({ commands, query, atStart: trigger!.atStart, showSkills, hiddenSkills });
+        if (argumentsForCommand.length) return argumentsForCommand;
+        return commandMenu({
+          commands,
+          query,
+          atStart: trigger!.atStart,
+          atLineStart,
+          showSkills,
+          hiddenSkills,
+        });
       case "skill":
         return skillMenu({ commands, query, hiddenSkills });
       case "expand":
@@ -163,13 +224,13 @@ export function ComposerMenu({
       case "mention":
         return mentionMenu({
           query,
-          files: files.data,
+          files: matches ?? mentionPaths(files.data ?? [], query),
           sideChats: sources?.sideChats ?? mentionChoices(relations.data),
           sessions:
             sources?.sessions ??
             listedSessions.data
               // A side chat is its source's, as in the sidebar: its source offers it under "Side chats".
-              ?.filter((listed) => !listed.side_parent)
+              ?.filter((listed) => !listed.side_parent && !listed.private)
               .map((listed) => ({ id: listed.id, title: listed.title, project: listed.project })),
           projects: sources?.projects ?? listedProjects.data,
           models: sources?.models,
@@ -178,23 +239,31 @@ export function ComposerMenu({
           current: session,
         });
       case "pull-request":
-        return pullRequestMenu({ rows: pulls.data ?? [], query, linked });
+        return canList && !links.isPending && !pulls.isPending
+          ? pullRequestMenu({ rows: pulls.data ?? [], query, links: links.data })
+          : [];
     }
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `trigger` is new on every render; its parts are listed
   }, [
     kind,
     query,
     trigger?.atStart,
+    argumentsForCommand,
+    atLineStart,
     commands,
     showSkills,
     hiddenSkills,
     files.data,
+    matches,
     sources,
     listedSessions.data,
     listedProjects.data,
     relations.data,
     pulls.data,
-    linked,
+    canList,
+    links.data,
+    links.isPending,
+    pulls.isPending,
     session,
   ]);
 
@@ -233,7 +302,10 @@ export function ComposerMenu({
     const replace = (replacement: string) => {
       // The draft may have changed while a skill was read: the pick then has nothing left to replace.
       if (field.value.slice(trigger.start, trigger.end) !== token) return false;
-      const next = replaceTrigger(field.value, trigger, replacement);
+      const next =
+        item.kind === "skill" && trigger.kind === "command" && !trigger.atStart
+          ? insertSkillCommand(field.value, trigger, replacement)
+          : replaceTrigger(field.value, trigger, replacement);
       applyEdit(field, { text: next.text, start: next.caret, end: next.caret });
       return true;
     };
@@ -267,6 +339,15 @@ export function ComposerMenu({
     } else if (event.key === "Enter" || event.key === "Tab") {
       const item = items[active];
       if (!item) return false;
+      // Enter sends a fully typed command through the usual submit path. A bare space
+      // before choices still asks for the command panel. Tab always inserts the selection.
+      if (
+        event.key === "Enter" &&
+        trigger.kind === "command" &&
+        trigger.atStart &&
+        (text === item.label || (argumentsForCommand.length && text.endsWith(" ")))
+      )
+        return false;
       choose(item);
     } else if (event.key === "Escape") dismiss(trigger.start);
     else return false;
@@ -287,10 +368,10 @@ export function ComposerMenu({
   }, [open, items.length]);
 
   // What to say in place of rows: still reading, could not read, or nothing matches.
-  const failed = kind === "mention" ? files.error : kind === "pull-request" ? (pulls.error ?? null) : null;
+  const failed = kind === "mention" ? files.error : kind === "pull-request" ? (repo.error ?? pulls.error) : null;
   const loading =
     (kind === "mention" && files.isPending && files.fetchStatus === "fetching") ||
-    (kind === "pull-request" && pulls.isPending && pulls.fetchStatus === "fetching") ||
+    (pulling && !unavailable && !repo.isError && (repo.isPending || pulls.isPending || links.isPending)) ||
     expanding;
   const note =
     !wanted || !kind
@@ -301,15 +382,17 @@ export function ComposerMenu({
           ? null
           : loading
             ? (MENU_LOADING[kind] ?? null)
-            : failed
-              ? kind === "pull-request"
-                ? emptyMenuText(
-                    kind,
-                    query,
-                    /not available|no remote|not a git|no host/iu.test(String(failed)) ? "unavailable" : "error",
-                  )
-                : String(failed)
-              : emptyMenuText(kind, query);
+            : pulling && unavailable
+              ? emptyMenuText("pull-request", query, "unavailable")
+              : failed
+                ? kind === "pull-request"
+                  ? emptyMenuText(
+                      kind,
+                      query,
+                      /not available|no remote|not a git|no host/iu.test(String(failed)) ? "unavailable" : "error",
+                    )
+                  : String(failed)
+                : emptyMenuText(kind, query);
 
   // Escape closes a drawer that only says something, before anything else reads the key as Stop.
   const shown = wanted && (open || note !== null);

@@ -44,8 +44,10 @@ struct State {
     /// Only the desktop mirror of an unrestricted, saved session on the
     /// local machine can receive unsequenced plugin summaries after live.
     plugin_status: bool,
+    local_shell: bool,
     status_blocked: bool,
     status_live: bool,
+    background: bool,
     /// Old hosts send untagged plugin events and require one pending panel at a time.
     panel_request_ids: bool,
     /// Window handle and the CLI's single-use ticket. Reconnecting invalidates both.
@@ -330,6 +332,12 @@ impl Attach {
         Ok((stop_reason, None))
     }
 
+    /// Work a live CLI is still monitoring after a successful turn.
+    pub fn waiting_on_background(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.background && !state.closed && !state.offline
+    }
+
     pub fn closed(&self) -> bool {
         self.state.lock().unwrap().closed
     }
@@ -427,6 +435,34 @@ impl Attach {
         Ok(())
     }
 
+    /// The CLI checks all terminals and event clients on its app loop. Old servers reject
+    /// this distinct hello (no capabilities or terminal size) without stopping anything.
+    pub fn stop_if_alone(&self, session: &str) -> Result<(), String> {
+        const REFUSED: &str = "Cannot confirm exclusive access to this local session. Update Agent CLI or use /detach to leave it running.";
+        let (pid, client, generation) = {
+            let state = self.state.lock().unwrap();
+            if !state.panels || !state.controls || state.managed || state.closed || state.offline || state.replaying || session.is_empty() || state.session != session {
+                return Err(REFUSED.into());
+            }
+            (u32::try_from(state.server).map_err(|_| REFUSED)?, state.client, state.generation.ok_or(REFUSED)?)
+        };
+        let home = std::env::home_dir().ok_or(REFUSED)?;
+        let stream = local_socket::connect(&socket(&home, pid)).map_err(|_| REFUSED)?;
+        let timeout = Some(Duration::from_secs(2));
+        stream.set_read_timeout(timeout).map_err(|_| REFUSED)?;
+        stream.set_write_timeout(timeout).map_err(|_| REFUSED)?;
+        let target = json!({"session":session,"pid":pid});
+        let request = json!({"protocol":PROTOCOL,"stop_if_alone":target,"client":client,"generation":generation});
+        writeln!(&stream, "{request}").map_err(|_| REFUSED)?;
+        let mut line = String::new();
+        BufReader::new(stream.take(4096)).read_line(&mut line).map_err(|_| REFUSED)?;
+        let reply: Value = serde_json::from_str(&line).map_err(|_| REFUSED)?;
+        if reply["stopped"] != target {
+            return Err(REFUSED.into());
+        }
+        Ok(())
+    }
+
     /// Lets go of the session, which keeps running in its server.
     pub fn close(&self) -> std::thread::JoinHandle<()> {
         self.state.lock().unwrap().closed = true;
@@ -448,6 +484,14 @@ impl State {
     fn check_request(&self, control: &Value) -> Result<(), String> {
         if !self.controls {
             return Err("The session server does not support this action. Update Agent CLI on the host and reconnect.".into());
+        }
+        if matches!(control["method"].as_str(), Some("shell_preview" | "shell_run")) {
+            if !self.local_shell {
+                return Err("Shell commands require an unrestricted local session with an up-to-date Agent CLI.".into());
+            }
+            if self.offline || self.closed || self.replaying {
+                return Err(OFFLINE.into());
+            }
         }
         if matches!(control["method"].as_str(), Some("question_upload" | "question_remove" | "question_answer")) {
             if self.offline || self.closed || self.replaying {
@@ -584,12 +628,12 @@ pub fn isolated(program: &str) -> Command {
     #[cfg(target_os = "macos")]
     {
         crate::prepare_spawn();
-        Command::new(program)
+        super::onepassword::child_command(program)
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         use std::os::unix::process::CommandExt as _;
-        let mut command = Command::new(program);
+        let mut command = super::onepassword::child_command(program);
         // SAFETY: set_fds_cloexec is async-signal-safe and acts only on the forked child.
         unsafe {
             command.pre_exec(|| {
@@ -600,7 +644,7 @@ pub fn isolated(program: &str) -> Command {
         command
     }
     #[cfg(windows)]
-    Command::new(program)
+    super::onepassword::child_command(program)
 }
 
 /// sh starts the server in the background and exits, so the server is no child of the window and outlives it.
@@ -629,7 +673,7 @@ fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, Strin
 fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, String)>) -> Result<u32, String> {
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-    let child = Command::new(program)
+    let child = super::onepassword::child_command(program)
         .envs(env)
         .arg("serve")
         .args(args)
@@ -660,7 +704,7 @@ fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool) -> Valu
     if panels {
         caps.extend(["plugin_panels", "memory_documents", "panel_request_ids"]);
         if max_mode.is_empty() {
-            caps.push("plugin_status");
+            caps.extend(["plugin_status", "local_shell"]);
         }
     }
     let mut hello = json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "capabilities":caps});
@@ -858,6 +902,32 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         }
         return Vec::new();
     }
+    if let Some(proposal) = line.get("moveProposal") {
+        if state.mirror
+            && state.thread_handoff
+            && state.controls
+            && state.panels
+            && !state.managed
+            && !state.private
+            && !state.closed
+            && !state.replaying
+            && !state.offline
+            && line.as_object().is_some_and(|fields| fields.len() == 1)
+            && let Some(value @ ("offer" | "cancel" | "ready")) = proposal.as_str()
+        {
+            return vec![Event::MoveProposal { state: value.into() }];
+        }
+        return Vec::new();
+    }
+    if let Some(body) = line["push"].as_str() {
+        if state.mirror && state.panels && !state.managed && !state.private && !state.closed && !state.replaying && !state.offline && line.get("seq").is_none() {
+            let text: String = body.chars().filter(|ch| !ch.is_control()).take(120).collect();
+            if !text.trim().is_empty() {
+                return vec![Event::Push { text }];
+            }
+        }
+        return Vec::new();
+    }
     if let Some(url) = line["open"].as_str() {
         return if state.mirror && !state.closed && !state.replaying && !state.offline && line.get("seq").is_none() && page_address(url, state.panels) {
             vec![Event::OpenPage { url: url.to_owned() }]
@@ -935,6 +1005,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         state.previous_history = state.mirror && state.controls && offered("previous_history");
         state.question_attachments = state.mirror && state.controls && offered("question_attachments");
         state.thread_handoff = state.mirror && state.controls && offered("thread_handoff");
+        state.local_shell = state.mirror && state.controls && state.panels && !state.managed && offered("local_shell");
         state.plugin_status = state.mirror && state.controls && state.panels && !state.managed && offered("plugin_status");
         state.status_live = false;
         state.status_blocked = true;
@@ -952,6 +1023,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         }
         if state.session != session || line["replay"] == true {
             state.edit = None;
+            state.background = false;
         }
         state.session = session.to_owned();
         state.replaying = line["replay"] == true;
@@ -994,7 +1066,9 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         return Vec::new();
     }
     if update.is_object() {
-        return acp::event(update).into_iter().chain(acp::attached_write(update)).collect();
+        // The server sends its account's limits with the context use, as Claude Code's bridge does.
+        let limits = acp::claude_limits(update).map(|limits| Event::Limits { limits });
+        return limits.into_iter().chain(acp::event(update)).chain(acp::attached_write(update)).collect();
     }
     let request = &line["request"];
     if request.is_object() {
@@ -1012,8 +1086,12 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
         }
         return vec![Event::Answered { request: json!(id), answer: Value::Null }];
     }
+    if line["background"] == false {
+        state.background = false;
+    }
     match line["turn"].as_str() {
         Some("start") => {
+            state.background = false;
             let user = std::mem::take(&mut state.user);
             state.own_turn = !state.replaying && state.prompt.is_some() && line["by"].as_u64() == Some(state.prompted_by.unwrap_or(state.client));
             if state.own_turn {
@@ -1034,6 +1112,7 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
             state.answers.clear();
             let mut stop_reason = text(&line["stopReason"]);
             let error = line["error"].as_str();
+            state.background = error.is_none() && line["background"] == true;
             if state.own_turn {
                 if !state.mirror {
                     state.finish_prompt(error.map_or_else(|| Ok(stop_reason.clone()), |error| Err(error.to_string())));
@@ -1046,7 +1125,14 @@ fn apply(state: &mut State, line: &Value) -> Vec<Event> {
                 events.push(Event::Error { text: error.to_string() });
                 stop_reason = "error".into();
             }
-            events.push(Event::TurnEnd { stop_reason, tokens: None });
+            let tokens =
+                serde_json::from_value::<Tokens>(line["tokens"].clone()).ok().filter(|t| t.input.checked_add(t.cached).and_then(|n| n.checked_add(t.output)).is_some_and(|minimum| minimum <= t.total));
+            if let (Some(elapsed_ms), Some(session_ms)) = (line["elapsedMs"].as_u64(), line["sessionMs"].as_u64())
+                && elapsed_ms <= session_ms
+            {
+                events.push(Event::TurnTiming { elapsed_ms, session_ms });
+            }
+            events.push(Event::TurnEnd { stop_reason, tokens });
             events
         }
         _ => Vec::new(),
@@ -1128,6 +1214,16 @@ mod tests {
         assert_eq!(cancel.try_recv().unwrap().unwrap(), json!({"text":"Closed."}));
         assert_eq!(plugin.try_recv().unwrap().unwrap()["panel"]["rows"][0]["label"], "private");
         assert_eq!(question.try_recv().unwrap().unwrap_err(), "Side conversation cancelled.");
+    }
+
+    #[test]
+    fn the_servers_account_limits_arrive_with_its_context_use() {
+        let update = json!({"sessionUpdate":"usage_update","used":20000,"size":200000,
+            "_meta":{"_claude/rateLimit":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.42,"resetsAt":99},"month":{"utilization":0.5,"resetsAt":0}}}}});
+        let events = apply(&mut State::default(), &json!({"seq":0,"update":update}));
+        let [Event::Limits { limits }, Event::Usage { used: 20000, size: 200000, .. }] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!(limits.windows.iter().map(|window| (window.window.as_str(), window.used.round(), window.resets_at)).collect::<Vec<_>>(), [("5h", 42.0, 99), ("month", 50.0, 0)]);
+        assert!(!limits.reached);
     }
 
     #[test]
@@ -1247,6 +1343,21 @@ mod tests {
     }
 
     #[test]
+    fn shell_reviews_require_a_current_unrestricted_local_window() {
+        let control = json!({"method":"shell_preview","text":"!pwd"});
+        for (panels, managed) in [(true, false), (false, false), (true, true)] {
+            let mut state = State { mirror: true, panels, managed, ..State::default() };
+            apply(&mut state, &json!({"server":42,"client":3,"capabilities":["events","session_controls","local_shell"]}));
+            apply(&mut state, &json!({"session":"work","replay":true}));
+            assert!(state.check_request(&control).is_err());
+            apply(&mut state, &json!({"live":true}));
+            assert_eq!(state.check_request(&control).is_ok(), panels && !managed);
+            apply(&mut state, &json!({"server":42,"client":4,"capabilities":["events","session_controls"]}));
+            assert!(state.check_request(&json!({"method":"shell_run","ticket":42})).is_err());
+        }
+    }
+
+    #[test]
     fn plugin_status_is_live_and_local_and_never_treated_as_an_acp_transcript_item() {
         let offered = |mode: &str, local| hello(42, None, mode, local)["capabilities"].as_array().unwrap().iter().any(|name| name == "plugin_status");
         assert!(offered("", true));
@@ -1334,6 +1445,33 @@ mod tests {
         malformed["plugin_status"][0]["parts"][0]["tone"] = json!("magenta");
         assert!(apply(&mut state, &malformed).is_empty());
         assert!(apply(&mut state, &json!({"plugin_status":vec![status["plugin_status"][0].clone();33]})).is_empty());
+    }
+
+    #[test]
+    fn pushes_require_a_live_unrestricted_local_connection_and_are_not_replayed() {
+        let local = || State { mirror: true, panels: true, ..State::default() };
+        let push = json!({"push":"First\nsecond"});
+        assert!(matches!(apply(&mut local(), &push).as_slice(),[Event::Push{text}] if text=="Firstsecond"));
+        for mut state in [
+            State { managed: true, ..local() },
+            State { private: true, ..local() },
+            State { panels: false, ..local() },
+            State { offline: true, ..local() },
+            State { replaying: true, ..local() },
+            State { closed: true, ..local() },
+        ] {
+            assert!(apply(&mut state, &push).is_empty());
+        }
+        assert!(apply(&mut local(), &json!({"seq":7,"push":"old"})).is_empty());
+    }
+
+    #[test]
+    fn the_cli_reports_uncached_usage_and_active_session_time() {
+        let mut state = State { mirror: true, ..State::default() };
+        let updates = apply(&mut state, &json!({"turn":"end","stopReason":"max_tokens","tokens":{"input":10,"output":9,"cached":40,"total":61},"elapsedMs":1200,"sessionMs":3400}));
+        assert!(
+            matches!(updates.as_slice(), [Event::TurnTiming{elapsed_ms:1200, session_ms:3400},Event::TurnEnd{tokens:Some(Tokens{input:10,output:9,cached:40,total:61}),stop_reason}] if stop_reason=="max_tokens")
+        );
     }
 
     #[test]
@@ -1528,6 +1666,17 @@ mod tests {
 
     fn lines(state: &mut State, lines: &[Value]) -> Vec<Event> {
         lines.iter().flat_map(|line| apply(state, line)).collect()
+    }
+
+    #[test]
+    fn background_state_expires_on_completion_failure_or_a_legacy_turn() {
+        let mut state = State::default();
+        for next in [json!({"background":false}), json!({"turn":"start"}), json!({"turn":"end","background":true,"error":"failed"}), json!({"turn":"end"}), json!({"session":"next","replay":true})] {
+            apply(&mut state, &json!({"turn":"end","background":true}));
+            assert!(state.background);
+            apply(&mut state, &next);
+            assert!(!state.background, "{next}");
+        }
     }
 
     #[test]
@@ -1901,6 +2050,29 @@ mod tests {
         ];
         let shown = lines(&mut state, &typed);
         assert!(matches!(&shown[..], [Event::User { text, .. }, Event::TurnStart, Event::TurnEnd { stop_reason, .. }] if text == "from the terminal" && stop_reason == "cancelled"), "{shown:?}");
+    }
+
+    #[test]
+    fn move_proposals_are_live_local_and_never_accept_a_model_destination() {
+        let local = || State { mirror: true, controls: true, panels: true, thread_handoff: true, ..State::default() };
+        let mut state = local();
+        for action in ["offer", "cancel", "ready"] {
+            let line = json!({"moveProposal":action});
+            assert_eq!(apply(&mut state, &line), [Event::MoveProposal { state: action.into() }]);
+            for mut denied in [
+                State { private: true, ..local() },
+                State { managed: true, ..local() },
+                State { panels: false, ..local() },
+                State { thread_handoff: false, ..local() },
+                State { replaying: true, ..local() },
+                State { offline: true, ..local() },
+            ] {
+                assert!(apply(&mut denied, &line).is_empty());
+            }
+        }
+        for line in [json!({"moveProposal":"offer","host":"other"}), json!({"moveProposal":"offer","seq":1}), json!({"moveProposal":"confirm"})] {
+            assert!(apply(&mut state, &line).is_empty());
+        }
     }
 
     #[test]

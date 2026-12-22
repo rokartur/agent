@@ -39,6 +39,9 @@ pub(super) struct Target {
     /// The account's config directory, made when it is missing.
     home: Option<PathBuf>,
     disabled: bool,
+    catalog: bool,
+    managed_chatgpt: bool,
+    antigravity_auth: Option<Result<String, String>>,
 }
 
 /// Provider `id` under `account`, empty for the agent's own config directory: the account must be one of its list.
@@ -49,10 +52,47 @@ pub(super) fn target(store: &Store, id: &str, account: &str) -> Result<Target, S
     if !account.is_empty() && (provider.home().is_empty() || !listed) {
         return Err(format!("{} has no account {account}.", provider.name));
     }
-    let (command, launch) = agents::launch(&settings, &provider.command, Some(account), &store.accounts());
+    let (mut command, mut launch) = agents::launch(&settings, &provider.command, Some(account), &store.accounts());
+    if let Some(known) = provider.known {
+        super::profile::apply(store, known.name, account, &mut command, &mut launch.env);
+    }
+    if provider.custom {
+        super::acp_login::configure(store, &provider.command, &mut launch)?;
+        command = super::registry::resolve(store, &command)?;
+    }
+    if id == "muse" && !config::read(store).disabled.contains(&provider.id) {
+        command = super::muse::launch(store, &command, &mut launch, true)?;
+    }
+    if id == "pi" && !config::read(store).disabled.contains(&provider.id) {
+        launch.env.retain(|(name, _)| !matches!(name.as_str(), "NODE_OPTIONS" | "NODE_PATH"));
+        command = super::pi::launch(store, &command)?;
+    }
+    if id == "cursor" && !config::read(store).disabled.contains(&provider.id) {
+        command = super::grok::launch(store, account, &mut launch)?;
+    }
+    if id == "opencode"
+        && !config::read(store).disabled.contains(&provider.id)
+        && let Some(server) = super::opencode::launch(store, &Default::default(), &mut launch)?
+    {
+        command = server;
+    }
+    if id == "antigravity" {
+        super::antigravity::resolve(store, &mut command);
+        super::antigravity_auth::apply(store, account, &mut command, &mut launch);
+    }
     let home = provider.known.filter(|_| !account.is_empty()).map(|known| agents::account_dir(&store.accounts(), known.name, account));
     let disabled = config::read(store).disabled.contains(&provider.id);
-    Ok(Target { provider, command, env: launch.env, account: account.to_string(), home, disabled })
+    Ok(Target {
+        managed_chatgpt: id == "codex" && super::chatgpt::active(store, account),
+        provider,
+        command,
+        antigravity_auth: launch.antigravity_auth,
+        env: launch.env,
+        account: account.to_string(),
+        home,
+        disabled,
+        catalog: super::maintenance::checks(store),
+    })
 }
 
 /// Probes `target`. Every step is in the status, redacted, whether it worked or not; a provider turned off runs nothing.
@@ -65,7 +105,7 @@ pub(super) async fn status(target: Target, load_models: bool) -> Result<Provider
     .await
     .map_err(|error| format!("The provider check stopped: {error}"))?;
     probe.codex().await;
-    if load_models {
+    if load_models && probe.target.catalog {
         probe.session_models().await;
     }
     Ok(probe.finish())
@@ -111,7 +151,9 @@ impl Probe {
         self.locate();
         self.version();
         self.sign_in();
-        self.cli_models();
+        if self.target.catalog {
+            self.cli_models();
+        }
     }
 
     fn step(&mut self, name: &str, ok: bool, detail: &str) {
@@ -133,7 +175,29 @@ impl Probe {
         };
         self.installed = true;
         self.step("Program", true, &found.to_string_lossy());
+        if self.target.provider.id == "opencode" && self.target.command.get(1).is_some_and(|s| s.ends_with("ade-opencode.mjs")) && self.target.command.get(3).is_some_and(|s| !s.is_empty()) {
+            self.step("Connection", true, "External server configured. Its version is checked when a session connects.");
+            return;
+        }
         // A local ACP command has no CLI of its own to ask.
+        if matches!(self.target.provider.id.as_str(), "kiro" | "fx") {
+            self.cli = Some(found);
+            return;
+        }
+        if self.target.provider.id == "muse" {
+            // The read-only bridge probes models. MSP has no sign-in status.
+            let cli = self.target.command.get(2).and_then(|path| catalog::locate(path));
+            self.installed = cli.is_some();
+            self.step("Muse Code", self.installed, if self.installed { "Refresh models to check the connection. Sign in with muse login." } else { "Install Muse Code or set its binary path." });
+            return;
+        }
+        if self.target.provider.id == "pi" {
+            self.cli = self.target.command.get(2).and_then(|path| catalog::locate(path));
+            if self.cli.is_none() {
+                self.step("CLI", false, "Install Pi or choose its binary path.");
+            }
+            return;
+        }
         let Some(cli) = self.target.provider.login.first().cloned() else { return };
         if Path::new(&program).file_name() == Some(OsStr::new(&cli)) {
             self.cli = Some(found);
@@ -163,6 +227,18 @@ impl Probe {
             return self.step("Version", false, &format!("The agent on PATH is another program: {}", ran.said()));
         }
         self.status.version = version_in(&format!("{}\n{}", ran.stdout, ran.stderr));
+        if self.target.provider.id == "fx" && !super::fx::supports(&self.status.version, 13) {
+            self.foreign = true;
+            return self.step("Version", false, "fx requires version 0.0.13 or later.");
+        }
+        if self.target.provider.id == "pi" && !super::pi::supported(&self.status.version) {
+            self.foreign = true;
+            return self.step("Version", false, "Pi requires version 0.84.3 or later.");
+        }
+        if self.target.provider.id == "cursor" && !super::grok::supported(&self.status.version) {
+            self.foreign = true;
+            return self.step("Version", false, "Grok Build requires Node.js 22.13 or later.");
+        }
         let detail = if self.status.version.is_empty() { ran.said() } else { self.status.version.clone() };
         self.step("Version", true, &detail);
     }
@@ -215,6 +291,18 @@ impl Probe {
         if self.cli.is_none() || self.foreign {
             return;
         }
+        if self.target.provider.models == ModelSource::Fx
+            && let Some(bin) = self.cli.as_deref()
+        {
+            let (models, hints) = super::fx::catalogue(bin, &self.env);
+            for (provider, hint) in hints {
+                self.step(&provider, true, &hint);
+            }
+            if !models.is_empty() {
+                self.listed(Ok(models));
+                return;
+            }
+        }
         let listed = match self.target.provider.models {
             ModelSource::Fx => self.run(&["models", "--json"]).and_then(|ran| {
                 if !ran.ok() {
@@ -254,9 +342,9 @@ impl Probe {
             (false, Some(cli)) => vec![cli.to_string_lossy().into_owned(), "app-server".to_string()],
             (false, None) => return self.step("Start", false, "codex is not on PATH."),
         };
-        let launch = Launch { env: self.env.clone(), mcp_servers: Vec::new() };
+        let launch = Launch { codex_chatgpt: self.target.managed_chatgpt, env: self.env.clone(), mcp_servers: Vec::new(), ..Launch::default() };
         let probed = match scratch() {
-            Ok(dir) => codex::probe(&command, &launch, &dir.path().to_string_lossy(), PROBE_LIMIT).await,
+            Ok(dir) => codex::probe_catalog(&command, &launch, &dir.path().to_string_lossy(), PROBE_LIMIT, self.target.catalog).await,
             Err(error) => Err(error),
         };
         let probe = match probed {
@@ -267,7 +355,7 @@ impl Probe {
         self.step("Version", true, if probe.version.is_empty() { "Codex named no version" } else { probe.version.as_str() });
         self.signed(Ok(codex_auth(&probe)), "");
         let models_failed = probe.failures.iter().find(|failure| failure.starts_with("model/list"));
-        if self.target.provider.models == ModelSource::Codex {
+        if self.target.catalog && self.target.provider.models == ModelSource::Codex {
             self.listed(models_failed.map_or_else(|| Ok(codex_models(&probe.models)), |failure| Err(failure.clone())));
         }
         self.status.limits = probe.limits.clone();
@@ -283,12 +371,18 @@ impl Probe {
             return;
         }
         // The session's own variables: starting the agent reads their secret references, as a session does.
-        let launch = Launch { env: self.target.env.clone(), mcp_servers: Vec::new() };
+        let launch =
+            Launch { negotiate_v2: self.target.provider.custom, env: self.target.env.clone(), antigravity_auth: self.target.antigravity_auth.clone(), mcp_servers: Vec::new(), ..Launch::default() };
         let late = format!("{} did not list its models within {} s.", self.target.provider.name, PROBE_LIMIT.as_secs());
         let listed = match scratch() {
             Ok(dir) => within(PROBE_LIMIT, late, agents::models(&self.target.command, &launch, &dir.path().to_string_lossy())).await,
             Err(error) => Err(error),
         };
+        if self.target.provider.id == "pi" && !listed.as_ref().is_ok_and(|choices| !choices.is_empty()) {
+            self.status.models = vec![Model { id: "default".into(), name: "Pi default".into(), ..Model::default() }];
+            self.step("Models", false, "Pi did not list models. Using Pi default. Check login and /trust in Pi.");
+            return;
+        }
         self.listed(listed.map(|choices| choices.into_iter().map(|choice| Model { id: choice.value, name: choice.name, description: choice.description, ..Model::default() }).collect()));
     }
 
@@ -300,6 +394,7 @@ impl Probe {
         (self.status.health, self.status.headline) = match (auth.state, failed) {
             _ if self.target.disabled => (Health::Disabled, "Turned off".to_string()),
             _ if !self.installed => (Health::Missing, "Not installed".to_string()),
+            (_, Some(failed)) if self.foreign && matches!(self.target.provider.id.as_str(), "cursor" | "pi" | "fx") => (Health::Error, failed),
             _ if self.foreign => (Health::Error, "Another program named agent is on PATH".to_string()),
             (_, Some(failed)) if broken => (Health::Error, failed),
             (AuthState::SignedIn, failed) => (if failed.is_some() { Health::Warning } else { Health::Ready }, signed_in_as(auth)),
@@ -313,6 +408,20 @@ impl Probe {
 }
 
 /// An empty directory for an agent to start in, so it reads no repository's files.
+pub(crate) fn credit_target(store: &Store, id: &str, account: &str) -> Result<(Vec<String>, Launch), String> {
+    let source = target(store, id, account)?;
+    if source.disabled {
+        return Err("Provider is disabled.".into());
+    }
+    let command = if id == "codex" && !agents::speaks_codex(&source.command) {
+        vec![catalog::locate("codex").ok_or("Codex is not installed.")?.to_string_lossy().into_owned(), "app-server".into()]
+    } else {
+        source.command
+    };
+    let env = source.env.into_iter().filter(|(_, value)| config::reference(value).is_none()).collect();
+    Ok((command, Launch { env, ..Launch::default() }))
+}
+
 pub(crate) fn scratch() -> Result<tempfile::TempDir, String> {
     tempfile::Builder::new().prefix("ade-provider-probe-").tempdir().map_err(|error| format!("Cannot make a directory for the check: {error}"))
 }
@@ -359,11 +468,46 @@ impl Ran {
 }
 
 /// Runs `program` with `args`, `env` over the app's variables, no terminal and no input, for at most `limit`.
+pub(super) fn fx_output(program: &Path, args: &[&str], env: &[(String, String)]) -> Option<String> {
+    let ran = run(program, args, env, Duration::from_secs(3)).ok()?;
+    ran.ok().then_some(ran.stdout)
+}
+
 fn run(program: &Path, args: &[&str], env: &[(String, String)], limit: Duration) -> Result<Ran, String> {
+    run_in(program, args, env, limit, None, None)
+}
+
+pub(super) fn profile_output(program: &Path, args: &[&str], home: &Path, limit: Duration) -> Result<String, String> {
+    let ran = run_in(program, args, &[], limit, Some(home), None)?;
+    if ran.ok() { Ok(ran.stdout) } else { Err("Unable to read Antigravity limits.".into()) }
+}
+
+pub(super) fn npm_output(program: &Path, args: &[&str], root: &Path, limit: Duration) -> Result<String, String> {
+    let ran = run_in(program, args, &[], limit, None, Some(root)).map_err(|_| "npm failed to start or timed out.")?;
+    if ran.ok() { Ok(ran.stdout) } else { Err("npm failed. Check your installation and permissions.".into()) }
+}
+
+fn run_in(program: &Path, args: &[&str], env: &[(String, String)], limit: Duration, profile_home: Option<&Path>, cwd: Option<&Path>) -> Result<Ran, String> {
     let name = program.file_name().unwrap_or(program.as_os_str()).to_string_lossy().into_owned();
     // CEF's sockets stay out of the agent's process.
     let mut command = attach::isolated(&program.to_string_lossy());
     command.args(args).envs(env.iter().map(|(key, value)| (key, value))).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    if let Some(home) = profile_home {
+        for name in agents::ANTIGRAVITY_ENV {
+            command.env_remove(name);
+        }
+        command
+            .current_dir(home)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+            .env("AGY_ACP_FORCE_FILE_STORAGE", "1")
+            .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+            .env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
+    }
     let mut child = command.spawn().map_err(|error| format!("Cannot start {name}: {error}"))?;
     let (stdout, stderr) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let started = Instant::now();
@@ -466,7 +610,7 @@ fn fx_status(ran: &Ran) -> Result<FxStatus, String> {
 }
 
 /// `fx models --json`: `ids`, with each model's name and reasoning efforts in `models` from fx 0.0.14.
-fn fx_models(stdout: &str, default: &str) -> Option<Vec<Model>> {
+pub(super) fn fx_models(stdout: &str, default: &str) -> Option<Vec<Model>> {
     let listed: Value = serde_json::from_str(stdout.trim()).ok()?;
     let about: &[Value] = listed["models"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut models: Vec<Model> = Vec::new();
@@ -651,7 +795,29 @@ mod tests {
     #[cfg(unix)]
     fn terminal_target(id: &str, program: &Path, env: Vec<(String, String)>) -> Target {
         let provider = catalog::all(&[]).into_iter().find(|provider| provider.id == id).unwrap();
-        Target { provider, command: vec!["terminal".into(), program.to_string_lossy().into_owned()], env, account: String::new(), home: None, disabled: false }
+        Target {
+            provider,
+            command: vec!["terminal".into(), program.to_string_lossy().into_owned()],
+            env,
+            account: String::new(),
+            home: None,
+            antigravity_auth: None,
+            disabled: false,
+            catalog: true,
+            managed_chatgpt: false,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grok_version_failure_identifies_node_instead_of_agent_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = script(dir.path(), "node", "echo v22.12.0");
+        let mut probe = Probe::new(terminal_target("cursor", &node, Vec::new()));
+        probe.check();
+        let status = probe.finish();
+        assert_eq!(status.health, Health::Error);
+        assert!(status.headline.contains("Node.js 22.13"), "{}", status.headline);
     }
 
     #[cfg(unix)]
@@ -713,7 +879,17 @@ esac
         assert_eq!((missing.health, missing.headline.as_str(), missing.steps.len()), (Health::Missing, "Not installed", 1));
         let agent = script(dir.path(), "agent", "echo 'Usage: agent [OPTIONS]'\n");
         let provider = catalog::all(&[]).into_iter().find(|provider| provider.id == "agent").unwrap();
-        let target = Target { provider, command: vec![agent.to_string_lossy().into_owned(), "acp".into()], env: Vec::new(), account: String::new(), home: None, disabled: false };
+        let target = Target {
+            provider,
+            command: vec![agent.to_string_lossy().into_owned(), "acp".into()],
+            env: Vec::new(),
+            account: String::new(),
+            home: None,
+            antigravity_auth: None,
+            disabled: false,
+            catalog: true,
+            managed_chatgpt: false,
+        };
         let mut foreign = Probe::new(target);
         foreign.check();
         let foreign = foreign.finish();

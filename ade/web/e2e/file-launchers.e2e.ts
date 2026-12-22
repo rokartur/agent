@@ -62,6 +62,8 @@ test("all 22 Open in choices use the selected document and the correct positiona
   await expect(invoke(page, "external_editors", { refresh: true })).resolves.toMatchObject({
     editors: commands.map(([id]) => id),
   });
+  // The whole list does not fit a low window: it scrolls to each choice.
+  await page.setViewportSize({ width: 1100, height: 600 });
   for (const [index, [editor, command, label]] of commands.entries()) {
     const expected =
       editor === "file-manager"

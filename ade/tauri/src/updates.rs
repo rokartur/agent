@@ -18,7 +18,7 @@ mod install;
 mod manifest;
 mod stage;
 pub mod state;
-mod tools;
+pub(crate) mod tools;
 mod version;
 
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use ade_core::policy::{UpdateLimits, UpdateMode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub use cli::CliUpdate;
@@ -44,6 +45,7 @@ const FIRST_CHECK_AFTER: Duration = Duration::from_secs(15);
 
 /// What the updater works with, fixed at start.
 pub struct Env {
+    pub limits: UpdateLimits,
     /// The home whose `.agents/settings.json` holds the channel.
     pub home: PathBuf,
     /// The app's store root, `~/.agents/app`, where the install record lives.
@@ -61,9 +63,25 @@ pub struct Env {
 
 pub type Relaunch = fn(u32, &Path, &Path, Option<(&Path, &Path)>) -> Result<(), String>;
 
+fn effective_channel(limits: &UpdateLimits, saved: Channel) -> Channel {
+    match (limits.mode, saved) {
+        (Some(UpdateMode::Off), _) => Channel::Off,
+        (Some(UpdateMode::Auto), Channel::Off) => Channel::Latest,
+        (_, Channel::PreRelease) if limits.allow_nightly == Some(false) => Channel::Latest,
+        _ => saved,
+    }
+}
+
 impl Env {
+    fn channel(&self) -> Channel {
+        effective_channel(&self.limits, channel::read(&self.home))
+    }
+
     /// Why this build does not update itself, if it does not.
     fn disabled(&self) -> Option<String> {
+        if self.limits.mode == Some(UpdateMode::Off) {
+            return Some("Updates are managed by your organization.".into());
+        }
         if let Err(reason) = &self.installation {
             return Some(reason.clone());
         }
@@ -133,13 +151,15 @@ pub fn settle_launch(root: &Path) -> bool {
 pub fn init(app: &AppHandle, root: &Path, automatic: bool) -> Updater {
     let exe = std::env::current_exe().map_err(|error| format!("Agent cannot find its own binary ({error}), so it does not update itself."));
     let platform = feed::platform();
+    let limits = app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().policy.updates.clone();
     let env = Env {
         home: std::env::home_dir().unwrap_or_default(),
         root: root.to_path_buf(),
         current: env!("CARGO_PKG_VERSION").to_string(),
         installation: exe.and_then(|exe| stage::installation(&exe)),
         platform,
-        source: Source::from_env(),
+        source: limits.feed_url.clone().map(Source::Mirror).unwrap_or_else(Source::from_env),
+        limits,
         trust: stage::requirement(&app.config().identifier).map(|requirement| Trust {
             requirement,
             key: manifest::Key::release(),
@@ -170,7 +190,7 @@ fn is_refusal(message: &str) -> bool {
 
 impl Updater {
     pub fn new(env: Env, notify: Notify) -> Updater {
-        let channel = channel::read(&env.home);
+        let channel = env.channel();
         let mut state = state::initial(&env.current, channel, env.disabled());
         if let Ok(installation) = &env.installation {
             // A download of an earlier run is not trusted across restarts: it is fetched and checked again.
@@ -235,6 +255,9 @@ impl Updater {
 
     fn ready(&self) -> Result<(&Installation, &Platform, &Trust), String> {
         let env = &self.0.env;
+        if let Some(reason) = env.disabled() {
+            return Err(reason);
+        }
         match (&env.installation, &env.platform, &env.trust) {
             (Ok(installation), Some(platform), Ok(trust)) => Ok((installation, platform, trust)),
             _ => Err(env.disabled().unwrap_or_default()),
@@ -253,7 +276,7 @@ impl Updater {
     pub fn check(&self) -> Result<UpdateState, String> {
         self.ready()?;
         let _guard = self.claim(Busy::Check)?;
-        let channel = channel::read(&self.0.env.home);
+        let channel = self.0.env.channel();
         self.set(|state| state::on_check_start(&UpdateState { channel, ..state.clone() }));
         let (_, platform, _) = self.ready()?;
         let found = feed::fetch(&self.0.env.source).and_then(|releases| feed::offer(&releases, channel == Channel::PreRelease, &self.0.env.current, platform, &self.0.env.source));
@@ -410,6 +433,10 @@ impl Updater {
 
     /// Saves `channel` for the app and the CLI, then checks it unless it is `off`.
     pub fn set_channel(&self, channel: Channel) -> Result<UpdateState, String> {
+        let limits = &self.0.env.limits;
+        if limits.mode == Some(UpdateMode::Off) || effective_channel(limits, channel) != channel {
+            return Err("Your organization does not allow this update channel.".into());
+        }
         if let Err(error) = channel::write(&self.0.env.home, channel) {
             self.set(|state| UpdateState { message: Some(error.clone()), error_step: Some(Step::Channel), ..state.clone() });
             return Err(error);
@@ -430,7 +457,7 @@ impl Updater {
     fn run_automatic(&self) {
         std::thread::sleep(FIRST_CHECK_AFTER);
         loop {
-            let channel = channel::read(&self.0.env.home);
+            let channel = self.0.env.channel();
             if channel != Channel::Off && due(&self.0.env.root.join(CHECK_STAMP), channel) && self.check().is_ok_and(|state| state.status == Status::Available) {
                 let _ = self.download();
             }
@@ -438,8 +465,18 @@ impl Updater {
         }
     }
 
+    fn managed_cli(&self) -> Option<CliUpdate> {
+        // The standalone CLI fetches its own release feed and channel. Never use it
+        // when those choices would disagree with desktop policy.
+        let limits = &self.0.env.limits;
+        if limits.mode == Some(UpdateMode::Off) || limits.feed_url.is_some() || (limits.allow_nightly == Some(false) && channel::read(&self.0.env.home) == Channel::PreRelease) {
+            return Some(CliUpdate { status: cli::CliStatus::Failed, message: Some("CLI updates are managed by your organization.".into()), ..CliUpdate::idle() });
+        }
+        None
+    }
+
     pub fn cli_state(&self) -> CliUpdate {
-        self.0.cli.snapshot()
+        self.managed_cli().unwrap_or_else(|| self.0.cli.snapshot())
     }
 }
 
@@ -542,6 +579,9 @@ pub fn update_cli_state(updater: State<'_, Updater>) -> CliUpdate {
 #[tauri::command]
 pub fn update_cli_start(app: AppHandle, updater: State<'_, Updater>) -> CliUpdate {
     let emitter = app.clone();
+    if let Some(blocked) = updater.managed_cli() {
+        return blocked;
+    }
     let program = cli::find(&ade_core::agents::path());
     let state = updater.0.cli.start(
         program,

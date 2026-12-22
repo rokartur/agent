@@ -150,7 +150,12 @@ test("WIN-01: the application menu is T3 Code's, and Settings and Check for Upda
   const state = await desktopState(app.page);
   // What the app built, read back from the menu itself; the accelerators are in the unit test of its template.
   const expected = { darwin: MAC_MENU, win32: otherMenu("Exit") }[process.platform as string] ?? otherMenu("Quit");
-  expect(state.menu).toEqual(expected);
+  const menu = [...expected];
+  if (state.devtools) {
+    menu.splice(menu.indexOf("Edit") - 1, 0, "File › Close Developer Tools");
+    menu.splice(menu.indexOf("View › Force Reload") + 1, 0, "View › Toggle Developer Tools");
+  }
+  expect(state.menu).toEqual(menu);
   expect(state.development, "a packaged build names its bundled frontend").toBe(false);
 
   const current = settings(app.page)
@@ -263,6 +268,10 @@ test("WIN-03: Reload and Force Reload save what the page holds first, so the dra
   await composer(page).fill("hold");
   await composer(page).press("Enter");
   await expect(chat(page).getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 20_000 });
+  // The optimistic Stop action appears before the ACP child acknowledges the turn.
+  await expect
+    .poll(async () => (await transcript(page, "a")).records.some((r) => r.event.type === "turn_start"))
+    .toBe(true);
   await composer(page).fill("a draft the reload must keep");
 
   const loaded = () =>

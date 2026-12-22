@@ -191,7 +191,7 @@ pub fn changed(cli: &Cli, dir: &Path) -> Vec<ForgeGitFile> {
 }
 
 /// A branch name `git` accepts that cannot be read as an option.
-fn branch_name(cli: &Cli, dir: &Path, name: &str) -> Result<String, String> {
+pub(super) fn branch_name(cli: &Cli, dir: &Path, name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() || name.starts_with('-') || git(cli, dir, &["check-ref-format", "--branch", name]).is_err() {
         return Err(format!("\"{name}\" is not a branch name Git accepts. Nothing was changed."));
@@ -199,7 +199,13 @@ fn branch_name(cli: &Cli, dir: &Path, name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
+#[cfg(test)]
 pub fn act(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitAction, confirm: Option<&str>) -> Result<ForgeOutcome, String> {
+    act_for_session(cli, dir, settings, action, confirm, &|_| {})
+}
+
+/// Report a successful push even when a later step (opening the PR) fails.
+pub fn act_for_session(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitAction, confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<ForgeOutcome, String> {
     let place = dir.to_string_lossy();
     match action {
         ForgeGitAction::Init => {
@@ -241,10 +247,10 @@ pub fn act(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitActi
             let committed = if paths.is_empty() {
                 git(cli, dir, &["add", "--all"]).and_then(|_| git(cli, dir, &["commit", "--quiet", &format!("--message={message}")]))
             } else {
-                let mut add = vec!["add", "--"];
+                let mut add = vec!["--literal-pathspecs", "add", "--"];
                 add.extend(paths.iter().map(String::as_str));
                 let message = format!("--message={message}");
-                let mut commit = vec!["commit", "--quiet", &message, "--only", "--"];
+                let mut commit = vec!["--literal-pathspecs", "commit", "--quiet", &message, "--only", "--"];
                 commit.extend(paths.iter().map(String::as_str));
                 git(cli, dir, &add).and_then(|_| git(cli, dir, &commit))
             };
@@ -265,7 +271,7 @@ pub fn act(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitActi
             if !push {
                 return Ok(ForgeOutcome::done(format!("Committed {made}.")));
             }
-            match push_branch(cli, dir) {
+            match push_branch(cli, dir, on_push) {
                 Ok(pushed) => Ok(ForgeOutcome::done(format!("Committed {made} and pushed {pushed}."))),
                 Err(error) if error == CANCELLED => Ok(ForgeOutcome::done(format!("Push cancelled. The commit {made} is kept. A push the remote already accepted is not undone."))),
                 Err(error) => Err(format!("The commit {made} is kept, but the push failed: {error}")),
@@ -282,7 +288,7 @@ pub fn act(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitActi
             {
                 return Ok(asked);
             }
-            match push_branch(cli, dir) {
+            match push_branch(cli, dir, on_push) {
                 Ok(pushed) => Ok(ForgeOutcome::done(format!("Pushed {pushed}."))),
                 Err(error) if error == CANCELLED => Ok(ForgeOutcome::done("Push cancelled. Your commits are kept. A push the remote already accepted is not undone.")),
                 Err(error) => Err(format!("The push failed and your commits are kept: {error}")),
@@ -303,8 +309,8 @@ pub fn act(cli: &Cli, dir: &Path, settings: &ForgeSettings, action: ForgeGitActi
             git(cli, dir, &["switch", "--quiet", &name]).map_err(|error| format!("{error}\nYou are still on the branch you were on."))?;
             Ok(ForgeOutcome::done(format!("Switched to {name}.")))
         }
-        ForgeGitAction::Publish { provider, name, private } => publish(cli, dir, settings, provider, &name, private, confirm),
-        ForgeGitAction::CreatePr { title, body, draft, base } => create_pr(cli, dir, settings, &title, &body, draft, &base),
+        ForgeGitAction::Publish { provider, name, private } => publish(cli, dir, settings, (provider, &name, private), confirm, on_push),
+        ForgeGitAction::CreatePr { title, body, draft, base } => create_pr(cli, dir, settings, (&title, &body, draft, &base), confirm, on_push),
         ForgeGitAction::AutoPull => auto_pull(cli, dir, settings),
     }
 }
@@ -314,7 +320,7 @@ fn count(n: usize, what: &str) -> String {
 }
 
 /// Pushes the current branch to `origin` under its own name; Cancel stops it. Never a force push.
-fn push_branch(cli: &Cli, dir: &Path) -> Result<String, String> {
+fn push_branch(cli: &Cli, dir: &Path, on_push: &dyn Fn(&str)) -> Result<String, String> {
     let branch = git(cli, dir, &["branch", "--show-current"])?;
     let flag = Arc::new(AtomicBool::new(false));
     {
@@ -328,10 +334,12 @@ fn push_branch(cli: &Cli, dir: &Path) -> Result<String, String> {
     pushing.cancel = Some(flag);
     let pushed = pushing.text(Program::Git, dir, &["push", "--set-upstream", "origin", &format!("refs/heads/{branch}:refs/heads/{branch}")], TRANSFER);
     pushes().lock().unwrap().remove(dir);
-    pushed.map(|_| branch)
+    pushed?;
+    on_push(&branch);
+    Ok(branch)
 }
 
-fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, provider: Provider, name: &str, private: bool, confirm: Option<&str>) -> Result<ForgeOutcome, String> {
+fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, (provider, name, private): (Provider, &str, bool), confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<ForgeOutcome, String> {
     let now = status(cli, dir, settings);
     if !now.remote.is_empty() {
         return Err(format!("This repository already has a remote, {}. Nothing was published.", now.remote));
@@ -354,6 +362,7 @@ fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, provider: Provider, 
             let out = cli
                 .text(Program::Gh, dir, &["repo", "create", name, &visibility, "--source=.", "--remote=origin", "--push"], TRANSFER)
                 .map_err(|error| format!("{error}\nYour local repository is unchanged."))?;
+            on_push(&now.branch);
             Ok(ForgeOutcome::made(format!("Published {name}."), web_url(&out)))
         }
         Provider::Gitlab => {
@@ -362,7 +371,7 @@ fn publish(cli: &Cli, dir: &Path, settings: &ForgeSettings, provider: Provider, 
             if git_ok(cli, dir, &["remote", "get-url", "origin"]).is_none() && !url.is_empty() {
                 git(cli, dir, &["remote", "add", "origin", &format!("{url}.git")])?;
             }
-            push_branch(cli, dir).map_err(|error| format!("The repository {name} was created, but the push failed: {error}"))?;
+            push_branch(cli, dir, on_push).map_err(|error| format!("The repository {name} was created, but the push failed: {error}"))?;
             Ok(ForgeOutcome::made(format!("Published {name}."), url))
         }
         other => Err(format!("Agent cannot publish to {} yet. Create the repository on the host and add it with `git remote add origin <url>`; nothing was changed.", other.label())),
@@ -374,14 +383,36 @@ pub fn web_url(printed: &str) -> String {
     printed.split_whitespace().rev().find(|word| word.starts_with("https://")).unwrap_or("").trim_end_matches(['.', ',']).to_string()
 }
 
-fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, title: &str, body: &str, draft: bool, base: &str) -> Result<ForgeOutcome, String> {
-    let now = status(cli, dir, settings);
+/// Pushes what a pull request needs of the branch, after the hooks it would run are confirmed. `Some` when nothing was
+/// pushed: it asks first, or was cancelled.
+pub(super) fn push_for_pr(cli: &Cli, dir: &Path, now: &ForgeGitStatus, confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<Option<ForgeOutcome>, String> {
+    if !now.upstream.is_empty() && now.ahead == 0 {
+        return Ok(None);
+    }
+    if let Some(review) = super::push_hooks::review(cli, dir, now, confirm)? {
+        return Ok(Some(review));
+    }
+    match push_branch(cli, dir, on_push) {
+        Ok(_) => Ok(None),
+        Err(error) if error == CANCELLED => Ok(Some(ForgeOutcome::done("Push cancelled, so no pull request was opened. Your commits are kept."))),
+        Err(error) => Err(format!("The push failed, so no pull request was opened: {error}")),
+    }
+}
+
+/// Why no pull request can come from the checkout as it is.
+pub(super) fn ready_for_pr(now: &ForgeGitStatus) -> Result<(), String> {
     if now.detached {
         return Err("HEAD is detached, so there is no branch to open a pull request from. Create a branch first.".to_string());
     }
     if now.on_default {
         return Err(format!("You are on {}, the default branch. Create a branch for the change, then open the pull request from it.", now.branch));
     }
+    Ok(())
+}
+
+fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draft, base): (&str, &str, bool, &str), confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<ForgeOutcome, String> {
+    let now = status(cli, dir, settings);
+    ready_for_pr(&now)?;
     let title = title.trim();
     if title.is_empty() {
         return Err("The pull request has no title. Write one, or let Agent write it.".to_string());
@@ -389,12 +420,8 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, title: &str, body:
     if !base.is_empty() {
         branch_name(cli, dir, base)?;
     }
-    if now.upstream.is_empty() || now.ahead > 0 {
-        match push_branch(cli, dir) {
-            Ok(_) => {}
-            Err(error) if error == CANCELLED => return Ok(ForgeOutcome::done("Push cancelled, so no pull request was opened. Your commits are kept.")),
-            Err(error) => return Err(format!("The push failed, so no pull request was opened: {error}")),
-        }
+    if let Some(stopped) = push_for_pr(cli, dir, &now, confirm, on_push)? {
+        return Ok(stopped);
     }
     let host = cli_for(cli, dir, settings)?;
     let title = format!("--title={title}");
@@ -449,6 +476,10 @@ pub fn auto_pull(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> Result<Forg
     if now.upstream.is_empty() {
         return skipped("the branch has no upstream");
     }
+    if now.branch.is_empty() || now.branch != now.default_branch {
+        return skipped("not on the default branch");
+    }
+    let before = now;
     // A background fetch never prompts: no askpass helper, unless one that never opens a dialog is kept on purpose.
     let mut fetch = cli.command(Program::Git, dir);
     fetch.args(["fetch", "--quiet"]);
@@ -460,6 +491,14 @@ pub fn auto_pull(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> Result<Forg
         return Err(format!("git fetch failed: {}. Nothing was changed.", String::from_utf8_lossy(&fetched.stderr).trim()));
     }
     let now = status(cli, dir, settings);
+    // A network fetch can take long enough to switch branches, edit files or change the upstream.
+    if now.branch != before.branch || now.branch != now.default_branch || now.head != before.head || now.upstream != before.upstream {
+        return skipped("the checkout changed during fetch");
+    }
+    // Status in the badge is best-effort. Here an unreadable status must stop the merge.
+    if !git(cli, dir, &["status", "--porcelain=v1", "--untracked-files=normal"])?.is_empty() {
+        return skipped("the checkout has local changes or untracked files");
+    }
     if now.ahead > 0 {
         return skipped("the branch has commits of its own");
     }

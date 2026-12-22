@@ -86,6 +86,39 @@ pub fn status() -> Status {
     }
 }
 
+/// Only ask about this machine. A suggestion neither publishes a route nor admits an address.
+pub fn https_origin() -> Result<String, String> {
+    let program = program().ok_or("Install Tailscale on this computer and sign in to use MagicDNS.")?;
+    let output = attach::isolated(&program)
+        .args(["status", "--json", "--peers=false"])
+        .env("TAILSCALE_BE_CLI", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| "Could not run Tailscale. Check the installation and try again.")?;
+    if !output.status.success() {
+        return Err("Start Tailscale and sign in on this computer, then try again.".into());
+    }
+    origin_of(&serde_json::from_slice(&output.stdout).map_err(|_| "Tailscale did not return its status.")?)
+}
+
+fn origin_of(status: &Value) -> Result<String, String> {
+    if status["BackendState"] != "Running" {
+        return Err("Start Tailscale and sign in on this computer, then try again.".into());
+    }
+    let raw = status["Self"]["DNSName"].as_str().unwrap_or_default();
+    let dns = raw.strip_suffix('.').unwrap_or(raw).to_ascii_lowercase();
+    let valid = dns.len() <= 253
+        && dns.ends_with(".ts.net")
+        && dns.split('.').count() >= 4
+        && dns
+            .split('.')
+            .all(|label| !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-') && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
+    if !valid {
+        return Err("Enable MagicDNS and HTTPS certificates for this tailnet, then try again.".into());
+    }
+    Ok(format!("https://{dns}"))
+}
+
 fn label(dns: &Value) -> String {
     dns.as_str().and_then(|dns| dns.split('.').next()).unwrap_or_default().to_string()
 }
@@ -157,6 +190,19 @@ pub(crate) fn sample() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_local_running_magic_dns_name_can_suggest_an_https_origin() {
+        let mut status = sample();
+        assert_eq!(origin_of(&status).unwrap(), "https://laptop.tail1234.ts.net");
+        status["BackendState"] = "Stopped".into();
+        assert!(origin_of(&status).unwrap_err().contains("sign in"));
+        status["BackendState"] = "Running".into();
+        for bad in ["", "tail.ts.net.", "host.example.org", "user@host.tail.ts.net", "host.tail.ts.net/path", "host..ts.net", ".tail.ts.net", "-box.tail.ts.net", "peer.ts.net.evil.example"] {
+            status["Self"]["DNSName"] = bad.into();
+            assert!(origin_of(&status).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn only_untagged_devices_of_the_same_login_are_admitted_as_the_listener_decides() {

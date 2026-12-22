@@ -83,7 +83,7 @@ const BASE: Entry =
     Entry { known: None, id: "", name: "", t3: None, command: &[], install: "", login: &[], logout: &[], methods: &[], hint: FINISH, sign_in: SignIn::Unknown, models: ModelSource::Session, note: "" };
 
 /// The catalog in the page's order: T3's providers, Agent CLI, the other agents ADE knows, the terminal ones.
-const ENTRIES: [Entry; 20] = [
+const ENTRIES: [Entry; 21] = [
     Entry {
         known: Some("Codex"),
         id: "codex",
@@ -107,38 +107,38 @@ const ENTRIES: [Entry; 20] = [
         ..BASE
     },
     Entry {
-        known: Some("Cursor"),
+        known: Some("Grok Build"),
         id: "cursor",
         t3: Some("cursor"),
-        logout: &["cursor-agent", "logout"],
-        note: "T3 runs Grok Build on the Cursor SDK; Agent runs the Cursor Agent CLI over ACP, on its own login.",
+        logout: &["node", "logout"],
+        note: "Local Cursor SDK. Node.js 22.13 or later and a Grok Build subscription are required. Changing the sign-in stops this account's running threads and keeps their history.",
         ..BASE
     },
+    Entry { known: Some("Cursor"), id: "cursor-acp", logout: &["cursor-agent", "logout"], note: "The standalone Cursor Agent CLI over ACP uses its own login.", ..BASE },
     Entry {
         known: Some("OpenCode"),
         id: "opencode",
         t3: Some("opencode"),
         logout: &["opencode", "auth", "logout"],
-        note: "T3 runs OpenCode's server; Agent runs `opencode acp` on OpenCode's own logins.",
+        note: "Use the CLI over ACP, start a managed server or connect to a configured OpenCode service.",
         ..BASE
     },
     Entry {
         id: "antigravity",
+        known: Some("Antigravity"),
         name: "Antigravity",
         t3: Some("antigravity"),
         command: &["agy", "acp"],
-        login: &["agy", "login"],
+        login: &["agy", "acp", "--login"],
         logout: &["agy", "logout"],
-        note: "Install the Antigravity CLI, agy, from antigravity.google; T3's managed runtime is not offered.",
+        note: "Agent uses agy on PATH first, then the managed Antigravity runtime.",
         ..BASE
     },
     Entry {
         id: "kiro",
-        name: "Kiro",
+        known: Some("Kiro"),
         t3: Some("kiro"),
-        command: &["kiro-cli", "acp", "--agent-engine=v3", "--auth-method=cli"],
-        install: "curl -fsSL https://cli.kiro.dev/install | bash",
-        login: &["kiro-cli", "login"],
+        note: "Sign in with kiro-cli login or add a KIRO_API_KEY reference in Environment. Choose your agent in the composer. Supervised reviews file changes at the end of the turn.",
         logout: &["kiro-cli", "logout"],
         sign_in: SignIn::Kiro,
         models: ModelSource::Kiro,
@@ -146,11 +146,8 @@ const ENTRIES: [Entry; 20] = [
     },
     Entry {
         id: "fx",
-        name: "fx",
+        known: Some("fx"),
         t3: Some("fx"),
-        command: &["fx", "acp"],
-        install: "curl -fsSL https://fx.sh/setup.sh | bash",
-        login: &["fx", "login"],
         sign_in: SignIn::Fx,
         models: ModelSource::Fx,
         note: "Every fx session on this computer shares fx's login; `fx login <backend>` signs in to one backend.",
@@ -158,24 +155,19 @@ const ENTRIES: [Entry; 20] = [
     },
     Entry {
         id: "muse",
-        name: "Muse Code",
+        known: Some("Muse Code"),
         t3: Some("muse"),
-        command: &["terminal", "muse"],
-        login: &["muse", "login"],
-        models: ModelSource::None,
-        note: "Muse speaks its own protocol, `muse serve`, which Agent has no adapter for: it runs in a terminal.",
+        models: ModelSource::Session,
+        note: "Run muse login or add a META_API_KEY reference in this provider’s Environment. System keys are ignored. Refresh lists models without checking login. Auto uses the Muse reviewer. Auto-accept edits and rewind are unavailable.",
         ..BASE
     },
     Entry {
         id: "pi",
-        name: "Pi",
+        known: Some("Pi"),
         t3: Some("pi"),
-        command: &["terminal", "pi"],
-        install: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
-        login: &["pi"],
         hint: SLASH_LOGIN,
-        models: ModelSource::None,
-        note: "Pi speaks its own RPC, `pi --mode rpc`, which Agent has no adapter for: it runs in a terminal.",
+        models: ModelSource::Session,
+        note: "Pi 0.84.3+ requires Node.js 22.19+. Sign in with /login in Pi. Use /trust in Pi for project extensions, or add --no-approve to keep them disabled.",
         ..BASE
     },
     // `agent acp --login` opens the TUI on its /login panel, as an editor's terminal login does.
@@ -214,7 +206,7 @@ pub(super) fn all(custom: &[Custom]) -> Vec<Provider> {
     let mut providers: Vec<Provider> = ENTRIES.iter().map(resolve).collect();
     providers.extend(custom.iter().map(|custom| Provider {
         id: custom_id(&custom.name),
-        name: custom.name.clone(),
+        name: if custom.instance.label.is_empty() { custom.name.clone() } else { custom.instance.label.clone() },
         t3: Some("acpRegistry"),
         known: None,
         custom: true,
@@ -237,7 +229,15 @@ pub(super) fn custom_id(name: &str) -> String {
 
 /// Provider `id` of the catalog or of `providers.custom`.
 pub(super) fn find(store: &Store, id: &str) -> Result<Provider, String> {
-    all(&config::read(store).custom).into_iter().find(|provider| provider.id == id).ok_or_else(|| format!("There is no provider {id}. Reopen the providers page."))
+    let provider = all(&config::read(store).custom).into_iter().find(|provider| provider.id == id).ok_or_else(|| format!("There is no provider {id}. Reopen the providers page."))?;
+    if !permitted(store, &provider) {
+        return Err(format!("{} restricts access to this provider.", store.policy.owner()));
+    }
+    Ok(provider)
+}
+
+pub(super) fn permitted(store: &Store, provider: &Provider) -> bool {
+    store.policy.allows_driver(provider.t3.unwrap_or(provider.id.as_str()))
 }
 
 /// The known agent's name, which keys its accounts' limits, of the catalog's provider `id`.
@@ -271,21 +271,34 @@ fn resolve(entry: &Entry) -> Provider {
 pub(super) fn view(store: &Store) -> ProvidersView {
     let settings = store.settings(None);
     let config = config::read(store);
-    let providers = all(&config.custom).into_iter().map(|provider| entry(store, &settings, &config, provider)).collect();
+    let providers = all(&config.custom).into_iter().filter(|provider| permitted(store, provider)).map(|provider| entry(store, &settings, &config, provider)).collect();
     ProvidersView { providers, failover: config.failover.clone(), providers_locked: store.locked(&["providers"]), agents_locked: store.locked(&["agents"]), max_mode: store.policy.max_mode.clone() }
 }
 
 fn entry(store: &Store, settings: &Settings, config: &Config, provider: Provider) -> ProviderEntry {
     let runs = command_of(store, settings, &provider);
-    let program = program_of(&runs).to_string();
+    let program = if provider.id == "opencode" && super::opencode::external(store) { "node" } else { program_of(&runs) }.to_string();
     let own = provider.known.and_then(|known| settings.agents.get(known.name));
+    let mut project_enabled = Default::default();
+    let mut accent = own.map(|a| a.accent.as_str()).unwrap_or_default();
+    let vars = own.map(|own| &own.env);
+    let mut env: Vec<_> = vars.into_iter().flatten().map(|(name, value)| config::listed(name, value)).collect();
+    if let Some(item) = config.custom.iter().find(|c| custom_id(&c.name) == provider.id) {
+        if item.registry.is_none() && !store.locked(&["providers"]) {
+            project_enabled = item.instance.projects.clone();
+        }
+        accent = &item.instance.accent;
+        env.extend(item.instance.env.iter().map(|(name, value)| config::listed(name, value)));
+    }
     ProviderEntry {
+        project_enabled,
+        accent: if super::defaults::valid_accent(accent) { accent.into() } else { String::new() },
         id: provider.id.clone(),
         name: provider.name.clone(),
         t3: provider.t3.map(str::to_string),
         custom: provider.custom,
         run: run_path(&runs),
-        path: locate(&program).map(|path| config::tilde(&path.to_string_lossy())),
+        path: if provider.id == "cursor" && !super::grok::installed(store) { None } else { locate(&program).map(|path| config::tilde(&path.to_string_lossy())) },
         command: provider.command.clone(),
         runs,
         program,
@@ -298,7 +311,7 @@ fn entry(store: &Store, settings: &Settings, config: &Config, provider: Provider
         can_logout: !provider.logout.is_empty(),
         login_methods: provider.methods.iter().map(|(method, _)| method.to_string()).collect(),
         models: provider.models,
-        env: own.map(|own| own.env.iter().map(|(name, value)| config::listed(name, value)).collect()).unwrap_or_default(),
+        env,
         note: provider.note.to_string(),
     }
 }
@@ -306,8 +319,19 @@ fn entry(store: &Store, settings: &Settings, config: &Config, provider: Provider
 /// The command line a new session of `provider` starts: a known agent's carries its settings' command and arguments.
 pub(super) fn command_of(store: &Store, settings: &Settings, provider: &Provider) -> Vec<String> {
     match provider.known {
-        Some(_) => agents::launch(settings, &provider.command, None, &store.accounts()).0,
-        None => provider.command.clone(),
+        Some(known) => {
+            let (mut command, mut launch) = agents::launch(settings, &provider.command, None, &store.accounts());
+            let account = settings.agents.get(known.name).map_or("", |own| own.account.as_str());
+            super::profile::apply(store, known.name, account, &mut command, &mut launch.env);
+            if provider.id == "cursor" {
+                return vec!["node".into(), "@cursor/sdk".into()];
+            }
+            if provider.id == "antigravity" {
+                super::antigravity::resolve(store, &mut command);
+            }
+            command
+        }
+        None => super::registry::resolve(store, &provider.command).unwrap_or_default(),
     }
 }
 
@@ -371,7 +395,10 @@ mod tests {
         }
         let ids: HashSet<&str> = ENTRIES.iter().map(|entry| entry.id).collect();
         assert_eq!(ids.len(), ENTRIES.len(), "ids are unique");
-        let t3: HashSet<&str> = all(&[Custom { name: "Devin".into(), command: vec!["dsh".into(), "acp".into()] }]).iter().filter_map(|provider| provider.t3).collect();
+        let t3: HashSet<&str> = all(&[Custom { instance: Default::default(), credentials: Default::default(), registry: None, name: "Devin".into(), command: vec!["dsh".into(), "acp".into()] }])
+            .iter()
+            .filter_map(|provider| provider.t3)
+            .collect();
         for driver in ["codex", "claudeAgent", "cursor", "opencode", "antigravity", "kiro", "fx", "muse", "pi", "acpRegistry"] {
             assert!(t3.contains(driver), "T3's {driver} has no provider");
         }
@@ -385,15 +412,14 @@ mod tests {
         assert_eq!(run("claudeAgent"), RunPath::Acp);
         assert_eq!(run("kiro"), RunPath::Acp);
         assert_eq!(run("agent-serve"), RunPath::AgentServe);
-        // Their own protocols have no adapter: they run in a terminal, never as a thread.
-        assert_eq!(run("muse"), RunPath::Terminal);
-        assert_eq!(run("pi"), RunPath::Terminal);
+        assert_eq!(run("muse"), RunPath::Acp);
+        assert_eq!(run("pi"), RunPath::Acp);
         let codex = providers.iter().find(|provider| provider.id == "codex").unwrap();
         assert_eq!((codex.home(), codex.login.as_slice(), codex.install.as_str()), ("CODEX_HOME", ["codex".to_string(), "login".to_string()].as_slice(), "npm install -g @openai/codex"));
         let claude = providers.iter().find(|provider| provider.id == "claudeAgent").unwrap();
         assert_eq!((claude.home(), claude.login.join(" ")), ("CLAUDE_CONFIG_DIR", "claude auth login".to_string()));
         assert_eq!(agent_name("codex"), Some("Codex"));
-        assert_eq!(agent_name("kiro"), None);
+        assert_eq!(agent_name("kiro"), Some("Kiro"));
     }
 
     #[test]

@@ -19,6 +19,7 @@ import {
   inboundStatus,
   invitationLeft,
   linkStatus,
+  linkedHostsInterval,
   linkedNotice,
   looksLikeCode,
   mapMatches,
@@ -431,4 +432,13 @@ describe("a linked computer's sessions", () => {
     ]);
     expect(readSessions(undefined)).toEqual([]);
   });
+});
+
+test("HOST-09: the managed policy stops polling, including when a previous invitation is still waiting", () => {
+  const waiting = linked({ enabled: true, invitations: [invitation()] });
+  expect(linkedHostsInterval()).toBe(false);
+  expect(linkedHostsInterval({ ...waiting, locked: "Managed by policy" })).toBe(false);
+  expect(linkedHostsInterval({ ...waiting, enabled: false })).toBe(false);
+  expect(linkedHostsInterval(waiting)).toBe(5000);
+  expect(linkedHostsInterval({ ...waiting, invitations: [] })).toBe(MINUTE);
 });

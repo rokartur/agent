@@ -71,7 +71,10 @@ impl Client {
     }
 
     pub fn expires(&self) -> u64 {
-        self.last_seen + IDLE_LIFE_MS
+        // OAuth clients are promised a fixed lifetime in expires_in. A paired
+        // device, by contrast, renews its idle deadline on each use.
+        let start = if self.kind == "agent" { self.created } else { self.last_seen };
+        start.saturating_add(IDLE_LIFE_MS)
     }
 }
 
@@ -197,6 +200,24 @@ impl Access {
         }
         access.saved_seen = access.stored.clients.iter().map(|client| (client.id.clone(), client.last_seen)).collect();
         access
+    }
+
+    pub(super) fn restrict(&mut self, now: u64, owner: &str) -> Result<(), String> {
+        if self.locked.is_some() {
+            return Ok(());
+        }
+        if self.stored.enabled || !self.stored.clients.is_empty() || self.stored.terminals {
+            let ids: Vec<_> = self.stored.clients.iter().map(|client| client.id.clone()).collect();
+            self.save(|stored| {
+                stored.end(&ids, false, now);
+                stored.enabled = false;
+                stored.terminals = false;
+                Ok(())
+            })?;
+        }
+        self.pairings.clear();
+        self.locked = Some(format!("{owner} disables remote clients on this device."));
+        Ok(())
     }
 
     pub fn locked(&self) -> Option<&str> {
@@ -570,13 +591,15 @@ impl Access {
 
     /// Revokes a client: its token stops working with this call. Whether there was one.
     pub fn revoke(&mut self, id: &str, now: u64) -> Result<bool, String> {
-        let known = self.stored.clients.iter().any(|client| client.id == id);
+        if !self.stored.clients.iter().any(|client| client.id == id) {
+            return Ok(false);
+        }
         let gone = [id.to_string()];
         self.save(|stored| {
             stored.end(&gone, false, now);
             Ok(())
         })?;
-        Ok(known)
+        Ok(true)
     }
 
     /// Revokes every client and cancels every pairing; the ids of the clients.
@@ -782,6 +805,20 @@ mod tests {
     }
 
     #[test]
+    fn a_managed_denial_survives_removal_without_reactivating_old_clients() {
+        let root = tempfile::tempdir().unwrap();
+        let mut access = on(root.path());
+        let (_, token) = paired(&mut access, &[Scope::Read], NOW);
+        access.restrict(NOW, "IT").unwrap();
+        assert!(!access.enabled() && access.clients().is_empty());
+        assert!(access.set_enabled(true, None).is_err());
+        let mut again = Access::open(root.path(), NOW);
+        assert!(!again.enabled());
+        again.set_enabled(true, None).unwrap();
+        assert_eq!(again.authenticate(token.expose(), NOW), Err(AuthRefusal::Revoked));
+    }
+
+    #[test]
     fn a_revoked_client_is_refused_at_once() {
         let root = tempfile::tempdir().unwrap();
         let mut access = on(root.path());
@@ -813,6 +850,19 @@ mod tests {
         }
         let stored: Value = read_json(&root.path().join(FILE)).unwrap().unwrap();
         assert_eq!(stored["ended"].as_array().unwrap().len(), MAX_ENDED);
+    }
+
+    #[test]
+    fn using_an_mcp_client_does_not_extend_its_thirty_day_grant() {
+        let root = tempfile::tempdir().unwrap();
+        let mut access = on(root.path());
+        let pairing = access.pair_as("agent", "Outside app", vec![Scope::Read], None, NOW).unwrap();
+        let (client, token) = access.redeem(pairing.code().expose(), "app", "agent", &Via::Loopback, NOW).unwrap();
+        let end = NOW + IDLE_LIFE_MS;
+        assert_eq!(access.authenticate(token.expose(), end - 1).unwrap().expires(), end);
+        access.flush();
+        let mut again = on(root.path());
+        assert_eq!(again.authenticate(token.expose(), end), Err(AuthRefusal::Expired(client.id)));
     }
 
     #[test]

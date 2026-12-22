@@ -1,3 +1,4 @@
+import { SessionHover } from "./session-card";
 // Thread titles share the sidebar's actions, including their permission checks and confirmation dialogs.
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
@@ -53,7 +54,7 @@ export function ThreadHeading({ session, menu, inline, create, actions, children
     if (title === original) return;
     setSaving(true);
     try {
-      await renameSession(session.id, title);
+      await renameSession(session.id, title, session);
       await Promise.all(["sessions", "sidebar"].map((key) => client.invalidateQueries({ queryKey: [key] })));
     } catch (error) {
       notify({ type: "error", title: "Failed to rename thread", description: String(error) });
@@ -76,9 +77,11 @@ export function ThreadHeading({ session, menu, inline, create, actions, children
     if (commit) void save(editing.value, editing.original);
   };
   const title = (
-    <h2 className="min-w-0 truncate" dir="auto" title={name}>
-      {name}
-    </h2>
+    <SessionHover session={session}>
+      <h2 className="min-w-0 truncate" dir="auto">
+        {name}
+      </h2>
+    </SessionHover>
   );
   return (
     <div
@@ -107,7 +110,7 @@ export function ThreadHeading({ session, menu, inline, create, actions, children
         ))}
         <span aria-hidden>/</span>
       </nav>
-      <div className={editing ? "min-w-0 flex-1" : "flex min-w-0 items-center"} data-tab={inline ? "chat" : undefined}>
+      <div className={editing ? "min-w-28 flex-1" : "flex min-w-0 items-center"} data-tab={inline ? "chat" : undefined}>
         {editing ? (
           <input
             autoFocus

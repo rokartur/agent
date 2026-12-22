@@ -6,6 +6,8 @@ import { parseStash, serializeStash, stashAdd, stashRemove, type StashEntry, typ
 
 export const STASH_STORAGE_KEY = "ade:composer-stash:v1";
 
+const FILE_LIFETIME = 24 * 60 * 60 * 1000;
+
 type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
 /** A side question is never stored, as `drafts.ts` never saves one. */
@@ -14,6 +16,16 @@ const sideQuestion = (text: string) => /^\s*\/btw(?:\s|$)/iu.test(text);
 export function createStashStore(storage: Storage | null, now: () => number = Date.now) {
   let list: StashEntry[] = read();
   const files = new Map<string, File[]>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  function release(id: string) {
+    files.delete(id);
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+  }
+  function available(entry: StashEntry) {
+    if (now() - entry.at >= FILE_LIFETIME) release(entry.id);
+    return files.get(entry.id);
+  }
   const memoryOnly = new Set<string>();
   const listeners = new Set<() => void>();
   let serial = 0;
@@ -46,19 +58,38 @@ export function createStashStore(storage: Storage | null, now: () => number = Da
       };
     },
     /** Sets a draft aside. `private` keeps it out of storage; the result says why it was not stashed, if so. */
-    add(draft: { text: string; files: File[]; session: string; private: boolean }): string | null {
+    add(draft: {
+      text: string;
+      files: File[];
+      session: string;
+      environment?: string;
+      private: boolean;
+    }): string | null {
       serial += 1;
       const entry: StashEntry = {
         id: `stash-${now().toString(36)}-${serial}`,
         text: draft.text,
         files: draft.files.map((file): StashedFile => ({ name: file.name, size: file.size, type: file.type })),
         session: draft.session,
+        ...(draft.files.length && draft.environment ? { environment: draft.environment } : {}),
         at: now(),
       };
       const added = stashAdd(list, entry);
       if (added.list === list) return added.problem;
       if (draft.private || sideQuestion(draft.text)) memoryOnly.add(entry.id);
-      if (draft.files.length) files.set(entry.id, draft.files);
+      if (draft.files.length) {
+        files.set(entry.id, draft.files);
+        if (typeof window !== "undefined") {
+          timers.set(
+            entry.id,
+            setTimeout(() => {
+              release(entry.id);
+              list = [...list];
+              for (const listener of listeners) listener();
+            }, FILE_LIFETIME),
+          );
+        }
+      }
       commit(added.list);
       return null;
     },
@@ -66,20 +97,23 @@ export function createStashStore(storage: Storage | null, now: () => number = Da
     take(id: string): { entry: StashEntry; files: File[] | null } | null {
       const entry = list.find((item) => item.id === id);
       if (!entry) return null;
-      const held = files.get(id) ?? null;
-      files.delete(id);
+      const held = available(entry) ?? null;
+      release(id);
       memoryOnly.delete(id);
       commit(stashRemove(list, id));
       return { entry, files: entry.files.length ? held : [] };
     },
     remove(id: string) {
       if (!list.some((item) => item.id === id)) return;
-      files.delete(id);
+      release(id);
       memoryOnly.delete(id);
       commit(stashRemove(list, id));
     },
     /** Whether the window still holds the files of an entry that has some. */
-    hasFiles: (id: string) => files.has(id),
+    hasFiles: (id: string) => {
+      const entry = list.find((item) => item.id === id);
+      return !!entry && !!available(entry);
+    },
   };
 }
 

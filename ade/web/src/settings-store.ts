@@ -6,6 +6,7 @@
 // settings.json and the project's own settings, written through `ipc.ts`; the sidebar's device preferences, its
 // optional links among them, are the sidebar's own (`sidebar-prefs.ts`).
 import { useSyncExternalStore } from "react";
+import type { FollowUp, SendShortcut } from "./composer-send";
 
 export type TimestampFormat = "locale" | "12-hour" | "24-hour";
 export const TIMESTAMP_FORMATS: readonly TimestampFormat[] = ["locale", "12-hour", "24-hour"];
@@ -19,14 +20,33 @@ export type ResponseStreamingMode = "turn" | "paragraph" | "live";
 export const RESPONSE_STREAMING_MODES: readonly ResponseStreamingMode[] = ["turn", "paragraph", "live"];
 
 export interface DevicePreferences {
+  readonly screenReaderAnnouncements: "status" | "messages" | "everything";
+  readonly screenReaderWindowTitle: boolean;
+  /** Null follows the active project's enter_sends until a device shortcut is chosen. */
+  readonly sendShortcut: SendShortcut | null;
+  readonly effortDisplay: "label" | "bars";
+  readonly showSkillsInSlashMenu: boolean;
+  readonly composerRichTextEnabled: boolean;
+  readonly resizeImageAttachments: boolean;
+  readonly followUpBehavior: FollowUp;
+  /** Without an explicit device preference Enter follows the CLI session's mid_turn. */
+  readonly followUpOverride: boolean;
   /** "system", a locale code, or null while this device has not chosen and `Settings.language` decides. */
   readonly language: string | null;
   readonly timestampFormat: TimestampFormat;
+  readonly proactivePanelsEnabled: boolean;
   readonly broadcastMode: boolean;
   readonly threadPopoutWindowsEnabled: boolean;
   readonly labsWarningAccepted: boolean;
   /** Whether closing a terminal asks first: closing stops its running process and clears its history. */
+  readonly confirmQuit: "direct" | "hold" | "double-click";
   readonly confirmTerminalClose: boolean;
+  readonly diffLayout: "stacked" | "split";
+  readonly diffColorScheme: "red-green" | "blue-orange";
+  readonly diffIgnoreWhitespace: boolean;
+  readonly diffFilesCollapsed: boolean;
+  readonly usageLimitsShowUsed: boolean;
+  readonly adeNavigationKeys: boolean;
   /** How a reply shows while its turn runs. The transcript pins it when a turn starts. */
   readonly responseStreamingMode: ResponseStreamingMode;
   /** Whether code blocks open wrapped (T3 Code's `wordWrap`); each block's own toggle overrides it. */
@@ -43,12 +63,29 @@ export const DEVICE_PREFERENCES_KEY = "agent.settings.device.v1";
 export const DEVICE_PREFERENCES_VERSION = 1;
 
 export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
+  screenReaderAnnouncements: "status",
+  screenReaderWindowTitle: false,
   language: null,
+  sendShortcut: null,
+  effortDisplay: "label",
+  showSkillsInSlashMenu: true,
+  composerRichTextEnabled: true,
+  resizeImageAttachments: true,
+  followUpBehavior: "steer",
+  followUpOverride: false,
   timestampFormat: "locale",
+  proactivePanelsEnabled: false,
   broadcastMode: false,
   threadPopoutWindowsEnabled: false,
   labsWarningAccepted: false,
+  confirmQuit: "hold",
   confirmTerminalClose: true,
+  diffLayout: "stacked",
+  diffColorScheme: "red-green",
+  diffIgnoreWhitespace: false,
+  diffFilesCollapsed: false,
+  usageLimitsShowUsed: false,
+  adeNavigationKeys: false,
   // What the transcript does with no settings (TRANSCRIPT_DEFAULTS of transcript-model.ts), so a device that never
   // chose reads as before. T3 Code starts on `paragraph`; the other three are its defaults too.
   responseStreamingMode: "live",
@@ -76,12 +113,29 @@ export function parseDevicePreferences(text: string | null | undefined): {
   }
   if (!isRecord(stored)) return { preferences: DEFAULT_DEVICE_PREFERENCES, rest: {} };
   const {
+    sendShortcut,
+    effortDisplay,
+    showSkillsInSlashMenu,
+    composerRichTextEnabled,
+    resizeImageAttachments,
+    followUpBehavior,
+    followUpOverride,
     language,
     timestampFormat,
+    proactivePanelsEnabled,
     broadcastMode,
     threadPopoutWindowsEnabled,
     labsWarningAccepted,
+    confirmQuit,
     confirmTerminalClose,
+    diffLayout,
+    diffColorScheme,
+    diffIgnoreWhitespace,
+    diffFilesCollapsed,
+    usageLimitsShowUsed,
+    adeNavigationKeys,
+    screenReaderAnnouncements,
+    screenReaderWindowTitle,
     responseStreamingMode,
     wordWrap,
     math,
@@ -98,11 +152,34 @@ export function parseDevicePreferences(text: string | null | undefined): {
       timestampFormat: TIMESTAMP_FORMATS.includes(timestampFormat as TimestampFormat)
         ? (timestampFormat as TimestampFormat)
         : DEFAULT_DEVICE_PREFERENCES.timestampFormat,
+      sendShortcut:
+        sendShortcut === "mod-enter" || sendShortcut === "mod-enter-multiline" || sendShortcut === "enter"
+          ? sendShortcut
+          : null,
+      effortDisplay: effortDisplay === "bars" ? "bars" : "label",
+      showSkillsInSlashMenu: showSkillsInSlashMenu !== false,
+      composerRichTextEnabled: composerRichTextEnabled !== false,
+      resizeImageAttachments: resizeImageAttachments !== false,
+      followUpBehavior: followUpBehavior === "queue" ? "queue" : "steer",
+      followUpOverride: followUpBehavior === "queue" || (followUpBehavior === "steer" && followUpOverride === true),
+      proactivePanelsEnabled: proactivePanelsEnabled === true,
       broadcastMode: broadcastMode === true,
       threadPopoutWindowsEnabled: threadPopoutWindowsEnabled === true,
       labsWarningAccepted: labsWarningAccepted === true,
       // Asking is the safe side: only a stored false turns it off.
+      confirmQuit: confirmQuit === "direct" || confirmQuit === "double-click" ? confirmQuit : "hold",
       confirmTerminalClose: confirmTerminalClose !== false,
+      diffLayout: diffLayout === "split" ? "split" : "stacked",
+      diffColorScheme: diffColorScheme === "blue-orange" ? "blue-orange" : "red-green",
+      diffIgnoreWhitespace: diffIgnoreWhitespace === true,
+      diffFilesCollapsed: diffFilesCollapsed === true,
+      usageLimitsShowUsed: usageLimitsShowUsed === true,
+      adeNavigationKeys: adeNavigationKeys === true,
+      screenReaderAnnouncements:
+        screenReaderAnnouncements === "messages" || screenReaderAnnouncements === "everything"
+          ? screenReaderAnnouncements
+          : "status",
+      screenReaderWindowTitle: screenReaderWindowTitle === true,
       responseStreamingMode: RESPONSE_STREAMING_MODES.includes(responseStreamingMode as ResponseStreamingMode)
         ? (responseStreamingMode as ResponseStreamingMode)
         : DEFAULT_DEVICE_PREFERENCES.responseStreamingMode,
@@ -163,6 +240,7 @@ export function createDevicePreferencesStore(storage: KeyValueStorage | null): D
     get: () => state.preferences,
     set(patch) {
       const next = { ...state.preferences, ...patch };
+      if (patch.followUpBehavior !== undefined) next.followUpOverride = true;
       if (samePreferences(next, state.preferences)) return;
       write(next);
     },
@@ -170,6 +248,7 @@ export function createDevicePreferencesStore(storage: KeyValueStorage | null): D
       if (!keys) return write(DEFAULT_DEVICE_PREFERENCES);
       const next: Record<string, unknown> = { ...state.preferences };
       for (const key of keys) next[key] = DEFAULT_DEVICE_PREFERENCES[key];
+      if (keys.includes("followUpBehavior")) next.followUpOverride = false;
       write(next as unknown as DevicePreferences);
     },
     subscribe(listener) {
@@ -238,14 +317,30 @@ export function transcriptPreferences(preferences: DevicePreferences): Transcrip
  * Labs consent is not a setting and stays.
  */
 const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
+  ["screenReaderAnnouncements", "Screen reader announcements"],
+  ["screenReaderWindowTitle", "Turn status in window title"],
   ["language", "Language"],
   ["timestampFormat", "Time format"],
+  ["proactivePanelsEnabled", "Open the Subagents panel automatically"],
   ["broadcastMode", "Broadcast mode"],
   ["threadPopoutWindowsEnabled", "Thread pop-out windows"],
+  ["confirmQuit", "Quit shortcut"],
   ["bots", "Bots"],
   ["confirmTerminalClose", "Terminal close confirmation"],
+  ["diffLayout", "Diff layout"],
+  ["diffColorScheme", "Diff colors"],
+  ["diffIgnoreWhitespace", "Hide whitespace changes"],
+  ["diffFilesCollapsed", "Collapse files by default"],
+  ["usageLimitsShowUsed", "Show usage consumed"],
+  ["adeNavigationKeys", "Use ADE navigation shortcuts"],
+  ["effortDisplay", "Effort display"],
   ["math", "Render math"],
   ["wordWrap", "Word wrap"],
+  ["showSkillsInSlashMenu", "Show skills in the slash menu"],
+  ["composerRichTextEnabled", "Rich text composer"],
+  ["resizeImageAttachments", "Resize image attachments"],
+  ["sendShortcut", "Send shortcut"],
+  ["followUpBehavior", "Follow-up behavior"],
   ["openAtLastPrompt", "Open threads at your last message"],
   ["responseStreamingMode", "Response streaming"],
 ];
@@ -255,5 +350,7 @@ export const RESTORED_DEVICE_PREFERENCES: readonly (keyof DevicePreferences)[] =
 
 /** The names of the preferences that differ from their defaults, for "Restore device defaults". */
 export function changedDevicePreferences(preferences: DevicePreferences): string[] {
-  return RESTORED.filter(([key]) => preferences[key] !== DEFAULT_DEVICE_PREFERENCES[key]).map(([, name]) => name);
+  return RESTORED.filter(([key]) =>
+    key === "followUpBehavior" ? preferences.followUpOverride : preferences[key] !== DEFAULT_DEVICE_PREFERENCES[key],
+  ).map(([, name]) => name);
 }

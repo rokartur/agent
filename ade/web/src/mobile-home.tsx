@@ -13,7 +13,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon } from "./icon";
 import {
-  agentsOnPath,
   fileSessions,
   projects,
   renameSession,
@@ -30,7 +29,8 @@ import {
 import { prefs, usePrefs } from "./mobile-prefs";
 import { go } from "./mobile-routes";
 import { useConnection, useKnown, useOutbox, useStaleAt } from "./mobile-runtime";
-import { ScreenTitle, StaleNote } from "./mobile-ui";
+import { canOperate, offers, TERMINAL } from "./mobile-transport";
+import { copyText, ScreenTitle, StaleNote } from "./mobile-ui";
 import { HomeWidgets } from "./mobile-widget-view";
 
 /** As the desktop's sidebar names them (sidebar.tsx). */
@@ -111,7 +111,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
       {!compact && (
         <ScreenTitle
           actions={
-            <Button size="sm" variant="primary" onClick={create}>
+            <Button size="sm" variant="primary" disabled={!canOperate(known, "start_session")} onClick={create}>
               <Icon name="plus" />
               New
             </Button>
@@ -207,7 +207,13 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
           ),
       )}
       {!compact && (
-        <button type="button" className="m-fab" aria-label="New session" onClick={create}>
+        <button
+          type="button"
+          className="m-fab"
+          aria-label="New session"
+          disabled={!canOperate(known, "start_session")}
+          onClick={create}
+        >
           <Icon name="plus" />
         </button>
       )}
@@ -219,6 +225,8 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
 const SWIPE = 96;
 
 function SessionRow({ row }: { row: Row }) {
+  const known = useKnown();
+  const canFile = canOperate(known, "file_sessions");
   const client = useQueryClient();
   const { toast } = useToastStack();
   const [dx, setDx] = useState(0);
@@ -266,7 +274,7 @@ function SessionRow({ row }: { row: Row }) {
         style={dx ? { transform: `translateX(${dx}px)` } : undefined}
         data-dragging={dx ? true : undefined}
         onPointerDown={(event) => {
-          if (event.pointerType === "mouse") return;
+          if (!canFile || event.pointerType === "mouse") return;
           drag.current = { x: event.clientX, y: event.clientY, id: event.pointerId, horizontal: null };
         }}
         onPointerMove={(event) => {
@@ -284,7 +292,7 @@ function SessionRow({ row }: { row: Row }) {
           const swiped = dx <= -SWIPE;
           drag.current = null;
           setDx(0);
-          if (swiped) void archive();
+          if (swiped && canFile) void archive();
         }}
         onPointerCancel={() => {
           drag.current = null;
@@ -325,16 +333,46 @@ function SessionRow({ row }: { row: Row }) {
               <SheetAction icon="message-circle" onClick={() => go({ name: "session", id: row.id })} close={setMenu}>
                 Open
               </SheetAction>
-              <SheetAction icon="square-terminal" onClick={() => go({ name: "terminal", id: row.id })} close={setMenu}>
+              <SheetAction
+                icon="copy"
+                close={setMenu}
+                onClick={() =>
+                  void copyText(`ade://session/${row.id}`).then((copied) =>
+                    toast({
+                      type: copied ? "success" : "warning",
+                      title: copied ? "Session reference copied" : "Copying is not allowed here",
+                    }),
+                  )
+                }
+              >
+                Copy session reference
+              </SheetAction>
+              <SheetAction
+                disabled={!known?.client.scopes.includes(TERMINAL) || !offers(known, "terminal_open")}
+                icon="square-terminal"
+                onClick={() => go({ name: "terminal", id: row.id })}
+                close={setMenu}
+              >
                 Terminal
               </SheetAction>
-              <SheetAction icon="pencil" onClick={() => setRenaming(true)} close={setMenu}>
+              <SheetAction
+                disabled={!canOperate(known, "rename_session")}
+                icon="pencil"
+                onClick={() => setRenaming(true)}
+                close={setMenu}
+              >
                 Rename
               </SheetAction>
-              <SheetAction icon="bell" onClick={() => void unread()} close={setMenu}>
+              <SheetAction
+                disabled={!canOperate(known, "set_unread")}
+                icon="bell"
+                onClick={() => void unread()}
+                close={setMenu}
+              >
                 {row.status === "done" ? "Mark as read" : "Mark as unread"}
               </SheetAction>
               <SheetAction
+                disabled={!canFile}
                 icon={row.archived ? "archive-restore" : "archive"}
                 onClick={() => void archive()}
                 close={setMenu}
@@ -351,11 +389,13 @@ function SessionRow({ row }: { row: Row }) {
 }
 
 function SheetAction({
+  disabled,
   icon,
   onClick,
   close,
   children,
 }: {
+  disabled?: boolean;
   icon: Parameters<typeof Icon>[0]["name"];
   onClick: () => void;
   close: (open: boolean) => void;
@@ -365,6 +405,7 @@ function SheetAction({
     <button
       type="button"
       className="m-sheet-action"
+      disabled={disabled}
       onClick={() => {
         close(false);
         onClick();
@@ -430,18 +471,22 @@ export function NewSession({ open, close }: { open: boolean; close: () => void }
   const state = usePrefs();
   const host = known?.host.id ?? "";
   const list = useQuery({ queryKey: ["projects"], queryFn: projects, enabled: open });
-  const agents = useQuery({ queryKey: ["agents"], queryFn: agentsOnPath, enabled: open, staleTime: 30_000 });
   const last = state.lastProject[host];
   const lastProject = list.data?.find((project) => project.path === last);
   const [picked, setPicked] = useState<string>("");
-  const [agent, setAgent] = useState("");
   const [first, setFirst] = useState("");
+  // Unlike an existing session's draft, this first message has no session to save it to yet.
+  useEffect(() => {
+    if (!first.trim()) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [first]);
   const project = picked || lastProject?.path || list.data?.[0]?.path || "";
   const online = connection.state === "online";
   const start = useMutation({
     mutationFn: async () => {
-      const command = agents.data?.find((choice) => choice.name === agent)?.command ?? [];
-      const id = await startSession(command, project);
+      const id = await startSession([], project);
       prefs.update((current) => ({ lastProject: { ...current.lastProject, [host]: project } }));
       return id;
     },
@@ -480,17 +525,6 @@ export function NewSession({ open, close }: { open: boolean; close: () => void }
                   <option key={each.path} value={each.path}>
                     {each.name}
                     {each.path === last ? " (last used)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="m-field">
-              <span>Agent</span>
-              <select className="m-select" value={agent} onChange={(event) => setAgent(event.currentTarget.value)}>
-                <option value="">Default agent</option>
-                {(agents.data ?? []).map((choice) => (
-                  <option key={choice.name} value={choice.name}>
-                    {choice.name}
                   </option>
                 ))}
               </select>

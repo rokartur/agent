@@ -279,6 +279,7 @@ fn plan(root: &Path, detected: &Detected, env: &editors::Env, target: &OpenTarge
         return Err("unsupported-target: Choose a path without line breaks or double quotes.".into());
     }
     let launch = if editor.commands.is_none() {
+        editors::check_file_manager_session(env)?;
         if !detected.info.editors.iter().any(|id| id == "file-manager") {
             return Err("unsupported-editor: No file manager can open files on this computer.".to_string());
         }
@@ -481,6 +482,22 @@ mod tests {
         let (_, detected) = fake(&root);
         assert_eq!(detected.info.editors, ["vscode", "file-manager"]);
         assert_eq!(detected.info.reveal, Some(RevealKind::Finder));
+    }
+
+    #[test]
+    fn cached_explorer_is_refused_when_the_windows_desktop_is_gone() {
+        let root = scratch();
+        let (mut env, _) = fake(&root);
+        env.os = "windows".into();
+        env.graphical = true;
+        let cached = detect(&env);
+        assert_eq!(cached.info.reveal, Some(RevealKind::FileExplorer));
+        env.graphical = false;
+        assert_eq!(detect(&env).info.reveal, None);
+        for reveal in [true, false] {
+            let error = plan(&root, &cached, &env, &target("src/a.rs", "file-manager", None, reveal)).unwrap_err();
+            assert!(error.starts_with("no-desktop-session: File Explorer"));
+        }
     }
 
     #[test]

@@ -111,6 +111,9 @@ test("Background activity: a profile is saved at once, and Custom keeps its valu
   await expect(profile()).toBeVisible();
 
   // Another profile takes effect and leaves Custom's values in the file.
+  await chooseProfile(app.page, "Performance");
+  await expect(settings.getByText("Automatic pull fetches again every 15 seconds.", { exact: false })).toBeVisible();
+  await expect.poll(() => saved(home).background_activity).toEqual({ profile: "performance", custom: own });
   await chooseProfile(app.page, "Battery saver");
   await expect(profile()).toContainText("Battery saver");
   await expect(git()).toHaveCount(0);
@@ -439,4 +442,49 @@ test("continue after restarts stops after three resumes in a row were cut off, a
   // Still no fourth prompt once the start has done all it does.
   expect(prompts(home, "loop")).toEqual(["go", RESUME, RESUME, RESUME]);
   await app.quit();
+});
+
+test("OPS-03 the Providers page checks installed agents again at the custom interval", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The local version recorder uses a POSIX shell.");
+  test.setTimeout(75000);
+  const home = newHome();
+  const bin = join(home, "tools");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "agent"),
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo check >> "$HOME/checks"; echo "agent 0.1.142"; fi\n',
+    { mode: 0o700 },
+  );
+  const checks = () => {
+    const file = join(home, "checks");
+    return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").length : 0;
+  };
+  writeSettings(home, {
+    background_activity: {
+      profile: "custom",
+      custom: {
+        git_fetch_seconds: 0,
+        health_check_seconds: 30,
+        power_check_seconds: 30,
+        pause_when_locked: false,
+        pause_on_low_power: false,
+        pause_on_battery: false,
+      },
+    },
+  });
+  const { page } = await launch(home, { ...FAST, PATH: [bin, "/usr/bin", "/bin"].join(":") });
+  const settings = await openBackground(page);
+  await expect(settings.getByRole("spinbutton", { name: "Provider health interval" })).toHaveValue("30");
+  await settings
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Providers", exact: true })
+    .click();
+  await expect(settings.locator('button[data-provider="agent"]')).toBeVisible();
+  await expect.poll(checks).toBeGreaterThan(0);
+  // Both built-in Agent transports can ask for the version when the page first opens.
+  await page.waitForTimeout(3000);
+  const initial = checks();
+  const started = Date.now();
+  await expect.poll(checks, { timeout: 42000 }).toBeGreaterThan(initial);
+  expect(Date.now() - started).toBeGreaterThan(20000);
 });

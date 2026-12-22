@@ -25,6 +25,8 @@ pub use github::{GithubRepository, GithubStatus};
 pub struct SourcesInfo {
     pub home: String,
     pub projects_root: String,
+    pub add_project_base_directory: Option<String>,
+    pub ghq_clone_layout: bool,
     /// `macos`, `windows` or `linux`.
     pub platform: String,
 }
@@ -73,8 +75,13 @@ fn active_project(cwd: Option<&str>) -> Option<&Path> {
 #[tauri::command]
 pub fn project_sources_info(store: State<Mutex<Store>>) -> SourcesInfo {
     let home = paths::home().map(|home| paths::display(&home)).unwrap_or_default();
-    let projects_root = paths::display(&store.lock().unwrap().root.join("projects"));
-    SourcesInfo { home, projects_root, platform: std::env::consts::OS.to_string() }
+    let store = store.lock().unwrap();
+    let projects_root = paths::display(&store.root.join("projects"));
+    let layers = store.layers("");
+    let setting = |key: &str| layers.policy.get(key).unwrap_or(&layers.user[key]);
+    let add_project_base_directory = setting("addProjectBaseDirectory").as_str().map(str::to_owned);
+    let ghq_clone_layout = setting("ghqCloneLayout").as_bool().unwrap_or(false);
+    SourcesInfo { home, projects_root, platform: std::env::consts::OS.to_string(), add_project_base_directory, ghq_clone_layout }
 }
 
 /// The subfolders of the folder `partial_path` names (`~/code/`), resolved like a typed project path.
@@ -90,6 +97,7 @@ pub async fn project_add_folder(app: AppHandle, path: String, cwd: Option<String
     let folder = paths::resolve(&path, &paths::home()?, active_project(cwd.as_deref()))?;
     let shown = paths::display(&folder);
     let created = blocking(move || -> Result<bool, String> {
+        crate::projects::check_parent(&folder)?;
         if folder.is_dir() {
             return Ok(false);
         }
@@ -109,10 +117,10 @@ pub async fn project_add_folder(app: AppHandle, path: String, cwd: Option<String
 
 /// Creates project `name` in a new repository under the projects root; `folder` is the palette's slug of the name.
 #[tauri::command]
-pub async fn project_create_new(app: AppHandle, name: String, folder: String) -> Result<NewProject, String> {
+pub async fn project_create_new(app: AppHandle, name: String, folder: String, exact_folder: Option<bool>) -> Result<NewProject, String> {
     let root = projects_root(&app);
     let shown_name = name.trim().to_string();
-    let created = blocking(move || create::create(&run::Tool::system("git"), &root, &folder, &name)).await??;
+    let created = blocking(move || create::create(&run::Tool::system("git"), &root, &folder, &name, exact_folder.unwrap_or(false))).await??;
     let path = paths::display(&created.path);
     let registered = register(&app, &path).and_then(|_| ade_core::projects::save(&mut app.state::<Mutex<Store>>().lock().unwrap(), &path, None, &shown_name));
     if let Err(error) = registered {

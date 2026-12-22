@@ -123,7 +123,7 @@ fn tools() -> Vec<Value> {
         tool(
             "device_open",
             "Open device",
-            "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns how to look at it and drive it.",
+            "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns input support and, when agent-device is installed locally, its command and targetArgs for the opened local device.",
             json!({
                 "deviceId": { "type": "string", "description": "Device id from `device_list`. Default: the booted or last used device." },
                 "platform": { "type": "string", "enum": ["ios", "android"], "description": "Needed with no `deviceId` when both platforms exist." },

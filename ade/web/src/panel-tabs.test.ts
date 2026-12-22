@@ -130,3 +130,16 @@ test("a side chat opens alongside the main conversation in one right panel, even
   expect(tabKey(group.tabs[group.active]!)).toBe("lane:reply");
   expect(group.tabs.filter((tab) => tabKey(tab) === "lane:reply")).toHaveLength(1);
 });
+
+test("a session panel restores only while its owner exists and can coexist with the permanent diff", () => {
+  const review = { kind: "review_diff", session: "alpha" } as const;
+  const linked = { kind: "linked_items", session: "beta" } as const;
+  const original = showTab(showTab(example(), review), linked);
+  const closed: Parameters<typeof closeViews>[2] = [];
+  const after = closeViews(original, [review, linked], closed);
+  expect(groupOf(after, "diff")).toBeDefined();
+  const restored = reopenView(after, closed, (id) => id === "alpha");
+  expect(restored?.tab).toEqual(review);
+  expect(groupOf(restored!.workspace, "review_diff:alpha")).toBeDefined();
+  expect(closed).toEqual([]);
+});

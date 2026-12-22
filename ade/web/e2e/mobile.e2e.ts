@@ -1,17 +1,20 @@
 // The paired device end to end (MOB-01…MOB-08) against a fake computer: pairing and revocation, the shared session
 // views over the network, offline reading and sending, private sessions, keyboard and touch, widgets, settings.
 // Run with e2e/mobile.config.ts; the app's own suite (playwright.config.ts) uses its own CDP fixtures.
+import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { deviceData, expect, pair, test } from "./mobile-fixtures";
-import { ALL_SCOPES, EMPTY_PROJECT, READ, TERMINAL } from "./mobile-host";
+import { ALL_SCOPES, EMPTY_PROJECT, FakeHost, READ, TERMINAL } from "./mobile-host";
 
 async function expandComposer(page: Page) {
   const expand = page.getByRole("button", { name: "Expand composer" });
   const field = page.locator('textarea[data-slot="prompt-input-textarea"]');
-  await expect(expand.or(field.filter({ visible: true })).first()).toBeVisible();
-  if (await expand.isVisible()) await expand.click();
-  await expect(field).toBeVisible();
+  // A restored attachment expands the composer by itself, which can take the button away before the click.
+  await expect(async () => {
+    if (await expand.isVisible()) await expand.click({ timeout: 1000 });
+    await expect(field).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
   return field;
 }
 
@@ -140,16 +143,25 @@ test("reads offline from what it kept, labelled stale, and sends the queued mess
   await expect(page.getByTestId("stale").first()).toBeVisible();
   const composer = await expandComposer(page);
   await composer.fill("Retry with logs");
+  expect(await dropFile(page, "retry.txt")).toEqual({ over: true, drop: true });
+  await expect(page.getByText("retry.txt").first()).toBeVisible();
+  await expect.poll(() => deviceData(page)).toContain("Retry with logs");
+  await page.reload();
+  await expect(await expandComposer(page)).toHaveValue("Retry with logs");
+  await expect(page.getByText("retry.txt").first()).toBeVisible();
   await page.getByRole("button", { name: /^Send/ }).click();
   await expect(page.getByRole("region", { name: "Messages waiting to send" })).toContainText("Retry with logs");
   await page.reload();
   await expect(page.getByRole("region", { name: "Messages waiting to send" })).toContainText("Retry with logs");
+  expect(host.uploads).toEqual([]);
   // Back online: the message goes once, with its key, and the outbox empties.
   await host.resume();
   await context.setOffline(false);
   await expect(page.getByText("Echo: Retry with logs")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("region", { name: "Messages waiting to send" })).toHaveCount(0);
   expect(host.callsOf("send_prompt").map((call) => call.args.text)).toEqual(["Retry with logs"]);
+  expect(host.callsOf("send_prompt")[0]?.args.attachments).toEqual([expect.stringMatching(/\/retry\.txt$/)]);
+  expect(host.uploads).toMatchObject([{ name: "retry.txt", session: "session-beta" }]);
 });
 
 test("passes axe on the main screens", async ({ page, host }) => {
@@ -174,7 +186,11 @@ test("sends with Return as set, and starts a new line when set so", async ({ pag
   await page.goto(`${host.origin}/mobile.html#/session/session-alpha`);
   const composer = await expandComposer(page);
   await composer.click();
-  await page.keyboard.type("First line");
+  await page.keyboard.type("First");
+  await page.keyboard.press("Shift+Enter");
+  await expect(composer).toHaveValue("First\n");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type(" line");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Echo: First line")).toBeVisible();
   await page.goto(`${host.origin}/mobile.html#/settings/keyboard`);
@@ -189,6 +205,18 @@ test("sends with Return as set, and starts a new line when set so", async ({ pag
   await expect(composer).toHaveValue("a\nb");
   await page.keyboard.press("Control+Enter");
   await expect.poll(() => host.callsOf("send_prompt").map((call) => call.args.text)).toEqual(["First line", "a\nb"]);
+});
+
+test("keeps Return as a newline when the soft keyboard shrinks the viewport", async ({ page, host }) => {
+  await pair(page, host);
+  await page.goto(`${host.origin}/mobile.html#/session/session-alpha`);
+  const field = await expandComposer(page);
+  await field.fill("First");
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: size.height - 200 });
+  await field.press("Enter");
+  await expect(field).toHaveValue("First\n");
+  expect(host.callsOf("send_prompt")).toEqual([]);
 });
 
 test("archives a session with a swipe and brings it back with Undo", async ({ page, host }) => {
@@ -242,6 +270,27 @@ test("labels pull requests read offline as a saved copy", async ({ page, host, c
   await page.reload();
   await expect(page.getByText("Make the mobile client work offline")).toBeVisible();
   await expect(page.getByTestId("stale").first()).toContainText("Offline copy");
+});
+
+test("reads the saved pull request, diff and guide after an offline restart", async ({ page, host, context }) => {
+  await pair(page, host);
+  await page.goto(`${host.origin}/mobile.html#/prs`);
+  await page.getByRole("button", { name: /Make the mobile client work offline/ }).click();
+  for (const offline of [false, true]) {
+    if (offline) {
+      await context.setOffline(true);
+      await page.reload();
+      await expect(page.getByTestId("stale").filter({ hasText: "this pull request" })).toBeVisible();
+    }
+    await expect(page.getByText("Cache the last successful read.")).toBeVisible();
+    await page.getByRole("tab", { name: "Guide" }).click();
+    await page.getByRole("button", { name: "Write guide" }).click();
+    await page.getByRole("button", { name: /Keep the latest result/ }).click();
+    await expect(page.getByText("savedResult").first()).toBeVisible();
+    await expect(page.getByText("Stop 1/1: cache.ts:1")).toBeVisible();
+    if (offline) await expect(page.getByTestId("stale").filter({ hasText: "this guide" })).toBeVisible();
+  }
+  expect(host.callsOf("forge_guide")).toHaveLength(1);
 });
 
 test("types the keys a touch keyboard lacks, and shows the output as text", async ({ page, host }) => {
@@ -326,14 +375,69 @@ test("follows the hardware keyboard's shortcuts", async ({ page, host }) => {
   await expect(page).toHaveURL(/\/mobile\.html(#\/)?$/);
   await page.keyboard.press("ControlOrMeta+K");
   await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette.getByText("Release notes")).toBeVisible();
+  await page.keyboard.type(">");
+  await expect(palette.getByText("New session")).toBeVisible();
+  await expect(palette.getByText("Release notes")).toHaveCount(0);
+  await page.keyboard.press("Backspace");
   await page.keyboard.type("Release");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/session\/session-alpha$/);
   await page.keyboard.press("ControlOrMeta+Shift+T");
   await expect(page).toHaveURL(/#\/session\/session-alpha\/terminal$/);
   await page.keyboard.press("ControlOrMeta+Shift+H");
-  await expect(page.getByText("One computer per address")).toBeVisible();
+  await expect(page.getByText("Set the next computer address to switch computers")).toBeVisible();
   await expect(page).toHaveURL(/#\/settings\/connection$/);
+});
+
+test("switches computers in New session without copying the old session", async ({ page, host }) => {
+  const other = new FakeHost(join(import.meta.dirname, "../dist"));
+  await other.start();
+  try {
+    for (const [from, to] of [
+      [host, other],
+      [other, host],
+    ] as const) {
+      await pair(page, from);
+      await page.goto(`${from.origin}/mobile.html#/settings/connection`);
+      await page.getByLabel("Next computer address").fill(to.origin);
+      await page.getByRole("button", { name: "Save address" }).click();
+      await expect(page.getByRole("button", { name: "Remove address" })).toBeVisible();
+    }
+    await page.goto(`${other.origin}/mobile.html#/session/session-alpha`);
+    await expect(page.getByText("Answer in Release notes.")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+N");
+    const first = page.getByLabel("First message (optional)");
+    await first.fill("Unsent text");
+    const warning = page.waitForEvent("dialog");
+    const switchAttempt = page.keyboard.press("ControlOrMeta+Shift+H");
+    const dialog = await warning;
+    await dialog.dismiss();
+    await switchAttempt;
+    expect(dialog.type()).toBe("beforeunload");
+    await expect(first).toHaveValue("Unsent text");
+    await first.fill("");
+    for (const target of [host, other]) {
+      await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+Shift+H");
+      await expect.poll(() => new URL(page.url()).origin).toBe(target.origin);
+      await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
+      expect(page.url()).not.toContain("session-alpha");
+      expect(target.callsOf("start_session")).toEqual([]);
+    }
+  } finally {
+    await other.stop();
+  }
+});
+
+test("shows Android certificate guidance when HTTPS does not answer", async ({ page, host }) => {
+  await pair(page, host);
+  await page.goto(`${host.origin}/mobile.html#/settings/connection`);
+  await page.getByLabel("HTTPS address of the computer").fill(host.origin.replace("http:", "https:"));
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await expect(page.getByText(/This browser could not reach the address/)).toBeVisible();
+  await expect(page.getByText(/Install a certificate → CA certificate/)).toBeVisible();
 });
 
 test("places a session's widget on Home, and skips it once the computer deletes it", async ({ page, host }) => {
@@ -348,6 +452,8 @@ test("places a session's widget on Home, and skips it once the computer deletes 
   const home = page.getByRole("region", { name: "Widgets" });
   await expect(home.getByRole("heading", { name: "Release checklist" })).toBeVisible();
   await expect(home.getByRole("heading", { name: "Subscription usage" })).toBeVisible();
+  await expect(home).toContainText("72%");
+  await expect(home).toContainText("31%");
   host.deleteWidget("widget-checklist");
   await expect(home.getByRole("heading", { name: "Release checklist" })).toHaveCount(0);
   await page.reload();
@@ -434,7 +540,10 @@ test("keeps the app usable when a screen cannot draw what the computer sent", as
   host.broken.add("session-beta");
   await pair(page, host);
   await page.goto(`${host.origin}/mobile.html#/session/session-beta`);
-  await expect(page.getByRole("alert").filter({ hasText: "This screen stopped" })).toBeVisible();
+  const failure = page.getByRole("alert").filter({ hasText: "Could not display this view" });
+  await expect(failure).toBeVisible();
+  await expect(failure.getByRole("button", { name: "Try again" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Session actions" })).toBeVisible();
   await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Sessions" }).click();
   await expect(page.getByRole("button", { name: /Release notes/ }).first()).toBeVisible();
   await page
@@ -535,3 +644,72 @@ async function dropFile(page: Page, name: string) {
     return { over: over.defaultPrevented, drop: drop.defaultPrevented };
   }, name);
 }
+
+test("BAR-52 read-only pairing keeps copying and opening sessions but disables changes", async ({
+  page,
+  host,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: host.origin });
+  await pair(page, host, [READ]);
+  await expect(page.getByRole("button", { name: "New", exact: true })).toBeDisabled();
+  const actions = page.getByRole("button", { name: "Actions for Release notes" });
+  await actions.click();
+  const menu = page.getByRole("dialog");
+  for (const name of [/^Rename$/, /^Mark as (un)?read$/, /^Archive$/, /^Terminal$/])
+    await expect(menu.getByRole("button", { name })).toBeDisabled();
+  await menu.getByRole("button", { name: "Copy session reference" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("ade://session/session-alpha");
+  await actions.click();
+  await menu.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByText("Answer in Release notes.")).toBeVisible();
+  for (const method of ["rename_session", "file_sessions", "set_unread", "start_session", "terminal_open"])
+    expect(host.callsOf(method)).toEqual([]);
+});
+
+test("MOB-06 background reading follows the device setting after leaving the conversation", async ({ page, host }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak(item: SpeechSynthesisUtterance) {
+          document.body.dataset.spoken = item.text;
+          item.onstart?.call(item, new SpeechSynthesisEvent("start", { utterance: item }));
+        },
+        pause() {
+          document.body.dataset.paused = "yes";
+        },
+        cancel() {
+          delete document.body.dataset.spoken;
+          delete document.body.dataset.paused;
+        },
+        resume() {
+          delete document.body.dataset.paused;
+        },
+      },
+    });
+  });
+  await pair(page, host);
+  const read = async (pause: boolean) => {
+    await page.goto(host.origin + "/mobile.html#/session/session-alpha");
+    const reply = page.locator('[data-row="text"]').filter({ hasText: "Answer in Release notes." });
+    await reply.hover();
+    await reply.getByRole("button", { name: "Read aloud", exact: true }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-spoken", /Answer in Release notes/);
+    const result = await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      const paused = document.body.dataset.paused === "yes";
+      Reflect.deleteProperty(document, "visibilityState");
+      document.dispatchEvent(new Event("visibilitychange"));
+      return paused;
+    });
+    expect(result).toBe(pause);
+  };
+  await read(false);
+  await page.goto(host.origin + "/mobile.html#/settings/appearance");
+  await page.getByRole("switch", { name: "Keep reading aloud in the background" }).click();
+  await page.reload();
+  await expect(page.getByRole("switch", { name: "Keep reading aloud in the background" })).not.toBeChecked();
+  await read(true);
+});

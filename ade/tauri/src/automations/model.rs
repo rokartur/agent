@@ -28,6 +28,8 @@ pub enum Trigger {
     Cron { cron: String },
     /// Once at `run_at`, in epoch milliseconds; a time that passed while the app was closed runs when it opens.
     Once { run_at: u64 },
+    /// Script-only trigger for newly created items in an existing project.
+    Opened { project: String, pull_requests: bool, labels: Vec<String>, query: String },
     /// On each request to the task's webhook address.
     Webhook {
         #[serde(default)]
@@ -271,6 +273,7 @@ pub enum Cause {
     Schedule,
     Manual,
     Webhook,
+    Opened,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -319,6 +322,10 @@ pub struct Question {
 /// One run of a task, in `runs.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct Run {
+    /// Completed TypeScript steps, the source revision, and the next suspended operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(skip)]
+    pub checkpoint: Option<serde_json::Value>,
     pub id: String,
     pub task: String,
     /// The task's title when it ran, kept after the task is gone.
@@ -463,6 +470,7 @@ pub struct Upcoming {
 
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct View {
+    pub webhooks_allowed: bool,
     pub tasks: Vec<TaskView>,
     pub settings: Settings,
     pub listener: ListenerView,

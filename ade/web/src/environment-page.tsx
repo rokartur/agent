@@ -16,6 +16,7 @@ import {
   environmentDefault,
   environmentForget,
   environmentLaunch,
+  environmentRemoteOnly,
   environmentSave,
   environmentWeight,
   environmentsRefresh,
@@ -23,6 +24,7 @@ import {
   type EnvironmentsView,
   type HostView,
 } from "./environment-ipc";
+import { useTranslation } from "./internationalization";
 import { useHostAction } from "./environment-job";
 import { WEIGHTS, ago, hostStatus, localStatus, weightSummary } from "./environment-model";
 
@@ -48,9 +50,11 @@ export function EnvironmentsPage({ close, ...props }: Props & { close: () => voi
 }
 
 export function EnvironmentsSettings({ start }: Props) {
+  const t = useTranslation();
   const client = useQueryClient();
   const view = useQuery({ queryKey: ENVIRONMENTS_QUERY, queryFn: environmentsView });
   const [refreshing, setRefreshing] = useState(false);
+  const [changingMode, setChangingMode] = useState(false);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const [describing, setDescribing] = useState<HostView | null>(null);
@@ -112,7 +116,7 @@ export function EnvironmentsSettings({ start }: Props) {
               ? `Checked ${ago(shown.checked, Date.now())}${shown.agent ? ` · ${shown.agent}` : ""}`
               : "Not checked yet."}
         </p>
-        <Button size="sm" variant="ghost" disabled={refreshing} onClick={() => void refresh()}>
+        <Button size="sm" variant="ghost" disabled={refreshing || changingMode} onClick={() => void refresh()}>
           Refresh
         </Button>
         <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
@@ -130,7 +134,35 @@ export function EnvironmentsSettings({ start }: Props) {
         </p>
       ))}
 
-      <LocalSection view={shown} busy={action.busy} run={action.start} start={start && (() => void startOn(LOCAL))} />
+      <Section
+        title={t("Remote only")}
+        description={t(
+          "Start new Agent sessions on a computer you select. If none is available, Agent asks you to choose another. Existing sessions and CLI defaults stay unchanged. Turn off client access and stop accepting sessions here first.",
+        )}
+        control={
+          <Switch
+            aria-label={t("Remote only")}
+            checked={shown.remote_only}
+            disabled={action.busy || refreshing || view.isFetching || changingMode}
+            onCheckedChange={(enabled) => {
+              setChangingMode(true);
+              void change(environmentRemoteOnly(enabled)).finally(() => setChangingMode(false));
+            }}
+          />
+        }
+      >
+        {shown.remote_only && (
+          <p className="text-xs text-secondary">
+            {t("Select a host in Environments or use /env. This computer will not accept new sessions.")}
+          </p>
+        )}
+      </Section>
+      <LocalSection
+        view={shown}
+        busy={action.busy}
+        run={action.start}
+        start={start && !shown.remote_only ? () => void startOn(LOCAL) : undefined}
+      />
 
       <Section
         title="Your computers"
@@ -152,7 +184,7 @@ export function EnvironmentsSettings({ start }: Props) {
                 start={start && host.name ? () => void startOn(host.id) : undefined}
                 keep={() => void change(environmentSave(host.id))}
                 forget={() => void change(environmentForget(host.id))}
-                makeDefault={(on) => void change(environmentDefault(on ? host.id : LOCAL))}
+                makeDefault={(on) => void change(environmentDefault(on ? host.id : shown.remote_only ? AUTO : LOCAL))}
                 describe={() => setDescribing(host)}
               />
             ))}
@@ -166,7 +198,9 @@ export function EnvironmentsSettings({ start }: Props) {
             value={shown.default_environment}
             onChange={(event) => void change(environmentDefault(event.target.value))}
           >
-            <option value={LOCAL}>This computer</option>
+            <option value={LOCAL} disabled={shown.remote_only}>
+              {shown.remote_only ? t("Choose a remote computer") : "This computer"}
+            </option>
             <option value={AUTO}>The least loaded computer</option>
             {named.map((host) => (
               <option key={host.id} value={host.id}>
@@ -200,7 +234,9 @@ export function EnvironmentsSettings({ start }: Props) {
           {shown.balancing && (
             <ul aria-label="Weights" className="grid gap-1">
               {[
-                { id: LOCAL, label: "This computer", weight: shown.local.weight, note: "" },
+                ...(shown.remote_only
+                  ? []
+                  : [{ id: LOCAL, label: "This computer", weight: shown.local.weight, note: "" }]),
                 ...named.map((host) => ({
                   id: host.id,
                   label: host.label,
@@ -322,7 +358,7 @@ function LocalSection({
                 New session here
               </Button>
             )}
-            {!installed && (
+            {!view.remote_only && !installed && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -332,7 +368,7 @@ function LocalSection({
                 Accept sessions…
               </Button>
             )}
-            {installed && (
+            {!view.remote_only && installed && (
               <>
                 <Button
                   size="sm"

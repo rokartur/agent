@@ -91,9 +91,43 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     generated: "General",
     search: [
       {
+        id: "agent-terminal-alerts",
+        title: msg("Agent CLI activity"),
+        searchTerms: [msg("notifications permissions terminal progress_bar OSC PushNotification")],
+      },
+      {
+        id: "agent-shell",
+        title: msg("Shell environment"),
+        searchTerms: [
+          msg("shell_snapshot login unix Bash /reload"),
+          msg("Windows command shell pwsh powershell cmd restart"),
+        ],
+      },
+      {
         id: "navigation-entries",
         title: msg("Navigation entries"),
         searchTerms: [msg("hide show sidebar tabs pull requests issues usage"), msg("sidebar links navigation")],
+      },
+      {
+        id: "diff-layout",
+        title: msg("Diff layout"),
+        searchTerms: [msg("Stacked or side-by-side lines")],
+      },
+      { id: "diff-color-scheme", title: msg("Diff colors"), searchTerms: [msg("Colors for added and removed lines")] },
+      {
+        id: "hide-whitespace-changes",
+        title: msg("Hide whitespace changes"),
+        searchTerms: [msg("Ignore whitespace when comparing files.")],
+      },
+      {
+        id: "default-diff-file-state",
+        title: msg("Collapse files by default"),
+        searchTerms: [msg("Start with file names and expand files as needed.")],
+      },
+      {
+        id: "thread-details-items",
+        title: msg("Thread details items"),
+        searchTerms: [msg("customize order thread details sidebar tasks usage servers")],
       },
       {
         id: "unpin-confirmation",
@@ -114,10 +148,20 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("Confirmations"), msg("ask before thread chat history")],
       },
       {
+        id: "quit-confirmation",
+        title: msg("Quit shortcut"),
+        searchTerms: [msg("Confirmations"), msg("close exit hold double press direct keyboard shortcut")],
+      },
+      {
         id: "terminal-close-confirmation",
         title: msg("Terminal close confirmation"),
         // T3 Code leaves its second line of words in English.
         searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
+      },
+      {
+        id: "usage-limits-show-used",
+        title: msg("Show usage consumed"),
+        searchTerms: [msg("Display"), msg("usage limits remaining allowance percent bars")],
       },
       {
         id: "language",
@@ -173,17 +217,46 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
       },
       {
         id: "interface-font",
-        targetId: "settings-page-appearance",
         title: msg("Interface font"),
         searchTerms: [msg("typography family size system sans")],
       },
       {
         id: "code-font",
-        targetId: "settings-page-appearance",
         title: msg("Code font"),
         searchTerms: [msg("typography family size monospace code blocks diffs file previews")],
       },
-      // T3 Code's two rows the settings page draws under the appearance page (settings-transcript.tsx).
+      {
+        id: "prompt-font",
+        title: msg("Composer font"),
+        searchTerms: [msg("prompt font family size")],
+      },
+      {
+        id: "agent-terminal-display",
+        title: msg("Agent CLI terminal"),
+        searchTerms: [
+          msg("terminal palette theme syntax_theme working_animation menu_rows group_tools footer_cost footer_account"),
+        ],
+      },
+      {
+        id: "terminal-font",
+        title: msg("Terminal font"),
+        searchTerms: [msg("terminal font family size")],
+      },
+      {
+        id: "separate-fonts",
+        title: msg("Separate fonts"),
+        searchTerms: [msg("independent composer terminal typography")],
+      },
+      {
+        id: "font-smoothing",
+        title: msg("Font smoothing"),
+        searchTerms: [msg("macOS antialiasing")],
+      },
+      {
+        id: "effort-display",
+        title: msg("Effort display"),
+        searchTerms: [msg("reasoning thinking label bars")],
+      },
       {
         id: "math-rendering",
         title: msg("Render math"),
@@ -197,14 +270,64 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     ],
   },
   {
-    // T3 Code's Chat. Of its rows ADE has the side chat's and where a thread opens; what a chat's keys of
-    // settings.json set stays on General, where those keys are generated.
+    // The device shortcut overrides the generated Enter sends setting until reset.
     id: "chat",
     title: msg("Chat"),
     group: "preferences",
     icon: "message-square-text",
     scope: "device",
     search: [
+      {
+        id: "agent-defaults-chat",
+        title: msg("Reasoning effort"),
+        searchTerms: [msg("thinking model high low medium minimal max")],
+      },
+      {
+        id: "agent-subagents",
+        title: msg("Agent CLI subagents"),
+        searchTerms: [
+          msg("subagents concurrency implementation_effort max_running max_sessions model children StartSession"),
+        ],
+      },
+      {
+        id: "agent-compaction",
+        title: msg("Context management"),
+        searchTerms: [
+          msg(
+            "auto_compact precompute_compaction reserve_tokens condense.enabled automatic compaction background summaries reserved tokens old tool results",
+          ),
+        ],
+      },
+      {
+        id: "agent-style",
+        title: msg("Response style"),
+        searchTerms: [msg("ponytail caveman ultracave megacave output_style Claude Code concise")],
+      },
+      {
+        id: "show-skills-in-slash-menu",
+        title: msg("Show skills in the slash menu"),
+        searchTerms: [msg("slash commands skills")],
+      },
+      {
+        id: "composer-rich-text",
+        title: msg("Rich text composer"),
+        searchTerms: [msg("live markdown formatting editor")],
+      },
+      {
+        id: "resize-image-attachments",
+        title: msg("Resize image attachments"),
+        searchTerms: [msg("photos pictures scale 2000 pixels")],
+      },
+      {
+        id: "send-shortcut",
+        title: msg("Send shortcut"),
+        searchTerms: [msg("enter multiline prompt new line composer")],
+      },
+      {
+        id: "follow-up-behavior",
+        title: msg("Follow-up behavior"),
+        searchTerms: [msg("steer queue alternate message running turn")],
+      },
       {
         id: "side-thread-open-target",
         title: msg("Open subagents and side chats in"),
@@ -234,10 +357,92 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("dictation microphone speech to text engine")],
       },
       {
+        id: "voice-transcription-destination",
+        targetId: "settings-page-voice",
+        title: msg("Transcribe with"),
+        searchTerms: [msg("Voice input")],
+      },
+      {
+        id: "voice-microphones",
+        targetId: "settings-page-voice",
+        title: msg("Microphone priority"),
+        searchTerms: [msg("Test microphone"), msg("Test transcription"), msg("Locate microphones")],
+      },
+      {
+        id: "speech-silence-filtering",
+        targetId: "settings-page-voice",
+        title: msg("Filter silence"),
+        searchTerms: [msg("Install Silero VAD (885 KB)")],
+      },
+      {
+        id: "remove-filler-words",
+        targetId: "settings-page-voice",
+        title: msg("Remove filler words"),
+        searchTerms: [msg("Transcript cleanup")],
+      },
+      {
+        id: "speech-post-processing",
+        targetId: "settings-page-voice",
+        title: msg("Transcript cleanup"),
+        searchTerms: [
+          msg("Cleanup model"),
+          msg("Cleanup instructions"),
+          msg("Correction word"),
+          msg("Find local Ollama models"),
+          msg("Cleaning transcript…"),
+          msg("Skip"),
+        ],
+      },
+      {
+        id: "voice-acceleration",
+        targetId: "settings-page-voice",
+        title: msg("Speech acceleration"),
+        searchTerms: [msg("speechAcceleration CPU GPU Whisper")],
+      },
+      {
+        id: "voice-unload",
+        targetId: "settings-page-voice",
+        title: msg("Unload model"),
+        searchTerms: [msg("Unload now"), msg("speechModelUnloadTimeout")],
+      },
+      {
+        id: "voice-streaming",
+        targetId: "settings-page-voice",
+        title: msg("Streaming transcription"),
+        searchTerms: [msg("speechStreaming")],
+      },
+      {
+        id: "voice-raw-audio",
+        targetId: "settings-page-voice",
+        title: msg("Raw audio"),
+        searchTerms: [msg("rawAudio microphone WAV attachment")],
+      },
+      {
+        id: "dictation-shortcut-mode",
+        targetId: "settings-page-voice",
+        title: msg("Dictation shortcut"),
+        searchTerms: [msg("voiceShortcutMode keyboard hotkey auto hold toggle")],
+      },
+      {
+        id: "speech-dictionary",
+        targetId: "settings-page-voice",
+        title: msg("Your dictionary"),
+        searchTerms: [msg("speechCustomWords spelling aliases")],
+      },
+      {
+        id: "speech-project-dictionary",
+        targetId: "settings-page-voice",
+        title: msg("Project dictionary"),
+        searchTerms: [msg("speechProjectCustomWords spelling aliases")],
+      },
+      {
         id: "speech-models",
         targetId: "settings-page-voice",
         title: msg("Transcription models"),
         searchTerms: [
+          msg("Use existing"),
+          msg("Filter by language"),
+          msg("Handy Hugging Face GGML"),
           msg("speech voice stt download whisper parakeet canary moonshine accuracy speed benchmark languages"),
         ],
       },
@@ -245,13 +450,13 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         id: "speech-language",
         targetId: "settings-page-voice",
         title: msg("Transcription language"),
-        searchTerms: [msg("speech voice translate english auto detect")],
+        searchTerms: [msg("speech voice translate english auto detect"), msg("Translate to English")],
       },
       {
         id: "read-aloud",
         targetId: "settings-page-voice",
         title: msg("Read aloud"),
-        searchTerms: [msg("text to speech speak speed skip code blocks")],
+        searchTerms: [msg("text to speech speak speed skip code blocks"), msg("System voice"), msg("Word timing")],
       },
     ],
   },
@@ -263,10 +468,43 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     scope: "device",
     search: [
       {
+        id: "usage-providers",
+        title: msg("Usage providers"),
+        searchTerms: ["CLIProxyAPI", "Add hub", "Management key", "HTTP quota"],
+      },
+      {
         id: "agent-providers",
         targetId: "settings-page-providers",
         title: msg("Agent providers"),
         searchTerms: [msg("agents cli install sign in subscription api key models usage limit fallback")],
+      },
+      {
+        id: "agent-accounts",
+        title: msg("Agent CLI account limits"),
+        searchTerms: [
+          msg("accounts switch_at_percent fallback_model when_all_over_limit default provider least-used block"),
+        ],
+      },
+      {
+        id: "agent-headroom_env",
+        title: msg("Headroom service"),
+        searchTerms: [msg("headroom_env HEADROOM_TOOL_SEARCH service environment")],
+      },
+      {
+        id: "agent-custom-providers",
+        title: msg("Custom CLI providers"),
+        searchTerms: [msg("custom_providers endpoint model api_key_env base_url responses messages chat completions")],
+      },
+      {
+        id: "agent-defaults-providers",
+        title: msg("Models and generation"),
+        searchTerms: [msg("default small image model speed fast ultrafast message threads prompt cache lifetime")],
+      },
+      {
+        id: "agent-preferences",
+        targetId: "settings-page-providers",
+        title: msg("Agent CLI preferences"),
+        searchTerms: [msg("provider order sort models web search context windows headroom proxy url token")],
       },
     ],
   },
@@ -278,10 +516,35 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     layout: "fill",
     search: [
       {
+        id: "agent-defaults-tools",
+        title: msg("Agent permissions"),
+        searchTerms: [msg("permission mode reviewer model rules deny ask allow accept edits auto full access")],
+      },
+      {
+        id: "agent-search",
+        title: msg("Web search"),
+        searchTerms: [msg("web_search_max_uses paid Anthropic searches per request")],
+      },
+      {
+        id: "agent-memory",
+        title: msg("Instructions and memory"),
+        searchTerms: [
+          msg(
+            "memory_mode context_source instruction_excludes claudeMdExcludes glob imports MEMORY.md CLAUDE.md .agents .claude",
+          ),
+        ],
+      },
+      {
+        id: "tools-lsp",
+        title: msg("Language servers"),
+        searchTerms: [msg("lsp diagnostics compiler root markers extensions")],
+      },
+      { id: "tools-hooks", title: msg("Startup commands"), searchTerms: [msg("on_start hooks script shell command")] },
+      {
         id: "tool-permissions",
         targetId: "settings-page-tools",
         title: msg("Skills and plugins"),
-        searchTerms: [msg("tools skills plugins permissions approve allow mcp servers agent files")],
+        searchTerms: [msg("tools skills plugins permissions approve allow mcp servers agent files codex html project")],
       },
     ],
   },
@@ -301,12 +564,24 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     ],
   },
   {
+    id: "archive",
+    title: msg("Archive"),
+    group: "agents",
+    icon: "archive",
+    scope: "device",
+  },
+  {
     id: "threads",
     title: msg("Threads"),
     group: "agents",
     icon: "messages-square",
     scope: "device",
     search: [
+      {
+        id: "agent-prune_sessions",
+        title: msg("Saved CLI sessions"),
+        searchTerms: [msg("prune_sessions delete inactive sessions retention")],
+      },
       {
         id: "working-shelf",
         targetId: "settings-page-threads",
@@ -330,6 +605,16 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         targetId: "settings-page-threads",
         title: msg("Auto-settle merged threads"),
         searchTerms: [msg("pull request merge closed automatically sidebar")],
+      },
+      {
+        id: "snooze-limited-threads",
+        title: msg("Snooze until limits reset"),
+        searchTerms: [msg("snoozeLimitedThreads usage limits reset")],
+      },
+      {
+        id: "auto-resume-limited-threads",
+        title: msg("Resume after usage limits"),
+        searchTerms: [msg("autoResumeLimitedThreads retry usage limits reset")],
       },
       {
         id: "snooze-options",
@@ -473,7 +758,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         id: "remote-environments",
         targetId: "settings-page-connections",
         title: msg("Remote environments"),
-        searchTerms: [msg("ssh remote computers machines host default environment load balancing sharing access")],
+        searchTerms: [
+          msg("ssh remote computers machines host default environment load balancing sharing access"),
+          msg("Remote only"),
+          msg("Local environment"),
+        ],
       },
     ],
   },
@@ -540,6 +829,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     aliases: ["beta"],
     search: [
       {
+        id: "agent-rtk",
+        title: msg("Command output"),
+        searchTerms: [msg("rtk Bash token savings")],
+      },
+      {
         id: "workflows-beta",
         targetId: "workflows",
         title: msg("Workflows"),
@@ -578,6 +872,16 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         targetId: "sidebar-labs",
         title: msg("Group color background"),
         searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
+      },
+      {
+        id: "fast-worktree-checkout",
+        title: msg("Fast worktree checkout"),
+        searchTerms: [msg("APFS cache copy-on-write Git macOS")],
+      },
+      {
+        id: "proactive-panels",
+        title: msg("Open the Subagents panel automatically"),
+        searchTerms: [msg("proactive panels timeline agent activity")],
       },
       {
         id: "bots",
@@ -659,9 +963,10 @@ export function availableSections<Section extends SettingsSectionMeta>(
   return project ? sections : sections.filter((section) => section.scope !== "project");
 }
 
-/** The sections the page has by itself. */
-export function builtInSections(chat: { project: boolean }): readonly SettingsSectionDefinition[] {
-  return availableSections(BUILT_IN, chat);
+/** The sections the page has by itself; Devices only while the phone options are on (phones.ts). */
+export function builtInSections(chat: { project: boolean; phones?: boolean }): readonly SettingsSectionDefinition[] {
+  const sections = availableSections(BUILT_IN, chat);
+  return chat.phones ? sections : sections.filter((section) => section.id !== "devices");
 }
 
 /** `base` with the app's sections: one with a known id replaces that section in place, a new one joins its group. */

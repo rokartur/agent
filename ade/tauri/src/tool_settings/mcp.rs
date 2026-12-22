@@ -239,21 +239,7 @@ fn sorted_json(value: &Value) -> String {
     }
 }
 
-/// The CLI's `expand`: `${NAME}` is the variable, `${NAME:-default}` the default when it is unset; an unset variable
-/// without a default is empty.
-pub fn expand(text: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("${") {
-        let Some(end) = rest[start..].find('}') else { break };
-        out.push_str(&rest[..start]);
-        let inner = &rest[start + 2..start + end];
-        let (name, default) = inner.split_once(":-").unwrap_or((inner, ""));
-        out.push_str(&env(name).unwrap_or_else(|| default.to_string()));
-        rest = &rest[start + end + 1..];
-    }
-    out + rest
-}
+use ade_core::agents::mcp::{check_reserved, expand};
 
 /// The names `${NAME}` refers to without a default.
 fn references(text: &str) -> Vec<String> {
@@ -262,6 +248,7 @@ fn references(text: &str) -> Vec<String> {
     while let Some(start) = rest.find("${") {
         let Some(end) = rest[start..].find('}') else { break };
         let inner = &rest[start + 2..start + end];
+        let inner = inner.strip_prefix("env:").unwrap_or(inner);
         if !inner.contains(":-") && !inner.is_empty() {
             names.push(inner.to_string());
         }
@@ -453,7 +440,7 @@ pub fn rows(servers: &[Merged], disabled: &[String], approved: &[String], auth: 
         .map(|server| {
             let spec = spec_view(&server.own);
             let entry_transport = transport(&server.entry);
-            let url = server.entry.get("url").and_then(Value::as_str).map(|url| expand(url, env));
+            let url = server.entry.get("url").and_then(Value::as_str).and_then(|url| expand(url, env).ok());
             let signed_in = entry_transport == McpTransport::Http && url.as_deref().is_some_and(|url| logged_in(auth, url, now_ms));
             let mut texts: Vec<String> = Vec::new();
             for key in ["command", "url", "cwd"] {
@@ -549,6 +536,7 @@ pub struct McpSaveInput {
 
 /// Letters, digits, `-` and `_`, up to 48: a name every MCP client and the `mcp__<server>__<tool>` tool names take.
 pub fn check_name(name: &str) -> Result<(), String> {
+    check_reserved(name)?;
     let valid = !name.is_empty() && name.len() <= 48 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !name.contains("__");
     if valid { Ok(()) } else { Err(format!("\"{name}\" is not a server name: use up to 48 letters, digits, - and _, without __.")) }
 }
@@ -613,6 +601,9 @@ pub fn build_entry(input: &McpSaveInput, original: Option<&Map<String, Value>>) 
         McpTransport::Unsupported => return Err("Choose Command or URL: the Agent CLI runs only those two kinds of server.".into()),
     }
     for (key, value) in original {
+        if key == "oauth" && entry.get("url") != original.get("url") {
+            continue;
+        }
         if !FORM_KEYS.contains(&key.as_str()) {
             entry.insert(key.clone(), value.clone());
         }
@@ -653,7 +644,7 @@ pub fn save(home: &Path, project: Option<&Path>, input: &McpSaveInput) -> Result
         }
         _ => None,
     };
-    let entry = build_entry(input, original_entry.as_ref())?;
+    let mut entry = build_entry(input, original_entry.as_ref())?;
     let same_file = original_path.as_deref() == Some(target.as_path());
     let old_name = input.original.as_ref().map(|original| original.name.clone());
     files::update(&target, kind_of(input.scope), |config| {
@@ -663,6 +654,17 @@ pub fn save(home: &Path, project: Option<&Path>, input: &McpSaveInput) -> Result
         if replaced != Some(input.name.as_str()) && servers.contains_key(&input.name) {
             return Err(format!("{} already has a server named {}. Pick another name or edit that one.", target.display(), input.name));
         }
+        if let Some(old) = input.original.as_ref() {
+            let moved = old.name != input.name || old.scope != input.scope || original_entry.as_ref().and_then(|old| old.get("url")) != entry.get("url");
+            if moved && (input.headers.iter().any(|pair| pair.value.is_none()) || entry.get("oauth").is_some_and(|oauth| oauth["clientSecret"].is_string())) {
+                return Err("Re-enter headers and remove the saved OAuth secret before changing the server name, URL or scope.".into());
+            }
+            if same_file && servers.get(&old.name).and_then(Value::as_object) != original_entry.as_ref() {
+                return Err("The MCP entry changed. Reload before saving.".into());
+            }
+        }
+        let scope = if input.scope == McpScope::Global { None } else { Some(project.ok_or("Select a project.")?) };
+        super::mcp_secrets::seal(home, scope, &input.name, &mut entry)?;
         match replaced.filter(|old| servers.contains_key(*old)) {
             // Rebuilt rather than removed and added, so a map that keeps insertion order keeps the entry in place.
             Some(old) => {
@@ -824,7 +826,8 @@ pub fn approve(home: &Path, project: &Path, name: &str, key: &str) -> Result<(),
 pub fn sign_out(home: &Path, project: Option<&Path>, name: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
     let (servers, _) = load(home, project);
     let server = servers.iter().find(|server| server.name == name).ok_or_else(|| format!("No MCP server is named {name}. Reload the page."))?;
-    let url = server.entry.get("url").and_then(Value::as_str).map(|url| expand(url, env)).ok_or_else(|| format!("{name} is not an HTTP server, so it has no login."))?;
+    let url = server.entry.get("url").and_then(Value::as_str).ok_or_else(|| format!("{name} is not an HTTP server, so it has no login."))?;
+    let url = expand(url, env).map_err(|key| format!("Missing environment variable {key}."))?;
     files::update(&auth_path(home), Kind::Private, |store| {
         store.remove(&url);
         Ok(())

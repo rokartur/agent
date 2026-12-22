@@ -12,6 +12,7 @@ import {
   type HistoryPosition,
   type PromptHistory,
 } from "./composer-history";
+import { lineEdit } from "./composer-line-keys";
 import { PASTE_REJECTED, pasteDisposition, pastedFileName } from "./composer-limits";
 import {
   continueBlock,
@@ -37,6 +38,7 @@ type Props = {
   mac: boolean;
   /** A turn runs, or a message is on its way. */
   working: boolean;
+  served?: boolean;
   /** The session has no history yet. */
   pristine: boolean;
   /** Messages waiting in the window's queue. */
@@ -50,6 +52,7 @@ type Props = {
   onSuggestion?: (outcome: "accepted" | "dismissed") => void;
   /** The thread's sent prompts, read when an arrow asks for them. Without it the arrows only move the caret. */
   history?: () => PromptHistory;
+  onBackground?: () => void;
   onSend: (intent: SendIntent) => void;
   onSteerQueued: () => void;
   onEditQueued: () => void;
@@ -81,6 +84,7 @@ export function ComposerField({
   shortcut,
   mac,
   working,
+  served,
   pristine,
   queued,
   editing,
@@ -88,6 +92,7 @@ export function ComposerField({
   suggestion,
   onSuggestion,
   history,
+  onBackground,
   onSend,
   onSteerQueued,
   onEditQueued,
@@ -167,6 +172,13 @@ export function ComposerField({
     const { value, selectionStart: start, selectionEnd: end } = field;
     const take = () => event.preventDefault();
 
+    const editLine = lineEdit(native, value, start, end);
+    if (editLine) {
+      take();
+      applyEdit(field, editLine);
+      return;
+    }
+
     if (ghost && plainKey(event)) {
       if (event.key === "Tab" || event.key === "ArrowRight") {
         take();
@@ -202,6 +214,12 @@ export function ComposerField({
       }
     }
 
+    if (direction === "forward" && !value && !files.length && !request && !editing && onBackground) {
+      take();
+      if (!native.repeat) onBackground();
+      return;
+    }
+
     const intent = enterIntent(keyOf(native), {
       shortcut,
       prompt: value,
@@ -226,7 +244,7 @@ export function ComposerField({
       if (edit) {
         take();
         applyEdit(field, edit);
-      } else if (event.metaKey || event.ctrlKey) {
+      } else if (event.metaKey || event.ctrlKey || event.altKey) {
         // With a command key down the field would send: the line break is written here instead.
         take();
         insertAt(field, "\n", start, end);
@@ -259,8 +277,14 @@ export function ComposerField({
       }
     }
 
-    // thread.stop from the field: only an empty composer gives Escape to the turn.
-    if (event.key === "Escape" && plainKey(event) && !native.repeat && working && !value.trim() && files.length === 0) {
+    // The CLI stops even with a newer draft. Other agents reserve Escape for an empty field.
+    if (
+      event.key === "Escape" &&
+      plainKey(event) &&
+      !native.repeat &&
+      working &&
+      (served || (!value.trim() && files.length === 0))
+    ) {
       take();
       onStop();
     }

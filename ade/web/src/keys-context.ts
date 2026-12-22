@@ -23,7 +23,14 @@ export const T3_CONTEXT_KEYS = [
 ] as const;
 
 /** Focus and workspace conditions specific to ADE. */
-export const ADE_CONTEXT_KEYS = ["editorFocus", "browserFocus", "diffFocus", "menuOpen", "multipleThreads"] as const;
+export const ADE_CONTEXT_KEYS = [
+  "threadFocus",
+  "editorFocus",
+  "browserFocus",
+  "diffFocus",
+  "menuOpen",
+  "multipleThreads",
+] as const;
 
 export type ContextKey = (typeof T3_CONTEXT_KEYS)[number] | (typeof ADE_CONTEXT_KEYS)[number];
 export type ContextValues = Partial<Record<ContextKey, boolean>>;
@@ -127,6 +134,7 @@ export function contextReader(focused: Node | null = activeElement(), page: Page
     from?.closest(SELECTORS.composerForm) as (Node & { querySelector?: Page["querySelector"] }) | null;
   const read: Record<ContextKey, () => boolean> = {
     terminalFocus: () => inside(from, SELECTORS.terminal),
+    threadFocus: () => focused?.getAttribute?.("data-thread-scroll") === "",
     editorFocus: () => inside(from, SELECTORS.editor),
     browserFocus: () => inside(from, SELECTORS.browser),
     diffFocus: () => inside(from, SELECTORS.diff),

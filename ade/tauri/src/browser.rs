@@ -14,8 +14,11 @@ mod cdp;
 mod history;
 mod pick;
 mod policy;
+pub(crate) mod preview;
 mod profile;
+pub mod recording;
 mod scripts;
+mod servers;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,6 +62,7 @@ const FOLLOWED: [&str; 3] = ["Runtime.bindingCalled", "Overlay.inspectNodeReques
 /// Every window's browser tabs.
 #[derive(Default)]
 pub struct Browsers {
+    forwards: Mutex<Vec<preview::Forward>>,
     /// By the label of the tab's webview.
     tabs: Mutex<HashMap<String, Arc<Tab>>>,
     /// The user's profiles a tab opened in during this run of the app: Chromium may hold their directories until it
@@ -67,6 +71,10 @@ pub struct Browsers {
 }
 
 impl Browsers {
+    pub(crate) fn stop_forwards(&self) {
+        self.forwards.lock().unwrap().clear();
+    }
+
     fn get(&self, label: &str) -> Option<Arc<Tab>> {
         self.tabs.lock().unwrap().get(label).cloned()
     }
@@ -244,6 +252,29 @@ impl Inner {
         self.view.url = url.to_string();
         self.view.location = location_of(&shown);
         self.view.shown = shown;
+    }
+
+    fn loading_changed(&mut self, loading: bool) {
+        if loading && !self.view.loading {
+            self.stopped = false;
+        }
+        // CEF sends the final loading=false after the frame's load-end/error.
+        // A later failure from a dying renderer no longer owns this navigation.
+        if !loading {
+            self.pending = None;
+        }
+        self.view.loading = loading;
+    }
+
+    fn renderer_terminated(&mut self) {
+        // CEF may still report a navigation failure for the dead renderer. Only a
+        // new main-frame start can own a failure after this point.
+        self.pending = None;
+        let url = self.view.shown.clone();
+        self.view.problem = Some(BrowserProblem::Crashed { url });
+        self.view.loading = false;
+        self.view.picking = false;
+        self.view.audible = false;
     }
 
     /// The load of `url`, shown as `shown`, failed. Says whether the tab shows it: a load the user stopped, one a
@@ -723,20 +754,12 @@ fn frame(app: &AppHandle, tab: &Tab, child: &Webview, kind: FrameEventKind) -> b
             tab.inner.lock().unwrap().failed(&url, failed)
         }
         FrameEventKind::LoadingStateChanged { is_loading } => {
-            let mut inner = tab.inner.lock().unwrap();
-            if is_loading && !inner.view.loading {
-                inner.stopped = false;
-            }
-            inner.view.loading = is_loading;
+            tab.inner.lock().unwrap().loading_changed(is_loading);
             true
         }
         FrameEventKind::RendererTerminated => {
             let mut inner = tab.inner.lock().unwrap();
-            let url = inner.view.shown.clone();
-            inner.view.problem = Some(BrowserProblem::Crashed { url });
-            inner.view.loading = false;
-            inner.view.picking = false;
-            inner.view.audible = false;
+            inner.renderer_terminated();
             true
         }
         _ => false,
@@ -892,7 +915,8 @@ pub(crate) async fn call_bot_tab(app: &AppHandle, id: &str, method: &str, params
 #[tauri::command]
 pub async fn browser_place(webview: Webview, id: String, bounds: Option<BrowserBounds>) -> Result<(), String> {
     let window = own_window(&webview)?;
-    let Some(child) = webview.get_webview(&policy::tab_label(&window, &id)?) else { return Ok(()) };
+    let label = policy::tab_label(&window, &id)?;
+    let Some(child) = webview.get_webview(&label) else { return Ok(()) };
     match bounds {
         Some(bounds) => child.set_bounds(bounds.rect()?).and_then(|()| child.show()),
         None => child.hide(),
@@ -1119,6 +1143,7 @@ fn close_tab(webview: &Webview, browsers: &Browsers, pages: &LocalPages, label: 
 pub fn forget_window(app: &AppHandle, window: &str) {
     let labels: Vec<String> = match app.try_state::<Browsers>() {
         Some(browsers) => {
+            browsers.forwards.lock().unwrap().retain(|forward| forward.window != window);
             let mut tabs = browsers.tabs.lock().unwrap();
             let labels = tabs.values().filter(|tab| tab.window == window).map(|tab| tab.label.clone()).collect::<Vec<_>>();
             tabs.retain(|_, tab| tab.window != window);
@@ -1214,23 +1239,31 @@ pub async fn browser_capture(webview: Webview, browsers: State<'_, Browsers>, id
 pub struct LocalServer {
     pub port: u16,
     pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
 }
 
-/// Servers listening in session `id`'s folder, for the start page and the status bar. None for a session on another
-/// machine, whose ports this one cannot reach.
+fn server_folder(store: &Mutex<Store>, id: &str) -> Result<Option<PathBuf>, String> {
+    let session = store.lock().unwrap().session(id).ok_or("This session is closed.")?;
+    if ade_core::agents::attaches(&session.command) && ade_core::agents::attach::host(&session.command).is_some() {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(session.cwd)))
+}
+
+/// Remote worktrees cannot own a listener on this computer.
 #[tauri::command]
 pub async fn browser_servers(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<LocalServer>, String> {
-    let session = store.lock().unwrap().session(&id).ok_or("This session is closed.")?;
-    if ade_core::agents::attaches(&session.command) && ade_core::agents::attach::host(&session.command).is_some() {
-        return Ok(Vec::new());
-    }
-    let folder = PathBuf::from(session.cwd);
-    tauri::async_runtime::spawn_blocking(move || {
-        let folder = folder.canonicalize().unwrap_or(folder);
-        ade_core::ports::listening(&folder).into_iter().filter(|server| server.pid != std::process::id()).map(|server| LocalServer { port: server.port, command: server.command }).collect()
-    })
-    .await
-    .map_err(|error| error.to_string())
+    let Some(folder) = server_folder(&store, &id)? else { return Ok(Vec::new()) };
+    tauri::async_runtime::spawn_blocking(move || servers::list(&folder)).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn stop_browser_server(store: State<'_, Mutex<Store>>, id: String, port: u16, pid: u32, started: u64) -> Result<(), String> {
+    let folder = server_folder(&store, &id)?.ok_or("Cannot stop a remote server.")?;
+    tauri::async_runtime::spawn_blocking(move || servers::stop(&folder, port, pid, started)).await.map_err(|error| error.to_string())?
 }
 
 /// The recent pages, most recent first.
@@ -1463,6 +1496,22 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_page_cannot_become_unreachable_while_its_renderer_exits() {
+        let address = "https://example.com/";
+        let mut inner = opened(address);
+        at(&mut inner, address, address);
+        inner.loading_changed(false);
+        assert!(!inner.failed(&url(address), address.into()));
+        assert_eq!(inner.view.problem, None);
+        inner.renderer_terminated();
+        assert_eq!(inner.view.problem, Some(BrowserProblem::Crashed { url: address.into() }));
+        inner.started(&url(address));
+        assert!(inner.failed(&url(address), address.into()));
+        inner.loading_changed(false);
+        assert_eq!(inner.view.problem, Some(BrowserProblem::Unreachable { url: address.into() }));
+    }
+
+    #[test]
     fn a_failed_load_names_the_address_to_try_again() {
         let mut inner = opened("http://127.0.0.1:9/");
         inner.started(&url("http://127.0.0.1:9/"));
@@ -1490,6 +1539,21 @@ mod tests {
         assert!(!inner.failed(&slow, slow.to_string()));
         assert!(inner.failed(&next, next.to_string()));
         assert_eq!(inner.view.problem, Some(BrowserProblem::Unreachable { url: next.to_string() }));
+    }
+
+    #[test]
+    fn late_failure_after_renderer_termination_preserves_recovery() {
+        let address = "https://example.com/";
+        let mut inner = opened(address);
+        let page = url(address);
+        inner.started(&page);
+        inner.committed(&page, address);
+        inner.renderer_terminated();
+        assert!(!inner.failed(&page, address.into()));
+        assert_eq!(inner.view.problem, Some(BrowserProblem::Crashed { url: address.into() }));
+        inner.started(&page);
+        assert!(inner.failed(&page, address.into()));
+        assert_eq!(inner.view.problem, Some(BrowserProblem::Unreachable { url: address.into() }));
     }
 
     #[test]

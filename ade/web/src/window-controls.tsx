@@ -10,8 +10,7 @@ import { useHotkey } from "@tanstack/react-hotkeys";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { ToolbarIcon } from "../icons";
 import { ToolbarGlyph } from "./icon";
-import { NightSky } from "./night-sky";
-import type { SidePanel } from "./navigation";
+import { COLLAPSE_WIDTH, type SidePanel } from "./navigation";
 
 export function Tool({
   label,
@@ -25,7 +24,7 @@ export function Tool({
   label: string;
   title?: string;
   icon: ToolbarIcon;
-  onClick?: () => void;
+  onClick?: React.MouseEventHandler<HTMLButtonElement>;
   pressed?: boolean;
   disabled?: boolean;
   small?: boolean;
@@ -56,47 +55,85 @@ export function HeaderControls({
 }) {
   return (
     <div className="sidebar-header" data-tauri-drag-region>
-      <div className="night-sky" aria-hidden>
-        <NightSky />
-      </div>
       <Tool label="Toggle main sidebar" icon="panel-left-close" onClick={panel.toggle} />
       <span className="window-name" data-tauri-drag-region>
         Agent
       </span>
-      <div className="window-history">
-        <Tool small label="Go back" icon="arrow-left" onClick={back} />
-        <Tool small label="Go forward" icon="arrow-right" onClick={forward} />
-      </div>
+      <HistoryControls back={back} forward={forward} />
     </div>
   );
 }
 
+export function HistoryControls({ back, forward }: { back?: () => void; forward?: () => void }) {
+  return (
+    <div className="window-history">
+      <Tool small label="Go back" icon="arrow-left" onClick={back} />
+      <Tool small label="Go forward" icon="arrow-right" onClick={forward} />
+    </div>
+  );
+}
+
+// Keep the rail mounted while the panel hides so pointer capture survives crossing the threshold.
 export function ResizeRail({ panel }: { panel: SidePanel }) {
-  const offset = useRef<number | null>(null);
+  const drag = useRef<{ id: number; x: number; width: number; open: boolean } | null>(null);
+  const { previewDesktop } = panel;
+  useLayoutEffect(() => {
+    const cancel = () => {
+      if (!drag.current) return;
+      panel.setWidth(drag.current.width, false);
+      drag.current = null;
+      previewDesktop(undefined);
+    };
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("blur", cancel);
+      cancel();
+    };
+  }, [previewDesktop, panel.setWidth]);
   return (
     <button
       type="button"
       className="sidebar-rail"
-      aria-label="Resize Sidebar"
-      title="Drag to resize. Double-click to reset."
+      aria-label={panel.shown ? "Resize Sidebar" : "Restore sidebar"}
+      title={panel.shown ? "Drag to resize. Double-click to reset." : "Click or drag to restore the sidebar."}
       onDoubleClick={() => panel.setWidth(256)}
+      onClick={(event) => {
+        if (!panel.shown && event.detail === 0) panel.toggle();
+      }}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || drag.current) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
-        offset.current = event.clientX - panel.width;
+        drag.current = { id: event.pointerId, x: event.clientX, width: panel.width, open: panel.shown };
       }}
       onPointerMove={(event) => {
-        if (offset.current !== null) panel.setWidth(event.clientX - offset.current, false);
+        const start = drag.current;
+        if (!start || start.id !== event.pointerId) return;
+        const width = (start.open ? start.width : 0) + event.clientX - start.x;
+        const show = width >= (start.open ? COLLAPSE_WIDTH : 48);
+        previewDesktop(show);
+        panel.setWidth(show ? width : start.width, false);
       }}
       onPointerUp={(event) => {
-        if (offset.current !== null) panel.setWidth(event.clientX - offset.current);
-        offset.current = null;
+        const start = drag.current;
+        if (!start || start.id !== event.pointerId) return;
+        drag.current = null;
+        const delta = event.clientX - start.x;
+        const width = (start.open ? start.width : 0) + delta;
+        const click = !start.open && Math.abs(delta) < 4;
+        const show = click || width >= (start.open ? COLLAPSE_WIDTH : 48);
+        panel.setWidth(show && !click ? width : start.width);
+        previewDesktop(undefined);
+        if (show !== start.open) panel.toggle();
       }}
-      onLostPointerCapture={() => {
-        offset.current = null;
+      onLostPointerCapture={(event) => {
+        if (drag.current?.id !== event.pointerId) return;
+        panel.setWidth(drag.current.width, false);
+        drag.current = null;
+        previewDesktop(undefined);
       }}
       onKeyDown={(event) => {
+        if (!panel.shown) return;
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();
           panel.setWidth(panel.width + (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 1 : 16));
@@ -148,6 +185,17 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
     >
       {children}
     </div>
+  );
+}
+
+export function NoActiveThreadState() {
+  return (
+    <EmptyStateRoot aria-label="No active thread" className="w-full max-w-lg px-8 py-12">
+      <EmptyStateBody>
+        <EmptyStateTitle>Pick a thread to continue</EmptyStateTitle>
+        <EmptyStateDescription>Select an existing thread or create a new one to get started.</EmptyStateDescription>
+      </EmptyStateBody>
+    </EmptyStateRoot>
   );
 }
 

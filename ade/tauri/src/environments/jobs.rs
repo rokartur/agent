@@ -272,7 +272,7 @@ pub struct Jobs {
 
 impl Jobs {
     /// Starts `work` on a thread of its own. Its Ok is the job's closing message, its Err the failure's.
-    pub fn start(&self, id: String, title: &str, host: &str, sink: Sink, work: impl FnOnce(&Job) -> Result<String, String> + Send + 'static) -> String {
+    pub fn start(&self, id: String, title: &str, host: &str, sink: Sink, work: impl FnOnce(&Job) -> Result<String, String> + Send + 'static) -> Result<String, String> {
         let job = Arc::new(Job {
             id: id.clone(),
             title: title.to_string(),
@@ -286,6 +286,11 @@ impl Jobs {
         });
         {
             let mut jobs = self.jobs.lock().unwrap();
+            // Reserve the host under the same lock as insertion. Two confirmed
+            // tickets can arrive concurrently even when both plans were valid.
+            if jobs.iter().any(|running| running.host == host && !running.recorded.lock().unwrap().done) {
+                return Err(format!("Another action still runs on {host}. Wait for it to end or cancel it. Nothing was changed."));
+            }
             jobs.push(job.clone());
             while jobs.len() > JOBS_KEPT
                 && let Some(at) = jobs.iter().position(|job| job.recorded.lock().unwrap().done)
@@ -301,7 +306,7 @@ impl Jobs {
             job.clear_prompts();
             job.push(update);
         });
-        id
+        Ok(id)
     }
 
     fn find(&self, id: &str) -> Result<Arc<Job>, String> {
@@ -375,10 +380,12 @@ mod tests {
             let heard = heard.clone();
             Arc::new(move |event: &JobEvent| heard.lock().unwrap().push(event.seq))
         };
-        let id = jobs.start("j1".into(), "Check", "local", sink, |job| {
-            let ran = job.run(sh("cat; echo 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345' >&2; exit 3"), Some("from stdin\n"), false, Duration::from_secs(20))?;
-            Err(format!("It failed with {:?}: {}", ran.code, ran.reason()))
-        });
+        let id = jobs
+            .start("j1".into(), "Check", "local", sink, |job| {
+                let ran = job.run(sh("cat; echo 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345' >&2; exit 3"), Some("from stdin\n"), false, Duration::from_secs(20))?;
+                Err(format!("It failed with {:?}: {}", ran.code, ran.reason()))
+            })
+            .unwrap();
         let events = settle(&jobs, &id);
         assert_eq!(events.iter().map(|event| event.seq).collect::<Vec<_>>(), (0..events.len() as u64).collect::<Vec<_>>());
         assert!(events.contains(&JobEvent {
@@ -399,13 +406,16 @@ mod tests {
     #[test]
     fn a_cancel_stops_the_command_and_the_job_says_so() {
         let jobs = Jobs::default();
-        let id = jobs.start("j2".into(), "Install", "box", quiet(), |job| job.run(sh("echo started; sleep 30"), None, false, Duration::from_secs(60)).map(|_| "done".to_string()));
+        let id = jobs.start("j2".into(), "Install", "box", quiet(), |job| job.run(sh("echo started; sleep 30"), None, false, Duration::from_secs(60)).map(|_| "done".to_string())).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         while jobs.events(&id, 0).unwrap().is_empty() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(jobs.busy("box") && !jobs.busy("local"));
+        let duplicate = jobs.start("duplicate".into(), "Stop", "box", quiet(), |_| panic!("duplicate action must never start"));
+        assert_eq!(duplicate.unwrap_err(), "Another action still runs on box. Wait for it to end or cancel it. Nothing was changed.");
+        assert!(jobs.find("duplicate").is_err());
         jobs.cancel(&id).unwrap();
         let events = settle(&jobs, &id);
         assert_eq!(events.last().unwrap().update, JobUpdate::End { ok: false, message: "Canceled.".into() });
@@ -414,7 +424,7 @@ mod tests {
     #[test]
     fn a_command_past_its_limit_is_stopped() {
         let jobs = Jobs::default();
-        let id = jobs.start("j3".into(), "Check", "box", quiet(), |job| job.run(sh("sleep 30"), None, false, Duration::from_millis(200)).map(|_| "done".to_string()));
+        let id = jobs.start("j3".into(), "Check", "box", quiet(), |job| job.run(sh("sleep 30"), None, false, Duration::from_millis(200)).map(|_| "done".to_string())).unwrap();
         let events = settle(&jobs, &id);
         assert_eq!(events.last().unwrap().update, JobUpdate::End { ok: false, message: "It did not finish in time and was stopped.".into() });
     }
@@ -424,10 +434,12 @@ mod tests {
         let jobs = Arc::new(Jobs::default());
         // Stands in for ssh: asks through SSH_ASKPASS as ssh does, then prints whether the answer arrived.
         let asks = r#"answer=$("$SSH_ASKPASS" "tester@box's password: ") && [ "$answer" = "hunter2-not-real" ] && echo accepted"#;
-        let id = jobs.start("j4".into(), "Check", "box", quiet(), move |job| {
-            let ran = job.run(sh(asks), None, true, Duration::from_secs(30))?;
-            if ran.ok() { Ok(ran.out.trim().to_string()) } else { Err("refused".into()) }
-        });
+        let id = jobs
+            .start("j4".into(), "Check", "box", quiet(), move |job| {
+                let ran = job.run(sh(asks), None, true, Duration::from_secs(30))?;
+                if ran.ok() { Ok(ran.out.trim().to_string()) } else { Err("refused".into()) }
+            })
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         let prompt = loop {
             let found = jobs.events(&id, 0).unwrap().into_iter().find_map(|event| match event.update {
@@ -448,9 +460,11 @@ mod tests {
         assert!(!format!("{events:?}").contains("hunter2"));
         assert!(jobs.answer(&id, &prompt.0, Some("late")).is_err());
 
-        let id = jobs.start("j5".into(), "Check", "box", quiet(), move |job| {
-            job.run(sh(r#""$SSH_ASKPASS" "Verification code: " || { echo declined; exit 7; }"#), None, true, Duration::from_secs(30)).map(|ran| format!("{:?} {}", ran.code, ran.out.trim()))
-        });
+        let id = jobs
+            .start("j5".into(), "Check", "box", quiet(), move |job| {
+                job.run(sh(r#""$SSH_ASKPASS" "Verification code: " || { echo declined; exit 7; }"#), None, true, Duration::from_secs(30)).map(|ran| format!("{:?} {}", ran.code, ran.out.trim()))
+            })
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         while !jobs.events(&id, 0).unwrap().iter().any(|event| matches!(event.update, JobUpdate::Prompt { .. })) {
             assert!(Instant::now() < deadline);

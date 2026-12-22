@@ -66,6 +66,14 @@ test("a local file opens from its folder with its styles, images and links, and 
         })
         .toBe("yes 17");
       const root = loopback.exec(served)![0];
+      const isolated = await pages.evaluate(
+        root,
+        `(async () => {
+          if (!window.__TAURI_INTERNALS__) return true;
+          try { await window.__TAURI_INTERNALS__.invoke("version"); return false; } catch { return true; }
+        })()`,
+      );
+      expect(isolated).toBe(true);
       // The address bar shows the file, never the server; /tmp may be a link to /private/tmp.
       await expect(address).toHaveValue(pathToFileURL(realpathSync(file)).href);
 

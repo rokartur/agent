@@ -194,7 +194,9 @@ mod tests {
     fn a_screen_is_sent_once_until_it_changes_and_a_new_size_is_told_first() {
         let (a, b) = (frame::png(2, 4), frame::png(4, 2));
         let (handle, received, done) = started(vec![Ok(a.clone()), Ok(a.clone()), Ok(b.clone())], true);
-        let first: Vec<_> = (0..5).map(|_| received.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        // Stop may legitimately suppress a frame after its size event. Wait
+        // for the changed frame itself before requesting cancellation.
+        let first: Vec<_> = (0..6).map(|_| received.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
         handle.stop();
         done.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(
@@ -205,9 +207,9 @@ mod tests {
                 ("frame", format!("1 {}", frame::HEADER + a.len())),
                 ("size", "4x2".to_string()),
                 ("event", "Size { width: 4, height: 2 }".to_string()),
+                ("frame", format!("2 {}", frame::HEADER + b.len())),
             ]
         );
-        assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), ("frame", format!("2 {}", frame::HEADER + b.len())), "the same screen is not sent twice");
     }
 
     #[test]

@@ -5,27 +5,54 @@ import {
   createRouter,
   lazyRouteComponent,
   Outlet,
+  useLocation,
+  redirect,
 } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { Home } from "./home";
+import { RenderFailure } from "./render-error-boundary";
 import type { Tab } from "./ipc";
 import { PopOut } from "./pop-out";
 import { Streams } from "./streams";
-import { WorkspacePage } from "./workspace";
+import { StandaloneQuit, WorkspacePage } from "./workspace";
 import { environmentsSearch } from "./environment-search";
 import { FirstRunGate, validateWelcomeSearch } from "./onboarding-route";
 
 import { agentSignInSearch } from "./external-mcp-search";
-const rootRoute = createRootRoute({ component: Outlet });
+const rootRoute = createRootRoute({
+  component: function Root() {
+    // The workspace flushes its own drafts. Standalone pages, including first run, have no workspace mounted.
+    const path = useLocation({ select: (location) => location.pathname });
+    return (
+      <>
+        {path !== "/" && path !== "/pop-out" && <StandaloneQuit />}
+        <Outlet />
+      </>
+    );
+  },
+});
 
 const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  validateSearch: (search): { settings?: string } =>
+    typeof search.settings === "string" ? { settings: search.settings } : {},
   component: () => (
     <FirstRunGate>
       <WorkspacePage />
     </FirstRunGate>
   ),
+});
+
+// A settings link targets the overlay in the current workspace. Redirect before changing the
+// mounted route so that opening the link keeps the active terminal, conversation and draft.
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/settings/$",
+  beforeLoad: ({ location }) => {
+    const target = location.pathname + (location.hash ? `#${location.hash}` : "");
+    throw redirect({ to: "/", search: { settings: target }, replace: true });
+  },
 });
 
 const welcomeRoute = createRoute({
@@ -132,8 +159,10 @@ const approveAgentRoute = createRoute({
 });
 
 export const router = createRouter({
+  defaultErrorComponent: RenderFailure,
   routeTree: rootRoute.addChildren([
     workspaceRoute,
+    settingsRoute,
     connectAgentRoute,
     approveAgentRoute,
     welcomeRoute,

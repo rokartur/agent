@@ -3,7 +3,7 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useQuery } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icon";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
@@ -102,13 +102,18 @@ export function SessionGitPanel({ session, initial, close }: Props) {
       return visible;
     },
   });
-  const choose = (index: number, activate = false) => {
+  const highlight = (index: number) => {
     const next = Math.max(0, Math.min(rows.length - 1, index));
     const row = rows[next];
     if (!row) return;
-    tree.current?.focus({ preventScroll: true });
     select({ index: next, key: row.key });
     virtual.scrollToIndex(next, { align: "auto" });
+    return row;
+  };
+  const choose = (index: number, activate = false) => {
+    const row = highlight(index);
+    if (!row) return;
+    tree.current?.focus({ preventScroll: true });
     if (row.file) {
       if ((activate || opened) && row.file.command) open(row.file);
     } else if (activate && row.checkout.files.length) {
@@ -118,6 +123,31 @@ export function SessionGitPanel({ session, initial, close }: Props) {
       setFolded(updated);
     }
   };
+  // One vertical wheel event moves one selection like the CLI's git_sidebar_mouse.
+  // Leave the diff pane's independent scroll and zoom gestures alone.
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    if (
+      !rows.length ||
+      !event.deltaY ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.metaKey ||
+      event.defaultPrevented ||
+      Math.abs(event.deltaX) > Math.abs(event.deltaY)
+    )
+      return;
+    event.preventDefault();
+    highlight(active + Math.sign(event.deltaY));
+  });
+  const bindTree = useCallback((element: HTMLDivElement | null) => {
+    tree.current = element;
+    if (!element) return;
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", wheel);
+      tree.current = null;
+    };
+  }, []);
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (composing(event.nativeEvent) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     switch (event.key) {
@@ -203,7 +233,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
           <div className="grid h-[min(60vh,32rem)] min-h-0 grid-rows-2 sm:grid-cols-[minmax(16rem,35%)_1fr] sm:grid-rows-1">
             <div
               className="relative min-h-0 overflow-auto border-b border-border bg-background focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground sm:border-e sm:border-b-0"
-              ref={tree}
+              ref={bindTree}
               role="tree"
               tabIndex={0}
               aria-label="Repositories and worktrees"

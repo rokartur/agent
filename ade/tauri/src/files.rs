@@ -317,7 +317,7 @@ pub(crate) fn local_folder(session: &store::SessionMeta) -> Result<PathBuf, Stri
 }
 
 /// `path` under `cwd`, refused when it leaves the folder (`..`, an absolute path, a symlink out).
-fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
+pub(crate) fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
     if path.is_empty() || !Path::new(path).components().all(|part| matches!(part, std::path::Component::Normal(_))) {
         return Err(format!("{path} must be a relative file path inside the session's folder."));
     }

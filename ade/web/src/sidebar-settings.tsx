@@ -290,6 +290,12 @@ export function SidebarThreadSettings({ prefs, set, now }: { prefs: SidebarPrefs
   return (
     <div className="sb-settings">
       <SwitchRow
+        title="Pull request cards"
+        description="Show the watched pull request, branch and pending checks below the thread title."
+        checked={prefs.pullRequestCards}
+        onChange={(on) => set("pullRequestCards", on)}
+      />
+      <SwitchRow
         title="Working section"
         description="Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section."
         checked={prefs.workingShelf}

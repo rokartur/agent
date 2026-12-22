@@ -1,5 +1,6 @@
 // The transcript's rows, folded from a session's records the way the gpui ADE's `ThreadView::apply_one` folds them
 // (ade/src/ui/thread.rs). Which rows are open, and how far streamed text is revealed, live in the view.
+import { mentionRanges } from "./composer-tokens";
 import type { Command, ConfigOption, Event, PermissionOption, PlanEntry, SessionRecord, Tokens } from "./ipc";
 
 import { mcpAppsOfCall, mcpAppOfHtml, isMcpAppResource, type McpApp } from "./mcp-app";
@@ -7,6 +8,10 @@ import { mcpAppsOfCall, mcpAppOfHtml, isMcpAppResource, type McpApp } from "./mc
 type Value = unknown;
 
 export type Call = {
+  started?: number;
+  /** When a subagent finished or failed. */
+  ended?: number;
+  script?: string;
   id: string;
   title: string;
   kind: string;
@@ -33,11 +38,12 @@ type RowBody =
   | { kind: "subagent"; call: Call; steps: Call[] }
   | { kind: "report"; session: string; title: string; text: string }
   | { kind: "trigger"; trigger: string; text: string; context: boolean }
-  | { kind: "link_request"; link: string; number: number; answer: boolean | null }
-  | { kind: "gate"; text: string }
+  | { kind: "link_request"; seq?: number; link: string; number: number; answer: boolean | null }
+  | { kind: "gate"; text: string; decided?: boolean }
   | { kind: "plan"; entries: PlanEntry[] }
   | {
       kind: "permission";
+      subagent?: string;
       request: Value;
       title: string;
       options: PermissionOption[];
@@ -62,6 +68,7 @@ type RowBody =
   | {
       kind: "footer";
       started: number;
+      timing?: { elapsed: number; session: number };
       /** The index the turn's first row went to, where this row moves once the turn ends. */
       start: number;
       costBefore: number | null;
@@ -76,6 +83,7 @@ export type Row = RowBody & { id: number };
 
 /** `usage`: the tokens in the agent's context window and its size, as the agent last reported them. */
 export type Thread = {
+  agentVersion?: string;
   failed: boolean;
   offline: boolean;
   rows: Row[];
@@ -85,6 +93,7 @@ export type Thread = {
   usage: { used: number; size: number } | null;
   /** The agent's slash commands; a skill's name starts with `skill:`. */
   commands: Command[];
+  transcript?: Extract<Event, { type: "commands" }>["transcript"];
   nextId: number;
   /** A prompt came since the last turn started or ended, so the next `turn_start` is that prompt's turn. */
   prompted?: boolean;
@@ -179,6 +188,12 @@ function appendFrame(thread: Thread, html: string, app?: McpApp) {
 }
 
 function callFrames(thread: Thread, call: Call) {
+  // Agent CLI flattens embedded MCP resources to plain text. Use only a
+  // completed render call's original input, never a tool's arbitrary text.
+  if (call.status === "completed" && call.title.split(/\s/, 1)[0] === "mcp__ade-visual__html_render") {
+    const html = (call.input as { html?: unknown } | null)?.html;
+    if (typeof html === "string" && html.trim()) appendFrame(thread, html);
+  }
   if (!call.content.length) return;
   for (const app of mcpAppsOfCall(call)) appendFrame(thread, app.html, app);
   for (const item of call.content) {
@@ -230,11 +245,29 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return push({ kind: "image", mime: event.mime, data: event.data });
     case "agent_html":
       return appendFrame(thread, event.html, mcpAppOfHtml(event.uri, event.html) ?? undefined);
+    case "turn_timing": {
+      const ix = openFooter(rows);
+      const footer = rows[ix];
+      if (footer?.kind === "footer")
+        replace(ix, { ...footer, timing: { elapsed: event.elapsed_ms, session: event.session_ms } });
+      return;
+    }
+    case "push":
+    case "move_proposal":
     case "open_page":
-      // A one-shot navigation is never triggered from a transcript.
+      // One-shot actions never run from a transcript.
       return;
     case "tool_call": {
+      const script =
+        last?.kind === "tools"
+          ? last.calls.findLast(
+              (call) =>
+                call.status === "in_progress" && /^Code(?:\s|$)/.test(call.title) && event.id.startsWith(call.id + "-"),
+            )
+          : undefined;
       const call: Call = {
+        ...(script && { script: script.id }),
+        ...(event.status === "in_progress" && { started: at }),
         id: event.id,
         title: event.title,
         kind: event.kind,
@@ -255,7 +288,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     }
     case "tool_update": {
       const update = (call: Call): Call => {
-        const updated = {
+        const updated: Call = {
           ...call,
           status: event.status ?? call.status,
           input: event.input ?? call.input,
@@ -263,6 +296,8 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
           content: event.content ?? call.content,
           output: event.output ?? call.output,
         };
+        if (call.kind === "subagent" && !call.ended && (updated.status === "completed" || updated.status === "failed"))
+          updated.ended = at;
         callFrames(thread, updated);
         return updated;
       };
@@ -288,15 +323,35 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       if (ix >= 0) return replace(ix, { id: rows[ix].id, kind: "plan", entries: event.entries });
       return push({ kind: "plan", entries: event.entries });
     }
-    case "permission":
+    case "permission": {
+      // ACP agents may put the parent on the request, or only on the matching tool step.
+      // Tool ids can be reused on the next turn. Do not attribute by title or by proximity.
+      const tool = event.tool as {
+        toolCallId?: unknown;
+        _meta?: { claudeCode?: { parentToolUseId?: unknown } };
+      } | null;
+      const owner = tool?._meta?.claudeCode?.parentToolUseId;
+      const step = tool?.toolCallId;
+      const footer = rows[openFooter(rows)];
+      const subagent =
+        footer?.kind === "footer"
+          ? rows.findLast(
+              (row, i) =>
+                i >= footer.start &&
+                row.kind === "subagent" &&
+                (owner ? row.call.id === owner : !!step && row.steps.some((call) => call.id === step)),
+            )
+          : undefined;
       return push({
         kind: "permission",
+        ...(subagent?.kind === "subagent" && { subagent: subagent.call.title || subagent.call.id }),
         request: event.request,
         title: event.title,
         options: event.options,
         tool: event.tool,
         answer: null,
       });
+    }
     case "question": {
       const [field, choices] = singleChoice(event.schema) ?? ["", []];
       const proposal = choices.length >= 2 && event.message.trim().split("\n").length > 1;
@@ -347,7 +402,9 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "replay":
       rows.length = 0;
       thread.prompted = false;
+      thread.agentVersion = undefined;
       thread.commands = [];
+      thread.transcript = null;
       thread.config = [];
       thread.cost = null;
       thread.limitsRevision++;
@@ -356,6 +413,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       thread.failed = false;
       return;
     case "started":
+      thread.agentVersion = event.version;
       if (event.resumed) push({ kind: "divider", text: "Resumed the agent's session" });
       return;
     case "usage":
@@ -411,7 +469,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "woke":
       return push({ kind: "trigger", trigger: event.kind, text: event.text, context: event.context ?? false });
     case "link_request":
-      return push({ kind: "link_request", link: event.kind, number: event.number, answer: null });
+      return push({ kind: "link_request", seq, link: event.kind, number: event.number, answer: null });
     case "link_answered": {
       const ix = findLastIndex(
         rows,
@@ -423,6 +481,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     }
     case "commands":
       thread.commands = event.commands;
+      thread.transcript = event.transcript;
       return;
     case "link":
       thread.offline = !event.up;
@@ -430,7 +489,12 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "limits":
       thread.limitsRevision++;
       return;
-    case "decided":
+    case "decided": {
+      const ix = findLastIndex(rows, (row) => row.kind === "gate" && !row.decided);
+      const gate = rows[ix];
+      if (gate?.kind === "gate") replace(ix, { ...gate, decided: true });
+      return;
+    }
     case "title":
     case "wrote":
       return;
@@ -585,21 +649,14 @@ export function promptComments(prompt: string): [string, string][] | null {
 
 export type Mention = { kind: "file" | "skill" | "session"; value: string };
 
-/** The `@path` files, `$name` skills and `ade://session/` links in a prompt, in order, each once. */
+/** Sent prompts use the same token boundaries and code exclusions as drafts. */
 export function mentions(text: string) {
-  const found: Mention[] = [];
-  for (const raw of text.split(/\s+/)) {
-    const word = raw.replace(/[,.;:)]+$/, "");
-    let mention: Mention | null = null;
-    if (word.startsWith("@") && word.length > 2 && /[/.]/.test(word.slice(1)))
-      mention = { kind: "file", value: word.slice(1) };
-    else if (/^\$\p{L}[\p{L}\p{N}_-]*$/u.test(word)) mention = { kind: "skill", value: word.slice(1) };
-    else if (word.startsWith("ade://session/") && word.length > "ade://session/".length)
-      mention = { kind: "session", value: word.slice("ade://session/".length) };
-    if (mention && !found.some((seen) => seen.kind === mention.kind && seen.value === mention.value))
-      found.push(mention);
+  const found = new Map<string, Mention>();
+  for (const { kind, value } of mentionRanges(text)) {
+    if (kind === "pull-request" || (kind === "file" && !/[/.]/u.test(value))) continue;
+    found.set(kind + ":" + value, { kind: kind === "thread" ? "session" : kind, value });
   }
-  return found;
+  return [...found.values()];
 }
 
 const DIFF_CONTEXT = 2;

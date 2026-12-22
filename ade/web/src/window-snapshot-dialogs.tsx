@@ -5,6 +5,7 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useElapsed } from "./dictation";
+import { snapshotPreferences, snapshotSound } from "./snapshot-feedback";
 import { snapshotWindow, snapshotWindows } from "./ipc";
 import { filesFromBase64, formatDuration } from "./media";
 import { IconAppWindow, IconDeviceMobile, IconPlayerRecordFilled } from "./media-icons";
@@ -155,10 +156,23 @@ export function CaptureDialog({ mode, open, modern, onClose, onFiles }: CaptureP
     setError("");
     try {
       const { source } = option;
+      const prefs = source.kind === "window" ? snapshotPreferences() : null;
+      if (prefs) {
+        if (!modern && !prefs.snapShotIncludeAccessibility)
+          throw new Error("This build cannot capture a window without accessibility text.");
+        snapshotSound(prefs);
+      }
       const files =
         !modern && source.kind === "window"
           ? await snapshotWindow(source.id)
-          : filesFromBase64(await mediaCapture(source));
+          : filesFromBase64(
+              await mediaCapture(
+                source,
+                prefs
+                  ? { flash: prefs.snapShotFlash, includeAccessibility: prefs.snapShotIncludeAccessibility }
+                  : undefined,
+              ),
+            );
       onFiles(files, noteOnlyNotice(files));
       onClose();
     } catch (failure) {
@@ -246,10 +260,14 @@ type RecordProps = {
   onClose: () => void;
   /** Takes the finished recording. */
   onFile: (file: File) => void;
+  /** Whether device screens are offered beside windows. */
+  phones: boolean;
 };
 
+export const recordTitle = (phones: boolean) => (phones ? "Record a window or device" : "Record a window");
+
 /** Records a window or a device screen into a video for the draft. Closing the dialog discards the recording. */
-export function RecordDialog({ open, onClose, onFile }: RecordProps) {
+export function RecordDialog({ open, onClose, onFile, phones }: RecordProps) {
   const { sources, hint } = useSources(true, open);
   const [recording, setRecording] = useState<(RecordingInfo & { startedAt: number }) | null>(null);
   const [busy, setBusy] = useState("");
@@ -323,7 +341,7 @@ export function RecordDialog({ open, onClose, onFile }: RecordProps) {
     >
       <DialogPopup>
         <DialogHeader
-          title="Record a window or device"
+          title={recordTitle(phones)}
           description="Choose what to record. The recording is attached to this message when you stop it."
         />
         <DialogBody>
@@ -340,11 +358,17 @@ export function RecordDialog({ open, onClose, onFile }: RecordProps) {
               />
             ) : (
               <>
-                {sources.isLoading && <p role="status">Looking for windows and devices…</p>}
+                {sources.isLoading && (
+                  <p role="status">{phones ? "Looking for windows and devices…" : "Loading windows…"}</p>
+                )}
                 {sources.data && (
                   <SourceList
                     options={sourceOptions(sources.data, "all")}
-                    empty="There is nothing to record: no other window, running simulator or connected Android device."
+                    empty={
+                      phones
+                        ? "There is nothing to record: no other window, running simulator or connected Android device."
+                        : "There is nothing to record: no other window is available."
+                    }
                     busy={busy}
                     onPick={(option) => void start(option.source, option.key)}
                   />

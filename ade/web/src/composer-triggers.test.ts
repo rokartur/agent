@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { detectTrigger, replaceTrigger } from "./composer-triggers";
+import { detectTrigger, insertSkillCommand, replaceTrigger } from "./composer-triggers";
 
 const at = (text: string) => detectTrigger(text, text.length);
 
@@ -16,6 +16,8 @@ describe("detectTrigger", () => {
   });
 
   test("a path is not a command", () => {
+    expect(at("!echo /rev")).toBeNull();
+    expect(at("!!echo /rev")).toBeNull();
     expect(at("/usr/bin")).toBeNull();
     expect(at("see /src/main")).toBeNull();
     expect(at("C:\\dir /a\\b")).toBeNull();
@@ -87,5 +89,13 @@ describe("replaceTrigger", () => {
 
   test("an empty replacement removes the token", () => {
     expect(replaceTrigger("a /model b", { start: 2, end: 8 }, "")).toEqual({ text: "a  b", caret: 2 });
+  });
+});
+
+test("a slash skill takes the prompt as arguments and leaves the caret before later text", () => {
+  const draft = "check pears /rev today";
+  expect(insertSkillCommand(draft, detectTrigger(draft, 16)!, "/skill:review ")).toEqual({
+    text: "/skill:review check pears today",
+    caret: 25,
   });
 });

@@ -576,7 +576,7 @@ mod tests {
             Routine { id: "r".into(), name: "Digest".into(), when: When::Cron, schedule: "0 8 * * 1-5".into(), time_zone: "Europe/Warsaw".into(), steps: "Write it".into(), ..Routine::default() };
         let mut import = Import { id: "i".into(), bot: "bot".into(), routines: vec![routine.clone()], ..Import::default() };
         let root = tempfile::tempdir().unwrap();
-        let engine = crate::automations::engine::Engine::open(root.path());
+        let engine = crate::automations::engine::Engine::open(root.path(), true);
         let mut task = engine.save_task(draft(&routine, "bot", "", "i/r".into(), None, false).unwrap(), 1).unwrap();
         assert!(takes_back(&import, &task, ""), "made, but not written down");
         let wrote = settings_of(&task, "");

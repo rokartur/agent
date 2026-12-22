@@ -33,6 +33,8 @@ pub const OPERATE: &[&str] = &["orchestration:read", "orchestration:operate"];
 const TABLE: &[(&str, Scope)] = &[
     ("sessions", Scope::Read),
     ("sidebar", Scope::Read),
+    ("theme_read", Scope::Read),
+    ("theme_set", Scope::Operate),
     ("projects", Scope::Read),
     ("agents_on_path", Scope::Read),
     ("search_sessions", Scope::Read),

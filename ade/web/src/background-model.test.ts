@@ -85,7 +85,7 @@ describe("the profile (OPS-03)", () => {
     expect(
       summary({ ...balanced, pause_when_locked: false, pause_on_low_power: false, pause_on_battery: false }, t),
     ).toBe("Automatic pull fetches again every 30 seconds. Never pauses.");
-    // Nothing in the app is paced by the provider health interval, so the line does not say it is.
+    // The profile summary covers automatic pull and pauses. The interval field explains provider checks.
     for (const seconds of [0, 60, 900])
       expect(summary({ ...balanced, health_check_seconds: seconds }, t)).not.toMatch(/provider/i);
   });
@@ -138,9 +138,7 @@ describe("the profile (OPS-03)", () => {
       "Seconds between the fetches of automatic pull while a thread's details are open, 5 to 86400. 0 fetches once, as they open.",
     );
     expect(intervalDescription("health_check_seconds", t)).toContain("30 to 86400. 0 turns them off.");
-    expect(intervalDescription("health_check_seconds", t), "a value nothing reads says so").toContain(
-      "Agent runs no such check by itself yet, so this changes nothing for now.",
-    );
+    expect(intervalDescription("health_check_seconds", t)).toContain("while Providers is open and agents are idle");
     expect(intervalDescription("power_check_seconds", t)).toContain("5 to 3600.");
     expect(intervalDescription("power_check_seconds", t)).not.toContain("turns");
     expect(intervalError("git_fetch_seconds", t)).toBe("Not saved. Enter 0 or a whole number from 5 to 86400.");

@@ -108,6 +108,17 @@ describe("refs and worktrees", () => {
     expect(out).toContain('aria-selected="true"');
   });
 
+  test("a typed SHA precedes partial ref matches and a configured ref survives a missing fetch", () => {
+    const choices = [{ name: "feature/abcd", kind: "local" as const, current: false }];
+    const render = (query: string) =>
+      html(<RefList refs={choices} query={query} selected="origin/main" configured="origin/main" onSelect={noop} />);
+    expect(render("")).toContain(">origin/main<");
+    expect(render("abcd")).toContain(">abcd<");
+    expect(render("abcd").indexOf(">abcd<")).toBeLessThan(render("abcd").indexOf(">feature/abcd<"));
+    expect(render("abc")).not.toContain(">abc<");
+    expect(render("12gg")).not.toContain(">12gg<");
+  });
+
   test("a filter without a match says so instead of an empty list", () => {
     expect(html(<RefList refs={[...refs]} query="zzz" selected="" onSelect={noop} />)).toContain(
       "No branch or tag matches “zzz”.",

@@ -1,5 +1,5 @@
 // The limits of one message where a file is uploaded, after T3 Code's `useComposerAttachmentIntake.ts` at 3f4e5a2 and
-// by the rules of `media.ts`: 100 files, 10 MB an image and 80 MB of images, 50 MB any other file. Every file of the
+// by the rules of `media.ts`: 100 files, 10 MB an image and 80 MB of images, 50 MB other files (2 GB locally and over Tailscale). Every file of the
 // composer passes here, whichever way it came: picked, dropped, pasted, restored with a draft or a stashed prompt, and
 // again when a failed upload is retried.
 //
@@ -10,7 +10,7 @@ import { attachmentProblem, type Sized } from "./media";
 /** A file of the message as the form draws it. */
 type Drawn<F> = Sized & { file: F; state: "uploading" | "done" | "error" };
 
-export function createAdmissions<F extends object>() {
+export function createAdmissions<F extends object>(large = false) {
   /** The files that count: let in, and still in the message. */
   let admitted = new Map<F, Sized>();
   /** Refused and not let in since. The form may draw one as uploading before it marks the upload as failed. */
@@ -22,9 +22,11 @@ export function createAdmissions<F extends object>() {
      */
     admit(file: F, sized: Sized): string | null {
       admitted.delete(file);
-      const problem = attachmentProblem({ name: sized.name, size: sized.size, type: sized.type }, [
-        ...admitted.values(),
-      ]);
+      const problem = attachmentProblem(
+        { name: sized.name, size: sized.size, type: sized.type },
+        [...admitted.values()],
+        large,
+      );
       if (problem) {
         refused.add(file);
         return problem;

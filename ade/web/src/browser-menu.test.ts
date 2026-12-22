@@ -20,6 +20,7 @@ describe("the browser tab's menu (WEB-04)", () => {
     expect(labels(entries)).toEqual([
       "Find on page",
       "Hard reload",
+      "Record tab…",
       "Open DevTools",
       "Show device toolbar",
       "Appearance",
@@ -51,6 +52,7 @@ describe("the browser tab's menu (WEB-04)", () => {
     expect(off(entries)).toEqual([
       "Find on page",
       "Hard reload",
+      "Record tab…",
       "Open DevTools",
       "Show device toolbar",
       "Appearance",

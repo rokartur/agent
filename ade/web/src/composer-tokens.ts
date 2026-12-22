@@ -166,20 +166,36 @@ export function proseRanges(text: string): { start: number; end: number }[] {
 }
 
 /** Every mention of a prompt with its place; code is never a mention. */
-export function mentionRanges(text: string): MentionRange[] {
+export function mentionRanges(text: string, projects?: ReadonlyMap<string, string>): MentionRange[] {
+  const paths = projects ? [...projects.keys()].filter(Boolean).sort((a, b) => b.length - a.length) : [];
   return proseRanges(text).flatMap((range) => {
     // A mention may start right after the code that ends just before this stretch only if a space follows the code.
-    return scanMentions(text.slice(range.start, range.end), range.start).filter(
+    const mentions = scanMentions(text.slice(range.start, range.end), range.start).filter(
       (mention) => mention.start > range.start || range.start === 0 || /[\s([{"']/u.test(text[range.start - 1]!),
     );
+    if (!paths.length) return mentions;
+    // The project menu inserts the full path, including any spaces. Match only a complete known path.
+    const folders: MentionRange[] = [];
+    for (let i = range.start; i < range.end; i++) {
+      if (i > 0 && !/\s/u.test(text[i - 1]!)) continue;
+      if (!/[\\/]/u.test(text[i]!) && text[i + 1] !== ":") continue;
+      const path = paths.find((value) => text.startsWith(value, i) && i + value.length <= range.end);
+      if (!path || (i + path.length !== text.length && !/\s/u.test(text[i + path.length]!))) continue;
+      folders.push({ kind: "file", start: i, end: i + path.length, value: path });
+      i += path.length - 1;
+    }
+    return [
+      ...folders,
+      ...mentions.filter((item) => !folders.some((folder) => folder.start <= item.start && item.start < folder.end)),
+    ].sort((a, b) => a.start - b.start);
   });
 }
 
 /** A prompt as text and chips, in order; the parts' texts join back into the prompt. */
-export function promptParts(text: string): PromptPart[] {
+export function promptParts(text: string, projects?: ReadonlyMap<string, string>): PromptPart[] {
   const parts: PromptPart[] = [];
   let at = 0;
-  for (const mention of mentionRanges(text)) {
+  for (const mention of mentionRanges(text, projects)) {
     if (mention.start > at) parts.push({ kind: "text", text: text.slice(at, mention.start) });
     parts.push({ kind: mention.kind, text: text.slice(mention.start, mention.end), value: mention.value });
     at = mention.end;

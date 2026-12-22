@@ -298,7 +298,12 @@ export function buildFolder(path: string, mark: string) {
  * lives in `keys`, so the same two start the same server again and other `keys` start a stranger at its address.
  * `page()` is what it serves at each request.
  */
-export async function devServer(options: { root: string; keys: string; port?: number; page: () => string }) {
+export async function devServer(options: {
+  root: string;
+  keys: string;
+  port?: number;
+  page: () => string | Promise<string>;
+}) {
   const log: string[] = [];
   const identify = desktopFrontendMiddleware({
     root: options.root,
@@ -306,9 +311,9 @@ export async function devServer(options: { root: string; keys: string; port?: nu
     log: (line) => log.push(line),
   });
   const server = createServer((request: IncomingMessage, response: ServerResponse) =>
-    identify(request, response, () => {
+    identify(request, response, async () => {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(options.page());
+      response.end(await options.page());
     }),
   );
   // A port that was just given up can stay taken for a moment, so a named port is tried for a few seconds.

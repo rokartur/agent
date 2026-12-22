@@ -47,7 +47,10 @@ export function validateWelcomeSearch(search: Record<string, unknown>): WelcomeS
 }
 
 /** Where the workspace lands after the welcome page: a project to open, or a page to show. */
-export type WelcomeExit = { readonly project: string } | { readonly page: "projects" };
+export type WelcomeExit =
+  | { readonly project: string; readonly pairPhone?: boolean }
+  | { readonly page: "projects" }
+  | { readonly pairPhone: true };
 
 let exit: WelcomeExit | null = null;
 

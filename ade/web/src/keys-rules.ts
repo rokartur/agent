@@ -20,6 +20,7 @@ export type WhenNode =
 
 /** gpui's key contexts, which ADE's own commands and older files name, as the T3 Code keys they stand for. */
 export const CONTEXT_ALIASES: Readonly<Record<string, string>> = {
+  Thread: "threadFocus",
   Terminal: "terminalFocus",
   Editor: "editorFocus",
   Browser: "browserFocus",
@@ -449,8 +450,11 @@ export type CustomRules = {
   issues: KeyIssue[];
 };
 
+export const isScriptCommand = (id: string) => /^script\.[a-zA-Z0-9_-]{1,128}\.run$/.test(id);
+
 function commandOf(name: unknown, context: RuleContext) {
   if (typeof name !== "string") return null;
+  if (isScriptCommand(name)) return name;
   const id = context.commands.some((command) => command.id === name) ? name : context.aliases?.[name];
   return id && context.commands.some((command) => command.id === id) ? id : null;
 }

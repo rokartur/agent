@@ -261,6 +261,15 @@ export function promptLinkRepositoryName(repository: PromptLinkRepository): stri
   return repository.host === SHORT_FORM_HOST ? repository.path : `${repository.host}/${repository.path}`;
 }
 
+// A saved key's name, private file path and instructions belong to its
+// originating session. Strip the whole chip before URL encoding, on every route.
+function sharedPrompt(text: string): string {
+  return text.replace(
+    /\b[A-Za-z_][A-Za-z0-9_]{0,63} \(saved in `[^`\r\n]+[\\/]secrets[\\/]files[\\/][a-f0-9]{32}`; read it inside commands and never print it\)/gi,
+    "",
+  );
+}
+
 /** An `agent://new` link carrying `prompt`, and where it should open when given. */
 export function buildNewThreadLink(input: {
   prompt: string;
@@ -269,7 +278,7 @@ export function buildNewThreadLink(input: {
   model?: string | null;
 }): string {
   const params = new URLSearchParams();
-  params.set("prompt", input.prompt);
+  params.set("prompt", sharedPrompt(input.prompt));
   if (input.repository) {
     const { host, path, url } = input.repository;
     params.set("repo", host === SHORT_FORM_HOST ? path : url);
@@ -281,6 +290,7 @@ export function buildNewThreadLink(input: {
 
 /** The link that opens session `id` from anywhere on this computer: the chip link `Copy thread reference` copies. */
 export function buildThreadLink(id: string, prompt?: string): string {
+  if (prompt) prompt = sharedPrompt(prompt);
   const query = prompt ? `?${new URLSearchParams({ prompt })}` : "";
   return `agent://threads/${encodeURIComponent(id)}${query}`;
 }
@@ -290,7 +300,7 @@ export function promptLinkFor(
   prompt: string,
   context?: { repository: PromptLinkRepository | null; provider: string | null; model: string | null },
 ): string | null {
-  const trimmed = trimMessageText(prompt);
+  const trimmed = trimMessageText(sharedPrompt(prompt));
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
   return buildNewThreadLink({ prompt: trimmed, ...context });

@@ -5,6 +5,7 @@ import { Button } from "@rokartur/ui/button";
 import { AlertDialog, Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { cn } from "cn";
 import { useState, type FormEvent } from "react";
+import type { Removal } from "./sidebar-ipc";
 import { Icon } from "./icon";
 import { customSnoozeUntil, type ThreadGroup } from "./sidebar-model";
 
@@ -428,7 +429,13 @@ export function MoveDialog({
 // Confirmations (BAR-25, BAR-40, BAR-42).
 
 export type ConfirmKind = "unpin" | "unpin-group" | "archive" | "delete";
-export type Confirmation = { title: string; description: string; action: string; destructive: boolean };
+export type Confirmation = {
+  title: string;
+  description: string;
+  action: string;
+  destructive: boolean;
+  trees?: Removal[];
+};
 
 /** What T3 Code asks before an unpin, an archive or a delete, for one thread or several. */
 export function confirmation(kind: ConfirmKind, titles: string[]): Confirmation {
@@ -490,6 +497,37 @@ export function ConfirmDialog({
         <DialogPopup>
           <DialogHeader title={request.title} description={request.description} />
           <DialogBody>
+            {request.trees && (
+              <div className="max-h-[45vh] overflow-auto text-sm break-all">
+                <p>
+                  This also removes the following worktrees and branches. Local changes and ignored files will be lost.
+                </p>
+                {request.trees.map((tree) => (
+                  <section key={tree.id} className="my-2 rounded-md border border-border p-2">
+                    <strong>{tree.branch}</strong>
+                    <p>{tree.path}</p>
+                    {tree.risk.length > 0 && (
+                      <>
+                        <p>Uncommitted files and unmerged commits</p>
+                        <pre className="whitespace-pre-wrap">{tree.risk.join("\n")}</pre>
+                      </>
+                    )}
+                    {tree.ignored.length > 0 && (
+                      <>
+                        <p>Ignored files and folders</p>
+                        <pre className="whitespace-pre-wrap">{tree.ignored.join("\n")}</pre>
+                      </>
+                    )}
+                    {tree.cleanup && (
+                      <>
+                        <p>Approve and run this cleanup script</p>
+                        <pre className="whitespace-pre-wrap">{tree.cleanup}</pre>
+                      </>
+                    )}
+                  </section>
+                ))}
+              </div>
+            )}
             <div className="sb-dialog-footer">
               <Button type="button" variant="ghost" onClick={onClose}>
                 Cancel
@@ -498,7 +536,7 @@ export function ConfirmDialog({
                 type="button"
                 variant={request.destructive ? "danger" : "primary"}
                 // oxlint-disable-next-line jsx-a11y/no-autofocus -- a confirmation answers the action that opened it.
-                autoFocus
+                autoFocus={!request.trees}
                 onClick={onConfirm}
               >
                 {request.action}

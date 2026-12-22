@@ -23,13 +23,7 @@ export function selectedRange(group: Group, range: TabRange): Tab[] {
 }
 
 export function closable(tab: Tab) {
-  return (
-    tab.kind === "terminal" ||
-    tab.kind === "lane" ||
-    tab.kind === "browser" ||
-    tab.kind === "file" ||
-    tab.kind === "device"
-  );
+  return tab.kind === "terminal" || "session" in tab || tab.kind === "browser" || tab.kind === "device";
 }
 
 export type CloseAction = "close" | "all" | "right" | "others";
@@ -93,7 +87,7 @@ export function reopenView(workspace: Workspace, history: ClosedView[], sessionE
     const view = history.shift()!;
     const { tab, origin } = view;
     if (contains(workspace, tabKey(tab))) continue;
-    if ((tab.kind === "lane" || tab.kind === "file") && !sessionExists(tab.session)) continue;
+    if ("session" in tab && !sessionExists(tab.session)) continue;
     return { ...view, workspace: restoreTab(workspace, tab, origin) };
   }
 }

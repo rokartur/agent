@@ -1,8 +1,10 @@
+import { useProviderUpdates } from "./provider-maintenance";
+import { settleProjects } from "./project-settle";
 // The main window: the title bar over the panes, the layout saved as it changes, tabs popped out to windows of their
 // own, and cmd-q held while agents work.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
-import { allProfiles, useBrowserPreferences } from "./browser-prefs";
+import { allProfiles, browserPreferences, useBrowserPreferences } from "./browser-prefs";
 import { DropdownMenuItem, DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
@@ -11,13 +13,31 @@ import { useBotEvents } from "./bots-ipc";
 import type { BotPlace } from "./bots-model";
 import { SessionBot } from "./bots-session";
 import { ThreadPluginStatus } from "./plugin-status";
+import { isModelCommand, runModelCommand } from "./model-picker";
 import { ThreadHeading } from "./thread-heading";
 import { usePanelWidth } from "./panel-width";
+import { usePhones } from "./phones";
+import { newThreadIntent } from "./sidebar-model";
+import { NewSessionProjectMenu } from "./onboarding-new-session";
 import { takeWelcomeExit } from "./onboarding-route";
 import { GitHubStarPrompt } from "./onboarding-star";
+import { useSnapshotHotkey } from "./snapshot-hotkey";
+import { flySnapshot, snapshotPreferences } from "./snapshot-feedback";
+import { attachToComposer } from "./composer-attachments";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { canLeaveMemory } from "./memory-document";
 import { flushDrafts } from "./drafts";
 import { flushEditorDrafts } from "./editor-drafts";
@@ -34,14 +54,17 @@ import {
   type TabRange,
 } from "./panel-tabs";
 import { OpenFilePath, CloseTerminalDialog, DockView, focusedGroup, focusTab, title } from "./dock";
-import { ToolbarGlyph } from "./icon";
+import { BranchMenu } from "./branch-menu";
+import { Icon, ToolbarGlyph } from "./icon";
 import { useAppearance } from "./appearance";
 import { threadCanvas } from "./thread-canvas";
+import { useThreadDetailsVisibility } from "./thread-details-prefs";
 import { ThreadDetails } from "./thread-details";
 import { openFavoriteEditor } from "./external-editor";
 import { useSessionListing } from "./file-listing";
 import { isScratch, useSidePanel, useVisits } from "./navigation";
-import { SidebarSurface, Tool } from "./window-controls";
+import { HistorySwipe } from "./history-swipe";
+import { HistoryControls, ResizeRail, SidebarSurface, Tool } from "./window-controls";
 import {
   activity,
   loadLayout,
@@ -54,8 +77,8 @@ import {
   setBadge,
   sessions,
   sidebar,
+  projects,
   startSession,
-  working,
   type ForgeKind,
   type SessionInfo,
   type Row,
@@ -77,20 +100,29 @@ import {
   showTab,
   shownGroups,
   stepTab,
+  stepTerminal,
   touchRecent,
   groupOf,
+  groups,
+  terminalOwner,
+  followTerminals,
   tabKey,
   type Detached,
   type Workspace,
 } from "./layout";
+import { useBackgroundSpeech, type ReaderState } from "./turn-announcements";
+import { useSessionNotifications } from "./session-notifications";
 import { onEveryRecord } from "./live";
 import { label, matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { platformContext, useKeyContextValues } from "./keys-context";
 import { useKeybindingsWarning } from "./keys-warning";
-import { useDevicePreferences } from "./settings-store";
-import { runSidebarCommand } from "./sidebar-commands";
+import { useDevicePreferences, type DevicePreferences } from "./settings-store";
+import { useRecentThreads } from "./recent-threads";
+import { jumpThread, runSidebarCommand } from "./sidebar-commands";
 import { CliSessionDialog } from "./cli-sessions";
+import { useWorkspaceFocus } from "./workspace-focus";
 import { useCommandHotkeys } from "./hotkeys";
+import { actionCommand } from "./worktrees";
 import { worktreeActions } from "./worktrees-ipc";
 import type { WorkspaceIntent } from "./workspace-picker";
 import type { ProjectCommand } from "./project-action";
@@ -109,17 +141,28 @@ import { DevicePanel, TabContent, type ThreadActions } from "./tab-content";
 import { closeSideChat } from "./side-chat-actions";
 import type { SideThreadOpenTarget } from "./side-chat-model";
 import { useDevicePresentation } from "./device-presentation";
-import { closeTerminalsBut, detachTerminal, returnTerminal, terminalRunning } from "./terminal-view";
+import {
+  closeTerminalsBut,
+  hostThreadTerminal,
+  detachTerminal,
+  returnTerminal,
+  terminalRunning,
+} from "./terminal-view";
 
 /** How long cmd-q is held to quit while a turn runs, as in the gpui ADE. */
 const QUIT_HOLD_MS = 1200;
 const SAVE_DELAY_MS = 300;
+const FloatingBrowser = lazy(() => import("./floating-browser"));
+const DeviceAccountDialog = lazy(() => import("./device-accounts"));
 const RemoteDraftRecovery = lazy(() => import("./file-remote-recovery"));
 const WorkspacePicker = lazy(async () => ({ default: (await import("./workspace-picker")).WorkspacePicker }));
 const ProjectSettings = lazy(async () => ({ default: (await import("./project-settings")).ProjectSettings }));
 const ProjectScriptDialog = lazy(async () => ({ default: (await import("./project-settings")).ProjectScriptDialog }));
+const OtherRepositories = lazy(async () => ({ default: (await import("./worktrees.tsx")).OtherRepositories }));
 const ProjectActionsMenu = lazy(async () => ({ default: (await import("./worktrees.tsx")).ProjectActionsMenu }));
 const ProjectActionDialog = lazy(async () => ({ default: (await import("./project-action")).ProjectActionDialog }));
+import type { PairReview } from "./client-access-settings";
+const ReviewPair = lazy(async () => ({ default: (await import("./client-access-settings")).ClientAccessSettings }));
 const ExternalMcpNotice = lazy(async () => ({ default: (await import("./external-mcp-notice")).ExternalMcpNotice }));
 const ExternalMcpDialog = lazy(async () => ({
   default: (await import("./external-mcp-settings")).UseInAnotherAppDialog,
@@ -135,7 +178,8 @@ const SettingsPage = lazy(async () => {
     import("./settings-page"),
     import("./browser-settings"),
   ]);
-  const sections = [browserSettingsSection()];
+  const { secretSettingsSection } = await import("./secret-provider");
+  const sections = [browserSettingsSection(), ...(await secretSettingsSection())];
   return { default: (props: React.ComponentProps<typeof Page>) => <Page {...props} sections={sections} /> };
 });
 const ProjectsPage = lazy(async () => ({ default: (await import("./projects-page")).ProjectsPage }));
@@ -185,6 +229,7 @@ export function WorkspacePage() {
   const { shown: appearance } = useAppearance();
   const [panelMenu, setPanelMenu] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [startError, setStartError] = useState("");
   const opening = useRef(false);
   const focusAfterVisit = useRef(false);
@@ -207,10 +252,28 @@ export function WorkspacePage() {
   const back = visit(history.back);
   const forward = visit(history.forward);
   const [picker, setPicker] = useState<{ source: SessionInfo; intent: WorkspaceIntent } | null>(null);
+  const [floatId, setFloatId] = useState<string>();
+  const defaultsSeen = useRef(new Set<string>());
+  const [defaults, setDefaults] = useState<ProjectCommand[]>([]);
   const [script, setScript] = useState<ProjectCommand | null>(null);
   const [palette, setPalette] = useState<PaletteKind | null>(null);
-  const [environment, setEnvironment] = useState<{ project: string } | null>(null);
+  const [environment, setEnvironment] = useState<{ project: string; cycleFrom?: string; current?: string } | null>(
+    null,
+  );
+  const [reviewPair, setReviewPair] = useState<PairReview | null>(null);
+  useEffect(() => {
+    let live = true;
+    const unlisten = listen<PairReview>("review-client-pairing", ({ payload }) => {
+      // A second command must never replace a review the owner is reading or a displayed code.
+      if (live) setReviewPair((current) => current ?? payload);
+    });
+    return () => {
+      live = false;
+      void unlisten.then((remove) => remove());
+    };
+  }, []);
   const [moving, setMoving] = useState<SessionInfo | null>(null);
+  const [deviceLogin, setDeviceLogin] = useState<{ mode: "/login" | "/logout" | "/usagefleet"; session: string }>();
   const [initialSettings, setInitialSettings] = useState<string>();
   const settings = (title?: string) => {
     panel.closeMobile();
@@ -245,22 +308,31 @@ export function WorkspacePage() {
   const requestedSession = useEffectEvent((id: string) => setCurrent(id));
   useEffect(() => onBotRequests(requested, requestedSession), []);
   // File requests, tab captions and mentions never cross session boundaries.
+  const [diffLane, setDiffLane] = useState<string>();
   const [diffRequest, setDiffRequest] = useState<DiffRequest>();
   const [openFile, setOpenFile] = useState<{ owner: string; request: OpenFile }>();
   const [displayedFile, setDisplayedFile] = useState<{ owner: string; file: OpenFile }>();
   const threadActions = useRef<ThreadActions | null>(null);
   const headerActions = useRef<HeaderActions | null>(null);
-  const [settingsProject, setSettingsProject] = useState<string>();
+  const [settingsProject, setSettingsProject] = useState<{ project: string; session?: string }>();
+  const pendingTerminal = useRef<{ owner: string; markdown: string } | null>(null);
   const pendingSessionMention = useRef<{ parent: string; link: string } | null>(null);
   const pendingMention = useRef<{ owner: string; path: string } | null>(null);
   const client = useQueryClient();
+  useProviderUpdates();
   // Every session's turn, not only a shown one's: a turn that ends in the background moves its row and rings the bell.
   useEffect(
     () =>
       onEveryRecord((batch) => {
-        if (!batch.some(({ event }) => STATUS_EVENTS.has(event.type))) return;
+        if (!batch.some(({ event }) => STATUS_EVENTS.has(event.type))) {
+          // A worktree setup step or completion can arrive without a change of turn.
+          if (batch.some(({ event }) => event.type === "notice"))
+            void client.invalidateQueries({ queryKey: ["sidebar"] });
+          return;
+        }
         void client.invalidateQueries({ queryKey: ["sidebar"] });
         void client.invalidateQueries({ queryKey: ["activity"] });
+        void client.invalidateQueries({ queryKey: ["session-reply"] });
         if (batch.some(({ event }) => event.type === "workspace_changed")) {
           for (const key of ["files", "listing", "worktree-actions"])
             void client.invalidateQueries({ queryKey: [key] });
@@ -285,15 +357,20 @@ export function WorkspacePage() {
     return () => void unlisten.then((stop) => stop());
   }, [client]);
   const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
+  const { speech, announce } = useBackgroundSpeech();
   const unread = feed.data?.filter((entry) => entry.unread).length ?? 0;
   useEffect(() => void setBadge(unread), [unread]);
   const keys = useKeys();
-  const { confirmTerminalClose, threadPopoutWindowsEnabled } = useDevicePreferences();
+  const { screenReaderWindowTitle, confirmQuit, confirmTerminalClose, threadPopoutWindowsEnabled } =
+    useDevicePreferences();
   const threadWindows = threadPopoutWindowsEnabled && platformContext().isDesktop;
   const [poppedOut, setPoppedOut] = useState(new Map<string, string>());
   useKeybindingsWarning();
-  if (saved.data && !workspace && !list.isPending) {
-    const initial = fromSaved(saved.data);
+  const phones = usePhones();
+  if (saved.data && !workspace && !list.isPending && phones !== undefined) {
+    const layout = fromSaved(saved.data);
+    // A Device tab left open while the phone options were on would have no way back once closed.
+    const initial = phones ? layout : removeTab(layout, "device");
     const right = initial.right?.node;
     const first = list.data?.[0];
     const scratch = !first || isScratch(first);
@@ -306,6 +383,7 @@ export function WorkspacePage() {
 
   const { writer, issue, setIssue, saveAndQuit, saveNow, prepareRestart } = useSave(workspace);
   const detached = useRef(new Map<string, Detached & { owner?: string }>());
+  const popupTerminals = useRef(new Map<string, ReturnType<typeof hostThreadTerminal>>());
   // Closing a tab ends its program. A popup keeps the terminal's native channel here.
   useEffect(() => {
     if (!workspace) return;
@@ -327,13 +405,20 @@ export function WorkspacePage() {
           return next;
         });
       }
-      setWorkspace((old) => old && restoreTab(old, payload, origin));
+      const terminal = popupTerminals.current.get(tabKey(payload))?.();
+      popupTerminals.current.delete(tabKey(payload));
+      setWorkspace((old) => {
+        if (!old) return old;
+        const restored = restoreTab(old, payload, origin);
+        return terminal ? addTerminal(restored, terminal) : restored;
+      });
     });
     return () => void unlisten.then((stop) => stop());
   }, []);
   // The tabs last shown in front, newest first, for ctrl-tab.
   const recent = useRef<string[]>([]);
   const rememberFocus = (key: string) => {
+    if (key === "chat" || key.startsWith("lane:")) setDiffLane(key === "chat" ? undefined : key.slice(5));
     recent.current = [key, ...recent.current.filter((other) => other !== key)];
   };
   useEffect(() => {
@@ -346,8 +431,18 @@ export function WorkspacePage() {
   });
   const jumpRows = new Map<string, Row>();
   for (const group of listed.data?.groups ?? []) for (const row of group.rows) jumpRows.set(row.id, row);
-  const holding = useQuitHold(keys.get("ade::Quit") ?? null, saveAndQuit);
+  const holding = useQuitHold(keys.get("ade::Quit") ?? null, confirmQuit, saveAndQuit);
   const chat = history.session;
+  const worktreeOwners = () => new Set(list.data?.filter((item) => item.cwd === chat?.cwd).map((item) => item.id));
+  const selectWorktreeTerminals = useEffectEvent(() => {
+    if (!chat) return;
+    const owners = worktreeOwners();
+    const order = recent.current;
+    setWorkspace((old) => old && followTerminals(old, owners, order));
+  });
+  useLayoutEffect(() => {
+    selectWorktreeTerminals();
+  }, [chat?.cwd]);
   useLayoutEffect(() => {
     const origin = detached.current.get("chat");
     if (!origin || !chat?.id || chat.id === origin.owner) return;
@@ -355,10 +450,26 @@ export function WorkspacePage() {
     // detached. Reuse its original position without stealing the popup's draft.
     setWorkspace((old) => old && restoreTab(old, { kind: "chat" }, origin));
   }, [chat?.id]);
+  // Review follows the last conversation focused, without moving that lane into the chat.
+  useEffect(() => setDiffLane(undefined), [chat?.id]);
   useEffect(() => {
-    if (diffRequest && chat?.id !== diffRequest.owner) setDiffRequest(undefined);
-  }, [chat?.id, diffRequest]);
-  const device = useDevicePresentation(chat?.id);
+    if (diffLane && workspace && !groupOf(workspace, "lane:" + diffLane)) setDiffLane(undefined);
+    if (diffRequest && (diffLane ?? chat?.id) !== diffRequest.owner) setDiffRequest(undefined);
+  }, [chat?.id, diffLane, diffRequest, workspace]);
+  const device = useDevicePresentation(phones ? chat?.id : undefined);
+  const [subagentRequest, setSubagentRequest] = useState<{ session: string; call: string; automatic: boolean }>();
+  const openSubagent = useCallback((session: string, call: string, automatic = false) => {
+    const tab: Tab = { kind: "subagents", session };
+    setSubagentRequest({ session, call, automatic });
+    setWorkspace((old) => old && showTab(old, tab));
+  }, []);
+  const [linkedRequest, setLinkedRequest] = useState<{ session: string; kind: ForgeKind; number: number }>();
+  const openConversationPanel = (kind: "subagents" | "linked_items" | "review_diff" | "pull_request") => {
+    if (!chat) return;
+    const tab: Tab = { kind, session: chat.id };
+    setWorkspace((old) => old && showTab(old, tab));
+    requestAnimationFrame(() => focusTab(tabKey(tab)));
+  };
   const openDevice = () => {
     device.position(false);
     setWorkspace((old) => old && showTab(old, { kind: "device" }));
@@ -366,9 +477,33 @@ export function WorkspacePage() {
   const panelWidth = usePanelWidth(chat, appearance.sharedPanelWidth, saved.data?.right?.size);
   const showingPanel = !!workspace?.right?.open;
   const panelSheet = showingPanel && !maximized && panelWidth.sheet;
+  // Resolve the destination at click time. A session may have moved into a lane or
+  // a separate window since the notification was posted. Keep the main draft there.
+  const revealNotification = (id: string) => {
+    const popup = poppedOut.get(id);
+    if (popup) {
+      void revealPopOut(popup).catch((error) => setStartError(String(error)));
+      return;
+    }
+    const lane = workspace && groupOf(workspace, "lane:" + id);
+    const target: Tab = lane ? { kind: "lane", session: id } : { kind: "chat" };
+    const region = lane?.region ?? (workspace && groupOf(workspace, "chat")?.region);
+    showConversation();
+    if (!lane) history.open(id);
+    if (region !== "right") setExpandRight(false);
+    setWorkspace((old) => {
+      if (!old) return old;
+      const front = region !== "right" && panelWidth.sheet ? setDock(old, "right", { open: false }) : old;
+      return showTab(front, target);
+    });
+    requestAnimationFrame(() => focusTab(tabKey(target)));
+  };
+  useSessionNotifications(feed.data, revealNotification, announce, chat?.id);
   const browserPrefs = useBrowserPreferences();
+  const [floating, setFloating] = useState<{ session: string; url: string }>();
   const [browserRequest, setBrowserRequest] = useState<BrowserRequest>();
   const openBrowser = useCallback((url?: string, remember = false) => {
+    setFloating(undefined);
     if (url) {
       const request: BrowserRequest = {
         url,
@@ -383,12 +518,17 @@ export function WorkspacePage() {
   activeChat.current = chat?.id;
   useEffect(() => {
     const unlisten = listen<{ session: string; url: string }>("open-page", ({ payload }) => {
-      if (payload.session === activeChat.current) openBrowser(payload.url);
+      if (payload.session !== activeChat.current) return;
+      if (browserPreferences.get().browserAutoShowFloatingPreview) setFloating(payload);
+      else openBrowser(payload.url);
     });
     return () => {
       void unlisten.then((remove) => remove());
     };
   }, [openBrowser]);
+  useEffect(() => {
+    if (floating && floating.session !== chat?.id) setFloating(undefined);
+  }, [floating, chat?.id]);
   const status = chat && jumpRows.get(chat.id)?.status;
   useKeyContextValues({
     usagePageOpen: page === "usage",
@@ -398,9 +538,10 @@ export function WorkspacePage() {
     terminalOpen: !!workspace && shownGroups(workspace).some((group) => group.tabs[group.active]?.kind === "terminal"),
     turnRunning: status === "working" || status === "starting" || status === "needs_you",
   });
+  const [reader, setReader] = useState<ReaderState>();
   const titleStatus =
-    status && ["working", "starting", "waiting", "needs_you", "failed"].includes(status)
-      ? ` (${status.replace("_", " ")})`
+    screenReaderWindowTitle && reader && chat?.id === reader.id && reader.status !== "Idle"
+      ? ` (${reader.status})`
       : "";
   const windowTitle = chat ? `${chat.title}${titleStatus} - Agent` : "Agent";
   useEffect(() => {
@@ -411,29 +552,62 @@ export function WorkspacePage() {
 
   const localProject = (session: SessionInfo | undefined) =>
     !!session && !isScratch(session) && !(session.command[1] === "serve" && session.command.includes("--on"));
+  const canLoad = localProject(chat);
   const scripts = useQuery({
     queryKey: ["worktree-actions", chat?.project],
     queryFn: () => worktreeActions(chat!.project),
-    enabled: palette === "commands" && localProject(chat),
+    enabled: canLoad,
     staleTime: 10_000,
   });
+  // The initial tabs are ordinary project actions. Ask before running each command and revalidate it at execution.
+  useEffect(() => {
+    if (!chat || !workspace || !scripts.data || !canLoad || defaultsSeen.current.has(chat.cwd)) return;
+    defaultsSeen.current.add(chat.cwd);
+    const existing = allTabs(workspace).some(
+      (tab) =>
+        tab.kind === "terminal" &&
+        list.data?.some((owner) => owner.cwd === chat.cwd && terminalOwner(tab.terminal) === owner.id),
+    );
+    if (existing || !scripts.data.default_tabs?.length) return;
+    const actions = scripts.data.actions;
+    const tabs = scripts.data.default_tabs.flatMap((id) => {
+      const action = actions.find((entry) => entry.id === id);
+      return action ? [{ session: chat, action }] : [];
+    });
+    setDefaults(tabs);
+  }, [chat, workspace, scripts.data, list.data, canLoad]);
+  const defaultTab = defaults[0]?.session.id === chat?.id ? defaults[0] : undefined;
+  const pendingCommand = script ?? defaultTab;
   const choose = (source: SessionInfo | undefined, intent: WorkspaceIntent) => {
     if (!source || !localProject(source)) {
       setStartError("Open a local project first to choose a worktree.");
       return;
     }
+    const state = jumpRows.get(source.id)?.status;
+    // The stream updates before the sidebar has refetched its row.
+    const active = threadActions.current;
+    const running =
+      active?.id === source.id ? active.working : state === "working" || state === "starting" || state === "needs_you";
+    if (intent === "base" && running) {
+      setStartError("Wait for the current turn to finish before changing branches.");
+      return;
+    }
     setStartError("");
     setPicker({ source, intent });
   };
+  const [detailsEnabled, saveDetails] = useThreadDetailsVisibility();
   const canvas = threadCanvas(
     chatBounds,
     appearance.chatWidth,
     appearance.fontSizeInterface,
-    details && chat?.id === details.id ? (details.open ? "shown" : "hidden") : "auto",
+    details && chat?.id === details.id ? (details.open ? "shown" : "hidden") : detailsEnabled ? "auto" : "hidden",
   );
   const detailsOpen = !!chat && canvas.open;
   const toggleDetails = () => {
-    if (chat) setDetails({ id: chat.id, open: !detailsOpen });
+    if (chat) {
+      setDetails({ id: chat.id, open: !detailsOpen });
+      saveDetails(!detailsOpen);
+    }
   };
   const maximize = () => {
     if (!chat || !workspace) return;
@@ -448,19 +622,38 @@ export function WorkspacePage() {
       else document.querySelector<HTMLElement>("[data-dock=right] [role=tab][aria-selected=true]")?.focus();
     });
   };
-  const newTerminal = () => {
+  const terminalCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (workspace)
+      for (const tab of allTabs(workspace)) {
+        if (tab.kind !== "terminal") continue;
+        const owner = terminalOwner(tab.terminal);
+        if (owner) counts.set(owner, (counts.get(owner) ?? 0) + 1);
+      }
+    return counts;
+  }, [workspace]);
+  const newTerminal = (owner = chat?.id) => {
     setExpandRight(false);
-    setWorkspace((old) => old && addTerminal(old, `${chat?.id ?? "shell"}-${Date.now().toString(36)}`));
+    setWorkspace((old) => old && addTerminal(old, `${owner ?? "shell"}-${Date.now().toString(36)}`));
   };
   const toggleDock = (region: "right" | "bottom") => {
     setExpandRight(false);
     if (!workspace) return;
-    if (
-      region === "bottom" &&
-      !workspace.bottom?.open &&
-      !allTabs(workspace).some((tab) => tab.kind === "terminal" && groupOf(workspace, tabKey(tab))?.region === "bottom")
-    )
-      return newTerminal();
+    if (region === "bottom" && !workspace.bottom?.open) {
+      const owners = worktreeOwners();
+      if (!chat) owners.add("shell");
+      const next = followTerminals(workspace, owners, recent.current, true);
+      if (
+        !next.bottom ||
+        !groups(next.bottom.node).some((group) => {
+          const current = group.tabs[group.active];
+          return current?.kind === "terminal" && owners.has(terminalOwner(current.terminal) ?? "");
+        })
+      )
+        return newTerminal();
+      setWorkspace(setDock(next, "bottom", { open: true }));
+      return;
+    }
     setWorkspace((old) => old && setDock(old, region, { open: !old[region]?.open }));
   };
   const closeTabs = (tabs: Tab[]) => {
@@ -503,8 +696,32 @@ export function WorkspacePage() {
     rememberFocus(key);
     requestAnimationFrame(() => focusTab(key));
   };
-  const run = (id: CommandId) => {
+  const focusArea = useWorkspaceFocus();
+  const recentThreads = useRecentThreads(list.data, chat?.id, setCurrent);
+  const run = (id: CommandId, event?: KeyboardEvent) => {
     if (closing) return;
+    if (id.startsWith("script.")) {
+      if (!chat || !canLoad || pendingCommand || document.querySelector("[aria-modal=true]")) return;
+      const action = scripts.data?.actions.find(
+        (item) => actionCommand(item) === id && !item.run_on_settle && !item.run_on_worktree_create,
+      );
+      if (!action) return setStartError("This project has no manual action for that shortcut.");
+      return setScript({ session: chat, action });
+    }
+    if (id.startsWith("ade::JumpThread")) {
+      const index = Number(id.slice(-1)) - 1;
+      if (event && palette) {
+        const option = document.querySelectorAll<HTMLElement>('[role="dialog"] [role="option"]')[index];
+        if (option && !option.matches(":disabled,[aria-disabled=true]")) option.click();
+        return;
+      }
+      if (!document.querySelector("[aria-modal=true]")) jumpThread(index);
+      return;
+    }
+    if (id === "ade::RecentThreadNext" || id === "ade::RecentThreadPrevious")
+      return recentThreads.step(id === "ade::RecentThreadNext" ? 1 : -1, event);
+    if (id === "ade::FocusNextPane" || id === "ade::FocusPreviousPane")
+      return focusArea(id === "ade::FocusNextPane" ? 1 : -1);
     if (runDesktopCommand(id, { session: chat?.id ?? null })) return;
     if (id === "ade::Quit") return void saveAndQuit();
     if (id === "ade::NextThread") return void runSidebarCommand("thread.next");
@@ -532,17 +749,40 @@ export function WorkspacePage() {
       if (id === "ade::SideChat") return current.sideChat();
       return current.step(id === "ade::PreviousTurn" ? -1 : 1);
     }
-    if (id === "ade::NewSession") return void newSession();
+    if (
+      id === "thread::ScrollUp" ||
+      id === "thread::ScrollDown" ||
+      id === "thread::ScrollToTop" ||
+      id === "thread::ScrollToBottom"
+    ) {
+      const current = threadActions.current;
+      if (current && current.id === chat?.id) current.scrollThread(id);
+      return;
+    }
+    if (id === "ade::PickEffort" || id === "ade::IncreaseEffort" || id === "ade::DecreaseEffort") {
+      const current = threadActions.current;
+      if (current && current.id === chat?.id)
+        current.effort(id === "ade::PickEffort" ? 0 : id === "ade::IncreaseEffort" ? 1 : -1);
+      return;
+    }
+    if (id === "ade::NewSession") return void startThread();
+    if (id === "ade::NewScratchSession") return void newSession("");
+    if (id === "ade::NewLocalSession") {
+      if (!chat || isScratch(chat)) return void newSession("");
+      if (chat.remote_host) return setStartError("Open a local checkout first.");
+      return void newSession(chat.cwd, false, [], chat.branch || chat.project !== chat.cwd ? chat : undefined);
+    }
     if (id === "ade::ChooseWorkspace") return choose(chat, "choose");
     if (id === "ade::CycleWorkspace") return choose(chat, "cycle");
     if (id === "ade::PreviousWorktree") return choose(chat, "previous");
     if (id === "ade::BaseBranch") return choose(chat, "base");
     if (id === "ade::AddProject") return addProject();
-    if (id === "ade::ScheduledTasks") return settings("Scheduled tasks");
+    if (id === "ade::ScheduledTasks" || id === "ade::ShowSchedules") return settings("Scheduled tasks");
+    if (id === "ade::ShowHistory") return settings("/settings/projects#import-projects");
     if (id === "ade::OpenWorkflows") return setPage("workflows");
     if (id === "ade::ShowUsage") return setPage("usage");
     if (id === "ade::OpenCliSession") return setCliDialog("open");
-    if (id === "ade::CommandPalette") return setPalette("commands");
+    if (id === "ade::CommandPalette") return setPalette((old) => (old === "commands" ? null : "commands"));
     if (id === "ade::JumpPalette") return setPalette("sessions");
     if (id === "ade::ShowShortcuts") return setSheet(true);
     if (id === "ade::OpenSettings") return settings();
@@ -561,8 +801,11 @@ export function WorkspacePage() {
       }
       return;
     }
+    if (isModelCommand(id)) return runModelCommand(id, chat?.id);
     if (id === "ade::Providers") return settings("Providers");
     if (id === "ade::Environments") return settings("Environments");
+    if (id === "ade::CycleHost")
+      return setEnvironment({ project: projectOf(chat), cycleFrom: chat?.remote_host || "local" });
     if (id === "ade::EnvironmentPicker") return setEnvironment({ project: projectOf(chat) });
     if (id === "ade::Handoff") {
       if (chat) setMoving(chat);
@@ -624,9 +867,38 @@ export function WorkspacePage() {
         .catch((error: unknown) => setStartError(String(error)));
       return;
     }
-    if (id === "ade::ReviewChanges") return setWorkspace((old) => old && showTab(old, { kind: "diff" }));
+    if (id === "ade::ReviewChanges") {
+      const shown = workspace && groupOf(workspace, tabKey({ kind: "diff" }));
+      if (
+        shown &&
+        (shown.region === "right" || shown.region === "bottom") &&
+        workspace?.[shown.region]?.open &&
+        shown.group.tabs[shown.group.active]?.kind === "diff"
+      )
+        return toggleDock(shown.region);
+      return setWorkspace((old) => old && showTab(old, { kind: "diff" }));
+    }
+    if (id === "terminal::FloatTerminal" && workspace) {
+      const groups = shownGroups(workspace);
+      const focused = groups.find((group) => group.id === focusedGroup(workspace));
+      const front = focused?.tabs[focused.active];
+      const active =
+        front?.kind === "terminal"
+          ? front
+          : groups
+              .map((group) => group.tabs[group.active])
+              .find((tab) => tab?.kind === "terminal" && place(tab)?.id === chat?.id);
+      const terminal =
+        active?.kind === "terminal"
+          ? active.terminal
+          : (chat?.id ?? "shell") + "-" + crypto.randomUUID().replaceAll("-", "");
+      setExpandRight(false);
+      setFloatId(terminal);
+      setWorkspace(showTab(workspace, { kind: "terminal", terminal }));
+      return;
+    }
     if (id === "terminal::ToggleTerminal") return toggleDock("bottom");
-    if (id === "terminal::NewTerminal") return newTerminal();
+    if (id === "terminal::NewTerminal" && !document.activeElement?.closest("[data-terminal]")) return newTerminal();
     if (workspace) tabCommand(id, workspace);
   };
   const tabCommand = (id: CommandId, workspace: Workspace) => {
@@ -635,12 +907,22 @@ export function WorkspacePage() {
     const group = shown.find((group) => group.id === at) ?? shown[0]!;
     let next = workspace;
     let focus = group;
+    if (id === "terminal::Previous" || id === "terminal::Next") {
+      next = stepTerminal(workspace, group, id === "terminal::Next" ? 1 : -1);
+    }
+    if (id === "terminal::NewTerminal" || id === "terminal::Split" || id === "terminal::SplitVertical") {
+      const current = group.tabs[group.active];
+      if (current?.kind !== "terminal") return newTerminal();
+      const owner = place(current)?.id ?? chat?.id ?? "shell";
+      const fresh: Tab = { kind: "terminal", terminal: owner + "-" + crypto.randomUUID().replaceAll("-", "") };
+      next = insertAdjacent(workspace, tabKey(current), fresh);
+      if (id !== "terminal::NewTerminal") {
+        next = splitTab(next, tabKey(fresh), id === "terminal::Split" ? "right" : "bottom");
+        focus = groupOf(next, tabKey(fresh))!.group;
+      }
+    }
     if (id === "ade::NextTab") next = stepTab(workspace, group.id, 1);
     if (id === "ade::PreviousTab") next = stepTab(workspace, group.id, -1);
-    if (id === "ade::FocusNextPane" || id === "ade::FocusPreviousPane") {
-      const by = id === "ade::FocusNextPane" ? 1 : -1;
-      focus = shown[(shown.indexOf(group) + by + shown.length) % shown.length]!;
-    }
     if (id === "ade::PreviousRecentTab") {
       const front = group.tabs[group.active];
       const key = recent.current.find((key) => !front || key !== tabKey(front));
@@ -690,11 +972,21 @@ export function WorkspacePage() {
     }
     await newSession(path, true);
   };
+  const startThread = async (here = false) => {
+    try {
+      const folders = await client.fetchQuery({ queryKey: ["projects"], queryFn: projects });
+      if (newThreadIntent(chat?.id, folders.length, here) === "choose") setChoosing(true);
+      else await newSession();
+    } catch (error) {
+      setStartError(String(error));
+    }
+  };
   const newSession = async (
     project = projectOf(chat),
     report = false,
     command: string[] = [],
     onBranch?: SessionInfo,
+    lane?: string,
   ) => {
     if (opening.current) {
       if (report) throw new Error("Another session is opening. The project is saved. Try opening it again.");
@@ -709,9 +1001,12 @@ export function WorkspacePage() {
         : await startSession(command, project);
       // Commit the visit before either list can publish the new row. A quick
       // Back must win even if enumerating branches is still in progress.
-      setCurrent(id);
-      setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+      if (!lane) {
+        setCurrent(id);
+        setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+      }
       await Promise.all(["sidebar", "sessions"].map((key) => client.invalidateQueries({ queryKey: [key] })));
+      if (lane) showLane(id, lane);
       return id;
     } catch (error) {
       if (report) throw error;
@@ -720,27 +1015,61 @@ export function WorkspacePage() {
       opening.current = false;
     }
   };
+  useSnapshotHotkey(
+    async (files) => {
+      // Keep an external capture local, even when the last visit was to a remote session.
+      const local = chat && !chat.remote_host && !chat.remote_cwd && !chat.transfer && !chat.command.includes("--on");
+      const id = local ? chat.id : await newSession("", true);
+      if (!id) return;
+      if (local) {
+        showConversation();
+        setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+      }
+      attachToComposer(id, files);
+      const image = files.find((file) => file.type === "image/png");
+      if (image && snapshotPreferences().snapShotAnimations)
+        requestAnimationFrame(() =>
+          flySnapshot(image, document.querySelector<HTMLElement>('textarea[data-slot="prompt-input-textarea"]')),
+        );
+    },
+    (description) => notify({ type: "error", title: "SnapShots", description }),
+  );
   // Consume the welcome page's choice only after the saved workspace
   // is mounted. A second effect pass cannot start a second conversation.
   const landAfterWelcome = useEffectEvent(() => {
     const landing = takeWelcomeExit();
     if (!landing) return;
-    if ("project" in landing) void newSession(landing.project);
-    else setPage(landing.page);
+    if ("page" in landing) return setPage(landing.page);
+    // Opening a conversation closes settings. Wait for the selected project before showing pairing.
+    if ("project" in landing) {
+      void newSession(landing.project).then(() => {
+        if (landing.pairPhone) settings("access");
+      });
+    } else settings("access");
   });
   useEffect(() => {
     if (workspace) landAfterWelcome();
   }, [workspace]);
-  useCommandHotkeys(run, {
-    skip: chat && (threadWindows || poppedOut.has(chat.id)) ? ["ade::Quit"] : ["ade::Quit", "ade::PopOutTab"],
-  });
+  const settingsTarget = useSearch({ from: "/", select: (search) => search.settings });
+  const navigate = useNavigate({ from: "/" });
+  const openSettingsLink = useEffectEvent(settings);
+  useEffect(() => {
+    if (!settingsTarget) return;
+    openSettingsLink(settingsTarget);
+    void navigate({ to: "/", search: {}, replace: true });
+  }, [settingsTarget, navigate]);
+  const skip: CommandId[] = ["ade::Quit"];
+  if (!chat || !(threadWindows || poppedOut.has(chat.id))) skip.push("ade::PopOutTab");
+  // The settings search owns Mod+F while the overlay is open, including after a row takes focus.
+  if (page === "settings") skip.push("ade::FindInThread");
+  useCommandHotkeys(run, { skip });
 
   if (!workspace) return null;
   const place = (tab: Tab): SessionInfo | undefined => {
-    if (tab.kind === "lane" || tab.kind === "file") return list.data?.find((session) => session.id === tab.session);
+    if (tab.kind === "diff" && diffLane) return list.data?.find((session) => session.id === diffLane) ?? chat;
+    if ("session" in tab) return list.data?.find((session) => session.id === tab.session);
     if (tab.kind === "terminal") {
-      // Shells append a base-36 timestamp, scripts a compact UUID. A session id can itself contain hyphens.
-      const owner = /^(.+)-[a-z0-9]+$/.exec(tab.terminal)?.[1];
+      const owner = terminalOwner(tab.terminal);
       if (owner) return list.data?.find((session) => session.id === owner);
     }
     return chat;
@@ -758,6 +1087,41 @@ export function WorkspacePage() {
     };
     setWorkspace((old) => old && showTab(old, next));
     requestAnimationFrame(() => focusTab(tabKey(next)));
+  };
+  const showLane = (id: string, replace?: string) => {
+    const target: Tab = chat?.id === id ? { kind: "chat" } : { kind: "lane", session: id };
+    const key = tabKey(target);
+    showConversation();
+    setExpandRight(false);
+    setWorkspace((old) => {
+      if (!old) return old;
+      if (target.kind === "chat" || groupOf(old, key)) return showTab(old, target);
+      if (replace) return updateTab(old, "lane:" + replace, () => target);
+      return openLane(old, id);
+    });
+    requestAnimationFrame(() => focusTab(key));
+  };
+  const advanceChat = (intent: "background" | "new" | "next", nextId?: string) => {
+    if (!chat) return;
+    if (intent === "next" && nextId && list.data?.some((item) => item.id === nextId)) {
+      setCurrent(nextId);
+      return;
+    }
+    const checkout = intent === "background" && !isScratch(chat) && (chat.branch || chat.project !== chat.cwd);
+    void newSession(projectOf(chat), false, [], checkout ? chat : undefined);
+  };
+  const advanceLane = (id: string, intent: "background" | "new" | "next") => {
+    if (intent === "background") return;
+    const source = list.data?.find((session) => session.id === id);
+    if (!source || source.side_parent) return;
+    if (intent === "new") {
+      void newSession(projectOf(source), false, [], undefined, id);
+      return;
+    }
+    const next = list.data?.find(
+      (session) => !session.side_parent && session.id !== chat?.id && !groupOf(workspace, "lane:" + session.id),
+    );
+    if (next) showLane(next.id, id);
   };
   const showRelated = (id: string, target: SideThreadOpenTarget) => {
     if (target === "panel" && !panel.compact && chat?.id !== id) {
@@ -813,6 +1177,7 @@ export function WorkspacePage() {
       await writer.flush();
       const label = await popOut(tab, tab.kind === "lane" ? (owner?.title ?? "Lane") : title(tab), owner?.id ?? null);
       if (thread && owner && detached.current.get(tabKey(tab)) === origin) {
+        popupTerminals.current.set(tabKey(tab), hostThreadTerminal(label, owner.id, owner.cwd));
         setPoppedOut((old) => new Map(old).set(owner.id, label));
       }
     } catch (error) {
@@ -866,20 +1231,91 @@ export function WorkspacePage() {
   const workspaceControls = (session: SessionInfo | undefined, visible: boolean) =>
     localProject(session) && (
       <div className="me-auto flex min-w-0 items-center gap-1">
+        <BranchMenu branch={session?.branch}>
+          <button
+            type="button"
+            aria-label={"Choose workspace, " + (session!.branch ?? "Local")}
+            onClick={() => choose(session, "choose")}
+          >
+            <ToolbarGlyph name="folder" className="size-3" />
+            {session!.branch ?? "Local"}
+          </button>
+        </BranchMenu>
         <button
           type="button"
-          aria-label={"Choose workspace, " + (session!.branch ?? "Local")}
-          onClick={() => choose(session, "choose")}
+          aria-label="Choose host"
+          title="Start a session on another environment"
+          onClick={() => setEnvironment({ project: session!.project })}
         >
-          <ToolbarGlyph name="folder" className="size-3" />
-          {session!.branch ?? "Local"}
+          <Icon name="globe" className="size-3" />
         </button>
         {visible && <ServersStatus session={session?.id} open={(url) => openBrowser(url, true)} />}
         <Suspense fallback={null}>
+          {visible && session && session.cwd !== session.project && !session.branch && (
+            <OtherRepositories key={session.id} id={session.id} project={session.project} />
+          )}
           <ProjectActionsMenu project={session!.project} onRun={(action) => setScript({ session: session!, action })} />
         </Suspense>
       </div>
     );
+  const repositoriesRow = (session: SessionInfo) =>
+    localProject(session) &&
+    session.cwd !== session.project &&
+    !session.branch && (
+      <Suspense fallback={null}>
+        <OtherRepositories
+          key={session.id}
+          id={session.id}
+          project={session.project}
+          className="thread-action w-full"
+        />
+      </Suspense>
+    );
+  // The same two choices as a row of the thread details card, where the branch has a row of its own.
+  const workspaceRow = (session: SessionInfo) =>
+    localProject(session) && (
+      <>
+        <div className="thread-location">
+          <button
+            type="button"
+            className="thread-action min-w-0 flex-1"
+            aria-label={"Choose workspace, " + (session.branch ?? "Local")}
+            title={session.cwd}
+            onClick={() => choose(session, "choose")}
+          >
+            <ToolbarGlyph name="folder" className="size-4" />
+            <span className="truncate">{session.cwd === session.project ? "Local checkout" : "Worktree"}</span>
+          </button>
+          <button
+            type="button"
+            className="thread-location-folder"
+            aria-label="Choose host"
+            title="Start a session on another environment"
+            onClick={() => setEnvironment({ project: session.project })}
+          >
+            <ToolbarGlyph name="globe" className="size-4" />
+          </button>
+        </div>
+      </>
+    );
+  const browserCovered =
+    mcpOpen ||
+    !!closing ||
+    !!settingsProject ||
+    !!scriptEditor ||
+    (detailsOpen && !canvas.inline) ||
+    panelMenu ||
+    !!page ||
+    (botsOn && !!botPlace) ||
+    !!palette ||
+    sheet ||
+    adding ||
+    !!cliDialog ||
+    !!script ||
+    !!picker ||
+    !!environment ||
+    !!moving ||
+    (panel.compact && panel.shown);
   const popupLabel = chat && poppedOut.get(chat.id);
   const threadNotice = chat && popupLabel && (
     <div className="flex flex-col items-center justify-center gap-3 p-4 text-center text-sm">
@@ -906,11 +1342,16 @@ export function WorkspacePage() {
       className="workspace flex h-dvh min-h-0 overflow-hidden bg-background text-foreground"
       style={{ "--sidebar-width": panel.width + "px" } as React.CSSProperties}
     >
+      {mac && <HistorySwipe back={back} forward={forward} />}
+      <p data-background-announcement aria-live="polite" aria-atomic="true" className="sr-only">
+        {speech}
+      </p>
       <Desktop
         sessions={list.data}
         current={chat ?? null}
         openSettings={settings}
         openSession={setCurrent}
+        revealNotification={revealNotification}
         openProject={openProject}
         newSession={async (project, command) => {
           const id = await newSession(project, true, command);
@@ -926,15 +1367,32 @@ export function WorkspacePage() {
         }}
       />
       <GitHubStarPrompt />
+      <NewSessionProjectMenu
+        open={choosing}
+        onPick={(path) => {
+          setChoosing(false);
+          void newSession(path);
+        }}
+        onClose={() => setChoosing(false)}
+      />
       <SidebarSurface panel={panel}>
         <Sidebar
+          onSettled={(ids) =>
+            settleProjects(
+              (list.data ?? []).filter((session) => ids.includes(session.id) && localProject(session)),
+              setWorkspace,
+              setStartError,
+            )
+          }
+          sessionInfo={list.data}
+          terminalCounts={terminalCounts}
           prepareRestart={prepareRestart}
           panel={panel}
           current={chat?.id}
           headerActions={headerActions}
-          openProjectSettings={(project) => {
+          openProjectSettings={(project, session) => {
             panel.closeMobile();
-            setSettingsProject(project);
+            setSettingsProject({ project, session });
           }}
           canPopOut={threadWindows}
           poppedOut={poppedOut}
@@ -944,6 +1402,7 @@ export function WorkspacePage() {
           back={back}
           forward={forward}
           create={(project) => void newSession(project)}
+          startThread={(here) => void startThread(here)}
           addProject={addProject}
           shortcutLabel={(command) => {
             const id =
@@ -962,16 +1421,20 @@ export function WorkspacePage() {
             if (source) setMoving(source);
             else setStartError("The conversation is no longer available. Open a different thread and try again.");
           }}
-          openInLane={(session) => setWorkspace(openLane(workspace, session))}
+          openInLane={(id) => showLane(id)}
+          openArchive={() => settings("Archive")}
           botPlace={botPlace}
           openBots={openBots}
           openPage={(next) => {
             panel.closeMobile();
             if (next === "settings") settings();
+            else if (next === "schedules") settings("Scheduled tasks");
+            else if (next === "history") settings("/settings/projects#import-projects");
             else setPage(next);
           }}
         />
       </SidebarSurface>
+      {!panel.compact && <ResizeRail panel={panel} />}
       <div
         className="window-content flex min-h-0 min-w-0 flex-1 flex-col"
         inert={panel.compact && panel.shown}
@@ -982,6 +1445,8 @@ export function WorkspacePage() {
           {(!panel.shown || panel.compact) && (
             <Tool label="Toggle main sidebar" icon="panel-left-open" onClick={panel.toggle} />
           )}
+          {!panel.shown && !panel.compact && <HistoryControls back={back} forward={forward} />}
+          {!chat && !!list.data?.length && <span className="text-xs text-muted">No active thread</span>}
           {chat && (
             <ThreadHeading
               key={chat.id}
@@ -993,7 +1458,7 @@ export function WorkspacePage() {
                 !workspace.left?.open
               }
               menu={headerActions}
-              create={() => void newSession()}
+              create={() => void startThread()}
               actions={{
                 find: () => run("ade::FindInThread"),
                 fork: () => run("ade::ForkThread"),
@@ -1004,7 +1469,7 @@ export function WorkspacePage() {
               <SessionBot session={chat.id} project={projectOf(chat)} />
               <ThreadPluginStatus session={chat.id} />
               {!isScratch(chat) && <Tool label="Open browser" icon="globe" onClick={() => openBrowser()} />}
-              <Tool label="New terminal" icon="square-terminal" onClick={newTerminal} />
+              <Tool label="New terminal" icon="square-terminal" onClick={() => newTerminal()} />
               <Tool
                 label="Toggle thread details panel"
                 icon="square-menu"
@@ -1099,14 +1564,16 @@ export function WorkspacePage() {
                           ),
                       },
                       { label: "Files", onSelect: () => run("ade::ShowFiles") },
-                      { label: "Diff", onSelect: () => run("ade::ReviewChanges") },
-                      ...(localProject(chat)
+                      ...(localProject(chat) && !chat.remote_host && !chat.remote_cwd
                         ? [
-                            { label: "Pull requests", onSelect: () => setPage("pull_requests") },
+                            { label: "Diff", onSelect: () => openConversationPanel("review_diff") },
+                            { label: "Pull request", onSelect: () => openConversationPanel("pull_request") },
+                            { label: "Linked items", onSelect: () => openConversationPanel("linked_items") },
                             { label: "Issues", onSelect: () => setPage("issues") },
                           ]
                         : []),
-                      { label: "Device", onSelect: openDevice },
+                      { label: "Subagents", onSelect: () => openConversationPanel("subagents") },
+                      ...(phones ? [{ label: "Device", onSelect: openDevice }] : []),
                       {
                         label: "Overview",
                         onSelect: () => setWorkspace((old) => old && showTab(old, { kind: "overview" })),
@@ -1125,6 +1592,22 @@ export function WorkspacePage() {
               close: requestClose,
               visit: rememberFocus,
               openMain: (id) => showRelated(id, "main"),
+              newTab: (action, lane) => {
+                if (action === "terminal::NewTerminal") return newTerminal(lane);
+                if (action === "ade::NewSession") {
+                  const source = list.data?.find((session) => session.id === lane);
+                  if (source) void newSession(projectOf(source), false, [], undefined, lane);
+                  return;
+                }
+                run(action);
+              },
+              copyId: (kind, id) => {
+                void navigator.clipboard
+                  .writeText(id)
+                  .catch(() =>
+                    setStartError("Could not copy the " + kind + " ID. Check clipboard access and try again."),
+                  );
+              },
               keepFile: () => {
                 if (displayedFile && displayedFile.owner === chat?.id) newFileTab(chat.id, displayedFile.file);
               },
@@ -1158,6 +1641,7 @@ export function WorkspacePage() {
               return (
                 <>
                   <TabContent
+                    hasThreads={!!list.data?.length}
                     takeFocus={
                       tab.kind === "chat" && visible
                         ? () => {
@@ -1169,31 +1653,31 @@ export function WorkspacePage() {
                     }
                     chatInset={tab.kind === "chat" ? canvas.inset : 0}
                     start={() => void newSession("")}
+                    onWorktreeRemoved={(repo) => {
+                      closeTabs([tab]);
+                      void newSession(repo);
+                      void client.invalidateQueries({ queryKey: ["sessions"] });
+                      void client.invalidateQueries({ queryKey: ["sidebar"] });
+                    }}
                     projects={addProject}
+                    mentionProject={(path) => void openProject(path).catch((e) => setStartError(String(e)))}
+                    mentionEnvironment={() => settings("Environments")}
                     providers={() => settings("Providers")}
                     openBrowser={openBrowser}
+                    openTerminalWeb={
+                      browserPrefs.openLinksIn === "builtin"
+                        ? (url) => {
+                            const next: Tab = { kind: "browser", instance: crypto.randomUUID() };
+                            patchBrowser(tabKey(next), { location: url });
+                            setWorkspace((old) => old && showTab(old, next));
+                            requestAnimationFrame(() => focusTab(tabKey(next)));
+                          }
+                        : undefined
+                    }
                     browserRequest={tabKey(tab) === "browser" ? browserRequest : undefined}
                     browserView={tab.kind === "browser" ? browsers[tabKey(tab)] : undefined}
                     patchBrowser={tab.kind === "browser" ? (fields) => patchBrowser(tabKey(tab), fields) : undefined}
-                    browserCovered={
-                      mcpOpen ||
-                      !!closing ||
-                      !!settingsProject ||
-                      !!scriptEditor ||
-                      (detailsOpen && !canvas.inline) ||
-                      panelMenu ||
-                      !!page ||
-                      (botsOn && !!botPlace) ||
-                      !!palette ||
-                      sheet ||
-                      adding ||
-                      !!cliDialog ||
-                      !!script ||
-                      !!picker ||
-                      !!environment ||
-                      !!moving ||
-                      (panel.compact && panel.shown)
-                    }
+                    browserCovered={browserCovered || !!floating}
                     workspaceControls={workspaceControls(place(tab), visible)}
                     windowAction={async (command) => {
                       const source = place(tab);
@@ -1213,7 +1697,7 @@ export function WorkspacePage() {
                           setCliDialog("attach");
                           break;
                         case "/env":
-                          setEnvironment({ project });
+                          setEnvironment({ project, current: source?.remote_host || "local" });
                           break;
                         case "/move":
                           if (source) setMoving(source);
@@ -1224,7 +1708,11 @@ export function WorkspacePage() {
                           break;
                         case "/login":
                         case "/logout":
-                          settings("Providers");
+                        case "/usagefleet":
+                          if (!source || source.remote_host || source.transfer || source.command.includes("--on"))
+                            throw new Error("Manage accounts on the trusted session host.");
+                          if (command === "/logout") settings("Providers");
+                          setDeviceLogin({ mode: command, session: source.id });
                           break;
                         case "/quit":
                         case "/exit":
@@ -1238,16 +1726,27 @@ export function WorkspacePage() {
                     tab={tab}
                     visible={visible}
                     session={place(tab)}
-                    openSession={setCurrent}
+                    onSendIntent={
+                      tab.kind === "lane"
+                        ? (intent) => advanceLane(tab.session, intent)
+                        : tab.kind === "chat"
+                          ? advanceChat
+                          : undefined
+                    }
+                    openSession={tab.kind === "lane" ? (id) => showLane(id, tab.session) : setCurrent}
+                    openSubagent={openSubagent}
+                    subagentRequest={subagentRequest}
+                    linkedRequest={linkedRequest}
                     openDiff={(request) => {
                       if (!list.data?.some((item) => item.id === request.owner)) return;
                       setDiffRequest(request);
-                      setCurrent(request.owner);
+                      setDiffLane(tab.kind === "lane" ? tab.session : undefined);
                       setExpandRight(false);
-                      setWorkspace((old) => old && showTab(removeTab(old, "lane:" + request.owner), { kind: "diff" }));
+                      setWorkspace((old) => old && showTab(old, { kind: "diff" }));
                     }}
                     diffRequest={tab.kind === "diff" ? diffRequest : undefined}
                     onDiffTaken={(request) => setDiffRequest((pending) => (pending === request ? undefined : pending))}
+                    onReaderState={tab.kind === "chat" ? setReader : undefined}
                     threadActions={tab.kind === "chat" ? threadActions : undefined}
                     showRelated={showRelated}
                     panelAvailable={!panel.compact}
@@ -1255,6 +1754,33 @@ export function WorkspacePage() {
                       if (tab.kind === "chat") showRelated(parent, "main");
                       else setWorkspace((old) => old && removeTab(old, "lane:" + id));
                     }}
+                    terminalReady={
+                      tab.kind === "terminal" && visible && tab.terminal === floatId
+                        ? () => {
+                            setFloatId(undefined);
+                            void detach(tab);
+                          }
+                        : undefined
+                    }
+                    addTerminalContext={
+                      tab.kind === "terminal" && place(tab)
+                        ? (markdown) => {
+                            const owner = place(tab)!.id;
+                            pendingTerminal.current = { owner, markdown };
+                            showRelated(owner, "main");
+                          }
+                        : undefined
+                    }
+                    takeTerminalContext={
+                      visible && tab.kind === "chat" && chat
+                        ? () => {
+                            if (pendingTerminal.current?.owner !== chat.id || panelSheet || maximized) return;
+                            const { markdown } = pendingTerminal.current;
+                            pendingTerminal.current = null;
+                            return markdown;
+                          }
+                        : undefined
+                    }
                     mentionSession={(mention) => {
                       pendingSessionMention.current = mention;
                       showRelated(mention.parent, "main");
@@ -1330,15 +1856,37 @@ export function WorkspacePage() {
                   )}
                   {visible && tab.kind === "chat" && detailsOpen && chat && (
                     <ThreadDetails
-                      workspaceControls={!chat.pristine && workspaceControls(chat, true)}
+                      openBrowser={openBrowser}
+                      workspaceControls={
+                        (!chat.pristine || (chat.cwd !== chat.project && !chat.branch)) && workspaceRow(chat)
+                      }
                       key={chat.id}
                       session={chat}
                       showRelated={showRelated}
+                      openUsage={() => setPage("usage")}
+                      repositories={repositoriesRow(chat)}
+                      openLink={(kind, number) => {
+                        setLinkedRequest({ session: chat.id, kind, number });
+                        openConversationPanel("linked_items");
+                      }}
+                      handOff={(markdown) => {
+                        pendingTerminal.current = { owner: chat.id, markdown };
+                        showRelated(chat.id, "main");
+                      }}
+                      openSubagent={(call) => openSubagent(chat.id, call)}
+                      openSubagents={() => openConversationPanel("subagents")}
+                      openAutomations={() => settings("Scheduled tasks")}
                       panelAvailable={!panel.compact}
                       inline={canvas.inline}
                       close={toggleDetails}
                       editScript={() => setScriptEditor(chat.id)}
+                      actions={canLoad ? scripts.data?.actions : undefined}
+                      runAction={(action) => {
+                        if (!canvas.inline) setDetails({ id: chat.id, open: false });
+                        setScript({ session: chat, action });
+                      }}
                       overview={() => setWorkspace((old) => old && showTab(old, { kind: "overview" }))}
+                      changes={() => setWorkspace((old) => old && showTab(old, { kind: "diff" }))}
                     />
                   )}
                 </>
@@ -1350,6 +1898,15 @@ export function WorkspacePage() {
       {scriptEditor && (
         <Suspense fallback={<p role="status">Reading project scripts…</p>}>
           <ProjectScriptDialog session={scriptEditor} mode="add" close={() => setScriptEditor(undefined)} />
+        </Suspense>
+      )}
+      {deviceLogin && (
+        <Suspense fallback={null}>
+          <DeviceAccountDialog
+            mode={deviceLogin.mode}
+            session={deviceLogin.session}
+            close={() => setDeviceLogin(undefined)}
+          />
         </Suspense>
       )}
       {botsOn && botPlace && !page && (
@@ -1380,6 +1937,7 @@ export function WorkspacePage() {
               <SettingsPage
                 key={initialSettings}
                 sessionTitle={chat?.title}
+                skillScope={chat && !chat.private ? chat : undefined}
                 openWorkflows={() => setPage("workflows")}
                 initialPage={initialSettings}
                 project={projectOf(chat) || undefined}
@@ -1429,14 +1987,21 @@ export function WorkspacePage() {
             )}
             {(page === "pull_requests" || page === "issues") &&
               (chat ? (
-                <ForgePage session={chat.id} kind={page} close={() => setPage(null)} />
+                <ForgePage
+                  key={page + chat.id}
+                  session={chat.id}
+                  project={chat.project}
+                  openSession={canLoad && !chat.remote_cwd && !chat.remote_host ? setCurrent : undefined}
+                  kind={page}
+                  close={() => setPage(null)}
+                />
               ) : (
                 <ProjectsPage selected={undefined} close={() => setPage(null)} />
               ))}
           </Suspense>
         </div>
       )}
-      {holding !== null && <QuitOverlay started={holding} />}
+      {holding !== null && <QuitOverlay {...holding} />}
       {issue && (
         <div
           role="alert"
@@ -1470,8 +2035,12 @@ export function WorkspacePage() {
             {...picker}
             close={() => setPicker(null)}
             open={(id) => {
-              setCurrent(id);
-              setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+              if (groupOf(workspace, "lane:" + picker.source.id) && chat?.id !== picker.source.id) {
+                showLane(id, picker.source.id);
+              } else {
+                setCurrent(id);
+                setWorkspace((old) => old && showTab(old, { kind: "chat" }));
+              }
               setPicker(null);
             }}
           />
@@ -1490,14 +2059,19 @@ export function WorkspacePage() {
           }}
         />
       )}
-      {script && (
+      {pendingCommand && (
         <Suspense fallback={<p role="status">Opening command…</p>}>
           <ProjectActionDialog
-            request={script}
-            close={() => setScript(null)}
+            key={pendingCommand.session.id + ":" + pendingCommand.action.id}
+            request={pendingCommand}
+            preview={(url) => {
+              if (activeChat.current === pendingCommand.session.id) openBrowser(url);
+            }}
+            close={() => (script ? setScript(null) : setDefaults([]))}
             run={(terminal) => {
               setWorkspace((old) => old && addTerminal(old, terminal));
-              setScript(null);
+              if (script) setScript(null);
+              else setDefaults((tabs) => tabs.slice(1));
             }}
           />
         </Suspense>
@@ -1519,6 +2093,11 @@ export function WorkspacePage() {
           />
         </Suspense>
       )}
+      {reviewPair && (
+        <Suspense fallback={null}>
+          <ReviewPair review={reviewPair} close={() => setReviewPair(null)} />
+        </Suspense>
+      )}
       {mcpOpen && (
         <Suspense fallback={<p role="status">Reading connected apps…</p>}>
           <ExternalMcpDialog
@@ -1534,7 +2113,24 @@ export function WorkspacePage() {
           />
         </Suspense>
       )}
+      {floating && floating.session === chat?.id && (
+        <Suspense fallback={null}>
+          <FloatingBrowser
+            key={floating.url}
+            session={floating.session}
+            url={floating.url}
+            covered={browserCovered || !!popupLabel}
+            close={() => setFloating(undefined)}
+          />
+        </Suspense>
+      )}
+      {recentThreads.overlay}
       <Palette
+        openProject={openProject}
+        newProjectSession={(path) => void newSession(path)}
+        openSettings={settings}
+        openProjectSettings={(project) => setSettingsProject({ project })}
+        openBrowser={openBrowser}
         popoutTitle={
           chat && poppedOut.has(chat.id)
             ? "Return to main window"
@@ -1567,6 +2163,8 @@ export function WorkspacePage() {
         <Suspense fallback={<p role="status">Reading environments…</p>}>
           <EnvironmentPicker
             cwd={environment.project}
+            cycleFrom={environment.cycleFrom}
+            current={environment.current}
             start={async (launch) => {
               await newSession(environment.project, true, launch);
             }}
@@ -1597,10 +2195,10 @@ export function WorkspacePage() {
           }}
         >
           <DialogPopup className="w-[min(96vw,44rem)]">
-            <DialogHeader title="Project settings" description={settingsProject} />
+            <DialogHeader title="Project settings" description={settingsProject.project} />
             <DialogBody>
               <Suspense fallback={<p role="status">Reading project settings…</p>}>
-                <ProjectSettings project={settingsProject} />
+                <ProjectSettings {...settingsProject} />
               </Suspense>
             </DialogBody>
           </DialogPopup>
@@ -1676,64 +2274,95 @@ function useSave(workspace: Workspace | null) {
   return { writer, issue, setIssue, saveAndQuit, saveNow, prepareRestart };
 }
 
-/**
- * Cmd-q (ctrl-q off macOS) quits at once while no turn runs; otherwise it is held for QUIT_HOLD_MS under an overlay,
- * and a release lets go. A quit from the menu or the OS arrives as the `quit` event and holds the same way.
- */
-function useQuitHold(key: Stroke | null, saveAndQuit: () => Promise<void>) {
-  const [started, setStarted] = useState<number | null>(null);
+const QUIT_DOUBLE_PRESS_MS = 500;
+type QuitHint = { started: number; twice: boolean; shortcut: string };
+
+function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"], saveAndQuit: () => Promise<void>) {
+  const [hint, setHint] = useState<QuitHint | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const hold = () => {
-      if (timer) return;
-      setStarted(performance.now());
-      timer = setTimeout(() => {
-        release();
-        void saveAndQuit();
-      }, QUIT_HOLD_MS);
-    };
+    let last: number | undefined;
     const release = () => {
       clearTimeout(timer);
       timer = undefined;
-      setStarted(null);
+      setHint(null);
     };
-    const down = async (event: KeyboardEvent) => {
-      if (!key || !matches(event, key) || event.repeat || document.activeElement?.closest("[data-recording]")) return;
+    const cancel = () => {
+      last = undefined;
+      release();
+    };
+    const finish = () => {
+      cancel();
+      void saveAndQuit();
+    };
+    const show = (twice: boolean) => {
+      release();
+      setHint({ started: performance.now(), twice, shortcut: key ? label(key) : "" });
+      timer = twice ? setTimeout(cancel, QUIT_DOUBLE_PRESS_MS) : setTimeout(finish, QUIT_HOLD_MS);
+    };
+    const down = (event: KeyboardEvent) => {
+      if (!key || document.activeElement?.closest("[data-recording]")) return;
+      if (!matches(event, key)) {
+        if (!event.repeat && !["Meta", "Control", "Alt", "Shift"].includes(event.key)) cancel();
+        return;
+      }
       event.preventDefault();
-      if (await working()) hold();
-      else void saveAndQuit();
+      if (event.repeat) return;
+      const now = performance.now();
+      if (mode === "direct" || (last !== undefined && now - last <= QUIT_DOUBLE_PRESS_MS)) return finish();
+      last = now;
+      show(mode === "double-click");
     };
     const up = (event: KeyboardEvent) => {
-      if (timer && (event.key.toLowerCase() === key?.key || ["Meta", "Control", "Alt", "Shift"].includes(event.key)))
+      if (
+        timer &&
+        mode !== "double-click" &&
+        (event.key.toLowerCase() === key?.key || ["Meta", "Control", "Alt", "Shift"].includes(event.key))
+      )
         release();
     };
     addEventListener("keydown", down);
     addEventListener("keyup", up);
-    const unlisten = listen("quit", hold);
+    addEventListener("blur", cancel);
+    const menu = listen("quit-menu", finish);
+    const unlisten = listen("quit", () => show(false));
     return () => {
       removeEventListener("keydown", down);
       removeEventListener("keyup", up);
+      removeEventListener("blur", cancel);
       void unlisten.then((stop) => stop());
-      clearTimeout(timer);
+      void menu.then((stop) => stop());
+      cancel();
     };
-  }, [key, saveAndQuit]);
-  return started;
+  }, [key, mode, saveAndQuit]);
+  return hint;
 }
 
-function QuitOverlay({ started }: { started: number }) {
+async function quitStandalone() {
+  await quit();
+}
+
+export function StandaloneQuit() {
+  const keys = useKeys();
+  const { confirmQuit } = useDevicePreferences();
+  const hint = useQuitHold(keys.get("ade::Quit") ?? null, confirmQuit, quitStandalone);
+  return hint ? <QuitOverlay {...hint} /> : null;
+}
+
+function QuitOverlay({ started, twice, shortcut }: QuitHint) {
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const animation = bar.current?.animate([{ width: "0%" }, { width: "100%" }], {
-      duration: QUIT_HOLD_MS,
+      duration: twice ? QUIT_DOUBLE_PRESS_MS : QUIT_HOLD_MS,
       fill: "forwards",
     });
     if (animation) animation.currentTime = performance.now() - started;
     return () => animation?.cancel();
-  }, [started]);
+  }, [started, twice]);
   return (
     <div role="alertdialog" aria-label="Quitting" className="fixed inset-0 flex items-center justify-center">
       <div className="flex w-75 flex-col gap-2 rounded-xl border border-border bg-surface p-4 text-sm shadow-lg">
-        <p>Agents are working. Keep holding {mac ? "⌘" : "Ctrl+"}Q to quit.</p>
+        <p>{twice ? `Press ${shortcut} again to quit.` : `Keep holding ${shortcut} or press it twice to quit.`}</p>
         <div className="h-1 w-full overflow-hidden rounded-full bg-surface-muted">
           <div ref={bar} className="h-full rounded-full bg-accent" />
         </div>

@@ -1,3 +1,4 @@
+import { useTranslation } from "./internationalization";
 // What the browser tab shows besides the page: the start page, the page that failed or crashed, and the rows over the
 // page for a pick, a refused address or a download. The native page sits above the window's DOM, so nothing here may
 // overlap it: the rows take room from the page, and a failed page hides it.
@@ -200,13 +201,38 @@ export function NoticeBar({
 }
 
 /** The row while the user picks an element on the page. */
-export function PickBar({ onCancel }: { onCancel: () => void }) {
+export function PickBar({
+  onCancel,
+  onArea,
+  onComment,
+  commenting,
+}: {
+  onCancel: () => void;
+  onArea?: () => void;
+  onComment?: () => void;
+  commenting?: boolean;
+}) {
+  const t = useTranslation();
   return (
     <div role="status" className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs">
       <Icon name="inspector" className="size-3.5 text-secondary" />
-      <span className="min-w-0 flex-1 truncate">Click an element to attach it to the message. Escape cancels.</span>
+      <span className="min-w-0 flex-1 truncate">
+        {commenting
+          ? t("Click an element to comment. Escape cancels.")
+          : t("Click an element to attach it to the message. Escape cancels.")}
+      </span>
+      {onComment && (
+        <Button variant="ghost" size="sm" aria-pressed={commenting} onClick={onComment}>
+          {t("Comment")}
+        </Button>
+      )}
+      {onArea && (
+        <Button variant="ghost" size="sm" onClick={onArea}>
+          {t("Select area")}
+        </Button>
+      )}
       <Button variant="ghost" size="sm" onClick={onCancel}>
-        Cancel
+        {t("Cancel")}
       </Button>
     </div>
   );

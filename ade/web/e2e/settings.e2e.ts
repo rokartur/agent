@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { expect, newHome, seedIndex, test } from "./app";
+import { expect, invoke, newHome, seedIndex, show, test, type Launch } from "./app";
 
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
 
@@ -79,4 +79,387 @@ test("a key set at project scope is marked as overriding settings.json, which ke
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveCount(0);
   await app.quit();
+});
+
+test("CFG-05: device layers jump to another project and reset only the listed overrides", async ({ launch }) => {
+  const home = newHome();
+  const first = join(home, "pear");
+  const second = join(home, "plum");
+  for (const dir of [first, second]) mkdirSync(dir);
+  const settingsFile = join(home, ".agents", "app", "settings.json");
+  mkdirSync(dirname(settingsFile), { recursive: true });
+  const projectSettingsOverrides = { [second]: { futureFeature: { enabled: true, options: [1, 2] } } };
+  writeFileSync(settingsFile, JSON.stringify({ projectSettingsOverrides }));
+  seedIndex(home, [{ id: "a", title: "A", cwd: first, project: first, updated: 1, command: [] }]);
+  const { page, quit } = await launch(home);
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    const path = ["hibernate_minutes"];
+    for (const [project, value] of [
+      [null, 120],
+      [first, 5],
+      [second, 15],
+    ] as const) {
+      await invoke(page, "set_setting", { project, path, value });
+    }
+    await page.keyboard.press("ControlOrMeta+Comma");
+    const settings = page.getByRole("region", { name: "Settings" });
+    const device = settings.getByRole("tab", { name: "This device" });
+    const tunnel = settings.locator("#setting-enablePreviewTunnel").getByRole("switch");
+    await expect(tunnel).toBeDisabled();
+    await expect(settings.locator("#setting-enablePreviewTunnel")).toContainText("Only editable in device settings.");
+    await device.click();
+    await expect(tunnel).toBeEnabled();
+    const row = settings.locator("#setting-hibernate_minutes");
+    const layers = row.getByRole("button", { name: /Show where this value comes from/ });
+    const chain = page.locator(".settings-inheritance");
+    await layers.click();
+    await expect(chain.getByRole("button", { name: "pear" })).toBeVisible();
+    await expect.poll(async () => (await chain.boundingBox())?.width).toBeCloseTo(320, 0);
+    await expect(invoke(page, "reset_project_overrides", { path, projects: [second] })).rejects.toThrow(
+      /list of project overrides changed/,
+    );
+    await chain.getByRole("button", { name: "plum" }).click();
+    await expect(settings.getByRole("tab", { name: "plum" })).toHaveAttribute("aria-selected", "true");
+    await expect(settings.getByLabel("Hibernate minutes")).toHaveValue("15");
+    await device.click();
+    await layers.click();
+    await chain.getByRole("button", { name: "Reset all" }).click();
+    await expect
+      .poll(async () => {
+        const view = (await invoke(page, "settings_view", { project: null })) as {
+          project_overrides?: [string, string[], string][];
+        };
+        return view.project_overrides?.filter(([, keys]) => keys[0] === path[0]) ?? [];
+      })
+      .toEqual([]);
+    await expect(chain.getByText("Overridden by")).toHaveCount(0);
+    await settings.getByRole("tab", { name: "plum" }).click();
+    const inherited = settings.getByLabel("Hibernate minutes");
+    await expect(inherited).toHaveValue("");
+    await expect(inherited).toHaveAttribute("placeholder", "120");
+    await expect(inherited).toHaveAccessibleDescription(/120, from settings\.json/);
+    expect(JSON.parse(readFileSync(settingsFile, "utf8")).projectSettingsOverrides).toEqual(projectSettingsOverrides);
+  } finally {
+    await quit();
+  }
+});
+
+test("CFG-05: thread defaults follow project, device, t3.json and built-in layers", async ({ launch }) => {
+  const home = newHome();
+  const repo = join(home, "orchard");
+  mkdirSync(repo);
+  const source = join(repo, "t3.json");
+  const config = JSON.stringify({
+    defaultThreadEnvMode: "worktree",
+    worktreeSubmodules: "top-level",
+    scripts: [],
+    hibernate_minutes: 999,
+  });
+  writeFileSync(source, config);
+  seedIndex(home, [{ id: "a", title: "A", cwd: repo, project: repo, updated: 1, command: [] }]);
+  const { page, quit } = await launch(home);
+  try {
+    const path = ["defaultThreadEnvMode"];
+    const field = async (key: string) => {
+      const view = (await invoke(page, "settings_view", { project: repo })) as {
+        pages: { fields: { path: string[]; value: unknown; marker: string }[] }[];
+      };
+      return view.pages.flatMap((group) => group.fields).find((row) => row.path.join(".") === key);
+    };
+    expect(await field("worktree.submodules")).toMatchObject({ value: "init", marker: "init, from t3.json" });
+    expect(await field("defaultProjectScripts")).toMatchObject({ value: "[]", marker: "From t3.json" });
+    expect(await field("hibernate_minutes")).toMatchObject({ value: 30 });
+    expect(await field("defaultThreadEnvMode")).toMatchObject({ value: "worktree", marker: "worktree, from t3.json" });
+    await invoke(page, "set_setting", { project: null, path, value: "local" });
+    expect(await field("defaultThreadEnvMode")).toMatchObject({ value: "local", marker: "local, from settings.json" });
+    await invoke(page, "set_setting", { project: repo, path, value: "worktree" });
+    expect(await field("defaultThreadEnvMode")).toMatchObject({ value: "worktree", marker: "Overrides settings.json" });
+    await invoke(page, "reset_project_overrides", { projects: [repo], path });
+    await invoke(page, "set_setting", { project: null, path, value: null });
+    expect(readFileSync(source, "utf8")).toBe(config);
+    await page.keyboard.press("ControlOrMeta+Comma");
+    const row = page.locator("#setting-defaultThreadEnvMode");
+    await row.getByRole("button", { name: /Show where this value comes from/ }).click();
+    await expect(page.locator(".settings-inheritance-layers [data-effective]")).toContainText("t3.json");
+    writeFileSync(source, "{}");
+    expect(await field("defaultThreadEnvMode")).toMatchObject({ value: "local", marker: "local, from default" });
+  } finally {
+    await quit();
+  }
+});
+
+async function settingsWorkspace(launch: Launch) {
+  const home = newHome();
+  seedIndex(home, [{ id: "prefs", title: "Keep open", cwd: home, updated: 1, command: fakeAgent() }]);
+  const app = await launch(home);
+  const { page } = app;
+  const chat = page.getByTestId("chat");
+  await expect(chat).toHaveAttribute("data-thread", "prefs");
+  const input = chat.getByRole("textbox", { name: "Message", exact: true });
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const open = async () => {
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await settings.getByRole("tab", { name: "This device" }).click();
+  };
+  return { app, page, home, chat, input, settings, open };
+}
+
+test("CFG-01 keyboard navigation covers every settings section, generated fields and the narrow rail", async ({
+  launch,
+}) => {
+  const { app, page, settings, open } = await settingsWorkspace(launch);
+  await open();
+  const nav = settings.locator("nav.settings-nav");
+  const entries = nav.locator("button[data-settings-section]");
+  const schema = (await invoke(page, "settings_view", { project: null })) as {
+    pages: { title: string; fields: { path: string[]; label: string }[] }[];
+  };
+  const field = schema.pages
+    .flatMap((group) => group.fields)
+    .find((field) => field.path.join(".") === "hibernate_minutes");
+  expect(field?.label).toBe("Hibernate minutes");
+  await expect(settings.getByLabel(field!.label, { exact: true })).toBeVisible();
+  const total = await entries.count();
+  expect(total).toBeGreaterThanOrEqual(24);
+  await entries.first().focus();
+  for (let i = 1; i < total; i++) {
+    await page.keyboard.press("ArrowDown");
+    await expect(entries.nth(i)).toBeFocused();
+  }
+  await expect(entries.last()).toHaveAccessibleName("About");
+  await page.keyboard.press("Home");
+  await expect(entries.first()).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(entries.last()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(entries.nth(total - 2)).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(settings.locator("#settings-breadcrumb-current")).toHaveText("Appearance");
+  const search = nav.getByRole("combobox", { name: "Search settings" });
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(search).toBeHidden();
+  await expect(entries.nth(1)).toHaveAttribute("title", "Appearance");
+  await expect(entries.nth(1).locator("[data-settings-icon]")).toBeVisible();
+  await nav.getByRole("button", { name: "Search settings" }).click();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(search).toBeVisible();
+  await app.quit();
+});
+
+test("CFG-02 search reveals an advanced row, highlights it and clears before closing", async ({ launch }) => {
+  const { app, page, settings, open } = await settingsWorkspace(launch);
+  await open();
+  await settings.locator('[data-settings-section="/settings/threads"]').click();
+  const advanced = settings.getByRole("button", { name: "Advanced", exact: true });
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("/");
+  const search = settings.getByRole("combobox", { name: "Search settings" });
+  await expect(search).toBeFocused();
+  await search.fill("buffered");
+  await expect(search).toHaveAttribute("aria-activedescendant", "settings-search-result-threads-response-streaming");
+  await search.press("Enter");
+  await expect(advanced).toHaveAttribute("aria-expanded", "true");
+  const target = settings.locator("#response-streaming");
+  await expect(target).toBeFocused();
+  await expect(target).toHaveClass(/settings-search-target-pulse/);
+  await page.keyboard.press("ControlOrMeta+f");
+  await expect(search).toBeFocused();
+  await search.fill("time format");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(settings).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await app.quit();
+});
+
+test("CFG-02 CFG-08 language changes keep the session, draft and localized and English search results", async ({
+  launch,
+}) => {
+  const { app, page, home, chat, input, settings, open } = await settingsWorkspace(launch);
+  await input.fill("Unsent draft — żółć");
+  await open();
+  await settings.getByRole("combobox", { name: "Language", exact: true }).click();
+  await expect(page.getByRole("option")).toHaveText([
+    "System default",
+    "English",
+    "Deutsch",
+    "Español",
+    "Français",
+    "日本語",
+    "한국어",
+    "Polski",
+    "Português (Brasil)",
+    "Русский",
+    "Svenska",
+    "中文（简体）",
+  ]);
+  await page.getByRole("option", { name: "Polski" }).click();
+  const polish = page.getByRole("region", { name: "Ustawienia", exact: true });
+  const search = polish.getByRole("combobox", { name: "Szukaj w ustawieniach" });
+  await expect(polish).toBeVisible();
+  await expect(page.getByRole("option", { name: "Polski" })).toHaveCount(0);
+  for (const word of ["język", "language"]) {
+    await search.fill(word);
+    await expect(search).toHaveAttribute("aria-activedescendant", "settings-search-result-general-language");
+    await expect(polish.locator("#settings-search-result-general-language")).toContainText("Język");
+  }
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(search).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("Escape");
+  await expect(polish).toHaveCount(0);
+  await expect(chat).toHaveAttribute("data-thread", "prefs");
+  await expect(input).toHaveValue("Unsent draft — żółć");
+  await expect
+    .poll(() => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8")).language)
+    .toBe("polish");
+  await page.evaluate(() => {
+    const key = "agent.settings.device.v1";
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), language: "xx-future" }));
+  });
+  await page.reload();
+  await expect(chat).toHaveAttribute("data-thread", "prefs");
+  await expect(input).toHaveValue("Unsent draft — żółć");
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(page.locator("nav.settings-nav")).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1")!).language)).toBe(
+    "xx-future",
+  );
+  await app.quit();
+});
+
+test("CFG-03 settings links resolve aliases and unknown paths, and licenses return to About without losing a draft", async ({
+  launch,
+}) => {
+  const { app, page, input, settings } = await settingsWorkspace(launch);
+  await input.fill("Keep during settings navigation.");
+  const breadcrumb = settings.locator("#settings-breadcrumb-current");
+  for (const [path, title] of [
+    ["beta", "Labs"],
+    ["integrations", "Browser"],
+    ["storage", "Diagnostics"],
+    ["unknown/old", "General"],
+    ["open-source-licenses", "Open source licenses"],
+  ] as const) {
+    await show(page, "/settings/" + path);
+    await expect(breadcrumb).toHaveText(title);
+  }
+  await expect(settings.getByText("T3 Code", { exact: true })).toBeVisible();
+  await settings.getByRole("button", { name: "Back to About" }).click();
+  await expect(breadcrumb).toHaveText("About");
+  await settings.getByRole("button", { name: "View licenses" }).click();
+  await expect(breadcrumb).toHaveText("Open source licenses");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(input).toHaveValue("Keep during settings navigation.");
+  await app.quit();
+});
+
+test("CFG-09 the clock follows its format and the native application menu follows the system language", async ({
+  launch,
+}) => {
+  const { app, page, settings, open } = await settingsWorkspace(launch);
+  await open();
+  const clock = settings.getByRole("combobox", { name: "Time format" });
+  const sample = settings.locator("#time-format");
+  await clock.click();
+  await page.getByRole("option", { name: "24-hour" }).click();
+  await expect(sample).toContainText("Example: 15:15");
+  await clock.click();
+  await page.getByRole("option", { name: "12-hour" }).click();
+  await expect(sample).toContainText(/Example: 3:15\s?PM/i);
+  await sample.getByRole("button", { name: "Reset time format to default" }).click();
+  await expect(clock).toContainText("System default");
+  const readMenu = async () => ((await invoke(page, "desktop_state")) as { menu: string[] }).menu;
+  await expect.poll(readMenu).toContain("File");
+  await settings.getByRole("combobox", { name: "Language", exact: true }).click();
+  await page.getByRole("option", { name: "System default", exact: true }).click();
+  const changeSystem = (language: string) =>
+    page.evaluate((locale) => {
+      Object.defineProperty(navigator, "languages", { configurable: true, value: [locale] });
+      window.dispatchEvent(new Event("languagechange"));
+    }, language);
+  await changeSystem("pl-PL");
+  await expect(page.getByRole("region", { name: "Ustawienia", exact: true })).toBeVisible();
+  await expect.poll(readMenu).toContain("Plik");
+  expect(await readMenu()).toContain(process.platform === "darwin" ? "Agent › Ustawienia..." : "Plik › Ustawienia...");
+  await changeSystem("en-US");
+  await expect(settings).toBeVisible();
+  await expect.poll(readMenu).toContain("File");
+  await app.quit();
+});
+
+test("CFG-20 Labs keeps the requested row, Go back declines consent and acceptance survives restart", async ({
+  launch,
+}) => {
+  const { app, page, settings, home } = await settingsWorkspace(launch);
+  const warning = settings.getByRole("dialog", { name: "Labs features are not stable" });
+  await show(page, "/settings/beta#broadcast-mode");
+  await expect(warning).toBeVisible();
+  await expect(settings.locator(".settings-labs-content")).toHaveAttribute("inert", "");
+  await warning.getByRole("button", { name: "Go back" }).click();
+  await expect(settings.locator("#settings-breadcrumb-current")).toHaveText("General");
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1") ?? "{}").labsWarningAccepted),
+  ).not.toBe(true);
+  await show(page, "/settings/labs#broadcast-mode");
+  await warning.getByRole("button", { name: "I understand" }).click();
+  await expect(settings.locator("#broadcast-mode")).toBeFocused();
+  await app.quit();
+  const next = await launch(home);
+  await show(next.page, "/settings/labs#broadcast-mode");
+  await expect(next.page.locator("#broadcast-mode")).toBeFocused();
+  await expect(next.page.getByRole("dialog", { name: "Labs features are not stable" })).toHaveCount(0);
+  await next.quit();
+});
+
+test("CFG-14 searching for Composer font enables separate fonts and persists typography", async ({ launch }) => {
+  const { app, page, settings, home, open } = await settingsWorkspace(launch);
+  await open();
+  const search = settings.getByRole("combobox", { name: "Search settings" });
+  await search.fill("Composer font");
+  await expect(search).toHaveAttribute("aria-activedescendant", "settings-search-result-appearance-prompt-font");
+  await search.press("Enter");
+  await expect(settings.locator("#prompt-font")).toBeFocused();
+  await expect(settings.getByRole("switch", { name: "Separate fonts" })).toBeChecked();
+  for (const [label, family] of [
+    ["Interface", "Georgia"],
+    ["Code", "Monaco"],
+    ["Composer", "Helvetica"],
+    ["Terminal", "Menlo"],
+  ] as const) {
+    const field = settings.getByLabel(label + " font family", { exact: true }).first();
+    await field.fill(family);
+    await field.press("Enter");
+  }
+  await settings.getByRole("slider", { name: "Terminal size" }).press("End");
+  if (process.platform === "darwin") {
+    const smoothing = settings.getByRole("switch", { name: "Font smoothing" });
+    if (await smoothing.isChecked()) await smoothing.click();
+    await smoothing.click();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue("-webkit-font-smoothing")))
+      .toBe("antialiased");
+  }
+  await app.quit();
+  const next = await launch(home);
+  await expect
+    .poll(() => next.page.evaluate(() => JSON.parse(localStorage.getItem("agent.appearance.v1") ?? "{}").settings))
+    .toMatchObject({
+      separateFonts: true,
+      fontSizeTerminal: 20,
+      fontFamilySans: "Georgia",
+      fontFamilyCode: "Monaco",
+      fontFamilyComposer: "Helvetica",
+      fontFamilyTerminal: "Menlo",
+      ...(process.platform === "darwin" ? { fontSmoothing: true } : {}),
+    });
+  await next.quit();
 });

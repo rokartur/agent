@@ -6,6 +6,7 @@
 //   it was set to. So a test reads what a fork or a side chat really started from.
 // - Repositories are real ones under the test's home, and so are the worktrees and their setup scripts.
 // - A session server's copies are in `side-chat-serve.e2e.ts`.
+import { seedPrefs, sidebarOf, rowMenu } from "./sidebar-helpers";
 import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,6 +53,12 @@ function prompt(id, { sessionId, prompt }) {
       .join("\n");
   const own = text(false);
   note({ method: "session/prompt", session: sessionId, own, context: text(true) });
+  if (own === "mode and tool") {
+    const emit = (update) => send({ method: "session/update", params: { sessionId, update } });
+    emit({ sessionUpdate: "tool_call", toolCallId: "late", title: "Inspect", kind: "execute", status: "pending" });
+    emit({ sessionUpdate: "tool_call_update", toolCallId: "late", rawInput: { command: "echo late-input" }, status: "completed" });
+    emit({ sessionUpdate: "current_mode_update", currentModeId: "ask" });
+  }
   if (own === "hold") {
     held = id;
     return;
@@ -80,7 +87,8 @@ function handle(message) {
   if (message.method === "session/new") {
     const sessionId = "witness-" + process.pid;
     note({ method: "session/new", session: sessionId, cwd: message.params.cwd });
-    return send({ id: message.id, result: { sessionId, configOptions: pickers() } });
+    const modes = fs.existsSync(file("modes")) ? { currentModeId: "plan", availableModes: ["plan","ask"].map(id => ({ id, name: id })) } : undefined;
+    return send({ id: message.id, result: { sessionId, configOptions: pickers(), modes } });
   }
   if (message.method === "session/set_config_option") {
     const { sessionId, configId, value } = message.params;
@@ -543,6 +551,58 @@ test("a side chat opens with the quote unsent, is deleted when closed unused and
   await app.quit();
 });
 
+test("CHAT-43: a late tool input and mode update reach the call and picker", async ({ launch }) => {
+  const home = newHome();
+  seed(home, home);
+  writeFileSync(join(home, WITNESS, "modes"), "");
+  const { page } = await launch(home);
+  await opened(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1640,
+    height: 920,
+    deviceScaleFactor: 1,
+    mobile: false,
+    dontSetVisibleSize: true,
+  });
+  const thread = page.getByTestId("chat");
+  expect(await ask(page, "s", "mode and tool")).toBe("end_turn");
+  await expect(thread.getByRole("button", { name: /^Mode: ask$/i })).toBeVisible();
+  const footer = thread
+    .locator('[data-row="footer"]')
+    .getByRole("button", { name: /^Worked for/ })
+    .last();
+  if (await footer.isVisible()) await footer.click();
+  await thread.getByRole("button", { name: /1 tool call: Inspect/ }).click();
+  await thread.getByRole("button", { name: "Inspect", exact: true }).click();
+  await expect(thread.locator('[data-row="tools"]')).toContainText("echo late-input");
+});
+
+test("CHAT-26: selecting and dropping the same thread sends its context once", async ({ launch }) => {
+  const home = newHome();
+  seed(home, home, [{ id: "helper", title: "Helper thread" }]);
+  seedSession(home, "helper", records(turn("Original input", "Original reply")));
+  const { page } = await launch(home);
+  await opened(page);
+  const field = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
+  await field.pressSequentially("@Help");
+  await page.getByRole("option", { name: /Helper thread/ }).click();
+  await expect(field).toHaveValue("@thread:helper ");
+  const dataTransfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.setData("application/x-ade-session", "helper");
+    return data;
+  });
+  await field.dispatchEvent("drop", { dataTransfer });
+  await dataTransfer.dispose();
+  await expect(field).toHaveValue("@thread:helper @thread:helper ");
+  await field.press("Enter");
+  await expect.poll(() => prompts(home).at(-1)?.context).toContain("User: Original input");
+  const sentPrompt = prompts(home).at(-1)!;
+  expect(sentPrompt.context?.match(/Agent: Original reply/g)).toHaveLength(1);
+  expect(sentPrompt.own?.trim()).toBe("@thread:helper @thread:helper");
+});
+
 test("a side chat is added to its source's next message, and the sidebar files and deletes it with its source", async ({
   launch,
 }) => {
@@ -684,5 +744,55 @@ test("a session says why it cannot branch, and the commands refuse the same", as
   expect([...new Set(sessions)].sort()).toEqual(["empty", "filed", "s"]);
   for (const id of ["f1", "c1", "f2", "c2", "c3", "c4", "f5"]) expect(traces(home, id)).toEqual(NONE);
   expect(existsSync(join(home, ".agents", "app", "c3.log"))).toBe(false);
+  await app.quit();
+});
+
+test("BAR-61 the first fork groups its source, side chats stay separate and removal survives another fork", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seed(home, home);
+  seedPrefs(home, { threadGroupsEnabled: true });
+  const app = await launch(home);
+  await opened(app.page);
+  await sideChat(app.page, "side1");
+  expect(sidebarOf(home, "s").group).toBeUndefined();
+  await fork(app.page, { id: "fork1" });
+  const group = sidebarOf(home, "s").group;
+  expect(group).toBeTruthy();
+  expect(sidebarOf(home, "fork1").group).toBe(group);
+  await sideChat(app.page, "side2");
+  expect(sidebarOf(home, "side2").group).toBeUndefined();
+  await app.quit();
+  const next = await launch(home);
+  await expect(next.page.locator(".sb-group")).toContainText("Source");
+  await rowMenu(next.page, "fork1", "Organize", "Remove from group");
+  await expect.poll(() => sidebarOf(home, "fork1").groupRemoved).toBe(true);
+  await fork(next.page, { id: "fork2" });
+  expect(sidebarOf(home, "fork2").group).toBe(group);
+  await next.quit();
+  const reopened = await launch(home);
+  await opened(reopened.page);
+  expect(sidebarOf(home, "fork1").group).toBeUndefined();
+  expect(sidebarOf(home, "fork2").group).toBe(group);
+  await reopened.quit();
+});
+
+test("BAR-61 a fork in a new Git worktree joins the existing source group after setup", async ({ launch }) => {
+  const home = newHome();
+  const dir = join(home, "repo");
+  repository(dir);
+  seed(home, dir, [], { sidebar: { group: "work" } });
+  seedPrefs(home, {
+    threadGroupsEnabled: true,
+    threadGroups: [{ id: "work", name: "Work", icon: "W", color: "teal" }],
+  });
+  const app = await launch(home);
+  await opened(app.page);
+  const made = await fork(app.page, { id: "workfork" });
+  expect(made.worktree).toBe(true);
+  await ready(home, "workfork");
+  expect(sidebarOf(home, "workfork").group).toBe("work");
+  expect(sidebarOf(home, "s").group).toBe("work");
   await app.quit();
 });

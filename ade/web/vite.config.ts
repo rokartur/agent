@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -11,6 +13,15 @@ export default defineConfig(({ command }) => {
   // it in; a production build leaves out its route's demos and styles.
   const gallery = galleryFlag(process.env.ADE_GALLERY) ?? command === "serve";
   return {
+    // heic-to/csp normally creates a blob worker. Load its decoder in a same-origin Vite worker instead.
+    resolve: {
+      alias: {
+        "ade-heif-decoder": join(
+          dirname(createRequire(import.meta.url).resolve("heic-to")),
+          "../src/lib/libheif-without-unsafe-eval.js",
+        ),
+      },
+    },
     plugins: [react(), tailwindcss(), icons(), pdfAssets(), bundleCheck({ gallery })],
     define: { __ADE_GALLERY__: JSON.stringify(gallery) },
     build: {

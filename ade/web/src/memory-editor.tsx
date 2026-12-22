@@ -64,6 +64,12 @@ function Editor({ edit }: { edit: MemoryEdit }) {
     }
   };
   useHotkey("Mod+S", () => void save(), { target: region, ignoreInputs: false, conflictBehavior: "allow" });
+  useHotkey("Control+S", () => void save(), {
+    target: region,
+    enabled: /Mac/.test(navigator.platform),
+    ignoreInputs: false,
+    conflictBehavior: "allow",
+  });
   const copy = async () => {
     setCopyError("");
     try {

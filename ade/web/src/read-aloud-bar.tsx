@@ -1,5 +1,6 @@
 // The controls of read-aloud: a button beside a reply, and a bar above the composer while a reply is read, with pause,
 // the speed and stop (T3 Code's ReadAloudButton and ReadAloudBar). Both show the window's one reader.
+import { useTranslation } from "./internationalization";
 import { cn } from "cn";
 import { useState } from "react";
 import {
@@ -114,6 +115,7 @@ export function ReadAloudBarFace({
   onSkipCode: (skip: boolean) => void;
   onStop: () => void;
 }) {
+  const t = useTranslation();
   if (state.status === "idle") return null;
   const failed = state.status === "error";
   const paused = state.status === "paused";
@@ -143,6 +145,11 @@ export function ReadAloudBarFace({
       </span>
       {!failed && (
         <>
+          {state.detached && (
+            <button type="button" className="rounded px-1 hover:bg-surface" onClick={() => readAloud().follow(true)}>
+              {t("Return to word")}
+            </button>
+          )}
           <label className="flex shrink-0 items-center gap-1">
             <input type="checkbox" checked={skipCodeBlocks} onChange={(event) => onSkipCode(event.target.checked)} />
             Skip code

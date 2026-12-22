@@ -40,13 +40,17 @@ export type McpApp = {
   /** Stable while the call's row lives: the frame keeps its document across updates of the call. */
   key: string;
   uri: string;
+  /** Empty while the page is a saved one, which `document` names. */
   html: string;
+  document?: string;
+  /** The call the app came with, when the agent can pass the app's requests on to its server. */
+  call?: string;
   server: string;
   tool: string;
   csp?: McpAppCsp;
   prefersBorder?: boolean;
   input: unknown;
-  /** Absent while the call runs. */
+  /** Absent while the call runs, and for a saved page, whose file has it. */
   result?: McpAppToolResult;
 };
 
@@ -172,6 +176,9 @@ document.addEventListener(check.type,function(event){if(event===check)confirmed=
 document.currentScript.remove();
 function stop(){if(!live)return;live=false;post({closed:true});close();}
 window.addEventListener("pagehide",function(event){if(event.isTrusted)stop();},true);
+window.addEventListener("keydown",function(event){
+  if(live&&event.isTrusted&&!event.isComposing&&event.key==="Escape")post({escape:true});
+},true);
 port.onmessage=function(event){
   var data=event.data;
   if(!live||!data)return;
@@ -227,6 +234,18 @@ function resourceText(resource: Record<string, unknown>): string | undefined {
   }
 }
 
+/** What Agent's Codex adapter says of an app beside its block, where no MCP server can write. */
+function appOf(item: unknown) {
+  const app = isObject(item) && isObject(item.app) ? item.app : undefined;
+  if (typeof app?.server !== "string" || typeof app.tool !== "string") return undefined;
+  return {
+    server: app.server,
+    tool: app.tool,
+    ...(typeof app.document === "string" ? { document: app.document } : {}),
+    ...(isObject(app.result) ? { result: app.result as McpAppToolResult } : {}),
+  };
+}
+
 const resourceOf = (item: unknown): Record<string, unknown> | undefined => {
   const block = isObject(item) && isObject(item.content) ? item.content : item;
   return isObject(block) && block.type === "resource" && isObject(block.resource) ? block.resource : undefined;
@@ -254,7 +273,8 @@ export function mcpAppsOfCall(call: Call): McpApp[] {
   for (const item of call.content) {
     const resource = resourceOf(item);
     if (!resource || !isMcpAppResource(resource)) continue;
-    const html = resourceText(resource);
+    const { result, ...from } = appOf(item) ?? {};
+    const html = "document" in from ? "" : resourceText(resource);
     const uri = typeof resource.uri === "string" ? resource.uri : "";
     if (html === undefined) continue;
     const ui = isObject(resource._meta) && isObject(resource._meta.ui) ? resource._meta.ui : {};
@@ -264,10 +284,13 @@ export function mcpAppsOfCall(call: Call): McpApp[] {
       uri,
       html,
       ...names,
+      ...from,
+      ...("server" in from ? { call: call.id } : {}),
       ...(csp ? { csp } : {}),
       ...(typeof ui.prefersBorder === "boolean" ? { prefersBorder: ui.prefersBorder } : {}),
       input: call.input,
-      result: resultOf(call),
+      // A saved page's file has the whole result; the call's own may be cut.
+      result: result ?? ("document" in from ? undefined : resultOf(call)),
     });
   }
   return apps;

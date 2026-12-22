@@ -119,7 +119,15 @@ async function filePopup(app: App, cwd: string, target: string) {
     };
     return { addedMs: await change(true), removedMs: await change(false) };
   });
-  await closeTarget(app.port, target);
+  // Close while there are still watch notifications in flight. A late
+  // notification must neither retain this target nor suppress the next refresh.
+  const final = join(cwd, "closing.txt");
+  writeFileSync(final, "closing\n");
+  try {
+    await closeTarget(app.port, target);
+  } finally {
+    unlinkSync(final);
+  }
   return timing;
 }
 

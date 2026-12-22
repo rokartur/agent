@@ -21,7 +21,7 @@ pub const TOKEN_ENV: &str = "ADE_LINKS_TOKEN";
 /// The MCP versions this server speaks, newest first.
 const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const UNREACHABLE: &str = "Agent is not running, or it restarted after this session started. Ask the user to start a new session to use linked environments.";
+pub const UNREACHABLE: &str = "Agent is not running, or it restarted after this session started. Ask the user to start a new session to use linked environments.";
 
 /// A request is one line of JSON; a prompt for another computer is the longest thing in one.
 const MAX_REQUEST: u64 = 256 << 10;

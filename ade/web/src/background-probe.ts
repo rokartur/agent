@@ -4,7 +4,7 @@
 // - A read the page repeats to stay current (the linked pull requests, an open pull request) keeps its own interval.
 //   A pause of the profile holds its timer and nothing else: the first read, a refresh the user or an event asks for
 //   and the read after the pause ends all happen at once.
-// - Work that is the profile's own (the fetch of automatic pull) waits the profile's interval. It does not run while
+// - Work on the profile's schedule (automatic pull and provider checks) waits the profile's interval. It does not run while
 //   the profile turns it off or pauses, beside a command the user started, while a turn runs or on a hidden page.
 //
 // Nothing here slows what the user starts. The local Git status and the pull request watch are not here at all: the
@@ -123,12 +123,19 @@ export function useProbeInterval(queryKey: QueryKey, ownMs: number): number | fa
 }
 
 /**
- * Repeats `task` on the profile's Git fetch interval while the component is mounted and `on` holds, as
+ * Repeats `task` on the chosen profile interval while the component is mounted and `on` holds, as
  * `repeatWhileIdle` does: `free` says whether nothing the user started runs in the component. What runs as the
  * component mounts is the caller's own; this only repeats it, and not at all until the first schedule arrives.
  */
-export function useGitFetchRepeat(task: () => Promise<unknown>, on: boolean, free: () => boolean): void {
-  const everyMs = probeEvery(useBackgroundSchedule(), "git_fetch", false);
+export function useBackgroundRepeat(
+  probe: "git_fetch" | "health_check",
+  task: () => Promise<unknown>,
+  on: boolean,
+  free: () => boolean,
+  minimumSeconds = 0,
+): void {
+  const profile = probeEvery(useBackgroundSchedule(), probe, false);
+  const everyMs = profile === false ? false : Math.max(profile, minimumSeconds * 1000);
   const latest = useRef({ task, free });
   useEffect(() => {
     latest.current = { task, free };

@@ -9,6 +9,8 @@ export type QueuedEntry<F = unknown> = {
   id: string;
   text: string;
   files: F[];
+  /** Explicitly submitted in the local composer. Never set by prompt retries. */
+  shell?: true;
   /** Why the last try to send it failed. */
   error?: string;
 };
@@ -32,6 +34,8 @@ export type QueueAction<F = unknown> =
   | { type: "resume" }
   /** The entry leaves the queue to be sent. */
   | { type: "take"; id: string }
+  /** A private command refused before execution because the server started another turn. */
+  | { type: "defer"; entry: QueuedEntry<F> }
   /** It could not be sent: back to the front, with the reason. */
   | { type: "restore"; entry: QueuedEntry<F>; error: string }
   | { type: "edit"; id: string; held: HeldDraft<F> }
@@ -81,6 +85,8 @@ export function queueReducer<F>(state: QueueState<F>, action: QueueAction<F>): Q
         paused: false,
         entries: state.entries.map((entry) => (entry.error === undefined ? entry : { ...entry, error: undefined })),
       };
+    case "defer":
+      return { ...state, entries: [action.entry, ...state.entries] };
     case "restore":
       return { ...state, entries: [{ ...action.entry, error: action.error }, ...state.entries], paused: true };
     case "edit":
@@ -94,7 +100,14 @@ export function queueReducer<F>(state: QueueState<F>, action: QueueAction<F>): Q
         ...state,
         editing: null,
         entries: state.entries.map((entry) =>
-          entry.id === id ? { id, text: action.text, files: action.files } : entry,
+          entry.id === id
+            ? {
+                id,
+                text: action.text,
+                files: action.files,
+                ...(entry.shell && action.text.startsWith("!") ? { shell: true as const } : {}),
+              }
+            : entry,
         ),
       };
     }

@@ -18,19 +18,27 @@ pub struct Tui {
 /// Starts `command` in a terminal named `agent`, so its scrollback comes back when the session's agent starts again.
 /// Claude Code gets the agent session id `resume`, or a new one, so a restart and the chat adapter resume it.
 pub fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
+    start_named(command, launch, cwd, resume, events, "agent")
+}
+
+/// Each window session owns an independent process, even when two use the same directory.
+pub fn start_window(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
+    start_named(command, launch, cwd, resume, events, &format!("agent-window-{}", new_uuid()))
+}
+fn start_named(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>, name: &str) -> Result<Tui, String> {
     let Some(program) = command.first() else {
         return Err("The terminal agent command is empty.".into());
     };
     let env = super::secrets(&launch.env)?;
     if !is_claude(program) {
-        return Ok(Tui { terminal: terminal::spawn(cwd, "agent", Some(command), &env, true)? });
+        return Ok(Tui { terminal: terminal::spawn(cwd, name, Some(command), &env, name == "agent")? });
     }
     let session = if resume.is_empty() { new_uuid() } else { resume.to_string() };
     // `--resume` refuses an id Claude Code has no transcript for: one whose TUI exited before its first prompt.
     let resumed = claude_transcript(launch.var("CLAUDE_CONFIG_DIR"), &session).is_some_and(|transcript| transcript.is_file());
     let mut argv = command.to_vec();
     argv.extend([if resumed { "--resume" } else { "--session-id" }.to_string(), session.clone()]);
-    let tui = Tui { terminal: terminal::spawn(cwd, "agent", Some(&argv), &env, true)? };
+    let tui = Tui { terminal: terminal::spawn(cwd, name, Some(&argv), &env, name == "agent")? };
     let _ = events.try_send(Event::Started { private: false, agent_session: session, resumed, version: String::new() });
     Ok(tui)
 }
@@ -65,6 +73,10 @@ fn new_uuid() -> String {
 }
 
 impl Tui {
+    pub fn terminal(&self) -> Arc<Terminal> {
+        self.terminal.clone()
+    }
+
     /// Types the prompt's text into the TUI, as a bracketed paste when the TUI asked for one, and presses Enter.
     pub fn prompt(&self, blocks: &[Value]) -> Result<(String, Option<Tokens>), String> {
         let text = blocks.iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n");

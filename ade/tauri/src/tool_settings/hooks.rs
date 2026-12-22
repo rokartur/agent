@@ -102,10 +102,13 @@ fn wildcard(pattern: &str, text: &str) -> bool {
 
 /// The CLI's `checked` rules for one `before_tool` entry.
 pub fn hook_error(matches: &str, command: &str) -> Option<String> {
-    let Some((tool, pattern)) = parse_rule(matches) else { return Some(format!("\"{matches}\" is not Tool or Tool(pattern).")) };
-    if command.trim().is_empty() {
-        return Some("Enter the command to run.".into());
-    }
+    rule_error(matches).or_else(|| command.trim().is_empty().then(|| "Enter the command to run.".into()))
+}
+
+pub(super) fn rule_error(matches: &str) -> Option<String> {
+    let Some((tool, pattern)) = parse_rule(matches) else {
+        return Some(format!("\"{matches}\" is not Tool or Tool(pattern)."));
+    };
     if pattern.is_some() && !SUBJECT_TOOLS.iter().any(|name| wildcard(tool, name)) {
         return Some(format!("\"{matches}\" has a pattern, which only {} take; name the tool alone.", SUBJECT_TOOLS.join(", ")));
     }
@@ -268,6 +271,5 @@ pub fn save_lsp(settings: &mut Map<String, Value>, language: &str, server: Optio
 pub fn save_edit_hooks(project: &Path, text: &str) -> Result<(), String> {
     rules_of(text).map_err(|error| format!("edit-hooks.json: {error}. Nothing was saved."))?;
     let path = project.join(".agents/edit-hooks.json");
-    let text = if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") };
-    files::write(&path, files::Kind::Project, &text)
+    files::write(&path, files::Kind::Project, text)
 }

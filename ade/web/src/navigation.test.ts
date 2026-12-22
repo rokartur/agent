@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { clampWidth, destination, initialSession, rememberSession, visit, type Visits } from "./navigation";
+import { clampWidth, destination, initialSession, isScratch, rememberSession, visit, type Visits } from "./navigation";
 
 test("back skips a removed session, navigation trims forward history and duplicate clicks add nothing", () => {
   const trail: Visits = { path: [null, "one", "removed", "two", "three"], at: 3 };
@@ -49,4 +49,13 @@ test("the selected session wins over a newer terminal message after a restart", 
   };
   expect(initialSession([side, source, main], broken)).toBe("source");
   expect(() => rememberSession(source, broken)).not.toThrow();
+});
+
+test("a promoted Scratch folder is a project on both desktop path formats", () => {
+  for (const root of ["/home/test/.agents/app/scratch", String.raw`C:\Users\test\.agents\app\scratch`]) {
+    const sep = root.includes("/") ? "/" : "\\";
+    expect(isScratch({ project: root })).toBe(true);
+    expect(isScratch({ project: root + sep })).toBe(true);
+    expect(isScratch({ project: root + sep + "thread" })).toBe(false);
+  }
 });

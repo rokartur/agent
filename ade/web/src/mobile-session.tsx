@@ -13,7 +13,7 @@ import { RenameDialog, homeView, rowsOf, STATUS_LABELS, useHomeView } from "./mo
 import { isOfflinePath, offlineName, type Queued } from "./mobile-offline";
 import { back, go, useScreen } from "./mobile-routes";
 import { runtime, useIsPrivate, useKnown, useLocalDraft, useOutbox, useStaleAt } from "./mobile-runtime";
-import { PRIVATE_ATTACHMENTS } from "./mobile-transport";
+import { canOperate, offers, PRIVATE_ATTACHMENTS, TERMINAL } from "./mobile-transport";
 import { StaleNote, copyText } from "./mobile-ui";
 import { TabContent } from "./tab-content";
 
@@ -155,6 +155,7 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
           <DialogBody>
             <div className="m-sheet-actions">
               <MenuAction
+                disabled={!known?.client.scopes.includes(TERMINAL) || !offers(known, "terminal_open")}
                 icon="square-terminal"
                 label="Terminal"
                 run={() => go({ name: "terminal", id })}
@@ -166,7 +167,13 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
                 run={() => go({ name: "prs", project: info?.project ?? null })}
                 close={setMenu}
               />
-              <MenuAction icon="pencil" label="Rename" run={() => setRenaming(true)} close={setMenu} />
+              <MenuAction
+                disabled={!canOperate(known, "rename_session")}
+                icon="pencil"
+                label="Rename"
+                run={() => setRenaming(true)}
+                close={setMenu}
+              />
               <MenuAction
                 icon="copy"
                 label="Copy session reference"
@@ -180,7 +187,13 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
                 }
                 close={setMenu}
               />
-              <MenuAction icon="archive" label="Archive" run={() => void archive()} close={setMenu} />
+              <MenuAction
+                disabled={!canOperate(known, "file_sessions")}
+                icon="archive"
+                label="Archive"
+                run={() => void archive()}
+                close={setMenu}
+              />
             </div>
           </DialogBody>
         </DialogPopup>
@@ -191,11 +204,13 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
 }
 
 function MenuAction({
+  disabled,
   icon,
   label,
   run,
   close,
 }: {
+  disabled?: boolean;
   icon: Parameters<typeof Icon>[0]["name"];
   label: string;
   run: () => void;
@@ -205,6 +220,7 @@ function MenuAction({
     <button
       type="button"
       className="m-sheet-action"
+      disabled={disabled}
       onClick={() => {
         close(false);
         run();

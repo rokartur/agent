@@ -14,8 +14,9 @@
 // everywhere.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { connect, createServer, type Server } from "node:net";
-import { networkInterfaces, userInfo } from "node:os";
+import { connect, createServer } from "node:net";
+import { relay, otherAddress } from "./machine-loopback";
+import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "@playwright/test";
@@ -243,54 +244,6 @@ function realListener() {
   }
 }
 
-/** A local IPv4 address other than loopback that can open a connection to 127.0.0.1. */
-async function otherAddress(): Promise<string | null> {
-  const probe = createServer((socket) => socket.destroy());
-  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-  const port = (probe.address() as { port: number }).port;
-  const candidates = Object.values(networkInterfaces())
-    .flat()
-    .filter((address) => address && address.family === "IPv4" && !address.internal)
-    .map((address) => address!.address);
-  let found: string | null = null;
-  for (const localAddress of candidates) {
-    const reached = await new Promise<boolean>((done) => {
-      const socket = connect({ host: "127.0.0.1", port, localAddress });
-      socket.setTimeout(500, () => done(false));
-      socket.once("connect", () => done(true)).once("error", () => done(false));
-      socket.once("close", () => socket.destroy());
-    });
-    if (reached) {
-      found = localAddress;
-      break;
-    }
-  }
-  probe.close();
-  return found;
-}
-
-/** Listens on loopback at `from` and passes each connection to 127.0.0.1:`to` from `source`. */
-function relay(from: number, to: number, source: string) {
-  const servers: Server[] = [];
-  for (const host of ["127.0.0.1", "::1"]) {
-    const server = createServer((inbound) => {
-      const outbound = connect({ host: "127.0.0.1", port: to, localAddress: source });
-      const end = () => {
-        inbound.destroy();
-        outbound.destroy();
-      };
-      inbound.on("error", end).on("close", end);
-      outbound.on("error", end).on("close", end);
-      inbound.pipe(outbound);
-      outbound.pipe(inbound);
-    });
-    server.on("error", () => {});
-    server.listen(from, host);
-    servers.push(server);
-  }
-  return () => servers.forEach((server) => server.close());
-}
-
 type Sshd = { port: number; dir: string; restart: (newKey: boolean) => Promise<void>; stop: () => void };
 
 /** An `sshd` of the test on 127.0.0.1: one authorized key, no forwarding, every command run inside `box`. */
@@ -437,7 +390,10 @@ test("the list is two local files: changes are checked, written for the CLI, and
   expect(settings(home)).toMatchObject({ environments: ["mini", "studio"], from_a_newer_agent: { kept: true } });
   if (process.platform !== "win32") expect(statSync(join(home, ".agents", "settings.json")).mode & 0o777).toBe(0o600);
 
-  expect(await refused(app, "environment_default", { name: "ghost" })).toContain("not one of your environments");
+  expect(await refused(app, "environment_default", { name: "ghost" })).toContain(
+    "ghost is not one of your environments. The default is unchanged.",
+  );
+  expect(settings(home).default_environment).toBe("mini");
   await call(app, "environment_default", { name: "auto" });
   expect(settings(home).default_environment).toBe("auto");
   await call(app, "environment_default", { name: "studio" });
@@ -516,6 +472,58 @@ test.describe("on a simulated tailnet", () => {
     cleanup.splice(0).forEach((stop) => stop());
     // The developer's own listener is as it was: same pid, or as absent as before.
     expect(realListener()).toBe(before);
+  });
+
+  test("host shortcut shows offline computers and cycle skips them before confirmation", async ({ launch }) => {
+    const here = machine(
+      newHome(),
+      "laptop",
+      await freePort(),
+      [{ name: "localhost" }, { name: "mini", online: false }],
+      { environments: ["mini"] },
+    );
+    started.push(here);
+    const project = join(here.home, "project");
+    mkdirSync(project);
+    seedIndex(here.home, [{ id: "local", title: "Local work", cwd: project, updated: 1, command: ["agent", "serve"] }]);
+    mkdirSync(join(here.home, ".agents", "app"), { recursive: true });
+    writeFileSync(
+      join(here.home, ".agents", "app", "keybindings.json"),
+      JSON.stringify([{ key: "mod+shift+u", command: "composer.cycleHost" }]),
+    );
+    const { page, quit } = await launch(here.home, { PATH: here.path });
+    const chat = page.getByTestId("chat");
+    await expect(chat).toHaveAttribute("data-thread", "local");
+    const field = chat.getByRole("textbox", { name: "Message", exact: true });
+    await field.fill("/env mini");
+    await field.press("Enter");
+    await expect(chat.getByText(/mini is offline/)).toBeVisible({ timeout: 30000 });
+    await expect(chat).toHaveAttribute("data-thread", "local");
+    await field.fill("");
+    await page.keyboard.press("ControlOrMeta+Shift+h");
+    const dialog = page.getByRole("dialog", { name: "Start a session on" });
+    const offline = dialog.getByRole("button", { name: /mini/ });
+    await expect(offline).toContainText("Offline", { timeout: 30000 });
+    await expect(offline).toBeDisabled();
+    await offline.evaluate((button: HTMLButtonElement) => button.click());
+    await expect(dialog).toBeVisible();
+    await expect(chat).toHaveAttribute("data-thread", "local");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+Shift+KeyU");
+    await expect(dialog.getByRole("button", { name: /localhost/ })).toBeFocused({ timeout: 30000 });
+    await expect(offline).toBeDisabled();
+    await expect(chat).toHaveAttribute("data-thread", "local");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(chat).not.toHaveAttribute("data-thread", "local");
+    const session = await chat.getAttribute("data-thread");
+    const sessions = await call<{ id: string; command: string[]; project: string }[]>(page, "sessions");
+    expect(sessions.find((row) => row.id === session)).toMatchObject({
+      command: ["agent", "serve", "--on", "localhost"],
+      project,
+    });
+    await quit();
   });
 
   test("this computer accepts sessions only after a confirmed plan, and stops for good when access is taken back", async ({
@@ -613,6 +621,67 @@ test.describe("on a simulated tailnet", () => {
     // Tailscale was only read: no verb that changes it or publishes anything was run.
     const verbs = new Set(lines(join(here.state, "tailscale.calls")).map((line) => line.split(" ")[0]));
     expect([...verbs].sort()).toEqual(["status"]);
+    await quit();
+  });
+
+  test("HOST-07: SSH prompts separately for a password and a verification code, cancellation clears the fields", async ({
+    launch,
+  }) => {
+    const here = machine(newHome(), "laptop", await freePort());
+    started.push(here);
+    seedIndex(here.home, [{ id: "a", title: "A", cwd: here.home, updated: 1, command: [] }]);
+    // A fake client uses OpenSSH's real askpass interface, no credentials or remote connections.
+    script(
+      join(here.bin, "ssh"),
+      `#!/bin/sh
+[ "$1" = "-G" ] && exit 0
+case "$*" in *"-- tester@box.invalid sh") ;; *) exit 255;; esac
+password=$("$SSH_ASKPASS" "Fixture password") || exit 255
+[ -n "$password" ] || exit 255
+code=$("$SSH_ASKPASS" "Fixture verification code") || exit 255
+[ -n "$code" ] && [ "$password" != "$code" ] || exit 255
+echo agent-env:os=Linux
+echo agent-env:arch=aarch64
+`,
+    );
+    const { page, quit } = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "" }, { inheritEnv: false });
+    await openEnvironments(page);
+    await expect(page.getByText(/^Checked /)).toBeVisible({ timeout: 30000 });
+    await page.getByRole("button", { name: "Add environment" }).click();
+    const add = page.getByRole("dialog", { name: "Add environment" });
+    await add.getByRole("tab", { name: "SSH" }).click();
+    await add.getByLabel("Host or SSH alias").fill("tester@box.invalid");
+    await add.getByRole("button", { name: "Add and check" }).click();
+    const dialog = page.getByRole("dialog", { name: "Check tester@box.invalid" });
+    const pass = dialog.getByLabel("Fixture password", { exact: true });
+    const code = dialog.getByLabel("Fixture verification code", { exact: true });
+    const send = dialog.getByRole("button", { name: "Send", exact: true });
+    const done = dialog.getByRole("button", { name: "Done", exact: true });
+    const example = "sample-" + Date.now();
+    const next = example + "-second";
+    for (const cancel of [true, false]) {
+      await expect(pass).toHaveAttribute("type", "password");
+      await expect(pass).toHaveValue("");
+      await pass.fill(example);
+      await send.click();
+      await expect(code).toHaveAttribute("type", "password");
+      await expect(code).toHaveValue("");
+      await code.fill(next);
+      if (cancel) {
+        await dialog.getByRole("button", { name: "Decline" }).click();
+        await expect(dialog.getByRole("alert")).toBeVisible();
+        await done.click();
+        await manage(page, "tester@box.invalid", "Check");
+      } else {
+        await send.click();
+        await expect(dialog.getByRole("status")).toContainText("Linux aarch64");
+        await done.click();
+      }
+    }
+    for (const job of await call<{ job: string }[]>(page, "environment_jobs")) {
+      const events = await call<JobEvent[]>(page, "environment_job_events", { job: job.job, after: 0 });
+      expect(JSON.stringify(events)).not.toContain(example);
+    }
     await quit();
   });
 
@@ -752,6 +821,45 @@ test.describe("on a simulated tailnet", () => {
     );
     expect(readFileSync(join(box.home, ".agents", "tailnet.log"), "utf8")).not.toContain("Refused");
 
+    // Auto considers a remote host only after a session there has used this project.
+    await call(app, "environment_default", { name: "auto" });
+    const place = () =>
+      call<{ name: string; considered: { name: string; skipped: string }[] }>(app, "environment_place", {
+        cwd: project,
+      });
+    const weight = (weight: number) => call(app, "environment_weight", { id: "localhost", weight });
+    await weight(100);
+    const before = await place();
+    expect(before.name).toBe("local");
+    expect(before.considered).toContainEqual(
+      expect.objectContaining({ name: "localhost", skipped: "has no session in this folder yet" }),
+    );
+    const journal = join(box.home, ".agents", "sessions");
+    mkdirSync(journal, { recursive: true });
+    writeFileSync(
+      join(journal, "previous.jsonl"),
+      [
+        { type: "session", id: "previous", cwd: project },
+        { type: "message", message: { role: "user", content: [{ type: "text", text: "Earlier work" }] } },
+      ]
+        .map((line) => JSON.stringify(line) + "\n")
+        .join(""),
+    );
+    expect((await place()).name).toBe("localhost");
+    for (const value of [50, 25, 0]) {
+      await weight(value);
+      expect((await place()).name).toBe("local");
+    }
+    await weight(50);
+    // HOST-01: an active remote host is still eligible. Local wins ties only when the owner allows it.
+    const remoteOnly = app.getByRole("switch", { name: "Remote only" });
+    await remoteOnly.click();
+    await expect(remoteOnly).toBeChecked();
+    const remoteChoice = await place();
+    expect(remoteChoice.name).toBe("localhost");
+    expect(remoteChoice.considered.some((entry) => entry.name === "local")).toBe(false);
+    await call(app, "environment_default", { name: "local" });
+
     // The command for a session there comes from Rust, and the picker offers the host.
     expect(await call<string[]>(app, "environment_launch", { id: "localhost" })).toEqual([
       "agent",
@@ -767,6 +875,7 @@ test.describe("on a simulated tailnet", () => {
     await app.keyboard.press("Enter");
     const picker = app.getByRole("dialog", { name: "Start a session on" });
     await expect(picker.getByRole("button", { name: /localhost/ })).toContainText("Ready", { timeout: 30_000 });
+    await expect(picker.getByRole("button", { name: /This computer/ })).toBeDisabled();
     await picker.getByRole("button", { name: /localhost/ }).click();
     await expect(picker).toHaveCount(0);
     await expect(chat).not.toHaveAttribute("data-thread", "local");
@@ -822,4 +931,137 @@ test.describe("on a simulated tailnet", () => {
     await delay(100);
     await quit();
   });
+});
+
+test("PKEY-17: /env keeps the current host, adds by name and forgets only on two deliberate D presses", async ({
+  launch,
+}) => {
+  test.skip(!mac, "This test supplies macOS command substitutes");
+  const here = machine(newHome(), "laptop", await freePort(), [{ name: "localhost" }], {
+    environments: ["mini"],
+    from_a_newer_agent: { kept: true },
+  });
+  const project = join(here.home, "project");
+  mkdirSync(project);
+  seedIndex(here.home, [{ id: "here", title: "Here", cwd: project, updated: 1, command: ["agent", "serve"] }]);
+  const { page, quit } = await launch(here.home, { PATH: here.path });
+  try {
+    const chat = page.getByTestId("chat");
+    await expect(chat).toHaveAttribute("data-thread", "here");
+    const field = chat.getByRole("textbox", { name: "Message", exact: true });
+    await field.fill("/env ");
+    await field.press("Enter");
+    const window = page.getByRole("dialog", { name: "Start a session on" });
+    const local = window.getByRole("button", { name: /This computer/ });
+    const add = window.getByRole("button", { name: "Add environment" });
+    await expect(add).toBeEnabled({ timeout: 30000 });
+    await expect(local).toBeFocused();
+    await expect(local).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect(window).toBeVisible();
+    await expect(chat).toHaveAttribute("data-thread", "here");
+    await page.keyboard.press("ArrowDown");
+    const peer = window.getByRole("button", { name: /localhost/ });
+    await expect(peer).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    const mini = window.getByRole("button", { name: /mini/ });
+    await expect(mini).toBeFocused();
+    await expect(mini).toBeDisabled();
+    await page.keyboard.press("ArrowDown");
+    await expect(add).toBeFocused();
+    await page.keyboard.press("Enter");
+    const name = window.getByRole("textbox", { name: "Tailscale name" });
+    await expect(name).toBeFocused();
+    await name.fill("cancelled");
+    await page.keyboard.press("Escape");
+    await expect(add).toBeVisible();
+    expect(settings(here.home).environments).toEqual(["mini"]);
+    await add.press("Enter");
+    await name.fill("orchard");
+    await name.press("Enter");
+    const saved = window.getByRole("button", { name: /orchard/ });
+    await expect(saved).toBeFocused();
+    expect(settings(here.home).environments).toEqual(["mini", "orchard"]);
+    await call(page, "environment_describe", { id: "orchard", label: "Apple grove", icon: "desktop" });
+    await page.keyboard.press("d");
+    const confirmation = window.getByRole("status").filter({ hasText: "Press D again to forget orchard" });
+    await expect(confirmation).toBeVisible();
+    await saved.dispatchEvent("keydown", { key: "d", code: "KeyD", repeat: true });
+    await page.keyboard.press("ArrowUp");
+    await expect(confirmation).toHaveCount(0);
+    await page.keyboard.press("ArrowDown");
+    await expect(saved).toBeFocused();
+    await page.keyboard.press("d");
+    await expect(confirmation).toBeVisible();
+    expect(settings(here.home).environments).toEqual(["mini", "orchard"]);
+    await page.keyboard.press("d");
+    await expect.poll(() => settings(here.home).environments).toEqual(["mini"]);
+    expect(settings(here.home).from_a_newer_agent).toEqual({ kept: true });
+    const restored = await call<View>(page, "environment_save", { name: "orchard" });
+    expect(restored.hosts.find((host) => host.id === "orchard")?.label).toBe("Apple grove");
+    await expect(local).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(peer).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(window).toHaveCount(0);
+    await expect(chat).not.toHaveAttribute("data-thread", "here");
+    const sessions = await call<{ id: string; command: string[] }[]>(page, "sessions");
+    const active = await chat.getAttribute("data-thread");
+    expect(sessions.find((s) => s.id === active)?.command).toEqual(["agent", "serve", "--on", "localhost"]);
+    // The simulated peer has no listener. Check the source stored for the new session.
+    const handoff = await call<HandoffView>(page, "environment_handoff", { session: active });
+    expect(handoff.source).toBe("localhost");
+  } finally {
+    await quit();
+    reap(here);
+  }
+});
+
+test("HOST-01: Remote only requires stopped listeners and never falls back to local", async ({ launch }) => {
+  test.skip(!mac, "This test supplies macOS command substitutes");
+  const home = newHome();
+  const here = machine(home, "laptop", await freePort(), [{ name: "mini", online: false }], {
+    environments: ["mini"],
+    default_environment: "mini",
+    from_newer_cli: true,
+  });
+  const written = settings(home);
+  const { page, quit } = await launch(home, { PATH: here.path });
+  expect((await call<View>(page, "environments_view")).remote_only).toBe(false);
+  await call(page, "client_access_enable", { enabled: true });
+  expect(await refused(page, "environment_remote_only", { enabled: true })).toContain("Turn off client access");
+  await call(page, "client_access_enable", { enabled: false });
+  await openEnvironments(page);
+  const remote = page.getByRole("switch", { name: "Remote only" });
+  await expect(remote).not.toBeChecked();
+  await remote.click();
+  await expect(remote).toBeChecked();
+  expect(json(join(home, ".agents", "app", "environments.json")).remote_only).toBe(true);
+  expect(await refused(page, "environment_launch", { id: "local" })).toContain("Remote only");
+  expect(await refused(page, "environment_place", { cwd: home })).toContain("Remote only");
+  expect(await refused(page, "start_in_worktree", { project: home, consent: null, prHead: null })).toContain(
+    "Remote only",
+  );
+  expect(await refused(page, "start_session_on_branch", { source: "missing", branch: "main" })).toContain(
+    "Remote only",
+  );
+  expect(await refused(page, "start_session", { command: [], cwd: home })).toContain("Remote only");
+  expect(await refused(page, "environment_plan", { action: { kind: "service_install", id: "local" } })).toContain(
+    "Remote only",
+  );
+  expect(await refused(page, "client_access_enable", { enabled: true })).toContain("Remote only");
+  expect(await call(page, "environment_launch", { id: "mini" })).toEqual(["agent", "serve", "--on", "mini"]);
+  await call(page, "environment_balancing", { enabled: true });
+  expect(await refused(page, "environment_place", { cwd: home })).toContain("Remote only");
+  await remote.click();
+  await expect(remote).not.toBeChecked();
+  expect(await call(page, "environment_launch", { id: "local" })).toEqual(["agent", "serve"]);
+  // The host refresh also updates presence in environments.json. It must not restore a previous choice.
+  for (const enabled of [true, false, true, false]) {
+    await Promise.all([call(page, "environments_refresh"), call(page, "environment_remote_only", { enabled })]);
+    expect((await call<View>(page, "environments_view")).remote_only).toBe(enabled);
+    expect(json(join(home, ".agents", "app", "environments.json")).remote_only).toBe(enabled);
+  }
+  expect(settings(home)).toEqual(written);
+  await quit();
 });

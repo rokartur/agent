@@ -621,3 +621,34 @@ test("SECURITY: a custom frontend's frame cannot call the app, even with the key
   await front(page, "a");
   await app.quit();
 });
+
+test("WIN-13: a stalled frame offers retry and the bundled frontend still has the draft", async ({ launch }) => {
+  const home = desktopHome();
+  const root = join(home, "checkout");
+  mkdirSync(root);
+  let release!: (html: string) => void;
+  const stalled = new Promise<string>((resolve) => {
+    release = resolve;
+  });
+  const server = await devServer({ root, keys: join(home, "keys"), page: () => stalled });
+  try {
+    const app = await launch(home, FAST);
+    const { page } = app;
+    await front(page, "a");
+    await composer(page).fill("a draft behind a stalled frame");
+    const initial = await use(page, server.origin);
+    const status = layer(page).getByRole("status");
+    await expect(status).toContainText("Still waiting for the custom frontend to load.", SOON);
+    await status.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(async () => (await frontendState(page)).generation).toBe(initial.generation + 1);
+    await expect(status).toHaveCount(0);
+    await layer(page).getByRole("button", { name: "Use bundled frontend" }).click();
+    await expect(layer(page)).toHaveCount(0);
+    await expect(composer(page)).toHaveValue("a draft behind a stalled frame");
+    expect(savedFrontend(home)).toBeNull();
+    await app.quit();
+  } finally {
+    release(frontendPage("late response"));
+    await server.stop();
+  }
+});

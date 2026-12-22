@@ -5,6 +5,8 @@
 // webhook receiver is a server of this test on 127.0.0.1, sessions are seeded records, and the only agent that runs
 // is the app's own stand-in (`--fake-agent`). Nothing outside the test's home is read or written, and nothing is
 // sent beyond this computer.
+import { QUIET } from "./diagnostics-env";
+import { spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
@@ -13,7 +15,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView, PairingTicket_Serialize } from "../src/client-access-bindings";
 import type { ExternalMcpView } from "../src/external-mcp-bindings";
-import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
+import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
 
 /** The page's entry in the settings navigation (`settings-sections.ts`, id `access`). */
 const PAGE = "Sharing & access";
@@ -278,6 +280,12 @@ test("the endpoint is there only while client access is on, and tells an app how
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home);
 
+  const mcp = (...args: string[]) =>
+    spawnSync(process.env.ADE_APP!, ["mcp", "url", ...args], {
+      env: { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, "tmp"), PATH: process.env.PATH },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
   const before = await view(app.page);
   expect(before).toMatchObject({ problem: "", pending: [], scopes: [READ, OPERATE] });
   expect(before.webhooks).toMatchObject({ enabled: false, origins: [], subscriptions: [] });
@@ -303,6 +311,15 @@ test("the endpoint is there only while client access is on, and tells an app how
   const on = (await invoke(app.page, "client_access_enable", { enabled: true })) as ClientAccessView;
   expect(on.running).toBe(true);
   const origin = on.local;
+  if (process.platform !== "win32") {
+    const plain = mcp();
+    expect(plain.status, plain.stderr).toBe(0);
+    expect(plain.stdout.trim()).toBe(origin + "/mcp");
+    const result = mcp("--json");
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ url: origin + "/mcp", connect: false });
+    expect(mcp("--unknown").status).toBe(2);
+  }
   await expect(section).toContainText(`${origin}/mcp`);
 
   // Discovery: where the endpoint is, who signs a client in, and that only a public client with S256 is taken.
@@ -363,6 +380,11 @@ test("the endpoint is there only while client access is on, and tells an app how
   // Client access off: the endpoint is gone with its port.
   await invoke(app.page, "client_access_enable", { enabled: false });
   expect(await listening(LOCAL, on.port), "the port is closed").toBe(false);
+  if (process.platform !== "win32") {
+    const off = mcp("--json");
+    expect(off.status).toBe(1);
+    expect(off.stdout).toBe("");
+  }
   await expect(section).not.toContainText("MCP URL");
   await app.quit();
 });
@@ -528,8 +550,63 @@ test("an app signs in with the owner's answer in the window, reads what it was g
   });
   expect(operate.status).toBe(403);
 
+  // The bridge uses the test client's own OAuth grant and the same scope checks as HTTP.
+  const bridge = (args: string[], input = "") => {
+    const result = spawnSync(process.env.ADE_APP!, args, {
+      env: {
+        HOME: home,
+        CFFIXED_USER_HOME: home,
+        TMPDIR: join(home, "tmp"),
+        PATH: process.env.PATH,
+        AGENT_ACP_MCP_ENDPOINT: on.local + "/mcp",
+        AGENT_ACP_MCP_AUTHORIZATION: "Bearer " + token,
+        AGENT_ACP_MCP_TOOL_EXPOSURE: "deferred-proxy",
+      },
+      input,
+      encoding: "utf8",
+      timeout: 12_000,
+    });
+    expect((result.stdout + result.stderr).includes(token)).toBe(false);
+    return result;
+  };
+  const requests = [
+    {
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Fixture", version: "1" } },
+    },
+    { method: "notifications/initialized" },
+    { id: 2, method: "tools/list" },
+    {
+      id: 3,
+      method: "tools/call",
+      params: { name: "tool_call", arguments: { name: "agent_thread_list", arguments: {} } },
+    },
+  ];
+  const output = bridge(
+    ["acp-mcp-bridge"],
+    requests.map((r) => JSON.stringify({ jsonrpc: "2.0", ...r })).join("\n") + "\n",
+  );
+  expect(output.status, output.stderr).toBe(0);
+  const responses = output.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(responses.map((r) => r.id)).toEqual([1, 2, 3]);
+  expect(responses[1].result.tools.map((t: { name: string }) => t.name)).toEqual(["tool_search", "tool_call"]);
+  expect(JSON.stringify(responses[2].result)).toContain("Shared work");
+  expect(output.stdout).not.toContain("Private work");
+  const once = ["acp-mcp-call", "agent_thread_list", "{}"];
+  const listedOnce = bridge(once);
+  expect(listedOnce.status, listedOnce.stderr).toBe(0);
+  expect(listedOnce.stdout).toContain("Shared work");
+  expect(listedOnce.stdout).not.toContain("Private work");
+
   // The owner revokes it where every client is listed: it stops at its next call, and says why.
   await invoke(app.page, "client_access_revoke", { id: paired[0]!.id });
+  const revoked = bridge(once);
+  expect(revoked.status).toBe(1);
+  expect(revoked.stdout).toBe("");
   const after = await rpcRaw(on.port, token, "tools/list");
   expect([after.status, at(after.json, "error", "code")]).toEqual([401, "revoked"]);
   await expect(section).toContainText("No app is connected.");
@@ -625,6 +702,18 @@ test("the wizard hands an app the address and a one-time code that signs in one 
   expect(signedIn.scope).toBe(`${READ} ${OPERATE}`);
   const listed = await toolNames(on.port, signedIn.token);
   expect(listed).toContain("agent_thread_send");
+  const localOnly = /^(?:agent_)?(?:delegate_task$|request_secret$|html_render$|preview_|device_)/;
+  expect(listed.filter((name) => localOnly.test(name))).toEqual([]);
+  for (const name of ["delegate_task", "request_secret", "html_render", "preview_open", "device_list"]) {
+    const search = await tool(on.port, signedIn.token, "tool_search", { query: name });
+    expect(search.refused).toBe(false);
+    expect((search.value.tools as { name: string }[]).filter((entry) => localOnly.test(entry.name))).toEqual([]);
+    const denied = await rpc(on.port, signedIn.token, "tools/call", {
+      name: "tool_call",
+      arguments: { name, arguments: {} },
+    });
+    expect(denied.error?.code).toBe(-32602);
+  }
   await expect(wizard, "the wizard stops showing a code that was used").not.toContainText(code);
   await expect(wizard).toContainText("This code no longer works");
 
@@ -799,4 +888,127 @@ test("an app that may operate runs a turn through its tools and follows it by po
 
   await hooks.close();
   await app.quit();
+});
+
+async function operator(page: Page, label: string) {
+  const on = (await invoke(page, "client_access_enable", { enabled: true })) as ClientAccessView;
+  const made = (await invoke(page, "external_mcp_pair", {
+    label,
+    scopes: [READ, OPERATE],
+    address: null,
+  })) as PairingTicket_Serialize;
+  const asked = await askToSignIn(on.port, label);
+  const approved = await decide(on.port, { request: asked.request, decision: "approve", code: made.code });
+  expect(approved.status, approved.text).toBe(200);
+  const { token } = await exchange(on.port, asked.clientId, at(approved.json, "result", "redirect") as string);
+  return { on, token };
+}
+
+test("BAR-65: agent default, device edit and reload keep distinct layouts", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: [] }]);
+  const { page, quit } = await launch(home);
+  try {
+    const { on, token } = await operator(page, "E2E Layout");
+    const layout = {
+      top: ["title:wrap", "time"],
+      middle: ["projectIcon", "projectName"],
+      bottom: ["agents"],
+      hidden: ["environment", "branch", "terminals", "subagents", "pullRequest", "issues"],
+    };
+    expect((await tool(on.port, token, "t3_theme_set", { sidebarRowLayout: { hidden: ["title"] } })).refused).toBe(
+      true,
+    );
+    const saved = await tool(on.port, token, "t3_theme_set", { sidebarRowLayout: layout });
+    expect(saved.value).toMatchObject({ sidebarRowLayout: layout });
+    const row = page.locator('[data-session="work"]');
+    await expect(row.locator('[data-row-line="top"] .sb-title')).toHaveText("Work");
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
+    const editor = page.getByTestId("sidebar-row-layout");
+    await editor.locator("summary").click();
+    await editor.getByLabel("Title · Line").selectOption("bottom");
+    await expect(editor.locator("fieldset")).toBeEnabled();
+    await expect
+      .poll(
+        async () =>
+          ((await invoke(page, "sidebar_views_state")) as { prefs: { sidebarRowLayout: { bottom: string[] } } }).prefs
+            .sidebarRowLayout.bottom,
+      )
+      .toContain("title:wrap");
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(row.locator('[data-row-line="bottom"] .sb-title')).toHaveText("Work");
+    expect((await tool(on.port, token, "t3_theme_read")).value.sidebarRowLayout).toEqual(layout);
+  } finally {
+    await quit();
+  }
+});
+
+test("OPS-12: feedback stays local until reviewed, with optional scrubbed conversation", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: [] }]);
+  const fakeKey = "sk-fake-0123456789abcdefghijklmnopqrstuv";
+  seedSession(home, "work", [
+    { seq: 1, at: 1000, event: { type: "user", text: "Orchard request " + fakeKey, attachments: [] } },
+    { seq: 2, at: 1001, event: { type: "turn_start" } },
+    { seq: 3, at: 1002, event: { type: "turn_end", stop_reason: "end_turn", tokens: null } },
+  ]);
+  const { page, quit } = await launch(home, QUIET);
+  try {
+    await page.locator('[data-session="work"]').first().click();
+    const { on, token } = await operator(page, "E2E Feedback");
+    const report = {
+      threadId: "work",
+      kind: "bug",
+      subject: "general",
+      expected: "Orchard response",
+      actual: "No answer " + fakeKey,
+      turns: 1,
+    };
+    const path = join(home, ".agents", "app", "feedback", "reports.json");
+    expect((await tool(on.port, token, "agent_feedback", report)).refused).toBe(true);
+    const result = await tool(on.port, token, "agent_feedback", { ...report, userRequested: true });
+    expect(result.value).toMatchObject({ status: "awaiting_approval" });
+    const card = page.locator("[data-feedback-request]");
+    await expect(card).toContainText("Orchard response");
+    await expect(card).not.toContainText(fakeKey);
+    await expect(card).not.toContainText("Orchard request");
+    await card.getByRole("switch", { name: "Include the conversation" }).click();
+    await expect(card).toContainText("Orchard request");
+    await expect(card).not.toContainText(fakeKey);
+    expect(existsSync(path)).toBe(false);
+    await invoke(page, "feedback_set_mode", { mode: "auto" });
+    const automatic = await tool(on.port, token, "agent_feedback", { ...report, expected: "Automatic example" });
+    expect(automatic.value).toMatchObject({ status: "saved" });
+    const beforeApproval = readFileSync(path, "utf8");
+    expect(beforeApproval).toContain("Automatic example");
+    expect(beforeApproval).not.toContain("Orchard request");
+    expect(beforeApproval).not.toContain("Orchard response");
+    expect(beforeApproval).not.toContain(fakeKey);
+    await card.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(card).toHaveAttribute("data-status", "saved");
+    const stored = readFileSync(path, "utf8");
+    expect(stored).toContain("Orchard request");
+    expect(stored).not.toContain(fakeKey);
+    await card.locator(":scope > summary").click();
+    await expect(card.getByRole("button", { name: "Open issue tracker" })).toBeVisible();
+    await invoke(page, "feedback_set_mode", { mode: "off" });
+    expect((await tool(on.port, token, "agent_feedback", { ...report, userRequested: true })).refused).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe(stored);
+    await invoke(page, "feedback_set_mode", { mode: "on-request" });
+  } finally {
+    await quit();
+  }
+  const list = spawnSync(process.env.ADE_APP!, ["feedback", "list", "--json"], {
+    env: { ...process.env, ...QUIET, HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home },
+    encoding: "utf8",
+    timeout: 60000,
+  });
+  expect(list.status, list.stderr).toBe(0);
+  expect(JSON.parse(list.stdout)).toHaveLength(2);
+  expect(list.stdout).not.toContain(fakeKey);
 });

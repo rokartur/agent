@@ -165,7 +165,7 @@ Próbki symbolizowałem symbolami CEF przez `atos` (`tools/symbolicate.py`). Bin
 
 1. „the app quits cleanly 2.5 s after a fresh profile's window opens” (×3): kod 0 i brak watchdoga przy zamknięciu w oknie czasu, w którym padały przebiegi. Pod skokami obciążenia może zawieść jak inne testy, i to jest objaw, a nie wada testu.
 2. „a network service that exits 7 s into teardown is waited for, and the app exits with 0”: budżet obejmuje czekanie na usługę sieciową, a wyjście poniżej 10 s jest poprawne.
-3. „CEF's watchdog ends the app 10 s into teardown while it still waits for its network service”: kod 2, komunikat watchdoga, teardown 9–11 s. Ten test opisuje obecne zachowanie CEF. Jeśli CEF wyłączy albo wydłuży watchdoga, test się zmieni i trzeba będzie wrócić do tej diagnozy.
+3. „a network service that never exits holds the app for 10 s at most”: kod 2 i komunikat watchdoga albo, gdy obciążona maszyna spóźni jego wątek (runner GitHuba), kod 0 po zabiciu usługi przez Chromium; teardown 9–13 s. Ten test opisuje obecne zachowanie CEF. Jeśli CEF wyłączy albo wydłuży watchdoga, test się zmieni i trzeba będzie wrócić do tej diagnozy.
 
 Wyniki na nav16, z niezmienionym `app.ts`:
 

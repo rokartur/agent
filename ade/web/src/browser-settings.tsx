@@ -6,6 +6,7 @@
 // BrowserZoomSetting, BrowserAppearanceSetting) and settingsSearch.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import { Button } from "@rokartur/ui/button";
+import { Switch } from "@rokartur/ui/switch";
 import { Input } from "@rokartur/ui/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import {
@@ -58,6 +59,7 @@ import {
   SettingsSection,
 } from "./settings-layout";
 import type { SettingsSectionDefinition } from "./settings-sections";
+import { RecordingControls } from "./browser-recording-bar";
 import { ConfirmDialog } from "./tool-settings-layout";
 
 export const BROWSER_SECTION = "browser";
@@ -94,6 +96,17 @@ export function browserSettingsSection(): SettingsSectionDefinition {
     after: "threads",
     search: [
       { id: PROFILES_ROW, title: msg("Browser profiles"), searchTerms: [msg("Browsing")] },
+      {
+        id: "browser-floating-preview",
+        title: msg("Floating browser preview"),
+        searchTerms: [msg("Picture-in-Picture agent pages")],
+      },
+      {
+        id: "browser-recording",
+        title: msg("Tab recording"),
+        searchTerms: [msg("Frames per second"), msg("Clicks"), msg("Browser shortcuts"), msg("Cursor")],
+      },
+      { id: "browser-open-links", title: msg("Open links in"), searchTerms: [msg("terminal system built-in")] },
       { id: "browser-default-profile", title: msg("Default browser profile"), targetId: PROFILES_ROW },
       {
         id: SEARCH_ENGINE_ROW,
@@ -179,6 +192,9 @@ function DraftInput({
 export function BrowserSettings({ readOnly }: { readOnly: boolean }) {
   const t = useTranslation();
   const preferences = useBrowserPreferences();
+  const previewTitle = useId();
+  const recordingTitle = useId();
+  const linksTitle = useId();
   const engineTitle = useId();
   const customTitle = useId();
   const customStatus = useId();
@@ -201,6 +217,69 @@ export function BrowserSettings({ readOnly }: { readOnly: boolean }) {
     <SettingsSection id="browser" title={t("Browsing")}>
       <SettingsGroup>
         <BrowserProfilesSetting readOnly={readOnly} />
+        <SettingsRow
+          id="browser-floating-preview"
+          title={t("Floating browser preview")}
+          titleId={previewTitle}
+          description={t("Show pages opened by the agent over the conversation. Turn off to use the browser panel.")}
+          reset={
+            !preferences.browserAutoShowFloatingPreview && !readOnly ? (
+              <SettingResetButton
+                label={t("Reset floating browser preview")}
+                onReset={() => browserPreferences.reset(["browserAutoShowFloatingPreview"])}
+              />
+            ) : undefined
+          }
+          control={guard(
+            previewTitle,
+            <Switch
+              aria-labelledby={previewTitle}
+              checked={preferences.browserAutoShowFloatingPreview}
+              onCheckedChange={(value) => browserPreferences.set({ browserAutoShowFloatingPreview: value })}
+            />,
+          )}
+        />
+        <SettingsRow
+          id="browser-recording"
+          title={t("Tab recording")}
+          titleId={recordingTitle}
+          description={t("Choose the target frame rate and overlays for recordings saved in Downloads.")}
+          control={guard(recordingTitle, <RecordingControls />)}
+        />
+        <SettingsRow
+          id="browser-open-links"
+          title={t("Open links in")}
+          titleId={linksTitle}
+          description={t("Where to open web links from the terminal.")}
+          reset={
+            preferences.openLinksIn !== DEFAULT_BROWSER_PREFERENCES.openLinksIn && !readOnly ? (
+              <SettingResetButton
+                label={t("Reset open links in to default")}
+                onReset={() => browserPreferences.reset(["openLinksIn"])}
+              />
+            ) : undefined
+          }
+          control={guard(
+            linksTitle,
+            <SelectRoot
+              label={t("Open links in")}
+              options={[
+                { value: "system", label: t("System browser") },
+                { value: "builtin", label: t("Built-in browser") },
+              ]}
+              value={preferences.openLinksIn}
+              onValueChange={(value) => {
+                if (value === "system" || value === "builtin") browserPreferences.set({ openLinksIn: value });
+              }}
+            >
+              <SelectLabel className="sr-only" />
+              <SelectControl>
+                <SelectTrigger />
+                <SelectPopup />
+              </SelectControl>
+            </SelectRoot>,
+          )}
+        />
         <SettingsRow
           id={SEARCH_ENGINE_ROW}
           title={t("Search engine")}

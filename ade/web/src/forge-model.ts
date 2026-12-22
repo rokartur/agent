@@ -67,8 +67,42 @@ export function viewOf(
     search: filter.text ?? "",
     author: filter.author ?? "",
     label: filter.label ?? "",
-    group: filter.group ?? (group === "review" ? "" : group),
+    group: kind === "pull_requests" ? (filter.group ?? "") : "",
+    grouping: kind === "pull_requests" ? group : "review",
     sort,
+  };
+}
+
+/** Restore only filters the destination list can offer. Older views used the
+ * same field for group-by and the review filter, which have disjoint values. */
+export function restoreView(view: ForgeView, rows: ForgeRow[]) {
+  const dropped: string[] = [];
+  const keep = (name: string, value: string, valid: boolean) => {
+    if (!value || valid) return value;
+    dropped.push(name);
+    return "";
+  };
+  const legacy = !view.grouping && ["author", "none", "review"].includes(view.group);
+  const grouping = legacy ? view.group : (view.grouping ?? "");
+  return {
+    author: keep(
+      "author",
+      view.author,
+      rows.some((row) => row.author === view.author),
+    ),
+    label: keep(
+      "label",
+      view.label,
+      rows.some((row) => row.labels.includes(view.label)),
+    ),
+    group: keep(
+      "review status",
+      legacy ? "" : view.group,
+      view.kind === "pull_requests" && GROUPS.includes(view.group),
+    ),
+    grouping: (keep("grouping", grouping, ["review", "author", "none"].includes(grouping)) as Grouping) || "review",
+    sort: (keep("sorting", view.sort, ["updated", "number", "title"].includes(view.sort)) as Sorting) || "updated",
+    dropped,
   };
 }
 

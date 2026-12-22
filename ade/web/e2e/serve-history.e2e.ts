@@ -127,6 +127,10 @@ test("Ctrl+R opens /history without replacing the unsent draft on Escape and arr
   const filter = panel.getByRole("searchbox", { name: "Filter choices" });
   await input(page).press("Control+r");
   await expect(filter).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(panel.locator("pre")).toContainText("Project ·");
+  await page.keyboard.press("Shift+Tab");
+  await expect(panel.locator("pre")).toContainText("Global ·");
   await filter.fill("Bartlett");
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
@@ -239,4 +243,33 @@ test("KEY-05, KEY-09, KEY-15: multiline and Unicode edits stay in the draft and 
   await expect(field).toHaveValue("żałb");
   expect(server.history()).toEqual(before);
   expect(shared.model.requests).toHaveLength(1);
+});
+
+test("PKEY-19: the terminal rewinds to the chosen prompt without sending another turn", async ({ shared }) => {
+  const { server } = await openSource(shared);
+  const terminal = server.terminal;
+  shared.model.replies.push({ text: "Second answer." }, { text: "Third answer." });
+  for (const [index, prompt] of ["Second question.", "Third question."].entries()) {
+    terminal.prompt(prompt);
+    await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(index + 2);
+  }
+  // The first Esc dismisses the suggested next prompt, which the fixture answers with its title.
+  await expect.poll(() => terminal.screen().split("⏺ Third answer.").at(-1)).toContain("❯ Shared window");
+  terminal.key("Esc");
+  await expect.poll(() => terminal.screen().split("❯ Shared window").at(-1)).toContain("❯ Ask, /command");
+  terminal.key("Esc");
+  await expect.poll(terminal.screen).toContain("Press Esc again to rewind");
+  terminal.key("Esc");
+  await expect.poll(terminal.screen).toContain("pick this prompt");
+  const start = terminal.screen().length;
+  terminal.key("Up");
+  terminal.key("Up");
+  terminal.key("Down");
+  terminal.key("Enter");
+  const output = () => terminal.screen().slice(start);
+  await expect.poll(output).toContain("Restore code and conversation");
+  terminal.key("Enter");
+  await expect.poll(output).toContain("Rewound the conversation.");
+  expect(output()).toContain("❯ Second question.");
+  expect(shared.model.requests).toHaveLength(3);
 });

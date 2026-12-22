@@ -5,6 +5,8 @@ const compactQuery = "(max-width: 767.98px)";
 const sidebarSize = "agent:sidebar-width";
 const sidebarOpen = "agent:sidebar-open";
 const WIDTH = 256;
+// T3 Code's sidebar collapses after dragging through three quarters of its minimum width.
+export const COLLAPSE_WIDTH = WIDTH / 4;
 const readCompact = () => matchMedia(compactQuery).matches;
 
 function subscribeCompact(onChange: () => void) {
@@ -23,7 +25,8 @@ export function useSidePanel() {
   const [desktop, showDesktop] = useState(() => localStorage.getItem(sidebarOpen) !== "false");
   const [mobile, showMobile] = useState(false);
   const [width, resize] = useState(() => clampWidth(Number(localStorage.getItem(sidebarSize)), innerWidth));
-  const shown = compact ? mobile : desktop;
+  const [preview, previewDesktop] = useState<boolean>();
+  const shown = compact ? mobile : (preview ?? desktop);
   const toggle = () => {
     if (compact) showMobile(!mobile);
     else {
@@ -37,12 +40,12 @@ export function useSidePanel() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [compact]);
-  const setWidth = (value: number, commit = true) => {
+  const setWidth = useCallback((value: number, commit = true) => {
     const next = clampWidth(value, innerWidth);
     resize(next);
     if (commit) localStorage.setItem(sidebarSize, String(next));
-  };
-  return { shown, compact, toggle, closeMobile: () => showMobile(false), width, setWidth };
+  }, []);
+  return { shown, compact, previewDesktop, toggle, closeMobile: () => showMobile(false), width, setWidth };
 }
 
 export type SidePanel = ReturnType<typeof useSidePanel>;
@@ -122,6 +125,8 @@ export function useVisits(list: SessionInfo[] | undefined) {
   return { session, open, back: step(back, -1), forward: step(forward, 1) };
 }
 
-export function isScratch(session: SessionInfo) {
-  return /[\\/]\.agents[\\/]app[\\/]scratch(?:[\\/][^\\/]+)?[\\/]?$/.test(session.project);
+// Scratch threads share the parent as their project. A child folder becomes
+// its own project after Turn into project, even though its path stays put.
+export function isScratch(session: Pick<SessionInfo, "project">) {
+  return /[\\/]\.agents[\\/]app[\\/]scratch[\\/]?$/.test(session.project);
 }

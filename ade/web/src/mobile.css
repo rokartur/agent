@@ -567,7 +567,12 @@ body {
   font: inherit;
   text-align: left;
 }
-.m-sheet-action:active {
+.m-sheet-action:disabled,
+.m-fab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.m-sheet-action:active:not(:disabled) {
   background: var(--color-surface-pressed);
 }
 @media (max-width: 599px) {

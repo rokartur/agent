@@ -100,7 +100,7 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
         >
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-sm font-medium">{ask.title}</span>
-            <span className="text-xs text-secondary">{ask.detail}</span>
+            <span className="text-xs wrap-anywhere whitespace-pre-wrap text-secondary">{ask.detail}</span>
           </span>
           <Button variant="primary" disabled={state.busy} onClick={() => void state.confirm()}>
             Confirm

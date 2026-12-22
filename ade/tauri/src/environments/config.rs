@@ -234,6 +234,9 @@ pub struct Device {
     /// New sessions pick a host by weight and load.
     #[serde(default)]
     pub balancing: bool,
+    /// Never pick the local host as a fallback for new desktop Agent sessions.
+    #[serde(default)]
+    pub remote_only: bool,
     #[serde(default)]
     pub hosts: BTreeMap<String, HostRecord>,
     #[serde(flatten)]

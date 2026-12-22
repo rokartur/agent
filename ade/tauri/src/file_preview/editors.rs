@@ -82,15 +82,26 @@ pub struct Env {
     pub fake: Option<PathBuf>,
 }
 
+#[cfg(any(windows, test))]
+fn windows_desktop(session: Option<u32>, shell_present: bool) -> bool {
+    session != Some(0) && shell_present
+}
+
 #[cfg(windows)]
 fn desktop_ready() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ProcessIdToSessionId(process: u32, session: *mut u32) -> i32;
+    }
     #[link(name = "user32")]
     unsafe extern "system" {
         fn GetShellWindow() -> *mut std::ffi::c_void;
     }
-    // SAFETY: this parameterless query returns a borrowed HWND or null.
-    // It is neither dereferenced nor closed here.
-    unsafe { !GetShellWindow().is_null() }
+    // Session 0 runs services. Starting Explorer there may succeed but cannot show a window.
+    let mut session = 0;
+    // SAFETY: the output is a writable DWORD. GetShellWindow returns a borrowed HWND or null.
+    let ok = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+    windows_desktop((ok != 0).then_some(session), unsafe { !GetShellWindow().is_null() })
 }
 
 #[cfg(not(windows))]
@@ -350,7 +361,16 @@ pub enum Manager {
     Files,
 }
 
+/// Recheck on each launch. The list cached by the picker can predate the end of a desktop session.
+pub fn check_file_manager_session(env: &Env) -> Result<(), String> {
+    if env.os == "windows" && !env.graphical {
+        return Err("no-desktop-session: File Explorer cannot open because Agent runs outside the Windows desktop session.".into());
+    }
+    Ok(())
+}
+
 pub fn file_manager(env: &Env, disk: &dyn Disk) -> Option<Manager> {
+    check_file_manager_session(env).ok()?;
     if let Some(fake) = &env.fake {
         return disk.is_file(&fake.join("file-manager")).then_some(match env.os.as_str() {
             "macos" => Manager::Finder,
@@ -360,7 +380,7 @@ pub fn file_manager(env: &Env, disk: &dyn Disk) -> Option<Manager> {
     }
     match env.os.as_str() {
         "macos" => Some(Manager::Finder),
-        "windows" => env.graphical.then_some(Manager::FileExplorer),
+        "windows" => Some(Manager::FileExplorer),
         // xdg-open without a graphical session fails silently, so it is not offered.
         _ => (env.graphical && on_path("xdg-open", env, disk).is_some()).then_some(Manager::Files),
     }
@@ -622,6 +642,16 @@ mod tests {
         assert_eq!(resolve(find("zed").unwrap(), &fake, &disk), Some("/tmp/fake/zed".into()));
         assert_eq!(file_manager(&fake, &disk), Some(Manager::Finder));
         assert_eq!(manager_launch(&fake, Path::new("/w/a.rs"), false, true).args, ["--reveal", "/w/a.rs"]);
+    }
+
+    #[test]
+    fn explorer_needs_an_interactive_session_even_if_the_program_is_installed() {
+        let disk = FakeDisk::with(&["/tmp/fake/file-manager"]);
+        for (session, shell, available) in [(Some(0), true, false), (Some(1), false, false), (Some(1), true, true), (None, false, false), (None, true, true)] {
+            let env = Env { graphical: windows_desktop(session, shell), fake: Some("/tmp/fake".into()), ..env("windows") };
+            assert_eq!(file_manager(&env, &disk), available.then_some(Manager::FileExplorer));
+            assert_eq!(check_file_manager_session(&env).is_ok(), available);
+        }
     }
 
     #[test]

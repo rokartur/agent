@@ -1,0 +1,128 @@
+// The blocks of the thread details card in the saved order. Neighbors of one group share a section; each block moves by
+// the grip in its left gutter, dragged or with the arrow keys. Ported from T3 Code (ThreadDetailsBlocks.tsx at
+// 146d4b69), with the browser's own drag. Copyright (c) 2026 T3 Tools Inc. MIT license in
+// public/licenses/t3-code-MIT.txt.
+import { useRef, useState, type ReactNode } from "react";
+import { Glyph } from "./thread-details-section";
+import { items as labels, moveItem, type Item } from "./thread-details-prefs";
+
+type Group = "workspace" | "versionControl";
+const GROUP: Partial<Record<Item, Group>> = {
+  environment: "workspace",
+  workspace: "workspace",
+  openIn: "workspace",
+  scripts: "workspace",
+  branch: "versionControl",
+  gitActions: "versionControl",
+  repositories: "versionControl",
+  changes: "versionControl",
+};
+
+/** Runs of neighbors that share a section. */
+export function runsOf(shown: readonly Item[]) {
+  const runs: { group?: Group; items: Item[] }[] = [];
+  for (const item of shown) {
+    const group = GROUP[item];
+    const last = runs.at(-1);
+    if (last && group && last.group === group) last.items.push(item);
+    else runs.push({ group, items: [item] });
+  }
+  return runs;
+}
+
+export function DetailsBlocks({
+  order,
+  shown,
+  render,
+  reorder,
+}: {
+  order: Item[];
+  shown: Item[];
+  render: (item: Item) => ReactNode;
+  reorder: (next: Item[]) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const [dragged, setDragged] = useState<Item | null>(null);
+  const [over, setOver] = useState<Item | null>(null);
+  const end = () => {
+    setDragged(null);
+    setOver(null);
+  };
+  /** Moves past the next block that shows something. */
+  const step = (item: Item, by: -1 | 1) => {
+    const blocks = [...(list.current?.querySelectorAll<HTMLElement>("[data-details-item]") ?? [])]
+      .filter((block) => block.getClientRects().length > 0)
+      .map((block) => block.dataset.detailsItem as Item);
+    const next = blocks[blocks.indexOf(item) + by];
+    if (!next) return;
+    reorder(moveItem(order, item, next));
+    // The block may land in another section, which builds its grip anew.
+    requestAnimationFrame(() =>
+      list.current?.querySelector<HTMLElement>(`[data-details-item="${item}"] > .thread-details-grip`)?.focus(),
+    );
+  };
+  const runs = runsOf(shown);
+  return (
+    <div ref={list} className="contents">
+      {runs.map((run, index) => {
+        const name = run.group ?? run.items[0]!;
+        const nth = runs.slice(0, index).filter((other) => run.group && other.group === run.group).length;
+        return (
+          <div key={`${name}-${nth}`} className="thread-details-unit">
+            <div className={run.group && "thread-details-group"}>
+              {run.items.map((item) => (
+                <div
+                  key={item}
+                  data-details-item={item}
+                  data-single={!run.group}
+                  data-dragging={dragged === item || undefined}
+                  data-drop={
+                    dragged && over === item && dragged !== item
+                      ? order.indexOf(dragged) < order.indexOf(item)
+                        ? "after"
+                        : "before"
+                      : undefined
+                  }
+                  className="thread-details-item"
+                  onDragOver={(event) => {
+                    if (!dragged) return;
+                    event.preventDefault();
+                    if (over !== item) setOver(item);
+                  }}
+                  onDrop={(event) => {
+                    if (!dragged) return;
+                    event.preventDefault();
+                    if (dragged !== item) reorder(moveItem(order, dragged, item));
+                    end();
+                  }}
+                >
+                  <button
+                    type="button"
+                    draggable
+                    className="thread-details-grip"
+                    aria-label={`Move ${labels[item]} in the card`}
+                    onDragStart={(event) => {
+                      setDragged(item);
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", labels[item]);
+                    }}
+                    onDragEnd={end}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      step(item, event.key === "ArrowUp" ? -1 : 1);
+                    }}
+                  >
+                    <Glyph name="grip-vertical" className="size-3" />
+                  </button>
+                  <div data-details-block>{render(item)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

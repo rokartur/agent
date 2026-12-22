@@ -131,7 +131,8 @@ pub fn parse(typed: &str, default: &Value) -> Option<Value> {
 /// ACP's `McpServer` for `name` and what was typed for it: an http server for a URL, else a command line split on
 /// whitespace.
 pub fn mcp_server(name: &str, target: &str) -> Result<Value, String> {
-    if name.is_empty() || target.is_empty() {
+    crate::agents::mcp::check_reserved(name)?;
+    if name.trim().is_empty() || target.trim().is_empty() {
         return Err("An MCP server needs a name and a command or URL.".into());
     }
     if target.starts_with("http://") || target.starts_with("https://") {

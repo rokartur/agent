@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use super::secret;
 
 pub const DIR: &str = "client-access-uploads";
+pub const LOCAL_FILE_BYTES: u64 = 2 << 30;
+pub const REMOTE_FILE_BYTES: u64 = 50 << 20;
 pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_PER_CLIENT: usize = 32;
@@ -113,20 +115,30 @@ impl Uploads {
 
     /// Starts an upload of `size` bytes named `name`, for a prompt of `session`.
     pub fn create(&self, client: &str, session: &str, name: &str, size: u64, now: u64) -> Result<Status, Refusal> {
+        self.create_bounded(client, session, name, size, now, MAX_FILE_BYTES)
+    }
+
+    /// The caller determines the limit from the authenticated route. Never accept a client-supplied maximum.
+    pub fn create_bounded(&self, client: &str, session: &str, name: &str, size: u64, now: u64, limit: u64) -> Result<Status, Refusal> {
         let name = file_name(name).ok_or(Refusal::Name)?;
+        let max_files = if limit == MAX_FILE_BYTES { MAX_PER_CLIENT } else { 100 };
+        let quota = MAX_CLIENT_BYTES.max(limit);
+        let limit = if ade_core::prompt::is_image(&name) { limit.min(10 << 20) } else { limit };
         if size == 0 {
             return Err(Refusal::TooLarge("An empty file cannot be attached.".into()));
         }
-        if size > MAX_FILE_BYTES {
-            return Err(Refusal::TooLarge(format!("A file is at most {} MB.", MAX_FILE_BYTES / (1024 * 1024))));
+        if size > limit {
+            return Err(Refusal::TooLarge(format!("A file is at most {} MB.", limit / (1024 * 1024))));
         }
         let mut entries = self.entries.lock().unwrap();
-        let (waiting, bytes) = entries.values().filter(|entry| entry.meta.client == client).fold((0usize, 0u64), |(waiting, bytes), entry| (waiting + 1, bytes + entry.meta.size));
-        if waiting >= MAX_PER_CLIENT {
-            return Err(Refusal::TooMany(format!("{MAX_PER_CLIENT} files are waiting to be sent. Send or remove one first.")));
+        let (waiting, bytes) = entries.values().filter(|entry| entry.meta.client == client).fold((0usize, 0u64), |(waiting, bytes), entry| (waiting + 1, bytes.saturating_add(entry.meta.size)));
+
+        if waiting >= max_files {
+            return Err(Refusal::TooMany(format!("{max_files} files are waiting to be sent. Send or remove one first.")));
         }
-        if bytes + size > MAX_CLIENT_BYTES {
-            return Err(Refusal::TooMany(format!("The files waiting to be sent may take {} MB in all. Send or remove one first.", MAX_CLIENT_BYTES / (1024 * 1024))));
+
+        if bytes.saturating_add(size) > quota {
+            return Err(Refusal::TooMany(format!("The files waiting to be sent may take {} MB in all. Send or remove one first.", quota / (1024 * 1024))));
         }
         let id = secret::id().map_err(Refusal::Failed)?;
         let meta = Meta { client: client.to_string(), session: session.to_string(), name, size, created: now };

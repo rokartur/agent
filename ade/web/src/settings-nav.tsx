@@ -49,6 +49,7 @@ export function useNarrowSettings() {
 }
 
 export interface SettingsNavProps {
+  readonly mcpErrors?: number;
   readonly groups: readonly SettingsNavGroup[];
   readonly sections: readonly SettingsSectionMeta[];
   /** The rows the search knows. */
@@ -68,7 +69,7 @@ export function SettingsNav(props: SettingsNavProps) {
   );
 }
 
-function Navigation({ groups, sections, items, current, open }: SettingsNavProps) {
+function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: SettingsNavProps) {
   const t = useTranslation();
   const narrow = useNarrowSettings();
   const [query, setQuery] = useState("");
@@ -311,6 +312,18 @@ function Navigation({ groups, sections, items, current, open }: SettingsNavProps
               >
                 <SettingsIcon name="search" />
               </button>
+              {mcpErrors > 0 && groups.some((group) => group.sections.some((section) => section.id === "tools")) && (
+                <button
+                  type="button"
+                  className="settings-nav-item bg-danger/10 text-danger"
+                  aria-label="Review MCP errors"
+                  title="Review MCP errors"
+                  onClick={() => open("tools", "tools-mcp")}
+                >
+                  <span aria-hidden="true">!</span>
+                  {!narrow && <span>MCP errors ({mcpErrors})</span>}
+                </button>
+              )}
               {groups.map((group, index) => (
                 <div key={group.heading} className="settings-nav-group">
                   <h3

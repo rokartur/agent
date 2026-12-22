@@ -24,9 +24,28 @@ pub const LOG_DIR: &str = "worktree-logs";
 pub struct Control {
     cancelled: Arc<AtomicBool>,
     limit: Option<Duration>,
+    review_only: bool,
+    skip_automatic_setup: bool,
 }
 
 impl Control {
+    pub(super) fn layout_allowed(&self) -> bool {
+        !self.review_only && !self.skip_automatic_setup && !self.is_cancelled()
+    }
+    pub(super) fn cancellation(&self) -> &AtomicBool {
+        &self.cancelled
+    }
+
+    /// A pull request may contain untrusted code. Keep cancellation, never inherit setup or shared files.
+    pub fn for_review(&self) -> Self {
+        Self { review_only: true, ..self.clone() }
+    }
+
+    /// Restrict only T3 automatic actions. ADE's separately confirmed setup stays available.
+    pub fn without_automatic_setup(&self) -> Self {
+        Self { skip_automatic_setup: true, ..self.clone() }
+    }
+
     /// The script is stopped after `limit` instead of the default quarter hour.
     pub fn with_limit(limit: Duration) -> Control {
         Control { limit: Some(limit), ..Control::default() }
@@ -284,7 +303,7 @@ fn nothing_made() -> Stop {
 
 /// Removes the worktree and branch this job made. With `check`, only when nothing in it is unseen work: uncommitted
 /// files or commits, which the setup script may have written. Err says what stays.
-fn undo(worktree: &Worktree, cleanup: Option<&str>, check: bool) -> Result<(), String> {
+pub(super) fn undo(worktree: &Worktree, cleanup: Option<&str>, check: bool) -> Result<(), String> {
     if worktree.path.symlink_metadata().is_ok() {
         if check {
             let risk = at_risk(worktree)?;
@@ -360,6 +379,33 @@ fn run_setup_script(script: &str, repo: &Path, path: &Path, control: &Control, l
     Ended { failure: Some(Failure { stage, message, exit_code: code, signal, timed_out: streamed.timed_out, cancelled: streamed.cancelled, tail: streamed.tail, log: None }) }
 }
 
+/// Read both files from the exact commit being checked out, never from the user's working tree.
+fn sparse_patterns(repo: &Path, base: &str) -> Result<Option<Vec<u8>>, String> {
+    let config = git_raw(repo, &["cat-file", "blob", &format!("{base}:t3.json")])?;
+    if !config.status.success() {
+        return Ok(None);
+    }
+    let Ok(config) = serde_json::from_slice::<Value>(&config.stdout) else { return Ok(None) };
+    let Some(file) = config["worktreeSparsePatternsPath"].as_str() else { return Ok(None) };
+    let key = file.trim_start_matches("./");
+    if key.is_empty() || key.starts_with('/') || key.split('/').any(|part| part == "..") {
+        return Err("worktreeSparsePatternsPath must name a file inside the repository.".into());
+    }
+    let patterns = git_raw(repo, &["cat-file", "blob", &format!("{base}:{key}")])?;
+    if !patterns.status.success() {
+        return Err(format!("t3.json names the sparse-checkout pattern file {file}, which is not a file in {base}."));
+    }
+    Ok(Some(patterns.stdout))
+}
+
+fn apply_patterns(path: &Path, patterns: &[u8]) -> Result<(), String> {
+    let output = super::run(git_command(path, &["sparse-checkout", "set", "--no-cone", "--stdin"]), Some(patterns), LOCAL_LIMIT)?;
+    if !output.status.success() {
+        return Err(format!("Sparse checkout requires Git 2.35 or later. {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(())
+}
+
 /// The creation of `creation`, stage by stage: `emit` hears each, `log` keeps the script's output, `control` stops it.
 /// Mechanic 21 as `create` has it, with a rollback: a failure after `worktree add`, and a cancellation, remove the
 /// worktree and branch this call made. A rollback that would lose work (the script wrote files) keeps them and says so.
@@ -379,7 +425,11 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
     }
     let setup = &project.scripts.setup;
     // Before `worktree add`: a broken approvals file must not leave a half-made worktree.
-    let run_setup = will_run(root, repo, setup, consent).map_err(|error| failed(Stage::Validate, error))?;
+    let restricted = control.skip_automatic_setup && project.automatic_setup;
+    if restricted {
+        emit(Event::Warning { stage: Stage::Setup, text: "Skipped automatic project setup because this session does not have Full access.".into() });
+    }
+    let run_setup = !restricted && !control.review_only && will_run(root, repo, setup, consent).map_err(|error| failed(Stage::Validate, error))?;
     if !run_setup && !setup.is_empty() && consent.is_some_and(|seen| seen != setup) {
         emit(Event::Warning { stage: Stage::Setup, text: "The setup script changed after you approved it, so it does not run. Approve the new text to run it.".into() });
     }
@@ -394,40 +444,79 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         }
     }
     let base = git(repo, &["rev-parse", "--verify", "--end-of-options", &format!("{start_from}^{{commit}}")]).map_err(|error| failed(Stage::Validate, error))?;
+    let patterns = if control.review_only || !project.worktree.sparse.is_empty() { None } else { sparse_patterns(repo, &base).map_err(|error| failed(Stage::Validate, error))? };
     emit(Event::Step { text: format!("Creating {branch}") });
     let worktree = Worktree { repo: repo.to_path_buf(), path: path.to_path_buf(), branch: branch.clone(), base: base.clone(), start_from: start_from.to_string() };
+    let custom_layout = if control.review_only { None } else { custom::checked(root, repo, layers, custom::CREATE).map_err(|why| failed(Stage::Validate, why))? };
+    if let Some(text) = custom_layout.as_deref() {
+        if control.skip_automatic_setup {
+            return Err(failed(Stage::Validate, "Project layout commands require Full access.".into()));
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| failed(Stage::Worktree, err.to_string()))?;
+        }
+        let result = custom::execute(text, repo, path, &branch, start_from, ".", Some(&control.cancelled));
+        if let Err(why) = custom::validate(&worktree) {
+            return Err(failed(Stage::Worktree, format!("{} {why} Nothing unverified was deleted.", result.err().unwrap_or_default())));
+        }
+        if let Err(why) = result {
+            return Err(failed(
+                Stage::Worktree,
+                match undo(&worktree, None, true) {
+                    Ok(()) => why,
+                    Err(note) => format!("{why} {note}"),
+                },
+            ));
+        }
+    }
     let made: Result<(), (Stage, String)> = (|| {
         // Two sessions made at once (shift-click on models) fail on git's config lock without this.
         let _writing = writing();
         let target = path.to_string_lossy();
         let sparse = &project.worktree.sparse;
-        if sparse.is_empty() {
-            git(repo, &["worktree", "add", "-b", &branch, &target, &base]).map_err(|error| (Stage::Worktree, error))?;
+        if custom_layout.is_some() { /* The project already created and checked out this worktree. */
+        } else if sparse.is_empty() && patterns.is_none() {
+            #[cfg(target_os = "macos")]
+            let cloned = !control.review_only && fast::allowed(root, layers) && fast::add(root, &worktree).map_err(|error| (Stage::Worktree, error))?;
+            #[cfg(not(target_os = "macos"))]
+            let cloned = false;
+            if cloned {
+                emit(Event::Step { text: "Created worktree from an APFS copy-on-write checkout".into() });
+            } else {
+                git(repo, &["worktree", "add", "-b", &branch, &target, &base]).map_err(|error| (Stage::Worktree, error))?;
+            }
         } else {
             git(repo, &["worktree", "add", "--no-checkout", "-b", &branch, &target, &base]).map_err(|error| (Stage::Worktree, error))?;
-            let mut set = vec!["sparse-checkout", "set", "--cone", "--end-of-options"];
-            set.extend(sparse.iter().map(String::as_str));
-            git(path, &set).map_err(|error| (Stage::Worktree, error))?;
+            if let Some(patterns) = &patterns {
+                apply_patterns(path, patterns).map_err(|error| (Stage::Worktree, error))?;
+            } else {
+                let mut set = vec!["sparse-checkout", "set", "--cone", "--end-of-options"];
+                set.extend(sparse.iter().map(String::as_str));
+                git(path, &set).map_err(|error| (Stage::Worktree, error))?;
+            }
             // `set` checks out nothing in a worktree added without its files.
             git(path, &["read-tree", "-mu", "HEAD"]).map_err(|error| (Stage::Worktree, error))?;
         }
         git(repo, &["config", &format!("branch.{branch}.{BASE_KEY}"), &base]).map_err(|error| (Stage::Worktree, error))?;
         git(repo, &["config", &format!("branch.{branch}.{START_KEY}"), start_from]).map_err(|error| (Stage::Worktree, error))?;
+        if control.review_only {
+            return Ok(());
+        }
         share(repo, path, &project.worktree.shared).map_err(|error| (Stage::Link, error))
     })()
-    .and_then(|()| copy_included(repo, path).map_err(|error| (Stage::Copy, error)));
+    .and_then(|()| if control.review_only { Ok(()) } else { copy_included(repo, path).map_err(|error| (Stage::Copy, error)) });
     if let Err((stage, message)) = made {
         // Only this job has touched the folder so far: nothing in it is anybody's work.
         return Err(failed(
             stage,
-            match undo(&worktree, None, false) {
+            match undo(&worktree, None, custom_layout.is_some()) {
                 Ok(()) => format!("{message}\nThe worktree and branch were removed; nothing is left behind. Fix the cause and try again."),
                 Err(why) => format!("{message}\nThe worktree could not be removed ({why}); it stays at {}.", path.display()),
             },
         ));
     }
     if control.is_cancelled() {
-        return Err(Stop::Cancelled(match undo(&worktree, None, false) {
+        return Err(Stop::Cancelled(match undo(&worktree, None, custom_layout.is_some()) {
             Ok(()) => Cancelled { rolled_back: true, kept_at: None, note: "Cancelled. The new worktree and branch were removed.".into() },
             Err(why) => Cancelled { rolled_back: false, kept_at: Some(path.to_string_lossy().into_owned()), note: format!("Cancelled, but the worktree stays: {why}") },
         }));
@@ -437,7 +526,7 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
         Submodules::Init => Some(&["submodule", "update", "--init"][..]),
         Submodules::Recursive => Some(&["submodule", "update", "--init", "--recursive"][..]),
     };
-    if let Some(update) = submodules {
+    if let Some(update) = submodules.filter(|_| !control.review_only) {
         emit(Event::Step { text: "Checking out the submodules".into() });
         // The worktree stays usable without them, as after an offline fetch.
         if let Err(error) = git(path, update) {
@@ -463,6 +552,8 @@ pub fn run(creation: &Creation, root: &Path, layers: &Layers, consent: Option<&s
             emit(Event::SetupFailed { failure: failure.clone() });
             setup_failure = Some(failure);
         }
+    } else if control.review_only {
+        emit(Event::Step { text: "Isolated checkout: skipped setup, shared files, local copies and submodules.".into() });
     } else if !setup.is_empty() {
         emit(Event::Step { text: "Skipped the setup script: it is not approved.".into() });
     }
@@ -558,13 +649,19 @@ pub fn approval_status(root: &Path, repo: &Path, layers: &Layers) -> Result<Vec<
     for action in project.actions.iter().filter(|action| action.run_on_settle) {
         add("settle", &action.name, &action.command, &action.source)?;
     }
+    for (kind, name) in [(custom::CREATE, "Create worktree layout"), (custom::REMOVE, "Remove worktree layout")] {
+        if let Some(script) = custom::declared(repo, kind)? {
+            let allowed = approved(root, repo, &custom::key(kind, &script))?;
+            statuses.push(ScriptStatus { kind: kind.into(), name: name.into(), hash: script_hash(&script)?, file: "t3.json".into(), script, approved: allowed });
+        }
+    }
     Ok(statuses)
 }
 
 /// Approves `script` only when it is one of the scripts `repo` runs on its own right now: the page cannot approve a
 /// text the repository does not hold, or one edited since the user saw it.
 pub fn approve_current(root: &Path, repo: &Path, layers: &Layers, script: &str) -> Result<(), String> {
-    if !approval_status(root, repo, layers)?.iter().any(|status| status.script == script) {
+    if !approval_status(root, repo, layers)?.iter().any(|status| !status.kind.starts_with("worktreeLayout.") && status.script == script) {
         return Err("That script is not one this repository runs, or it changed since you saw it. Nothing was approved.".into());
     }
     approve(root, repo, script)
@@ -607,7 +704,8 @@ pub struct Settled {
 pub fn run_settle(root: &Path, dir: &Path, layers: &Layers, control: &Control, log: &mut Log) -> Result<Settled, String> {
     let repo = repo_of(dir)?;
     let project = ProjectFile::read(&repo, layers)?;
-    let main = same_dir(dir, &repo);
+    let top = git(dir, &["rev-parse", "--show-toplevel"])?;
+    let main = same_dir(Path::new(&top), &repo);
     let mut settled = Settled { results: Vec::new(), stop: project.actions.iter().filter(|action| action.stop_on_settle).map(|action| action.id.clone()).collect() };
     for action in project.actions.iter().filter(|action: &&Action| action.run_on_settle) {
         let name = action.name.clone();
@@ -660,6 +758,56 @@ mod tests {
 
     fn read_log(log: &Log) -> String {
         std::fs::read_to_string(log.path().expect("a log file")).unwrap()
+    }
+
+    #[test]
+    fn review_checkouts_never_inherit_setup_approval_or_local_files() {
+        let repo = repo("wt-job-review");
+        let setup = "echo ran > ran.txt";
+        project(&repo, serde_json::json!({"scripts": {"setup": setup}, "worktree": {"shared": ["deps"]}}));
+        std::fs::write(repo.join(".gitignore"), ".env\ndeps/\n").unwrap();
+        std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
+        commit_all(&repo, "include");
+        std::fs::write(repo.join(".env"), "LOCAL=1").unwrap();
+        std::fs::create_dir(repo.join("deps")).unwrap();
+        approve(&app_root(&repo), &repo, setup).unwrap();
+        let control = Control::default();
+        for (id, consent) in [("s1", None), ("s2", Some(setup))] {
+            let (result, events, _) = run_job(&repo, id, consent, &control.for_review());
+            assert!(result.unwrap().setup_failure.is_none());
+            assert!(events.iter().any(|e| matches!(e, Event::Ready { .. })));
+            let path = repo.parent().unwrap().join(id);
+            for name in ["ran.txt", ".env", "deps"] {
+                assert!(path.join(name).symlink_metadata().is_err(), "{name}");
+            }
+        }
+        let (result, _, _) = run_job(&repo, "s3", None, &control);
+        assert!(result.unwrap().setup_failure.is_none());
+        let path = repo.parent().unwrap().join("s3");
+        assert!(path.join("ran.txt").exists() && path.join(".env").exists());
+    }
+
+    #[test]
+    fn project_actions_inherit_and_automatic_setup_requires_full_access_even_when_approved() {
+        let repo = repo("wt-agent-permissions");
+        let text = "echo approved > approved.txt";
+        std::fs::write(repo.join("t3.json"), r#"{"scripts":[{"name":"Repository","command":"echo repo"}]}"#).unwrap();
+        let mut layers = Layers::default();
+        assert_eq!(ProjectFile::read(&repo, &layers).unwrap().actions[0].name, "Repository");
+        layers.user = serde_json::json!({"defaultProjectScripts":[{"id":"stable-id","name":"Environment tool","command":"echo environment"}]});
+        let file = ProjectFile::read(&repo, &layers).unwrap();
+        assert_eq!((file.actions[0].id.as_str(), file.actions[0].source.as_str()), ("stable-id", "Environment"));
+        layers.project = serde_json::json!({"defaultProjectScripts":[]});
+        assert!(ProjectFile::read(&repo, &layers).unwrap().actions.is_empty());
+        layers.project = serde_json::json!({"defaultProjectScripts":[{"name":"Local setup","command":text,"runOnWorktreeCreate":true,"async":false}]});
+        let root = app_root(&repo);
+        approve(&root, &repo, text).unwrap();
+        let setup = ProjectFile::read(&repo, &layers).unwrap();
+        assert_eq!(setup.setup_file, "Project override");
+        assert!(!setup.setup_in_background);
+        let create = |id, control: &Control| run(&creation(&repo, id), &root, &layers, None, control, &mut Log::none(), &mut |_| {}).unwrap().worktree.path;
+        assert!(!create("restricted", &Control::default().without_automatic_setup()).join("approved.txt").exists());
+        assert!(create("allowed", &Control::default()).join("approved.txt").exists());
     }
 
     // WT-10
@@ -935,6 +1083,32 @@ mod tests {
     }
 
     #[test]
+    fn t3_sparse_checkout_uses_the_committed_pattern_file_and_rejects_missing_or_outside_paths() {
+        let repo = repo("wt-t3-patterns");
+        let config = |file: &str| std::fs::write(repo.join("t3.json"), serde_json::json!({"worktreeSparsePatternsPath":file}).to_string()).unwrap();
+        config("./patterns");
+        std::fs::write(repo.join("patterns"), "/app/\n!/app/skip\n").unwrap();
+        std::fs::create_dir(repo.join("app")).unwrap();
+        for path in ["app/keep", "app/skip", "other"] {
+            std::fs::write(repo.join(path), "data").unwrap();
+        }
+        commit_all(&repo, "patterns");
+        std::fs::write(repo.join("patterns"), "/other\n").unwrap();
+        let worktree = run_job(&repo, "filtered", None, &Control::default()).0.unwrap().worktree;
+        assert!(worktree.path.join("app/keep").exists());
+        assert!(!worktree.path.join("app/skip").exists());
+        assert!(!worktree.path.join("other").exists());
+        for path in ["missing", "../outside"] {
+            config(path);
+            commit_all(&repo, "bad path");
+            let before = branches(&repo);
+            assert!(run_job(&repo, "bad", None, &Control::default()).0.is_err());
+            assert_eq!(branches(&repo), before);
+            assert!(!repo.parent().unwrap().join("bad").exists());
+        }
+    }
+
+    #[test]
     fn t3_json_names_the_submodule_mode_only_where_agent_names_none() {
         let repo = repo("wt-job-t3-sub");
         std::fs::write(repo.join("t3.json"), r#"{"worktreeSubmodules": "recursive"}"#).unwrap();
@@ -1070,6 +1244,11 @@ mod tests {
         let in_main = run_settle(&root, &repo, &Layers::default(), &Control::default(), &mut Log::none()).unwrap();
         assert!(in_main.results.iter().all(|result| matches!(result, SettleResult::SkippedMainCheckout { .. })), "{in_main:?}");
         assert!(!repo.join("first.txt").exists());
+        let nested = repo.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let in_nested = run_settle(&root, &nested, &Layers::default(), &Control::default(), &mut Log::none()).unwrap();
+        assert_eq!(in_nested, in_main);
+        assert!(!nested.join("first.txt").exists());
     }
 
     // The background job: its events end in exactly one Done, whatever happens.

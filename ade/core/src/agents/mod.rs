@@ -3,6 +3,8 @@
 pub mod acp;
 pub mod attach;
 pub mod codex;
+pub mod mcp;
+pub mod onepassword;
 pub mod rpc;
 pub mod terminal;
 
@@ -28,7 +30,8 @@ pub struct Known {
 
 /// ACP agents, Codex, and agent CLIs that run in their own TUI through the `terminal` adapter. The ACP Registry's
 /// agents (cdn.agentclientprotocol.com, read 2026-12-11) that install a program on `PATH` are listed too.
-pub const KNOWN: [Known; 15] = [
+pub const KIRO: [&str; 4] = ["kiro-cli", "acp", "--agent-engine=v3", "--auth-method=cli"];
+pub const KNOWN: [Known; 21] = [
     Known { name: "agent", command: &["agent", "acp"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
     Known { name: "agent serve", command: &["agent", "serve"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
     Known { name: "Codex", command: &["codex", "app-server"], install: "npm install -g @openai/codex", login: &["codex", "login"], home: "CODEX_HOME" },
@@ -48,8 +51,14 @@ pub const KNOWN: [Known; 15] = [
     Known { name: "Auggie CLI", command: &["auggie", "--acp"], install: "npm install -g @augmentcode/auggie", login: &["auggie", "login"], home: "" },
     Known { name: "Cline", command: &["cline", "--acp"], install: "npm install -g cline", login: &["cline"], home: "" },
     Known { name: "goose", command: &["goose", "acp"], install: "brew install block-goose-cli", login: &["goose", "configure"], home: "" },
+    Known { name: "Muse Code", command: &["muse", "msp"], install: "https://dev.meta.ai/docs/muse-code", login: &["muse", "login"], home: "" },
+    Known { name: "fx", command: &["fx", "acp"], install: "https://fx.sh", login: &["fx", "login"], home: "" },
+    Known { name: "Kiro", command: &KIRO, install: "https://kiro.dev/docs/cli/", login: &["kiro-cli", "login"], home: "" },
+    Known { name: "Pi", command: &["pi", "--mode", "rpc"], install: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent", login: &["pi"], home: "PI_CODING_AGENT_DIR" },
+    Known { name: "Grok Build", command: &["ade-grok", "acp"], install: "@cursor/sdk 1.5.5 · Node.js 22.13 or later", login: &["node", "login"], home: "ADE_GROK_HOME" },
     Known { name: "Cursor", command: &["cursor-agent", "acp"], install: "curl https://cursor.com/install -fsS | bash", login: &["cursor-agent", "login"], home: "" },
     Known { name: "Mistral Vibe", command: &["vibe-acp"], install: "uv tool install mistral-vibe", login: &["vibe"], home: "" },
+    Known { name: "Antigravity", command: &["agy", "acp"], install: "Install the managed runtime in Settings → Providers → Antigravity.", login: &["agy", "acp", "--login"], home: "GEMINI_HOME" },
 ];
 
 impl Known {
@@ -77,8 +86,75 @@ pub fn detect(path: &OsStr) -> Vec<(&'static Known, bool)> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Launch {
     pub env: Vec<(String, String)>,
-    /// ACP's `McpServer` objects, as `session/new` takes them.
+    /// User settings. Resolve references only when preparing the ACP request, never during discovery.
+    pub mcp_templates: Vec<Value>,
+    /// Per-session name rules for providers that can disable individual skills.
+    pub disabled_skills: Vec<String>,
+    /// Server names to disable in the native agent configuration for this session.
+    pub disabled_agent_mcp: Vec<String>,
+    /// Explicitly shared public OAuth client registrations for native adapters.
+    pub public_mcp_clients: Vec<Value>,
+    /// Stdio launchers for explicitly shared signed-in MCP servers (Codex session overrides).
+    pub codex_mcp_gateways: Vec<Value>,
+    /// Runtime objects, passed as-is. Device credentials and paths must never be interpolated.
     pub mcp_servers: Vec<Value>,
+    pub codex_visual: Option<codex::visual::Policy>,
+    /// Negotiated only for a local interactive Claude ACP session.
+    pub prompt_suggestions: bool,
+    /// Only Claude ACP understands the per-session idle cache setting.
+    pub claude_idle_compaction: Option<bool>,
+    /// Allow the Claude runtime to prepare a summary in the background.
+    pub claude_precompute: bool,
+    /// A separate ChatGPT connection has no speed tiers or in-app limits.
+    pub codex_chatgpt: bool,
+    /// Only device settings may opt into Claude's browser integration.
+    pub claude_chrome: Option<bool>,
+    /// Only device-configured local ACP agents opt in to preview negotiation.
+    pub negotiate_v2: bool,
+    pub adapter_error: Option<String>,
+    pub antigravity_auth: Option<Result<String, String>>,
+    pub detect_claude_chrome: bool,
+    /// Preserve the provider identity even when a profile replaces its executable.
+    pub own_github_login: bool,
+    pub fx: Option<FxSession>,
+    pub kiro: bool,
+    pub kiro_fork: Option<(String, String)>,
+}
+
+/// Per-session model discovery and skill commands for fx.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FxSession {
+    pub choices: Vec<crate::event::Choice>,
+    pub commands: Vec<crate::event::Command>,
+    pub full: bool,
+}
+
+/// Child processes for a managed Antigravity profile must never pick a different
+/// sign-in method or home from the inherited environment.
+pub const ANTIGRAVITY_ENV: &[&str] = &[
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_CLOUD_QUOTA_PROJECT",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+    "GCLOUD_PROJECT",
+    "CLOUDSDK_CORE_PROJECT",
+    "AGY_ACP_CCPA_PROJECT",
+    "AGY_ACP_ENABLE_OAUTH",
+    "GEMINI_HOME",
+    "AGY_ACP_FORCE_FILE_STORAGE",
+    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+    "AGY_CLI_DISABLE_AUTO_UPDATE",
+];
+
+fn is_opencode(command: &[String]) -> bool {
+    command.iter().any(|arg| {
+        let file = arg.rsplit(['/', '\\']).next().unwrap_or_default();
+        let stem = std::path::Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        stem.eq_ignore_ascii_case("opencode") || stem.eq_ignore_ascii_case("opencode-ai")
+    })
 }
 
 impl Launch {
@@ -92,11 +168,18 @@ impl Launch {
 /// under `accounts` (`~/.agents/app/accounts`); None takes the account the agent's settings pick for new sessions.
 pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, accounts: &Path) -> (Vec<String>, Launch) {
     let env = settings.env.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
-    let mut launch = Launch { env, mcp_servers: settings.mcp_servers.clone() };
+    let mut launch = Launch { env, mcp_templates: settings.mcp_servers.clone(), ..Launch::default() };
+    if command == ["muse", "msp"] {
+        launch.env.retain(|(key, _)| !key.eq_ignore_ascii_case("META_API_KEY"));
+    }
+    launch.kiro = command == KIRO;
+    launch.fx = (command == ["fx", "acp"]).then(FxSession::default);
+    launch.own_github_login = is_opencode(command);
     let Some(known) = known(command) else { return (command.to_vec(), launch) };
     let Some(own) = settings.agents.get(known.name) else { return (command.to_vec(), launch) };
     let mut line = if own.command.is_empty() { command.to_vec() } else { own.command.clone() };
     line.extend(own.args.iter().cloned());
+    launch.own_github_login |= is_opencode(&line);
     launch.env.extend(own.env.iter().map(|(key, value)| (key.clone(), value.clone())));
     let account = account.unwrap_or(&own.account);
     if !known.home.is_empty() && !account.is_empty() {
@@ -109,6 +192,9 @@ pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, ac
 /// An error names the variable, never a value.
 pub fn secrets(env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     read_secrets(env, |program, args| {
+        if program == "op" {
+            return onepassword::read(std::process::Command::new("op"), args[2]);
+        }
         let output = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().map_err(|error| format!("cannot run {program}: {error}"))?;
         if !output.status.success() {
             return Err(format!("{program} exited with {}", output.status));
@@ -154,7 +240,12 @@ pub fn abilities(command: &[String]) -> Abilities {
     let tui = tui_of(command);
     // A session server replays on every start, and a second one for a side turn would be a whole new session.
     let served = attaches(command);
-    Abilities { in_terminal: tui.is_some(), replays: tui.is_none() && !speaks_codex(command) && !served, side_turns: tui.is_none() && !served, chat: tui.and_then(terminal::chat_command) }
+    Abilities {
+        in_terminal: tui.is_some(),
+        replays: tui.is_none() && !speaks_codex(command) && !served,
+        side_turns: tui.is_none() && !served && command != ["fx", "acp"],
+        chat: tui.and_then(terminal::chat_command),
+    }
 }
 
 /// The name of the agent's program, as the sidebar shows and filters it.
@@ -359,7 +450,15 @@ pub const SIDE_TURN_LIMIT: std::time::Duration = std::time::Duration::from_secs(
 
 /// A side turn: `ask` goes to a second process of `command` in `cwd`, so the session's thread gets no extra turn; the
 /// reply's text comes back. Nobody answers its requests, so each is turned down; once `deadline` ends, it is stopped.
-pub async fn side_turn((command, launch): &(Vec<String>, Launch), cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
+pub async fn side_turn(agent: &(Vec<String>, Launch), cwd: &str, ask: String, deadline: impl Future<Output = ()>) -> Result<String, String> {
+    side_turn_with_model(agent, cwd, ask, "", deadline).await
+}
+
+/// A model override applies only to the ephemeral agent. A stale preference must not silently bill a different model.
+pub async fn side_turn_with_model((command, launch): &(Vec<String>, Launch), cwd: &str, ask: String, model: &str, deadline: impl Future<Output = ()>) -> Result<String, String> {
+    if launch.fx.is_some() {
+        return Err("Choose a different agent to generate text outside a conversation. fx does not support this operation.".into());
+    }
     // A TUI agent's prompt ends at once with no text, and a second one would share the session TUI's scrollback.
     if !abilities(command).side_turns {
         return Err("A terminal agent answers only in its terminal.".into());
@@ -368,6 +467,30 @@ pub async fn side_turn((command, launch): &(Vec<String>, Launch), cwd: &str, ask
     let timed_out = || format!("The side turn ran past {} s and was stopped.", SIDE_TURN_LIMIT.as_secs());
     let (events, replies) = async_channel::unbounded();
     let agent = before(start(command, launch, cwd, "", events), deadline.as_mut()).await.ok_or_else(timed_out)??;
+    let model = model.trim();
+    if !model.is_empty() {
+        // Adapters publish their initial pickers before start returns, as for models().
+        let mut picker = None;
+        while let Ok(event) = replies.try_recv() {
+            match event {
+                Event::Config { options } => picker = options.into_iter().find(|option| option.category == "model"),
+                Event::Permission { request, .. } => drop(agent.answer(&request, json!({"outcome": {"outcome": "cancelled"}}))),
+                Event::Question { request, .. } => drop(agent.answer(&request, json!({"action": "decline"}))),
+                _ => {}
+            }
+        }
+        let result = match picker {
+            Some(option) if option.current == model => Ok(()),
+            Some(option) if option.choices.iter().any(|choice| choice.value == model) => {
+                before(agent.set_option(&option, model), deadline.as_mut()).await.unwrap_or_else(|| Err(timed_out())).map(drop)
+            }
+            _ => Err(format!("The agent does not offer the selected writing model {model}.")),
+        };
+        if let Err(error) = result {
+            agent.close();
+            return Err(error);
+        }
+    }
     let mut answered = std::pin::pin!(agent.prompt(vec![json!({"type": "text", "text": ask})]));
     let mut reply = String::new();
     let ended = loop {
@@ -416,6 +539,47 @@ async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn side_turn_refuses_terminal_agents_before_starting_a_second_pty() {
+        let agent = (vec!["terminal".into(), "fixture-never-start".into()], Launch::default());
+        let reply = block_on(side_turn_with_model(&agent, ".", "Suggest a title".into(), "title-model", std::future::ready(())));
+        assert_eq!(reply.unwrap_err(), "A terminal agent answers only in its terminal.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn side_turn_declines_permission_and_stops_at_its_deadline() {
+        let script = r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r line; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+read -r line; echo '{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"rm"},"options":[]}}'
+read -r answer
+case "$answer" in *cancelled*) heard=cancelled ;; *) heard=other ;; esac
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'$heard'"}}}}'
+echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+cat > /dev/null
+"#;
+        let command = vec!["sh".to_string(), "-c".to_string(), script.to_string()];
+        let cwd = ".".to_string();
+        let (cancel, timeout) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            drop(cancel);
+        });
+        let reply = block_on(side_turn(&(command, Launch::default()), &cwd, "go".into(), async move {
+            let _ = timeout.recv().await;
+        }));
+        assert_eq!(reply.unwrap(), "cancelled");
+        // Never answers, not even initialize: the deadline, already over, stops the side turn.
+        let silent = vec!["sh".to_string(), "-c".to_string(), "cat > /dev/null".to_string()];
+        let (ended, end) = async_channel::bounded::<()>(1);
+        drop(ended);
+        let stopped = block_on(side_turn(&(silent, Launch::default()), &cwd, "go".into(), async move {
+            let _ = end.recv().await;
+        }));
+        assert_eq!(SIDE_TURN_LIMIT.as_secs(), 120);
+        assert!(stopped.unwrap_err().contains("ran past 120 s"));
+    }
 
     #[cfg(unix)]
     #[test]
@@ -511,6 +675,17 @@ pub(crate) mod tests {
             assert!(ends(&pid), "{name} still runs");
             let _ = std::fs::remove_file(&pid);
         }
+    }
+
+    #[test]
+    fn opencode_keeps_its_own_github_login_even_behind_a_profile_wrapper() {
+        let mut settings = Settings::default();
+        settings.agents.insert("OpenCode".into(), crate::store::AgentSettings { command: vec!["wrapper".into()], ..Default::default() });
+        for command in [vec!["opencode", "acp"], vec![r"C:\Tools\OpenCode.EXE", "acp"], vec!["npx", "opencode-ai", "acp"]] {
+            let line = command.into_iter().map(String::from).collect::<Vec<_>>();
+            assert!(super::launch(&settings, &line, None, std::path::Path::new(".")).1.own_github_login);
+        }
+        assert!(!super::launch(&settings, &["agent".into(), "acp".into()], None, std::path::Path::new(".")).1.own_github_login);
     }
 
     #[test]

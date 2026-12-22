@@ -4,6 +4,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { IconName } from "../icons";
 import { Icon } from "./icon";
+import { loadPrefs } from "./media-prefs";
 import { CITATION_MAX } from "./transcript-model";
 
 /** The rows a selection can quote: the agent's words, a report and the plan. */
@@ -18,11 +19,29 @@ export type Picked = {
   rect: { top: number; bottom: number; left: number; right: number };
 };
 
+/** KaTeX renders a formula as many text nodes. A drag can start or end inside any one of them.
+ * Keep the original selection on screen and expand only the range used for export. */
+export function expandFormulaEdges(original: Range): Range {
+  const formula = (node: Node) => {
+    const root = node.getRootNode();
+    // KaTeX lives inside the formula's shadow tree. closest() stops at its boundary.
+    const element = root instanceof ShadowRoot ? root.host : node instanceof Element ? node : node.parentElement;
+    return element?.closest("[data-tex]");
+  };
+  const range = original.cloneRange();
+  if (range.collapsed) return range;
+  const start = formula(original.startContainer);
+  const end = formula(original.endContainer);
+  if (start) range.setStartBefore(start);
+  if (end) range.setEndAfter(end);
+  return range;
+}
+
 /** The selection when it lies inside the quotable text of one row of `scroller`, or null. */
 export function pickSelection(scroller: HTMLElement): Picked | null {
   const selection = document.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
+  const range = expandFormulaEdges(selection.getRangeAt(0));
   const source = sourceOf(range.startContainer, scroller);
   if (!source || source !== sourceOf(range.endContainer, scroller)) return null;
   const row = source.closest<HTMLElement>("[data-index]");
@@ -32,11 +51,15 @@ export function pickSelection(scroller: HTMLElement): Picked | null {
   const rest = document.createRange();
   rest.setStart(range.startContainer, range.startOffset);
   rest.setEnd(source, source.childNodes.length);
+  const fragment = rest.cloneContents();
+  if (loadPrefs().skipCodeBlocks) {
+    for (const pre of fragment.querySelectorAll("pre,.transcript-code")) pre.remove();
+  }
   const box = range.getBoundingClientRect();
   return {
     index: Number(row.dataset.index),
     text,
-    rest: selectionText(rest.cloneContents()),
+    rest: selectionText(fragment),
     rect: { top: box.top, bottom: box.bottom, left: box.left, right: box.right },
   };
 }

@@ -1,5 +1,6 @@
 // The two reads behind the Usage page. Both only read local files in Rust: the Agent CLI's journals, the ADE session
 // logs and the price catalog. Neither calls the network.
+import type { ModelAliases, PriceOverrides } from "./usage-model";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   UsageAccessInput,
@@ -13,8 +14,12 @@ import type {
 export type { UsageAccess, UsageAgent, UsageLimits, UsageSummary };
 
 /** Tokens and cost per bucket of `[edges[i], edges[i + 1])`, in epoch milliseconds, with the sources' states. */
-export function usageSummary(edges: number[]): Promise<UsageSummary> {
-  const input: UsageSummaryInput = { edges };
+export function usageSummary(
+  edges: number[],
+  aliases: ModelAliases = {},
+  prices: PriceOverrides = {},
+): Promise<UsageSummary> {
+  const input: UsageSummaryInput = { edges, aliases, prices };
   return invoke<UsageSummary>("usage_summary", { input });
 }
 

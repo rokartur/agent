@@ -4,6 +4,7 @@ import {
   MIB,
   attachmentActions,
   attachmentProblem,
+  largeAttachmentsAllowed,
   baseName,
   checkAttachments,
   dataUrlParts,
@@ -15,6 +16,7 @@ import {
   mediaKind,
   mimeFor,
   nextZoom,
+  relativeMediaPath,
   stem,
   uniqueName,
 } from "./media";
@@ -139,12 +141,12 @@ test("files from a command keep their name, type and bytes", async () => {
 test("the context menu of an attachment (AT-06)", () => {
   expect(attachmentActions("shot.png").map((action) => action.label)).toEqual([
     "Copy image",
-    "Copy path",
+    "Copy full path",
     "Open",
     "Save to Downloads",
   ]);
-  expect(attachmentActions("voice.wav").map((action) => action.id)).toEqual(["copy-path", "open", "save"]);
-  expect(attachmentActions("IMG_1.HEIC").map((action) => action.id)).toEqual(["copy-path", "open", "save"]);
+  expect(attachmentActions("voice.wav").map((action) => action.id)).toEqual(["copy-full-path", "open-file", "save"]);
+  expect(attachmentActions("IMG_1.HEIC").map((action) => action.id)).toEqual(["copy-full-path", "open-file", "save"]);
 });
 
 test("a data URL gives its type and bytes back, anything else does not (AT-06)", () => {
@@ -164,4 +166,45 @@ test("the viewer zooms from fit to eight times and stops at the ends (AT-03)", (
   expect(nextZoom(8, -1)).toBe(6);
   expect(nextZoom(1, -1)).toBe(1);
   expect(nextZoom(2.5, -1)).toBe(2);
+});
+
+test("a relative media path stays under its own workspace", () => {
+  expect(relativeMediaPath("/work/project/a.png", "/work/project/")).toBe("a.png");
+  expect(relativeMediaPath("C:\\work\\project\\a.png", "c:\\WORK")).toBe("project/a.png");
+  for (const path of ["/work-other/a.png", "/work/../x.png", "/work//x.png", "/work/", "x.png"])
+    expect(relativeMediaPath(path, "/work")).toBeUndefined();
+  expect(attachmentActions("a.png", undefined, "a.png").map((item) => item.id)).toEqual([
+    "copy-image",
+    "copy-full-path",
+    "copy-relative-path",
+    "open-file",
+    "save",
+  ]);
+});
+
+test("CHAT-30: only local and Tailscale routes offer large files, never larger images", () => {
+  for (const origin of [
+    "tauri://localhost",
+    "http://127.0.0.1:8000",
+    "https://tauri.localhost",
+    "https://name.net.ts.net",
+    "http://100.64.0.1",
+    "https://100.127.255.255",
+    "https://[fd7a:115c:a1e0::3]",
+  ]) {
+    expect(largeAttachmentsAllowed(new URL(origin)), origin).toBe(true);
+  }
+  for (const origin of [
+    "https://100.63.255.255",
+    "https://100.128.0.1",
+    "https://host.ts.net.example.org",
+    "https://my.domain",
+  ]) {
+    expect(largeAttachmentsAllowed(new URL(origin)), origin).toBe(false);
+  }
+  const file = { name: "archive.bin", size: 2048 * MIB };
+  expect(attachmentProblem(file, [], true)).toBeNull();
+  expect(attachmentProblem({ ...file, size: file.size + 1 }, [], true)).toContain("2 GB");
+  expect(attachmentProblem({ ...file, name: "image.JPEG" }, [], true)).toContain("10 MB");
+  expect(attachmentProblem({ ...file, size: 50 * MIB + 1 }, [], false)).toContain("50 MB");
 });

@@ -35,7 +35,18 @@ pub fn copy(records: Vec<Record>, turns: u32) -> Copied {
     let end = records.iter().enumerate().filter(|(_, record)| prompt(record)).nth(turns as usize).map_or(records.len(), |(at, _)| at);
     let kept = &records[..end];
     let carried = |record: &&Record| {
-        !matches!(record.event, Event::Started { .. } | Event::Replay | Event::Title { .. } | Event::Rewind { .. } | Event::OpenPage { .. } | Event::PluginStatus { .. } | Event::Link { .. })
+        !matches!(
+            record.event,
+            Event::Started { .. }
+                | Event::Replay
+                | Event::Title { .. }
+                | Event::Rewind { .. }
+                | Event::OpenPage { .. }
+                | Event::MoveProposal { .. }
+                | Event::Push { .. }
+                | Event::PluginStatus { .. }
+                | Event::Link { .. }
+        )
     };
     let mut events: Vec<(u64, Event)> = kept.iter().filter(carried).map(|record| (record.at, record.event.clone())).collect();
     if Turn::of(kept).open {
@@ -273,7 +284,12 @@ pub(crate) mod tests {
         source.insert(6, Record { seq: 0, at: 0, event: Event::PluginStatus { plugins: Vec::new() } });
         let source: Vec<Record> = source.into_iter().enumerate().map(|(seq, record)| Record { seq: seq as u64, ..record }).collect();
         let copied = copy(source, u32::MAX);
-        assert!(!copied.records.iter().any(|record| matches!(record.event, Event::OpenPage { .. } | Event::PluginStatus { .. } | Event::Link { .. } | Event::Replay)));
+        assert!(
+            !copied
+                .records
+                .iter()
+                .any(|record| matches!(record.event, Event::OpenPage { .. } | Event::MoveProposal { .. } | Event::Push { .. } | Event::PluginStatus { .. } | Event::Link { .. } | Event::Replay))
+        );
         assert_eq!(texts(&copied), ["first", "one", "second", "two"]);
     }
 
@@ -343,7 +359,7 @@ pub(crate) mod tests {
             name: id.to_uppercase(),
             category: category.into(),
             current: current.into(),
-            choices: choices.iter().map(|value| Choice { value: (*value).into(), name: (*value).into(), description: String::new() }).collect(),
+            choices: choices.iter().map(|value| Choice { value: (*value).into(), name: (*value).into(), description: String::new(), audio_input: None }).collect(),
             ..ConfigOption::default()
         }
     }

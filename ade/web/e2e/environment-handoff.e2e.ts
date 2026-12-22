@@ -2,14 +2,14 @@
 // plans/ade-t3-evidence/handoff-window.md): the built app, the real CLI's `agent serve` in a trusted Git project of a
 // test home, and a scripted model.
 //
-// No other computer is reached and no name is looked up. Besides this one, the session knows only 127.0.0.1 on a
-// closed port, named in the test home's settings: a move there fails at the connection, after the CLI's question and
-// the owner's answer. `tailscale` is a script of the test first on the app's and the CLI's PATH; it reports a stopped
-// tailnet and logs its calls, so this Mac's own Tailscale is never run. Transfer receipts are written beside the
-// session file before `agent serve --resume`, as the CLI writes them (cli/src/move_thread/handoff.rs).
+// A test-only Tailscale script prevents discovery of real machines. The destination is either a closed port,
+// a synthetic receipt for a resumed conversation, or a second agent in a disposable home on loopback.
 import { execFileSync, spawn } from "node:child_process";
+import { invoke } from "./app";
+import { rowMenu } from "./sidebar-helpers";
 import { once } from "node:events";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { otherAddress, relay } from "./machine-loopback";
+import { chmodSync, mkdirSync, readdirSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -257,4 +257,299 @@ test("X-05: a thread moved here with limited access becomes normal after the CLI
   } finally {
     await stop();
   }
+});
+
+test("CMD-56: /move rejects a missing name, local and a peer that does not answer", async ({ shared }) => {
+  test.skip(process.platform === "win32", "The CLI moves files with rsync on Unix.");
+  await prepare(shared);
+  const { page, server } = await openSource(shared, { trustProject: true });
+  const { terminal } = server;
+  for (const name of ["", "local"]) {
+    const previous = terminal.screen().length;
+    terminal.prompt("/move " + name);
+    await expect.poll(() => terminal.screen().slice(previous)).toContain("Name the computer to move the thread to");
+  }
+  terminal.prompt("/move " + PEER);
+  await expect.poll(terminal.screen).toContain("The thread stays here:");
+  expect(existsSync(receiptOf(shared, server.session))).toBe(false);
+  expect(terminal.lines.some((line) => "goto" in line)).toBe(false);
+  shared.model.replies.push({ text: "Still local." });
+  await submit(page, "Continue.");
+  await expect(replies(page).last()).toContainText("Still local.");
+});
+
+test("CMD-56: even an explicitly named destination cannot move an unsaved conversation", async ({ shared }) => {
+  const { server } = await openSource(shared, { noSession: true });
+  server.terminal.prompt("/move orchard");
+  await expect.poll(server.terminal.screen).toContain("This session is not saved, so there is no thread to move.");
+  expect(server.terminal.lines.some((line) => "goto" in line)).toBe(false);
+});
+
+test("CMD-57: /env targets only the requesting terminal and leaves the original thread running", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  const second = server.handshake({ size: [120, 40], environment: "local", environments: ["local", "orchard"] });
+  await expect.poll(second.screen).not.toBe("");
+  second.prompt("/env missing");
+  await expect.poll(second.screen).toContain("No environment missing. It must be one of your computers");
+  expect(second.lines.some((line) => "switch" in line)).toBe(false);
+  second.prompt("/env orchard");
+  await expect.poll(() => second.lines.some((line) => "switch" in line && line.switch === "orchard")).toBe(true);
+  expect(server.terminal.lines.some((line) => "switch" in line)).toBe(false);
+  shared.model.replies.push({ text: "Original still running." });
+  await submit(page, "Continue on the original.");
+  await expect(replies(page).last()).toContainText("Original still running.");
+});
+
+test("HOST-12: only the user can approve an agent suggestion, a new message cancels before the reply ends", async ({
+  shared,
+}) => {
+  await prepare(shared);
+  const { page, server, id } = await openSource(shared, { trustProject: true });
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  shared.model.replies.push(
+    { tool: { id: "ask_move", name: "RequestHandoff", input: {} } },
+    { text: "Writing a summary.", wait, afterWait: " Ready." },
+    { text: "Kept the thread here." },
+  );
+  const card = page.getByRole("region", { name: "Suggested move" });
+  try {
+    await submit(page, "Suggest continuing on another computer.");
+    await expect(card).toBeVisible();
+    await expect(invoke(page, "session_handoff", { id, text: "/move confirm 7", handoff: {} })).rejects.toThrow(/busy/);
+    await card.getByRole("button", { name: "Choose machine" }).click();
+    const dialog = page.getByRole("dialog", { name: "Continue on another machine" });
+    await dialog.getByRole("button", { name: "Move to " + PEER, exact: true }).click();
+    await expect(dialog).toContainText("Sending another message cancels it.");
+    await dialog.getByRole("button", { name: "Move thread", exact: true }).click();
+    await expect(card).toContainText("after this reply");
+    expect(existsSync(receiptOf(shared, server.session))).toBe(false);
+    await submit(page, "Wait, stay on this computer.");
+    await expect(card).toHaveCount(0);
+  } finally {
+    finish();
+  }
+  await expect(replies(page).last()).toContainText("Kept the thread here.");
+  expect(existsSync(receiptOf(shared, server.session))).toBe(false);
+  await expect(banner(page)).toHaveCount(0);
+});
+
+async function withReceiver(shared: Shared, run: (peer: string) => Promise<void>) {
+  const address = await otherAddress();
+  test.skip(!address, "Requires a second local address for the test relay.");
+  await prepare(shared);
+  const peer = join(shared.home, "receiver");
+  mkdirSync(join(peer, ".agents"), { recursive: true });
+  const settings = JSON.parse(readFileSync(join(shared.home, ".agents", "settings.json"), "utf8"));
+  const port = await closedPort();
+  writeFileSync(
+    join(peer, ".agents", "settings.json"),
+    JSON.stringify({ ...settings, serve_tailnet: true, tailnet_port: port, trusted_projects: [join(peer, "project")] }),
+  );
+  const tailnet = join(shared.home, "bin", "tailscale");
+  writeFileSync(
+    tailnet,
+    `#!/bin/sh
+case "$1" in
+  status) echo '{"BackendState":"Running","Self":{"UserID":1,"TailscaleIPs":["127.0.0.1"]},"Peer":{}}';;
+  whois) echo '{"UserProfile":{"ID":1},"Node":{"Name":"fixture.tail"}}';;
+  *) exit 1;;
+esac
+`,
+  );
+  const listener = spawn(join(shared.home, "bin", "agent"), ["serve", "--tailnet"], {
+    cwd: peer,
+    env: { ...shared.env, HOME: peer, USERPROFILE: peer },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let log = "";
+  listener.stderr.on("data", (chunk) => (log += chunk.toString()));
+  const stopRelay = relay(settings.tailnet_port, port, address!);
+  try {
+    await expect.poll(() => log).toContain("Accepting");
+    await run(peer);
+  } finally {
+    stopRelay();
+    if (listener.exitCode === null && listener.signalCode === null) {
+      const ended = once(listener, "close");
+      listener.kill();
+      await ended;
+    }
+    // A moved source intentionally refuses /quit. Stop only the two disposable session servers.
+    for (const home of [shared.home, peer]) {
+      const sockets = join(home, ".agents", "serve");
+      if (!existsSync(sockets)) continue;
+      for (const path of readdirSync(sockets)) {
+        if (!/^\d+\.sock$/.test(path)) continue;
+        const pid = parseInt(path, 10);
+        if (!Number.isSafeInteger(pid) || pid <= 1) continue;
+        try {
+          const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
+          if (command.trimStart().startsWith(join(shared.home, "bin", "agent") + " serve"))
+            process.kill(pid, "SIGTERM");
+        } catch {
+          /* exited */
+        }
+        rmSync(join(sockets, path), { force: true });
+      }
+    }
+  }
+}
+
+test("NET-05, HOST-12, HOST-13, HOST-14: Add project and move sends the working tree, opens the peer history and locks the source", async ({
+  shared,
+}) => {
+  await withReceiver(shared, async (peer) => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=E2E", "-c", "user.email=e2e@example.invalid", ...args], {
+        cwd,
+        env: shared.env,
+        encoding: "utf8",
+      }).trim();
+    const file = join(shared.cwd, "notes");
+    git(shared.cwd, "checkout", "-qb", "peer-review");
+    writeFileSync(file, "unpublished");
+    git(shared.cwd, "add", "notes");
+    git(shared.cwd, "commit", "-qm", "unpublished");
+    const head = git(shared.cwd, "rev-parse", "HEAD");
+    writeFileSync(file, "staged");
+    git(shared.cwd, "add", "notes");
+    writeFileSync(file, "changed");
+    writeFileSync(join(shared.cwd, "new.txt"), "new");
+    writeFileSync(join(shared.cwd, ".env.local"), "test-only");
+    const { page, server, id } = await openSource(shared, { trustProject: true });
+    const old = receiptOf(shared, server.session);
+    await rowMenu(page, id, "Continue on another machine…");
+    const dialog = page.getByRole("dialog", { name: "Continue on another machine" });
+    await dialog.getByRole("button", { name: "Move to " + PEER, exact: true }).click();
+    await dialog.getByRole("button", { name: "Move thread", exact: true }).click();
+    await expect(dialog).toContainText("Project missing");
+    expect(existsSync(old)).toBe(false);
+    await expect(dialog.getByRole("button", { name: "Add project and move", exact: true })).toBeDisabled();
+    await dialog.getByRole("textbox").fill(join(peer, "project"));
+    await dialog.getByRole("button", { name: "Add project and move", exact: true }).click();
+    await expect(dialog).toContainText("Private credentials");
+    await dialog.getByRole("button", { name: "Add project and move", exact: true }).click();
+    await expect(banner(page)).toContainText("read-only", { timeout: 20000 });
+    const moved = JSON.parse(readFileSync(old, "utf8")).moved;
+    expect(moved.host).toBe(PEER);
+    expect(moved.cwd).toContain("/receiver/.agents/app/worktrees/project/");
+    expect(git(moved.cwd, "rev-parse", "HEAD")).toBe(head);
+    expect(git(moved.cwd, "branch", "--show-current")).toBe("peer-review");
+    expect(git(moved.cwd, "show", ":notes")).toBe("staged");
+    expect(readFileSync(join(moved.cwd, "notes"), "utf8")).toBe("changed");
+    expect(readFileSync(join(moved.cwd, "new.txt"), "utf8")).toBe("new");
+    expect(existsSync(join(moved.cwd, ".env.local"))).toBe(false);
+    const journal = readFileSync(join(peer, ".agents", "sessions", moved.session + ".jsonl"), "utf8");
+    expect(journal).toContain("Keep the original conversation.");
+    expect(journal).toContain("Original answer.");
+    if (await dialog.isVisible()) await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await banner(page)
+      .getByRole("button", { name: "Open on " + PEER })
+      .click();
+    await expect(banner(page)).toHaveCount(0);
+    await expect(replies(page).last()).toContainText("Original answer.");
+    const received = (await chat(page).getAttribute("data-thread"))!;
+    expect(received).not.toBe(id);
+    await rowMenu(page, received, "Rename…");
+    const title = page.getByRole("textbox", { name: "Thread title", exact: true });
+    await title.fill("Renamed on the receiver");
+    await title.press("Enter");
+    await expect(page.locator(`[data-session="${received}"]`)).toContainText("Renamed on the receiver");
+    await expect
+      .poll(() =>
+        readFileSync(join(peer, ".agents", "sessions", moved.session + ".jsonl"), "utf8").includes(
+          "Renamed on the receiver",
+        ),
+      )
+      .toBe(true);
+    await expect(input(page)).toBeEditable();
+  });
+});
+
+test("HOST-12 and HOST-14: an approved suggestion waits for the full reply and moves only eligible No project files", async ({
+  shared,
+}) => {
+  await withReceiver(shared, async (peer) => {
+    const folder = join(shared.home, ".agents", "app", "scratch", "fruit");
+    mkdirSync(join(folder, "node_modules"), { recursive: true });
+    writeFileSync(join(folder, ".gitignore"), "ignored.txt\n");
+    writeFileSync(join(folder, "ignored.txt"), "never");
+    writeFileSync(join(folder, ".env"), "test-only");
+    writeFileSync(join(folder, "node_modules", "module"), "never");
+    writeFileSync(join(folder, "notes.txt"), "memo");
+    shared.model.replies.push({ text: "Original answer." });
+    shared.startCLI({ trustProject: true, directory: folder });
+    const server = await shared.attach();
+    server.terminal.prompt("Keep original");
+    await expect.poll(() => server.observer.lines.some((line) => line.turn === "end")).toBe(true);
+    const { page } = await shared.open();
+    await openExisting(page, server.session, "Running");
+    await expect(replies(page).last()).toContainText("Original answer.");
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    shared.model.replies.push(
+      { tool: { id: "ask_move", name: "RequestHandoff", input: {} } },
+      { text: "Writing a summary.", wait, afterWait: " Ready." },
+    );
+    const card = page.getByRole("region", { name: "Suggested move" });
+    const old = receiptOf(shared, server.session);
+    try {
+      await submit(page, "Suggest continuing on another computer.");
+      await card.getByRole("button", { name: "Choose machine" }).click();
+      const dialog = page.getByRole("dialog", { name: "Continue on another machine" });
+      await dialog.getByRole("button", { name: "Move to " + PEER, exact: true }).click();
+      await dialog.getByRole("button", { name: "Move thread", exact: true }).click();
+      await expect(card).toContainText("after this reply");
+      expect(existsSync(old)).toBe(false);
+    } finally {
+      finish();
+    }
+    await expect(banner(page)).toContainText("read-only", { timeout: 20000 });
+    const moved = JSON.parse(readFileSync(old, "utf8")).moved;
+    expect(moved.scratch).toBe(true);
+    expect(moved.cwd).toContain("/receiver/.agents/app/scratch/");
+    expect(readdirSync(moved.cwd)).toEqual(["notes.txt"]);
+    expect(readFileSync(join(moved.cwd, "notes.txt"), "utf8")).toBe("memo");
+    const journal = readFileSync(join(peer, ".agents", "sessions", moved.session + ".jsonl"), "utf8");
+    expect(journal).toContain("Ready.");
+    await banner(page)
+      .getByRole("button", { name: "Open on " + PEER })
+      .click();
+    await expect(replies(page).last()).toContainText("Ready.");
+  });
+});
+
+test("BAR-50: a manual handoff waits for the current turn and never moves without confirmation", async ({ shared }) => {
+  await prepare(shared);
+  const { page, server, id } = await openSource(shared, { trustProject: true });
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  shared.model.replies.push({ text: "Still typing.", wait, afterWait: " Ready." });
+  const dialog = page.getByRole("dialog", { name: "Continue on another machine" });
+  try {
+    await submit(page, "Wait before moving");
+    await expect(replies(page).last()).toContainText("Still typing.");
+    await rowMenu(page, id, "Continue on another machine…");
+    await expect(dialog).toContainText("Waiting for the current turn");
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await rowMenu(page, id, "Continue on another machine…");
+    await expect(dialog).toContainText("Waiting for the current turn");
+  } finally {
+    finish();
+  }
+  await expect(dialog.getByRole("radio", { name: PEER })).toBeChecked();
+  await dialog.getByRole("button", { name: "Move to " + PEER, exact: true }).click();
+  await expect(dialog).toContainText(QUESTION);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(replies(page).last()).toContainText("Ready.");
+  expect(existsSync(receiptOf(shared, server.session))).toBe(false);
 });

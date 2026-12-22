@@ -112,3 +112,56 @@ test("SES-22: a healthy connection with a late resolution unlocks the draft, the
   expect(shared.model.requests).toHaveLength(3);
   expect(shared.model.received("Conference pears")).toBe(true);
 });
+
+test("SESO-10 a cancellation from another client while offline retires the question before the next turn", async ({
+  shared,
+}) => {
+  const { page, relay, form, reconnect, server, field, answered, request } = await waiting(shared);
+  const draft = "Do not submit after cancellation";
+  await field.fill(draft);
+  relay.drop();
+  await expect(reconnect).toBeVisible();
+  await expect.poll(() => relay.greetings.length).toBe(2);
+  server.observer.send({ cancel: true });
+  await expect
+    .poll(() => server.observer.lines.some((line) => line.turn === "end" && line.stopReason === "cancelled"))
+    .toBe(true);
+  server.terminal.prompt("Proceed without a packing list.");
+  await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(3);
+  relay.resume();
+  await expect(reconnect).toHaveCount(0);
+  await expect(replies(page).last()).toContainText("The packing list is ready.");
+  await expect(form).toHaveCount(0);
+  await expect(input(page)).toBeEditable();
+  expect(await answered()).toMatchObject([{ event: { request, answer: null } }]);
+  expect(shared.model.received(draft)).toBe(false);
+  expect(relay.answers()).toBe(0);
+});
+
+test("TOOL-08: setting a continuing goal needs a choice and completion records evidence", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const create = { action: "create", objective: "Check twelve invoices", token_budget: 50000 };
+  shared.model.replies.push(
+    { tool: { id: "proposal", name: "Goal", input: create } },
+    { text: "No goal set." },
+    { tool: { id: "confirmed", name: "Goal", input: create } },
+    { tool: { id: "empty", name: "Goal", input: { action: "complete", evidence: " " } } },
+    { tool: { id: "done", name: "Goal", input: { action: "complete", evidence: "Twelve matching receipts." } } },
+    { tool: { id: "read", name: "Goal", input: { action: "get" } } },
+    { text: "All checked." },
+  );
+  const form = chat(page).getByRole("region", { name: "Question from the agent" });
+  await submit(page, "Review this invoice.");
+  await expect(form).toContainText("50000 tokens");
+  await expect(form).toContainText(create.objective);
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(replies(page).last()).toContainText("No goal set.");
+  expect(JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Goal creation declined.");
+  await submit(page, "Set a goal to check twelve invoices with a budget of 50000 tokens.");
+  await form.getByRole("button", { name: "Set goal", exact: true }).click();
+  await expect(replies(page).last()).toContainText("All checked.");
+  const history = JSON.stringify(shared.model.requests.at(-1)?.messages);
+  expect(history).toContain("Completion requires non-empty `evidence`");
+  expect(history).toContain("Goal (complete): Check twelve invoices");
+  expect(history).toContain("Evidence: Twelve matching receipts.");
+});

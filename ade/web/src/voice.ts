@@ -87,7 +87,11 @@ export type VoiceIpc = {
 };
 
 /** Where the result of one recording goes: the composer that started it. */
-export type VoiceSink = { text(text: string): void; audio(file: File): void };
+export type VoiceSink = {
+  prepare?(text: string): { text: string; clean?: () => Promise<string> };
+  text(text: string): void;
+  audio(file: File): void;
+};
 
 export type Clock = {
   now(): number;
@@ -96,6 +100,7 @@ export type Clock = {
 };
 
 export type VoiceState = {
+  skipCleanup?: () => void;
   phase: VoicePhase;
   mode: VoiceMode;
   engine: string | null;
@@ -224,8 +229,8 @@ export function createVoiceController(ipc: VoiceIpc, clock: Clock = systemClock)
   let sink: VoiceSink | null = null;
   let stopLimit = () => {};
   let stopNote = () => {};
-  /** The recording's WAV on its way from the app; `stopped` waits for it. */
-  let audio: Promise<void> | null = null;
+  /** The WAV or optional transcript cleanup in progress. Stopped waits for it. */
+  let pending: Promise<void> | null = null;
   let stopping = false;
   const waiters: (() => void)[] = [];
 
@@ -272,14 +277,28 @@ export function createVoiceController(ipc: VoiceIpc, clock: Clock = systemClock)
         return set({ ...state, phase: "transcribing", levels: [] });
       case "final": {
         const text = event.text.trim();
-        if (text) sink?.text(text);
+        const target = sink;
+        if (!text || !target) return;
+        const prepared = target.prepare?.(text) ?? { text };
+        if (!prepared.clean) {
+          if (prepared.text) target.text(prepared.text);
+          return;
+        }
+        let skip!: () => void;
+        const skipped = new Promise<string>((resolve) => {
+          skip = () => resolve(prepared.text);
+        });
+        set({ ...state, phase: "transcribing", skipCleanup: skip });
+        pending = Promise.race([skipped, prepared.clean().catch(() => prepared.text)]).then((result) => {
+          if (mine === session && active() && result.trim()) target.text(result);
+        });
         return;
       }
       case "audio": {
         const target = sink;
         const { name } = event;
         // The bytes come by a second command; `stopped` waits for them, so `finish` resolves with the file attached.
-        audio = ipc.audio().then(
+        pending = ipc.audio().then(
           (bytes) => target?.audio(new File([bytes], name, { type: "audio/wav" })),
           (error: unknown) => {
             if (mine === session) fail(`transcription-failed: ${String(error)}`);
@@ -290,9 +309,9 @@ export function createVoiceController(ipc: VoiceIpc, clock: Clock = systemClock)
       case "error":
         return fail(event);
       case "stopped": {
-        if (!audio) return end(idle);
-        const arriving = audio;
-        audio = null;
+        if (!pending) return end(idle);
+        const arriving = pending;
+        pending = null;
         void arriving.then(() => {
           if (mine === session && active()) end(idle);
         });
@@ -313,7 +332,7 @@ export function createVoiceController(ipc: VoiceIpc, clock: Clock = systemClock)
       stopNote();
       const mine = ++session;
       sink = target;
-      audio = null;
+      pending = null;
       stopping = false;
       set({ ...idle, phase: "preparing", mode });
       try {

@@ -48,6 +48,9 @@ const request = (method, params) =>
   });
 
 const asks = {
+  "ask-workflow": sessionId => request("elicitation/create", {
+    sessionId,mode:"form",message:"Pick a shipping lane",requestedSchema:{type:"object",properties:{lane:{type:"string",enum:["Road","Rail"]}},required:["lane"]}
+  }),
   "ask-permission": (sessionId) =>
     request("session/request_permission", {
       sessionId,
@@ -86,12 +89,34 @@ const released = () =>
 async function prompt(id, { sessionId, prompt }) {
   const text = prompt.map((block) => (block.type === "text" ? block.text : "")).join(" ");
   for (const name of text.split(/\s+/)) {
+    if (name === "workflow-fail-once" && !fs.existsSync(holdsPath)) {
+      fs.writeFileSync(holdsPath,"1");
+      send({id,error:{code:-32603,message:"Workflow step interrupted"}});
+      return;
+    }
+    if (name === "native-team") {
+      const notify = update => send({method:"session/update",params:{sessionId,update}});
+      for (let n=1;n<=4;n++) {
+        const toolCallId="worker-"+n;
+        notify({sessionUpdate:"tool_call",toolCallId,title:"Reviewer "+n,status:"in_progress",_meta:{claudeCode:{toolName:"Agent"}}});
+        notify({sessionUpdate:"tool_call",toolCallId:"step-"+n,title:"Read file "+n,kind:"read",status:"completed",_meta:{claudeCode:{parentToolUseId:toolCallId}}});
+      }
+      await released();
+      const result=await request("session/request_permission",{sessionId,toolCall:{toolCallId:"step-2",title:script.permission.title,kind:"execute",status:"pending",_meta:{claudeCode:{parentToolUseId:"worker-2"}}},options:script.permission.options});
+      fs.appendFileSync(answersPath,JSON.stringify({ask:name,result})+"\n");
+      for(let n=1;n<=4;n++) notify({sessionUpdate:"tool_call_update",toolCallId:"worker-"+n,status:"completed"});
+    }
     if (name === "hold") await released();
     if (!Object.hasOwn(asks, name)) continue;
     const result = await asks[name](sessionId);
     fs.appendFileSync(answersPath, JSON.stringify({ ask: name, result }) + "\n");
   }
-  const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Every answer received." } };
+  let reply="Every answer received.";
+  if(text==="workflow-typed-once"){
+    reply=JSON.stringify(fs.existsSync(holdsPath)?42:"not a number");
+    fs.writeFileSync(holdsPath,"1");
+  }
+  const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } };
   send({ method: "session/update", params: { sessionId, update } });
   send({ id, result: { stopReason: "end_turn" } });
 }
@@ -111,9 +136,9 @@ function handle(message) {
   }
   if (message.method === "initialize") {
     const agentInfo = { name: "appearance-agent", version: "1" };
-    return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo } });
+    return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: script.resumable ? {sessionCapabilities:{resume:{}}} : {}, agentInfo } });
   }
-  if (message.method === "session/new") return send({ id: message.id, result: { sessionId: "appearance" } });
+  if (message.method === "session/new") return send({ id: message.id, result: { sessionId: "appearance",...(script.plan?{modes:{currentModeId:"plan",availableModes:[{id:"plan",name:"Plan"},{id:"ask",name:"Ask"}]}}:{}) } });
   if (message.method === "session/prompt") return void prompt(message.id, message.params);
   send({ id: message.id, result: {} });
 }
@@ -132,11 +157,11 @@ process.stdin.on("end", () => process.exit(0));
 `;
 
 /** The command of the agent on `home`. */
-export function appearanceAgent(home: string) {
+export function appearanceAgent(home: string, plan = false, resumable = false) {
   const dir = join(home, AGENT_DIR);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "agent.cjs"), AGENT);
-  writeFileSync(join(dir, "script.json"), JSON.stringify({ permission: PERMISSION, secret: SECRET }));
+  writeFileSync(join(dir, "script.json"), JSON.stringify({ permission: PERMISSION, secret: SECRET, plan, resumable }));
   const file = (name: string) => join(dir, name);
   return [
     process.execPath,

@@ -188,11 +188,11 @@ describe("the dialog (E-01…E-11)", () => {
     expect(markup).toContain('role="alert"');
     expect(text(markup)).toContain("Project folder on Mac Studio");
     expect(markup).toMatch(/<input[^>]*type="text"/);
-    // An empty folder can only be added (at the same place as here); a checkout needs its path.
+    // The IPC requires a destination path for both operations.
     expect(buttons(markup)).toEqual([
       { label: "Back", enabled: true },
       { label: "Use this checkout", enabled: false },
-      { label: "Add project and move", enabled: true },
+      { label: "Add project and move", enabled: false },
     ]);
     const wrong = text(
       panel({ ...missing, problem: "Select an absolute project path without credentials or parent components." }),

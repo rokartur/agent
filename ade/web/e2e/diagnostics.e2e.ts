@@ -2,8 +2,9 @@
 // window Settings → Diagnostics, the detail page, the OpenTelemetry export and triage. Every test has a home of its
 // own, the only receiver is one this file starts on the loopback address, and the only "secret" is a made-up key.
 // Nothing here reads the real ~/.agents or sends anything off the machine.
+import { QUIET } from "./diagnostics-env";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -14,41 +15,6 @@ import { expect, invoke, newHome, seedIndex, test } from "./app";
 const FAKE_KEY = "sk-fake-0123456789abcdefghijklmnopqrstuv";
 /** The app's own stand-in for an agent: it answers the protocol on this machine and calls no provider. */
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
-/** The variables that decide telemetry and export, emptied: the runner's own CI or OTEL setup decides nothing here. */
-const QUIET = Object.fromEntries(
-  [
-    "DO_NOT_TRACK",
-    "AGENT_TELEMETRY_ENABLED",
-    "CI",
-    "GITHUB_ACTIONS",
-    "GITLAB_CI",
-    "CIRCLECI",
-    "TRAVIS",
-    "BUILDKITE",
-    "JENKINS_URL",
-    "TEAMCITY_VERSION",
-    "TF_BUILD",
-    "BITBUCKET_BUILD_NUMBER",
-    "CODEBUILD_BUILD_ID",
-    "DRONE",
-    "APPVEYOR",
-    "AGENT_OTEL_SDK_DISABLED",
-    "OTEL_SDK_DISABLED",
-    "AGENT_OTLP_HEADERS",
-    "AGENT_OTLP_PROTOCOL",
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_HEADERS",
-    "OTEL_EXPORTER_OTLP_PROTOCOL",
-    "OTEL_RESOURCE_ATTRIBUTES",
-    ...["TRACES", "METRICS", "LOGS"].flatMap((signal) => [
-      `AGENT_OTLP_${signal}_URL`,
-      `OTEL_${signal}_EXPORTER`,
-      `OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`,
-      `OTEL_EXPORTER_OTLP_${signal}_HEADERS`,
-      `OTEL_EXPORTER_OTLP_${signal}_PROTOCOL`,
-    ]),
-  ].map((name) => [name, ""]),
-);
 
 const storeOf = (home: string) => join(home, ".agents", "app");
 const settingsOf = (home: string): Record<string, unknown> => {
@@ -140,12 +106,22 @@ test("the trace, feedback and triage words answer in a terminal and open no wind
   expect(reports.out).toBe("[]\n");
 
   // An opt-out wins over the mode: nothing is listed and the reports are not opened.
-  const silenced = agent(home, ["feedback", "list"], { DO_NOT_TRACK: "1" });
+  const silenced = agent(home, ["feedback", "list"], { DO_NOT_TRACK: "1", AGENT_TELEMETRY_ENABLED: "true" });
   expect(silenced.code).toBe(1);
   expect(silenced.out).toBe("");
   expect(silenced.err).toContain("Agent feedback is off on this machine: DO_NOT_TRACK is set.\n");
-  // A variable of another product decides nothing here.
-  expect(agent(home, ["feedback", "list", "--json"], { T3CODE_TELEMETRY_ENABLED: "false" }).out).toBe("[]\n");
+  for (const [variable, value] of [
+    ["CI", "true"],
+    ["AGENT_TELEMETRY_ENABLED", "false"],
+    ["T3CODE_TELEMETRY_ENABLED", "false"],
+  ] as const) {
+    const off = agent(home, ["feedback", "list"], { [variable]: value });
+    expect(off.code).toBe(1);
+    expect(off.err).toContain("Agent feedback is off on this machine: " + variable);
+  }
+  const migrated = agent(home, ["feedback", "list"], { T3CODE_TELEMETRY_ENABLED: "0", AGENT_TELEMETRY_ENABLED: "1" });
+  expect(migrated.code).toBe(1);
+  expect(migrated.err).toContain("T3CODE_TELEMETRY_ENABLED is false");
 
   const wrong = agent(home, ["trace", "summary", "--limit", "0"]);
   expect(wrong.code).toBe(2);
@@ -183,7 +159,12 @@ test("Settings → Diagnostics says what agents may report, and an opt-out switc
   await expect(install).toContainText(join(storeOf(home), "traces", "ade.trace.ndjson"));
   await expect(install).toContainText("trace summary");
   await expect(install).toContainText("feedback list");
-  await expect(settings.locator("#recent-log").getByLabel("Last lines of the log")).toBeVisible();
+  const log = settings.locator("#recent-log").getByLabel("Last lines of the log");
+  await expect(log).toBeVisible();
+  appendFileSync(join(storeOf(home), "ade.log"), `\nOrchard key: ${FAKE_KEY}\nOrchard complete.\n`);
+  await expect(log).toContainText("Orchard complete.", { timeout: 10000 });
+  await expect(log).toContainText("Orchard key:");
+  await expect(log).not.toContainText(FAKE_KEY);
   expect(await app.quit()).toBe(0);
 
   const silenced = await launch(home, { ...QUIET, DO_NOT_TRACK: "1" });
@@ -252,7 +233,11 @@ test("the export form tests an address with one empty export, saves it for the n
   const otlp = await receiver((path) => (path.startsWith("/v1/logs") ? 401 : 200));
   const nowhere = await closedPort();
   try {
-    const app = await launch(home, { ...QUIET, FAKE_PROVIDER_KEY: FAKE_KEY });
+    const app = await launch(home, {
+      ...QUIET,
+      FAKE_PROVIDER_KEY: FAKE_KEY,
+      OTEL_EXPORTER_OTLP_HEADERS: "authorization=Bearer%20test-only",
+    });
     const settings = await openDetails(app.page);
     const form = settings.locator("#telemetry-export");
     const row = (signal: string) => form.locator(`[data-signal="${signal}"]`);
@@ -302,7 +287,11 @@ test("the export form tests an address with one empty export, saves it for the n
     expect(await app.quit()).toBe(0);
     expect(otlp.received).toHaveLength(sent);
 
-    const restarted = await launch(home, { ...QUIET, FAKE_PROVIDER_KEY: FAKE_KEY });
+    const restarted = await launch(home, {
+      ...QUIET,
+      FAKE_PROVIDER_KEY: FAKE_KEY,
+      OTEL_EXPORTER_OTLP_HEADERS: "authorization=Bearer%20test-only",
+    });
     const state = (await invoke(restarted.page, "otlp_state")) as { signals: Record<string, unknown>[] };
     expect(state.signals[0]).toMatchObject({ signal: "traces", source: "settings", restart_needed: false });
     // The page gets the address without the value of its query.
@@ -335,7 +324,14 @@ test("the export form tests an address with one empty export, saves it for the n
       expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
     ]);
     // Neither the key in the address nor the one in the environment is in what was exported or kept.
-    for (const request of otlp.received) expect(request.body).not.toContain(FAKE_KEY);
+    for (const request of otlp.received) {
+      expect(request.body).not.toContain(FAKE_KEY);
+      expect(request.headers.authorization).toBeUndefined();
+    }
+    const summary = agent(home, ["trace", "summary", "--since", "30m", "--limit", "1"]);
+    expect(summary.code, summary.err).toBe(0);
+    expect(summary.out).toContain("spans ended from");
+    expect(summary.out).toMatch(/NAME\s+COUNT\s+\/MIN/);
     const traceFile = join(storeOf(home), "traces", "ade.trace.ndjson");
     expect(readFileSync(traceFile, "utf8")).not.toContain(FAKE_KEY);
     expect(mode(traceFile)).toBe(0o600);
@@ -404,5 +400,65 @@ test("triage from Settings opens a session on the playbook and keeps the environ
     expect(readFileSync(file, "utf8"), name).not.toContain(FAKE_KEY);
   }
   expect(readFileSync(join(dir, "context.md"), "utf8")).toContain(storeOf(home));
-  expect(readFileSync(playbook, "utf8")).toContain("started this session from the Agent app");
+  expect(readFileSync(join(dir, "context.md"), "utf8")).toContain("App log");
+  const instructions = readFileSync(playbook, "utf8");
+  expect(instructions).toContain("started this session from the Agent app");
+  expect(instructions).toContain("only with the user's approval");
+  expect(instructions).toMatch(/get an explicit yes before\s+posting/);
+});
+
+test("OPS-11 triage runs without a window and requires a standalone agy on PATH", () => {
+  test.skip(process.platform === "win32", "The argument recorder uses a POSIX shell.");
+  const home = newHome();
+  const bin = join(home, "test tools");
+  mkdirSync(bin);
+  const args = ["triage", "--agent", "antigravity", "--model", "fixture-model"];
+  const missing = agent(home, args, { PATH: bin });
+  expect(missing.code).toBe(1);
+  expect(missing.err).toContain("`agy` is not installed or was not found on PATH.");
+  writeFileSync(join(bin, "agy"), '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "$HOME/arguments"\n', { mode: 0o700 });
+  const launched = agent(home, args, { PATH: bin });
+  expect(launched.code, launched.err).toBe(0);
+  const [dir, ...actual] = readFileSync(join(home, "arguments"), "utf8").trimEnd().split("\n");
+  expect(actual).toEqual([
+    "--model",
+    "fixture-model",
+    "--prompt-interactive",
+    expect.stringContaining(`Read the file "${join(dir!, "triage-playbook.md")}"`),
+  ]);
+  expect(readFileSync(join(dir!, "context.md"), "utf8")).toContain("triage --agent antigravity --model fixture-model");
+});
+
+test("OPS-09 explicit OTLP import binds headers to their own collector", async ({ launch }) => {
+  const home = newHome();
+  const otlp = await receiver();
+  try {
+    const app = await launch(home, {
+      ...QUIET,
+      AGENT_USE_T3_OTLP: "true",
+      T3CODE_OTLP_TRACES_URL: otlp.origin + "/imported",
+      T3CODE_OTLP_HEADERS: "x-origin=imported",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: otlp.origin + "/unused",
+      OTEL_EXPORTER_OTLP_HEADERS: "x-origin=standard",
+      AGENT_OTLP_HEADERS: "x-origin=agent",
+    });
+    try {
+      const state = (await invoke(app.page, "otlp_state")) as { signals: Record<string, unknown>[] };
+      expect(state.signals[0]).toMatchObject({ source: "environment", signal: "traces" });
+      await openDetails(app.page);
+      await expect
+        .poll(() => otlp.received.filter((r) => r.path === "/imported" && r.body.includes("resourceSpans")).length, {
+          timeout: 30000,
+        })
+        .toBeGreaterThan(0);
+      expect(otlp.received.every((r) => r.path === "/imported" && r.headers["x-origin"] === "imported")).toBe(true);
+    } finally {
+      await app.quit();
+    }
+    const trace = agent(home, ["trace", "summary", "--since", "30m", "--limit", "1"]);
+    expect(trace.code, trace.err).toBe(0);
+    expect(trace.out).not.toContain("No spans found");
+  } finally {
+    await otlp.close();
+  }
 });

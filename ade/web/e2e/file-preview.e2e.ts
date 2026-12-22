@@ -110,6 +110,9 @@ test("The files tab previews large logs and tables virtually, renders Markdown a
   await app.quit();
 });
 
+const REVEAL =
+  { darwin: "Reveal in Finder", win32: "Reveal in File Explorer" }[process.platform as string] ?? "Reveal in Files";
+
 test("Open in runs only the chosen stand-in editor, reveals in the file manager and refuses to run programs", async ({
   launch,
 }) => {
@@ -133,14 +136,14 @@ test("Open in runs only the chosen stand-in editor, reveals in the file manager 
   await expect.poll(fake.launches).toEqual([`code ${join(folder, "docs", "guide.md")}`]);
 
   await files.getByRole("treeitem", { name: /guide\.md/ }).click({ button: "right" });
-  await app.page.getByRole("menuitem", { name: "Reveal in Finder" }).click();
+  await app.page.getByRole("menuitem", { name: REVEAL }).click();
   await expect.poll(() => fake.launches().at(-1)).toBe(`file-manager --reveal ${join(folder, "docs", "guide.md")}`);
 
   // Opening an executable with the default app would run it: the item is disabled and the command refuses it.
   await files.getByRole("treeitem", { name: /run\.command/ }).click({ button: "right" });
   await expect(app.page.getByRole("menuitem", { name: "Open", exact: true })).toBeDisabled();
   await expect(openWith).toBeEnabled();
-  await expect(app.page.getByRole("menuitem", { name: "Reveal in Finder" })).toBeEnabled();
+  await expect(app.page.getByRole("menuitem", { name: REVEAL })).toBeEnabled();
   await openWith.press("ArrowRight");
   await expect(vscode).toBeEnabled();
   await app.page.keyboard.press("ArrowLeft");

@@ -6,7 +6,7 @@ import { useRef, useState } from "react";
 import { setKeybinding } from "./ipc";
 import {
   COMMANDS,
-  RULE_CONTEXT,
+  useRuleContext,
   defaultStrokes,
   label,
   parse,
@@ -39,6 +39,7 @@ export function ShortcutSheet({
   const client = useQueryClient();
   const bindings = useBindings();
   const { rules } = useKeyState();
+  const context = useRuleContext();
   const legacy = !!useKeyFile().data?.legacy;
   const [recording, setRecording] = useState<CommandId | null>(null);
   const [error, setError] = useState("");
@@ -63,20 +64,20 @@ export function ShortcutSheet({
   // keybindings.json names keys. A conflicting key leaves it recording for another try.
   const recorder = useHotkeyRecorder({
     recordBy: "code",
-    validate: (_hotkey, context) => {
+    validate: (_hotkey, recorderContext) => {
       const id = target.current;
-      const text = fromParsed(context.parsedChord);
+      const text = fromParsed(recorderContext.parsedChord);
       const stroke = text && parse(text);
       if (!id || !stroke) return false;
       return conflict(id, [stroke]) || true;
     },
     onReject: (rejection) => rejection.message && setError(rejection.message),
-    onRecord: (_hotkey, context) => {
+    onRecord: (_hotkey, recorderContext) => {
       const id = target.current;
       if (!id) return;
-      const text = fromParsed(context.parsedChord);
+      const text = fromParsed(recorderContext.parsedChord);
       if (!text) return;
-      const defaults = defaultStrokes(id);
+      const defaults = defaultStrokes(id, context);
       // The default key recorded again is the default, alternates and all, as Reset leaves it.
       void save(id, text, sameStroke(parse(text), defaults[0] ?? null));
     },
@@ -89,7 +90,7 @@ export function ShortcutSheet({
   // object keeps the key or null gpui reads, T3 Code's array a rule. An app from before keybinding_file saves the
   // object's line through set_keybinding.
   const save = async (id: CommandId, key: string | null, isDefault: boolean) => {
-    const strokes = isDefault ? defaultStrokes(id) : key ? [parse(key)!] : [];
+    const strokes = isDefault ? defaultStrokes(id, context) : key ? [parse(key)!] : [];
     const taken = conflict(id, strokes);
     setRecording(null);
     if (taken) return setError(taken);
@@ -98,8 +99,8 @@ export function ShortcutSheet({
         await setKeybinding(id, key, isDefault);
         await client.invalidateQueries({ queryKey: KEY_FILE_QUERY });
       } else
-        await editKeyFile(client, RULE_CONTEXT, (state) =>
-          isDefault ? resetCommand(state, id) : setCommandKey(state, RULE_CONTEXT, id, key),
+        await editKeyFile(client, context, (state) =>
+          isDefault ? resetCommand(state, id) : setCommandKey(state, context, id, key),
         );
       setError("");
     } catch (failure) {
@@ -131,7 +132,7 @@ export function ShortcutSheet({
           <ul className="max-h-[60vh] overflow-y-auto">
             {COMMANDS.map((command) => {
               const strokes = bindings.get(command.id) ?? [];
-              const changed = !sameStrokes(strokes, defaultStrokes(command.id));
+              const changed = !sameStrokes(strokes, defaultStrokes(command.id, context));
               const shown = strokes.length ? strokes.map(label).join(", ") : "None";
               const active = recording === command.id && recorder.isRecording;
               return (
@@ -149,7 +150,7 @@ export function ShortcutSheet({
                   </button>
                   <button
                     disabled={!strokes.length}
-                    onClick={() => void save(command.id, null, !defaultStrokes(command.id).length)}
+                    onClick={() => void save(command.id, null, !defaultStrokes(command.id, context).length)}
                     className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     Remove

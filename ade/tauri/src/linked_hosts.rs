@@ -14,6 +14,7 @@
 //! own session; a session a link started gets none, so links do not chain.
 
 mod access;
+pub(crate) mod acp_bridge;
 mod address;
 mod batch;
 mod health;
@@ -21,12 +22,13 @@ mod hosts;
 mod inbound;
 pub mod mcp;
 mod model;
+pub mod name;
 mod peer;
 mod place;
 mod pr;
 mod race;
 mod requests;
-mod secret;
+pub(crate) mod secret;
 mod tools;
 mod wire;
 
@@ -218,6 +220,9 @@ impl Adapter {
 
 impl hosts::App for Adapter {
     fn name(&self) -> String {
+        if let Ok(Some(name)) = name::saved(&self.app.state::<LinkedHosts>().root) {
+            return name;
+        }
         let mut known = self.name.lock().unwrap();
         let name = known.get_or_insert_with(device_name);
         if name.trim().is_empty() { "This computer".into() } else { name.clone() }
@@ -259,6 +264,10 @@ impl hosts::App for Adapter {
     fn limit_of(&self, session: &str) -> Option<String> {
         let store = self.store();
         store.session(session).map(|meta| ade_core::policy::tighter(&meta.max_mode, &store.policy.max_mode))
+    }
+
+    fn pressure(&self) -> Value {
+        json!(crate::diagnostics::pressure::notices(&self.app))
     }
 
     fn working(&self) -> u32 {
@@ -382,6 +391,21 @@ pub async fn linked_hosts_link(state: State<'_, LinkedHosts>, address: String, c
     .await
 }
 
+/// The local owner socket only. Give a batch caller line numbers and outcomes, never the input, URLs or server replies.
+#[cfg(unix)]
+pub(crate) fn owner_link(app: &AppHandle, text: &str, access: Access) -> Result<Value, String> {
+    let state = app.state::<LinkedHosts>();
+    state.hosts.active()?;
+    let count = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).count();
+    if count == 0 || count > batch::MAX_ENTRIES {
+        return Err(format!("Give 1 to {} lines of address and pairing code.", batch::MAX_ENTRIES));
+    }
+    let report = state.hosts.link_batch(text, access, Pr::Off);
+    let ok = report.reports.iter().all(|row| matches!(row.outcome, batch::Outcome::Linked | batch::Outcome::Kept));
+    let rows: Vec<_> = report.reports.into_iter().map(|row| json!({"line":row.line,"outcome":row.outcome})).collect();
+    Ok(json!({"ok":ok,"summary":report.summary,"reports":rows}))
+}
+
 /// "Link several…": one computer a line, `address code`, four at a time.
 #[tauri::command]
 pub async fn linked_hosts_link_batch(state: State<'_, LinkedHosts>, text: String, access: Access, pr: Pr) -> Result<BatchReport, String> {
@@ -478,6 +502,22 @@ pub async fn linked_hosts_inbound_pr(state: State<'_, LinkedHosts>, id: String, 
 #[tauri::command]
 pub async fn linked_hosts_place(state: State<'_, LinkedHosts>) -> Result<Placement, String> {
     blocking(state.hosts.clone(), |hosts| Ok(hosts.place())).await
+}
+
+/// Read only for a host the owner is currently viewing. Do not refresh idle links.
+pub(crate) fn pressure(app: &AppHandle, id: &str) -> Result<crate::diagnostics::pressure::HostPressure, String> {
+    use crate::diagnostics::pressure::{HostPressure, PressureNotice};
+    let state = app.state::<LinkedHosts>();
+    let status = state.hosts.call(id, "load", json!({}))?;
+    let mut report = HostPressure::default();
+    for row in status["pressure"].as_array().into_iter().flatten().take(4) {
+        if let Ok(notice) = serde_json::from_value::<PressureNotice>(row.clone())
+            && !report.notices.iter().any(|item| item.kind == notice.kind)
+        {
+            report.notices.push(notice);
+        }
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -596,7 +636,7 @@ mod adapter_tests {
 
     #[test]
     fn a_policy_that_does_not_say_true_keeps_them_off_and_nobody_turns_them_on() {
-        let policy = |settings: Value| ade_core::policy::Policy { max_mode: String::new(), settings };
+        let policy = |settings: Value| ade_core::policy::Policy { settings, ..Default::default() };
         // Free: the policy says nothing about them, or says true. They are still off until the owner turns them on.
         for settings in [Value::Null, json!({}), json!({"keep_awake": false}), json!({"linked_environments": true})] {
             assert_eq!(locked_by(&policy(settings.clone())), None, "{settings}");

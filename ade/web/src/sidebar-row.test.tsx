@@ -120,6 +120,24 @@ const card = (row: ThreadRow, more: Partial<Parameters<typeof ThreadCard>[0]> = 
   );
 
 describe("a thread's status (BAR-26)", () => {
+  it("renders one labelled glyph for each of the eight statuses", () => {
+    const statuses: Row["status"][] = [
+      "idle",
+      "asleep",
+      "failed",
+      "done",
+      "needs_you",
+      "working",
+      "waiting",
+      "starting",
+    ];
+    for (const status of statuses) {
+      const markup = card(thread("a", { status }));
+      expect(markup.match(/data-status="[^"]+"/g)).toEqual([`data-status="${status}"`]);
+      expect(markup).toContain('role="img"');
+    }
+  });
+
   it("names what the thread waits on, as T3 Code's top-right slot", () => {
     const label = (status: Row["status"], woke = false) => rowStatus(thread("a", { status }), woke)?.label ?? null;
     expect(label("working")).toBe("Working");
@@ -155,6 +173,11 @@ describe("a thread's card (BAR-26, BAR-63)", () => {
     expect(text(markup)).toContain("A");
   });
 
+  it("BAR-69: marks only rows belonging to the reported agents", () => {
+    const active = { ...handlers, pressure: ["a"] };
+    expect(card(thread("a"), { handlers: active })).toContain('aria-label="High resource use"');
+    expect(card(thread("b"), { handlers: active })).not.toContain('aria-label="High resource use"');
+  });
   it("puts the status in the time's place while there is one", () => {
     const markup = card(thread("a", { status: "working", ago: "1m" }));
     expect(text(markup)).toContain("Working");

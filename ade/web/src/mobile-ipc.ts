@@ -626,8 +626,8 @@ export function createMobileIpc(options: MobileIpcOptions) {
     if (owner && isPrivate(owner) && !privateAttachments()) throw privateError("attachment");
     const encoded = headers.get("name-base64");
     const name = encoded ? new TextDecoder().decode(new Uint8Array(bytesOfBase64(encoded))) : "file";
-    const bytes = args instanceof Uint8Array ? args : new Uint8Array(args as ArrayBuffer);
-    const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeOf(name) });
+    const file = (args as { file?: File }).file;
+    const blob = file instanceof Blob ? file : new Blob([args as ArrayBuffer], { type: mimeOf(name) });
     // The computer takes a file only for a session it names.
     if (!owner) throw new TransportError("invalid", "A file is sent for a session. Open the session, then attach it.");
     let begun: string | undefined;
@@ -720,8 +720,17 @@ export function createMobileIpc(options: MobileIpcOptions) {
         return online() ? transport.call(command, args).catch(() => null) : null;
       case "draft_attachment": {
         const path = String(args.path);
-        if (isOfflinePath(path)) return (await localBytes(path)).arrayBuffer();
-        return transport.call(command, args);
+        const offset = typeof args.offset === "number" ? args.offset : undefined;
+        const end = (offset ?? 0) + 4 * 1024 * 1024;
+        if (isOfflinePath(path)) {
+          const blob = await localBytes(path);
+          return (offset === undefined ? blob : blob.slice(offset, end)).arrayBuffer();
+        }
+        if (offset === undefined || transport.known?.host.features?.includes("draft-chunks"))
+          return transport.call(command, args);
+        // Earlier hosts return the full file and reject unknown fields.
+        const bytes = await transport.call<ArrayBuffer>(command, { id: args.id, path });
+        return bytes.slice(offset, end);
       }
       case "attachment_preview": {
         const path = String(args.path);

@@ -464,11 +464,13 @@ pub fn connect_command(args: &[String]) -> Result<(), String> {
     // The server pings every 5 s; three missed pings end the relay, which the window takes as a dropped connection.
     reader.get_ref().set_read_timeout(Some(Duration::from_secs(15))).map_err(|e| e.to_string())?;
     let mut upstream = writer.try_clone().map_err(|e| format!("Cannot use the connection to {host}: {e}"))?;
+    // `dyn Read` keeps std off splice, which on Linux holds the window's pipe while it waits for the next bytes: the
+    // history would show only after the server's second ping.
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut upstream);
+        let _ = std::io::copy(&mut std::io::stdin().lock() as &mut dyn Read, &mut upstream);
         let _ = upstream.shutdown(std::net::Shutdown::Write);
     });
-    std::io::copy(&mut reader, &mut std::io::stdout().lock()).map_err(|e| format!("Lost {host}: {e}"))?;
+    std::io::copy(&mut reader as &mut dyn Read, &mut std::io::stdout().lock()).map_err(|e| format!("Lost {host}: {e}"))?;
     let _ = writer.shutdown(std::net::Shutdown::Both);
     Ok(())
 }

@@ -8,6 +8,7 @@
 
 mod devices;
 mod record;
+mod snapshot;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -126,6 +127,10 @@ pub struct MediaPermissions {
     pub screen_recording: Permission,
     /// Without it a window snapshot has no text.
     pub accessibility: Permission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub microphone: Option<Permission>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_disk_access: Option<Permission>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, specta::Type)]
@@ -135,6 +140,7 @@ pub enum PrivacyPane {
     Accessibility,
     Microphone,
     SpeechRecognition,
+    FullDiskAccess,
 }
 
 /// Where the capture tools are, read when the page asks. Tests build their own.
@@ -257,8 +263,12 @@ fn androids(tools: &Tools) -> Found {
 }
 
 /// What can be captured now. The two kinds of devices are asked for at once, so the list waits for the slower one.
-fn sources(tools: &Tools) -> MediaSources {
+/// Without `phones` no device is asked for: `adb` would start its daemon for a list nobody sees.
+fn sources(tools: &Tools, phones: bool) -> MediaSources {
     let windows = tools.windows().into_iter().map(|window| WindowSource { id: window.id, label: window.label(), app: window.owner, title: window.title }).collect();
+    if !phones {
+        return MediaSources { windows, devices: Vec::new(), notes: Vec::new() };
+    }
     let ((mut devices, mut notes), (more, said)): (Found, Found) = std::thread::scope(|scope| {
         let android = scope.spawn(|| androids(tools));
         (simulators(tools), android.join().unwrap_or_default())
@@ -304,13 +314,18 @@ fn media_file(name: String, mime: &str, bytes: &[u8]) -> MediaFile {
 
 /// A picture of `source`. A window also gives a note with its accessible text, which goes alone when the picture
 /// fails, as it does without the Screen Recording permission.
+#[cfg(test)]
 fn capture(tools: &Tools, source: &CaptureSource) -> Result<Vec<MediaFile>, String> {
+    capture_with_accessibility(tools, source, true)
+}
+
+fn capture_with_accessibility(tools: &Tools, source: &CaptureSource, include: bool) -> Result<Vec<MediaFile>, String> {
     let stamp = ade_core::store::now_ms();
     let temp = tempfile::Builder::new().prefix("agent-capture-").tempdir().map_err(|error| error.to_string())?;
     let shot = temp.path().join("shot.png");
     match target(tools, source)? {
         Target::Window(window) if tools.fake.is_none() => {
-            let files = ade_core::snap::take(&window, temp.path(), &format!("snapshot-{stamp}"))?;
+            let files = ade_core::snap::take_with_accessibility(&window, temp.path(), &format!("snapshot-{stamp}"), include)?;
             let mut attached = Vec::new();
             for path in &files {
                 let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
@@ -323,7 +338,7 @@ fn capture(tools: &Tools, source: &CaptureSource) -> Result<Vec<MediaFile>, Stri
         Target::Window(window) => {
             let asked = format!("-l{}", window.id);
             let taken = run(&tool(tools, "screencapture")?, &[OsStr::new("-x"), OsStr::new("-o"), OsStr::new(&asked), shot.as_os_str()], CAPTURING)?;
-            let note = format!("Snap shot of the window {}.\n\nThe window has no text the accessibility API can read.\n", window.label());
+            let note = if include { format!("Snap shot of the window {}.\n\nThe window has no text the accessibility API can read.\n", window.label()) } else { ade_core::snap::label_only(&window) };
             let note = media_file(format!("snapshot-{stamp}.md"), "text/markdown", note.as_bytes());
             let bytes = std::fs::read(&shot).unwrap_or_default();
             Ok(if taken.ok && bytes.starts_with(PNG_MAGIC) { vec![media_file(format!("snapshot-{stamp}.png"), "image/png", &bytes), note] } else { vec![note] })
@@ -514,6 +529,11 @@ fn open(tools: &Tools, what: &OsStr, reveal: bool) -> Result<(), String> {
     opened.map_err(|error| error.to_string())
 }
 
+/// Use the same system opener and test recorder for attachments and links.
+pub(crate) fn open_target(what: &OsStr, reveal: bool) -> Result<(), String> {
+    open(&Tools::read(), what, reveal)
+}
+
 /// Where the user's saved files go. The fake keeps its own, inside its folder.
 fn downloads(tools: &Tools) -> Result<PathBuf, String> {
     tools.fake.as_ref().or(tools.home.as_ref()).map(|base| base.join("Downloads")).ok_or_else(|| "The Downloads folder is not known.".to_string())
@@ -563,14 +583,14 @@ pub(crate) fn copy_open_file(path: &Path, source: &std::fs::File, folder: &Path,
 fn permissions(tools: &Tools) -> MediaPermissions {
     // The fake's windows need no permission, and a test never asks the system about one.
     if tools.fake.is_some() {
-        return MediaPermissions { screen_recording: Permission::Granted, accessibility: Permission::Granted };
+        return MediaPermissions { screen_recording: Permission::Granted, accessibility: Permission::Granted, microphone: None, full_disk_access: None };
     }
     let permission = |granted: Option<bool>| match granted {
         Some(true) => Permission::Granted,
         Some(false) => Permission::Denied,
         None => Permission::Unknown,
     };
-    MediaPermissions { screen_recording: permission(system::screen_recording()), accessibility: permission(system::accessibility()) }
+    MediaPermissions { screen_recording: permission(system::screen_recording()), accessibility: permission(system::accessibility()), microphone: None, full_disk_access: None }
 }
 
 /// What the system says about the app's permissions, without asking the user for any.
@@ -612,6 +632,7 @@ mod system {
 /// The page of System Settings where the user grants `pane`.
 fn privacy_url(pane: PrivacyPane) -> &'static str {
     match pane {
+        PrivacyPane::FullDiskAccess => "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
         PrivacyPane::ScreenRecording => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
         PrivacyPane::Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         PrivacyPane::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
@@ -622,13 +643,91 @@ fn privacy_url(pane: PrivacyPane) -> &'static str {
 /// What can be captured now. Asking captures nothing and shows no prompt.
 #[tauri::command]
 pub async fn media_sources() -> Result<MediaSources, String> {
-    tauri::async_runtime::spawn_blocking(|| sources(&Tools::read())).await.map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(|| sources(&Tools::read(), crate::features::phones())).await.map_err(|error| error.to_string())
 }
 
 /// A picture of `source` for the draft; a window comes with a note of its text.
 #[tauri::command]
-pub async fn media_capture(source: CaptureSource) -> Result<Vec<MediaFile>, String> {
-    tauri::async_runtime::spawn_blocking(move || capture(&Tools::read(), &source)).await.map_err(|error| error.to_string())?
+pub async fn media_capture(app: tauri::AppHandle, source: CaptureSource, flash: Option<bool>, include_accessibility: Option<bool>) -> Result<Vec<MediaFile>, String> {
+    capture_for_window(app, source, flash, include_accessibility, None).await
+}
+
+#[tauri::command]
+pub async fn snapshot_watch(window: tauri::WebviewWindow, modifiers: Vec<String>) -> Result<(), String> {
+    use tauri::Manager;
+    if window.label() != "main" {
+        return Err("Use the main window for SnapShots.".into());
+    }
+    let app = window.app_handle().clone();
+    let (send, recv) = async_channel::bounded(1);
+    window
+        .run_on_main_thread(move || {
+            let _ = send.try_send(snapshot::configure(app, modifiers));
+        })
+        .map_err(|e| e.to_string())?;
+    recv.recv().await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn snapshot_take(window: tauri::WebviewWindow, flash: bool, include_accessibility: bool) -> Result<Vec<MediaFile>, String> {
+    use tauri::Manager;
+    if window.label() != "main" {
+        return Err("Use the main window for SnapShots.".into());
+    }
+    let app = window.app_handle().clone();
+    let result = async {
+        let target = snapshot::take()?;
+        let source = CaptureSource::Window { id: target.id };
+        capture_for_window(app.clone(), source, Some(flash), Some(include_accessibility), Some(target)).await
+    }
+    .await;
+    crate::desktop::raise(&app);
+    result
+}
+
+async fn capture_for_window(
+    app: tauri::AppHandle,
+    source: CaptureSource,
+    flash: Option<bool>,
+    include_accessibility: Option<bool>,
+    expected: Option<ade_core::snap::Window>,
+) -> Result<Vec<MediaFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let tools = Tools::read();
+        if let Some(window) = expected.as_ref() {
+            if permissions(&tools).screen_recording != Permission::Granted {
+                return Err("Allow Screen Recording for Agent before taking a SnapShot.".into());
+            }
+            if !tools.windows().contains(window) {
+                return Err("The captured window changed or closed. Try again.".into());
+            }
+        }
+        let files = capture_with_accessibility(&tools, &source, include_accessibility.unwrap_or(true))?;
+        if let Some(window) = expected {
+            if !tools.windows().contains(&window) {
+                return Err("The captured window changed or closed. Try again.".into());
+            }
+            if !files.iter().any(|f| f.mime == "image/png") {
+                return Err("Could not capture the window. Check Screen Recording permission.".into());
+            }
+        }
+        if flash == Some(true)
+            && let CaptureSource::Window { id } = source
+            && files.iter().any(|f| f.mime == "image/png")
+        {
+            if let Some(fake) = &tools.fake {
+                let _ = std::fs::write(fake.join("flash"), id.to_string());
+            } else {
+                #[cfg(target_os = "macos")]
+                let _ = tauri::Manager::run_on_main_thread(&app, move || ade_core::snap::flash(id));
+                #[cfg(not(target_os = "macos"))]
+                let _ = app;
+            }
+        }
+        Ok(files)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Starts recording `source`. One recording runs at a time, and it ends by itself at its limit.
@@ -663,11 +762,20 @@ pub fn media_clip(media: State<Media>, id: String) -> Result<tauri::ipc::Respons
 pub async fn media_attachment(store: State<'_, Mutex<Store>>, path: String) -> Result<tauri::ipc::Response, String> {
     let blobs = store.lock().unwrap().blobs();
     let path = attachment(&blobs, &path)?;
-    let size = std::fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    use std::io::Read;
+    const TOO_LARGE: &str = "This file is too large to play here. Open it in its app instead.";
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
     if size > ATTACHMENT_LIMIT {
-        return Err(format!("This file is {}, too large to play here. Open it in its app instead.", megabytes(size)));
+        return Err(TOO_LARGE.into());
     }
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|error| error.to_string())
+    // A recording may still grow after metadata was read.
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(ATTACHMENT_LIMIT + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > ATTACHMENT_LIMIT {
+        return Err(TOO_LARGE.into());
+    }
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Opens one of the store's attachments in the system's app for it; a kind that could run is shown in its folder.
@@ -688,8 +796,38 @@ pub async fn media_save(store: State<'_, Mutex<Store>>, path: String) -> Result<
 
 /// What the system allows the app now. Asking shows no prompt.
 #[tauri::command]
-pub fn media_permissions() -> MediaPermissions {
-    permissions(&Tools::read())
+pub fn media_permissions(detailed: Option<bool>) -> MediaPermissions {
+    let tools = Tools::read();
+    let mut result = permissions(&tools);
+    if detailed == Some(true) {
+        if let Some(dir) = tools.fake {
+            let status = |key| if dir.join(key).exists() { Permission::Denied } else { Permission::Granted };
+            result.screen_recording = status("deny-screen");
+            result.accessibility = status("deny-accessibility");
+            result.microphone = Some(status("deny-microphone"));
+            result.full_disk_access = Some(status("deny-disk"));
+        } else {
+            #[cfg(target_os = "macos")]
+            {
+                use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+                // SAFETY: AVFoundation supplies the constant. Reading status does not start capture or request access.
+                let status = unsafe { AVMediaTypeAudio.map(|media| AVCaptureDevice::authorizationStatusForMediaType(media)) };
+                result.microphone = Some(match status {
+                    Some(AVAuthorizationStatus::Authorized) => Permission::Granted,
+                    Some(AVAuthorizationStatus::Denied | AVAuthorizationStatus::Restricted) => Permission::Denied,
+                    _ => Permission::Unknown,
+                });
+                // macOS has no public full-disk authorization status. Probe only after a manual check.
+                // Drop the handle immediately, without reading any bytes or retaining the path.
+                result.full_disk_access = Some(match std::fs::File::open("/Library/Application Support/com.apple.TCC/TCC.db") {
+                    Ok(_) => Permission::Granted,
+                    Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Permission::Denied,
+                    Err(_) => Permission::Unknown,
+                });
+            }
+        }
+    }
+    result
 }
 
 /// Opens the page of System Settings where `pane` is granted.
@@ -770,7 +908,7 @@ mod tests {
             (pane("screen_recording"), pane("accessibility"), pane("microphone"), pane("speech_recognition")),
             (PrivacyPane::ScreenRecording, PrivacyPane::Accessibility, PrivacyPane::Microphone, PrivacyPane::SpeechRecognition)
         );
-        let permissions = MediaPermissions { screen_recording: Permission::Denied, accessibility: Permission::Unknown };
+        let permissions = MediaPermissions { screen_recording: Permission::Denied, accessibility: Permission::Unknown, microphone: None, full_disk_access: None };
         assert_eq!(serde_json::to_value(permissions).unwrap(), serde_json::json!({ "screen_recording": "denied", "accessibility": "unknown" }));
         let device = DeviceSource { id: "A-1".into(), kind: DeviceKind::Simulator, name: "iPhone 17".into(), detail: "iOS 27.0".into() };
         assert_eq!(serde_json::to_value(device).unwrap(), serde_json::json!({ "id": "A-1", "kind": "simulator", "name": "iPhone 17", "detail": "iOS 27.0" }));
@@ -790,7 +928,7 @@ mod tests {
         assert_eq!(tools.find("screencapture"), Some(dir.path().join("screencapture")));
         // A tool of the system is not looked for: `sh` exists, but not in the fake folder.
         assert_eq!(tools.find("sh"), None);
-        let listed = sources(&tools);
+        let listed = sources(&tools, true);
         assert_eq!(
             listed.windows,
             vec![
@@ -800,7 +938,7 @@ mod tests {
         );
         assert!(listed.devices.is_empty(), "{:?}", listed.devices);
         assert_eq!(listed.notes, vec![NO_XCODE.to_string(), NO_ADB.to_string()]);
-        assert_eq!(permissions(&tools), MediaPermissions { screen_recording: Permission::Granted, accessibility: Permission::Granted });
+        assert_eq!(permissions(&tools), MediaPermissions { screen_recording: Permission::Granted, accessibility: Permission::Granted, microphone: None, full_disk_access: None });
         assert_eq!(downloads(&tools), Ok(dir.path().join("Downloads")));
     }
 
@@ -824,7 +962,7 @@ mod tests {
         let (dir, tools) = fake();
         xcrun(dir.path());
         script(dir.path(), "adb", ADB);
-        let listed = sources(&tools);
+        let listed = sources(&tools, true);
         assert_eq!(
             listed.devices,
             vec![
@@ -835,6 +973,10 @@ mod tests {
         assert_eq!(listed.notes, vec!["Android device R58M is not authorized: allow USB debugging on it.".to_string()]);
         // Listing asks adb for its list and nothing else, and records nothing.
         assert_eq!(asked(dir.path()), "devices -l\n");
+        // Without the phone options nothing more is asked and only windows are listed.
+        let off = sources(&tools, false);
+        assert!(off.devices.is_empty() && off.notes.is_empty() && !off.windows.is_empty());
+        assert_eq!(asked(dir.path()), "devices -l\n");
     }
 
     #[test]
@@ -842,11 +984,14 @@ mod tests {
         let (dir, tools) = fake();
         script(dir.path(), "xcrun", "echo 'CoreSimulator is not available.' >&2\nexit 1\n");
         script(dir.path(), "adb", "echo 'cannot bind to 127.0.0.1:5037' >&2\nexit 1\n");
-        assert_eq!(sources(&tools).notes, vec!["Simulators are not listed: CoreSimulator is not available.".to_string(), "Android devices are not listed: cannot bind to 127.0.0.1:5037.".to_string()]);
+        assert_eq!(
+            sources(&tools, true).notes,
+            vec!["Simulators are not listed: CoreSimulator is not available.".to_string(), "Android devices are not listed: cannot bind to 127.0.0.1:5037.".to_string()]
+        );
         // The command line tools without Xcode have no simctl.
         script(dir.path(), "xcrun", "echo 'xcrun: error: unable to find utility \"simctl\", not a developer tool or in PATH' >&2\nexit 72\n");
         script(dir.path(), "adb", "exit 0\n");
-        assert_eq!(sources(&tools).notes, vec![NO_XCODE.to_string()]);
+        assert_eq!(sources(&tools, true).notes, vec![NO_XCODE.to_string()]);
         script(dir.path(), "slow", "exec sleep 30\n");
         let started = Instant::now();
         assert_eq!(run(&dir.path().join("slow"), &[], Duration::from_millis(200)).err(), Some("slow did not answer in time.".to_string()));
@@ -1114,6 +1259,7 @@ mod tests {
 
     #[test]
     fn each_permission_has_its_page_of_system_settings() {
+        assert_eq!(privacy_url(PrivacyPane::FullDiskAccess), "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles");
         let panes = [PrivacyPane::ScreenRecording, PrivacyPane::Accessibility, PrivacyPane::Microphone, PrivacyPane::SpeechRecognition];
         let pages: Vec<_> = panes.iter().map(|pane| privacy_url(*pane).rsplit('?').next().unwrap()).collect();
         assert_eq!(pages, vec!["Privacy_ScreenCapture", "Privacy_Accessibility", "Privacy_Microphone", "Privacy_SpeechRecognition"]);

@@ -202,6 +202,18 @@ export type HistoryBucket = {
 	io_write_bytes: number,
 };
 
+export type HostPressure = HostPressure_Serialize | HostPressure_Deserialize;
+
+export type HostPressure_Deserialize = {
+	notices: PressureNotice_Deserialize[],
+	agents: PressureAgent[],
+};
+
+export type HostPressure_Serialize = {
+	notices: PressureNotice_Serialize[],
+	agents: PressureAgent[],
+};
+
 /**  What the machine says about its power; each None where the system does not tell. */
 export type HostState = HostState_Serialize | HostState_Deserialize;
 
@@ -390,6 +402,29 @@ export type OtlpState_Serialize = {
 	locked: string | null,
 	/**  Always `http/json`. */
 	protocol: string,
+};
+
+export type PressureAgent = {
+	session: string,
+	bytes: number,
+	cpu: number | null,
+	turn: string,
+};
+
+export type PressureKind = "memory" | "disk" | "cpu" | "io";
+
+export type PressureNotice = PressureNotice_Serialize | PressureNotice_Deserialize;
+
+export type PressureNotice_Deserialize = {
+	kind: PressureKind,
+	/**  Absent on hosts that report conditions without distinguishing episodes. */
+	since?: number | null,
+};
+
+export type PressureNotice_Serialize = {
+	kind: PressureKind,
+	/**  Absent on hosts that report conditions without distinguishing episodes. */
+	since: number | null,
 };
 
 export type ProcessCategory = 

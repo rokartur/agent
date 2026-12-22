@@ -1,7 +1,9 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { realpathSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { capture, chat, dialog, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
+import { seedPrefs, sidebarOf, unfold } from "./sidebar-helpers";
 
 const childPrompt = "Count this season's Bartlett pears.";
 const childAnswer = "The Bartlett report is in progress.";
@@ -15,14 +17,22 @@ function pendingChild(shared: Shared) {
   return release;
 }
 
-async function startSession(shared: Shared) {
+async function startSession(shared: Shared, worktree?: string, delegated = false) {
   const source = await openSource(shared);
   const { page, server } = source;
   const { home, model } = shared;
   const directory = join(home, ".agents", "serve");
   const sockets = () => readdirSync(directory).filter((name) => name.endsWith(".sock"));
   model.replies.push(
-    { tool: { id: "start-bartlett", name: "StartSession", input: { prompt: childPrompt, title: "Bartlett harvest" } } },
+    {
+      tool: {
+        id: "start-bartlett",
+        name: delegated ? "delegate_task" : "StartSession",
+        input: delegated
+          ? { task: childPrompt, title: "Bartlett harvest", worktree }
+          : { prompt: childPrompt, title: "Bartlett harvest", worktree },
+      },
+    },
     { text: "Created the harvest session." },
     { text: "Harvest acknowledged." },
   );
@@ -41,6 +51,7 @@ async function startSession(shared: Shared) {
   );
   expect(childRequest).toBeDefined();
   expect(childRequest!.tools).not.toContainEqual(expect.objectContaining({ name: "StartSession" }));
+  expect(childRequest!.tools).not.toContainEqual(expect.objectContaining({ name: "delegate_task" }));
   const panel = dialog(page, "/tasks");
   const attach = panel.getByRole("button", { name: "Attach to " + child.session, exact: true });
   const stop = panel.getByRole("button", { name: "Stop session " + child.session, exact: true });
@@ -51,6 +62,60 @@ async function startSession(shared: Shared) {
   };
   return { ...source, child, panel, attach, stop, tasks, sockets };
 }
+
+test("AUTO-01: a model cannot set delegate_task permissions", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "invalid-mode",
+        name: "delegate_task",
+        input: { title: "Test", task: "Report", mode: "full-access" },
+      },
+    },
+    { text: "Permission change rejected." },
+  );
+  await submit(page, "Check the task parameters.");
+  await expect(replies(page).last()).toContainText("Permission change rejected.");
+  expect(shared.model.received("only the parameters its schema lists")).toBe(true);
+  expect(readdirSync(join(shared.home, ".agents", "serve")).filter((name) => name.endsWith(".sock"))).toEqual([
+    server.pid + ".sock",
+  ]);
+});
+
+test("AUTO-01: delegate_task preserves the parent's ask mode", async ({ shared }) => {
+  const release = pendingChild(shared);
+  try {
+    const { child } = await startSession(shared, undefined, true);
+    const client = await child.managed();
+    const mode = () =>
+      client.lines.flatMap((line) => line.update?.configOptions ?? []).find((option) => option.id === "mode");
+    await expect.poll(() => mode()?.currentValue).toBe("ask");
+    expect(mode()?.options?.map((option) => option.value)).toEqual(["ask", "plan"]);
+  } finally {
+    release();
+  }
+});
+
+test("StartSession isolates a child in its requested Git worktree", async ({ shared }) => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, env: shared.env, encoding: "utf8" }).trim();
+  git(shared.cwd, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "Seed");
+  const release = pendingChild(shared);
+  try {
+    const { child, server } = await startSession(shared, "orchard");
+    const directory = (pid: number) =>
+      realpathSync(JSON.parse(readFileSync(join(shared.home, ".agents", "peers", pid + ".json"), "utf8")).cwd);
+    const checkout = directory(child.pid);
+    expect(checkout).toBe(realpathSync(join(shared.cwd, ".agents", "worktrees", "orchard")));
+    expect(directory(server.pid)).toBe(realpathSync(shared.cwd));
+    expect(git(checkout, "branch", "--show-current")).toBe("worktree-orchard");
+    expect(git(shared.cwd, "branch", "--show-current")).toBe("main");
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(git(shared.cwd, "rev-parse", "HEAD"));
+  } finally {
+    release();
+  }
+});
 
 test("/back without a starter preserves the original session and gives the same reason as the terminal", async ({
   shared,
@@ -77,7 +142,9 @@ test("/tasks opens the StartSession child and /back returns to the same parent u
     const visit = async () => {
       await tasks();
       await capture(page, "tasks-child");
-      await attach.click();
+      await expect(attach).toBeVisible();
+      await expect(panel.getByRole("group", { name: "Session " + child.session, exact: true })).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect(panel).toHaveCount(0);
       await expect(chat(page)).not.toHaveAttribute("data-thread", id);
       await expect(prompts(page)).toHaveText([/Count this season's Bartlett pears\./]);
@@ -111,6 +178,14 @@ test("/tasks requires confirmation to stop a StartSession child and leaves the p
   const release = pendingChild(shared);
   try {
     const { page, server, id, child, tasks, panel, stop, sockets } = await startSession(shared);
+    const field = input(page);
+    await field.press("ArrowDown");
+    const sessions = page.getByRole("button", { name: "Sessions · 1", exact: true });
+    await expect(sessions).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("group", { name: "Session " + child.session, exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
     const ask = async () => {
       await tasks();
       await stop.click();
@@ -142,10 +217,10 @@ test("/tasks requires confirmation to stop a StartSession child and leaves the p
   }
 });
 
-test("/tasks inspects and cancels a schedule without affecting a running agent, then stops the agent", async ({
+test("BAR-29 /tasks inspects and cancels a schedule without affecting a running agent, then stops the agent", async ({
   shared,
 }) => {
-  const { page, id } = await openSource(shared);
+  const { page, id, server } = await openSource(shared);
   const { model } = shared;
   const panel = dialog(page, "/tasks");
   const text = panel.locator("pre");
@@ -157,6 +232,11 @@ test("/tasks inspects and cancels a schedule without affecting a running agent, 
   await tasks();
   await expect(text).toHaveText("No background tasks yet.");
   await action("Done").click();
+  const field = input(page);
+  const background = page.getByRole("group", { name: "Background work", exact: true });
+  await field.press("ArrowDown");
+  await expect(field).toBeFocused();
+  await expect(background).toHaveCount(0);
   const schedule = "Count pears after the growing season.";
   const release = pendingChild(shared);
   try {
@@ -180,6 +260,39 @@ test("/tasks inspects and cancels a schedule without affecting a running agent, 
     await expect
       .poll(() => model.requests.some((request) => JSON.stringify(request.messages[0]?.content).includes(childPrompt)))
       .toBe(true);
+    await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
+    await expect(page.locator(`[data-session="${id}"]`)).toHaveAttribute("data-section", "working");
+    const before = server.history();
+    await field.press("ArrowUp");
+    await expect(field).toHaveValue("Schedule a fruit count and start a local background worker.");
+    await field.press("ArrowDown");
+    await expect(field).toHaveValue("");
+    await expect(field).toBeFocused();
+    await expect(background).toHaveCount(0);
+    await field.press("ArrowDown");
+    const agents = background.getByRole("button", { name: "Agents · 1", exact: true });
+    const scheduled = background.getByRole("button", { name: "Scheduled · 1", exact: true });
+    await expect(agents).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toBeFocused();
+    await field.press("ArrowDown");
+    await expect(agents).toBeFocused();
+    for (const key of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"]) {
+      await page.keyboard.press(key);
+      await expect(key === "ArrowRight" || key === "ArrowDown" ? scheduled : agents).toBeFocused();
+    }
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
+    await expect(background).toHaveCount(0);
+    await field.press("ArrowDown");
+    await expect(agents).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect(panel.getByRole("group", { name: "Schedule cr-1", exact: true })).toBeFocused();
+    await expect(panel.getByRole("tab", { name: "Schedule", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
+    expect(server.history()).toEqual(before);
     await tasks();
     const worker = panel.getByRole("group", { name: "Agent sa-1", exact: true });
     const job = panel.getByRole("group", { name: "Schedule cr-1", exact: true });
@@ -189,11 +302,31 @@ test("/tasks inspects and cancels a schedule without affecting a running agent, 
     await expect(worker.getByRole("button", { name: "Cancel cr-1", exact: true })).toHaveCount(0);
     await expect(job.getByRole("button", { name: "Cancel cr-1", exact: true })).toBeEnabled();
     await capture(page, "tasks-jobs");
-    await action("View schedule cr-1").click();
+    const terminal = server.terminal;
+    for (const key of ["Down", "Up", "Down", "Esc", "Down", "Right", "Left", "Right", "Enter"]) terminal.key(key);
+    await expect.poll(terminal.screen).toContain("x to cancel");
+    terminal.key("Left");
+    await expect.poll(terminal.screen).toContain("enter to view");
+    terminal.key("Esc");
+    await expect(worker).toBeFocused();
+    for (const key of ["Tab", "Shift+Tab", "ArrowRight", "ArrowLeft", "Tab"]) {
+      await page.keyboard.press(key);
+      const agent = key === "ArrowLeft" || key === "Shift+Tab";
+      await expect(agent ? worker : job).toBeFocused();
+      await expect(agent ? job : worker).toHaveCount(0);
+      await expect(panel.getByRole("tab", { name: agent ? "Agent" : "Schedule", exact: true })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    }
+    await page.keyboard.press("Enter");
     await expect(action("Back to tasks")).toBeVisible();
     await expect(text).toContainText(schedule);
     await action("Back to tasks").click();
-    await action("Cancel cr-1").click();
+    await expect(worker).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(job).toBeFocused();
+    await page.keyboard.press("x");
     await expect(job).toHaveCount(0);
     await expect(text).not.toContainText("cr-1");
     await expect(action("Stop sa-1")).toBeVisible();
@@ -212,4 +345,138 @@ test("/tasks inspects and cancels a schedule without affecting a running agent, 
   } finally {
     release();
   }
+});
+
+test("BAR-61 attaching a StartSession child places it in the source group", async ({ shared }) => {
+  seedPrefs(shared.home, { threadGroupsEnabled: true });
+  const release = pendingChild(shared);
+  try {
+    const { page, id, tasks, attach } = await startSession(shared);
+    await tasks();
+    await attach.click();
+    await expect(replies(page)).toHaveText([/The Bartlett report is in progress/]);
+    const childId = await chat(page).getAttribute("data-thread");
+    expect(childId).not.toBe(id);
+    await expect.poll(() => sidebarOf(shared.home, id).group).toBeTruthy();
+    expect(sidebarOf(shared.home, childId!).group).toBe(sidebarOf(shared.home, id).group);
+  } finally {
+    release();
+  }
+});
+
+test("PKEY-22: shell output arrows select an adjacent shell and Escape returns to the list", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const runner = process.execPath.replaceAll("\\", "/").replaceAll("'", "'\\''");
+  for (const id of ["one", "two"]) {
+    const command = `'${runner}' -e 'console.log("result-${id}");setTimeout(()=>{},45000)'`;
+    shared.model.replies.push(
+      { tool: { id, name: "Bash", input: { command, description: "Report " + id, run_in_background: true } } },
+      { text: "Running " + id + "." },
+    );
+    await submit(page, "Run " + id + ".");
+    await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+    await expect(replies(page).last()).toContainText("Running " + id + ".");
+  }
+  const field = input(page);
+  await field.fill("Unsent draft");
+  await field.press("ArrowDown");
+  await expect(field).toHaveValue("Unsent draft");
+  await field.fill("");
+  await field.press("ArrowDown");
+  await expect(page.getByRole("button", { name: "Shells · 2", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const panel = dialog(page, "/tasks");
+  const terminal = (n: number) => panel.getByRole("group", { name: "Terminal bt-" + n, exact: true });
+  await expect(terminal(1)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await submit(page, "/tasks ");
+  await expect(terminal(1)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(terminal(2)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(terminal(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  const log = panel.locator("pre");
+  await expect(log).toHaveCount(1);
+  await expect(log).toContainText("result-one");
+  await page.keyboard.press("ArrowRight");
+  await expect(log).toContainText("result-two");
+  await page.keyboard.press("ArrowLeft");
+  await expect(log).toContainText("result-one");
+  await page.keyboard.press("Escape");
+  await expect(terminal(1)).toBeFocused();
+});
+
+test("TOOL-17 session schedules share CronCreate, CronList and cancellation with Settings", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const { model } = shared;
+  const prompt = "Count the pears after the growing season.";
+  model.replies.push(
+    { tool: { id: "schedule", name: "CronCreate", input: { cron: "0 0 31 2 *", prompt } } },
+    { tool: { id: "inspect", name: "CronList", input: {} } },
+    { text: "Created the schedule." },
+    { tool: { id: "after", name: "CronList", input: {} } },
+    { text: "Checked the schedule." },
+  );
+  await submit(page, "Schedule a fruit count.");
+  const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(async () => {
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText("Created the schedule.", { timeout: 500 });
+  }).toPass({ timeout: 15000 });
+  expect(model.received("cr-1  0 0 31 2 * recurring")).toBe(true);
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Scheduled tasks", exact: true })
+    .click();
+  const schedules = settings.getByRole("region", { name: "Session schedules" });
+  await schedules.getByRole("button", { name: "Show schedules" }).click();
+  await expect(schedules).toContainText("0 0 31 2 * recurring");
+  await schedules.getByRole("button", { name: "View cr-1" }).click();
+  await expect(schedules).toContainText(prompt);
+  await schedules.getByRole("button", { name: "Cancel cr-1" }).click();
+  await expect(schedules).toContainText("No scheduled prompts");
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await submit(page, "Check the list again.");
+  await expect(async () => {
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText("Checked the schedule.", { timeout: 500 });
+  }).toPass({ timeout: 15000 });
+  expect(model.received("No scheduled tasks.")).toBe(true);
+});
+
+test("TOOL-17 a one-time cron wakes an idle process at the next local minute", async ({ shared }) => {
+  test.setTimeout(105000);
+  const { page } = await openSource(shared);
+  const { model } = shared;
+  model.replies.push(
+    {
+      tool: {
+        id: "minute",
+        name: "CronCreate",
+        input: { cron: "* * * * *", prompt: "Inspect pear tree 243", recurring: false },
+      },
+    },
+    { text: "Waiting for the local minute." },
+    { tool: { id: "empty", name: "CronList", input: {} } },
+    { text: "Finished the one-time reminder." },
+  );
+  await submit(page, "Schedule a one-time reminder.");
+  const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(async () => {
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText("Waiting for the local minute.", { timeout: 500 });
+  }).toPass({ timeout: 15000 });
+  await expect
+    .poll(() => model.received("Scheduled task cr-1 is due: Inspect pear tree 243"), { timeout: 70000 })
+    .toBe(true);
+  await expect(async () => {
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText("Finished the one-time reminder.", { timeout: 500 });
+  }).toPass({ timeout: 15000 });
+  expect(model.received("No scheduled tasks.")).toBe(true);
 });

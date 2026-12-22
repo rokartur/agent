@@ -57,9 +57,8 @@ export function intervalDescription(key: IntervalKey, t: Translate): string {
         { min, max },
       );
     case "health_check_seconds":
-      // Nothing in the app is paced by this value: the page says so instead of promising a check.
       return t(
-        "Seconds between checks of the agent providers, {min} to {max}. 0 turns them off. Agent runs no such check by itself yet, so this changes nothing for now.",
+        "Seconds between checks while Providers is open and agents are idle, {min} to {max}. 0 turns them off.",
         { min, max },
       );
     case "power_check_seconds":
@@ -123,9 +122,7 @@ export function pauses(values: Values, t: Translate): string {
 }
 
 /**
- * A profile's values in words, as the page shows them under its name: what the app does with them, and no more. The
- * fetch is automatic pull's (Settings → Git turns that on), and the provider health interval paces nothing yet, so
- * it is not in the line.
+ * A profile's values in words, as the page shows them under its name: what the app does with them, and no more. Provider checks run only on the Providers page.
  */
 export function summary(values: Values, t: Translate): string {
   const fetch =

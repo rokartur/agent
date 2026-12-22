@@ -44,6 +44,7 @@
     "cn": "^0.5.2",
     "codemirror": "^6.0.2",
     "dompurify": "3.5.2",
+    "heic-to": "1.6.7",
     "katex": "0.19.1",
     "motion": "^15.0.3",
     "pdfjs-dist": "6.5.438",

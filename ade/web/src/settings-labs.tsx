@@ -1,3 +1,4 @@
+import { AgentDefaults } from "./agent-defaults";
 // Settings → Labs: what is still being built. The Beta rows wait behind a warning this device accepts once; a link
 // to a row behind it is kept and shown after "I understand", and "Go back" returns to General with nothing accepted.
 // Adapted from T3 Code, apps/web/src/components/settings/LabsSettingsPanel.tsx at
@@ -8,7 +9,8 @@
 import "./settings-page.css";
 import { Button } from "@rokartur/ui/button";
 import { Switch } from "@rokartur/ui/switch";
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "./internationalization";
 import { platformContext } from "./keys-context";
 import { BotsLabs } from "./settings-bots";
@@ -55,6 +57,7 @@ export function LabsSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+      <AgentDefaults area="labs" />
       <div className="settings-labs">
         <div
           ref={content}
@@ -67,6 +70,21 @@ export function LabsSettings({
               <div id="sidebar-labs" tabIndex={-1} className="settings-anchor">
                 <SidebarLabsSettings prefs={sidebar} set={setSidebar} />
               </div>
+              <FastCheckout />
+              <BackgroundCompaction />
+              <McpGateway />
+              <SettingsRow
+                id="proactive-panels"
+                title={t("Open the Subagents panel automatically")}
+                description={t("Show the timeline when a subagent starts in the current chat.")}
+                control={
+                  <Switch
+                    aria-label={t("Open the Subagents panel automatically")}
+                    checked={preferences.proactivePanelsEnabled}
+                    onCheckedChange={(on) => devicePreferences.set({ proactivePanelsEnabled: !!on })}
+                  />
+                }
+              />
               <BotsLabs />
               <SettingsRow
                 id="broadcast-mode"
@@ -138,6 +156,195 @@ export function LabsSettings({
           </div>
         )}
       </div>
+    </>
+  );
+}
+
+type CheckoutPreference = { enabled: boolean; locked: boolean };
+function FastCheckout() {
+  const t = useTranslation();
+  const platform = platformContext();
+  const supported = platform.isDesktop && platform.isMac;
+  const [setting, setSetting] = useState<CheckoutPreference>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!supported) return;
+    let active = true;
+    void invoke<CheckoutPreference>("fast_worktree_checkout", { enabled: null }).then(
+      (result) => {
+        if (active) setSetting(result);
+      },
+      (reason) => {
+        if (active) setError(String(reason));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [supported]);
+  const save = async (enabled: boolean) => {
+    setSaving(true);
+    setError("");
+    try {
+      setSetting(await invoke<CheckoutPreference>("fast_worktree_checkout", { enabled }));
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SettingsRow
+      id="fast-worktree-checkout"
+      title={t("Fast worktree checkout")}
+      description={
+        <>
+          {t(
+            "On macOS with Git 2.42 or later, reuse an APFS copy of committed files. Sparse checkouts, filters and other volumes use regular Git. Turning this off clears cached files.",
+          )}
+          {error && <span role="alert">{error}</span>}
+        </>
+      }
+      control={
+        <Switch
+          aria-label={t("Fast worktree checkout")}
+          disabled={!setting || setting.locked || saving}
+          checked={setting?.enabled ?? false}
+          onCheckedChange={(on) => void save(!!on)}
+        />
+      }
+    />
+  );
+}
+
+type CompactionSetting = { enabled: boolean; locked: boolean };
+function BackgroundCompaction() {
+  const t = useTranslation();
+  const [value, setValue] = useState<CompactionSetting>();
+  const [problem, setProblem] = useState("");
+  const [saving, setSaving] = useState(false);
+  const supported = platformContext().isDesktop;
+  useEffect(() => {
+    if (!supported) return;
+    let active = true;
+    void invoke<CompactionSetting>("provider_background_compaction", { enabled: null }).then(
+      (result) => {
+        if (active) setValue(result);
+      },
+      (reason) => {
+        if (active) setProblem(String(reason));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [supported]);
+  if (!supported) return null;
+  const save = async (enabled: boolean) => {
+    setSaving(true);
+    setProblem("");
+    try {
+      setValue(await invoke<CompactionSetting>("provider_background_compaction", { enabled }));
+    } catch (error) {
+      setProblem(String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      <SettingsRow
+        id="background-compaction-beta"
+        title={t("Background compaction")}
+        description={t(
+          "Allow Claude to prepare a summary before the context fills up. This uses tokens even when the summary is unused. Applies on reconnect unless idle compaction is off or Claude settings disable summaries.",
+        )}
+        control={
+          <Switch
+            aria-label={t("Background compaction")}
+            checked={value?.enabled ?? false}
+            disabled={!value || value.locked || saving}
+            onCheckedChange={(v) => void save(!!v)}
+          />
+        }
+      />
+      {problem && <p role="alert">{problem}</p>}
+    </>
+  );
+}
+
+type GatewayState = { enabled: boolean; locked: boolean; servers: { name: string; url: string; shared: boolean }[] };
+function McpGateway() {
+  const [view, setView] = useState<GatewayState>();
+  const [problem, setProblem] = useState("");
+  const [pending, setPending] = useState(false);
+  const supported = platformContext().isDesktop;
+  useEffect(() => {
+    if (!supported) return;
+    let current = true;
+    void invoke<GatewayState>("mcp_gateway", { change: null }).then(
+      (result) => {
+        if (current) setView(result);
+      },
+      (failure) => {
+        if (current) setProblem(String(failure));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [supported]);
+  if (!supported) return null;
+  const save = async (change: { enabled: boolean; name?: string; url?: string }) => {
+    setPending(true);
+    setProblem("");
+    try {
+      setView(await invoke<GatewayState>("mcp_gateway", { change }));
+    } catch (failure) {
+      setProblem(String(failure));
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <>
+      <SettingsRow
+        id="mcp-gateway-beta"
+        title="MCP gateway"
+        description="Let new local agents in trusted projects use selected tools through Agent CLI. Sign in under Tools, then choose the servers below. Restart an existing agent to add tools. Turning this off keeps your choices and blocks further calls."
+        control={
+          <Switch
+            aria-label="MCP gateway"
+            checked={view?.enabled ?? false}
+            disabled={!view || view.locked || pending}
+            onCheckedChange={(enabled) => void save({ enabled })}
+          />
+        }
+      />
+      {view?.enabled && view.servers.length === 0 && (
+        <p className="settings-block" role="status">
+          No signed-in global HTTP servers without custom headers are available.
+        </p>
+      )}
+      {view?.enabled &&
+        view.servers.map((server) => (
+          <SettingsRow
+            key={server.name}
+            id={"mcp-gateway-server-" + server.name}
+            title={server.name}
+            description={server.url}
+            control={
+              <Switch
+                aria-label={"Share " + server.name + " through the MCP gateway"}
+                checked={server.shared}
+                disabled={pending || view.locked}
+                onCheckedChange={(enabled) => void save({ name: server.name, url: server.url, enabled })}
+              />
+            }
+          />
+        ))}
+      {problem && <p role="alert">{problem}</p>}
     </>
   );
 }

@@ -20,6 +20,7 @@ export function attachMcpAppLink(
   deliver: (data: unknown) => void,
   onStop: (reason: McpAppStop) => void,
   scope: Scope = window,
+  onEscape?: () => void,
 ): McpAppLink {
   let port: MessagePort | undefined;
   let disposed = false;
@@ -60,9 +61,13 @@ export function attachMcpAppLink(
       port = candidate;
       port.onmessage = (reply: MessageEvent) => {
         if (disposed) return;
-        const answer = reply.data as { closed?: unknown; alive?: unknown } | null;
+        const answer = reply.data as { closed?: unknown; alive?: unknown; escape?: unknown } | null;
         if (answer?.closed === true) {
           stop("navigated");
+          return;
+        }
+        if (answer?.escape === true) {
+          onEscape?.();
           return;
         }
         const probe = answer?.alive;

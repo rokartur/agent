@@ -58,7 +58,7 @@ function Virtual<Row>({
       aria-label={label}
       aria-rowcount={rows.length + 1}
       tabIndex={0}
-      className="usage-table max-h-[28rem] min-h-0 overflow-auto rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="usage-table max-h-[28rem] min-h-0 overflow-auto rounded-md focus-visible:[--focus-outline-offset:-2px]"
     >
       <div
         role="row"
@@ -301,7 +301,7 @@ export function TimeTable({
       role="region"
       aria-label={`Usage by ${window.resolution === "hour" ? "hour" : "day"}`}
       tabIndex={0}
-      className="max-h-[28rem] overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="max-h-[28rem] overflow-auto focus-visible:[--focus-outline-offset:-2px]"
     >
       <table className="w-full text-sm whitespace-nowrap">
         <thead className="sticky top-0 bg-background">

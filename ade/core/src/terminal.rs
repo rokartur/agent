@@ -102,6 +102,13 @@ static LISTENERS: Mutex<Vec<(String, async_channel::Sender<()>)>> = Mutex::new(V
 /// `<root>/terminals`, where scrollback lives, and `<root>/ade.sock`, where agent hooks report.
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 
+type CommandExit = Arc<dyn Fn(&Terminal, u32) + Send + Sync>;
+
+enum CommandWake {
+    Pending(std::sync::Weak<Rpc>, String),
+    Watching(CommandExit),
+}
+
 pub struct Terminal {
     pub id: String,
     pub cwd: String,
@@ -113,12 +120,15 @@ pub struct Terminal {
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     exit: Mutex<Option<ExitStatus>>,
+    command_wake: Mutex<Option<CommandWake>>,
     /// Signals the exit and every chunk of output.
     exited: Condvar,
     activity: Mutex<Tracker>,
     scrollback: Mutex<Option<Scrollback>>,
     /// Bytes the terminal state has taken in, so a key can wait for its echo.
     ingested: AtomicU64,
+    /// Only a window-owned TUI exports raw PTY output. A remounted xterm replays a bounded tail.
+    window_tail: Option<Mutex<(u64, std::collections::VecDeque<u8>)>>,
     /// ACP's `outputByteLimit`: `terminal/output` keeps the end of the output within it.
     output_limit: AtomicUsize,
     changed: (async_channel::Sender<()>, async_channel::Receiver<()>),
@@ -216,7 +226,7 @@ pub type Transition = (bool, bool);
 
 pub fn init(root: &Path) {
     let _ = ROOT.set(root.to_path_buf());
-    listen(root.join("ade.sock"));
+    listen(root.join("ade.sock"), |_, _, _| {});
 }
 
 /// Starts `command`, or the user's login shell for `None`, on a PTY in `cwd`. With `keep`, its output is kept on disk,
@@ -236,6 +246,9 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         Some(argv) => CommandBuilder::from_argv(argv.iter().map(Into::into).collect()),
         None => CommandBuilder::new_default_prog(),
     };
+    for key in crate::agents::onepassword::private_environment() {
+        builder.env_remove(key);
+    }
     builder.cwd(cwd);
     builder.env("TERM", "xterm-256color");
     builder.env("COLORTERM", "truecolor");
@@ -277,10 +290,12 @@ pub fn spawn(cwd: &str, name: &str, command: Option<&[String]>, env: &[(String, 
         killer: Mutex::new(child.clone_killer()),
         master: Mutex::new(pair.master),
         exit: Mutex::new(None),
+        command_wake: Mutex::default(),
         exited: Condvar::new(),
         activity: Mutex::default(),
         scrollback: Mutex::new(scrollback),
         ingested: AtomicU64::new(0),
+        window_tail: name.starts_with("agent-window-").then(Mutex::default),
         output_limit: AtomicUsize::new(usize::MAX),
         changed: async_channel::bounded(1),
         shown: Mutex::new(Instant::now()),
@@ -406,7 +421,7 @@ fn with_peer_sender<R>(f: impl FnOnce(&mut Option<async_channel::Sender<PeerMess
     PEER_MESSAGES.with(|slot| f(&mut slot.lock().unwrap()))
 }
 
-fn post_message(hook: &Value) -> Result<String, String> {
+fn peer_message(hook: &Value) -> Result<PeerMessage, String> {
     let field = |key: &str| hook[key].as_str().unwrap_or_default().to_string();
     let after = hook["after"].as_array().into_iter().flatten().filter_map(|task| task.as_str()).map(String::from).collect();
     let message = PeerMessage { kind: field("kind"), to: field("to"), task: field("task"), after, from: field("from"), from_cwd: field("from_cwd"), text: field("text") };
@@ -419,6 +434,10 @@ fn post_message(hook: &Value) -> Result<String, String> {
     if message.text.chars().count() > MAX_MESSAGE_CHARS {
         return Err("message too large for cross-session delivery".into());
     }
+    Ok(message)
+}
+
+fn post_message(message: PeerMessage) -> Result<String, String> {
     let sender = with_peer_sender(|slot| slot.clone()).ok_or("Agent has no window open")?;
     sender.try_send(message).map_err(|_| "Agent has no window open".to_string())?;
     Ok("Delivered.".into())
@@ -477,6 +496,15 @@ impl Terminal {
 
     /// Parses `bytes` as the program's output: the PTY reader calls this, and the output bench.
     pub fn ingest(&self, bytes: &[u8]) {
+        if let Some(tail) = &self.window_tail {
+            const LIMIT: usize = 1024 * 1024;
+            let mut output = tail.lock().unwrap();
+            output.0 += bytes.len() as u64;
+            let chunk = &bytes[bytes.len().saturating_sub(LIMIT)..];
+            let skip = (output.1.len() + chunk.len()).saturating_sub(LIMIT);
+            output.1.drain(..skip);
+            output.1.extend(chunk);
+        }
         let title_working = {
             let mut screen = self.screen();
             screen.vt.vt_write(bytes);
@@ -500,12 +528,28 @@ impl Terminal {
     }
 
     fn exited_with(&self, status: std::io::Result<ExitStatus>) {
-        *self.exit.lock().unwrap() = Some(status.unwrap_or_else(|_| ExitStatus::with_exit_code(1)));
+        let status = status.unwrap_or_else(|_| ExitStatus::with_exit_code(1));
+        let code = status.exit_code();
+        *self.exit.lock().unwrap() = Some(status);
+        let wake = self.command_wake.lock().unwrap().take();
         self.exited.notify_all();
         let _ = self.changed.0.try_send(());
         announce(&self.cwd);
+        // Fire outside the terminal locks. A user stopping the command removes
+        // the watch before signalling the PTY.
+        if let Some(CommandWake::Watching(callback)) = wake {
+            callback(self, code);
+        }
     }
 
+    pub fn window_bytes(&self, offset: &mut u64) -> Vec<u8> {
+        let Some(tail) = &self.window_tail else { return Vec::new() };
+        let output = tail.lock().unwrap();
+        let delta = output.0.saturating_sub(*offset);
+        *offset = output.0;
+        let start = output.1.len().saturating_sub(delta.try_into().unwrap_or(usize::MAX));
+        output.1.range(start..).copied().collect()
+    }
     pub fn ingested(&self) -> u64 {
         self.ingested.load(Ordering::Relaxed)
     }
@@ -621,7 +665,16 @@ impl Terminal {
         exit.clone().expect("the wait ends on an exit status")
     }
 
+    /// The output budget chosen by the ACP client also applies to wake messages.
+    pub fn command_tail(&self) -> String {
+        let (output, _) = tail(self.text(), self.output_limit.load(Ordering::Relaxed).min(16 << 10));
+        let mut lines: Vec<_> = output.lines().rev().filter(|line| !line.trim().is_empty()).take(20).collect();
+        lines.reverse();
+        lines.join("\n")
+    }
+
     pub fn kill(&self) {
+        self.command_wake.lock().unwrap().take();
         let _ = self.killer.lock().unwrap().kill();
     }
 
@@ -715,7 +768,22 @@ impl Scrollback {
 }
 
 /// Mechanic 11: `agent hook` writes one JSON line per event to this socket.
-fn listen(path: PathBuf) {
+pub fn listen(path: PathBuf, activity: impl Fn(&str, &str, bool) + Send + 'static) {
+    listen_with_browser(path, activity, |_, _, _| false)
+}
+
+/// A browser handoff needs confirmation from the owner of the PTY before the launcher can exit.
+pub fn listen_with_browser(path: PathBuf, activity: impl Fn(&str, &str, bool) + Send + 'static, browser: impl Fn(&str, &str, &str) -> bool + Send + 'static) {
+    listen_with_peers(path, activity, browser, post_message);
+}
+
+/// A peer gets a refusal synchronously if the session no longer accepts messages.
+pub fn listen_with_peers(
+    path: PathBuf,
+    activity: impl Fn(&str, &str, bool) + Send + 'static,
+    browser: impl Fn(&str, &str, &str) -> bool + Send + 'static,
+    deliver: impl Fn(PeerMessage) -> Result<String, String> + Send + 'static,
+) {
     let _ = fs::remove_file(&path);
     let listener = match crate::local_socket::bind(&path) {
         Ok(listener) => listener,
@@ -735,7 +803,7 @@ fn listen(path: PathBuf) {
         for stream in listener.incoming().flatten() {
             // A client that connects and sends nothing must not stop the next hook.
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
-            read_hooks(stream);
+            read_hooks_with(stream, &activity, &browser, &deliver);
         }
     });
 }
@@ -744,6 +812,15 @@ fn listen(path: PathBuf) {
 /// `{"status", "cwd"}` line of `agent status`, and answers each `{"kind": "message", "to", ...}` line of
 /// `peers::send` with `{"ok", "message"}`.
 pub fn read_hooks(stream: impl Read + Write) -> Vec<Transition> {
+    read_hooks_with(stream, &|_, _, _| {}, &|_, _, _| false, &post_message)
+}
+
+fn read_hooks_with(
+    stream: impl Read + Write,
+    activity: &impl Fn(&str, &str, bool),
+    browser: &impl Fn(&str, &str, &str) -> bool,
+    deliver: &impl Fn(PeerMessage) -> Result<String, String>,
+) -> Vec<Transition> {
     let mut transitions = Vec::new();
     let mut reader = BufReader::new(stream);
     loop {
@@ -753,7 +830,7 @@ pub fn read_hooks(stream: impl Read + Write) -> Vec<Transition> {
         }
         let Ok(hook) = serde_json::from_str::<Value>(&line) else { continue };
         if matches!(hook["kind"].as_str(), Some("message" | "task" | "gate")) {
-            let reply = post_message(&hook);
+            let reply = peer_message(&hook).and_then(deliver);
             let _ = writeln!(reader.get_mut(), "{}", json!({"ok": reply.is_ok(), "message": reply.unwrap_or_else(|error| error)}));
             continue;
         }
@@ -761,8 +838,10 @@ pub fn read_hooks(stream: impl Read + Write) -> Vec<Transition> {
             post_status(dir, text);
             continue;
         }
-        let Some(terminal) = hook["terminal"].as_str().and_then(find) else { continue };
-        if hook["token"].as_str() != Some(terminal.token.as_str()) {
+        let (Some(id), Some(token)) = (hook["terminal"].as_str(), hook["token"].as_str()) else { continue };
+        if hook["kind"] == "browser" {
+            let ok = hook["url"].as_str().is_some_and(|url| (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(char::is_control) && browser(id, token, url));
+            let _ = writeln!(reader.get_mut(), "{}", json!({"ok":ok}));
             continue;
         }
         let working = match hook["state"].as_str() {
@@ -770,7 +849,13 @@ pub fn read_hooks(stream: impl Read + Write) -> Vec<Transition> {
             Some("idle") => false,
             _ => continue,
         };
-        transitions.extend(terminal.report(working, true));
+        if let Some(terminal) = find(id) {
+            if terminal.token == token {
+                transitions.extend(terminal.report(working, true));
+            }
+        } else {
+            activity(id, token, working);
+        }
     }
     transitions
 }
@@ -786,7 +871,15 @@ pub fn acp(rpc: &Arc<Rpc>, cwd: &str, message: &Value) -> bool {
     let Some(id) = message.get("id").cloned() else { return true };
     let params = &message["params"];
     if method == "create" {
-        let _ = rpc.respond(&id, acp_create(cwd, params).map(|terminal| json!({"terminalId": terminal.id})));
+        let _ = rpc.respond(
+            &id,
+            acp_create(cwd, params).map(|terminal| {
+                if let Some(session) = params["sessionId"].as_str().filter(|s| !s.is_empty()) {
+                    *terminal.command_wake.lock().unwrap() = Some(CommandWake::Pending(Arc::downgrade(rpc), session.to_owned()));
+                }
+                json!({"terminalId": terminal.id})
+            }),
+        );
         return true;
     }
     let Some(terminal) = params["terminalId"].as_str().and_then(find) else {
@@ -819,6 +912,21 @@ pub fn acp(rpc: &Arc<Rpc>, cwd: &str, message: &Value) -> bool {
     };
     let _ = rpc.respond(&id, result);
     true
+}
+
+/// Match both the adapter connection and the session. Two independent ACP
+/// clients can use the same cwd, session id and executable.
+pub(crate) fn watch_commands(rpc: &Arc<Rpc>, session: &str, callback: CommandExit) {
+    for terminal in TERMINALS.lock().unwrap().iter() {
+        let mut wake = terminal.command_wake.lock().unwrap();
+        if let Some(CommandWake::Pending(owner, id)) = wake.as_ref()
+            && id == session
+            && owner.ptr_eq(&Arc::downgrade(rpc))
+            && terminal.exit_status().is_none()
+        {
+            *wake = Some(CommandWake::Watching(callback.clone()));
+        }
+    }
 }
 
 fn acp_create(cwd: &str, params: &Value) -> Result<Arc<Terminal>, (i64, String)> {
@@ -1095,6 +1203,46 @@ mod tests {
         terminal.ingest(b"\x1b]0;claude\x07");
         assert_eq!(terminal.activity(), Activity::Done);
         terminal.remove(true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_owner_can_watch_an_acp_terminal_and_kill_cancels_the_watch() {
+        root();
+        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
+        let (other, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
+        let (rpc, other) = (Arc::new(rpc), Arc::new(other));
+        let mut replies = BufReader::new(stdout).lines();
+        let cwd = std::env::temp_dir();
+        for stop in [false, true] {
+            let params = json!({"sessionId":"same","command":"sh","args":["-c","read line; printf result; exit 7"],"cwd":cwd,"outputByteLimit":6});
+            assert!(acp(&rpc, ".", &json!({"id":1,"method":"terminal/create","params":params})));
+            let created = serde_json::from_str::<Value>(&replies.next().unwrap().unwrap()).unwrap();
+            let terminal = find(created["result"]["terminalId"].as_str().unwrap()).unwrap();
+            let (send, recv) = std::sync::mpsc::channel();
+            let callback = |owner: &'static str| -> CommandExit {
+                let send = send.clone();
+                Arc::new(move |terminal, code| {
+                    let _ = send.send((owner, code, terminal.command_tail()));
+                })
+            };
+            watch_commands(&other, "same", callback("other"));
+            watch_commands(&rpc, "other", callback("other"));
+            watch_commands(&rpc, "same", callback("mine"));
+            watch_commands(&rpc, "same", callback("duplicate"));
+            drop(send);
+            if stop {
+                terminal.kill();
+                assert!(matches!(recv.recv_timeout(Duration::from_secs(3)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
+            } else {
+                terminal.write(b"go\r");
+                assert_eq!(recv.recv_timeout(Duration::from_secs(5)).unwrap(), ("mine", 7, "result".into()));
+                assert!(recv.try_recv().is_err());
+            }
+            terminal.remove(true);
+        }
+        rpc.kill();
+        other.kill();
     }
 
     #[test]

@@ -30,6 +30,8 @@ export ADE_TEST_POSITIONS="$run/positions.log" ADE_E2E_PORT=${ADE_E2E_PORT:-2941
 swiftc "$ade/scripts/e2e-display.swift" -o "$run/positions"
 "$run/positions" "$ADE_APP" "$display" --check
 echo "Test display $display ($display_name), results in $run"
+export ADE_TEST_TRAFFIC_LIGHTS="$run/traffic-lights"
+swiftc "$ade/scripts/e2e-traffic-lights.swift" -o "$ADE_TEST_TRAFFIC_LIGHTS"
 : > "$ADE_TEST_POSITIONS"
 "$run/positions" "$ADE_APP" "$display" > "$ADE_TEST_POSITIONS" &
 monitor=$!

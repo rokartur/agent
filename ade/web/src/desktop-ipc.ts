@@ -53,6 +53,7 @@ export const OPENED_EVENT = "opened";
 
 export const desktopState = () => invoke<DesktopState>("desktop_state");
 /** Does what the menu item for `action` does, for this window. */
+export const menuLocale = (locale: string) => invoke<void>("desktop_menu_locale", { locale });
 export const menuAction = (action: Action) => invoke<void>("desktop_menu_action", { action });
 /** Pops the application menu up at a point of this window; off macOS only. */
 export const menuPopup = (x: number, y: number) => invoke<void>("desktop_menu_popup", { x, y });

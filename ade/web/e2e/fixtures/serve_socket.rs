@@ -11,8 +11,8 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let path = args.next().expect("session socket");
     if let Some(target) = args.next() {
-        let legacy = args.next().is_some_and(|arg| arg == "--no-answer-files");
-        return relay(Path::new(&path), Path::new(&target), legacy);
+        let legacy = args.next();
+        return relay(Path::new(&path), Path::new(&target), legacy.as_ref().and_then(|arg| arg.to_str()));
     }
     let mut writer = local_socket::connect(Path::new(&path))?;
     let reader = writer.try_clone()?;
@@ -37,7 +37,7 @@ enum NextReply {
 /// Forward both directions unchanged after the optional compatibility handshake.
 /// Tests can delay a control reply, lose an answer in transit, or delay the resolution
 /// and all subsequent events in order while the server's own pings keep reaching the window.
-fn relay(path: &Path, target: &Path, legacy: bool) -> io::Result<()> {
+fn relay(path: &Path, target: &Path, legacy: Option<&str>) -> io::Result<()> {
     let listener = local_socket::bind(path)?;
     let mut commands = io::stdin().lock().lines();
     let mut reconnect = false;
@@ -48,7 +48,7 @@ fn relay(path: &Path, target: &Path, legacy: bool) -> io::Result<()> {
         if reader.read_line(&mut hello)? == 0 {
             continue;
         }
-        if legacy {
+        if legacy == Some("--no-answer-files") {
             // Exercise a real serve connection without negotiating answer files. Nothing after the hello is rewritten.
             hello = hello.replace("\"question_attachments\"", "\"fixture_legacy_client\"");
         }
@@ -79,9 +79,14 @@ fn relay(path: &Path, target: &Path, legacy: bool) -> io::Result<()> {
         });
         // Serialise writes at line boundaries. Report only counts and gate state,
         // never the command, answer text or response.
+        let no_controls = legacy == Some("--no-controls");
         let next = gate.clone();
         std::thread::spawn(move || {
-            for line in io::BufReader::new(server).lines().map_while(Result::ok) {
+            for (index, mut line) in io::BufReader::new(server).lines().map_while(Result::ok).enumerate() {
+                if no_controls && index == 0 {
+                    // Simulate an older server greeting. Do not edit history or later events.
+                    line = line.replace("\"session_controls\"", "\"fixture_old_host\"");
+                }
                 let mut reply = next.lock().unwrap();
                 if let NextReply::DelayResolution(backlog) = &mut *reply {
                     if line == "{\"ping\":true}" {

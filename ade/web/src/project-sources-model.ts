@@ -1,3 +1,5 @@
+import { cloneHosts, type Offers } from "./forge-offers";
+import type { Provider } from "./forge-ipc";
 // What the Add project palette decides without the app: paths typed and browsed, folder filtering and Tab
 // completion, clone URLs and destinations, new project folder names, the Sources rows and clone progress text.
 // Ported from T3 Code 0.1.18-nightly.20261220.6517 (packages/shared/src/path.ts, cloneUrl.ts, searchRanking.ts,
@@ -579,7 +581,7 @@ export function normalizePastedCloneUrl(input: string): string {
   return githubRepositoryUrlFromPage(trimmed) ?? trimmed;
 }
 
-export type RemoteSource = "url" | "github";
+export type RemoteSource = "url" | Provider;
 
 export function githubIncompleteOwnerRepositoryMessage(source: RemoteSource, input: string): string | null {
   if (source !== "github") return null;
@@ -611,6 +613,38 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) return "";
   const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
   return name === "." || name === ".." ? "" : name;
+}
+
+// Parse the remote path before URL normalization can hide dot segments. Local clones keep their leaf.
+export function getCloneDirectoryPath(remote: string, ghq: boolean, repository = remote): string {
+  const leaf = getCloneDirectoryName(repository);
+  if (!ghq) return leaf;
+  const raw = remote.trim();
+  const scp = isScpLikeCloneUrl(raw) ? /^(?:[^/@:]+@)?([^/:]+):(.+)$/.exec(raw) : null;
+  const url = /^(?:git|ssh|https?):\/\/([^/]+)\/(.+)$/i.exec(raw);
+  if (!scp && !url) return leaf;
+  try {
+    const host = scp ? scp[1]!.toLowerCase() : new URL(raw).hostname.toLowerCase();
+    const path = scp
+      ? withoutScpQuery(scp[2]!)
+      : decodeURIComponent(url![2]!.split(/^ssh:/i.test(raw) ? "?" : /[?#]/, 1)[0]!);
+    const parts = path.split("/").filter(Boolean);
+    if (!parts.length) return leaf;
+    parts[parts.length - 1] = parts.at(-1)!.replace(/\.git$/, "");
+    const segments = [host, ...parts];
+    if (
+      segments.some(
+        (part) =>
+          !part ||
+          /[\\:*?"<>|\p{Cc}]|[ .]$/u.test(part) ||
+          /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part),
+      )
+    )
+      return leaf;
+    return segments.join("/");
+  } catch {
+    return leaf;
+  }
 }
 
 export function getCloneDestinationPath(directoryPath: string, directoryName: string | null | undefined): string {
@@ -766,7 +800,7 @@ export function cloneSendBlockReason(snapshot: Pick<CloneSnapshot, "phase"> | nu
 // ---------------------------------------------------------------------------------------------------------------
 // The Sources rows
 
-export type SourceId = "new" | "folder" | "url" | "github";
+export type SourceId = "new" | "folder" | RemoteSource;
 
 export type SourceItem = {
   id: SourceId;
@@ -783,7 +817,7 @@ export type GithubReadiness = { ready: boolean; hint: string | null };
 export const SETUP_FALLBACK_HINT = "Open Settings -> Source control & issues to configure this provider.";
 
 /** New project, Local folder, Git URL, then GitHub repository; GitHub is off until `gh` is installed and signed in. */
-export function sourceItems(github: GithubReadiness | null): SourceItem[] {
+export function sourceItems(github: GithubReadiness | null, settings?: Offers): SourceItem[] {
   const ready = github?.ready ?? false;
   const hint = github === null ? "Provider status unavailable. Open Source Control settings and rescan." : github.hint;
   return [
@@ -811,16 +845,27 @@ export function sourceItems(github: GithubReadiness | null): SourceItem[] {
       disabled: false,
       hint: null,
     },
-    {
-      id: "github",
-      title: "GitHub repository",
-      description: "Clone GitHub owner/repo",
-      searchTerms: ready
-        ? ["clone", "remote", "repository", "repo", "git", "GitHub"]
-        : ["clone", "remote", "repository", "repo", "git", "GitHub", "setup required"],
-      disabled: !ready,
-      hint: ready ? null : (hint ?? SETUP_FALLBACK_HINT),
-    },
+    ...cloneHosts(settings).map(([id, label, host]): SourceItem =>
+      id === "github"
+        ? {
+            id: "github",
+            title: "GitHub repository",
+            description: "Clone GitHub owner/repo",
+            searchTerms: ready
+              ? ["clone", "remote", "repository", "repo", "git", "GitHub"]
+              : ["clone", "remote", "repository", "repo", "git", "GitHub", "setup required"],
+            disabled: !ready,
+            hint: ready ? null : (hint ?? SETUP_FALLBACK_HINT),
+          }
+        : {
+            id,
+            title: label + " repository",
+            description: "Clone from " + host,
+            searchTerms: ["clone", "git", label, host],
+            disabled: false,
+            hint: null,
+          },
+    ),
   ];
 }
 
@@ -874,4 +919,12 @@ export function fileManagerName(platform: string): string {
 
 export function isMacPlatform(platform: string): boolean {
   return /mac|darwin|iphone|ipad/i.test(platform);
+}
+
+/** The Windows picker needs the root of an installed distribution, not an arbitrary UNC host. */
+export function wslPickerRoot(platform: string, distros: readonly { name: string; default: boolean }[]): string | null {
+  if (!isWindowsPlatform(platform)) return null;
+  const name = (distros.find((d) => d.default) ?? distros[0])?.name;
+  if (!name || name !== name.trim() || name === "." || name === ".." || /[\\/:*?"<>|]/.test(name)) return null;
+  return "\\\\wsl.localhost\\" + name + "\\";
 }

@@ -14,6 +14,9 @@ import {
 } from "@rokartur/ui/menu";
 import { Fragment, useCallback, useRef, useState } from "react";
 import { Icon } from "./icon";
+import { useQuery } from "@tanstack/react-query";
+import { canStartOnBranch } from "./sidebar-ipc";
+import { useCanMarkUnread } from "./sidebar-prefs";
 import type { IconName } from "../icons";
 import type { MenuNode } from "./sidebar-model";
 import type { MenuAnchor } from "./sidebar-row";
@@ -31,6 +34,8 @@ export type MenuRequest = {
   /** What the menu acts on, for screen readers: "A thread", "repo project". */
   label: string;
   items: MenuNode[];
+  unreadTarget?: string;
+  checkout?: { source: string; branch: string };
   run: (id: string) => void;
 };
 
@@ -77,11 +82,31 @@ export function SidebarMenu({
       >
         {(state: { payload?: unknown }) => {
           const request = state.payload as MenuRequest | undefined;
-          return request ? <MenuNodes items={request.items} threadTitle={threadTitle} /> : null;
+          return request ? <RequestedItems request={request} threadTitle={threadTitle} /> : null;
         }}
       </MenuContent>
     </Menu>
   );
+}
+
+function RequestedItems({ request, threadTitle }: { request: MenuRequest; threadTitle: boolean }) {
+  const check = request.items.some((item) => item.id === "mark-unread");
+  const eligible = useCanMarkUnread(check ? request.unreadTarget : undefined);
+  const { checkout } = request;
+  const available = useQuery({
+    queryKey: ["thread-checkout", checkout],
+    enabled: !!checkout,
+    queryFn: () => canStartOnBranch(checkout!.source, checkout!.branch),
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const items = request.items.filter((item) => {
+    if (item.id === "mark-unread") return eligible;
+    if (item.id === "new-thread-on-branch") return available.data === true && !available.isError;
+    return true;
+  });
+  return <MenuNodes items={items} threadTitle={threadTitle} />;
 }
 
 const threadGlyphs: Readonly<Partial<Record<string, IconName>>> = {
@@ -99,6 +124,7 @@ const threadGlyphs: Readonly<Partial<Record<string, IconName>>> = {
   ungroup: "layers",
   rename: "pencil",
   "regenerate-title": "refresh-cw",
+  "force-stop": "square",
   "mark-unread": "inbox",
   "move-workspace": "folder",
   "continue-elsewhere": "network",

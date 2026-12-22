@@ -4,16 +4,18 @@
 
 export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
-export type Tool = "draw" | "arrow" | "text" | "erase";
+export type Tool = "rectangle" | "draw" | "arrow" | "text" | "erase";
 
 export type Shape =
   | { kind: "stroke"; color: string; width: number; points: Point[] }
+  | { kind: "rectangle"; color: string; width: number; from: Point; to: Point }
   | { kind: "arrow"; color: string; width: number; from: Point; to: Point }
   | { kind: "text"; color: string; size: number; at: Point; text: string };
 
 export const TOOLS: { tool: Tool; label: string; key: string }[] = [
   { tool: "draw", label: "Draw", key: "D" },
   { tool: "arrow", label: "Arrow", key: "A" },
+  { tool: "rectangle", label: "Rectangle", key: "R" },
   { tool: "text", label: "Text", key: "T" },
   { tool: "erase", label: "Erase", key: "E" },
 ];
@@ -103,6 +105,17 @@ export function hitShape(shape: Shape, point: Point, tolerance: number, measure:
   }
   const reach = tolerance + shape.width / 2;
   if (shape.kind === "arrow") return distanceToSegment(point, shape.from, shape.to) <= reach;
+  if (shape.kind === "rectangle") {
+    const { from, to } = shape;
+    const a = { x: to.x, y: from.y };
+    const b = { x: from.x, y: to.y };
+    return (
+      distanceToSegment(point, from, a) <= reach ||
+      distanceToSegment(point, a, to) <= reach ||
+      distanceToSegment(point, to, b) <= reach ||
+      distanceToSegment(point, b, from) <= reach
+    );
+  }
   const { points } = shape;
   if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= reach;
   return points.some((start, ix) => ix + 1 < points.length && distanceToSegment(point, start, points[ix + 1]) <= reach);
@@ -137,12 +150,15 @@ export function scaleFor(natural: Size, shown: Size) {
   return Math.max(natural.width / shown.width, natural.height / shown.height);
 }
 
-/** The file an annotated picture is saved as: JPEG and WebP keep their type, anything else becomes PNG. */
-export function annotatedFile(name: string, type: string): { name: string; type: string; quality?: number } {
+/** Always flatten the drawing losslessly, including when the original was a JPEG. */
+export async function annotatedFile(name: string, blob: Blob | null): Promise<File> {
+  const magic = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (!blob || blob.type !== "image/png") throw new Error("Expected a PNG");
+  const header = new Uint8Array(await blob.slice(0, magic.length).arrayBuffer());
+  if (!magic.every((byte, i) => byte === header[i])) throw new Error("Invalid PNG header");
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
-  if (type === "image/jpeg" || type === "image/webp") return { name, type, quality: 0.92 };
-  return { name: `${stem}.png`, type: "image/png" };
+  return new File([blob], stem + ".png", { type: "image/png" });
 }
 
 /** The part of a 2D canvas the shapes are painted with. */
@@ -193,6 +209,16 @@ export function drawShapes(canvas: Canvas, shapes: Shape[], resolve: (color: str
         else if (command[0] === "L") canvas.lineTo(command[1], command[2]);
         else canvas.quadraticCurveTo(command[1], command[2], command[3], command[4]);
       }
+      canvas.stroke();
+      continue;
+    }
+    if (shape.kind === "rectangle") {
+      const { from, to } = shape;
+      canvas.moveTo(from.x, from.y);
+      canvas.lineTo(to.x, from.y);
+      canvas.lineTo(to.x, to.y);
+      canvas.lineTo(from.x, to.y);
+      canvas.closePath();
       canvas.stroke();
       continue;
     }

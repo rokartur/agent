@@ -20,6 +20,7 @@ export type Settings = {
   /** 40-100: how much of a menu or panel surface is paint rather than see-through. */
   glass: number;
   chatWidth: ChatWidth;
+  htmlPreviewWidth: "chat" | "wide" | "full";
   sharedPanelWidth: boolean;
   /** Whether the branch and worktree controls stay under the composer once a thread has started. */
   persistComposerContextStrip: boolean;
@@ -50,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contrast: 100,
   glass: 80,
   chatWidth: "comfortable",
+  htmlPreviewWidth: "chat",
   sharedPanelWidth: false,
   persistComposerContextStrip: false,
   panelAnimationMs: 0,
@@ -137,6 +139,7 @@ export function normalizeSettings(raw: unknown): Settings {
     darkTheme: themeId(own.darkTheme, d.darkTheme),
     contrast: d.contrast,
     glass: d.glass,
+    htmlPreviewWidth: oneOf(own.htmlPreviewWidth, ["chat", "wide", "full"], d.htmlPreviewWidth),
     chatWidth: oneOf(own.chatWidth, ["comfortable", "wide", "full"], d.chatWidth),
     sharedPanelWidth: bool(own.sharedPanelWidth, d.sharedPanelWidth),
     persistComposerContextStrip: bool(own.persistComposerContextStrip, d.persistComposerContextStrip),
@@ -598,6 +601,7 @@ export const ROWS = {
   contrast: "setting-appearance-contrast",
   glass: "setting-glass-opacity",
   chatWidth: "chat-width",
+  htmlPreviewWidth: "html-preview-width",
   sharedPanelWidth: "shared-panel-width",
   panelAnimation: "panel-animations",
   environmentIdentification: "environment-identification",

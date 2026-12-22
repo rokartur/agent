@@ -95,7 +95,9 @@ export function ownedBrowser(port: number) {
 }
 
 function isApp(url: string) {
-  return /^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)\/(?:index\.html)?(?:[?#]|$)/.test(url);
+  return /^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)\/(?:(?:index|startup-recovery)\.html)?(?:[?#]|$)/.test(
+    url,
+  );
 }
 
 async function pages(session: CDPSession) {
@@ -129,7 +131,10 @@ export async function connectApp(child: ChildProcess, port: number, endpoint: st
         .toBe(true);
       for (const page of browser.contexts().flatMap((context) => context.pages())) {
         if (!isApp(page.url())) continue;
-        await page.locator("#root > *").first().waitFor();
+        await page
+          .locator(new URL(page.url()).pathname === "/startup-recovery.html" ? "main > section" : "#root > *")
+          .first()
+          .waitFor();
         const label = await page.evaluate(() => {
           type Tauri = { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } };
           return (window as unknown as Tauri).__TAURI_INTERNALS__?.metadata?.currentWindow?.label;

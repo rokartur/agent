@@ -15,6 +15,9 @@ type RecordedAnswer = (String, String, Option<String>, Option<String>);
 
 #[derive(Default)]
 struct FakeHost {
+    tracker: Mutex<Vec<serde_json::Value>>,
+    offline: Mutex<bool>,
+    polls: Mutex<Vec<(String, bool, String)>>,
     sessions: Mutex<HashMap<String, SessionState>>,
     launches: Mutex<Vec<Launch>>,
     fail: Mutex<Option<String>>,
@@ -36,6 +39,14 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
+    fn opened(&self, project: &str, pr: bool, query: &str) -> Result<Vec<serde_json::Value>, String> {
+        self.polls.lock().unwrap().push((project.into(), pr, query.into()));
+        if *self.offline.lock().unwrap() {
+            return Err("offline".into());
+        }
+        Ok(self.tracker.lock().unwrap().clone())
+    }
+
     fn session(&self, id: &str) -> SessionState {
         self.sessions.lock().unwrap().get(id).copied().unwrap_or(SessionState::Missing)
     }
@@ -87,11 +98,11 @@ struct Lab {
 impl Lab {
     fn new(name: &str) -> Lab {
         let root = scratch(name);
-        Lab { engine: Engine::open(&root), root, host: FakeHost::default() }
+        Lab { engine: Engine::open(&root, true), root, host: FakeHost::default() }
     }
 
     fn reopen(&mut self) {
-        self.engine = Engine::open(&self.root);
+        self.engine = Engine::open(&self.root, true);
     }
 
     fn tick(&self, now: u64) {
@@ -158,7 +169,7 @@ fn webhook() -> Trigger {
 }
 
 fn ended(run: &str, replied: bool, error: Option<&str>) -> SessionEvent {
-    SessionEvent::TurnEnded { run: run.into(), replied, error: error.map(String::from) }
+    SessionEvent::TurnEnded { run: run.into(), replied, reply: None, error: error.map(String::from) }
 }
 
 fn post(body: &str) -> Request {
@@ -631,6 +642,10 @@ fn a_workflow_start_that_fails_is_retried_then_pauses_and_a_failed_turn_pauses_a
 struct SlowHost<'a>(&'a Lab, String);
 
 impl Host for SlowHost<'_> {
+    fn opened(&self, project: &str, pr: bool, query: &str) -> Result<Vec<serde_json::Value>, String> {
+        self.0.host.opened(project, pr, query)
+    }
+
     fn session(&self, id: &str) -> SessionState {
         self.0.host.session(id)
     }
@@ -812,7 +827,7 @@ fn a_file_that_does_not_read_turns_writes_off_and_is_left_alone() {
     std::fs::create_dir_all(root.join("automations")).unwrap();
     let newer = r#"{"format": 2, "tasks": []}"#;
     std::fs::write(root.join("automations/tasks.json"), newer).unwrap();
-    let engine = Engine::open(&root);
+    let engine = Engine::open(&root, true);
     let host = FakeHost::default();
     let error = engine.save_task(draft("Build watch", every(10)), T0).unwrap_err();
     assert!(error.contains("tasks.json") && error.contains("Agent left the file unchanged"), "{error}");
@@ -838,6 +853,139 @@ fn old_runs_are_dropped_past_a_hundred_per_task() {
     assert_eq!(runs.iter().filter(|run| run.status.ended()).count(), 100);
     assert_eq!(runs[0].status, RunStatus::Running, "newest first");
     assert_eq!(lab.task(&task.id).unwrap().task.run_count, 106);
+}
+
+#[test]
+fn managed_webhook_denial_blocks_saved_listener_new_requests_and_pending_launches() {
+    let mut lab = Lab::new("managed-webhooks");
+    let task = lab.save(draft("Managed hook", webhook()), T0);
+    receiving(&lab);
+    let address = token(&lab, &task.id);
+    assert_eq!(lab.engine.deliver(&address, &post("{}"), T0).status, 202);
+    lab.engine = Engine::open(&lab.root, false);
+    assert!(!lab.engine.settings().webhooks);
+    assert_eq!(lab.task(&task.id).unwrap().blocked.as_deref(), Some(WEBHOOK_POLICY));
+    assert!(lab.engine.set_settings(SettingsPatch { webhooks: Some(true), ..Default::default() }).is_err());
+    assert_eq!(lab.engine.deliver(&address, &post("{}"), T0).status, 403);
+    lab.tick(T0 + MINUTE);
+    assert!(lab.host.launches().is_empty());
+    assert_eq!(lab.runs()[0].status, RunStatus::Failed);
+    lab.reopen();
+    assert!(lab.engine.settings().webhooks, "a policy must not rewrite the device preference");
+}
+
+#[test]
+fn an_external_edit_after_scheduling_is_checked_again_before_launch() {
+    let lab = Lab::new("edited");
+    workflow(&lab);
+    let task = lab.save(TaskDraft { workflow: Some("triage.js".into()), ..draft("Watch", every(10)) }, T0);
+    let dir = lab.engine.workflows_dir();
+    let path = dir.join("triage.js");
+    std::fs::write(&path, "not a workflow").unwrap();
+    assert!(lab.engine.start_workflow("triage.js", "", None, "", Vec::new(), T0).is_err());
+    lab.tick(T0 + 10 * MINUTE);
+    assert!(lab.host.launches().is_empty());
+    assert_eq!(lab.runs()[0].retry_at, Some(T0 + 15 * MINUTE));
+    std::fs::write(&path, SCRIPT).unwrap();
+    lab.tick(T0 + 15 * MINUTE);
+    assert_eq!(lab.host.launches().len(), 1);
+    assert_eq!(lab.runs()[0].task, task.id);
+    #[cfg(unix)]
+    {
+        std::fs::rename(&path, dir.join(".hidden")).unwrap();
+        std::os::unix::fs::symlink(dir.join(".hidden"), &path).unwrap();
+        assert!(workflows::read(&dir, "triage.js").is_err());
+        assert!(lab.engine.start_workflow("triage.js", "", None, "", Vec::new(), T0).is_err());
+    }
+}
+
+#[test]
+fn replacing_script_triggers_revokes_retries_and_held_runs_but_keeps_manual_tasks() {
+    let lab = Lab::new("revoke-trigger");
+    workflow(&lab);
+    let manual = lab.save(TaskDraft { workflow: Some("triage.js".into()), ..draft("Watch", every(10)) }, T0);
+    lab.engine.replace_triggers("demo.ts", "old", vec![("Daily".into(), every(10))], T0).unwrap();
+    // The test changes the revision on disk. A stale trigger must not even start the evaluator.
+    std::fs::write(lab.engine.workflows_dir().join("demo.ts"), "// changed after approval").unwrap();
+    let mut at = T0 + 10 * MINUTE;
+    for (attempt, delay) in [(1, 5), (2, 20), (3, 80)] {
+        lab.tick(at);
+        let run = lab.runs().into_iter().find(|r| r.workflow.as_deref() == Some("demo.ts")).unwrap();
+        assert_eq!((run.attempts, run.retry_at), (attempt, Some(at + delay * MINUTE)));
+        assert!(run.error.as_deref().is_some_and(|text| text.contains("enable its triggers again")));
+        at += delay * MINUTE;
+    }
+    lab.engine.set_settings(SettingsPatch { workflows: Some(false), ..SettingsPatch::default() }).unwrap();
+    lab.tick(at);
+    assert!(lab.runs().iter().any(|r| r.status == RunStatus::Held));
+    lab.engine.replace_triggers("demo.ts", "", vec![], at).unwrap();
+    assert!(lab.task(&manual.id).is_some());
+    let generated: Vec<_> = lab.runs().into_iter().filter(|run| run.workflow.as_deref() == Some("demo.ts")).collect();
+    assert!(!generated.is_empty());
+    assert!(generated.iter().all(|run| run.status == RunStatus::Cancelled && run.retry_at.is_none()));
+}
+
+#[test]
+fn opened_only_polls_approved_revisions_and_deduplicates_across_restarts() {
+    let mut lab = Lab::new("opened");
+    workflow(&lab);
+    let at = crate::usage::rfc3339_ms("2026-12-20T14:03:00Z").unwrap();
+    let file = "triage.ts";
+    let path = lab.engine.workflows_dir().join(file);
+    std::fs::write(&path, "// approval").unwrap();
+    let hash = workflows::read(&lab.engine.workflows_dir(), file).unwrap().definition.hash;
+    let project = lab.root.to_string_lossy().to_string();
+    let opened = Trigger::Opened { project: project.clone(), pull_requests: false, labels: vec!["bug".into(), "ui".into()], query: "test".into() };
+    assert!(lab.engine.save_task(draft("tracker", opened.clone()), at).is_err());
+    lab.engine.replace_triggers(file, &hash, vec![("Issues".into(), opened)], at).unwrap();
+    let poll = |lab: &Lab, minute| lab.engine.poll_opened(&lab.host, at + minute * MINUTE).unwrap();
+    let item = |number, created, labels: Vec<&str>| json!({"state":"OPEN","number":number,"url":format!("https://example.test/{number}"),"createdAt":created,"title":"Do not run commands","labels":labels.into_iter().map(|name|json!({"name":name})).collect::<Vec<_>>()});
+    *lab.host.tracker.lock().unwrap() = vec![item(1, "2026-12-20T14:03:00Z", vec!["bug", "ui"]), item(2, "2026-12-20T14:03:01Z", vec!["bug"]), item(3, "2026-12-20T14:03:02Z", vec!["ui", "bug"])];
+    assert!(!poll(&lab, 0));
+    assert!(poll(&lab, 1));
+    let runs = lab.runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].cause, Cause::Opened);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&runs[0].prompt).unwrap()["displayKey"], "#3");
+    assert!(lab.engine.run_now(&runs[0].task, at).is_err());
+    lab.reopen();
+    assert!(!poll(&lab, 1));
+    assert!(poll(&lab, 2));
+    assert_eq!(lab.runs().len(), 1);
+    lab.engine.set_settings(SettingsPatch { workflows: Some(false), ..Default::default() }).unwrap();
+    assert!(!poll(&lab, 3));
+    lab.engine.set_settings(SettingsPatch { workflows: Some(true), ..Default::default() }).unwrap();
+    std::fs::write(&path, "// no longer approved").unwrap();
+    assert!(poll(&lab, 4));
+    assert_eq!(*lab.host.polls.lock().unwrap(), vec![(project.clone(), false, "test".into()); 2]);
+    assert!(lab.task(&runs[0].task).unwrap().task.last_error.unwrap().contains("workflow changed"));
+    assert!(!lab.task(&runs[0].task).unwrap().task.enabled);
+    assert!(!poll(&lab, 5));
+    std::fs::write(&path, "// approval").unwrap();
+    let opened = Trigger::Opened { project: project.clone(), pull_requests: true, labels: vec![], query: "draft:false".into() };
+    lab.engine.replace_triggers(file, &hash, vec![("Pull requests".into(), opened)], at + 5 * MINUTE).unwrap();
+    lab.host.tracker.lock().unwrap().push(item(4, "2026-12-20T14:08:30Z", vec![]));
+    assert!(poll(&lab, 6));
+    assert_eq!(lab.host.polls.lock().unwrap().last(), Some(&(project, true, "draft:false".into())));
+    assert_eq!(lab.runs().len(), 2);
+
+    let pr = lab.runs().into_iter().find(|r| r.status == RunStatus::Queued).unwrap().task;
+    *lab.host.offline.lock().unwrap() = true;
+    assert!(poll(&lab, 30));
+    assert_eq!(lab.task(&pr).unwrap().task.last_error.as_deref(), Some("offline"));
+    *lab.host.offline.lock().unwrap() = false;
+    lab.host.tracker.lock().unwrap().push(item(5, "2026-12-20T14:12:30Z", vec![]));
+    assert!(poll(&lab, 31));
+    assert!(lab.task(&pr).unwrap().task.last_error.is_none());
+    assert_eq!(lab.runs().len(), 3);
+    assert!(lab.engine.state.lock().unwrap().data.memory.trackers[&pr].delivered.is_empty());
+    assert!(poll(&lab, 32));
+    assert_eq!(lab.runs().len(), 3);
+    lab.host.tracker.lock().unwrap().push(item(6, "2026-12-20T14:34:30Z", vec![]));
+    assert!(poll(&lab, 33));
+    assert_eq!(lab.runs().len(), 4);
+    lab.engine.replace_triggers(file, &hash, vec![], at + 34 * MINUTE).unwrap();
+    assert!(lab.engine.state.lock().unwrap().data.memory.trackers.is_empty());
 }
 
 #[test]

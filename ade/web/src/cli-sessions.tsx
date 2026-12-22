@@ -122,6 +122,24 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
   const keys = (event: KeyboardEvent) => {
     if (composing(event.nativeEvent) || pending) return;
     if (armed && event.key.toLowerCase() !== "x") arm(null);
+    if (
+      mode === "resume" &&
+      event.key === "Tab" &&
+      event.target instanceof HTMLInputElement &&
+      host === sessionHost(source) &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        setActive(0);
+        list.current?.scrollTo(0, 0);
+        setScope(scope === "current" ? "all" : "current");
+      }
+      return;
+    }
     if (!rows.length) return;
     if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
       event.preventDefault();

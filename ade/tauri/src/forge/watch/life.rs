@@ -106,6 +106,7 @@ pub trait Backend: Send + Sync + 'static {
     fn read(&self, key: &Key) -> Result<Read, Fault>;
     /// Whether the user's choice still stands, with what the session does with each kind of change.
     fn gate(&self, key: &Key) -> Gate;
+    fn note(&self, key: &Key, kind: ade_core::wake::Kind, text: String) -> Result<(), String>;
     /// Starts a wake. Returns at once; the ticket tells how it went, once the turn ended or the session refused.
     fn wake(&self, key: &Key, text: String, ticket: Ticket);
     /// Tells the page something changed. Informational only: no code listens to it to wake anyone.
@@ -296,12 +297,22 @@ impl Life {
             return;
         }
         let woke = !told.is_empty();
+        let mut missed = false;
+        for reason in &noted {
+            let text = prompt(self.key.number, &self.url, std::slice::from_ref(reason), "");
+            if backend.note(&self.key, reason.kind, text).is_err() {
+                missed = true;
+            }
+        }
         for reason in told {
             if !self.queue.contains(&reason) {
                 self.queue.push(reason);
             }
         }
         self.said = if ended.is_empty() { reasons.join(" ") } else { ended.clone() };
+        if missed {
+            self.said.push_str(" A note could not be added to this session.");
+        }
         if !ended.is_empty() {
             self.ended = Some(ended.clone());
         }

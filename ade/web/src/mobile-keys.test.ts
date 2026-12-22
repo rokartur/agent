@@ -20,7 +20,9 @@ describe("key commands", () => {
     expect(keyCommand(key("k", { metaKey: true }), true)).toEqual({ type: "palette" });
     expect(keyCommand(key("k", { ctrlKey: true }), false)).toEqual({ type: "palette" });
     expect(keyCommand(key("k", { ctrlKey: true }), true)).toBeNull();
-    expect(keyCommand(key("3", { metaKey: true }), true)).toEqual({ type: "jump", index: 2 });
+    for (let digit = 1; digit <= 9; digit++) {
+      expect(keyCommand(key(String(digit), { metaKey: true }), true)).toEqual({ type: "jump", index: digit - 1 });
+    }
     expect(keyCommand(key("n", { metaKey: true }), true)).toEqual({ type: "newTask" });
     expect(keyCommand(key("[", { metaKey: true, code: "BracketLeft" }), true)).toEqual({ type: "back" });
     expect(keyCommand(key("\\", { metaKey: true, code: "Backslash" }), true)).toEqual({ type: "toggleSidebar" });

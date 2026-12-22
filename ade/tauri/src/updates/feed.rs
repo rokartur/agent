@@ -55,6 +55,8 @@ pub fn platform() -> Option<Platform> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
+    /// Administrator-selected HTTPS directory with releases.json and signed v<version>/ packages.
+    Mirror(String),
     Github,
     /// A folder standing in for the releases, for tests.
     Local(PathBuf),
@@ -107,12 +109,16 @@ impl CheckError {
 pub fn fetch(source: &Source) -> Result<Value, CheckError> {
     let text = match source {
         Source::Local(dir) => std::fs::read_to_string(dir.join("releases.json")).map_err(|error| CheckError::Offline(format!("Cannot read the test feed in {}: {error}.", dir.display())))?,
-        Source::Github => {
+        Source::Github | Source::Mirror(_) => {
+            let endpoint = match source {
+                Source::Mirror(base) => format!("{base}releases.json"),
+                _ => RELEASES_API.to_string(),
+            };
             let output = tools::tool("curl")
                 .map_err(CheckError::Offline)?
                 .command()
                 .args(["-q", "-sS", "-f", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", "--max-filesize", "5000000"])
-                .args(["-H", "Accept: application/vnd.github+json", "-H", concat!("User-Agent: Agent/", env!("CARGO_PKG_VERSION")), RELEASES_API])
+                .args(["-H", "Accept: application/vnd.github+json", "-H", concat!("User-Agent: Agent/", env!("CARGO_PKG_VERSION")), &endpoint])
                 .output()
                 .map_err(|error| CheckError::Offline(format!("Cannot run curl to check for updates: {error}.")))?;
             if !output.status.success() {
@@ -147,7 +153,7 @@ pub fn offer(releases: &Value, include_pre_releases: bool, current: &str, platfo
         .filter(|release| release["draft"] != true)
         .filter(|release| include_pre_releases || release["prerelease"] != true)
         .filter_map(|release| Some((release["tag_name"].as_str()?.strip_prefix('v')?, release)))
-        .filter(|(version, _)| is_valid(version) && is_newer(version, current))
+        .filter(|(version, _)| is_valid(version) && (include_pre_releases || !super::version::is_pre_release(version)) && is_newer(version, current))
         .collect();
     newer.sort_by(|(a, _), (b, _)| {
         if is_newer(a, b) {
@@ -171,10 +177,17 @@ pub fn offer(releases: &Value, include_pre_releases: bool, current: &str, platfo
 fn package(release: &Value, platform: &Platform, source: &Source) -> Option<(String, u64)> {
     let asset = release["assets"].as_array()?.iter().find(|asset| asset["name"] == platform.asset)?;
     let size = asset["size"].as_u64().filter(|size| (1..=MAX_PACKAGE).contains(size))?;
-    let url = asset["browser_download_url"].as_str()?;
+    let url = asset["browser_download_url"].as_str().unwrap_or_default();
     let location = match source {
         // Pins the host and keeps a value curl would read as an option out of its arguments.
         Source::Github => url.strip_prefix(DOWNLOADS).filter(|rest| !rest.contains("..") && !rest.contains('?') && !rest.contains('#')).map(|_| url.to_string())?,
+        Source::Mirror(base) => {
+            let tag = release["tag_name"].as_str()?;
+            if !tag.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'+')) {
+                return None;
+            }
+            format!("{base}{tag}/{}", platform.asset)
+        }
         Source::Local(dir) => (!url.is_empty() && !url.contains(['/', '\\', ':']) && url != "..").then(|| dir.join(url).to_string_lossy().into_owned())?,
     };
     Some((location, size))
@@ -195,7 +208,7 @@ pub fn download(source: &Source, offer: &Offer, to: &Path, progress: &dyn Fn(u64
         Source::Local(_) => {
             std::fs::copy(&offer.location, to).map_err(|error| format!("Cannot copy the update from the test feed: {error}."))?;
         }
-        Source::Github => {
+        Source::Github | Source::Mirror(_) => {
             let mut child = tools::tool("curl")?
                 .command()
                 .args(["-q", "-sS", "-f", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "1800", "--speed-limit", "1024", "--speed-time", "60"])
@@ -257,6 +270,14 @@ mod tests {
             "body": format!("notes {tag}"),
             "assets": assets.iter().map(|name| json!({"name": name, "size": 10, "browser_download_url": format!("https://github.com/rokartur/agent/releases/download/{tag}/{name}")})).collect::<Vec<_>>(),
         })
+    }
+
+    #[test]
+    fn managed_feed_uses_the_mirror_even_when_the_index_names_github() {
+        let releases = json!([release("v0.1.152", false, &[MAC.asset]), release("v0.1.153-beta.1", false, &[MAC.asset])]);
+        let source = Source::Mirror("https://example.org/agent/".into());
+        let next = offer(&releases, false, "0.1.149", &MAC, &source).unwrap().unwrap();
+        assert_eq!(next.location, "https://example.org/agent/v0.1.152/ADE-macos-arm64.zip");
     }
 
     #[test]

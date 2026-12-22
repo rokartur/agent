@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { attachedNotice, captureFile, pickFile } from "./browser-capture";
+import { attachedNotice, captureArea, captureFile, commentFile, pickFile } from "./browser-capture";
 
 describe("what the tab attaches (SHOT-01, PICK-01)", () => {
   test("a screenshot is a PNG file with the bytes the page gave", async () => {
@@ -28,5 +28,28 @@ describe("what the tab attaches (SHOT-01, PICK-01)", () => {
       "Attached a screenshot of index page.html to the message.",
     );
     expect(attachedNotice({ url: "not a url" })).toBe("Attached a screenshot to the message.");
+  });
+});
+
+describe("browser comments (WEB-09)", () => {
+  const shot = { name: "browser-2.png", data: "", width: 100, height: 50, url: "https://example.test/\n# heading" };
+  test("normalizes a reverse drag in image pixels and clips the edges", () => {
+    expect(captureArea({ x: 87.5, y: 51 }, { x: -10, y: 4.7 }, 100, 50)).toEqual({ x: 0, y: 4, width: 88, height: 46 });
+    expect(captureArea({ x: 0, y: 0 }, { x: 1, y: 5 }, 100, 50)).toBeNull();
+    expect(captureArea({ x: 100, y: 1 }, { x: 120, y: 20 }, 100, 50)).toBeNull();
+  });
+  test("keeps the user comment first and the address on one line", async () => {
+    const file = commentFile({ owner: "s", shot }, " Fix spacing ", { x: 1, y: 2, width: 30, height: 40 });
+    expect(file.name).toBe("browser-2-area.md");
+    const text = await file.text();
+    expect(text.startsWith("Fix spacing\n\n")).toBe(true);
+    expect(text).toContain("x=1, y=2, width=30, height=40");
+    expect(text).toContain("    https://example.test/ # heading");
+  });
+  test("preserves the element note after the user comment", async () => {
+    const pick = { tab: "t", element: undefined as never, note: "#item", name: "element-button-2.md" };
+    const file = commentFile({ owner: "s", shot, pick }, "Fix", null);
+    expect(file.name).toBe(pick.name);
+    expect(await file.text()).toBe("Fix\n\n#item");
   });
 });

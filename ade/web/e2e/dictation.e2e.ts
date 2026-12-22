@@ -77,6 +77,13 @@ test("Escape and the discard button drop a recording and leave the draft as it w
   await expect(pill).toHaveCount(0);
   await expect(draft).toHaveValue("Untouched");
 
+  await mic.click();
+  await expect(pill.locator("bdi")).toHaveText("hello from");
+  await draft.press("Control+c");
+  await expect(pill).toHaveCount(0);
+  await expect(voice).toHaveAttribute("data-voice", "idle");
+  await expect(draft).toHaveValue("Untouched");
+
   // The next recording is a new one: its words arrive once.
   await draft.fill("");
   await mic.click();
@@ -143,6 +150,9 @@ test("silence is a note that goes away, and a blocked microphone leads to its pa
   app = await launch(home, { ADE_FAKE_DICTATION: "[blocked]", ADE_MEDIA_TOOLS: tools.dir });
   draft = app.page.getByRole("textbox", { name: "Message", exact: true });
   await draft.fill("Still here");
+  await expect(
+    invoke(app.page, "dictation_start", { channel: "__CHANNEL__:1", options: { mode: "transcribe" } }),
+  ).rejects.toThrow("microphone-blocked: Allow Microphone for Agent in System Settings, Privacy & Security.");
   await app.page.getByRole("button", { name: "Start voice input", exact: true }).click();
   const blocked = app.page.getByRole("alert").filter({ hasText: "Mic blocked" });
   await expect(blocked).toBeVisible();
@@ -165,11 +175,93 @@ test("the mic button is there exactly when an engine of this machine can hear th
   seedIndex(home, [session(home)]);
   // No fake words: the answer is this machine's own. The button is looked at, never pressed, so no microphone opens.
   const { page, quit } = await launch(home);
-  const status = (await invoke(page, "voice_status")) as { engine: string | null; engines: { id: string }[] };
-  expect(status.engines.map((engine) => engine.id)).not.toContain("fake");
+  const status = (await invoke(page, "voice_status")) as {
+    engine: string | null;
+    engines: { id: string; live: boolean; available: boolean }[];
+  };
+  expect(status.engines.map(({ id, live }) => ({ id, live }))).toEqual([
+    ...(process.platform === "darwin" ? [{ id: "apple", live: true }] : []),
+    { id: "whisper", live: false },
+  ]);
+  expect(status.engine).toBe(status.engines.find((engine) => engine.available)?.id ?? null);
   const available = await invoke(page, "dictation_available");
   expect(available).toBe(status.engine !== null);
   await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start voice input", exact: true })).toHaveCount(available ? 1 : 0);
+  await quit();
+});
+
+test("VOX-16 restarting dictation drops the first result and cancelling drops the second", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  await draft.fill("Keep my draft");
+  const start = () =>
+    page.evaluate(() => {
+      type Message = { message?: { kind: string }; end?: boolean };
+      type Bridge = {
+        transformCallback: (callback: (raw: Message) => void) => number;
+        invoke: (command: string, args: unknown) => Promise<unknown>;
+      };
+      const w = window as unknown as { __TAURI_INTERNALS__: Bridge; voiceEvents?: string[][] };
+      const bridge = w.__TAURI_INTERNALS__;
+      const received: string[] = [];
+      (w.voiceEvents ??= []).push(received);
+      const id = bridge.transformCallback(({ message }) => {
+        if (message) received.push(message.kind);
+      });
+      return bridge.invoke("dictation_start", { channel: `__CHANNEL__:${id}`, options: { mode: "transcribe" } });
+    });
+  const events = (i: number) =>
+    page.evaluate((index) => (window as unknown as { voiceEvents: string[][] }).voiceEvents[index], i);
+  await start();
+  await expect.poll(() => events(0)).toContain("partial");
+  await start();
+  await expect.poll(() => events(0)).toContain("stopped");
+  await expect.poll(() => events(1)).toContain("partial");
+  await invoke(page, "dictation_cancel");
+  await expect.poll(() => events(1)).toContain("stopped");
+  for (const i of [0, 1])
+    expect((await events(i))?.filter((event) => event !== "level")).toEqual(["started", "partial", "stopped"]);
+  await expect(draft).toHaveValue("Keep my draft");
+  await quit();
+});
+
+test("CMD-20: automatic, hold and toggle respect release, repeats and the active draft", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  const voice = page.locator("[data-voice]");
+  await expect(page.getByRole("button", { name: "Start voice input", exact: true })).toBeVisible();
+  for (const mode of ["hold", "auto", "toggle"]) {
+    await page.evaluate(
+      (voiceShortcutMode) => localStorage.setItem("agent.media.prefs.v1", JSON.stringify({ voiceShortcutMode })),
+      mode,
+    );
+    await draft.fill(mode);
+    if (mode === "hold") {
+      await draft.press("ControlOrMeta+Shift+D");
+    } else {
+      await page.keyboard.down("ControlOrMeta");
+      await page.keyboard.down("Shift");
+      await page.keyboard.down("D");
+      await expect(voice).toHaveAttribute("data-voice", "recording");
+      await page.keyboard.down("D");
+      // Auto switches to push-to-talk after 300 ms.
+      await page.waitForTimeout(350);
+      await expect(voice).toHaveAttribute("data-voice", "recording");
+      await page.keyboard.up("Shift");
+      await page.keyboard.up("D");
+      await page.keyboard.up("ControlOrMeta");
+      if (mode === "toggle") {
+        await expect(voice).toHaveAttribute("data-voice", "recording");
+        await draft.press("ControlOrMeta+Shift+D");
+      }
+    }
+    await expect(draft).toHaveValue(mode + " " + WORDS);
+    await expect(voice).toHaveAttribute("data-voice", "idle");
+  }
   await quit();
 });

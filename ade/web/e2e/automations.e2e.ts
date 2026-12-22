@@ -2,9 +2,18 @@
 // under `<home>/.agents/app/automations` and nowhere else, a task's run is a session of the fake agent, the webhook
 // listener is off until its switch is turned and then answers on 127.0.0.1 only. Nothing here waits for a clock:
 // when a task is due is covered by the engine's tests, which move the clock themselves.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  symlinkSync,
+  existsSync,
+  writeFileSync,
+  unlinkSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { request } from "node:http";
-import { join } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
 
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
@@ -101,6 +110,16 @@ test("a task made on its page is kept under the app's data folder and runs in a 
   await kept.getByRole("switch", { name: "Morning check enabled" }).click();
   await expect(kept).toContainText("Paused");
   expect(saved<Task[]>(home, "tasks.json")[0]!.enabled).toBe(false);
+  await kept.getByRole("switch", { name: "Morning check enabled" }).click();
+  await expect(kept).toContainText(/Next in /);
+  await kept.getByRole("button", { name: "Edit" }).click();
+  const edit = app.page.getByRole("dialog", { name: "Edit Morning check" });
+  await edit.getByLabel("Prompt").fill("Summarize this week's changes.");
+  await edit.getByRole("button", { name: "Save task" }).click();
+  await expect(edit).toHaveCount(0);
+  expect(saved<Task[]>(home, "tasks.json")).toMatchObject([
+    { id: task!.id, enabled: true, prompt: "Summarize this week's changes." },
+  ]);
   await kept.getByRole("button", { name: "Delete" }).click();
   await app.page
     .getByRole("dialog", { name: "Delete Morning check?" })
@@ -149,6 +168,7 @@ test("the webhook listener is off until its switch is turned, answers on 127.0.0
   await expect(settings.getByText(/Listening at http:\/\/127\.0\.0\.1:\d+/)).toBeVisible();
   const { url } = (await invoke(app.page, "automation_webhook_address", { task: id })) as Address;
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/hooks\/[0-9a-f]{64}$/);
+  await expect(row.getByRole("button", { name: "Run now" })).toBeDisabled();
   await row.getByRole("button", { name: "Address" }).click();
   const address = app.page.getByRole("dialog", { name: "Address of On push" });
   await expect(address.getByText(url!, { exact: true })).toBeVisible();
@@ -268,6 +288,11 @@ test("a workflow is saved, started and listed once Labs turns workflows on", asy
 
   // Enter opens the selected run's session, which was asked to run the saved script.
   await page.focus();
+  await app.page.keyboard.press("l");
+  const linked = page.getByRole("region", { name: "Linked session" });
+  await expect(linked).toContainText("the release branch");
+  await app.page.keyboard.press("l");
+  await expect(linked).toHaveCount(0);
   await app.page.keyboard.press("j");
   await app.page.keyboard.press("Enter");
   await expect(page).toHaveCount(0);
@@ -276,4 +301,594 @@ test("a workflow is saved, started and listed once Labs turns workflows on", asy
   await expect(prompt).toContainText("nightly-triage.js");
   await expect(prompt).toContainText("the release branch");
   await app.quit();
+});
+
+const sampleWorkflow =
+  "export const meta = { name: 'Dispatch', description: 'Choose a shipping lane' };\nreturn await agent('Dispatch');";
+test("AUTO-11 workflow webhook accepts one MiB, rejects excess and rate limits after sixty deliveries", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const { page, quit } = await launch(home, FAST);
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(page, "workflow_definition_save", { file: "ship.js", text: sampleWorkflow, expected: null });
+    await invoke(page, "automation_settings", { patch: { webhooks: true, workflows: true } });
+    const view = (await invoke(page, "automation_task_save", {
+      draft: {
+        title: "Shipping",
+        prompt: "Inspect",
+        workflow: "ship.js",
+        command: fakeAgent(),
+        trigger: { type: "webhook", coalesce_key: "{{headers.x-group}}", coalesce_window_seconds: 300 },
+      },
+    })) as { tasks: { id: string }[] };
+    const task = view.tasks[0].id;
+    const url = async () =>
+      ((await invoke(page, "automation_webhook_address", { task })) as { url: string | null }).url;
+    await expect.poll(url).toBeTruthy();
+    const target = (await url())!;
+    const post = async (size: number) =>
+      (
+        await send(target, JSON.stringify("x".repeat(size - 2)), {
+          "X-Group": "combined",
+          "Content-Length": String(size),
+        })
+      ).status;
+    expect(await post((1 << 20) + 1)).toBe(413);
+    expect(await post(1 << 20)).toBe(202);
+    for (let i = 1; i < 60; i++) expect(await post(3)).toBe(202);
+    expect(await post(3)).toBe(429);
+    expect(await invoke(page, "automation_runs", { task: null, workflows: true })).toEqual([]);
+  } finally {
+    await quit();
+  }
+});
+test("AUTO-10 keyboard answers and cancels independent workflow runs with linked sessions", async ({ launch }) => {
+  const { appearanceAgent, answers } = await import("./appearance-agent");
+  const home = newHome();
+  const command = appearanceAgent(home);
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command }]);
+  const { page, quit } = await launch(home);
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    const settings = await openSettings(page, "Labs");
+    const labs = settings.getByRole("group", { name: "Workflows" });
+    await labs.getByRole("switch", { name: "Workflows" }).click();
+    const kept = labs.getByLabel("Skipped runs kept");
+    await expect(kept).toHaveValue("500");
+    await kept.fill("10000");
+    await kept.press("Enter");
+    await expect.poll(() => saved<{ skipped_runs_kept: number }>(home, "settings.json").skipped_runs_kept).toBe(10000);
+    await expect(invoke(page, "automation_settings", { patch: { skipped_runs_kept: 10001 } })).rejects.toThrow(/10000/);
+    await invoke(page, "workflow_definition_save", { file: "ship.js", text: sampleWorkflow, expected: null });
+    const launchRun = (key: string) =>
+      invoke(page, "workflow_start", {
+        file: "ship.js",
+        input: "ask-workflow " + key,
+        key,
+        project: home,
+        command,
+      }) as Promise<{ id: string }>;
+    const first = await launchRun("first");
+
+    const list = () =>
+      invoke(page, "automation_runs", { task: null, workflows: true }) as Promise<{ id: string; status: string }[]>;
+    await expect.poll(async () => (await list()).map((r) => r.status)).toEqual(["waiting"]);
+    const next = await launchRun("second");
+    await expect.poll(async () => (await list()).map((r) => r.status)).toEqual(["waiting", "waiting"]);
+    await labs.getByRole("button", { name: "Open Workflows" }).click();
+    const runs = page.getByRole("region", { name: "Workflows" });
+    await expect(runs.getByRole("tab", { name: "Needs you (2)" })).toHaveAttribute("aria-selected", "true");
+    const current = runs.locator("[data-run-detail]");
+    await expect(current).toHaveAttribute("data-run-detail", first.id);
+    await runs.focus();
+    await page.keyboard.press("j");
+    await expect(current).toHaveAttribute("data-run-detail", next.id);
+    await page.keyboard.press("k");
+    await expect(current).toHaveAttribute("data-run-detail", first.id);
+    await page.keyboard.press("l");
+    await expect(runs.getByRole("region", { name: "Linked session" })).toContainText("ask-workflow first");
+    await page.keyboard.press("l");
+    await page.keyboard.press("2");
+    expect(answers(home)).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => answers(home)[0]?.result).toEqual({ action: "accept", content: { lane: "Rail" } });
+    await expect(current).toHaveAttribute("data-run-detail", next.id);
+    await current.getByRole("button", { name: "Stop run" }).click();
+    await page.getByRole("alertdialog").or(page.getByRole("dialog")).getByRole("button", { name: "Stop run" }).click();
+    await expect.poll(async () => (await list()).map((r) => r.status)).toEqual(["cancelled", "succeeded"]);
+    await runs.getByRole("tab", { name: "All runs" }).click();
+    await expect(runs.getByRole("option")).toHaveCount(2);
+  } finally {
+    await quit();
+  }
+});
+test("AUTO-09 Definitions observes external edits and two failed saves never adopt another editor's revision", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const { page, quit } = await launch(home, FAST);
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(page, "workflow_definition_save", { file: "ship.js", text: sampleWorkflow, expected: null });
+    const settings = await openSettings(page, "Labs");
+    await settings.getByRole("button", { name: "Open Workflows" }).click();
+    const workflows = page.getByRole("region", { name: "Workflows" });
+    await workflows.getByRole("tab", { name: "Definitions" }).click();
+    const entry = workflows.getByRole("group", { name: "ship.js" });
+    await expect(entry).toContainText("Dispatch");
+    const file = join(automations(home), "workflows", "ship.js");
+    const original = sampleWorkflow.replace("Dispatch", "Freight");
+    writeFileSync(file, original);
+    await expect(entry).toContainText("Freight", { timeout: 7000 });
+    await entry.getByRole("button", { name: "Edit" }).click();
+    const editor = page.getByRole("dialog", { name: "Edit ship.js" });
+    const script = editor.getByRole("textbox", { name: "Script" });
+    await expect(script).toHaveValue(/Freight/);
+    const draft = original + "\n// User edit";
+    await script.fill(draft);
+    const external = original + "\n// External edit";
+    writeFileSync(file, external);
+    for (let i = 0; i < 2; i++) {
+      await editor.getByRole("button", { name: "Save workflow" }).click();
+      await expect(editor.getByText(/changed outside this window/)).toBeVisible();
+      await expect(script).toHaveValue(draft);
+      expect(readFileSync(file, "utf8")).toBe(external);
+    }
+    await editor.getByRole("button", { name: "Cancel" }).click();
+    unlinkSync(file);
+    await expect(entry).toHaveCount(0, { timeout: 7000 });
+  } finally {
+    await quit();
+  }
+});
+test("AUTO-10 a failed workflow agent stays paused until Resume in the same session", async ({ launch }) => {
+  const { appearanceAgent } = await import("./appearance-agent");
+  const home = newHome();
+  const command = appearanceAgent(home, false, true);
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command }]);
+  const { page, quit } = await launch(home);
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(page, "workflow_definition_save", { file: "ship.js", text: sampleWorkflow, expected: null });
+    await invoke(page, "automation_settings", { patch: { workflows: true } });
+    await invoke(page, "workflow_start", {
+      file: "ship.js",
+      input: "workflow-fail-once",
+      key: "once",
+      project: home,
+      command,
+    });
+    const state = async () =>
+      (
+        (await invoke(page, "automation_runs", { task: null, workflows: true })) as {
+          id: string;
+          status: string;
+          session: string;
+          retry_at: number | null;
+        }[]
+      )[0];
+    await expect.poll(async () => (await state()).status).toBe("paused");
+    const initial = await state();
+    expect(initial.retry_at).toBeNull();
+    expect(initial.session).toBeTruthy();
+    const settings = await openSettings(page, "Labs");
+    await settings.getByRole("button", { name: "Open Workflows" }).click();
+    const panel = page.getByRole("region", { name: "Workflows" });
+    await panel.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect.poll(async () => (await state()).status).toBe("succeeded");
+    expect(await state()).toMatchObject({ id: initial.id, session: initial.session });
+  } finally {
+    await quit();
+  }
+});
+
+test("AUTO-09 TypeScript checkpoints survive relaunch and a disabled interval, then launch the chosen agent", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  expect(existsSync(cli)).toBe(true);
+  const env = { ...FAST, PATH: dirname(cli) };
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  let app = await launch(home, env);
+  try {
+    await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    const settings = await openSettings(app.page, "Labs");
+    const labs = settings.getByRole("group", { name: "Workflows" });
+    await labs.getByRole("switch", { name: "Workflows" }).click();
+    await labs.getByRole("button", { name: "Open Workflows" }).click();
+    const sheet = app.page.getByRole("region", { name: "Workflows" });
+    await sheet.getByRole("tab", { name: "Definitions" }).click();
+    await sheet.getByRole("button", { name: "New workflow" }).click();
+    const editor = app.page.getByRole("dialog", { name: "New workflow" });
+    await editor.getByLabel("Name").fill("Ship.ts");
+    const code = editor.getByRole("textbox", { name: "Script" });
+    await expect(code).toHaveValue(/export default workflow/);
+    const script = await code.inputValue();
+    await code.fill(script.replace("const brief", "const brief: string"));
+    await editor.getByRole("button", { name: "Save workflow" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(sheet.getByRole("group", { name: "ship.ts" })).toBeVisible();
+
+    const run = (await invoke(app.page, "workflow_start", {
+      file: "ship.ts",
+      input: '{"name":"new release"}',
+      key: "manual",
+      project: home,
+      command: fakeAgent(),
+    })) as { id: string };
+    type Run = {
+      id: string;
+      status: string;
+      session: string | null;
+      checkpoint: { history: Record<string, unknown>; result?: string };
+      question?: { title: string };
+      attempts: number;
+      retry_at: number;
+    };
+    const read = async () =>
+      ((await invoke(app.page, "automation_runs", { task: null, workflows: true })) as Run[]).find(
+        (x) => x.id === run.id,
+      )!;
+    await expect.poll(async () => (await read()).status).toBe("waiting");
+    const initial = await read();
+    expect(initial.session).toBeNull();
+    expect(initial.question?.title).toContain("new release");
+    expect(initial.checkpoint.history.brief).toEqual(initial.question?.title);
+    await invoke(app.page, "automation_settings", { patch: { workflows: false } });
+    await app.quit();
+    app = await launch(home, env);
+    await expect(app.page.getByTestId("chat")).toBeVisible();
+    expect((await read()).status).toBe("waiting");
+    await invoke(app.page, "workflow_run_answer", { run: run.id, choice: "Continue", reason: null });
+    await expect.poll(async () => (await read()).status).toBe("held");
+    expect((await read()).session).toBeNull();
+    await invoke(app.page, "automation_settings", { patch: { workflows: true } });
+    await expect.poll(async () => (await read()).status, { timeout: 20000 }).toBe("succeeded");
+    const completed = await read();
+    expect(completed.session).toBeTruthy();
+    expect(completed.checkpoint.history.brief).toEqual(initial.checkpoint.history.brief);
+    expect(completed.checkpoint.history.confirm).toMatchObject({ choice: "Continue" });
+    expect(completed.checkpoint.result).toBeTruthy();
+  } finally {
+    await app.quit();
+  }
+});
+
+test("AUTO-10 code failures wait five minutes, agent steps do not run, and reserved steps are rejected", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const { page, quit } = await launch(home, { ...FAST, PATH: dirname(cli) });
+  try {
+    await expect(page.getByTestId("chat")).toBeVisible();
+    await invoke(page, "automation_settings", { patch: { workflows: true } });
+    const run = async (file: string, step: string) => {
+      const text = `export default T3.workflow("run",{version:1},Effect.fn(function*(){
+         yield* T3.step(${JSON.stringify(step)},{returns:Schema.Number},Effect.fail("planned failure"));
+         yield* T3.agent("unreachable",{brief:"Never run"});
+      }));`;
+      await invoke(page, "workflow_definition_save", { file, text, expected: null });
+      await invoke(page, "workflow_start", { file, input: "", key: null, project: home, command: fakeAgent() });
+    };
+    await run("fault.ts", "work");
+    await run("reserved.ts", "@pool:reserved");
+    type Run = {
+      workflow: string;
+      status: string;
+      attempts: number;
+      retry_at: number;
+      created_at: number;
+      session: string | null;
+      error: string;
+    };
+    const runs = () => invoke(page, "automation_runs", { task: null, workflows: true }) as Promise<Run[]>;
+    await expect.poll(async () => (await runs()).map((x) => x.attempts)).toEqual([1, 1]);
+    const [reserved, fault] = await runs();
+    expect(reserved!.error).toContain("@pool:");
+    expect(fault!.error).toContain("planned failure");
+    expect(fault!.status).toBe("queued");
+    expect(fault!.retry_at - fault!.created_at).toBeGreaterThanOrEqual(300000);
+    expect(fault!.retry_at - fault!.created_at).toBeLessThan(310000);
+    expect((await runs()).every((run) => !run.session)).toBe(true);
+  } finally {
+    await quit();
+  }
+});
+
+test("AUTO-09 TypeScript triggers need a separate save, redact webhook input and refuse externally changed code", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const { page, quit } = await launch(home, { ...FAST, PATH: dirname(cli) });
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(page, "automation_settings", { patch: { webhooks: true, workflows: true } });
+    const file = "dispatch.ts";
+    const text = `export default T3.workflow("dispatch",{version:1,triggers:[T3.every("10 minutes"), T3.daily("11:30",{weekdays:[1,3]}), T3.webhook("issue")]},Effect.fn(function*(payload:unknown){return payload;}));`;
+    await invoke(page, "workflow_definition_save", { file, text, expected: null });
+    type Task = { id: string; trigger: { type: string; every_ms?: number; time_of_day?: string; weekdays?: number[] } };
+    const tasks = async () => ((await invoke(page, "automations_view", {})) as { tasks: Task[] }).tasks;
+    expect(await tasks()).toHaveLength(0);
+    const settings = await openSettings(page, "Labs");
+    await settings.getByRole("button", { name: "Open Workflows" }).click();
+    const sheet = page.getByRole("region", { name: "Workflows" });
+    await sheet.getByRole("tab", { name: "Definitions" }).click();
+    const edit = sheet.getByRole("group", { name: file }).getByRole("button", { name: "Edit" });
+    await edit.click();
+    const dialog = page.getByRole("dialog", { name: "Edit dispatch.ts" });
+    await dialog.getByRole("button", { name: "Save and enable triggers" }).click();
+    await expect(dialog).toHaveCount(0);
+    const active = await tasks();
+    expect(active).toHaveLength(3);
+    expect(active.find((t) => t.trigger.type === "interval")?.trigger.every_ms).toBe(600000);
+    expect(active.find((t) => t.trigger.type === "fixed_time")?.trigger).toMatchObject({
+      time_of_day: "11:30",
+      weekdays: [1, 3],
+    });
+    const task = active.find((t) => t.trigger.type === "webhook")!.id;
+    const url = ((await invoke(page, "automation_webhook_address", { task })) as { url: string }).url;
+    const post = async (id: string) =>
+      send(url + "?token=omega&ref=b", "{}", { "X-GitHub-Delivery": id, Authorization: "Bearer alpha" });
+    expect((await post("1")).status).toBe(202);
+    type Run = { status: string; error?: string; checkpoint?: { result: unknown } };
+    const runs = () => invoke(page, "automation_runs", { task: null, workflows: true }) as Promise<Run[]>;
+    await expect.poll(async () => (await runs())[0]?.status).toBe("succeeded");
+    expect((await runs())[0]!.checkpoint?.result).toMatchObject({
+      body: "{}",
+      method: "POST",
+      headers: { "x-github-delivery": "1" },
+    });
+    expect(JSON.stringify(await runs())).not.toMatch(/omega|Bearer alpha/);
+    expect((await post("1")).status).toBe(200);
+    expect(await runs()).toHaveLength(1);
+    writeFileSync(join(automations(home), "workflows", file), text + "\n// Changed outside the editor");
+    expect((await post("2")).status).toBe(202);
+    await expect.poll(async () => (await runs())[0]?.error).toMatch(/enable its triggers again/);
+    await edit.click();
+    await dialog.getByRole("button", { name: "Save workflow" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await tasks()).toHaveLength(0);
+    expect((await post("3")).status).toBe(404);
+    await expect.poll(async () => (await runs()).map((x) => x.status)).toEqual(["cancelled", "succeeded"]);
+  } finally {
+    await quit();
+  }
+});
+
+test("AUTO-09 import previews T3 files on request and never replaces an existing copy or arms triggers", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  const source = join(home, ".t3", "workflows");
+  const file = "inspect.ts";
+  const original = join(source, file);
+  const target = join(automations(home), "workflows", file);
+  const text = `export default T3.workflow("inspect",{version:1,triggers:[T3.every("5 minutes")]},Effect.fn(function*(){return "sample";}));`;
+  mkdirSync(source, { recursive: true });
+  writeFileSync(original, text);
+  writeFileSync(join(source, ".hidden.ts"), text);
+  writeFileSync(join(source, "other.js"), sampleWorkflow);
+  if (process.platform !== "win32") symlinkSync(original, join(source, "alias.ts"));
+  const { page, quit } = await launch(home, { ...FAST, PATH: dirname(cli) });
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(page, "automation_settings", { patch: { workflows: true } });
+    const settings = await openSettings(page, "Labs");
+    await settings.getByRole("button", { name: "Open Workflows" }).click();
+    const sheet = page.getByRole("region", { name: "Workflows" });
+    await sheet.getByRole("tab", { name: "Definitions" }).click();
+    await expect(sheet.getByText("No workflow is saved yet.")).toBeVisible();
+    const open = sheet.getByRole("button", { name: "Import from T3 Code" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "Import from T3 Code" });
+    const available = dialog.getByRole("group", { name: "Available workflows" });
+    await expect(available.getByRole("button")).toHaveCount(1);
+    const choose = available.getByRole("button", { name: file });
+    await choose.click();
+    const preview = dialog.getByLabel("Script preview");
+    await expect(preview).toHaveValue(text);
+    expect(existsSync(target)).toBe(false);
+    const changed = text + "\n// updated before import";
+    writeFileSync(original, changed);
+    const copy = dialog.getByRole("button", { name: "Import copy" });
+    await copy.click();
+    await expect(dialog.getByRole("alert")).toContainText("source changed");
+    expect(existsSync(target)).toBe(false);
+    await dialog.getByRole("button", { name: "Reload preview" }).click();
+    await expect(preview).toHaveValue(changed);
+    await copy.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(sheet.getByRole("group", { name: file })).toBeVisible();
+    expect(readFileSync(original, "utf8")).toBe(changed);
+    expect(readFileSync(target, "utf8")).toBe(changed);
+    expect((await invoke(page, "automations_view", {})) as { tasks: unknown[] }).toMatchObject({ tasks: [] });
+    expect(await invoke(page, "automation_runs", { task: null, workflows: true })).toEqual([]);
+    writeFileSync(original, text);
+    await open.click();
+    await choose.click();
+    await expect(dialog.getByRole("alert")).toContainText("already exists");
+    await expect(copy).toBeDisabled();
+    const read = async (name: string) =>
+      invoke(page, "workflow_import", { file: name, expected: null }) as Promise<{ definition: { hash: string } }>;
+    const latest = await read(file);
+    await expect(invoke(page, "workflow_import", { file, expected: latest.definition.hash })).rejects.toThrow(
+      /already exists/,
+    );
+    await expect(read("../inspect.ts")).rejects.toThrow();
+    if (process.platform !== "win32") await expect(read("alias.ts")).rejects.toThrow();
+    expect(readFileSync(target, "utf8")).toBe(changed);
+  } finally {
+    await quit();
+  }
+});
+
+test("AUTO-10 wrong typed output pauses the agent and a manual resume can repair the same step", async ({ launch }) => {
+  const { appearanceAgent } = await import("./appearance-agent");
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  const command = appearanceAgent(home, false, true);
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command }]);
+  const { page, quit } = await launch(home, { PATH: dirname(cli) });
+  try {
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(page, "automation_settings", { patch: { workflows: true } });
+    const file = "typed.ts";
+    const text = `export default T3.workflow("typed",{version:1},Effect.fn(function*(){
+      const answer=yield* T3.agent("estimate",{brief:"workflow-typed-once",returns:Schema.Number});return answer.value;
+    }));`;
+    await invoke(page, "workflow_definition_save", { file, text, expected: null });
+    await invoke(page, "workflow_start", { file, input: "", key: null, project: home, command });
+    type Run = {
+      id: string;
+      status: string;
+      session: string | null;
+      checkpoint: { history: Record<string, unknown>; result?: number };
+      error: string | null;
+      retry_at: number | null;
+    };
+    const run = async () => ((await invoke(page, "automation_runs", { task: null, workflows: true })) as Run[])[0]!;
+    await expect.poll(async () => (await run()).status, { timeout: 15000 }).toBe("paused");
+    const paused = await run();
+    expect(paused.error).toMatch(/Invalid workflow data/);
+    expect(paused.retry_at).toBeNull();
+    expect(paused.checkpoint.history).not.toHaveProperty("estimate");
+    await invoke(page, "workflow_run_resume", { run: paused.id });
+    await expect.poll(async () => (await run()).status, { timeout: 15000 }).toBe("succeeded");
+    expect(await run()).toMatchObject({ session: paused.session, checkpoint: { result: 42 } });
+  } finally {
+    await quit();
+  }
+});
+
+test("AUTO-09 opted-in issue and PR triggers use the selected project after restart, with no replay", async ({
+  launch,
+}) => {
+  const { execFileSync } = await import("node:child_process");
+  const { delimiter } = await import("node:path");
+  const home = newHome();
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  execFileSync("rustc", ["e2e/fixtures/gh.rs", "-o", join(bin, process.platform === "win32" ? "gh.exe" : "gh")]);
+  writeFileSync(join(bin, "commands"), "issue list\npr list");
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  const env = { PATH: [bin, dirname(cli)].join(delimiter) };
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  let app = await launch(home, env);
+  try {
+    await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+    await invoke(app.page, "automation_settings", { patch: { workflows: true } });
+    const file = "tracker.ts";
+    const text = `const {workflow,issues,pullRequests,title,tags,subject,step}=T3;
+    const project=${JSON.stringify(home)};
+    workflow("tracker",{
+      version:1,triggers:[issues.opened({project,labels:["bug","accepted"]}),pullRequests.opened({project,query:"draft:false"})]
+    },Effect.fn(function*(item){
+      yield* title(item.displayKey+" "+item.title);
+      yield* tags(item.labels.map(label=>label.name));
+      yield* subject(item);
+      return yield* step("seen",{returns:Schema.String},Effect.succeed(item.url));
+    }));`;
+    const initial = (await invoke(app.page, "workflow_definition_save", { file, text, expected: null })) as {
+      hash: string;
+    };
+    const tasks = () =>
+      saved<
+        {
+          id: string;
+          anchor: number;
+          created_at: number;
+          updated_at: number;
+          enabled: boolean;
+          trigger: { type: string; project: string };
+        }[]
+      >(home, "tasks.json");
+    expect(!existsSync(join(automations(home), "tasks.json")) || tasks().length === 0).toBe(true);
+    await invoke(app.page, "workflow_definition_save", { file, text, expected: initial.hash, enableTriggers: true });
+    const active = tasks();
+    expect(active).toHaveLength(2);
+    for (const task of active)
+      expect(task).toMatchObject({ enabled: true, trigger: { type: "opened", project: home } });
+    await app.quit();
+    // Simulate reopening after three minutes. The fake host is the only program named gh in PATH.
+    const now = Date.now();
+    const item = (number: number, age: number, labels: string[]) => ({
+      number,
+      title: "Example",
+      labels: labels.map((name) => ({ name })),
+      state: "OPEN",
+      url: "https://example.test/team/repo/" + (number === 4 ? "pull/" : "issues/") + number,
+      createdAt: new Date(now - age).toISOString(),
+    });
+    const matching = ["accepted", "bug"];
+    writeFileSync(
+      join(bin, "answer-0"),
+      JSON.stringify([item(1, 300000, matching), item(2, 60000, ["bug"]), item(3, 60000, matching)]),
+    );
+    writeFileSync(join(bin, "answer-1"), JSON.stringify([item(4, 30000, [])]));
+    const makeDue = () =>
+      writeFileSync(
+        join(automations(home), "tasks.json"),
+        JSON.stringify(
+          tasks().map((task) => ({
+            ...task,
+            created_at: now - 180000,
+            updated_at: now - 180000,
+            anchor: now - 180000,
+          })),
+        ),
+      );
+    makeDue();
+    app = await launch(home, env);
+    const runs = () =>
+      invoke(app.page, "automation_runs", { task: null, workflows: true }) as Promise<
+        {
+          status: string;
+          cause: string;
+          title: string;
+          session: string | null;
+          checkpoint: { tags: string[]; subject: { number: number }; result: string };
+        }[]
+      >;
+    await expect
+      .poll(async () => (await runs()).map((x) => x.status), { timeout: 23000 })
+      .toEqual(["succeeded", "succeeded"]);
+    const done = (await runs()).sort((a, b) => a.title.localeCompare(b.title));
+    expect(done[0]).toMatchObject({
+      cause: "opened",
+      title: "#3 Example",
+      session: null,
+      checkpoint: {
+        tags: matching,
+        subject: { number: 3, host: "example.test", key: "3", scope: "team/repo", state: { category: "open" } },
+        result: "https://example.test/team/repo/issues/3",
+      },
+    });
+    expect(done[1]).toMatchObject({
+      cause: "opened",
+      title: "#4 Example",
+      session: null,
+      checkpoint: {
+        subject: { number: 4, host: "example.test", repository: "team/repo", state: "open" },
+        result: "https://example.test/team/repo/pull/4",
+      },
+    });
+    await app.quit();
+    makeDue();
+    app = await launch(home, env);
+    await expect.poll(() => tasks().every((task) => task.anchor >= now), { timeout: 17000 }).toBe(true);
+    expect(await runs()).toHaveLength(2);
+  } finally {
+    await app.quit();
+  }
 });

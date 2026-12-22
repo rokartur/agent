@@ -1,3 +1,4 @@
+import { ProviderMaintenance } from "./provider-maintenance";
 // Doctor in Settings: the store's report, its repairs and the check of the CLI's accounts sit under Diagnostics,
 // where T3 Code's Maintenance lists its database storage. Another file draws the three sections
 // (doctor-settings.tsx); this says where they go and what the search knows of them.
@@ -54,6 +55,7 @@ export function withDoctor(section: SettingsSectionDefinition): SettingsSectionD
     render: (context) => (
       <>
         {render?.(context)}
+        <ProviderMaintenance compact />
         <Doctor />
       </>
     ),

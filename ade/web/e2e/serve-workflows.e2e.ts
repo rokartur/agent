@@ -45,7 +45,8 @@ async function begin(page: Page, shared: Shared, resumeFromRunId?: string) {
   const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
   await expect(allow).toBeVisible();
   await allow.click();
-  await expect(replies(page)).toContainText([label]);
+  // A resumed run can finish at once, and then its last reply folds this one away.
+  if (!resumeFromRunId) await expect(replies(page)).toContainText([label]);
 }
 
 test("/workflows shows phase progress, pauses with P, stops with X and resumes using only unfinished work", async ({
@@ -67,6 +68,10 @@ test("/workflows shows phase progress, pauses with P, stops with X and resumes u
   try {
     await begin(page, shared);
     await expect.poll(() => calls(shared, firstPrompt)).toBe(1);
+    await submit(page, "/reload ");
+    const reason = process.platform === "win32" ? "needs Unix exec" : "Stop them in /workflows";
+    await expect(chat(page).getByRole("alert")).toContainText(reason);
+    await expect(dialog(page, "/reload")).toHaveCount(0);
     await submit(page, "/workflows ");
     const run = panel.getByRole("region", { name: "pear-harvest wf-1", exact: true });
     await expect(run).toBeVisible();
@@ -74,6 +79,24 @@ test("/workflows shows phase progress, pauses with P, stops with X and resumes u
     await expect(run.getByRole("heading", { name: "Sort", exact: true })).toBeVisible();
     await expect(run.getByRole("heading", { name: "Inspect", exact: true })).toBeVisible();
     await expect(run).toContainText("Sort pears");
+    await expect(run).toBeFocused();
+    const phase = run.locator("[data-phase]");
+    const step = run.locator("[data-step]").first();
+    await page.keyboard.press("ArrowRight");
+    await expect(phase.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(phase.last()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await expect(step).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(panel).toContainText(firstPrompt);
+    await page.keyboard.press("ArrowLeft");
+    await expect(step).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(phase.first()).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(run).toBeFocused();
     const pause = run.getByRole("button", { name: "Pause", exact: true });
     await pause.focus();
     for (const extra of [{ isComposing: true }, { repeat: true }]) {
@@ -145,12 +168,16 @@ test("/workflows saves a project and personal command with S and isolates stop-a
     await capture(page, "workflow-save");
     const analysis = await new AxeBuilder({ page }).include('[role="dialog"]').setLegacyMode().analyze();
     expect(analysis.violations.map((item) => item.id)).toEqual([]);
-    await destinations.getByRole("button", { name: "Project", exact: true }).click();
+    await expect(destinations.getByRole("button", { name: "Project", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(panel).toContainText("Saved " + project + ".");
     expect(readFileSync(project, "utf8")).toBe(script);
     expect(existsSync(personal)).toBe(false);
     await save.press("s");
-    await destinations.getByRole("button", { name: "Personal", exact: true }).click();
+    await expect(destinations.getByRole("button", { name: "Project", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(destinations.getByRole("button", { name: "Personal", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(panel).toContainText("Saved " + personal + ".");
     expect(readFileSync(personal, "utf8")).toBe(script);
     await run.getByRole("button", { name: "View agent Sort pears", exact: true }).click();
@@ -172,5 +199,57 @@ test("/workflows saves a project and personal command with S and isolates stop-a
   } finally {
     first.release();
     second.release();
+  }
+});
+
+test("PKEY-21: the terminal footer opens a workflow and X stops only the selected run", async ({ shared }) => {
+  const { page, server } = await openSource(shared);
+  const terminal = server.terminal;
+  const first = gate();
+  shared.model.scriptChild(firstPrompt, { text: "Sorted pears.", wait: first.wait });
+  try {
+    await begin(page, shared);
+    await expect.poll(() => calls(shared, firstPrompt)).toBe(1);
+    terminal.key("Down");
+    terminal.key("Enter");
+    await expect.poll(terminal.screen).toContain("x stop run");
+    terminal.key("Esc");
+    terminal.key("Down");
+    terminal.send({ input: { type: "key", char: "x", mods: 0, state: 0, kind: "press" } });
+    await expect(replies(page)).toContainText(["The first run ended."]);
+    await submit(page, "/workflows ");
+    await expect(dialog(page, "/workflows")).toContainText("stopped");
+    expect(calls(shared, secondPrompt)).toBe(0);
+  } finally {
+    first.release();
+  }
+});
+
+test("KEY-27: Down focuses a workflow once, Enter opens it and X stops only that run", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const first = gate();
+  shared.model.scriptChild(firstPrompt, { text: "Sorted pears.", wait: first.wait });
+  try {
+    await begin(page, shared);
+    await expect.poll(() => calls(shared, firstPrompt)).toBe(1);
+    const field = input(page);
+    await field.press("ArrowDown");
+    const background = page.getByRole("group", { name: "Background work", exact: true });
+    await expect(background.getByRole("button")).toHaveCount(1);
+    const row = background.getByRole("button", { name: /pear-harvest/ });
+    await expect(row).toBeFocused();
+    await page.keyboard.press("Enter");
+    const panel = dialog(page, "/workflows");
+    await expect(panel.getByRole("region", { name: "pear-harvest wf-1", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(field).toBeFocused();
+    await field.press("ArrowDown");
+    await expect(row).toBeFocused();
+    await page.keyboard.press("x");
+    await expect(panel).toContainText("stopped");
+    await expect(replies(page)).toContainText(["The first run ended."]);
+    expect(calls(shared, secondPrompt)).toBe(0);
+  } finally {
+    first.release();
   }
 });

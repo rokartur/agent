@@ -3,15 +3,23 @@
 //! writes through each host's own tool, CI logs and reruns, stacks, linked and watched pull requests, Linear and
 //! Jira. Contract: `plans/ade-t3-evidence/forge.md`.
 
+pub(crate) mod agent;
 mod confirm;
+mod forgejo;
 mod git;
+mod github_app;
+mod guide;
 mod host;
+pub(crate) mod issue_links;
 mod pr;
+mod push_hooks;
 mod run;
 mod settings;
+pub(crate) use settings::remove_onepassword;
 mod stack;
 #[cfg(all(test, unix))]
 mod tests;
+pub(crate) mod text;
 mod tracker;
 mod watch;
 
@@ -30,7 +38,7 @@ pub use confirm::ForgeOutcome;
 pub use git::{ForgeGitAction, ForgeGitStatus};
 pub use host::{ForgeHostsView, ForgeRepo, Provider};
 pub use pr::{ForgeCiAction, ForgeEvent, ForgeIssueInput, ForgeIssueTemplate, ForgeLineComment, ForgeQuery};
-use run::{Cli, Program};
+use run::Cli;
 pub use settings::ForgeSettings;
 pub use stack::{ForgeStackAction, ForgeStackOutcome};
 pub use tracker::ForgeTrackerRequest;
@@ -250,6 +258,57 @@ pub struct ForgeLink {
     pub watching: bool,
     /// Why its status is unknown; the link itself is kept.
     pub error: String,
+    /// The host's id, for its mark: `github`, `gitlab`.
+    pub provider: String,
+    /// An issue's assignees, by login.
+    pub assignees: Vec<String>,
+    /// How many comments an issue has.
+    pub comments: u32,
+    /// What a pull request adds to that, once its host was read.
+    pub pull: Option<ForgeLinkPull>,
+}
+
+/// A linked pull request as the thread details card shows it.
+#[derive(Debug, Serialize, specta::Type)]
+pub struct ForgeLinkPull {
+    pub draft: bool,
+    pub conflicting: bool,
+    /// Whether the host would merge it now.
+    pub mergeable: bool,
+    pub base: String,
+    pub branch: String,
+    /// The commit that was read; a merge names it.
+    pub head: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub changed_files: u32,
+    pub breakdown: Vec<ForgePart>,
+    pub checks: Vec<ForgeCheck>,
+    /// The merge method used last in this repository.
+    pub method: String,
+}
+
+fn parts(files: &Value) -> Vec<ForgePart> {
+    forge::breakdown(files).into_iter().map(|(kind, files, added, removed)| ForgePart { kind: kind.to_string(), files: files as u32, added, removed }).collect()
+}
+
+fn linked_pull(item: &Value, method: &str) -> ForgeLinkPull {
+    let text = |value: &Value| value.as_str().unwrap_or("").to_string();
+    let count = |value: &Value| value.as_u64().unwrap_or(0) as u32;
+    ForgeLinkPull {
+        draft: item["isDraft"] == true,
+        conflicting: item["mergeable"] == "CONFLICTING" || item["mergeStateStatus"] == "DIRTY",
+        mergeable: forge::blocked_reason(item).is_none(),
+        base: text(&item["baseRefName"]),
+        branch: text(&item["headRefName"]),
+        head: text(&item["headRefOid"]),
+        additions: count(&item["additions"]),
+        deletions: count(&item["deletions"]),
+        changed_files: count(&item["changedFiles"]),
+        breakdown: parts(&item["files"]),
+        checks: item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect(),
+        method: method.to_string(),
+    }
 }
 
 #[tauri::command]
@@ -265,21 +324,24 @@ pub async fn forge_query(store: State<'_, Mutex<Store>>, scope: ForgeScope, kind
 }
 
 fn query(place: &Place, kind: ForgeKind, query: &ForgeQuery) -> Result<Vec<ForgeRow>, String> {
-    let (cli, provider, _) = place.host()?;
-    let listed = pr::list(&cli, &place.dir, provider, kind, query)?;
+    let reach = place.reach().map_err(Blocked::message)?;
+    let listed = reach.list(&place.dir, kind, query)?;
     Ok(listed.iter().map(|item| row(item, &listed, kind)).collect())
 }
 
 #[tauri::command]
 pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKind, number: u64) -> Result<ForgeItem, String> {
     let meta = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?;
-    let linked = meta.links.contains(&(link_kind(kind).to_string(), number));
     let place = place(&store, &ForgeScope::Session(id.clone()))?;
     blocking(move || {
-        let (cli, provider, settings) = place.host()?;
-        let (item, patch) = pr::read(&cli, &place.dir, provider, kind, number)?;
+        let reach = place.reach().map_err(Blocked::message)?;
+        let linked = meta.links.contains(&(link_kind(kind).to_string(), number))
+            && (kind != ForgeKind::Issues || issue_links::saved(&meta, number).is_none_or(|entry| issue_links::matches_remote(entry, &reach.repo)));
+        let (item, patch) =
+            if reach.provider == Provider::Forgejo { (forgejo::item(&reach, &place.dir, kind, number)?, String::new()) } else { pr::read(&reach.cli, &place.dir, reach.provider, kind, number)? };
+        let Reach { cli, provider, settings, .. } = reach;
         let checks = item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect();
-        let breakdown = forge::breakdown(&item["files"]).into_iter().map(|(kind, files, added, removed)| ForgePart { kind: kind.to_string(), files: files as u32, added, removed }).collect();
+        let breakdown = parts(&item["files"]);
         let blocked = match kind {
             ForgeKind::PullRequests => forge::blocked_reason(&item),
             ForgeKind::Issues => None,
@@ -296,7 +358,13 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
             state: text(&item["state"]),
             provider: provider.id().to_string(),
             term: provider.review_term().to_string(),
-            can: provider.can().into_iter().map(String::from).collect(),
+            can: {
+                let mut actions = provider.can();
+                if provider == Provider::Forgejo && kind == ForgeKind::Issues {
+                    actions.extend(["edit", "close", "reopen", "reactions"]);
+                }
+                actions.into_iter().map(String::from).collect()
+            },
             timeline: pr::timeline(&item),
             viewed: item["viewed"].as_array().into_iter().flatten().map(text).collect(),
             artifacts: pr::artifacts(&item),
@@ -313,7 +381,11 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
 pub async fn forge_act(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKind, number: u64, action: ForgeAction, confirm: Option<String>) -> Result<ForgeOutcome, String> {
     let place = place(&store, &ForgeScope::Session(id))?;
     blocking(move || {
-        let (cli, provider, mut settings) = place.host()?;
+        let reach = place.reach().map_err(Blocked::message)?;
+        if reach.provider == Provider::Forgejo && kind == ForgeKind::Issues {
+            return forgejo::edit_issue(&reach, &place.dir, number, action, confirm.as_deref());
+        }
+        let Reach { cli, provider, mut settings, .. } = reach;
         let merged = match &action {
             ForgeAction::Merge { method, .. } => Some(method.clone()),
             _ => None,
@@ -335,7 +407,7 @@ pub fn link_session(store: State<Mutex<Store>>, id: String, kind: ForgeKind, num
     link(&mut store.lock().unwrap(), &id, kind, number)
 }
 
-fn link(store: &mut Store, id: &str, kind: ForgeKind, number: u64) -> Result<(), String> {
+pub(crate) fn link(store: &mut Store, id: &str, kind: ForgeKind, number: u64) -> Result<(), String> {
     let mut meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
     let link = (link_kind(kind).to_string(), number);
     if meta.links.contains(&link) {
@@ -351,6 +423,9 @@ pub fn unlink_session(store: State<Mutex<Store>>, id: String, kind: ForgeKind, n
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
     let link = (link_kind(kind).to_string(), number);
     meta.links.retain(|each| *each != link);
+    if kind == ForgeKind::Issues {
+        issue_links::forget(&mut meta, number);
+    }
     // The link goes either way: a watch that could not be forgotten from its file is stopped in this run, and the error
     // says what the file may do after a restart.
     let stopped = if matches!(kind, ForgeKind::PullRequests) { watch::stop(&store.root, &id, number).map(drop) } else { Ok(()) };
@@ -362,17 +437,51 @@ pub fn unlink_session(store: State<Mutex<Store>>, id: String, kind: ForgeKind, n
 /// listed, with why.
 #[tauri::command]
 pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<ForgeLink>, String> {
-    let links = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.links;
+    let mut meta = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?;
+    let links = std::mem::take(&mut meta.links);
     let place = place(&store, &ForgeScope::Session(id.clone()))?;
     blocking(move || {
-        let host = place.host();
+        let host = place.reach().map_err(Blocked::message);
         let watched = watch::states(&place.root);
+        let provider = host.as_ref().map(|reach| reach.provider.id().to_string()).unwrap_or_default();
+        let method = host
+            .as_ref()
+            .ok()
+            .and_then(|reach| host::remote_of(&reach.cli, &place.dir).map(|remote| settings::merge_method(&reach.settings, &format!("{}/{}", remote.host, remote.slug()))))
+            .unwrap_or_else(|| "squash".into());
         Ok(links
             .into_iter()
             .map(|(kind, number)| {
                 let watching = kind == "pr" && watched.iter().any(|state| state.session == id && state.number == number);
-                let mut link = ForgeLink { kind: kind.clone(), number, title: String::new(), state: String::new(), url: String::new(), checks: String::new(), watching, error: String::new() };
-                let read = host.clone().and_then(|(cli, provider, _)| pr::list_one(&cli, &place.dir, provider, if kind == "pr" { ForgeKind::PullRequests } else { ForgeKind::Issues }, number));
+                let mut link = ForgeLink {
+                    kind: kind.clone(),
+                    number,
+                    title: String::new(),
+                    state: String::new(),
+                    url: String::new(),
+                    checks: String::new(),
+                    watching,
+                    error: String::new(),
+                    provider: provider.clone(),
+                    assignees: Vec::new(),
+                    comments: 0,
+                    pull: None,
+                };
+                if kind == "issue"
+                    && let Some(entry) = issue_links::saved(&meta, number)
+                {
+                    link.title = entry["title"].as_str().unwrap_or_default().into();
+                    if let Ok(reach) = &host
+                        && !issue_links::matches_remote(entry, &reach.repo)
+                    {
+                        link.error = "This issue belongs to a different remote. Restore the original remote or unlink the issue.".into();
+                        return link;
+                    }
+                }
+                let read = host.as_ref().map_err(Clone::clone).and_then(|reach| {
+                    let kind = if kind == "pr" { ForgeKind::PullRequests } else { ForgeKind::Issues };
+                    if reach.provider == Provider::Forgejo { forgejo::item(reach, &place.dir, kind, number) } else { pr::link_item(&reach.cli, &place.dir, reach.provider, kind, number) }
+                });
                 match read {
                     Ok(item) => {
                         let text = |value: &Value| value.as_str().unwrap_or("").to_string();
@@ -380,6 +489,10 @@ pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<V
                         link.url = Some(link.url).filter(|url| forge::is_web(url)).unwrap_or_default();
                         if kind == "pr" {
                             link.checks = pr::checks_word(&item);
+                            link.pull = Some(linked_pull(&item, &method));
+                        } else {
+                            link.assignees = item["assignees"].as_array().into_iter().flatten().map(|user| text(&user["login"])).filter(|login| !login.is_empty()).collect();
+                            link.comments = item["comments"].as_array().map_or(0, Vec::len) as u32;
                         }
                     }
                     Err(error) => link.error = format!("The link is kept, but its status cannot be read: {error}"),
@@ -389,6 +502,11 @@ pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<V
             .collect())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn forge_github_app(action: String) -> Result<Value, String> {
+    blocking(move || github_app::update(&action)).await
 }
 
 #[tauri::command]
@@ -430,11 +548,41 @@ pub async fn forge_git_status(store: State<'_, Mutex<Store>>, scope: ForgeScope)
     blocking(move || Ok(git::status(&Cli::default(), &place.dir, &settings::load(&place.root)?))).await
 }
 
+/// Notes that session `id` pushed `branch` from `dir`, which is how a later watch knows whose pull request it is.
+fn record_push(app: &tauri::AppHandle, id: &str, dir: &Path, branch: &str) {
+    use tauri::Manager;
+    let Some(remote) = host::remote_of(&Cli::default(), dir) else { return };
+    let repo = format!("{}/{}", remote.host, remote.slug()).to_lowercase();
+    let state = app.state::<Mutex<Store>>();
+    let mut store = state.lock().unwrap();
+    let Some(mut meta) = store.session(id) else { return };
+    if branch.is_empty() || watch::revoked(&meta, &dir.to_string_lossy()).is_some() {
+        return;
+    }
+    let last = store.sessions().iter().map(|session| session.pushed).max().unwrap_or_default();
+    meta.pushed = watch::now_ms().max(last.saturating_add(1));
+    meta.pushed_ref = Some((repo, branch.to_string()));
+    if let Err(error) = store.save_session(meta) {
+        eprintln!("ade: could not record pull request ownership: {error}");
+    }
+}
+
 #[tauri::command]
 pub async fn forge_git(app: tauri::AppHandle, store: State<'_, Mutex<Store>>, scope: ForgeScope, action: ForgeGitAction, confirm: Option<String>) -> Result<ForgeOutcome, String> {
     let place = place(&store, &scope)?;
     let opens = matches!(action, ForgeGitAction::CreatePr { .. });
-    let outcome = blocking(move || git::act(&Cli::default(), &place.dir, &settings::load(&place.root)?, action, confirm.as_deref())).await?;
+    let target = scope.clone();
+    let desktop = app.clone();
+    let outcome = blocking(move || {
+        let cli = Cli::default();
+        let on_push = |branch: &str| {
+            if let ForgeScope::Session(id) = &target {
+                record_push(&desktop, id, &place.dir, branch);
+            }
+        };
+        git::act_for_session(&cli, &place.dir, &settings::load(&place.root)?, action, confirm.as_deref(), &on_push)
+    })
+    .await?;
     // A pull request opened from a session is linked to it, as one opened with `gh pr create` in its terminal is.
     if let (true, ForgeScope::Session(id), Some(number)) = (opens && outcome.done, &scope, outcome.url.rsplit('/').next().and_then(|tail| tail.parse::<u64>().ok())) {
         use tauri::Manager;
@@ -452,21 +600,32 @@ pub fn forge_git_cancel(store: State<Mutex<Store>>, scope: ForgeScope) -> Result
 /// request's title and body, in the style Settings ask for.
 #[tauri::command]
 pub async fn forge_write(store: State<'_, Mutex<Store>>, id: String, kind: ForgeWriteKind, paths: Vec<String>) -> Result<ForgeDraft, String> {
-    let (meta, agent, root) = {
+    let (meta, agent, root, generator) = {
         let store = store.lock().unwrap();
         let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
         let agent = crate::ipc::launch_of(&store, &meta);
-        (meta, agent, store.root.clone())
+        let generator = if meta.private || meta.remote_host().is_some() { None } else { text::selected(&store, "vcs") };
+        if generator.is_none()
+            && agent.1.antigravity_auth.is_some()
+            && (!agent.1.mcp_servers.is_empty() || !agent.1.mcp_templates.is_empty() || crate::providers::antigravity_auth::context::configured())
+        {
+            return Err("Antigravity has global MCP servers. Choose another agent to write a commit or pull request.".into());
+        }
+        (meta, agent, store.root.clone(), generator)
     };
     let dir = PathBuf::from(&meta.cwd);
-    let ask = blocking(move || {
+    let (ask, model) = blocking(move || {
         let (cli, settings) = (Cli::default(), settings::load(&root)?);
         let brief = git::writing_brief(&settings, git::template(&dir).as_deref().filter(|_| matches!(kind, ForgeWriteKind::PullRequest)));
         let changes = match kind {
             ForgeWriteKind::Commit => {
-                let mut args = vec!["diff", "HEAD", "--"];
+                let mut args = vec!["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--"];
                 args.extend(paths.iter().map(String::as_str));
-                let diff = run::git(&cli, &dir, &args).or_else(|_| run::git(&cli, &dir, &["status", "--short"]))?;
+                let diff = run::git(&cli, &dir, &args).or_else(|_| {
+                    let mut status = vec!["--literal-pathspecs", "status", "--short", "--"];
+                    status.extend(paths.iter().map(String::as_str));
+                    run::git(&cli, &dir, &status)
+                })?;
                 let untracked: Vec<String> =
                     git::changed(&cli, &dir).into_iter().filter(|file| file.status == "??" && (paths.is_empty() || paths.contains(&file.path))).map(|file| file.path).collect();
                 format!("{diff}\n\nNew files: {}", untracked.join(", "))
@@ -482,21 +641,22 @@ pub async fn forge_write(store: State<'_, Mutex<Store>>, id: String, kind: Forge
             ForgeWriteKind::Commit => "a commit message for these changes: the summary on the first line, then a blank line and a body only when the change needs one",
             ForgeWriteKind::PullRequest => "a pull request for these commits: the title on the first line, then the body",
         };
-        Ok(format!("Write {what}. Reply with only that text.\n{brief}\n\n{changes}"))
+        Ok((format!("Write {what}. Reply with only that text.\n{brief}\n\n{changes}"), settings.writer_model))
     })
     .await?;
-    let reply = side_turn(&agent, &meta.cwd, ask).await.map_err(|error| format!("Agent could not write it: {error} Write the text yourself, or try again."))?;
+    let reply = if let Some(g) = generator { text::generate(g, ask).await } else { side_turn(&agent, &meta.cwd, ask, &model).await }
+        .map_err(|error| format!("Agent could not write it: {error} Write the text yourself, or try again."))?;
     let (title, body) = ade_core::workspace::pr_text(&reply)?;
     Ok(ForgeDraft { title, body })
 }
 
-async fn side_turn(agent: &(Vec<String>, ade_core::agents::Launch), cwd: &str, ask: String) -> Result<String, String> {
+pub(crate) async fn side_turn(agent: &(Vec<String>, ade_core::agents::Launch), cwd: &str, ask: String, model: &str) -> Result<String, String> {
     let (ended, deadline) = async_channel::bounded::<()>(1);
     std::thread::spawn(move || {
         std::thread::sleep(ade_core::agents::SIDE_TURN_LIMIT);
         drop(ended);
     });
-    ade_core::agents::side_turn(agent, cwd, ask, async move { _ = deadline.recv().await }).await
+    ade_core::agents::side_turn_with_model(agent, cwd, ask, model, async move { _ = deadline.recv().await }).await
 }
 
 #[tauri::command]
@@ -537,8 +697,11 @@ pub async fn forge_issue_templates(store: State<'_, Mutex<Store>>, scope: ForgeS
 pub async fn forge_issue_create(store: State<'_, Mutex<Store>>, scope: ForgeScope, input: ForgeIssueInput) -> Result<ForgeOutcome, String> {
     let place = place(&store, &scope)?;
     blocking(move || {
-        let (cli, provider, _) = place.host()?;
-        pr::issue_create(&cli, &place.dir, provider, &input)
+        let reach = place.reach().map_err(Blocked::message)?;
+        if reach.provider == Provider::Forgejo {
+            return forgejo::create_issue(&reach, &place.dir, &input);
+        }
+        pr::issue_create(&reach.cli, &place.dir, reach.provider, &input)
     })
     .await
 }
@@ -553,7 +716,7 @@ pub async fn forge_watch(app: tauri::AppHandle, store: State<'_, Mutex<Store>>, 
         return blocking(move || watch::stop(&root, &id, number).map(|_| ForgeWatchState { session: id, number, watching: false, status: "Stopped.".to_string() })).await;
     }
     let place = place(&store, &ForgeScope::Session(id.clone()))?;
-    blocking(move || watch::start(app, place, &id, number)).await
+    blocking(move || watch::start(app, place, &id, number, None)).await
 }
 
 /// The watches running now. The saved ones come back once per run, at start (`resume`, called from `setup`); this call
@@ -571,32 +734,19 @@ pub async fn forge_tracker(store: State<'_, Mutex<Store>>, request: ForgeTracker
     blocking(move || tracker::call(&Cli::default(), &settings::load(&root)?, request)).await
 }
 
-/// A side turn of session `id`'s agent writes a tour of pull request `number`: its stops in reading order.
+/// Review an immutable copy of the exact host revision. Never start the session's general-purpose adapter here.
 #[tauri::command]
-pub async fn forge_guide(store: State<'_, Mutex<Store>>, id: String, number: u64) -> Result<Vec<Stop>, String> {
-    let (meta, agent) = {
-        let store = store.lock().unwrap();
-        let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
-        let agent = crate::ipc::launch_of(&store, &meta);
-        (meta, agent)
-    };
+pub async fn forge_guide(store: State<'_, Mutex<Store>>, id: String, number: u64, head: Option<String>) -> Result<Vec<Stop>, String> {
     let place = place(&store, &ForgeScope::Session(id))?;
-    let (patch, instructions) = blocking(move || {
-        let (cli, provider, settings) = place.host()?;
-        let patch = match provider {
-            Provider::Gitlab => cli.text(Program::Glab, &place.dir, &["mr", "diff", &number.to_string()], run::READ)?,
-            _ => cli.text(Program::Gh, &place.dir, &["pr", "diff", &number.to_string()], run::READ)?,
-        };
-        Ok((patch, settings.review_guide_instructions))
+    blocking(move || {
+        let written = guide::write(&place, number, head.as_deref());
+        // The session's agent reads the guide the page wrote.
+        if let (Ok(stops), Some(head), Ok(reach)) = (&written, &head, place.reach()) {
+            agent::keep_guide(&place, &reach.repo, number, head, Ok(stops.clone()));
+        }
+        written
     })
-    .await?;
-    let patch: String = patch.chars().take(64_000).collect();
-    let instructions = if instructions.trim().is_empty() { String::new() } else { format!(" {}", instructions.trim()) };
-    let ask = format!(
-        "Write a guided tour of this pull request for a reviewer: 3 to 8 stops in reading order. Reply with only the stops, one a line, as `path:line: what to look at`, where line is a line number in the new version of the file.{instructions}\n\n{patch}"
-    );
-    let reply = side_turn(&agent, &meta.cwd, ask).await.map_err(|error| format!("No guide: {error}"))?;
-    Ok(forge::stops(&reply))
+    .await
 }
 
 /// What an agent started in `cwd` gets added to its environment: the chosen `gh` login's token as `GH_TOKEN`.
@@ -703,6 +853,12 @@ impl Blocked {
     }
 }
 
+impl Reach {
+    fn list(&self, dir: &Path, kind: ForgeKind, query: &ForgeQuery) -> Result<Vec<Value>, String> {
+        if self.provider == Provider::Forgejo { forgejo::list(self, dir, kind, query) } else { pr::list(&self.cli, dir, self.provider, kind, query) }
+    }
+}
+
 impl Place {
     /// The tool set up for this folder's host, the host, the settings and the repository's name. A folder with no
     /// remote, or on a host Agent does not know, is asked of `gh`, which knows the hosts it is signed in to.
@@ -731,6 +887,22 @@ fn place(store: &State<'_, Mutex<Store>>, scope: &ForgeScope) -> Result<Place, S
     place_of(&store.lock().unwrap(), scope)
 }
 
+/// Only projects already admitted by the same scope check as the Forge panel.
+/// Resolve the host outside the store lock. Never take a URL or command from a script.
+pub(crate) fn workflow_items(store: &State<'_, Mutex<Store>>, project: &str, pull_requests: bool, search: &str) -> Result<Vec<Value>, String> {
+    let place = place(store, &ForgeScope::Project(project.to_owned()))?;
+    let reach = place.reach().map_err(Blocked::message)?;
+    let provider = reach.provider;
+    let kind = if pull_requests { ForgeKind::PullRequests } else { ForgeKind::Issues };
+    let mut items = reach.list(&place.dir, kind, &ForgeQuery { search: search.to_owned(), limit: 500, ..Default::default() })?;
+    for item in &mut items {
+        if item.is_object() {
+            item["host"] = Value::String(provider.id().into());
+        }
+    }
+    Ok(items)
+}
+
 fn place_of(store: &Store, scope: &ForgeScope) -> Result<Place, String> {
     let dir = match scope {
         ForgeScope::Session(id) => PathBuf::from(store.session(id).ok_or_else(|| format!("no session {id}"))?.cwd),
@@ -745,7 +917,112 @@ fn place_of(store: &Store, scope: &ForgeScope) -> Result<Place, String> {
     Ok(Place { dir, root: store.root.clone() })
 }
 
+/// Work from the exact commit shown in a PR, even when a fork reuses a local branch name.
+/// Fetching the object must not switch the user's checkout or update its tracking refs.
+pub(crate) async fn prepare_pr_head(store: &State<'_, Mutex<Store>>, project: &str, head: String) -> Result<String, String> {
+    let dir = place(store, &ForgeScope::Project(project.to_owned()))?.dir;
+    blocking(move || ensure_pr_head(&dir, &head)).await
+}
+
+fn ensure_pr_head(dir: &Path, head: &str) -> Result<String, String> {
+    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("The host did not report a full pull request commit. Reload the pull request.".into());
+    }
+    let cli = Cli::default();
+    let wanted = head.to_ascii_lowercase();
+    let revision = format!("{wanted}^{{commit}}");
+    let matches = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).as_deref() == Some(wanted.as_str());
+    if !matches() {
+        cli.text(run::Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", &wanted], run::TRANSFER)
+            .map_err(|error| format!("Could not fetch the pull request commit. No worktree was created. {error}"))?;
+        if !matches() {
+            return Err("The pull request commit is unavailable. Reload the pull request.".into());
+        }
+    }
+    Ok(wanted)
+}
+
 /// The hosts' tools wait on the network, so off the async runtime's threads.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|error| error.to_string())?
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WatchTarget {
+    thread_id: Option<String>,
+    repository: Option<String>,
+    host: Option<String>,
+    url: Option<String>,
+    number: Option<u64>,
+}
+
+impl WatchTarget {
+    fn resolve(&self, id: &str, repo: &str, provider: Provider) -> Result<(u64, String), String> {
+        let (host, slug) = repo.split_once('/').ok_or("This folder has no repository remote.")?;
+        let route = match provider {
+            Provider::Github => "pull",
+            Provider::Gitlab => "-/merge_requests",
+            Provider::Forgejo => "pulls",
+            _ => return Err("This host does not support pull request watches.".into()),
+        };
+        let mismatch = "Use a pull request from this session's repository.";
+        if self.thread_id.as_deref().is_some_and(|s| s != id)
+            || self.host.as_deref().is_some_and(|s| !s.eq_ignore_ascii_case(host))
+            || self.repository.as_deref().is_some_and(|s| !s.eq_ignore_ascii_case(slug))
+        {
+            return Err(mismatch.into());
+        }
+        let prefix = format!("https://{repo}/{route}/");
+        let number = if let Some(url) = &self.url {
+            let lower = url.trim().trim_end_matches('/').to_ascii_lowercase();
+            let parsed = lower.strip_prefix(&prefix).and_then(|n| n.parse::<u64>().ok()).ok_or(mismatch)?;
+            if self.number.is_some_and(|n| n != parsed) {
+                return Err(mismatch.into());
+            }
+            parsed
+        } else {
+            self.number.unwrap_or_default()
+        };
+        if number == 0 {
+            return Err("Provide a positive pull request number or its URL.".into());
+        }
+        Ok((number, format!("{prefix}{number}")))
+    }
+}
+
+pub(crate) fn watch_from_agent(app: &tauri::AppHandle, meta: &ade_core::store::SessionMeta, input: Value, on: bool) -> Result<Value, String> {
+    use tauri::Manager;
+    let target: WatchTarget = serde_json::from_value(input).map_err(|_| "Use a pull request number or URL from this session.")?;
+    let store = app.state::<Mutex<Store>>();
+    let id = &meta.id;
+    let place = place(&store, &ForgeScope::Session(id.clone()))?;
+    if place.dir != Path::new(&meta.cwd) {
+        return Err("The session moved to a different folder.".into());
+    }
+    let reach = place.reach().map_err(Blocked::message)?;
+    let (number, url) = target.resolve(id, &reach.repo, reach.provider)?;
+    let was = watch::states(&place.root).iter().any(|entry| entry.session == *id && entry.number == number);
+    let mut result = serde_json::json!({"url":url,"number":number,"wasWatching":was,"watching":false});
+    if let Some((host, slug)) = reach.repo.split_once('/') {
+        result["host"] = Value::from(host);
+        result["repository"] = Value::from(slug);
+    }
+    if on {
+        let state = watch::start(app.clone(), place.clone(), id, number, Some(&reach.repo))?;
+        result["watching"] = Value::from(state.watching);
+        if state.watching {
+            if let Err(error) = link(&mut store.lock().unwrap(), id, ForgeKind::PullRequests, number) {
+                if !was {
+                    watch::stop(&place.root, id, number)?;
+                }
+                return Err(error);
+            }
+        } else {
+            result["state"] = Value::from(if state.status.contains("merged") { "merged" } else { "closed" });
+        }
+    } else {
+        watch::stop(&place.root, id, number)?;
+    }
+    Ok(result)
 }

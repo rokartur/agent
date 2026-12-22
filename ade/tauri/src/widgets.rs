@@ -26,7 +26,7 @@ const POLL: Duration = Duration::from_secs(1);
 pub fn register(app: &AppHandle) -> Result<(), String> {
     let home = std::env::home_dir().ok_or("Home Screen widgets are off: there is no home folder.")?;
     let path = store::path(&home);
-    let flag = methods::flag_on(std::env::var("AGENT_FEATURE_FLAGS").ok().as_deref());
+    let flag = crate::features::enabled("home_widgets");
     client_access::extend(app, Arc::new(device::Widgets::new(app, path.clone(), flag)))?;
     let app = app.clone();
     let watching = std::thread::Builder::new().name("widgets".into()).spawn(move || watch(&app, &path));
