@@ -80,7 +80,7 @@ A captain splits an order among the bots in its team, waits for them and returns
 
 ## Routines
 
-The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now.
+The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now. A pause keeps the next runs from starting; cancel one that runs already.
 
 Routines run on this computer while Agent runs. For each one, choose what happens to a time missed while it did not: run once when Agent starts, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
 

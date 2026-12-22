@@ -4,7 +4,8 @@
 //! here chooses a mode. A turn that runs in a session server takes a prompt through the server's own queue and
 //! steer. How a turn went is read from the session's records, never guessed.
 
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ade_core::event::{Event, Record};
@@ -26,11 +27,13 @@ const COMPANIONS: [&str; 3] = ["_typed", "__other", "_other"];
 
 pub struct SessionHost {
     app: AppHandle,
+    /// The sessions in whose server a run's prompt waits, a cancelled one too.
+    queues: Arc<Mutex<HashSet<String>>>,
 }
 
 impl SessionHost {
     pub fn new(app: AppHandle) -> SessionHost {
-        SessionHost { app }
+        SessionHost { app, queues: Arc::default() }
     }
 
     fn records(app: &AppHandle, session: &str) -> Option<Vec<Record>> {
@@ -64,13 +67,18 @@ impl SessionHost {
     fn watch(&self, run: String, session: String, mut scan: Scan, queued: Option<String>) {
         let mark = scan.cursor;
         let app = self.app.clone();
+        let mut place = queued.is_some().then(|| {
+            self.queues.lock().unwrap().insert(session.clone());
+            Queued(self.queues.clone(), session.clone())
+        });
         let spawned = std::thread::Builder::new().name("ade-automation-run".into()).spawn(move || {
             let mut idle = 0;
             loop {
                 std::thread::sleep(POLL);
                 let automations = app.state::<Automations>();
                 if !automations.run_open(&run) {
-                    let Some(prompt) = queued.as_ref().filter(|_| !scan.armed) else { return };
+                    // Its turn may have begun as the run was cancelled, so it is looked at even once the scan saw it.
+                    let Some(prompt) = &queued else { return };
                     let Some(records) = Self::records(&app, &session) else { return };
                     match at_work(&records, mark, prompt) {
                         Some(true) => {
@@ -91,7 +99,10 @@ impl SessionHost {
                 let Some(records) = Self::records(&app, &session) else { return };
                 for seen in scan.read(&records) {
                     let (event, last) = match seen {
-                        Seen::Started => (SessionEvent::TurnStarted { run: run.clone() }, false),
+                        Seen::Started => {
+                            drop(place.take());
+                            (SessionEvent::TurnStarted { run: run.clone() }, false)
+                        }
                         Seen::Asked(question) => (SessionEvent::Asked { run: run.clone(), question }, false),
                         Seen::Answered(question) => (SessionEvent::Answered { run: run.clone(), question }, false),
                         Seen::Ended { replied, error } => (SessionEvent::TurnEnded { run: run.clone(), replied, error }, true),
@@ -106,6 +117,15 @@ impl SessionHost {
         if let Err(error) = spawned {
             eprintln!("ade: automations: a run is not followed: {error}");
         }
+    }
+}
+
+/// A session among those in whose queue a run's prompt waits, until it is dropped.
+struct Queued(Arc<Mutex<HashSet<String>>>, String);
+
+impl Drop for Queued {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().remove(&self.1);
     }
 }
 
@@ -143,6 +163,7 @@ impl Host for SessionHost {
                 Target::New { project, title, .. } => (String::new(), project.clone(), title.clone()),
                 Target::Session { id, fresh, .. } => {
                     if *fresh {
+                        crate::bots::refused(&self.app, &launch.bot)?;
                         self.fresh(id, Some(&launch.bot))?;
                     }
                     (id.clone(), String::new(), String::new())
@@ -190,6 +211,10 @@ impl Host for SessionHost {
         let queued = (via == Via::Queue).then(|| launch.prompt.clone());
         self.watch(launch.run.clone(), session.clone(), Scan { cursor: mark, armed: via == Via::Steer, replied: false, error: None }, queued);
         Ok(Launched { session, queued: via == Via::Queue })
+    }
+
+    fn queues(&self, session: &str) -> bool {
+        self.queues.lock().unwrap().contains(session)
     }
 
     fn full(&self, bot: &str) -> bool {

@@ -21,6 +21,7 @@ struct FakeHost {
     stopped: Mutex<Vec<String>>,
     settled: Mutex<Vec<String>>,
     full: Mutex<HashSet<String>>,
+    queues: Mutex<HashSet<String>>,
     answers: Mutex<Vec<RecordedAnswer>>,
 }
 
@@ -56,6 +57,10 @@ impl Host for FakeHost {
     fn stop(&self, _run: &str, session: &str, queued: bool) -> Result<(), String> {
         self.stopped.lock().unwrap().push(if queued { format!("{session}, queued") } else { session.into() });
         Ok(())
+    }
+
+    fn queues(&self, session: &str) -> bool {
+        self.queues.lock().unwrap().contains(session)
     }
 
     fn full(&self, bot: &str) -> bool {
@@ -639,6 +644,10 @@ impl Host for SlowHost<'_> {
         self.0.host.stop(run, session, queued)
     }
 
+    fn queues(&self, session: &str) -> bool {
+        self.0.host.queues(session)
+    }
+
     fn full(&self, bot: &str) -> bool {
         self.0.host.full(bot)
     }
@@ -672,6 +681,21 @@ fn a_run_that_waits_behind_another_turn_is_cancelled_without_stopping_that_turn(
     assert!(lab.engine.run_ended(&run));
     lab.engine.tick(&SlowHost(&lab, task.id), T0 + 20 * MINUTE).unwrap();
     assert_eq!(*lab.host.stopped.lock().unwrap(), ["served, queued", "served, queued"]);
+}
+
+#[test]
+fn a_session_queues_one_scheduled_prompt_at_a_time() {
+    let lab = Lab::new("one");
+    lab.save(TaskDraft { thread_mode: ThreadMode::Continue, thread: Some("served".into()), ..draft("Serve", every(10)) }, T0);
+    lab.save(TaskDraft { thread_mode: ThreadMode::Continue, thread: Some("served".into()), send_mode: SendMode::Auto, ..draft("Steer", every(10)) }, T0);
+    lab.host.set("served", SessionState::Busy { serve: true });
+    lab.host.queues.lock().unwrap().insert("served".into());
+    lab.tick(T0 + 10 * MINUTE);
+    let via = || lab.host.launches().iter().map(|launch| if let Target::Session { via, .. } = &launch.target { *via } else { Via::Start }).collect::<Vec<_>>();
+    assert_eq!(via(), [Via::Steer], "only the queue is taken");
+    lab.host.queues.lock().unwrap().clear();
+    lab.tick(T0 + 11 * MINUTE);
+    assert_eq!(via(), [Via::Steer, Via::Queue]);
 }
 
 #[test]

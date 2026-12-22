@@ -83,6 +83,8 @@ pub trait Host: Send + Sync {
     fn launch(&self, launch: &Launch) -> Result<Launched, String>;
     /// Stops what the run does in the session. `queued`: its prompt still waits there behind another turn, which goes on.
     fn stop(&self, run: &str, session: &str, queued: bool) -> Result<(), String>;
+    /// Whether a run's prompt already waits in the session's queue. A second one waits here: the two may read the same.
+    fn queues(&self, session: &str) -> bool;
     /// Whether `bot` has as many jobs at work as it may, so that its run waits.
     fn full(&self, bot: &str) -> bool;
     /// Moves a session whose run ended without a reply to Settled, unless it is pinned, snoozed or working.
@@ -937,7 +939,7 @@ impl Engine {
                 Decision::Fail("The task's session is archived, so the run did not start. Unarchive it, or settle a session instead of archiving it to keep its task running.".into())
             }
             // Only a conversation that goes on has a turn to join; a fresh session waits for the turn to end.
-            SessionState::Busy { serve: true } if bound && !fresh => launch(if auto { Via::Steer } else { Via::Queue }),
+            SessionState::Busy { serve: true } if bound && !fresh && (auto || !host.queues(&session)) => launch(if auto { Via::Steer } else { Via::Queue }),
             SessionState::Busy { .. } => Decision::Wait,
             SessionState::Idle => launch(Via::Start),
         }

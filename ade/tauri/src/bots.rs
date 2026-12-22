@@ -206,6 +206,13 @@ pub fn full(app: &AppHandle, bot: &str) -> bool {
     state(app).load().is_ok_and(|bots| bots.full(bot))
 }
 
+/// Why no scheduled run of the bot may start now.
+pub fn refused(app: &AppHandle, bot: &str) -> Result<(), String> {
+    let file = state(app).load()?;
+    file.writable()?;
+    if file.spent(bot, now_ms()) { Err("The bot used up what it may use in 24 hours.".into()) } else { Ok(()) }
+}
+
 /// Makes a scheduled run a job of `bot`, whose id is the run's, and starts it. Asked twice with one run, it starts one.
 pub fn run_task(app: &AppHandle, run: &str, bot: &str, session: &str, project: &str, title: &str, prompt: &str) -> Result<String, String> {
     let bots = state(app);

@@ -488,7 +488,9 @@ pub fn undo(app: &AppHandle, id: &str) -> Result<(), String> {
             }
         }
         bots.change(app, |file| import.undo(file, !kept.is_empty(), now_ms()))?;
-        import.kept = kept;
+        // With those on another bot, from before the import went to this one.
+        kept.retain(|task| !import.kept.contains(task));
+        import.kept.extend(kept);
         Ok(())
     })
 }
