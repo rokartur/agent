@@ -149,16 +149,17 @@ pub(crate) fn session(command: &[String], vars: &[(String, String)], cwd: &Path)
 
 fn updater(path: &Path) -> Result<Vec<String>, String> {
     let real = path.canonicalize().map_err(|_| "Choose the installed fx executable.")?;
-    let text = real.to_string_lossy();
-    let original = path.to_string_lossy();
+    // The owners below are named with `/`, also where the system separates folders with `\`.
+    let slashed = |path: &Path| if cfg!(windows) { path.to_string_lossy().replace('\\', "/") } else { path.to_string_lossy().into_owned() };
+    let (text, original) = (slashed(&real), slashed(path));
     if [".local/share/mise/", "/mise/", "/nix/store/", "/opt/local/", "/Caskroom/"].iter().any(|part| text.contains(part) || original.contains(part)) {
         return Err("Update fx through its package manager.".into());
     }
-    if let Some((prefix, formula)) = text.split_once("/Cellar/") {
+    if let Some((_, formula)) = text.split_once("/Cellar/") {
         if !formula.starts_with("fx-agent/") {
             return Err("Update this formula through Homebrew.".into());
         }
-        let brew = Path::new(prefix).join("bin/brew");
+        let brew = real.ancestors().filter(|folder| folder.ends_with("Cellar")).last().and_then(Path::parent).ok_or("Homebrew is unavailable.")?.join("bin").join("brew");
         if !brew.is_file() {
             return Err("Homebrew is unavailable.".into());
         }
