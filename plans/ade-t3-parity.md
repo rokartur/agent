@@ -70,7 +70,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Mysz | 3 | 0 | 3 | 0 | 0 |
 | Polecenia `agent <command>` | 16 | 1 | 15 | 0 | 0 |
 | Flagi i tryby nieinteraktywne | 17 | 1 | 16 | 0 | 0 |
-| Ustawienia (`~/.agents/settings.json`) | 57 | 5 | 51 | 0 | 1 |
+| Ustawienia (`~/.agents/settings.json`) | 58 | 6 | 51 | 0 | 1 |
 | Narzędzia modelu | 40 | 10 | 30 | 0 | 0 |
 | Zdarzenia agenta i transkrypt | 15 | 1 | 14 | 0 | 0 |
 | Dziennik sesji (`~/.agents/sessions/*.jsonl`) | 8 | 0 | 8 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 |
-| razem | 1006 | 136 | 845 | 13 | 12 |
+| razem | 1007 | 137 | 845 | 13 | 12 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -131,7 +131,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 |---|---|---|
 | `cmd` (BUILTIN_COMMANDS) | komendy wbudowane (BUILTIN_COMMANDS) | 85 |
 | tools.json | definicje w `cli/src/tools/tools.json` | 42 |
-| settings.schema.json | pola najwyższego poziomu poza `$schema` | 85 |
+| settings.schema.json | pola najwyższego poziomu poza `$schema` | 86 |
 | `cmd-waits` | komendy, które w trakcie tury czekają w kolejce (MidTurn::Waits) | 18 |
 | `alias` | aliasy komend obsługiwane poza BUILTIN_COMMANDS | 1 |
 | `dyncmd` | dynamiczne komendy i specjalne wejścia kompozytora | 11 |
@@ -141,9 +141,9 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `flag` | flagi `agent [flags]` | 34 |
 | `tool` | narzędzia modelu | 47 |
 | `toolparam` | parametry narzędzi (zagnieżdżone, z wartościami enum) | 240 |
-| `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 258 |
+| `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 262 |
 | `setting-project` | klucze, które może ustawić zaufany projekt (PROJECT_KEYS) | 17 |
-| `settings-row` | wiersze panelu /settings (enum Setting) | 52 |
+| `settings-row` | wiersze panelu /settings (enum Setting) | 53 |
 | `settings-tab` | karty panelu /settings | 5 |
 | `panel` | panele TUI (enum Panel) | 44 |
 | `item` | rodzaje wpisów transkryptu (enum Item) | 12 |
@@ -155,7 +155,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `headless` | zdarzenia JSONL `--headless` | 21 |
 | `json` | pola podsumowania `--json` | 11 |
 | `journal` | wpisy dziennika sesji (*.jsonl) | 19 |
-| `wire` | protokół gniazda sesji: terminal ↔ serwer | 56 |
+| `wire` | protokół gniazda sesji: terminal ↔ serwer | 57 |
 | `window` | strumień zdarzeń okna (ADR 0006) | 150 |
 | `tailnet` | żądania nasłuchu `agent serve --tailnet` | 17 |
 | `acp` | metody Agent Client Protocol | 21 |
@@ -174,9 +174,9 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `lsp` | wbudowane serwery językowe | 7 |
 | `uiblock` | elementy bloku ```ui | 16 |
 | `harness` | API skryptów Workflow i Code | 19 |
-| `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 105 |
-| `doc` | sekcje dokumentacji CLI | 132 |
-| razem | wszystkie klucze | 2212 |
+| `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 108 |
+| `doc` | sekcje dokumentacji CLI | 133 |
+| razem | wszystkie klucze | 2222 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -522,6 +522,7 @@ Każdy wiersz obejmuje pole, jego pola zagnieżdżone i wartości wyliczeniowe. 
 | SET-55 | CLI: `setting:inline_diffs` | `inline_diffs` pokazuje diff edycji od razu pod wywołaniem. | Sesja, karta edycji | do sprawdzenia | do uzupełnienia |
 | SET-56 | CLI: `setting:prompt_suggestions` | `prompt_suggestions` podpowiada następny prompt szarym tekstem; Tab go przyjmuje. | Kompozytor | do sprawdzenia | do uzupełnienia |
 | SET-57 | CLI: `settings-row:DefaultAccount` | Wiersz domyślnego konta dostawcy w `/settings`. | Ustawienia → Konta | do sprawdzenia | do uzupełnienia |
+| SET-58 | CLI: `setting:reduce_motion`, `setting:reduce_motion={auto,on,off}`, `settings-row:ReduceMotion`, `wire:hello.reduce_motion`, `env:{AGENT_REDUCE_MOTION,PREFERS_REDUCED_MOTION,REDUCE_MOTION}`, `doc:cli/docs/configuration.md#reduced-motion` | `reduce_motion` zatrzymuje animacje TUI: `on` zawsze, `off` nigdy, `auto` pyta przy podłączeniu komputer każdego terminala (zmienne, potem ustawienie systemu; przez ssh same zmienne). `AGENT_REDUCE_MOTION=1` lub `0` ma pierwszeństwo dla swojego terminala. Brzegowe: wspólny ekran stoi, gdy potrzebuje tego choć jeden podłączony terminal. | Tylko terminal | do sprawdzenia | do uzupełnienia |
 
 ## Narzędzia modelu
 
