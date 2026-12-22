@@ -121,9 +121,12 @@ fn a_feed_the_gate_ended_for_falling_behind_is_reopened_and_says_events_are_miss
     bench.fake.publish("s1", 1, turn_end());
     let cursor = settled(&bench, &token, "thread.run_settled", &cursor, 1)["cursor"].as_str().unwrap().to_string();
     bench.fake.lag();
-    let after = eventually("the gap is noticed", || Some(poll(&bench, &token, json!({"name": "thread.run_settled", "cursor": cursor}))).filter(|polled| polled["truncated"] == true));
+    // The feed can end while a poll is being answered. That poll tells of the gap, and the next one opens the feed again.
+    let after = eventually("the gap is told and the feed is open again", || {
+        let polled = poll(&bench, &token, json!({"name": "thread.run_settled", "cursor": cursor}));
+        (polled["truncated"] == true && bench.fake.feeds() == 1).then_some(polled)
+    });
     assert_eq!(after["events"], json!([]));
-    eventually("the feed is open again", || (bench.fake.feeds() == 1).then_some(()));
     bench.fake.publish("s1", 5, turn_end());
     let next = settled(&bench, &token, "thread.run_settled", after["cursor"].as_str().unwrap(), 1);
     assert_eq!(next["truncated"], false, "told once, at the gap");
