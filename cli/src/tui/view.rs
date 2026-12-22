@@ -3,6 +3,7 @@ use std::borrow::Cow;
 
 /// A long pasted steering or queued message would push the editor off screen; Alt+Up shows it whole.
 const PENDING_LINES: usize = 3;
+const PASTE_PREVIEW_LINES: usize = 6;
 
 /// Where the last frame put each part of the screen, so mouse and keys hit what is drawn.
 #[derive(Default)]
@@ -151,6 +152,9 @@ impl App {
         if self.layout.width != width {
             // The selection counts wrapped rows, which a new width renumbers; input_line would index past them.
             self.input_selection = Selection::default();
+        }
+        if show_composer && let Some((_, paste)) = self.editor.paste_at_cursor() {
+            bottom.extend(paste_preview(paste, width, height));
         }
         let box_top = bottom.len();
         let (input_rows, editor_first, below, cursor) = if show_composer {
@@ -472,6 +476,35 @@ impl App {
         count += header.len();
         (chunks.into_iter().rev().flatten().collect(), count, prompts)
     }
+}
+
+/// The first lines of a paste shown as a tag, boxed and centered above the editor; empty on a screen too low for it.
+fn paste_preview(paste: &str, width: usize, height: usize) -> Vec<Line> {
+    let max_lines = PASTE_PREVIEW_LINES.min(height / 4);
+    if max_lines == 0 {
+        return Vec::new();
+    }
+    let total = paste.lines().count();
+    // One hidden line would cost the same row as its "… more" note.
+    let shown = if total > max_lines + 1 { max_lines } else { total };
+    let mut rows: Vec<Line> = Vec::new();
+    for line in paste.lines().take(shown) {
+        // Cut here so a line of a megabyte is not measured on every frame.
+        let start: String = line.chars().filter(|c| *c == '\t' || !c.is_control()).take(width).collect();
+        rows.push(vec![span(start, PLAIN)]);
+    }
+    if total > shown {
+        rows.push(vec![span(format!("… {} more lines", total - shown), DIM)]);
+    }
+    let key = SYSTEM.bold();
+    let hint = vec![span("╰─ ", PROMPT_BORDER), span("paste again", key), span(" or ", DIM), span("double-click", key), span(" the tag to expand ", DIM)];
+    // Widens the box to its hint: `framed` adds four columns, the hint a closing "─╯".
+    let pad = (line_width(&hint) - 2).saturating_sub(line_width(&rows[0]));
+    rows[0].push(span(" ".repeat(pad), PLAIN));
+    let mut boxed = framed(rows, width);
+    let rule = "─".repeat(line_width(&boxed[0]).saturating_sub(line_width(&hint) + 1));
+    *boxed.last_mut().unwrap() = [hint, vec![span(format!("{rule}╯"), PROMPT_BORDER)]].concat();
+    boxed.into_iter().map(|row| overlay_center(&Line::new(), row, width)).collect()
 }
 
 pub(super) const TODO_ROWS: usize = 5;

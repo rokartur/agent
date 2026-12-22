@@ -1294,6 +1294,37 @@ fn memory_panel_lists_files_imported_by_instructions() {
 }
 
 #[test]
+fn a_paste_tag_previews_its_text_and_a_double_click_expands_it() {
+    let home = std::env::temp_dir().join(format!("agent-tui-paste-preview-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let screen = |app: &mut App, width| app.frame(width, 40).0.iter().map(text).collect::<Vec<_>>();
+    let long: Vec<String> = (1..=9).map(|n| format!("line {n}")).collect();
+    app.paste(&long.join("\n"));
+    let rows = screen(&mut app, 80);
+    let preview = &rows[app.layout.input_top - 9..app.layout.input_top];
+    assert!(preview[1].contains("│ line 1 ") && preview[6].contains("│ line 6 ") && preview[7].contains("│ … 3 more lines "), "{preview:#?}");
+    assert!(preview[8].contains("╰─ paste again or double-click the tag to expand ─╯"), "{preview:#?}");
+    assert!(preview.iter().all(|row| render::width(row) == render::width(&preview[0])), "{preview:#?}");
+    assert!(screen(&mut app, 30).iter().all(|row| render::width(row) <= 30));
+
+    app.editor.insert(" then");
+    assert!(!screen(&mut app, 80).iter().any(|row| row.contains("paste again")), "the preview goes once typing moves on");
+
+    let row = app.layout.input_top as u16;
+    let double_click = |app: &mut App, column| {
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)].repeat(2) {
+            app.mouse(MouseEvent { kind, row, column, modifiers: KeyModifiers::NONE });
+        }
+    };
+    double_click(&mut app, 31);
+    assert!(app.editor.text().starts_with("[Pasted"), "a double-click after the tag leaves it");
+    double_click(&mut app, 5);
+    assert_eq!(app.editor.text(), format!("{} then", long.join("\n")));
+    assert_eq!(app.input_selected_text(), "");
+}
+
+#[test]
 fn ctrl_s_stashes_and_restores_draft_with_pastes_and_images_and_ctrl_g_requests_editor() {
     let home = std::env::temp_dir().join(format!("agent-tui-stash-{}", std::process::id()));
     let mut app = test_app(&home);

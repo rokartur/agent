@@ -1,5 +1,6 @@
 use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link, width as display_width};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
@@ -357,15 +358,52 @@ impl Editor {
     }
 
     /// Inserts a paste longer than `PASTE_LINES` lines as a `[Pasted text #n +N lines]` tag that `take` expands.
+    /// The same paste again at its tag puts the text itself in the tag's place.
     pub fn paste(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if text.lines().count() <= PASTE_LINES {
             self.insert(&text);
             return;
         }
+        if let Some((tag, _)) = self.paste_at_cursor().filter(|(_, paste)| *paste == text) {
+            self.expand(tag, &text);
+            return;
+        }
         let tag = format!("[Pasted text #{} +{} lines]", self.numbered("[Pasted text #"), text.lines().count());
         self.insert(&tag);
         self.pastes.push((tag, text));
+    }
+
+    /// The long paste whose tag the cursor is in or next to, with the tag's bytes in the cursor's line.
+    pub fn paste_at_cursor(&self) -> Option<(Range<usize>, &str)> {
+        let line = &self.lines[self.row];
+        let cursor = self.byte_at(self.col);
+        for (tag, paste) in self.pastes.iter().filter(|(tag, _)| tag.starts_with("[Pasted text #")) {
+            for (start, _) in line.match_indices(tag) {
+                let end = start + tag.len();
+                if (start..=end).contains(&cursor) {
+                    return Some((start..end, paste));
+                }
+            }
+        }
+        None
+    }
+
+    /// Replaces the paste tag `click` put the cursor in with its text; false when it is in none.
+    pub fn expand_clicked(&mut self) -> bool {
+        let cursor = self.byte_at(self.col);
+        let Some((tag, paste)) = self.paste_at_cursor().filter(|(tag, _)| tag.contains(&cursor)) else { return false };
+        let paste = paste.to_string();
+        self.expand(tag, &paste);
+        true
+    }
+
+    fn expand(&mut self, tag: Range<usize>, paste: &str) {
+        self.checkpoint();
+        let line = &mut self.lines[self.row];
+        self.col = line[..tag.start].chars().count();
+        line.replace_range(tag, "");
+        self.insert_at_cursor(paste);
     }
 
     /// Inserts a dropped video as a `[Video #n]` tag that `take` expands to its path.
@@ -403,6 +441,11 @@ impl Editor {
         if !typed || self.typing_at != Some((self.row, self.col)) {
             self.checkpoint();
         }
+        self.insert_at_cursor(text);
+        self.typing_at = typed.then_some((self.row, self.col));
+    }
+
+    fn insert_at_cursor(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
         for (i, part) in text.split('\n').enumerate() {
             if i > 0 {
@@ -412,7 +455,6 @@ impl Editor {
             self.lines[self.row].insert_str(at, part);
             self.col += part.chars().count();
         }
-        self.typing_at = typed.then_some((self.row, self.col));
     }
 
     pub fn newline(&mut self) {
@@ -1121,6 +1163,21 @@ mod tests {
         editor.down(6);
         assert_eq!(editor.render(6).1, (4, 1));
         assert_eq!(editor.text(), "abcdef");
+    }
+
+    #[test]
+    fn the_same_paste_again_at_its_tag_expands_it_in_one_undo_step() {
+        let mut editor = Editor::from_text("ż ");
+        editor.paste("1\n2\n3\n4");
+        editor.paste("1\r\n2\r\n3\r\n4");
+        assert_eq!(editor.text(), "ż 1\n2\n3\n4");
+        editor.undo();
+        assert_eq!(editor.text(), "ż [Pasted text #1 +4 lines]");
+        editor.paste("5\n6\n7\n8");
+        assert_eq!(editor.text(), "ż [Pasted text #1 +4 lines][Pasted text #2 +4 lines]");
+        editor.insert(" ");
+        editor.paste("5\n6\n7\n8");
+        assert_eq!(editor.take(), "ż 1\n2\n3\n45\n6\n7\n8 5\n6\n7\n8");
     }
 
     #[test]

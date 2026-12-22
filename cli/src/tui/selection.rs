@@ -59,6 +59,10 @@ impl Selection {
         *self = Selection { last_click, pressed: Some(point), ..Selection::default() };
     }
 
+    pub fn double_clicked(&self) -> bool {
+        matches!(self.last_click, Some((_, _, 2)))
+    }
+
     /// Mouse moved to `point` with the button held.
     pub fn drag(&mut self, point: Point, text: &str) {
         if !self.dragging {
