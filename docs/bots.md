@@ -52,7 +52,7 @@ Active work says why a job waits.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
 - **Read-only bots** in Settings → Labs stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
 - A routine that runs in an existing conversation keeps that conversation's account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
-- An Agent from before bots runs a bot's routine as an ordinary scheduled task, without the bot. Switch the routines off before you open the same data with one.
+- An Agent from before bots runs a bot's routine as an ordinary scheduled task, without the bot. Switch the routines off and cancel the runs that still wait before you open the same data with one.
 
 Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
 
@@ -80,7 +80,7 @@ A captain splits an order among the bots in its team, waits for them and returns
 
 ## Routines
 
-The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now. A pause keeps the next runs from starting; cancel one that runs already.
+The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now. A pause keeps the next runs from being made. One that runs already, or waits for its turn, goes on until you cancel it in the routine's runs under **Settings → Scheduled tasks**.
 
 Routines run on this computer while Agent runs. For each one, choose what happens to a time missed while it did not: run once when Agent starts, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
 

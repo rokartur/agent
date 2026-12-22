@@ -197,8 +197,8 @@ impl Host for SessionHost {
                 tauri::async_runtime::spawn(async move {
                     // A prompt that was refused leaves no record: its error is the run's.
                     if let Err(error) = ipc::send_run(app.clone(), id, text, run.clone()).await {
-                        let event = SessionEvent::TurnEnded { run, replied: false, error: Some(ade_core::log::redact(&error)) };
-                        let _ = tauri::async_runtime::spawn_blocking(move || app.state::<Automations>().report(&app, event)).await;
+                        let error = Some(ade_core::log::redact(&error));
+                        let _ = tauri::async_runtime::spawn_blocking(move || app.state::<Automations>().job_ended(&app, &run, false, error)).await;
                     }
                 });
             }

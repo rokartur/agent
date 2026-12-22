@@ -120,7 +120,8 @@ impl Automations {
         self.changed(app);
     }
 
-    /// A bot's job that is the run `run` ended. Any other job's id names no run and changes nothing.
+    /// The run `run` ended, maybe before its start was written: a bot's job, or a prompt that was refused. The id of a
+    /// job that is no run changes nothing.
     pub(crate) fn job_ended(&self, app: &AppHandle, run: &str, replied: bool, error: Option<String>) {
         let ended = SessionEvent::TurnEnded { run: run.into(), replied, error };
         if self.inner.engine.takes_end(run, &ended) {
