@@ -7,7 +7,7 @@ import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Detail, type PullRequestRef } from "./forge-detail";
-import { forgeQuery, type ForgeKind, type ForgeRow } from "./forge-ipc";
+import { forgeItem, forgeQuery, type ForgeKind, type ForgeRow } from "./forge-ipc";
 import { Icon } from "./icon";
 import { linkSession, projects, saveDraft, sessionRecords, sessions, startSession, type SessionInfo } from "./ipc";
 import { usePrefs } from "./mobile-prefs";
@@ -203,7 +203,17 @@ export function PrScreen({ screen }: { screen: Extract<Screen, { name: "pr" }> }
   const stale = useStaleAt("forge_item", { id: screen.session, kind: screen.kind, number: screen.number });
   const known = useKnown();
   const canGuide = !!known?.client.scopes.includes(OPERATE) && offers(known, "forge_guide");
-  const guideAt = useStaleAt("forge_guide", { id: screen.session, number: screen.number });
+  // The guide is asked for the head the detail shows, so its saved copy is found under the same one.
+  const item = useQuery({
+    queryKey: ["forge-item", screen.session, screen.kind, screen.number],
+    queryFn: () => forgeItem(screen.session, screen.kind, screen.number),
+    enabled: false,
+  });
+  const guideAt = useStaleAt("forge_guide", {
+    id: screen.session,
+    number: screen.number,
+    head: item.data?.head ?? "",
+  });
   const work = useWorkOn(project);
   const explain = async (pr: PullRequestRef) => {
     // The question waits in the session's composer: nothing is sent before the user sends it.
