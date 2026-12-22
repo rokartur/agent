@@ -1681,6 +1681,11 @@ fn a_limit_of_a_replaced_login_does_not_count_for_the_new_one() {
     // Tokens refreshed during the request are the same login.
     client.limit(&signed("stale", "uuid-b"), LIMITED_FOR);
     assert_eq!(limited(), 2);
+    // Nor does a check that begins once the login is another one leave the new one "Checking".
+    let begins = |account: &Account| checking(&mut client.state.lock().unwrap(), account);
+    assert!(!begins(&keyed("old")));
+    assert!(client.state.lock().unwrap().checks.is_empty());
+    assert!(begins(&keyed("new")));
 }
 
 #[test]

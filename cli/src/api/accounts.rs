@@ -231,8 +231,10 @@ impl Usage {
     }
 
     /// What to keep once these windows arrive, fetched while `known` were known before and are `now`. A reply meanwhile is
-    /// newer: its windows stay, and of the ones of a single model those it changed; the rest come from the fetch.
-    pub fn after(self, known: Option<&Usage>, now: Option<&Usage>) -> Usage {
+    /// newer: its windows stay, and of the ones of a single model those it changed; the rest come from the fetch, except
+    /// those that reset while it ran.
+    pub fn after(mut self, known: Option<&Usage>, now: Option<&Usage>, now_ms: u64) -> Usage {
+        self.windows.retain(|w| scope_of(&w.title).is_none() || w.resets_at.is_none_or(|at| at > now_ms));
         let Some(now) = now.filter(|now| Some(*now) != known) else { return self };
         let mut usage = now.clone();
         usage.windows.retain(|w| scope_of(&w.title).is_none() || !known.is_some_and(|known| known.windows.contains(w)));
@@ -523,10 +525,13 @@ mod tests {
         };
         let seen = |usage: Usage| (usage.seven_day, usage.windows.iter().map(|w| w.used).collect::<Vec<_>>());
         let before = read(40.0, 10.0);
-        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&before))), (41.0, vec![12.0]));
-        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&read(43.0, 10.0)))), (43.0, vec![12.0]), "the reply only kept Fable's");
-        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&read(43.0, 15.0)))), (43.0, vec![15.0]), "the reply brought Fable's too");
-        assert_eq!(seen(read(41.0, 12.0).after(None, None)), (41.0, vec![12.0]));
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&before), 0)), (41.0, vec![12.0]));
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&read(43.0, 10.0)), 0)), (43.0, vec![12.0]), "the reply only kept Fable's");
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), Some(&read(43.0, 15.0)), 0)), (43.0, vec![15.0]), "the reply brought Fable's too");
+        assert_eq!(seen(read(41.0, 12.0).after(None, None, 0)), (41.0, vec![12.0]));
+        let reset = 1_790_812_800_000;
+        assert_eq!(seen(read(41.0, 12.0).after(None, None, reset)), (41.0, vec![]), "Fable's week reset while the fetch ran");
+        assert_eq!(seen(read(41.0, 12.0).after(Some(&before), usage(30.0, 43.0).as_ref(), reset)), (43.0, vec![]));
         let ultra = json!({"five_hour": null, "seven_day": {"utilization": 41.0, "resets_at": "2026-10-01T00:00:00Z"}});
         let windows = vec![Window { title: "Current week (all models)".into(), used: 41.0, resets_at: Some(1_790_812_800_000) }];
         assert_eq!(parse_claude_usage(&ultra), Some(Usage { five_hour: None, seven_day: 41.0, resets_at: Some(1_790_812_800_000), windows, accounts: 1 }));

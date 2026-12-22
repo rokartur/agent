@@ -142,11 +142,19 @@ impl Flows {
     /// still running stops first: one at a time, as T3 Code's switch of method does.
     #[cfg(test)]
     pub fn start(&self, provider: &str, method: Option<&str>, launch: Launch) -> Result<AuthFlow, String> {
-        self.start_checked(provider, method, launch, || Ok(()))
+        self.start_checked(provider, method, launch, || Ok(()), || Ok(()))
     }
 
-    /// `start`, where an Antigravity sign-in counts only once `check` says its account answers.
-    pub fn start_checked(&self, provider: &str, method: Option<&str>, launch: Launch, check: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<AuthFlow, String> {
+    /// `start`, where an Antigravity sign-in counts only once `check` says its account answers. `sending` runs just
+    /// before agy gets the code: from then on it can keep the new sign-in, even when this one is cancelled.
+    pub fn start_checked(
+        &self,
+        provider: &str,
+        method: Option<&str>,
+        launch: Launch,
+        sending: impl FnMut() -> Result<(), String> + Send + 'static,
+        check: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Result<AuthFlow, String> {
         let methods = methods(provider);
         let Some(first) = methods.first() else { return Err(format!("{provider} signs in from a terminal: use Open terminal.")) };
         let method = method.filter(|method| !method.is_empty()).unwrap_or(first.id.as_str()).to_string();
@@ -171,7 +179,7 @@ impl Flows {
         std::thread::spawn(move || {
             let result = match provider.as_str() {
                 CLAUDE => claude(&flow, &launch, &method, &receiver),
-                ANTIGRAVITY => antigravity(&flow, &launch, &receiver, check),
+                ANTIGRAVITY => antigravity(&flow, &launch, &receiver, sending, check),
                 _ => codex(&flow, &launch, &method, &receiver),
             };
             flow.end(result);
@@ -314,13 +322,13 @@ fn claude_in(flow: &Flow, launch: &Launch, method: &str, dir: &Path, given: &Rec
 
 /// `agy acp --login`: it prints a Google link, reads the code the Antigravity page shows and keeps the sign-in in its
 /// account's profile. Its first start unpacks the runtime, so the link can take a while.
-fn antigravity(flow: &Flow, launch: &Launch, given: &Receiver<Given>, check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+fn antigravity(flow: &Flow, launch: &Launch, given: &Receiver<Given>, sending: impl FnMut() -> Result<(), String>, check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let mut command = Command::new(&launch.program);
     // Without a display it only prints the link, instead of opening a browser by itself.
     command.args(&launch.args).current_dir(std::env::temp_dir()).envs(launch.env.iter().cloned()).env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = process::spawn(&mut command).map_err(|error| format!("Could not start Antigravity sign-in ({error}). Nothing was changed; start sign-in again."))?;
-    let result = antigravity_child(flow, &mut child, given);
+    let result = antigravity_child(flow, &mut child, given, sending);
     stop_running(&mut child);
     result?;
     if flow.cancelled() {
@@ -330,7 +338,7 @@ fn antigravity(flow: &Flow, launch: &Launch, given: &Receiver<Given>, check: imp
     check()
 }
 
-fn antigravity_child(flow: &Flow, child: &mut Child, given: &Receiver<Given>) -> Result<(), String> {
+fn antigravity_child(flow: &Flow, child: &mut Child, given: &Receiver<Given>, mut sending: impl FnMut() -> Result<(), String>) -> Result<(), String> {
     let mut stdin = child.stdin.take();
     let (printed_sender, printed) = mpsc::channel::<String>();
     if let Some(stdout) = child.stdout.take() {
@@ -360,6 +368,7 @@ fn antigravity_child(flow: &Flow, child: &mut Child, given: &Receiver<Given>) ->
         if let Ok(Given::Code(code)) = given.try_recv()
             && let Some(input) = stdin.as_mut()
         {
+            sending()?;
             let _ = input.write_all(format!("{code}\n").as_bytes()).and_then(|()| input.flush());
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -902,7 +911,7 @@ esac
         let script = format!("echo 'Open this link:'; echo '  {GOOGLE}'; read code; [ \"$code\" = good/code ]\n");
         let flows = Flows::default();
         let run = |code: &str, answer: Result<(), String>| {
-            let started = flows.start_checked(ANTIGRAVITY, None, fake(&scratch, "agy", &script), move || answer).unwrap();
+            let started = flows.start_checked(ANTIGRAVITY, None, fake(&scratch, "agy", &script), || Ok(()), move || answer).unwrap();
             let waiting = until(&flows, &started.id, |view| view.phase != AuthPhase::Starting);
             assert!(matches!(&waiting.interaction, Some(AuthInteraction::Browser { host, accepts_code: true, .. }) if host == "accounts.google.com"), "{waiting:?}");
             assert!(flows.submit(&started.id, AuthInput::Code { code: "two words".into() }).unwrap_err().contains("Antigravity page"));
@@ -913,6 +922,25 @@ esac
         assert_eq!(run("good/code", Ok(())), (AuthPhase::Succeeded, String::new()));
         assert_eq!(run("good/code", Err("No models.".into())), (AuthPhase::Failed, "No models.".into()));
         assert_eq!(run("bad", Ok(())).1, "Antigravity could not finish Google sign-in. Start sign-in again.");
+    }
+
+    #[test]
+    fn a_sign_in_cancelled_after_its_code_was_told_of_before_antigravity_could_keep_it() {
+        let scratch = Scratch::new("auth-antigravity-cancel");
+        let (told, kept) = (scratch.0.join("told"), scratch.0.join("kept"));
+        // agy keeps the sign-in only when it was told of first, then hangs until it is stopped.
+        let script = format!("echo '{GOOGLE}'; read code; [ -e {} ] && : > {}; exec sleep 30\n", quote(&told), quote(&kept));
+        let flows = Flows::default();
+        let mark = told.clone();
+        let sending = move || fs::write(&mark, "").map_err(|error| error.to_string());
+        let started = flows.start_checked(ANTIGRAVITY, None, fake(&scratch, "agy", &script), sending, || Err("checked".into())).unwrap();
+        until(&flows, &started.id, |view| view.phase != AuthPhase::Starting);
+        assert!(!told.exists(), "a sign-in cancelled before its code changes nothing");
+        flows.submit(&started.id, AuthInput::Code { code: "good/code".into() }).unwrap();
+        until(&flows, &started.id, |_| kept.exists());
+        flows.cancel(&started.id);
+        assert_eq!(until(&flows, &started.id, |view| ended(view.phase)).phase, AuthPhase::Cancelled);
+        assert!(told.exists() && kept.exists());
     }
 
     #[test]

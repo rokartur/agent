@@ -1202,7 +1202,7 @@ impl Client {
                 if replaced(&state, &account) {
                     return;
                 }
-                let usage = usage.after(known.as_ref(), state.usage.get(&key(&account)).and_then(|(_, now)| now.as_ref()));
+                let usage = usage.after(known.as_ref(), state.usage.get(&key(&account)).and_then(|(_, now)| now.as_ref()), crate::process::now_ms());
                 state.usage.insert(key(&account), (Instant::now(), Some(usage)));
                 state.usage_errors.remove(&key(&account));
                 drop(state);
@@ -1232,7 +1232,9 @@ impl Client {
     /// Runs `doctor`'s check on every account, each on its own thread, as their /account status; `on_done` runs after each.
     pub fn check_accounts(&self, on_done: impl Fn() + Clone + Send + 'static) {
         for account in self.current_accounts() {
-            self.state.lock().unwrap().checks.insert(key(&account), AccountStatus::Checking);
+            if !checking(&mut self.state.lock().unwrap(), &account) {
+                continue;
+            }
             let (client, on_done) = (self.clone(), on_done.clone());
             std::thread::spawn(move || {
                 let status = match client.check(&account) {
@@ -1363,6 +1365,16 @@ fn replaced(state: &State, account: &Account) -> bool {
         (Secret::OAuth(_), Secret::OAuth(_)) => now.account_id().zip(account.account_id()).is_some_and(|(now, then)| now != then),
         (now, then) => now != then,
     })
+}
+
+/// Shows `account` as being checked, unless another login took its name since it was listed: that check would never
+/// end for the new one.
+fn checking(state: &mut State, account: &Account) -> bool {
+    let same = !replaced(state, account);
+    if same {
+        state.checks.insert(key(account), AccountStatus::Checking);
+    }
+    same
 }
 
 /// The account the next request to `provider` is likely to use: the current pick, the pinned one, or the first.

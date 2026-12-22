@@ -354,7 +354,9 @@ pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>)
     let launch = view::launch(&command.command, &home).ok_or_else(|| format!("{} signs in from a terminal here: use Open terminal.", entry.name))?;
     let handle = app.clone();
     let account = entry.default_account.clone();
-    app.state::<Onboarding>().flows.start_checked(&id, method.as_deref(), launch, move || antigravity_answers(&handle, &account))
+    let (marking, marked) = (app.clone(), account.clone());
+    let sending = move || crate::providers::antigravity_auth::unverified(&marking.state::<Mutex<Store>>().lock().unwrap(), &marked);
+    app.state::<Onboarding>().flows.start_checked(&id, method.as_deref(), launch, sending, move || antigravity_answers(&handle, &account))
 }
 
 #[tauri::command]
