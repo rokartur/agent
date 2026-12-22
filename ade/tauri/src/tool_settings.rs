@@ -4,11 +4,18 @@
 //! keeps every other key, so the terminal and the window see one configuration. Contract:
 //! `plans/ade-t3-evidence/tool-settings.md`.
 
+mod device_accounts;
 mod files;
 mod found;
+pub(crate) mod gateway;
 mod hooks;
 mod mcp;
+pub(crate) mod mcp_login;
+mod mcp_secrets;
+pub(crate) mod mcp_switches;
 mod plugins;
+pub(crate) mod provider_skills;
+mod routing;
 mod sha256;
 mod skills;
 #[cfg(test)]
@@ -19,10 +26,12 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+pub use device_accounts::{DeviceAccountEdit, DeviceAccounts};
 pub use found::FoundServer;
 pub use hooks::{HooksView, LspInput, LspRow, ToolHookInput};
 pub use mcp::{McpFile, McpSaveInput, McpScope, McpServerRow};
 pub use plugins::{PluginAction, PluginValue, PluginsView};
+pub use routing::{ProviderRouting, RoutingEdit};
 pub use skills::{SkillChange, SkillsView};
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -39,6 +48,7 @@ pub struct ToolSettingsView {
     pub lsp: Vec<LspRow>,
     /// The CLI's experimental Code tool.
     pub code_mode: bool,
+    pub native_web_search: bool,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -150,6 +160,7 @@ pub(crate) fn build_view(home: &Path, project: Option<&Path>, env: &dyn Fn(&str)
         hooks: hooks::view(&settings, project, trusted),
         lsp: hooks::lsp_rows(&settings, on_path),
         code_mode: settings["code_mode"].as_bool().unwrap_or(false),
+        native_web_search: settings["native_web_search"].as_bool().unwrap_or(true),
     }
 }
 
@@ -303,6 +314,18 @@ pub async fn tool_settings_set_code_mode(on: bool) -> Result<(), String> {
     .await
 }
 
+fn set_native_web_search(home: &Path, on: bool) -> Result<(), String> {
+    update_settings(home, |settings| {
+        settings.insert("native_web_search".into(), Value::Bool(on));
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub async fn tool_settings_set_native_web_search(on: bool) -> Result<(), String> {
+    blocking("Saving web search", move || set_native_web_search(&home()?, on)).await
+}
+
 #[tauri::command]
 pub async fn tool_settings_set_trust(project: String, trusted: bool) -> Result<(), String> {
     blocking("Saving trust", move || {
@@ -324,4 +347,63 @@ pub(crate) fn set_trust(home: &Path, project: &Path, trusted: bool) -> Result<()
         }
         Ok(())
     })
+}
+
+/// Resolve a name from the current session, never a path supplied by the renderer.
+#[tauri::command]
+pub async fn composer_skill(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>, id: String, name: String) -> Result<String, String> {
+    let cwd = {
+        let store = store.lock().unwrap();
+        let session = store.session(&id).ok_or("The session is no longer available.")?;
+        if session.remote_host().is_some() || store.settings(Some(session.project())).hidden_skills.contains(&name) {
+            return Err("The skill is unavailable in this session.".into());
+        }
+        PathBuf::from(session.cwd)
+    };
+    blocking("Reading the skill", move || {
+        let home = home()?;
+        let settings = files::read(&settings_path(&home))?;
+        let rules = skills::Rules::of(&settings);
+        let loaded = skills::load(&home, Some(&cwd), trusted(&home, &cwd), &rules);
+        let skill = loaded.iter().find(|item| item.name == name && rules.enabled(item)).ok_or("The skill could not be read. Your draft is unchanged.")?;
+        let raw = std::fs::read_to_string(&skill.path).map_err(|_| "The skill could not be read. Your draft is unchanged.")?;
+        Ok(raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_owned())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn provider_routing(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
+    let (managed, locked) = {
+        let state = store.lock().unwrap();
+        let locked = routing::BEHAVIOR_KEYS.iter().copied().filter(|key| state.locked(&[key])).map(String::from).collect::<Vec<_>>();
+        let managed = state.locked(&["providers"]) || state.locked(&["agents"]) || state.locked(&["permissions"]) || state.locked(&["permission_mode"]);
+        (managed, locked)
+    };
+    if let Some(RoutingEdit::Behavior { key, .. } | RoutingEdit::Exclusion { key, .. } | RoutingEdit::Limit { key, .. }) = &change
+        && locked.contains(key)
+    {
+        return Err("Your administrator manages this setting.".into());
+    }
+    if matches!(&change, Some(RoutingEdit::OpenCustomProviders)) && locked.iter().any(|key| key == "custom_providers") {
+        return Err("Your administrator manages this setting.".into());
+    }
+    if managed && change.is_some() {
+        return Err("Your administrator manages provider settings.".into());
+    }
+    let mut view = blocking("Agent CLI preferences", move || routing::preferences(&home()?, change)).await?;
+    view.locked = locked;
+    view.managed = managed;
+    Ok(view)
+}
+
+#[tauri::command]
+pub async fn device_accounts(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<DeviceAccountEdit>) -> Result<DeviceAccounts, String> {
+    {
+        let state = store.lock().unwrap();
+        if state.locked(&["providers"]) || state.locked(&["agents"]) {
+            return Err("Your administrator manages provider accounts.".into());
+        }
+    }
+    blocking("Agent CLI accounts", move || device_accounts::edit(&home()?, change)).await
 }

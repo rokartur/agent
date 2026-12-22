@@ -7,6 +7,7 @@
 
 mod cli_command;
 mod control;
+pub use control::{auth_cli, link_cli, workflow_cli};
 mod frontend;
 mod hosts;
 mod http;
@@ -14,6 +15,8 @@ mod keyboard;
 mod links;
 mod menu;
 mod paste;
+#[cfg(any(target_os = "macos", test))]
+mod trackpad;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -169,6 +172,7 @@ pub struct Desktop {
     #[cfg(not(target_os = "macos"))]
     menu: Mutex<Option<menu::Menu>>,
     menu_rows: Mutex<Vec<String>>,
+    menu_locale: Mutex<String>,
     menu_popups: AtomicU32,
     text_pastes: AtomicU32,
     tab_text_pastes: AtomicU32,
@@ -205,6 +209,7 @@ impl Desktop {
             #[cfg(not(target_os = "macos"))]
             menu: Mutex::new(None),
             menu_rows: Mutex::default(),
+            menu_locale: Mutex::new("en".into()),
             menu_popups: AtomicU32::new(0),
             text_pastes: AtomicU32::new(0),
             tab_text_pastes: AtomicU32::new(0),
@@ -234,7 +239,7 @@ pub fn deliver(app: &AppHandle, args: &[String], cwd: &Path) {
 
 /// Brings the main window to the front. By the window, not by its "webview window": with a browser tab open the
 /// window holds a second web view, and Tauri then has no webview window of that name.
-fn raise(app: &AppHandle) {
+pub(crate) fn raise(app: &AppHandle) {
     if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -249,6 +254,8 @@ pub fn start(app: &AppHandle) {
     install_menu(app);
     #[cfg(target_os = "macos")]
     keyboard::watch();
+    #[cfg(target_os = "macos")]
+    trackpad::watch(app);
     if desktop.bench {
         return;
     }
@@ -259,6 +266,8 @@ pub fn start(app: &AppHandle) {
             let _ = app.emit_to("main", CONTROL_EVENT, ());
         })
     };
+    #[cfg(unix)]
+    desktop.broker.attach_owner(app.clone());
     let user = control::user_id();
     match control::Server::start(control::address(&desktop.env.root, &desktop.env.temp, user), user, desktop.broker.clone(), announce) {
         Ok(server) => *desktop.control.lock().unwrap() = Some(server),
@@ -358,7 +367,7 @@ fn notice(app: &AppHandle, message: String) {
 /// Whether a web view shows the app's own page: the main window's or that of a tab popped out of it. A browser tab's
 /// page is one more web view of the same window (`preview-<window>-<id>`), and Tauri then no longer has a "webview
 /// window" to hand out for it, so nothing here asks for one.
-fn is_app_page(label: &str) -> bool {
+pub(crate) fn is_app_page(label: &str) -> bool {
     label == "main" || label.starts_with("pop-")
 }
 
@@ -395,7 +404,8 @@ fn install_menu(app: &AppHandle) {
 }
 
 fn apply_menu(app: &AppHandle, desktop: &Desktop, shown: &menu::Shown<'_>) -> tauri::Result<()> {
-    let built = menu::build(app, &menu::template(Platform::current(), shown))?;
+    let locale = desktop.menu_locale.lock().unwrap().clone();
+    let built = menu::build(app, &menu::template(Platform::current(), shown), &locale, shown.app)?;
     let rows = menu::rows(&built);
     #[cfg(target_os = "macos")]
     app.set_menu(built)?;
@@ -506,11 +516,10 @@ fn paste_text(desktop: &Desktop, page: &Webview) -> Result<(), String> {
     paste::edit(page, Edit::PasteAndMatchStyle)
 }
 
-/// Quits as the OS's own Quit does: while a turn runs, the page asks for the held key first.
+/// A menu click bypasses keyboard confirmation but still flushes drafts and layout.
 fn quit(app: &AppHandle) -> Result<(), String> {
-    let working = !app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty();
-    if working {
-        return app.emit_to("main", "quit", ()).map_err(|error| format!("Agent did not quit: {error}. A turn is still running."));
+    if app.get_webview("main").is_some() {
+        return app.emit_to("main", "quit-menu", ()).map_err(|error| format!("Agent did not quit: {error}"));
     }
     crate::window::exiting();
     app.exit(0);
@@ -637,6 +646,24 @@ pub async fn desktop_state(app: AppHandle, webview: Webview) -> Result<DesktopSt
         }
     })
     .await
+}
+
+/// The main window resolves the device preference, including changes to the system language.
+#[tauri::command]
+pub fn desktop_menu_locale(app: AppHandle, locale: String) -> Result<(), String> {
+    let locale = if menu::has_locale(&locale) { locale } else { "en".into() };
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let desktop = handle.state::<Desktop>();
+        let mut current = desktop.menu_locale.lock().unwrap();
+        if *current == locale {
+            return;
+        }
+        *current = locale;
+        drop(current);
+        install_menu(&handle);
+    })
+    .map_err(|error| format!("Could not update the application menu: {error}"))
 }
 
 /// Does what the menu item for `action` does, for the calling page.

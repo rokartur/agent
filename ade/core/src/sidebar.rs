@@ -151,7 +151,8 @@ type Rows = Vec<(SessionMeta, Status)>;
 /// the hidden projects and the archive when they are shown. `live` holds the status of each open session.
 pub fn groups(store: &Store, live: &HashMap<String, Status>, view: &View) -> Vec<Group> {
     let settings = store.settings(None);
-    let (mut added, mut added_hidden): (Vec<String>, Vec<String>) = store.projects().into_iter().map(|project| project.path).partition(|path| !settings.hidden_projects.contains(path));
+    let (mut added, mut added_hidden): (Vec<String>, Vec<String>) =
+        store.projects().into_iter().filter(|project| !crate::projects::is_archived(project)).map(|project| project.path).partition(|path| !settings.hidden_projects.contains(path));
     let filter = view.filter();
     let query = view.query.to_lowercase();
     if filter != Filter::default() || !query.is_empty() {
@@ -159,7 +160,12 @@ pub fn groups(store: &Store, live: &HashMap<String, Status>, view: &View) -> Vec
         (added, added_hidden) = (Vec::new(), Vec::new());
     }
     let (mut rows, mut drafts, mut hidden, mut archived) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for meta in store.sessions() {
+    let grouped = store.thread_groups_enabled();
+    for mut meta in store.sessions() {
+        // A managed session shown as a group member must also be removable independently.
+        if grouped && !meta.parent.is_empty() && meta.extra.get("sidebar").is_some_and(|view| view["group"].is_string() || view["groupRemoved"] == true) {
+            meta.parent.clear();
+        }
         // Side chats stay with their source. A legacy standalone conversation
         // without a source must still be reachable after migration.
         if meta.side && !meta.forked_from.is_empty() {
@@ -239,7 +245,7 @@ fn unfolded(rows: Rows, view: &View, root: &Path) -> Vec<Row> {
     let mut shown = Vec::new();
     for (meta, status) in rows {
         let nested = ids.contains(&meta.parent);
-        let quiet_crew = coordinators.contains(&meta.parent) && !view.crew_shown.contains(&meta.parent) && !matches!(status, Status::NeedsYou | Status::Failed);
+        let quiet_crew = !meta.archived && coordinators.contains(&meta.parent) && !view.crew_shown.contains(&meta.parent) && !matches!(status, Status::NeedsYou | Status::Failed);
         if nested && (view.folded.contains(&meta.parent) || quiet_crew) {
             continue;
         }
@@ -327,7 +333,7 @@ pub fn drop_on(store: &mut Store, dragged: &str, target: &str, section: Option<S
     if moved.id == target.id || (by_project && moved.project() != target.project()) {
         return Ok(());
     }
-    moved.order = Some(place(&target) - 1);
+    moved.order = Some(place(&target).saturating_sub(1));
     moved.section = section.unwrap_or(moved.section);
     store.save_session(moved)
 }
@@ -367,9 +373,25 @@ pub fn side_chats_of(store: &Store, ids: &[String]) -> Vec<SessionMeta> {
     result
 }
 
+/// Refuse the whole operation before changing even one row, including a side chat that would follow its owner.
+pub fn require_idle_children(store: &Store, ids: &[String]) -> Result<(), String> {
+    if ids.is_empty() || store.running().is_empty() {
+        return Ok(());
+    }
+    let mut parents: std::collections::HashSet<_> = ids.iter().cloned().collect();
+    parents.extend(side_chats_of(store, ids).into_iter().map(|m| m.id));
+    if store.running().iter().filter_map(|id| store.session(id)).any(|m| !m.parent.is_empty() && parents.contains(&m.parent)) {
+        return Err("Stop the running subagents or wait for them to finish first.".into());
+    }
+    Ok(())
+}
+
 /// Moves sessions to `section`, or each keeps its own on `None`, and in or out of the archive. Returns how each was,
 /// for `restore`.
 pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archived: bool) -> Result<Vec<Filed>, String> {
+    if archived {
+        require_idle_children(store, ids)?;
+    }
     let mut before = Vec::new();
     for id in ids {
         let Some(mut meta) = store.session(id) else { continue };
@@ -388,6 +410,7 @@ pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archive
 }
 
 pub fn restore(store: &mut Store, filed: &[Filed]) -> Result<(), String> {
+    require_idle_children(store, &filed.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
     for was in filed {
         let Some(mut meta) = store.session(&was.id) else { continue };
         (meta.section, meta.archived) = (was.section, was.archived);
@@ -459,7 +482,7 @@ pub fn checks(rollup: &serde_json::Value) -> String {
 }
 
 /// The sort key within a group: the place a drag gave, else newest first.
-fn place(meta: &SessionMeta) -> i64 {
+pub(crate) fn place(meta: &SessionMeta) -> i64 {
     meta.order.unwrap_or(-(meta.updated as i64))
 }
 
@@ -521,6 +544,38 @@ mod tests {
         SessionMeta { id: id.into(), cwd: cwd.into(), updated, title: id.into(), ..SessionMeta::default() }
     }
 
+    #[test]
+    fn project_archive_persists_without_rewriting_threads_or_overrides() {
+        use crate::projects::{add, is_archived, set_archived};
+        let sessions = [meta("live", "/repo", 2), SessionMeta { archived: true, ..meta("prior", "/repo", 1) }];
+        let mut store = store("archive-project", sessions.clone());
+        assert!(set_archived(&mut store, "/unknown", true).is_err());
+        assert!(set_archived(&mut store, "/repo", true).unwrap());
+        assert!(!set_archived(&mut store, "/repo", true).unwrap());
+        crate::projects::save(&mut store, "/repo", None, "Renamed").unwrap();
+        let mut reopened = Store::open(&store.root).unwrap();
+        assert!(is_archived(&reopened.project("/repo").unwrap()));
+        assert!(add(&mut reopened, "/repo").unwrap());
+        let project = reopened.project("/repo").unwrap();
+        assert!(!is_archived(&project));
+        assert_eq!(project.name, "Renamed");
+        for session in sessions {
+            assert_eq!(reopened.session(&session.id).unwrap().archived, session.archived);
+        }
+    }
+
+    #[test]
+    fn archive_rejects_the_whole_selection_while_a_child_runs() {
+        let mut store = store("busy-child", [meta("other", "/p", 1), meta("owner", "/p", 2), SessionMeta { parent: "owner".into(), ..meta("child", "/p", 3) }]);
+        let ids = ["other".into(), "owner".into()];
+        store.set_running("child", true);
+        assert!(file(&mut store, &ids, None, true).is_err());
+        assert!(!store.session("other").unwrap().archived);
+        assert!(!store.session("owner").unwrap().archived);
+        store.set_running("child", false);
+        file(&mut store, &ids, None, true).unwrap();
+    }
+
     fn shown(store: &Store, view: &View) -> Vec<(String, bool)> {
         groups(store, &HashMap::new(), view).into_iter().flat_map(|group| group.rows).map(|row| (row.id, row.nested)).collect()
     }
@@ -545,6 +600,92 @@ mod tests {
         assert_eq!(parent.children, 1);
         let folded = View { folded: vec!["parent".into()], ..View::default() };
         assert_eq!(shown(&store, &folded), [("other".to_string(), false), ("parent".to_string(), false)]);
+    }
+
+    #[test]
+    fn finishing_work_moves_only_the_loose_active_thread_above_manual_positions() {
+        let first = SessionMeta { order: Some(-500), ..meta("first", "/p", 1) };
+        let mut store = store("working-return", [first]);
+        let finish = |store: &mut Store, mut row: SessionMeta| {
+            row.working = true;
+            store.save_session(row.clone()).unwrap();
+            row.working = false;
+            store.save_session(row.clone()).unwrap();
+            store.session(&row.id).unwrap().order
+        };
+        assert_eq!(finish(&mut store, meta("done", "/p", 2)), Some(-501));
+        assert_eq!(finish(&mut store, SessionMeta { section: Section::Pinned, ..meta("pin", "/p", 3) }), None);
+        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
+        let mut grouped = meta("member", "/p", 4);
+        grouped.extra.insert("sidebar".into(), serde_json::json!({"group":"team"}));
+        assert_eq!(finish(&mut store, grouped), None);
+        let mut watch = SessionMeta { wake: Some(crate::wake::Wake::new(1)), ..meta("review", "/p", 5) };
+        store.save_session(watch.clone()).unwrap();
+        watch.wake = None;
+        store.save_session(watch).unwrap();
+        assert_eq!(store.session("review").unwrap().order, Some(-502));
+        store.set_key(None, &["sidebar", "sidebarWorkingShelfEnabled"], Some(false.into())).unwrap();
+        assert_eq!(finish(&mut store, meta("off", "/p", 6)), None);
+        assert_eq!(store.session("first").unwrap().order, Some(-500));
+    }
+
+    #[test]
+    fn managed_sessions_and_forks_join_once_and_leave_side_chats_alone() {
+        let mut store = store("auto-group", [meta("lead", "/p", 1)]);
+        let managed = |id| SessionMeta { parent: "lead".into(), ..meta(id, "/second", 2) };
+        let group = |store: &Store, id| store.session(id).unwrap().extra.get("sidebar").and_then(|view| view["group"].as_str()).map(str::to_owned);
+        store.save_session(managed("before")).unwrap();
+        assert_eq!(group(&store, "before"), None);
+        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
+        store.save_session(managed("child")).unwrap();
+        let initial = group(&store, "lead").unwrap();
+        assert_eq!(group(&store, "child").as_deref(), Some(initial.as_str()));
+        assert!(shown(&store, &View::default()).contains(&("child".to_owned(), false)));
+        assert_eq!(store.session("child").unwrap().parent, "lead");
+        let copy = |id, side| SessionMeta { forked_from: "lead".into(), side, ..meta(id, "/p", 3) };
+        store.save_session(copy("side", true)).unwrap();
+        assert_eq!(group(&store, "side"), None);
+        store.save_session(copy("fork", false)).unwrap();
+        assert_eq!(group(&store, "fork"), Some(initial.clone()));
+        let mut removed = store.session("child").unwrap();
+        removed.extra.insert("sidebar".into(), serde_json::json!({"groupRemoved":true}));
+        store.save_session(removed).unwrap();
+        store.save_session(managed("child")).unwrap();
+        assert_eq!(group(&store, "child"), None);
+        let mut lead = store.session("lead").unwrap();
+        lead.extra.insert("sidebar".into(), serde_json::json!({"groupRemoved":true}));
+        store.save_session(lead).unwrap();
+        store.save_session(managed("later")).unwrap();
+        assert_ne!(group(&store, "later"), Some(initial.clone()));
+        assert_eq!(group(&store, "later"), group(&store, "lead"));
+        assert_eq!(group(&store, "fork"), Some(initial));
+        assert_eq!(store.layers("").user["sidebar"]["threadGroups"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_conflicting_group_preference_rolls_back_both_session_records() {
+        let mut store = store("group-conflict", [meta("lead", "/p", 1)]);
+        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
+        let mut other = Store::open(&store.root).unwrap();
+        let changed = serde_json::json!([{"id":"other","name":"Elsewhere"}]);
+        other.set_key(None, &["sidebar", "threadGroups"], Some(changed.clone())).unwrap();
+        let fork = SessionMeta { forked_from: "lead".into(), ..meta("fork", "/p", 2) };
+        assert!(store.save_session(fork.clone()).is_err());
+        assert!(store.session("fork").is_none());
+        let mut reopened = Store::open(&store.root).unwrap();
+        assert!(reopened.session("fork").is_none());
+        assert!(!reopened.session("lead").unwrap().extra.contains_key("sidebar"));
+        reopened.save_session(fork).unwrap();
+        assert_eq!(reopened.layers("").user["sidebar"]["threadGroups"][0], changed[0]);
+    }
+
+    #[test]
+    fn archived_crew_members_remain_available_to_restore() {
+        let store =
+            store("archived-crew", [SessionMeta { archived: true, coordinator: true, ..meta("captain", "/p", 1) }, SessionMeta { archived: true, parent: "captain".into(), ..meta("quiet", "/p", 2) }]);
+        assert!(shown(&store, &View::default()).is_empty());
+        let archive = View { show_archived: true, ..View::default() };
+        assert_eq!(shown(&store, &archive), [("captain".to_string(), false), ("quiet".to_string(), true)]);
     }
 
     #[test]

@@ -1,8 +1,15 @@
 //! A window snap shot for the draft: a picture of one window from `screencapture`, and its text read through the
 //! accessibility API.
 
+#[cfg(target_os = "macos")]
+mod flash;
+#[cfg(target_os = "macos")]
+pub use flash::flash;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Accessibility nodes read from one window at most, so a huge web page or table cannot stall the snap shot.
 #[cfg(target_os = "macos")]
@@ -27,12 +34,67 @@ impl Window {
 /// Writes `<stem>.png` and `<stem>.md` in `dir`: the window's picture and its text. Returns the files to attach; the
 /// note goes alone when the picture fails, as it does without the Screen Recording permission.
 pub fn take(window: &Window, dir: &Path, stem: &str) -> Result<Vec<PathBuf>, String> {
+    take_with_accessibility(window, dir, stem, true)
+}
+
+/// When accessibility is off, do not query another process or ask for permission.
+pub fn take_with_accessibility(window: &Window, dir: &Path, stem: &str, include: bool) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
     let (shot, note) = (dir.join(format!("{stem}.png")), dir.join(format!("{stem}.md")));
-    let lines = text(window);
-    std::fs::write(&note, note_text(window, &lines)).map_err(|error| format!("Cannot write {}: {error}", note.display()))?;
-    let captured = Command::new("screencapture").args(["-x", "-o", &format!("-l{}", window.id)]).arg(&shot).status().is_ok_and(|status| status.success());
-    Ok(if captured && shot.exists() { vec![shot, note] } else { vec![note] })
+    let captured = Command::new("screencapture").args(["-x", "-o", &format!("-l{}", window.id)]).arg(&shot).status().is_ok_and(|status| status.success()) && shot.exists();
+    let body = if include {
+        let Some(body) = bounded_text(window) else {
+            if captured {
+                return Ok(vec![shot]);
+            }
+            return Err("The window did not respond and Screen Recording did not return a picture.".into());
+        };
+        body
+    } else {
+        label_only(window)
+    };
+    std::fs::write(&note, body).map_err(|error| format!("Cannot write {}: {error}", note.display()))?;
+    Ok(if captured { vec![shot, note] } else { vec![note] })
+}
+
+/// Avoid accumulating workers when an application stops answering accessibility requests.
+fn bounded_text(window: &Window) -> Option<String> {
+    static READING: AtomicBool = AtomicBool::new(false);
+    let source = window.clone();
+    let note = bounded_read(&READING, Duration::from_millis(650), move || note_text(&source, &text(&source)))?;
+    // Recheck identity after the AX traversal. Do not mix text and a picture across a tab switch.
+    if cfg!(target_os = "macos") && !windows().contains(window) {
+        return None;
+    }
+    Some(note)
+}
+
+fn bounded_read(reading: &'static AtomicBool, timeout: Duration, read: impl FnOnce() -> String + Send + 'static) -> Option<String> {
+    // The worker, not the waiting caller, owns the slot until the request really ends.
+    struct Slot(&'static AtomicBool);
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    if reading.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let slot = Slot(reading);
+    let (send, recv) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("snapshot-accessibility".into())
+        .spawn(move || {
+            let result = read();
+            drop(slot);
+            let _ = send.send(result);
+        })
+        .ok()?;
+    recv.recv_timeout(timeout).ok()
+}
+
+pub fn label_only(window: &Window) -> String {
+    format!("Snap shot of the window {}.\n", window.label())
 }
 
 fn note_text(window: &Window, lines: &Option<Vec<String>>) -> String {
@@ -156,6 +218,27 @@ fn children(element: &objc2_application_services::AXUIElement, name: &str) -> Ve
 #[cfg(test)]
 mod tests {
     use super::{Window, note_text};
+
+    #[test]
+    fn slow_accessibility_does_not_queue_another_read_or_use_a_late_note() {
+        use super::{AtomicBool, Duration, Ordering, bounded_read};
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (release, wait) = std::sync::mpsc::channel();
+        let first = bounded_read(&BUSY, Duration::from_millis(10), move || {
+            let _ = wait.recv();
+            "late note".to_string()
+        });
+        assert!(first.is_none());
+        assert!(BUSY.load(Ordering::Acquire));
+        assert_eq!(bounded_read(&BUSY, Duration::from_secs(2), || "overlap".to_string()), None);
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while BUSY.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(bounded_read(&BUSY, Duration::from_secs(2), || "fresh".to_string()).as_deref(), Some("fresh"));
+    }
 
     #[test]
     fn a_note_names_the_window_and_says_why_it_has_no_text() {

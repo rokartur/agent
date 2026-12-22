@@ -87,6 +87,7 @@ impl Provider {
                 "create",
             ],
             Provider::Gitlab => vec!["list", "read", "merge", "auto_merge", "close", "reopen", "draft", "edit", "review", "issues", "issue_write", "publish", "create"],
+            Provider::Forgejo => vec!["list", "read", "issues", "issue_write"],
             _ => Vec::new(),
         }
     }
@@ -282,6 +283,10 @@ pub fn cli_for(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> Result<Cli, S
             // `gh` no longer holds the login: its active one answers, as the fall-through rule says.
             None => Ok(cli.clone()),
         },
+        Credential::Active if remote.host == "github.com" => Ok(match super::github_app::token()? {
+            Some(token) => cli.with_env(variable, token),
+            None => cli.clone(),
+        }),
         Credential::Env(_) | Credential::Active => Ok(cli.clone()),
     }
 }

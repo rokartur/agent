@@ -3,6 +3,7 @@
 
 use std::sync::Mutex;
 
+use ade_core::store::{NotificationMode, Notifications, Store};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window};
 use tauri_plugin_notification::NotificationExt;
@@ -23,7 +24,7 @@ pub enum Opened {
     /// A directory a launch named, as an absolute path.
     Project { dir: String },
     /// A click on the notification of this session; the page finds where it shows at click time.
-    Session { session: u32 },
+    Session { session: String },
 }
 
 pub struct Inbox(Mutex<Vec<Opened>>);
@@ -49,9 +50,11 @@ pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
 pub fn on_notification_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
     let handle = app.clone();
     app.notification().on_action(move |performed| {
-        let session = performed.notification().map(|notification| notification.id());
-        if let Some(session) = session.filter(|_| performed.action_id() == "tap").and_then(|id| u32::try_from(id).ok()) {
-            deliver(&handle, vec![Opened::Session { session }]);
+        if performed.action_id() == "tap"
+            && let Some(notification) = performed.notification()
+            && let Some(session) = notification.extra().get("session").and_then(|value| value.as_str())
+        {
+            deliver(&handle, vec![Opened::Session { session: session.to_owned() }]);
         }
     })
 }
@@ -87,14 +90,73 @@ pub async fn snapshot_window(id: u32) -> Result<Vec<(String, String)>, String> {
     .map_err(|error| error.to_string())?
 }
 
-/// Posts a system notification for `session` and plays `sound`: a system sound's name or a file's path, "" for none.
-/// The page decides when, from the session's attention and the notification settings.
+#[derive(Debug, PartialEq)]
+struct Delivery<'a> {
+    system: bool,
+    sound: Option<&'a str>,
+    toast: bool,
+}
+
+fn delivery<'a>(prefs: &'a Notifications, project: &str, needs_you: bool) -> Option<Delivery<'a>> {
+    let (enabled, sound) = if needs_you { (prefs.needs_you, &prefs.needs_you_sound) } else { (prefs.finished, &prefs.finished_sound) };
+    if !enabled || prefs.muted_projects.iter().any(|muted| muted == project) {
+        return None;
+    }
+    let system = matches!(prefs.notification_mode, NotificationMode::Notifications | NotificationMode::NotificationsAndSound);
+    let audible = matches!(prefs.notification_mode, NotificationMode::Sound | NotificationMode::NotificationsAndSound);
+    Some(Delivery { system, sound: (audible && !sound.is_empty()).then_some(sound.as_str()), toast: prefs.in_app_notifications_enabled })
+}
+
+/// Background messages share the finished notification channel. The title and
+/// click destination always come from our local session, never from the model.
+pub(crate) fn push_notification(app: &AppHandle, id: &str, text: &str) {
+    let title = {
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        let Some(meta) = store.session(id).filter(|m| !m.archived && !m.private && m.remote_host().is_none()) else { return };
+        let preferences = store.settings(Some(meta.project())).notifications;
+        if !delivery(&preferences, meta.project(), false).is_some_and(|plan| plan.system) {
+            return;
+        }
+        ade_core::sidebar::title(&meta)
+    };
+    if let Err(error) = app.notification().builder().title(title).body(text.to_owned()).extra("session", id.to_owned()).show() {
+        eprintln!("Could not post a model notification: {error}");
+    }
+}
+
+/// The renderer supplies only the session and category. Resolve its current title, project and sound here.
 #[tauri::command]
-pub fn notify(app: AppHandle, session: u32, title: String, body: String, sound: String) -> Result<(), String> {
-    let id = i32::try_from(session).map_err(|error| error.to_string())?;
-    app.notification().builder().id(id).title(title).body(body).show().map_err(|error| error.to_string())?;
-    ade_core::sound::play(&sound);
-    Ok(())
+pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, String> {
+    let sessions = app.state::<crate::ipc::Sessions>();
+    if sessions.is_shown(&session) {
+        return Ok(false);
+    }
+    let (meta, preferences) = {
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        let Some(meta) = store.session(&session).filter(|meta| !meta.archived && !meta.private) else { return Ok(false) };
+        let prefs = store.settings(Some(meta.project())).notifications;
+        (meta, prefs)
+    };
+    let Some(plan) = delivery(&preferences, meta.project(), needs_you) else { return Ok(false) };
+    if let Some(sound) = plan.sound {
+        ade_core::sound::play(sound);
+    }
+    if plan.system {
+        let body = if needs_you {
+            "Needs you"
+        } else if meta.failed {
+            "Failed"
+        } else {
+            "Finished"
+        };
+        let title = ade_core::sidebar::title(&meta);
+        if let Err(error) = app.notification().builder().title(title).body(body).extra("session", session).show() {
+            eprintln!("Could not post a session notification: {error}");
+        }
+    }
+    Ok(plan.toast)
 }
 
 /// The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one
@@ -139,5 +201,33 @@ mod tests {
         let args = ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "agent://settings", "project", absolute].map(String::from);
         let folders = crate::desktop::projects(&args, std::path::Path::new(cwd));
         assert_eq!(folders, vec![Opened::Project { dir: joined.into() }, Opened::Project { dir: absolute.into() }]);
+    }
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+
+    #[test]
+    fn notification_channels_are_independent_and_muting_wins() {
+        let mut prefs = Notifications { finished_sound: "Glass".into(), needs_you_sound: "Funk".into(), ..Notifications::default() };
+        for (mode, system, audio) in
+            [(NotificationMode::Off, false, false), (NotificationMode::Sound, false, true), (NotificationMode::Notifications, true, false), (NotificationMode::NotificationsAndSound, true, true)]
+        {
+            prefs.notification_mode = mode;
+            for toast in [true, false] {
+                prefs.in_app_notifications_enabled = toast;
+                for (needs, sound) in [(true, "Funk"), (false, "Glass")] {
+                    assert_eq!(delivery(&prefs, "app", needs), Some(Delivery { system, sound: audio.then_some(sound), toast }));
+                }
+            }
+        }
+        prefs.muted_projects.push("app".into());
+        assert_eq!(delivery(&prefs, "app", false), None);
+        assert_eq!(delivery(&prefs, "app", true), None);
+        prefs.finished = false;
+        assert_eq!(delivery(&prefs, "other", false), None);
+        prefs.needs_you_sound.clear();
+        assert_eq!(delivery(&prefs, "other", true).unwrap().sound, None);
     }
 }

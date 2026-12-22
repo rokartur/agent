@@ -618,23 +618,38 @@ fn build_trace(turns: &[Turn], input: &TraceInput) -> FeedbackTrace {
     }
 }
 
-/// The store of reports and cards: one private file, replaced whole on every change.
+/// Only saved reports and their cards belong in the private file. Pending previews,
+/// including the optional conversation, live only for this process.
 pub struct Feedback {
     path: PathBuf,
     /// Held from a change's read to its write, so a limit is counted and kept in one step.
-    lock: Mutex<()>,
+    unsaved: Mutex<Vec<FeedbackRequest>>,
 }
 
 impl Feedback {
     pub fn new(root: &Path) -> Feedback {
-        Feedback { path: reports_path(root), lock: Mutex::new(()) }
+        Feedback { path: reports_path(root), unsaved: Mutex::new(Vec::new()) }
     }
 
     fn load(&self) -> Result<Stored, String> {
         Ok(ade_core::store::read_json::<Stored>(&self.path)?.unwrap_or_default())
     }
 
-    fn save(&self, stored: &mut Stored) -> Result<(), String> {
+    fn with_cards(&self, unsaved: &mut Vec<FeedbackRequest>) -> Result<Stored, String> {
+        let mut stored = self.load()?;
+        // Older versions also kept previews on disk. Move them into this
+        // process once, without losing the user's opportunity to answer.
+        if stored.requests.iter().any(|card| card.status != FeedbackStatus::Saved) {
+            let legacy = Self::take_unsaved(&mut stored);
+            self.write(&stored)?;
+            unsaved.extend(legacy);
+        }
+        stored.requests.extend_from_slice(unsaved);
+        stored.requests.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        Ok(stored)
+    }
+
+    fn save(&self, stored: &mut Stored, unsaved: &mut Vec<FeedbackRequest>, persist: bool) -> Result<(), String> {
         stored.version = 1;
         let extra = stored.reports.len().saturating_sub(MAX_REPORTS);
         drop(stored.reports.drain(..extra));
@@ -643,6 +658,29 @@ impl Feedback {
             let oldest = stored.requests.iter().position(|request| request.status != FeedbackStatus::Pending).unwrap_or(0);
             stored.requests.remove(oldest);
         }
+        let volatile = Self::take_unsaved(stored);
+        if persist {
+            self.write(stored)?;
+        }
+        // On a failed write the original pending card is still available for retry.
+        *unsaved = volatile;
+        Ok(())
+    }
+
+    fn take_unsaved(stored: &mut Stored) -> Vec<FeedbackRequest> {
+        let mut volatile = Vec::new();
+        stored.requests.retain(|card| {
+            if card.status == FeedbackStatus::Saved {
+                true
+            } else {
+                volatile.push(card.clone());
+                false
+            }
+        });
+        volatile
+    }
+
+    fn write(&self, stored: &Stored) -> Result<(), String> {
         files::private_dir(self.path.parent().unwrap_or(Path::new(".")))?;
         let bytes = serde_json::to_vec_pretty(stored).map_err(|error| error.to_string())?;
         files::write_private(&self.path, &bytes)
@@ -698,8 +736,8 @@ impl Feedback {
             eprintln!("ade: agent feedback was not saved: {error}");
             NOT_SAVED.to_string()
         };
-        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut stored = self.load().map_err(failed)?;
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stored = self.with_cards(&mut unsaved).map_err(failed)?;
         if !call.user_requested {
             match turn {
                 Some((thread, seq)) => {
@@ -731,7 +769,7 @@ impl Feedback {
                 source: input.source,
             };
             stored.reports.push(report.clone());
-            self.save(&mut stored).map_err(failed)?;
+            self.save(&mut stored, &mut unsaved, true).map_err(failed)?;
             return Ok(Outcome::Saved(report));
         }
         let Some((thread, seq)) = turn else { return Err(NO_TURN.into()) };
@@ -752,14 +790,14 @@ impl Feedback {
             answered_at: None,
         };
         stored.requests.push(request.clone());
-        self.save(&mut stored).map_err(failed)?;
+        self.save(&mut stored, &mut unsaved, false).map_err(failed)?;
         Ok(Outcome::AwaitingApproval(request))
     }
 
     /// The user's answer to a card. Save keeps what the card shows; either answer closes it, once.
     pub fn answer(&self, env: &Env, layers: &Layers, id: &str, answer: FeedbackAnswer, include_conversation: bool, now_ms: u64) -> Result<Answered, String> {
-        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut stored = self.load().map_err(|error| format!("Could not load the feedback report: {error}. Nothing was changed."))?;
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut stored = self.with_cards(&mut unsaved).map_err(|error| format!("Could not load the feedback report: {error}. Nothing was changed."))?;
         let Some(index) = stored.requests.iter().position(|request| request.id == id) else { return Err("This feedback report no longer exists.".into()) };
         let request = &mut stored.requests[index];
         if request.status != FeedbackStatus::Pending {
@@ -801,13 +839,14 @@ impl Feedback {
             }
         }
         let request = stored.requests[index].clone();
-        self.save(&mut stored).map_err(|error| format!("Could not record your answer: {error}"))?;
+        self.save(&mut stored, &mut unsaved, request.status == FeedbackStatus::Saved).map_err(|error| format!("Could not record your answer: {error}"))?;
         Ok(Answered { request, refused })
     }
 
     /// The cards of `thread`, or every card, oldest first.
     pub fn requests(&self, thread: Option<&str>) -> Result<Vec<FeedbackRequest>, String> {
-        Ok(self.load()?.requests.into_iter().filter(|request| thread.is_none_or(|thread| request.thread == thread)).collect())
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(self.with_cards(&mut unsaved)?.requests.into_iter().filter(|request| thread.is_none_or(|thread| request.thread == thread)).collect())
     }
 
     /// The newest saved reports, newest first.
@@ -1039,6 +1078,8 @@ mod tests {
         assert_eq!(fixture.feedback.requests(Some("thread-1")).unwrap(), std::slice::from_ref(&card));
         assert_eq!(fixture.feedback.requests(Some("thread-2")).unwrap(), []);
         assert_eq!(fixture.feedback.requests(None).unwrap(), [card]);
+        assert!(!reports_path(&fixture.root).exists());
+        assert!(Feedback::new(&fixture.root).requests(None).unwrap().is_empty());
     }
 
     #[test]
@@ -1071,6 +1112,35 @@ mod tests {
     }
 
     #[test]
+    fn pending_conversations_stay_in_memory_even_when_another_report_is_saved() {
+        let fixture = Fixture::new("feedback-memory");
+        let records = one_turn();
+        let card = fixture.card(&auto(), call(true), &records);
+        fixture.submit(&auto(), call(false), Some("thread-1"), &records).unwrap();
+        assert!(!fixture.file().contains("please list the thread"));
+        assert!(!fixture.file().contains(&card.id));
+        assert_eq!(fixture.feedback.requests(None).unwrap(), [card]);
+        let reopened = Feedback::new(&fixture.root);
+        assert!(reopened.requests(None).unwrap().is_empty());
+        assert_eq!(reopened.reports(LIST_LIMIT).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn older_pending_cards_leave_disk_on_first_read_and_can_still_be_answered() {
+        let fixture = Fixture::new("feedback-legacy");
+        let layers = layers(json!({}));
+        let card = fixture.card(&layers, call(true), &one_turn());
+        fixture.feedback.write(&Stored { version: 1, requests: vec![card.clone()], reports: vec![] }).unwrap();
+        let reopened = Feedback::new(&fixture.root);
+        assert_eq!(reopened.requests(None).unwrap(), std::slice::from_ref(&card));
+        assert!(!fixture.file().contains("please list the thread"));
+        assert_eq!(reopened.requests(None).unwrap().len(), 1);
+        reopened.answer(&fixture.env, &layers, &card.id, FeedbackAnswer::Save, false, 6_000_000).unwrap();
+        assert!(!fixture.file().contains("please list the thread"));
+        assert_eq!(Feedback::new(&fixture.root).requests(None).unwrap()[0].status, FeedbackStatus::Saved);
+    }
+
+    #[test]
     fn declining_saves_nothing_and_a_card_is_answered_once() {
         let fixture = Fixture::new("feedback-decline");
         let (records, layers) = (one_turn(), layers(json!({})));
@@ -1078,6 +1148,7 @@ mod tests {
         let settled = fixture.feedback.answer(&fixture.env, &layers, &card.id, FeedbackAnswer::Decline, true, 6_000_000).unwrap();
         assert_eq!((settled.request.status, settled.refused, settled.request.conversation_trace.is_none()), (FeedbackStatus::Declined, None, true));
         assert_eq!(settled.request.preview, card.preview, "a declined card keeps only the outline");
+        assert!(!reports_path(&fixture.root).exists());
         assert_eq!(fixture.feedback.reports(LIST_LIMIT).unwrap(), []);
         assert!(!fixture.file().contains("please list the thread"));
         for answer in [FeedbackAnswer::Save, FeedbackAnswer::Decline] {
@@ -1474,8 +1545,10 @@ mod tests {
                 .map(|index| FeedbackRequest { id: format!("card-{index}"), status: if index % 2 == 0 { FeedbackStatus::Declined } else { FeedbackStatus::Pending }, ..card.clone() })
                 .collect(),
         };
-        fixture.feedback.save(&mut stored).unwrap();
-        let kept = fixture.feedback.load().unwrap();
+        let mut unsaved = Vec::new();
+        fixture.feedback.save(&mut stored, &mut unsaved, true).unwrap();
+        assert!(fixture.feedback.load().unwrap().requests.is_empty());
+        let kept = fixture.feedback.with_cards(&mut unsaved).unwrap();
         assert_eq!((kept.reports.len(), kept.reports[0].id.as_str(), kept.reports[MAX_REPORTS - 1].id.as_str()), (MAX_REPORTS, "report-5", "report-1004"));
         assert_eq!((kept.requests.len(), kept.requests[0].id.as_str(), kept.requests[1].id.as_str()), (MAX_REQUESTS, "card-1", "card-3"), "the three oldest answered cards went");
         assert_eq!(fixture.feedback.reports(LIST_LIMIT).unwrap().len(), LIST_LIMIT);

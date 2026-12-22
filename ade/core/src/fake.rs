@@ -15,6 +15,24 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+/// Benchmarks must not reuse a previous store, even if the OS recycles a PID.
+/// Keep the guard until the window exits so its children share the same home.
+pub fn bench_home() -> tempfile::TempDir {
+    tempfile::Builder::new().prefix("ade-bench-").tempdir().expect("a private benchmark directory")
+}
+
+#[test]
+fn benchmark_homes_are_distinct_and_leave_other_runs_alone() {
+    let a = bench_home();
+    let marker = a.path().join("marker");
+    std::fs::write(&marker, b"existing").unwrap();
+    let b = bench_home();
+    assert_ne!(a.path(), b.path());
+    assert!(!b.path().join("marker").exists());
+    drop(b);
+    assert_eq!(std::fs::read(marker).unwrap(), b"existing");
+}
+
 pub fn run() {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let cancelled = Arc::new(AtomicBool::new(false));

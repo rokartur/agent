@@ -75,11 +75,32 @@ impl Held {
 /// What must outlive a restart besides the tasks and runs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
+    #[serde(default)]
+    pub workflow_store: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub signals: Vec<Signal>,
     /// Per task, the hash of each duplicate key seen and when it may be forgotten.
     #[serde(default)]
     pub seen: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Each approved tracker keeps only the last ten minutes of successful polling.
+    #[serde(default)]
+    pub trackers: BTreeMap<String, TrackerCursor>,
     #[serde(default)]
     pub held: Vec<Held>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrackerCursor {
+    pub after: u64,
+    pub delivered: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Signal {
+    pub workflow: String,
+    pub channel: String,
+    pub payload: Value,
+    pub expires: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -219,7 +240,7 @@ impl Files {
 }
 
 /// Writes `text` to `path` through a temporary sibling and a rename, so a crash leaves the old file or the new one.
-pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
+pub fn write_text(path: &Path, text: &str, replace: bool) -> Result<(), String> {
     use std::io::Write as _;
     let failed = |error: std::io::Error| format!("Cannot save {}: {error}. The file on disk is unchanged. Check disk space and permissions, then save again.", path.display());
     let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -232,7 +253,15 @@ pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let written = options.open(&temporary).and_then(|mut file| file.write_all(text.as_bytes()).and_then(|_| file.sync_all())).and_then(|_| std::fs::rename(&temporary, path));
+    let written = options.open(&temporary).and_then(|mut file| file.write_all(text.as_bytes()).and_then(|_| file.sync_all())).and_then(|_| {
+        if replace {
+            return std::fs::rename(&temporary, path);
+        }
+        // Atomic create-if-absent, even when another editor saved after our existence check.
+        std::fs::hard_link(&temporary, path)?;
+        let _ = std::fs::remove_file(&temporary);
+        Ok(())
+    });
     if let Err(error) = written {
         let _ = std::fs::remove_file(&temporary);
         return Err(failed(error));

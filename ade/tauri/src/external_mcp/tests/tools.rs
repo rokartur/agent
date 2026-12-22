@@ -48,6 +48,7 @@ fn the_tools_listed_follow_what_the_client_was_paired_for() {
     assert_eq!(
         read,
         [
+            "agent_theme_read",
             "agent_thread_list",
             "agent_thread_read",
             "agent_thread_search",
@@ -710,7 +711,7 @@ fn an_action_the_table_keeps_from_outside_apps_is_refused_while_reading_still_wo
 fn settings_mark_a_tool_as_offered_only_when_client_access_lets_an_outside_app_call_it() {
     let bench = bench();
     let all = bench.shared.view_with(NOW, &|_| true);
-    assert_eq!(all.tools.len(), 23);
+    assert_eq!(all.tools.len(), 25);
     assert!(all.tools.iter().all(|tool| tool.offered && !tool.limited));
     let narrowed = bench.shared.view_with(NOW, &|method| !["send_prompt", "answer", "add_project"].contains(&method));
     let offered = |name: &str| narrowed.tools.iter().find(|tool| tool.name == name).unwrap_or_else(|| panic!("{name} is not in the list")).offered;
@@ -728,7 +729,7 @@ fn settings_mark_a_tool_as_offered_only_when_client_access_lets_an_outside_app_c
     let plain = bench.shared.view_with(NOW, &|method| !method.contains("widget"));
     let widgets: Vec<(&str, &str, bool)> = plain.tools.iter().filter(|tool| tool.name.contains("widget")).map(|tool| (tool.name.as_str(), tool.scope.as_str(), tool.offered)).collect();
     assert_eq!(widgets, [("agent_widget_list", "orchestration:read", false), ("agent_widget_set", "orchestration:operate", false), ("agent_widget_delete", "orchestration:operate", false)]);
-    assert_eq!(plain.tools.iter().filter(|tool| tool.offered).count(), 20);
+    assert_eq!(plain.tools.iter().filter(|tool| tool.offered).count(), 22);
 }
 
 /// The three Home Screen widget methods, as client access's table has them for an outside app once the owner turned

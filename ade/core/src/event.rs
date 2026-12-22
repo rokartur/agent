@@ -32,6 +32,19 @@ pub enum Event {
     OpenPage {
         url: String,
     },
+    /// Private, transient request offered to the window that initiated this turn.
+    MoveProposal {
+        state: String,
+    },
+    /// One-shot model notification from the unrestricted local session. Never replay.
+    Push {
+        text: String,
+    },
+    /// Active time reported by the CLI, including earlier turns restored from disk.
+    TurnTiming {
+        elapsed_ms: u64,
+        session_ms: u64,
+    },
     /// Full replacement for the live plugin footer and account labels of an
     /// unrestricted local CLI. The window keeps it out of persisted records.
     PluginStatus {
@@ -130,6 +143,8 @@ pub enum Event {
     Commands {
         #[serde(default)]
         commands: Vec<Command>,
+        #[serde(default)]
+        transcript: Option<TranscriptPreferences>,
     },
     /// The account's usage limits, where the protocol reports them: Codex's `account/rateLimits/updated`, Claude Code's
     /// `_claude/rateLimit` in `usage_update`.
@@ -404,6 +419,16 @@ pub struct PluginAccountLabel {
     pub label: String,
 }
 
+/// Only display preferences from Agent's control snapshot. Older hosts omit the entire snapshot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct TranscriptPreferences {
+    pub scroll_lines: u32,
+    pub expand_tools: bool,
+    pub expand_thinking: bool,
+    pub copy_on_select: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Command {
@@ -479,6 +504,9 @@ fn mode_rank(mode: &str) -> Option<u8> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Choice {
+    /// Only present when a model and its provider both accept native audio input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_input: Option<bool>,
     #[serde(default)]
     pub value: String,
     #[serde(default)]
@@ -572,13 +600,57 @@ pub fn retire(mut records: Vec<Record>) -> Vec<Record> {
             _ => None,
         })
         .collect();
-    records.retain(|record| !matches!(record.event, Event::PluginStatus { .. } | Event::OpenPage { .. }) && !ranges.iter().any(|(from, to)| (*from..*to).contains(&record.seq)));
+    records.retain(|record| {
+        !matches!(record.event, Event::PluginStatus { .. } | Event::Push { .. } | Event::MoveProposal { .. } | Event::OpenPage { .. })
+            && !ranges.iter().any(|(from, to)| (*from..*to).contains(&record.seq))
+    });
     records
 }
 
 /// The conversation in `events` as plain text for a new agent session, newest kept: at most `budget` bytes.
 pub fn history<'a>(events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
     excerpt("Earlier in this conversation, with another agent session:\n\n", events, budget)
+}
+
+/// Portable handoffs reserve room for the original request when older history has to be omitted.
+pub fn portable_history<'a>(id: &str, events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
+    let mut turns = transcript_rows(events, true);
+    let budget = budget.min(64_000);
+    let header = "Earlier in this conversation, with another agent session:\n\n";
+    let size = turns.iter().map(|turn| turn.len() + 2).sum::<usize>() + header.len();
+    let mut prefix = String::new();
+    if size > budget
+        && let Some(at) = turns.iter().position(|row| row.starts_with("User: "))
+    {
+        let first = &turns[at]["User: ".len()..];
+        let end = floor_char_boundary(first, first.len().min(budget / 4));
+        let note = format!("Original request: {}{}\n\nEarlier messages omitted. See saved thread {id}.\n\n", &first[..end], if end < first.len() { "…" } else { "" });
+        if note.len() + header.len() + 2 < budget && turns.len() > 1 {
+            prefix = note;
+            turns.remove(at);
+        }
+    }
+    let recent = fit_rows(header, &turns, budget - prefix.len());
+    prefix + &recent
+}
+
+#[cfg(test)]
+#[test]
+fn portable_history_prioritizes_the_request_and_recent_partial_output() {
+    let turns: Vec<_> = (0..100)
+        .flat_map(|i| [Event::User { text: format!("request {i}"), attachments: vec!["private.zip".into()] }, Event::Thought { text: "internal".into() }, Event::AgentText { text: "ł".repeat(1000) }])
+        .collect();
+    let saved = portable_history("thread-1", &turns, 16_000);
+    assert!((14_000..=16_000).contains(&saved.len()));
+    assert!(saved.contains("request 0") && saved.contains("request 99") && saved.contains("thread-1"));
+    assert!(!saved.contains("internal") && !saved.contains("private.zip"));
+    assert_eq!(portable_history("thread-1", &turns[..3], 16_000), history(&turns[..3], 16_000));
+    let chunks: Vec<_> = (0..200).map(|_| Event::AgentText { text: "x".into() }).collect();
+    let short = portable_history("thread-1", std::iter::once(&turns[0]).chain(&chunks), 1024);
+    assert!(!short.contains("omitted"));
+    let tool: Event = serde_json::from_value(serde_json::json!({"type":"tool_update","title":"Build","status":"failed","output":"internal details"})).unwrap();
+    let outcome = portable_history("thread-1", [&tool], 1024);
+    assert!(outcome.contains("Build (failed)") && !outcome.contains("internal details"));
 }
 
 /// The coordinator's tasks to start now, name and prompt: not started yet, each task they wait on reported.
@@ -611,6 +683,10 @@ pub fn transcript<'a>(title: &str, id: &str, events: impl IntoIterator<Item = &'
 }
 
 fn excerpt<'a>(header: &str, events: impl IntoIterator<Item = &'a Event>, budget: usize) -> String {
+    fit_rows(header, &transcript_rows(events, false), budget)
+}
+
+fn transcript_rows<'a>(events: impl IntoIterator<Item = &'a Event>, portable: bool) -> Vec<String> {
     let mut turns: Vec<String> = Vec::new();
     for event in events {
         match event {
@@ -619,11 +695,17 @@ fn excerpt<'a>(header: &str, events: impl IntoIterator<Item = &'a Event>, budget
                 Some(last) if last.starts_with("Agent: ") => last.push_str(text),
                 _ => turns.push(format!("Agent: {text}")),
             },
+            Event::ToolCall { title, status, .. } if portable && !status.is_empty() => turns.push(format!("Tool: {title} ({status})")),
             Event::ToolCall { title, .. } => turns.push(format!("Tool: {title}")),
+            Event::ToolUpdate { status: Some(status), title, .. } if portable && !status.is_empty() => turns.push(format!("Tool: {} ({status})", title.as_deref().unwrap_or("result"))),
             Event::Report { title, text, .. } => turns.push(format!("Report from {title}: {text}")),
             _ => {}
         }
     }
+    turns
+}
+
+fn fit_rows(header: &str, turns: &[String], budget: usize) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut used = header.len();
     for turn in turns.iter().rev() {
@@ -699,11 +781,12 @@ mod tests {
         let events = [
             Event::PluginStatus { plugins: vec![PluginStatus { plugin: "balances".into(), ..PluginStatus::default() }] },
             Event::OpenPage { url: "https://example.test/temporary".into() },
+            Event::Push { text: "temporary".into() },
             Event::AgentText { text: "saved".into() },
         ];
         let visible = retire(events.into_iter().enumerate().map(|(i, event)| Record { seq: i as u64, at: 1, event }).collect());
         assert_eq!(visible.len(), 1);
-        assert!(matches!(visible[0], Record { seq: 2, event: Event::AgentText { .. }, .. }));
+        assert!(matches!(visible[0], Record { seq: 3, event: Event::AgentText { .. }, .. }));
     }
 
     #[test]

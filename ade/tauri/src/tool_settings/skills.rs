@@ -83,6 +83,7 @@ pub struct Skill {
 
 /// The settings the skill rules read.
 pub struct Rules {
+    pub disabled_plugins: Vec<String>,
     pub disabled: Vec<String>,
     pub profiles: Vec<(String, Vec<String>)>,
     pub active: Vec<String>,
@@ -94,6 +95,7 @@ impl Rules {
     pub fn of(settings: &Value) -> Rules {
         let level = |key: &str, levels: &[&str], default: &str| settings[key].as_str().filter(|value| levels.contains(value)).unwrap_or(default).to_string();
         Rules {
+            disabled_plugins: files::strings(&settings["disabled_plugins"]),
             disabled: files::strings(&settings["disabled_skills"]),
             profiles: settings["skill_profiles"].as_object().into_iter().flatten().map(|(name, entries)| (name.clone(), files::strings(entries))).collect(),
             active: files::strings(&settings["active_profiles"]),
@@ -209,9 +211,23 @@ fn skill_dirs(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules)
 pub fn load(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules) -> Vec<Skill> {
     let mut found: Vec<Skill> = Vec::new();
     let mut seen = HashSet::new();
-    for (dir, global) in skill_dirs(home, project, trusted, rules) {
+    let mut roots = skill_dirs(home, project, trusted, rules);
+    if rules.agents() {
+        let plugins = home.join(".agents/plugins");
+        let mut names: Vec<_> = std::fs::read_dir(&plugins)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| super::plugins::check_name(name).is_ok() && !rules.disabled_plugins.contains(name))
+            .collect();
+        names.sort();
+        roots.extend(names.into_iter().map(|name| (plugins.join(name), true)));
+    }
+    for (dir, global) in roots {
         let mut paths = Vec::new();
-        collect(&dir.join("skills"), true, &mut paths);
+        collect(&dir.join("skills"), true, &mut paths, &mut HashSet::new());
         let sources = sources(&dir);
         for path in paths {
             if !seen.insert(files::canonical(&path)) {
@@ -235,7 +251,11 @@ fn sources(agents_dir: &Path) -> HashMap<String, String> {
     lock["skills"].as_object().into_iter().flatten().filter_map(|(name, entry)| Some((name.clone(), entry["source"].as_str()?.to_string()))).collect()
 }
 
-fn collect(dir: &Path, root: bool, out: &mut Vec<PathBuf>) {
+fn collect(dir: &Path, root: bool, out: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) {
+    let Ok(real) = dir.canonicalize() else { return };
+    if !visited.insert(real) {
+        return;
+    }
     let skill = dir.join("SKILL.md");
     let in_skill = skill.is_file();
     if in_skill {
@@ -250,7 +270,7 @@ fn collect(dir: &Path, root: bool, out: &mut Vec<PathBuf>) {
             continue;
         }
         if path.is_dir() && (!in_skill || path.join("SKILL.md").is_file()) {
-            collect(&path, false, out);
+            collect(&path, false, out, visited);
         } else if root && !in_skill && name.ends_with(".md") {
             out.push(path);
         }
@@ -270,6 +290,18 @@ fn parse(path: &Path, global: bool) -> Option<Skill> {
         && let Some(parent) = dir.parent().map(|parent| parent.join("SKILL.md")).filter(|parent| parent.is_file()).and_then(|parent| parse(&parent, global))
     {
         name = format!("{}:{name}", parent.name);
+    } else if let Some(root) = dir.ancestors().find(|p| p.file_name().is_some_and(|n| n == "skills")) {
+        // Group folders have no SKILL.md. Keep their namespace visible in the list and at invocation time.
+        let mut parts = Vec::new();
+        if let Some(plugin) = root.parent().filter(|p| p.parent().is_some_and(|d| d.ends_with("plugins"))) {
+            parts.push(plugin.file_name()?.to_str()?);
+        }
+        if let Some(scope) = dir.parent().and_then(|d| d.strip_prefix(root).ok()) {
+            parts.extend(scope.iter().filter_map(|part| part.to_str()));
+        }
+        if !parts.is_empty() {
+            name = format!("{}:{name}", parts.join(":"));
+        }
     }
     let arguments: Vec<String> = field("arguments").unwrap_or_default().split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|n| !n.is_empty()).map(String::from).collect();
     let argument_hint = field("argument-hint").filter(|h| !h.is_empty()).or_else(|| (!arguments.is_empty()).then(|| arguments.iter().map(|a| format!("[{a}]")).collect::<Vec<_>>().join(" ")));

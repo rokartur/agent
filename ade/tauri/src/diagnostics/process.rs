@@ -857,6 +857,17 @@ fn system_io(pid: u32) -> IoRead {
 /// The disk bytes of `pid` where this system counts them for a process; None where Agent reads no such count.
 #[cfg(target_os = "macos")]
 fn native_io(pid: u32) -> Option<IoRead> {
+    Some(native_usage(pid).map_or(IoRead::Inaccessible, |info| IoRead::Bytes(info[16], info[17])))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn footprint(pid: u32) -> Option<u64> {
+    // ri_phys_footprint is the eighth counter after the UUID.
+    native_usage(pid).map(|info| info[7])
+}
+
+#[cfg(target_os = "macos")]
+fn native_usage(pid: u32) -> Option<[u64; 64]> {
     /// `rusage_info_v4` begins with a 16-byte UUID and goes on in 64-bit counters; the buffer is larger than any
     /// version of it, so the call cannot write past it.
     #[repr(C)]
@@ -865,16 +876,13 @@ fn native_io(pid: u32) -> Option<IoRead> {
         counters: [u64; 64],
     }
     const RUSAGE_INFO_V4: i32 = 4;
-    /// `ri_diskio_bytesread` and `ri_diskio_byteswritten`, counting from the first counter.
-    const DISK_READ: usize = 16;
-    const DISK_WRITTEN: usize = 17;
     unsafe extern "C" {
         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut std::ffi::c_void) -> i32;
     }
     let mut info = RusageInfo { _uuid: [0; 16], counters: [0; 64] };
     // SAFETY: the buffer is a live, writable `RusageInfo`, larger than the `rusage_info_v4` flavor 4 fills in.
     let status = unsafe { proc_pid_rusage(pid as i32, RUSAGE_INFO_V4, (&raw mut info).cast()) };
-    Some(if status == 0 { IoRead::Bytes(info.counters[DISK_READ], info.counters[DISK_WRITTEN]) } else { IoRead::Inaccessible })
+    (status == 0).then_some(info.counters)
 }
 
 #[cfg(not(target_os = "macos"))]

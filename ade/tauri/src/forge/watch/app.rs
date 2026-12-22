@@ -20,6 +20,25 @@ use super::{ForgeWatchEvent, ForgeWatchState, LEASE_MS, Timing, baseline, now_ms
 use crate::forge::run::{Program, READ};
 use crate::forge::{Blocked, Place, Provider, Reach, pr};
 
+const WATCH_DETAILS: &str = r"
+query($owner:String!,$repo:String!,$number:Int!) {
+  repository(owner:$owner,name:$repo) {
+    pullRequest(number:$number) {
+      headRefOid
+      isInMergeQueue
+      commits(last:1) { nodes { commit { statusCheckRollup {
+        contexts(first:100) {
+          pageInfo { hasNextPage }
+          nodes {
+            ... on CheckRun { name conclusion isRequired(pullRequestNumber:$number) }
+            ... on StatusContext { context state isRequired(pullRequestNumber:$number) }
+          }
+        }
+      } } } }
+    }
+  }
+}";
+
 const WATCHED: &str = "number,url,state,headRefOid,headRefName,baseRefName,statusCheckRollup,reviews,comments,mergeable,mergeStateStatus,autoMergeRequest";
 
 /// A watch over the app: reads through the host's tool, asks the store whether the user's choice stands, wakes the
@@ -31,11 +50,12 @@ pub struct Forge {
     repo: String,
     /// The login read last, for a read that cannot ask.
     me: Mutex<String>,
+    branch: Mutex<String>,
 }
 
 impl Forge {
     fn new(app: AppHandle, place: Place, repo: String) -> Forge {
-        Forge { app, place, repo, me: Mutex::new(String::new()) }
+        Forge { app, place, repo, me: Mutex::new(String::new()), branch: Mutex::default() }
     }
 
     /// The pull request as the host shows it, through the settings, sign-in and tool of the folder's host as they are
@@ -53,15 +73,41 @@ impl Forge {
         }
         let dir = &self.place.dir;
         let pull = match reach.provider {
+            Provider::Forgejo => crate::forge::forgejo::read(&reach.repo, number, |path| crate::forge::forgejo::get(&reach, dir, path)).map_err(Fault::Failed)?,
             Provider::Gitlab => {
                 let item = reach.cli.json(Program::Glab, dir, &["api", &format!("projects/:id/merge_requests/{number}")]).map_err(Fault::Failed)?;
                 // Without its notes the comments would count as none: a read that lost them is not a read.
                 let notes = reach.cli.json(Program::Glab, dir, &["api", &format!("projects/:id/merge_requests/{number}/notes?sort=asc&per_page=100")]).map_err(Fault::Failed)?;
                 pr::from_gitlab(&item, &notes)
             }
-            Provider::Github => reach.cli.json(Program::Gh, dir, &["pr", "view", &number.to_string(), "--json", WATCHED]).map_err(Fault::Failed)?,
+            Provider::Github => {
+                let mut pull = reach.cli.json(Program::Gh, dir, &["pr", "view", &number.to_string(), "--json", WATCHED]).map_err(Fault::Failed)?;
+                // gh pr view exposes auto-merge but does not report membership in a merge queue.
+                if pull["state"] == "OPEN" {
+                    let query = WATCH_DETAILS.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if let Ok(reply) =
+                        reach.cli.json(Program::Gh, dir, &["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", &format!("number={number}"), "-f", &format!("query={query}")])
+                    {
+                        let info = &reply["data"]["repository"]["pullRequest"];
+                        if info["headRefOid"].is_string() && info["headRefOid"] == pull["headRefOid"] {
+                            if info["isInMergeQueue"].is_boolean() {
+                                pull["isInMergeQueue"] = info["isInMergeQueue"].clone();
+                            }
+                            // Do not infer success from a partial page or a response for a different commit.
+                            let contexts = &info["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
+                            if contexts["pageInfo"]["hasNextPage"] == false
+                                && contexts["nodes"].as_array().is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row| row["isRequired"].is_boolean()))
+                            {
+                                pull["statusCheckRollup"] = contexts["nodes"].clone();
+                            }
+                        }
+                    }
+                }
+                pull
+            }
             other => return Err(Fault::Failed(format!("Agent cannot watch pull requests on {} yet.", other.label()))),
         };
+        *self.branch.lock().unwrap() = pull["headRefName"].as_str().unwrap_or_default().into();
         let me = self.login(&reach)?;
         Ok((Read { pr: pull, me }, reach.provider))
     }
@@ -69,6 +115,7 @@ impl Forge {
     /// Who is signed in to the host: their own comments wake nobody.
     fn login(&self, reach: &Reach) -> Result<String, Fault> {
         let asked = match reach.provider {
+            Provider::Forgejo => crate::forge::forgejo::get(reach, &self.place.dir, "user").map(|user| user["login"].as_str().unwrap_or("").trim().to_string()),
             Provider::Gitlab => reach.cli.json(Program::Glab, &self.place.dir, &["api", "user"]).map(|user| user["username"].as_str().unwrap_or("").trim().to_string()),
             _ => reach.cli.text(Program::Gh, &self.place.dir, &["api", "user", "--jq", ".login"], READ).map(|login| login.trim().to_string()),
         };
@@ -86,9 +133,25 @@ impl Forge {
     }
 }
 
+/// An explicit watch without a push keeps its own subscription. Never transfer
+/// a wake to a session that did not itself opt in to watching this PR.
+pub(super) fn later_pusher(meta: &SessionMeta, sessions: &[SessionMeta], repo: &str, branch: &str, watching: impl Fn(&str) -> bool) -> bool {
+    if branch.is_empty() || !meta.pushed_ref.as_ref().is_some_and(|(r, b)| r == repo && b == branch) {
+        return false;
+    }
+    sessions.iter().any(|other| {
+        other.id != meta.id && other.project() == meta.project() && other.pushed > meta.pushed && other.pushed_ref == meta.pushed_ref && revoked(other, &other.cwd).is_none() && watching(&other.id)
+    })
+}
+
 impl Backend for Forge {
     fn read(&self, key: &Key) -> Result<Read, Fault> {
-        self.fetch(key.number).map(|(read, _)| read)
+        let (read, _) = self.fetch(key.number)?;
+        // A second session can finish pushing while the host is answering.
+        if let Gate::Revoked(why) = self.gate(key) {
+            return Err(Fault::Revoked(why));
+        }
+        Ok(read)
     }
 
     fn gate(&self, key: &Key) -> Gate {
@@ -98,7 +161,24 @@ impl Backend for Forge {
         if let Some(why) = revoked(&meta, &self.place.dir.to_string_lossy()) {
             return Gate::Revoked(why);
         }
+        if meta.pushed_ref.is_some() && later_pusher(&meta, &store.sessions(), &self.repo, &self.branch.lock().unwrap(), |session| registry::runs(&Key { session: session.into(), ..key.clone() })) {
+            return Gate::Revoked("A session that pushed this branch later is watching the pull request.".into());
+        }
         Gate::Open { reactions: store.settings(Some(meta.project())).wake, busy: store.running().contains(&key.session) }
+    }
+
+    fn note(&self, key: &Key, kind: ade_core::wake::Kind, text: String) -> Result<(), String> {
+        let state = self.app.state::<Mutex<Store>>();
+        let store = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let meta = store.session(&key.session).ok_or("Session closed.")?;
+        if let Some(why) = revoked(&meta, &self.place.dir.to_string_lossy()) {
+            return Err(why);
+        }
+        let reaction = ade_core::wake::Reaction::Context;
+        if store.settings(Some(meta.project())).wake.of(kind) != reaction {
+            return Ok(());
+        }
+        crate::ipc::wake_up(&self.app, &store, &key.session, &format!("{kind:?}").to_lowercase(), text, reaction)
     }
 
     fn wake(&self, key: &Key, text: String, ticket: Ticket) {
@@ -122,7 +202,7 @@ impl Backend for Forge {
 /// Starts watching pull request `number` for session `id`, with its first read as the baseline. A pull request that
 /// cannot be read, a session that is not open, a host Agent cannot watch and a file that cannot be written are errors
 /// now, so no watch starts that cannot go on. A pull request that already merged or closed starts none and says so.
-pub fn start(app: AppHandle, place: Place, id: &str, number: u64) -> Result<ForgeWatchState, String> {
+pub fn start(app: AppHandle, place: Place, id: &str, number: u64, expected_repo: Option<&str>) -> Result<ForgeWatchState, String> {
     let meta = {
         let state = app.state::<Mutex<Store>>();
         let store = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -132,10 +212,13 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64) -> Result<Forg
         return Err(format!("{why} A watch needs a session that is open. Nothing was started."));
     }
     let reach = place.reach().map_err(Blocked::message)?;
+    if expected_repo.is_some_and(|expected| expected != reach.repo) {
+        return Err("The repository remote changed.".into());
+    }
     if reach.repo.is_empty() {
         return Err("Agent cannot tell which repository this folder belongs to, so it cannot watch a pull request here. Nothing was started.".to_string());
     }
-    if !matches!(reach.provider, Provider::Github | Provider::Gitlab) {
+    if !matches!(reach.provider, Provider::Github | Provider::Gitlab | Provider::Forgejo) {
         return Err(format!("Agent cannot watch pull requests on {} yet. Nothing was started.", reach.provider.label()));
     }
     let timing = Timing::of_app();
@@ -154,7 +237,7 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64) -> Result<Forg
         started: now_ms(),
         // A private session leaves nothing on disk, not even that it watches a pull request.
         keep: !meta.private,
-        first: timing.poll,
+        first: super::interval(&timing, provider, &read.pr),
         timing,
     };
     registry::start(spec, Arc::new(forge))
@@ -216,7 +299,7 @@ pub(super) fn decide(record: &Record, facts: &Facts, wall: u64, stopped: bool) -
         return Verdict::Drop(format!("The folder's remote is now {}, not {}.", facts.repo, record.repo));
     }
     match facts.provider {
-        Some(Provider::Github | Provider::Gitlab) => Verdict::Resume,
+        Some(Provider::Github | Provider::Gitlab | Provider::Forgejo) => Verdict::Resume,
         _ => Verdict::Drop("Agent cannot watch pull requests on this host.".to_string()),
     }
 }

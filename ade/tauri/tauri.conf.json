@@ -17,12 +17,12 @@
         "height": 780,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 14, "y": 22 }
+        "trafficLightPosition": { "x": 14, "y": 28 }
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
-      "devCsp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost ws://localhost:5173 http://localhost:5173"
+      "csp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost http://tauri.localhost/__tauri_cef_drag_drop__ https://open-vsx.org/api/ https://openvsx.eclipsecontent.org",
+      "devCsp": "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost http://tauri.localhost/__tauri_cef_drag_drop__ https://open-vsx.org/api/ https://openvsx.eclipsecontent.org ws://localhost:5173 http://localhost:5173"
     }
   },
   "plugins": {

@@ -390,9 +390,38 @@ fn beside(source: &SessionMeta, id: &str, side: bool, title: String, draft: Stri
     meta
 }
 
+// Preserve the original sequence number before the copied transcript is renumbered.
+// A summary, handoff, partial turn or missing checkpoint uses the portable transcript.
+fn native_fork(meta: &mut SessionMeta, seed: &Seed) {
+    let kiro = seed.source.command == agents::KIRO;
+    if (!kiro && seed.source.command != ["pi", "--mode", "rpc"]) || meta.command != seed.source.command || meta.account != seed.source.account || !seed.records.iter().any(is_prompt) {
+        return;
+    }
+    let visible = event::retire(seed.all.clone());
+    let end = visible.iter().enumerate().filter(|(_, r)| is_prompt(r)).nth(seed.turns as usize).map_or(visible.len(), |(i, _)| i);
+    let Some(last) = visible[..end].iter().rev().find(|r| matches!(r.event, Event::User { .. } | Event::TurnEnd { .. } | Event::Handoff { .. })) else {
+        return;
+    };
+    if !matches!(&last.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn") {
+        return;
+    }
+    if let Some(boundary) = seed
+        .source
+        .extra
+        .get(if kiro { "kiro_runs" } else { "pi_runs" })
+        .and_then(Value::as_array)
+        .and_then(|runs| runs.iter().find(|r| r["session"] == seed.source.agent_session && r["seq"] == last.seq))
+    {
+        meta.extra.insert(if kiro { "kiro_fork" } else { "pi_fork" }.into(), boundary.clone());
+        meta.agent_session.clear();
+        meta.handoff = false;
+    }
+}
+
 /// A fork that shares its source's folder: outside Git there is no worktree to make.
 fn fork_here(store: &mut Store, seed: &Seed, records: &[Record], id: &str, note: &str) -> Result<Branch, String> {
-    let meta = beside(&seed.source, id, false, seed.title.clone(), seed.draft.clone(), records.len(), seed.turns);
+    let mut meta = beside(&seed.source, id, false, seed.title.clone(), seed.draft.clone(), records.len(), seed.turns);
+    native_fork(&mut meta, seed);
     let branch = branch_of(&meta, BranchKind::Fork, false, seed.turns, false, note);
     write(store, meta, records)?;
     Ok(branch)
@@ -409,6 +438,7 @@ fn finish_fork(store: &mut Store, seed: &Seed, records: usize, id: &str, note: &
     meta.draft = seed.draft.clone();
     meta.draft_attachments = Vec::new();
     meta.extra.insert(ORIGIN.into(), origin_value(records, seed.turns, &seed.draft));
+    native_fork(&mut meta, seed);
     let branch = branch_of(&meta, BranchKind::Fork, true, seed.turns, false, note);
     store.save_session(meta)?;
     Ok(branch)
@@ -699,32 +729,62 @@ pub fn branch_mention(store: State<Mutex<Store>>, sessions: State<Sessions>, id:
     mention(&store.lock().unwrap(), &sessions, &id)
 }
 
-/// The sessions a prompt of session `id` mentions with `ade://session/<id>`, each once, as their conversation for
-/// the agent: what "Add to chat" and an `@` mention of a side chat add to a message, as `@thread:<id>` does in the
-/// GPUI window. Never a private session's, never its own. `send_prompt` puts them after the handoff's history.
+/// A typed reference, a dropped thread and Add to chat all identify a session.
+/// Ignore examples in code and never expand a prefix of a malformed identifier.
+fn referenced_sessions(text: &str) -> impl Iterator<Item = &str> {
+    let mut fence = None;
+    text.split_whitespace().filter_map(move |word| {
+        if let Some(marker) = fence {
+            if word.ends_with(marker) {
+                fence = None;
+            }
+            return None;
+        }
+        for marker in ["```", "~~~", "`"] {
+            if let Some(rest) = word.strip_prefix(marker) {
+                if !rest.ends_with(marker) {
+                    fence = Some(marker);
+                }
+                return None;
+            }
+        }
+        let word = word.trim_start_matches(['(', '[', '{']);
+        let id = word.strip_prefix(MENTION).or_else(|| word.strip_prefix("@thread:"))?;
+        let id = id.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
+        (!id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))).then_some(id)
+    })
+}
+
+/// The conversation is sent once. A different host gets a self-contained snapshot,
+/// never a path that refers to the source computer.
 pub(crate) fn mention_blocks(store: &Store, sessions: &Sessions, id: &str, text: &str) -> Vec<Value> {
     mentioned(store, id, text, |meta| sessions.records(store, meta).unwrap_or_default())
 }
 
 /// `records` reads a session's conversation. A private session's is in this window's memory, so it is never asked.
 fn mentioned(store: &Store, id: &str, text: &str, records: impl Fn(&SessionMeta) -> Vec<Record>) -> Vec<Value> {
-    let budget = store.session(id).map_or(event::HANDOFF_BUDGET, |meta| store.settings(Some(meta.project())).handoff_budget());
-    let mut seen: Vec<&str> = Vec::new();
+    let Some(destination) = store.session(id).filter(|meta| !is_private(meta)) else { return Vec::new() };
+    let budget = store.settings(Some(destination.project())).handoff_budget();
+    let mut seen = std::collections::HashSet::new();
     let mut blocks = Vec::new();
-    for word in text.split_whitespace() {
-        let Some(rest) = word.strip_prefix(MENTION) else { continue };
-        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(rest.len());
-        let other = &rest[..end];
-        if other.is_empty() || other == id || seen.contains(&other) {
+    for other in referenced_sessions(text) {
+        if other == id || !seen.insert(other) {
             continue;
         }
-        seen.push(other);
         let Some(meta) = store.session(other).filter(|meta| !is_private(meta)) else { continue };
         let records = records(&meta);
         let title = if meta.title.trim().is_empty() { "Untitled" } else { meta.title.trim() };
         let transcript = event::transcript(title, other, records.iter().map(|record| &record.event), budget);
         if !transcript.is_empty() {
-            blocks.push(json!({"type": "text", "text": transcript, "_meta": {"adeContext": true}}));
+            if destination.remote_host() == meta.remote_host() {
+                blocks.push(json!({"type": "text", "text": transcript, "_meta": {"adeContext": true}}));
+            } else {
+                let name = format!("thread-{other}.txt");
+                blocks.push(json!({"type": "resource", "resource": {
+                    "uri": format!("agent://threads/{other}/snapshot.txt"),
+                    "name": name, "mimeType": "text/plain", "text": transcript
+                }}));
+            }
         }
     }
     blocks
@@ -895,6 +955,27 @@ mod tests {
         assert!(mentioned(&store, "s", "see ade://session/p", in_memory).is_empty());
         assert_eq!(mentioned(&store, "s", "see ade://session/open", in_memory).len(), 1);
         assert!(mention_blocks(&store, &sessions, "s", "see ade://session/p").is_empty());
+    }
+
+    #[test]
+    fn typed_thread_references_skip_code_private_chats_and_duplicates() {
+        let (home, mut store, sessions) = home();
+        seeded(&mut store, "s", home.path());
+        seeded(&mut store, "source", home.path());
+        let refs = "@thread:s @thread:source, ade://session/source @thread:source";
+        let blocks = mention_blocks(&store, &sessions, "s", refs);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0]["_meta"]["adeContext"], true);
+        for example in ["`see @thread:source here`", "```md\n@thread:source\n```", "@thread:source/bad"] {
+            assert!(mention_blocks(&store, &sessions, "s", example).is_empty());
+        }
+        let remote = SessionMeta { command: vec!["agent".into(), "serve".into(), "--on".into(), "studio".into()], ..session("other", home.path()) };
+        assert_eq!(remote.remote_host(), Some("studio"));
+        store.save_session(remote).unwrap();
+        let snapshot = mention_blocks(&store, &sessions, "other", "@thread:source");
+        assert_eq!(snapshot[0]["type"], "resource");
+        assert_eq!(snapshot[0]["resource"]["name"], "thread-source.txt");
+        assert!(snapshot[0]["resource"]["text"].as_str().unwrap().contains("User:"));
     }
 
     #[test]

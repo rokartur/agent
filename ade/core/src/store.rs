@@ -1,6 +1,9 @@
 //! The append-only log: `[u32 length][u32 crc32][JSON payload]` per record, little endian.
 //! `sessions/<id>.log` holds one session's records; `index.log` holds last-write-wins session metadata.
 
+mod coordinator;
+mod thread_groups;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -336,13 +339,16 @@ pub fn search_sessions(root: &Path, query: &str) -> Vec<(String, String)> {
     settle();
     let query = query.trim().to_lowercase();
     let mut hits = Vec::new();
+    if query.is_empty() {
+        return hits;
+    }
     let Ok(entries) = fs::read_dir(root.join("sessions")) else { return hits };
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(id) = path.file_name().and_then(|name| name.to_str()?.strip_suffix(".log")) else { continue };
         // A session deleted during the scan is no longer there to find.
         let Ok(bytes) = fs::read(&path) else { continue };
-        if let Some(line) = first_line_holding(&parse::<Record>(&bytes).0, &query) {
+        if let Some(line) = first_line_holding(&crate::event::retire(parse::<Record>(&bytes).0), &query) {
             hits.push((id.to_string(), line));
         }
     }
@@ -453,6 +459,9 @@ pub struct SessionMeta {
     /// When the session last pushed its branch: of the sessions watching one branch, the last to push gets its events.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pushed: u64,
+    /// Repository and branch of the confirmed push, independent of the current checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed_ref: Option<(String, String)>,
     /// The pull requests and issues linked to the session, each `pr` or `issue` and its number.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<(String, u64)>,
@@ -533,9 +542,23 @@ pub enum ToolCalls {
 /// `settings.json` can set `worktree.branchPrefix` and `agent.json` can set `hibernate_minutes`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default, rename = "defaultThreadEnvMode")]
+    pub default_thread_env_mode: ThreadEnvMode,
+    #[serde(default, rename = "newWorktreesStartFromOrigin")]
+    pub new_worktrees_start_from_origin: bool,
+    #[serde(default, rename = "worktreesDirectory")]
+    pub worktrees_directory: String,
+    #[serde(default, rename = "previousWorktreesDirectories")]
+    pub previous_worktrees_directories: Vec<String>,
     /// Mechanic 8: reopen the sessions a quit cut off mid-turn and tell each to resume.
     #[serde(default)]
     pub resume_on_start: bool,
+    /// Allow owner-requested previews of a remote session's loopback web server.
+    #[serde(default = "default_true", rename = "enablePreviewTunnel")]
+    pub enable_preview_tunnel: bool,
+    /// Ask compatible providers for a tool-free prediction after the user finishes a turn.
+    #[serde(default = "default_true", rename = "promptSuggestionsEnabled")]
+    pub prompt_suggestions_enabled: bool,
     #[serde(default)]
     pub tool_calls: ToolCalls,
     /// Mechanic 7: a done session that is not shown releases its agent after this long, 1 to 1440.
@@ -665,11 +688,22 @@ pub struct Filter {
     pub project: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationMode {
+    Off,
+    Notifications,
+    Sound,
+    NotificationsAndSound,
+}
+
 /// System notifications per category, each with its sound, and the projects that post none. Flat keys: a nested
 /// category object would lose its sound's default when a layer sets only its switch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Notifications {
+    pub notification_mode: NotificationMode,
+    pub in_app_notifications_enabled: bool,
     pub finished: bool,
     pub needs_you: bool,
     /// A system sound's name (`Glass`) or a sound file's path; empty plays none.
@@ -688,7 +722,15 @@ impl Default for Notifications {
         } else {
             ("Glass", "Funk")
         };
-        Notifications { finished: true, needs_you: true, finished_sound: finished.into(), needs_you_sound: needs_you.into(), muted_projects: Vec::new() }
+        Notifications {
+            notification_mode: NotificationMode::Off,
+            in_app_notifications_enabled: false,
+            finished: true,
+            needs_you: true,
+            finished_sound: finished.into(),
+            needs_you_sound: needs_you.into(),
+            muted_projects: Vec::new(),
+        }
     }
 }
 
@@ -705,16 +747,49 @@ pub struct WorktreeDefaults {
     /// Paths relative to the repo root, linked into each worktree instead of copied: `node_modules`, caches.
     pub shared: Vec<String>,
     pub branch_prefix: String,
+    pub branch_naming_mode: BranchNamingMode,
+    pub branch_name_prefix: String,
+    pub branch_name_instructions: String,
     /// Serialized as null when unset, so the settings page finds the key in the defaults.
     pub start_from: Option<String>,
     /// Directories a new worktree checks out, in git's cone mode; empty checks out everything.
     pub sparse: Vec<String>,
+    /// Project-relative repositories initially selected for a multi-repository workspace.
+    pub repositories: Option<Vec<String>>,
     pub submodules: Submodules,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BranchNamingMode {
+    #[default]
+    Manual,
+    Static,
+    Semantic,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThreadEnvMode {
+    #[default]
+    Local,
+    Worktree,
 }
 
 impl Default for WorktreeDefaults {
     fn default() -> WorktreeDefaults {
-        WorktreeDefaults { shared: Vec::new(), branch_prefix: "ade/".into(), start_from: None, sparse: Vec::new(), submodules: Submodules::None }
+        WorktreeDefaults {
+            shared: Vec::new(),
+            branch_prefix: "ade/".into(),
+            branch_naming_mode: BranchNamingMode::Manual,
+            branch_name_prefix: "t3".into(),
+            branch_name_instructions: String::new(),
+            start_from: None,
+            sparse: Vec::new(),
+            repositories: None,
+            submodules: Submodules::None,
+        }
     }
 }
 
@@ -747,9 +822,10 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The handoff budget in bytes: 1 token per UTF-8 byte without a tokenizer.
+    /// Operator cap in tokens. The portable history importer applies a separate byte ceiling.
     pub fn handoff_budget(&self) -> usize {
-        self.handoff_tokens.clamp(1_024, 64_000) as usize
+        let configured = std::env::var("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").ok().and_then(|value| value.trim().parse::<u64>().ok());
+        configured.unwrap_or(self.handoff_tokens).clamp(1_024, 64_000) as usize
     }
 
     pub fn hibernate_after(&self) -> std::time::Duration {
@@ -761,9 +837,19 @@ impl Settings {
 /// override, `settings.json`, the repo's `agent.json`; objects are looked up key by key, so a layer that sets
 /// `worktree.branchPrefix` leaves `worktree.shared` to the next one.
 pub fn resolve(layers: &[&Value]) -> Result<Settings, String> {
+    resolve_managed(&Value::Null, layers)
+}
+
+/// Locked objects replace the whole value. Lower layers cannot supply omitted fields.
+fn resolve_managed(policy: &Value, layers: &[&Value]) -> Result<Settings, String> {
     let mut merged = Value::Object(Map::new());
     for layer in layers {
         fill(&mut merged, layer);
+    }
+    if let Some(keys) = policy.as_object() {
+        for (key, value) in keys {
+            merged[key] = value.clone();
+        }
     }
     serde_json::from_value(merged).map_err(|error| error.to_string())
 }
@@ -1017,13 +1103,14 @@ pub struct Layers {
     pub user: Value,
     /// The settings `policy.json` locks, over every other layer.
     pub policy: Value,
+    pub defaults: Value,
 }
 
 impl Layers {
     /// The settings in effect for the repo at `repo`; a broken `agent.json` is an error.
     pub fn over(&self, repo: &Path) -> Result<Settings, String> {
         let file = repo_file(repo)?;
-        resolve(&[&self.policy, &self.project, &self.user, &file]).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))
+        resolve_managed(&self.policy, &[&self.project, &self.user, &file, &self.defaults]).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))
     }
 }
 
@@ -1302,7 +1389,7 @@ impl Store {
     /// The settings in effect for `project`, or for the device when None. A broken `agent.json` or project override
     /// is reported once and left out, so one bad layer does not stop the window.
     pub fn settings(&self, project: Option<&str>) -> Settings {
-        let Some(project) = project else { return resolve(&[&self.policy.settings, &self.user]).expect("settings.json and policy.json were checked when read") };
+        let Some(project) = project else { return resolve_managed(&self.policy.settings, &[&self.user, &self.policy.defaults]).expect("settings.json and policy.json were checked when read") };
         let mut layers = self.layers(project);
         if let Err(error) = resolve(&[&layers.project]) {
             self.report(format!("The settings of project {project}: {error}"));
@@ -1310,7 +1397,7 @@ impl Store {
         }
         layers.over(Path::new(project)).unwrap_or_else(|error| {
             self.report(error);
-            resolve(&[&layers.policy, &layers.project, &layers.user]).expect("each layer was checked")
+            resolve_managed(&layers.policy, &[&layers.project, &layers.user, &self.policy.defaults]).expect("each layer was checked")
         })
     }
 
@@ -1327,7 +1414,7 @@ impl Store {
 
     pub fn layers(&self, project: &str) -> Layers {
         let override_ = self.project(project).map(|project| project.settings).unwrap_or_default();
-        Layers { project: override_, user: self.user.clone(), policy: self.policy.settings.clone() }
+        Layers { project: override_, user: self.user.clone(), policy: self.policy.settings.clone(), defaults: self.policy.defaults.clone() }
     }
 
     /// Writes each key `change` makes differ from the settings in effect for `project`: into the project's override
@@ -1343,7 +1430,7 @@ impl Store {
         let to_value = |settings: &Settings| serde_json::to_value(settings).expect("Settings serialize");
         let Some(keys) = changed(&to_value(&before), &to_value(&after)) else { return Ok(()) };
         if let Some(key) = keys.as_object().and_then(|map| map.keys().find(|key| self.locked(&[key]))) {
-            return Err(format!("{} locks {key}.", crate::policy::PATH));
+            return Err(format!("{} locks {key}.", self.policy.owner()));
         }
         let record = project.and_then(|path| self.project(path));
         let (ours, theirs) = match &record {
@@ -1369,12 +1456,7 @@ impl Store {
     /// Sets the key at `path` in one layer, the project's override or `settings.json` when `project` is None; None
     /// removes it, so the layers under it show through.
     pub fn set_key(&mut self, project: Option<&str>, path: &[&str], value: Option<Value>) -> Result<(), String> {
-        if path.is_empty() || path.iter().any(|key| key.is_empty()) {
-            return Err("Choose a setting before saving.".into());
-        }
-        if self.locked(path) {
-            return Err(format!("{} locks {}.", crate::policy::PATH, path.join(".")));
-        }
+        self.check_setting_write(project.is_some(), path)?;
         let Some(project) = project else {
             return self.update_user(None, |previous, user| {
                 let old = path.iter().try_fold(previous, |value, key| value.get(key));
@@ -1391,17 +1473,140 @@ impl Store {
         self.save_project(record)
     }
 
+    fn check_setting_write(&self, project: bool, path: &[&str]) -> Result<(), String> {
+        if path.is_empty() || path.iter().any(|key| key.is_empty()) {
+            return Err("Choose a setting before saving.".into());
+        }
+        if project && matches!(path.first(), Some(&"worktreesDirectory" | &"previousWorktreesDirectories")) {
+            return Err("Manage worktree locations in device settings.".into());
+        }
+        if !self.policy.max_mode.is_empty()
+            && matches!(
+                path,
+                ["agents"] | ["agents", _] | ["agents", _, "command" | "args" | "env" | "home" | "binaryPath" | "launchArgs", ..] | ["providers"] | ["providers", "custom" | "openCodeServer", ..]
+            )
+        {
+            return Err(format!("{} locks provider launch settings.", self.policy.owner()));
+        }
+        if self.locked(path) {
+            return Err(format!("{} locks {}.", self.policy.owner(), path.join(".")));
+        }
+        Ok(())
+    }
+
+    /// Reset only the overrides listed by the device settings page. A changed
+    /// project list invalidates the action before anything reaches the index.
+    pub fn reset_project_overrides(&mut self, path: &[&str], expected: &[String]) -> Result<(), String> {
+        self.check_setting_write(true, path)?;
+        let mut edits = Vec::new();
+        for (index, record) in self.projects.iter().enumerate() {
+            if path.iter().try_fold(&record.settings, |value, key| value.get(key)).is_none_or(Value::is_null) {
+                continue;
+            }
+            self.incompatible.check_project(&record.path)?;
+            let mut updated = record.clone();
+            set_at(&mut updated.settings, path, None);
+            resolve(&[&updated.settings])?;
+            edits.push((index, updated));
+        }
+        if edits.is_empty() || edits.iter().map(|(_, p)| &p.path).ne(expected) {
+            return Err("The list of project overrides changed. Review it before resetting.".into());
+        }
+        self.index.append(&edits.iter().map(|(_, record)| record).collect::<Vec<_>>())?;
+        self.written += edits.len();
+        for (index, record) in edits {
+            self.projects[index] = record;
+        }
+        self.compact_when_grown()
+    }
+
     /// `policy.json` sets the key at `path` or an object above it.
     pub fn locked(&self, path: &[&str]) -> bool {
+        if !self.policy.max_mode.is_empty() && path.first() == Some(&"env") {
+            return true;
+        }
         path.first().is_some_and(|key| self.policy.settings.get(key).is_some_and(|value| !value.is_null()))
+    }
+
+    /// Revoke managed references and the provider together, leaving other credentials and projects intact.
+    pub fn set_onepassword(&mut self, mode: Option<&str>) -> Result<(), String> {
+        if mode.is_some_and(|s| !matches!(s, "desktop" | "service" | "connect")) {
+            return Err("Choose a 1Password connection.".into());
+        }
+        let groups = ["secretProviders", "agents", "providers", "textGenerators", "env"];
+        if groups.iter().any(|key| self.locked(&[key])) {
+            return Err("Secret settings are managed on this device.".into());
+        }
+        self.update_user(None, |previous, user| {
+            if groups.iter().any(|key| previous[*key] != user[*key]) {
+                return Err("Settings changed outside this window. Reopen Agent before editing 1Password.".into());
+            }
+            set_at(user, &["secretProviders", "onepassword"], mode.map(Value::from));
+            if mode.is_some() {
+                return Ok(());
+            }
+            fn reference(value: &Value) -> bool {
+                value.as_str().is_some_and(|s| s.starts_with("op://"))
+            }
+            fn clean(map: Option<&mut Value>) {
+                if let Some(fields) = map.and_then(Value::as_object_mut) {
+                    fields.retain(|_, v| !reference(v));
+                }
+            }
+            clean(user.get_mut("env"));
+            if let Some(agents) = user.get_mut("agents").and_then(Value::as_object_mut) {
+                for agent in agents.values_mut() {
+                    clean(agent.get_mut("env"));
+                }
+            }
+            if let Some(entries) = user.pointer_mut("/providers/custom").and_then(Value::as_array_mut) {
+                for entry in entries {
+                    clean(entry.pointer_mut("/instance/env"));
+                    clean(entry.get_mut("credentials"));
+                }
+            }
+            if let Some(server) = user.pointer_mut("/providers/openCodeServer").and_then(Value::as_object_mut)
+                && server.get("password").is_some_and(reference)
+            {
+                server.remove("password");
+            }
+            if let Some(providers) = user.get_mut("providers").and_then(Value::as_object_mut) {
+                for provider in providers.values_mut().filter_map(Value::as_object_mut) {
+                    for account in provider.values_mut().filter_map(Value::as_object_mut) {
+                        if account.get("apiKey").is_some_and(reference) {
+                            account.remove("apiKey");
+                        }
+                    }
+                }
+            }
+            if let Some(items) = user.pointer_mut("/textGenerators/items").and_then(Value::as_array_mut) {
+                for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                    if item.get("credential").and_then(|v| v.get("reference")).is_some_and(reference) {
+                        item.remove("credential");
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     fn update_user(&mut self, project: Option<Project>, change: impl FnOnce(&Value, &mut Value) -> Result<(), String>) -> Result<(), String> {
         let path = self.root.join("settings.json");
         let _guard = edit_guard(&path)?;
         let (mut user, original) = device_document(&path)?;
+        let before = resolve(&[&user])?.worktrees_directory;
         change(&self.user, &mut user)?;
-        resolve(&[&user])?;
+        let after = resolve(&[&user])?;
+        if before != after.worktrees_directory {
+            if !after.worktrees_directory.is_empty() && crate::workspace::worktrees_directory(&after.worktrees_directory).is_none() {
+                return Err("Choose an absolute worktree folder, excluding filesystem roots.".into());
+            }
+            if !before.is_empty() && !after.previous_worktrees_directories.contains(&before) {
+                let mut previous = after.previous_worktrees_directories;
+                previous.push(before);
+                user["previousWorktreesDirectories"] = Value::from(previous);
+            }
+        }
         let save = || {
             if device_document(&path)?.1 != original {
                 return Err("Settings changed outside this window while saving. The file is unchanged. Reopen Agent to load the latest settings.".into());
@@ -1539,8 +1744,35 @@ impl Store {
             self.compact().map_err(|rollback| format!("Cannot delete {}: {error}. Failed to restore its index entry: {rollback}", path.display()))?;
             return Err(format!("Cannot delete {}: {error}. The session is still available.", path.display()));
         }
+        self.note_deleted_checkout(&removed);
         self.write_peer_card();
         Ok(())
+    }
+
+    /// A deleted session may leave a managed checkout behind. Record only the identity
+    /// of its checkout while the deletion rule is on, never its title, id or transcript.
+    fn note_deleted_checkout(&self, removed: &SessionMeta) {
+        if removed.private || removed.remote_host().is_some() || removed.cwd == removed.project() || self.sessions().iter().any(|session| session.cwd == removed.cwd) {
+            return;
+        }
+        let layers = self.layers(removed.project());
+        let Some(value) = [&layers.policy, &layers.project, &layers.user].into_iter().map(|layer| &layer["worktreeCleanup"]).find(|value| !value.is_null()) else { return };
+        if value["mode"] != "custom" || value["rules"]["worktreeOnDelete"] != true {
+            return;
+        }
+        let path = Path::new(&removed.cwd);
+        if !crate::workspace::managed_worktree_folder(&self.root, Path::new(removed.project()), path) {
+            return;
+        }
+        let Some(identity) = checkout_identity(path) else { return };
+        let file = self.root.join("cleanup-candidates.json");
+        let Ok(_guard) = edit_guard(&file) else { return };
+        let Ok(records) = read_json::<Vec<Value>>(&file) else { return };
+        let mut entries = records.unwrap_or_default();
+        entries.retain(|entry| entry["path"] != removed.cwd);
+        entries.insert(0, identity);
+        entries.truncate(512);
+        let _ = write_json(&file, &json!(entries));
     }
 
     /// Newest first.
@@ -1614,6 +1846,29 @@ impl Store {
         self.awake.is_some()
     }
 
+    /// Returning from Working takes precedence over an old drag position, without rewriting the other rows.
+    fn return_from_working(&self, before: &SessionMeta, meta: &mut SessionMeta) {
+        if (!before.working && before.wake.is_none()) || meta.working || meta.wake.is_some() {
+            return;
+        }
+        let sidebar = &self.user["sidebar"];
+        if sidebar["sidebarWorkingShelfEnabled"] == false || sidebar["boringSidebarEnabled"] == true {
+            return;
+        }
+        let loose = |row: &SessionMeta| {
+            row.section == Section::Active && !row.archived && !row.side && !(self.thread_groups_enabled() && row.extra.get("sidebar").is_some_and(|view| view["group"].is_string()))
+        };
+        if !loose(before) || !loose(meta) {
+            return;
+        }
+        let first = self.sessions.iter().filter(|row| row.id != meta.id && loose(row)).map(crate::sidebar::place).min();
+        if let Some(first) = first
+            && crate::sidebar::place(meta) >= first
+        {
+            meta.order = Some(first.saturating_sub(1));
+        }
+    }
+
     pub fn save_session(&mut self, mut meta: SessionMeta) -> Result<(), String> {
         self.incompatible.check_session(&meta.id)?;
         // A stale view must not make an already private conversation durable again.
@@ -1630,18 +1885,76 @@ impl Store {
             }
             return Ok(());
         }
-        let known = self.sessions.iter_mut().find(|session| session.id == meta.id);
-        if let Some(saved) = known.as_deref() {
+        let known = self.sessions.iter().position(|session| session.id == meta.id);
+        let previous = known.map(|index| &self.sessions[index]);
+        if let Some(saved) = previous {
             keep_extensions(&mut meta.extra, &saved.extra);
+            self.return_from_working(saved, &mut meta);
         }
-        self.index.append(std::slice::from_ref(&meta))?;
+        if let Some((parent, groups)) = self.group_new_thread(&mut meta, previous) {
+            self.incompatible.check_session(&parent.id)?;
+            let index = self.sessions.iter().position(|session| session.id == parent.id).ok_or("The source session is no longer available.")?;
+            let records = framed(&payloads(&[&parent, &meta])?);
+            self.index.file.clone().append_with(&records, || self.set_key(None, &["sidebar", "threadGroups"], Some(groups)))?;
+            self.sessions[index] = parent;
+            self.written += 1;
+        } else {
+            self.index.append(std::slice::from_ref(&meta))?;
+        }
         self.written += 1;
         match known {
-            Some(session) => *session = meta,
+            Some(index) => self.sessions[index] = meta,
             None => self.sessions.push(meta),
         }
         self.write_peer_card();
         self.compact_when_grown()
+    }
+
+    /// Rebind idle conversations together. Preserve session IDs and transcripts, but
+    /// never carry approval state or a provider's old working directory to new code.
+    pub fn recover_folders(&mut self, ids: &[String], old: &str, folder: &str, project: bool, scratch: bool) -> Result<(), String> {
+        for id in ids {
+            self.incompatible.check_session(id)?;
+            if self.running.contains(id) || self.session(id).is_none_or(|m| m.cwd != old || m.private) {
+                return Err("A session changed or is private. Reopen the folder before continuing.".into());
+            }
+        }
+        let replacing = project && self.projects.iter().any(|p| p.path == old);
+        if replacing {
+            self.incompatible.check_project(old)?;
+            self.incompatible.check_project(folder)?;
+            if self.projects.iter().any(|p| p.path == folder) {
+                return Err("That folder is already a project. Choose another folder.".into());
+            }
+        }
+        let previous = self.sessions.clone();
+        let projects = self.projects.clone();
+        if let Some(record) = self.projects.iter_mut().find(|p| replacing && p.path == old) {
+            // Path-bound overrides and opaque settings must neither vanish nor
+            // become trusted in a new location. Leave such an entry at its old path.
+            if record.extra.is_empty() && (record.settings.is_null() || record.settings.as_object().is_some_and(|settings| settings.is_empty())) {
+                record.path = folder.to_owned();
+            } else {
+                self.projects.push(Project { path: folder.to_owned(), ..Project::default() });
+            }
+        }
+        for item in self.sessions.iter_mut().filter(|m| ids.contains(&m.id)) {
+            item.cwd = folder.to_owned();
+            item.project = if scratch { crate::workspace::scratch_root(&self.root).to_string_lossy().into_owned() } else { String::new() };
+            item.handoff |= !item.agent_session.is_empty();
+            item.agent_session.clear();
+            item.worktree_setup.clear();
+            for key in ["setup_status", "setup_layout", "worktree_on_prompt"] {
+                item.extra.remove(key);
+            }
+        }
+        if let Err(error) = self.compact() {
+            self.sessions = previous;
+            self.projects = projects;
+            return Err(error);
+        }
+        self.write_peer_card();
+        Ok(())
     }
 
     /// Rewrites the index with one record per project and session: a temporary file, then a rename.
@@ -1738,6 +2051,21 @@ pub fn try_read_records(path: &Path) -> Result<Vec<Record>, String> {
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("the clock is after 1970").as_millis() as u64
+}
+
+fn checkout_identity(path: &Path) -> Option<Value> {
+    let pointer = path.join(".git");
+    let info = pointer.symlink_metadata().ok()?;
+    if !info.is_file() || info.len() > 8192 {
+        return None;
+    }
+    let born = info.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos().to_string();
+    Some(json!({"path":path,"created":born,"git":fs::read_to_string(pointer).ok()?}))
+}
+
+pub fn checkout_was_deleted(root: &Path, path: &Path) -> bool {
+    let Some(identity) = checkout_identity(path) else { return false };
+    read_json::<Vec<Value>>(&root.join("cleanup-candidates.json")).ok().flatten().is_some_and(|records| records.contains(&identity))
 }
 
 #[cfg(test)]
@@ -1838,7 +2166,7 @@ mod tests {
         }
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
+    pub(super) fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ade-store-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
@@ -1852,6 +2180,9 @@ mod tests {
         write("asked", &[user(0, "first line\nwhy does the Flaky test fail"), text(1, "no idea")]);
         write("replied", &[user(0, "look"), text(1, "the flaky te"), text(2, "st is fixed\nbye"), Record { seq: 3, at: 0, event: Event::TurnStart }]);
         write("other", &[user(0, "nothing here")]);
+        write("retired", &[user(0, "flaky test"), text(1, "flaky test"), Record { seq: 2, at: 0, event: Event::Rewind { from: 0 } }]);
+        fs::write(root.join("sessions/broken.log"), b"broken flaky test").unwrap();
+        assert!(search_sessions(&root, "  ").is_empty());
         let mut hits = search_sessions(&root, " FLAKY TEST ");
         hits.sort();
         assert_eq!(hits, [("asked".into(), "why does the Flaky test fail".into()), ("replied".into(), "the flaky test is fixed".into())]);
@@ -2678,6 +3009,24 @@ mod tests {
     }
 
     #[test]
+    fn removing_onepassword_clears_device_references_in_one_edit() {
+        let (mut store, _, project) = store_with_project("onepassword-clear");
+        let value = serde_json::json!({"TOKEN":"op://work/app/key","NAME":"user","ALT":"keychain:stored"});
+        store.set_key(None, &["agents", "A", "env"], Some(value.clone())).unwrap();
+        store.set_key(Some(&project), &["agents", "A", "env"], Some(value.clone())).unwrap();
+        store.set_key(None, &["textGenerators", "items"], Some(serde_json::json!([{"id":"abc","credential":{"reference":"op://work/model/key"}}]))).unwrap();
+        store.set_onepassword(Some("service")).unwrap();
+        assert_eq!(store.layers("").user["secretProviders"]["onepassword"], "service");
+        store.set_onepassword(None).unwrap();
+        let layers = store.layers(&project);
+        assert!(layers.user["secretProviders"]["onepassword"].is_null());
+        assert_eq!(layers.user["agents"]["A"]["env"], serde_json::json!({"NAME":"user","ALT":"keychain:stored"}));
+        assert_eq!(layers.project["agents"]["A"]["env"], value);
+        assert_eq!(layers.user["textGenerators"]["items"], serde_json::json!([{"id":"abc"}]));
+        fs::remove_dir_all(store.root.clone()).unwrap();
+    }
+
+    #[test]
     fn a_stale_temporary_file_is_not_overwritten_by_the_next_save_or_compaction() {
         let dir = temp_dir("leftover-temp");
         let mut store = Store::open(&dir).unwrap();
@@ -2879,6 +3228,26 @@ mod tests {
     }
 
     #[test]
+    fn resetting_overrides_checks_the_list_and_preserves_unrelated_project_keys() {
+        let (mut store, _, first) = store_with_project("reset-overrides");
+        let paths = [first, "second".to_string()];
+        let key = ["hibernate_minutes"];
+        store.set_key(None, &key, Some(120.into())).unwrap();
+        for path in &paths {
+            let settings = serde_json::json!({"hibernate_minutes":5,"projectSettingsOverrides":{"future":17}});
+            store.save_project(Project { path: path.clone(), settings, ..Project::default() }).unwrap();
+        }
+        assert!(store.reset_project_overrides(&key, &paths[..1]).is_err());
+        assert_eq!(store.settings(Some(&paths[0])).hibernate_minutes, 5);
+        store.reset_project_overrides(&key, &paths).unwrap();
+        let reopened = Store::open(&store.root).unwrap();
+        for path in paths {
+            assert_eq!(reopened.settings(Some(&path)).hibernate_minutes, 120);
+            assert_eq!(reopened.project(&path).unwrap().settings, serde_json::json!({"projectSettingsOverrides":{"future":17}}));
+        }
+    }
+
+    #[test]
     fn a_setting_comes_from_the_project_override_then_settings_json_then_agent_json_then_its_default() {
         let (mut store, project, path) = store_with_project("lookup");
         let hibernate = |store: &Store| store.settings(Some(&path)).hibernate_minutes;
@@ -2919,6 +3288,15 @@ mod tests {
         assert_eq!(store.project(&path).unwrap().settings, serde_json::json!({"hibernate_minutes": 5}));
         let written: Value = serde_json::from_slice(&fs::read(store.root.join("settings.json")).unwrap()).unwrap();
         assert_eq!(written, serde_json::json!({"enter_sends": false}));
+    }
+
+    #[test]
+    fn a_locked_object_never_inherits_a_user_field() {
+        let policy = serde_json::json!({"env":{"A":"managed"}});
+        let user = serde_json::json!({"env":{"B":"user"}});
+        let settings = resolve_managed(&policy, &[&user]).unwrap();
+        assert_eq!(settings.env.len(), 1);
+        assert_eq!(settings.env["A"], "managed");
     }
 
     #[test]

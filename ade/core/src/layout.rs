@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Written into the record, so the gpui ADE, which reads only its own version 1, skips it.
+/// Native tree version. The legacy window projects this into its v1 reader without replacing the saved tree.
 const VERSION: u64 = 2;
 /// Only new layouts use the panel defaults. Saved sizes survive migration.
 const RIGHT_WIDTH: u32 = 540;
@@ -61,6 +61,19 @@ pub enum Tab {
     Diff,
     Files,
     Overview,
+    // These optional views follow their original conversation, unlike the permanent workspace diff.
+    ReviewDiff {
+        session: String,
+    },
+    PullRequest {
+        session: String,
+    },
+    LinkedItems {
+        session: String,
+    },
+    Subagents {
+        session: String,
+    },
     /// The active browser belongs to this window only. Its URL is never part of a layout.
     Browser {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,6 +128,49 @@ impl Layout {
         }
     }
 
+    /// Adapt the saved tree to the legacy window in memory. Keep v1 records intact, including kit-specific fields.
+    /// The store refuses a v1 write over a v2 record, which keeps views only the newer window can display.
+    pub fn for_gpui(record: Value) -> Option<Value> {
+        use serde_json::json;
+        if record["version"].as_u64() == Some(1) {
+            return Some(record);
+        }
+        let layout = Self::read(&record)?.retaining(&|tab| matches!(tab, Tab::Chat | Tab::Diff | Tab::Files | Tab::Overview | Tab::Lane { .. } | Tab::Terminal { .. }));
+        fn panel(node: Node) -> Value {
+            match node {
+                Node::Tabs { tabs, active } => {
+                    let children: Vec<_> = tabs
+                        .into_iter()
+                        .map(|tab| {
+                            let (name, data) = match tab {
+                                Tab::Chat => ("Chat", Value::Null),
+                                Tab::Diff => ("Diff", Value::Null),
+                                Tab::Files => ("Files", Value::Null),
+                                Tab::Overview => ("Overview", Value::Null),
+                                Tab::Terminal { terminal } => ("Terminal", json!({ "terminal": terminal })),
+                                Tab::Lane { session } => ("Lane", json!({ "session": session })),
+                                _ => unreachable!("only legacy views retained"),
+                            };
+                            json!({"panel_name":name, "info":{"panel":data}, "children":[]})
+                        })
+                        .collect();
+                    json!({"panel_name":"TabPanel","info":{"tabs":{"active_index":active}},"children":children})
+                }
+                Node::Split { axis, sizes, children } => {
+                    let children: Vec<_> = children.into_iter().map(panel).collect();
+                    json!({"panel_name":"StackPanel","info":{"stack":{"axis":usize::from(axis == Axis::Column),"sizes":sizes}},"children":children})
+                }
+            }
+        }
+        let dock = |dock: Dock, placement: &str| json!({"panel":panel(dock.node),"size":dock.size,"open":dock.open,"placement":placement});
+        Some(json!({
+            "version":1, "center":panel(layout.center),
+            "left_dock":layout.left.map(|d|dock(d,"left")),
+            "right_dock":layout.right.map(|d|dock(d,"right")),
+            "bottom_dock":layout.bottom.map(|d|dock(d,"bottom")),
+        }))
+    }
+
     pub fn record(&self) -> Value {
         serde_json::json!({ "version": VERSION, "layout": self })
     }
@@ -123,7 +179,9 @@ impl Layout {
     /// turn the layout into an indirect history of its local identifiers and paths.
     pub fn for_storage(self, durable: impl Fn(&str) -> bool) -> Self {
         self.retaining(&|tab| match tab {
-            Tab::File { session, .. } | Tab::Lane { session } => durable(session),
+            Tab::File { session, .. } | Tab::Lane { session } | Tab::ReviewDiff { session } | Tab::PullRequest { session } | Tab::LinkedItems { session } | Tab::Subagents { session } => {
+                durable(session)
+            }
             Tab::Terminal { terminal } => terminal.rsplit_once('-').is_none_or(|(id, _)| id == "shell" || durable(id)),
             _ => true,
         })
@@ -141,7 +199,9 @@ impl Layout {
     /// the chat, diff, files and overview put back where a layout saved while one was popped out has no place for it.
     pub fn restored(mut self, session_exists: impl Fn(&str) -> bool, terminal_exists: impl Fn(&str) -> bool) -> Layout {
         let keep = |tab: &Tab| match tab {
-            Tab::Lane { session } | Tab::File { session, .. } => session_exists(session),
+            Tab::Lane { session } | Tab::File { session, .. } | Tab::ReviewDiff { session } | Tab::PullRequest { session } | Tab::LinkedItems { session } | Tab::Subagents { session } => {
+                session_exists(session)
+            }
             Tab::Terminal { terminal } => terminal_exists(terminal),
             Tab::Browser { .. } | Tab::Device { .. } => false,
             _ => true,
@@ -288,6 +348,20 @@ mod tests {
     }
 
     #[test]
+    fn legacy_reader_maps_nested_splits_and_keeps_the_source_version() {
+        let v1 = gpui_record();
+        assert_eq!(Layout::for_gpui(v1.clone()), Some(v1.clone()));
+        let mut layout = Layout::read(&v1).unwrap();
+        layout.left = Some(Dock { node: Node::Tabs { tabs: vec![Tab::Overview], active: 0 }, size: 252, open: true });
+        let saved = layout.record();
+        let projected = Layout::for_gpui(saved.clone()).unwrap();
+        assert_eq!(Layout::read(&projected), Some(layout));
+        assert_eq!(projected["bottom_dock"]["placement"], "bottom");
+        assert_eq!(saved["version"], VERSION);
+        assert!(Layout::for_gpui(json!({"version":3})).is_none());
+    }
+
+    #[test]
     fn only_durable_documents_and_chat_lanes_reach_the_index() {
         let saved = json!({"version": VERSION, "layout":{
             "center":{"kind":"tabs","tabs":[{"kind":"chat"}],"active":0},
@@ -321,6 +395,22 @@ mod tests {
         let restored = read.restored(|_| true, |_| true);
         assert!(restored.contains(&Tab::Diff));
         assert!(!restored.record().to_string().contains("device"));
+    }
+
+    #[test]
+    fn optional_views_keep_only_a_durable_existing_owner() {
+        let views = |id: &str| [Tab::ReviewDiff { session: id.into() }, Tab::PullRequest { session: id.into() }, Tab::LinkedItems { session: id.into() }, Tab::Subagents { session: id.into() }];
+        let mut tabs = vec![Tab::Chat];
+        for id in ["private", "gone", "owner"] {
+            tabs.extend(views(id));
+        }
+        let layout = Layout { center: Node::Tabs { tabs, active: 12 }, ..Layout::default() };
+        let saved = layout.for_storage(|id| id != "private").record();
+        assert!(!saved.to_string().contains("private"));
+        let restored = Layout::read(&saved).unwrap().restored(|id| id == "owner", |_| false);
+        assert!(views("owner").iter().all(|tab| restored.contains(tab)));
+        assert!(views("gone").iter().all(|tab| !restored.contains(tab)));
+        assert!(restored.contains(&Tab::Diff));
     }
 
     #[test]

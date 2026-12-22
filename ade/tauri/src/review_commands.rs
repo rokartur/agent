@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use ade_core::review::git::{self, CheckoutInfo, CommitError, CommitOutcome, CommitRequest, DiffScope, ReviewSnapshot};
+use ade_core::review::git::{self, CheckoutInfo, CommitError, CommitOutcome, CommitRequest, DiffScope, LineCounts, ReviewSnapshot};
 use ade_core::review::hunks::{self, HunkAction};
 use ade_core::store::Store;
 use ade_core::workspace;
@@ -51,6 +51,26 @@ fn ensure_idle_for_mutation(store: &Store, id: &str, target: &Path, session_cwd:
     Ok(())
 }
 
+#[tauri::command]
+pub async fn review_image(store: State<'_, Mutex<Store>>, id: String, scope: DiffScope, checkout: Option<String>, path: String, old_path: Option<String>) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let meta = store.lock().unwrap().session(&id).ok_or("The session is closed.")?;
+    if ade_core::agents::attach::host(&meta.command).is_some() {
+        return Err("Image comparison requires a local checkout.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = resolve_allowed_checkout(Path::new(&meta.cwd), checkout.as_deref())?;
+        let before_path = old_path.as_deref().unwrap_or(&path);
+        let mime = |path| ade_core::prompt::image_mime(path).ok_or("Unsupported image format.");
+        let (before, after) = (mime(before_path)?, mime(&path)?);
+        let sides = git::review_image(&dir, &scope, &path, before_path)?;
+        let data = |mime: &str, bytes: Vec<u8>| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+        Ok(serde_json::json!({"before":sides.before.map(|bytes| data(before, bytes)),"after":sides.after.map(|bytes| data(after, bytes))}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Reads a full `/changes` or `/git` review snapshot for session `id`.
 #[tauri::command]
 pub async fn review_snapshot(
@@ -73,6 +93,20 @@ pub async fn review_snapshot(
             return Ok(None);
         }
         git::snapshot(&dir, &scope, &records, ignore_ws).map(Some)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The changed lines of session `id`'s checkout; none when its folder is gone or not in a git repository.
+#[tauri::command]
+pub async fn review_line_counts(store: State<'_, Mutex<Store>>, id: String) -> Result<Option<LineCounts>, String> {
+    let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !cwd.exists() || workspace::repo_of(&cwd).is_err() {
+            return Ok(None);
+        }
+        git::line_counts(&cwd).map(Some)
     })
     .await
     .map_err(|error| error.to_string())?

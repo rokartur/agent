@@ -3,7 +3,8 @@
 //!
 //! * [`focus`], L-01 (tauri-apps/tauri#16251, #16351): under a window manager GTK takes the X input focus for a window of its
 //!   own, so the keys never reach Chromium. One thread for each window gives the focus to Chromium's window when GTK has just
-//!   taken it. It selects no key events, grabs nothing, and touches nothing outside the window's own tree.
+//!   taken it. It selects no key events, grabs nothing, and touches nothing outside the window's own tree. The same thread keeps
+//!   the app's page under the browser tabs, which Chromium raises over them once.
 //! * [`idle`], L-02 (tauri-apps/tauri#16189): a work source Chromium leaves on the default GLib context keeps the main thread at
 //!   100 % of a core while the app is idle. It is destroyed once, after CEF started.
 //!

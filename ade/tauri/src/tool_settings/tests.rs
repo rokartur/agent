@@ -158,12 +158,22 @@ fn saving_keeps_hidden_values_and_unknown_keys() {
         Ok(())
     })
     .unwrap();
+    assert!(mcp::save(&dirs.home, None, &edit).unwrap_err().contains("Re-enter"));
+    edit.headers[0].value = Some("Bearer replacement".into());
     mcp::save(&dirs.home, None, &edit).unwrap();
     let saved = read(&file);
     assert_eq!(saved["$comment"], "mine");
     let names: Vec<&String> = saved["mcpServers"].as_object().unwrap().keys().collect();
     assert_eq!(names, ["a", "github", "z"], "the old name is gone, keys are written in order as the CLI writes them");
-    assert_eq!(saved["mcpServers"]["github"], json!({"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer literal-secret-123456", "X-Team": "core"}, "timeout": 30}));
+    let saved_entry = &saved["mcpServers"]["github"];
+    assert_eq!(saved_entry["url"], "https://x.example/mcp");
+    assert_eq!(saved_entry["timeout"], 30);
+    assert!(!saved_entry.to_string().contains("replacement"));
+    let vault = read(&dirs.home.join(".agents/mcp-secrets.json"));
+    for (name, expected) in [("Authorization", "Bearer replacement"), ("X-Team", "core")] {
+        let reference = saved_entry["headers"][name].as_str().unwrap();
+        assert_eq!(vault[reference]["value"], expected);
+    }
     assert_eq!(read(&settings_path(&dirs.home))["disabled_mcp"], json!(["github"]), "the rename follows into disabled_mcp");
     // A value the page never saw, gone from the file meanwhile, is not invented.
     let mut stale = edit.clone();
@@ -464,4 +474,17 @@ fn the_real_cli_reads_what_the_page_writes() {
     update_settings(&dirs.home, |settings| plugins::set_value(&dirs.home, settings, "usagefleet", "showGroupName", &plugins::PluginValue::Bool(true))).unwrap();
     // The CLI loads the file it shares with the page without refusing a key; `plugin list` reads settings.json.
     assert!(run(&["plugin", "list"]).contains("usagefleet"));
+}
+
+mod native_web_search;
+
+#[test]
+fn the_skill_list_distinguishes_plugin_and_directory_namespaces() {
+    let dirs = dirs();
+    skill(&dirs.home.join(".agents/skills/billing"), "check", "Billing");
+    skill(&dirs.home.join(".agents/plugins/ledger/skills"), "check", "Ledger");
+    let names = || view(&dirs, false).skills.skills.into_iter().map(|row| row.name).collect::<Vec<_>>();
+    assert_eq!(names(), ["billing:check", "ledger:check"]);
+    write(&settings_path(&dirs.home), r#"{"disabled_plugins":["ledger"]}"#);
+    assert_eq!(names(), ["billing:check"]);
 }

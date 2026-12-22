@@ -8,6 +8,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+pub(super) mod runtime;
 use self::server::Server;
 use super::{Clip, Control, DictationEvent, Events, Failure, Setup, asked, pcm, private_dir, private_file, recording_name};
 
@@ -21,7 +22,7 @@ const NEWEST: u64 = pcm::RATE as u64;
 /// What a recording is for.
 pub(super) enum Take {
     /// Its words, in `language` (`auto` lets the model tell).
-    Text { language: String },
+    Text { language: String, translate: bool, profile: runtime::Profile },
     /// The WAV itself.
     Audio,
 }
@@ -67,7 +68,12 @@ fn unique() -> String {
 
 /// Starts recording, and for text the server that will transcribe. The events, from `Started` to `Stopped`, come from
 /// the recording's own thread.
-pub(super) fn start(setup: &Setup, take: Take, events: Events, control: Receiver<Control>, clip: Clip) -> Result<(), Failure> {
+#[cfg(test)]
+fn start(setup: &Setup, take: Take, events: Events, control: Receiver<Control>, clip: Clip) -> Result<(), Failure> {
+    start_with_inputs(setup, &[], take, events, control, clip)
+}
+
+pub(super) fn start_with_inputs(setup: &Setup, order: &[String], take: Take, events: Events, control: Receiver<Control>, clip: Clip) -> Result<(), Failure> {
     let missing = match take {
         Take::Text { .. } => unavailable(setup),
         Take::Audio => recorder_unavailable(setup),
@@ -80,28 +86,51 @@ pub(super) fn start(setup: &Setup, take: Take, events: Events, control: Receiver
     let dir = home.join(".agents/voice");
     private_dir(&dir).map_err(|error| Failure::new("start-failed", error))?;
     let stem = unique();
-    let server = match &take {
-        Take::Text { .. } => {
+    let server = match take {
+        Take::Text { translate, language, profile } => {
             let (Some(binary), Some(model)) = (&setup.whisper_server, model_file(setup)) else { return Err(Failure::new("unavailable", "Transcription needs whisper-server.")) };
-            Some(Server::start(binary, &model, dir.join(format!("{stem}.sock")))?)
+            Some((runtime::Job::acquire(binary.clone(), model, dir.join(format!("{stem}.sock")), translate, profile)?, language))
         }
         Take::Audio => None,
     };
-    let recorder = Recorder::start(ffmpeg, dir.join(format!("{stem}.wav")))?;
-    std::thread::spawn(move || run(recorder, server, take, events, control, clip));
+    let wav = dir.join(format!("{stem}.wav"));
+    if !order.is_empty() {
+        let setup = setup.clone();
+        let order = order.iter().take(128).cloned().collect::<Vec<_>>();
+        std::thread::spawn(move || {
+            let devices = super::inputs::available(&setup).unwrap_or_default();
+            if asked(&control, Duration::ZERO).is_some() {
+                events.send(DictationEvent::Stopped);
+                return;
+            }
+            let device = super::inputs::select(&order, &devices);
+            match Recorder::start(setup.ffmpeg.as_deref().unwrap(), wav, device.as_deref()) {
+                Ok(recorder) => run(recorder, server, events, control, clip),
+                Err(error) => {
+                    events.fail(error);
+                    events.send(DictationEvent::Stopped);
+                }
+            }
+        });
+        return Ok(());
+    }
+    let recorder = Recorder::start(ffmpeg, wav, None)?;
+    std::thread::spawn(move || run(recorder, server, events, control, clip));
     Ok(())
 }
 
 /// ffmpeg recording the default microphone into `wav`. Dropping it ends ffmpeg and removes the file.
 struct Recorder {
     child: Child,
+    // Only the app's own Pulse capture process can be restarted, once, before any audio arrives.
+    retry: Option<(PathBuf, Option<String>)>,
     wav: PathBuf,
     /// What ffmpeg said on its error stream: the only word on why a recording broke.
     log: PathBuf,
 }
 
 impl Recorder {
-    fn start(ffmpeg: &Path, wav: PathBuf) -> Result<Recorder, Failure> {
+    fn start(ffmpeg: &Path, wav: PathBuf, device: Option<&str>) -> Result<Recorder, Failure> {
         let log = wav.with_extension("log");
         // Both made here, so ffmpeg -y overwrites our own file, never a planted link.
         private_file(&wav).map_err(|error| Failure::new("start-failed", error))?;
@@ -109,7 +138,7 @@ impl Recorder {
             let _ = std::fs::remove_file(&wav);
             Failure::new("start-failed", error)
         })?;
-        let source = if cfg!(target_os = "macos") { ["-f", "avfoundation", "-i", ":default"] } else { ["-f", "pulse", "-i", "default"] };
+        let source = if cfg!(target_os = "macos") { ["-f", "avfoundation", "-i", device.unwrap_or(":default")] } else { ["-f", "pulse", "-i", device.unwrap_or("default")] };
         let spawned = Command::new(ffmpeg)
             .args(["-loglevel", "error", "-y"])
             .args(source)
@@ -121,7 +150,7 @@ impl Recorder {
             .stderr(said)
             .spawn();
         match spawned {
-            Ok(child) => Ok(Recorder { child, wav, log }),
+            Ok(child) => Ok(Recorder { child, wav, log, retry: cfg!(target_os = "linux").then(|| (ffmpeg.to_owned(), device.map(str::to_owned))) }),
             Err(error) => {
                 let _ = std::fs::remove_file(&wav);
                 let _ = std::fs::remove_file(&log);
@@ -136,6 +165,27 @@ impl Recorder {
 
     fn failure(&self) -> Failure {
         recording_failure(&std::fs::read_to_string(&self.log).unwrap_or_default())
+    }
+
+    fn recover(self, control: &Receiver<Control>) -> Result<Option<Self>, Failure> {
+        let said = std::fs::read_to_string(&self.log).unwrap_or_default();
+        let failure = recording_failure(&said);
+        let Some((ffmpeg, device)) = &self.retry else { return Err(failure) };
+        let lower = said.to_ascii_lowercase();
+        if failure.code == "microphone-blocked"
+            || !self.wav.metadata().is_ok_and(|info| info.len() == 0)
+            || !["connection refused", "connection terminated", "input/output error", "no such device", "device or resource busy"].iter().any(|reason| lower.contains(reason))
+        {
+            return Err(failure);
+        }
+        let (ffmpeg, device, wav) = (ffmpeg.clone(), device.clone(), self.wav.clone());
+        drop(self);
+        if asked(control, Duration::from_millis(250)).is_some() {
+            return Ok(None);
+        }
+        let mut next = Self::start(&ffmpeg, wav, device.as_deref())?;
+        next.retry = None;
+        Ok(Some(next))
     }
 
     /// Ends the recording and returns the file. ffmpeg writes the WAV header's sizes only when it quits on "q", not
@@ -180,7 +230,14 @@ fn recording_failure(said: &str) -> Failure {
     let lower = said.to_lowercase();
     let any = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     if any(&["permission", "not authorized", "denied", "privacy"]) {
-        return Failure::new("microphone-blocked", "Allow Microphone for Agent in System Settings, Privacy & Security.");
+        return Failure::new(
+            "microphone-blocked",
+            if cfg!(target_os = "macos") {
+                "Allow Microphone for Agent in System Settings, Privacy & Security."
+            } else {
+                "Allow Agent to use the microphone in your system sound settings, then try again."
+            },
+        );
     }
     if any(&["no such", "not found", "cannot find", "input/output error", "unknown input"]) {
         return Failure::new("microphone-missing", "No microphone input device is available.");
@@ -237,8 +294,9 @@ impl Meter {
 }
 
 /// The recording's thread: levels while it records, then what `take` asks for, then `Stopped`.
-fn run(mut recorder: Recorder, mut server: Option<Server>, take: Take, events: Events, control: Receiver<Control>, clip: Clip) {
-    let engine = if matches!(take, Take::Text { .. }) { "whisper" } else { "recorder" };
+fn run(mut recorder: Recorder, server: Option<(runtime::Job, String)>, events: Events, control: Receiver<Control>, clip: Clip) {
+    let engine = if server.is_some() { "whisper" } else { "recorder" };
+    let preview = server.map(|(job, language)| (job.preview(recorder.wav.clone(), language.clone(), events.clone()), language));
     events.send(DictationEvent::Started { engine: engine.into() });
     let (started, mut meter) = (Instant::now(), Meter::new(recorder.wav.clone()));
     let mut ended = None;
@@ -246,7 +304,19 @@ fn run(mut recorder: Recorder, mut server: Option<Server>, take: Take, events: E
         match asked(&control, TICK) {
             Some(Control::Stop) => break,
             Some(Control::Cancel) => ended = Some(Ok(None)),
-            None if recorder.exited() => ended = Some(Err(recorder.failure())),
+            None if recorder.exited() => match recorder.recover(&control) {
+                Ok(Some(next)) => recorder = next,
+                result => {
+                    if let Some((worker, _)) = preview {
+                        let _ = worker.finish();
+                    }
+                    if let Err(failure) = result {
+                        events.fail(failure);
+                    }
+                    events.send(DictationEvent::Stopped);
+                    return;
+                }
+            },
             None => {
                 if let Some(level) = meter.level() {
                     events.send(DictationEvent::Level { level });
@@ -254,13 +324,27 @@ fn run(mut recorder: Recorder, mut server: Option<Server>, take: Take, events: E
             }
         }
     }
+    let mut server = match preview {
+        Some((worker, language)) => match worker.finish() {
+            Some(job) => Some((job, language)),
+            None => {
+                ended = Some(Err(Failure::new("transcription-failed", "Whisper stopped unexpectedly.")));
+                None
+            }
+        },
+        None => None,
+    };
     let ended = ended.unwrap_or_else(|| {
         events.send(DictationEvent::Transcribing);
-        finish(&mut recorder, server.as_mut(), &take, &control, &clip)
+        finish(&mut recorder, server.as_mut(), &control, &clip)
     });
-    // Gone before `Stopped`: when the page hears the end, the recording's files and processes are no more.
+    // Gone before `Stopped`: only a reusable model may remain, never the WAV or its recorder.
     drop(recorder);
-    drop(server);
+    if let Some((job, _)) = server
+        && matches!(ended, Ok(Some(_)))
+    {
+        job.save();
+    }
     match ended {
         Ok(Some(event)) => events.send(event),
         Ok(None) => {}
@@ -270,9 +354,9 @@ fn run(mut recorder: Recorder, mut server: Option<Server>, take: Take, events: E
 }
 
 /// The result of an ended recording: its event, or None when it was cancelled on the way.
-fn finish(recorder: &mut Recorder, server: Option<&mut Server>, take: &Take, control: &Receiver<Control>, clip: &Clip) -> Result<Option<DictationEvent>, Failure> {
+fn finish(recorder: &mut Recorder, server: Option<&mut (runtime::Job, String)>, control: &Receiver<Control>, clip: &Clip) -> Result<Option<DictationEvent>, Failure> {
     let wav = recorder.finish()?;
-    let Take::Text { language } = take else {
+    let Some((server, language)) = server else {
         let seconds = pcm::seconds(&wav);
         if seconds <= 0.0 {
             return Err(Failure::new("microphone-failed", "Nothing was recorded."));
@@ -280,7 +364,7 @@ fn finish(recorder: &mut Recorder, server: Option<&mut Server>, take: &Take, con
         *clip.lock().unwrap() = Some(wav);
         return Ok(Some(DictationEvent::Audio { name: recording_name(), seconds }));
     };
-    let Some(server) = server else { return Err(Failure::new("transcription-failed", "The transcription server is not running.")) };
+
     // A second stop changes nothing; a cancel, or a page that went away, ends the wait.
     let mut cancelled = || matches!(control.try_recv(), Ok(Control::Cancel) | Err(TryRecvError::Disconnected));
     match server.transcribe(&wav, language, &mut cancelled) {
@@ -321,7 +405,7 @@ mod server {
     }
 
     impl Server {
-        pub(super) fn start(binary: &Path, model: &Path, socket: PathBuf) -> Result<Server, Failure> {
+        pub(super) fn start(binary: &Path, model: &Path, socket: PathBuf, translate: bool, cpu: bool, vad: Option<&Path>) -> Result<Server, Failure> {
             let _ = std::fs::remove_file(&socket);
             let child = Command::new(binary)
                 .arg("-m")
@@ -329,6 +413,11 @@ mod server {
                 .arg("--host")
                 .arg(&socket)
                 .arg("-nt")
+                .args(translate.then_some("--translate"))
+                .args(cpu.then_some("--no-gpu"))
+                .args(vad.map(|_| "--vad"))
+                .args(vad.map(|_| "-vm"))
+                .args(vad)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -342,9 +431,10 @@ mod server {
             let Some(mut stream) = self.connect(cancelled)? else { return Ok(None) };
             let failed = |error: std::io::Error| format!("whisper-server: {error}");
             let boundary = format!("agent-voice-{}", ade_core::store::now_ms());
-            stream.write_all(&request(wav, language, &boundary)).map_err(failed)?;
-            // A short wait at a time, so a cancelled recording is not transcribed to its end.
+            // Configure the socket before sending. A fast local server may have
+            // answered and closed by the time write_all returns on macOS.
             stream.set_read_timeout(Some(Duration::from_millis(200))).map_err(failed)?;
+            stream.write_all(&request(wav, language, &boundary)).map_err(failed)?;
             let started = Instant::now();
             let (mut response, mut chunk) = (Vec::new(), [0u8; 8192]);
             loop {
@@ -437,7 +527,7 @@ mod server {
     pub(super) struct Server;
 
     impl Server {
-        pub(super) fn start(_binary: &Path, _model: &Path, _socket: PathBuf) -> Result<Server, Failure> {
+        pub(super) fn start(_binary: &Path, _model: &Path, _socket: PathBuf, _translate: bool, _cpu: bool, _vad: Option<&Path>) -> Result<Server, Failure> {
             Ok(Server)
         }
 
@@ -602,7 +692,7 @@ mod tests {
     fn a_server_transcribes_over_its_socket() {
         let dir = short_dir();
         let socket = dir.path().join("w.sock");
-        let mut server = Server::start(&script(dir.path(), "whisper-server", "exec sleep 30\n"), Path::new("/nonexistent/model.bin"), socket.clone()).unwrap();
+        let mut server = Server::start(&script(dir.path(), "whisper-server", "exec sleep 30\n"), Path::new("/nonexistent/model.bin"), socket.clone(), false, false, None).unwrap();
         let served = serve(UnixListener::bind(&socket).unwrap(), " fix the\n parser\n");
         assert_eq!(server.transcribe(b"RIFFdata", "pl", &mut || false), Ok(Some(" fix the\n parser\n".to_string())));
         let request = String::from_utf8(served.join().unwrap()).unwrap();
@@ -615,10 +705,10 @@ mod tests {
     #[test]
     fn a_server_that_dies_or_a_cancel_ends_the_wait_for_the_model() {
         let dir = short_dir();
-        let mut dead = Server::start(&script(dir.path(), "dies", "exit 3\n"), Path::new("/nonexistent/model.bin"), dir.path().join("dead.sock")).unwrap();
+        let mut dead = Server::start(&script(dir.path(), "dies", "exit 3\n"), Path::new("/nonexistent/model.bin"), dir.path().join("dead.sock"), false, false, None).unwrap();
         let failed = dead.transcribe(b"RIFF", "auto", &mut || false).unwrap_err();
         assert!(failed.contains("before it loaded the model"), "{failed}");
-        let mut slow = Server::start(&script(dir.path(), "whisper-server", "exec sleep 30\n"), Path::new("/nonexistent/model.bin"), dir.path().join("slow.sock")).unwrap();
+        let mut slow = Server::start(&script(dir.path(), "whisper-server", "exec sleep 30\n"), Path::new("/nonexistent/model.bin"), dir.path().join("slow.sock"), false, false, None).unwrap();
         let mut asked = 0;
         let mut cancelled = || {
             asked += 1;
@@ -637,6 +727,35 @@ mod tests {
         assert_eq!(failure.code, "start-failed");
         assert!(failure.message.starts_with("Cannot run ffmpeg: "), "{failure}");
         assert_eq!(std::fs::read_dir(dir.path().join(".agents/voice")).unwrap().count(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn priority_test_records_the_connected_microphone_without_starting_a_model() {
+        let dir = short_dir();
+        let (_, tone) = fake_ffmpeg(dir.path());
+        let ffmpeg = script(
+            dir.path(),
+            "mic-probe",
+            r#"case " $* " in
+ *" -list_devices true "*) printf '%s\n' '[AVF @ addr] AVFoundation audio devices:' '[AVF @ addr] [0] Built-in' '[AVF @ addr] [7] USB' >&2; exit 1;;
+esac
+printf '%s\n' "$@" > "$(dirname "$0")/options"
+exec "$(dirname "$0")/ffmpeg" "$@"
+"#,
+        );
+        let model = script(dir.path(), "whisper-server", r#"touch "$(dirname "$0")/started-model""#);
+        let (events, seen) = recorded();
+        let (ask, control) = mpsc::channel();
+        let clip = Clip::default();
+        let order = ["Absent".into(), "USB".into(), "Built-in".into()];
+        start_with_inputs(&setup(dir.path(), ffmpeg, Some(model)), &order, Take::Audio, events, control, clip.clone()).unwrap();
+        wait_for(&seen, |event| matches!(event, DictationEvent::Level { .. }));
+        ask.send(Control::Stop).unwrap();
+        assert!(until_stopped(&seen).iter().any(|e| matches!(e, DictationEvent::Audio { .. })));
+        assert_eq!(clip.lock().unwrap().take(), Some(tone));
+        assert!(std::fs::read_to_string(dir.path().join("options")).unwrap().contains("-i\n:7\n"));
+        assert!(!dir.path().join("started-model").exists());
     }
 
     #[test]
@@ -662,21 +781,137 @@ mod tests {
     fn a_recording_becomes_text_through_the_server() {
         let dir = short_dir();
         let (ffmpeg, _) = fake_ffmpeg(dir.path());
-        let whisper_server = script(dir.path(), "whisper-server", "exec sleep 30\n");
+        let whisper_server = script(
+            dir.path(),
+            "whisper-server",
+            r#"printf '%s\n' "$@" > "$(dirname "$0")/args"
+exec sleep 30
+"#,
+        );
         let (events, seen) = recorded();
         let (ask, control) = mpsc::channel();
-        start(&setup(dir.path(), ffmpeg, Some(whisper_server)), Take::Text { language: "pl".into() }, events, control, Clip::default()).unwrap();
+        let mut profile = runtime::Profile::new(runtime::Cache::default(), "auto", "min_2", false).unwrap();
+        profile.vad = Some(dir.path().join("silero.bin"));
+        start(&setup(dir.path(), ffmpeg, Some(whisper_server)), Take::Text { language: "pl".into(), translate: true, profile }, events, control, Clip::default()).unwrap();
         // The recording's files are named alike: the socket the engine will call is beside its WAV.
         let voice = dir.path().join(".agents/voice");
         let wav = std::fs::read_dir(&voice).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.extension().is_some_and(|ext| ext == "wav")).expect("the recording's file");
         let served = serve(UnixListener::bind(wav.with_extension("sock")).unwrap(), " fix the\n parser\n");
         assert_eq!(seen.recv_timeout(Duration::from_secs(20)).unwrap(), DictationEvent::Started { engine: "whisper".into() });
+        let args = dir.path().join("args");
+        for _ in 0..200 {
+            if std::fs::read_to_string(&args).unwrap_or_default().lines().any(|arg| arg == "--translate") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let options = std::fs::read_to_string(args).unwrap();
+        assert!(options.lines().any(|arg| arg == "--translate"));
+        assert!(options.contains(&format!("--vad\n-vm\n{}\n", dir.path().join("silero.bin").display())));
         ask.send(Control::Stop).unwrap();
         assert_eq!(until_stopped(&seen), vec![DictationEvent::Transcribing, DictationEvent::Final { text: "fix the parser".into() }, DictationEvent::Stopped]);
         let request = served.join().unwrap();
         let request = String::from_utf8_lossy(&request);
         assert!(request.contains("name=\"language\"\r\n\r\npl\r\n") && request.contains("\r\n\r\nRIFF"), "the language and the recording are sent");
         assert_eq!(std::fs::read_dir(&voice).unwrap().count(), 0, "nothing of the recording stays on disk");
+    }
+
+    #[test]
+    fn streaming_reports_a_preview_then_replaces_it_with_the_final_transcript() {
+        let dir = short_dir();
+        let (ffmpeg, _) = fake_ffmpeg(dir.path());
+        let binary = script(dir.path(), "whisper-server", "exec sleep 30\n");
+        let (events, seen) = recorded();
+        let (ask, control) = mpsc::channel();
+        let profile = runtime::Profile::new(runtime::Cache::default(), "cpu", "min_2", true).unwrap();
+        start(&setup(dir.path(), ffmpeg, Some(binary)), Take::Text { language: "pl".into(), translate: false, profile }, events, control, Clip::default()).unwrap();
+        let voice = dir.path().join(".agents/voice");
+        let wav = std::fs::read_dir(&voice).unwrap().map(|e| e.unwrap().path()).find(|path| path.extension().is_some_and(|ext| ext == "wav")).unwrap();
+        let listener = UnixListener::bind(wav.with_extension("sock")).unwrap();
+        let preview = serve(listener.try_clone().unwrap(), "a preview");
+        wait_for(&seen, |event| matches!(event,DictationEvent::Partial{text} if text=="a preview"));
+        assert!(preview.join().unwrap().windows(4).any(|s| s == b"RIFF"));
+        let final_answer = serve(listener, "the final transcript");
+        ask.send(Control::Stop).unwrap();
+        assert_eq!(until_stopped(&seen), vec![DictationEvent::Transcribing, DictationEvent::Final { text: "the final transcript".into() }, DictationEvent::Stopped]);
+        final_answer.join().unwrap();
+        assert_eq!(std::fs::read_dir(voice).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn pulse_restarts_its_own_empty_capture_once_and_keeps_the_device() {
+        let dir = short_dir();
+        let (_, tone) = fake_ffmpeg(dir.path());
+        let wrapper = script(
+            dir.path(),
+            "capture",
+            r#"
+base=$(dirname "$0")
+echo "$@" >> "$base/calls"
+if [ ! -f "$base/first" ]; then
+    touch "$base/first"
+    echo "pulse: Connection refused" >&2
+    exit 1
+fi
+exec "$base/ffmpeg" "$@"
+"#,
+        );
+        let mut recorder = Recorder::start(&wrapper, dir.path().join("clip.wav"), Some("studio-input")).unwrap();
+        recorder.retry = Some((wrapper, Some("studio-input".into())));
+        let (events, seen) = recorded();
+        let (ask, control) = mpsc::channel();
+        let clip = Clip::default();
+        let output = clip.clone();
+        let worker = std::thread::spawn(move || run(recorder, None, events, control, output));
+        wait_for(&seen, |event| matches!(event, DictationEvent::Level { .. }));
+        ask.send(Control::Stop).unwrap();
+        let result = until_stopped(&seen);
+        worker.join().unwrap();
+        assert!(matches!(result.as_slice(), [DictationEvent::Transcribing, DictationEvent::Audio { .. }, DictationEvent::Stopped]));
+        assert_eq!(clip.lock().unwrap().take(), Some(tone));
+        let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+        assert_eq!(calls.lines().count(), 2);
+        assert!(calls.lines().all(|args| args.contains("-i studio-input ")));
+    }
+
+    #[test]
+    fn pulse_respects_cancel_denial_recorded_bytes_and_one_retry_limit() {
+        for case in ["cancel", "denied", "partial", "offline"] {
+            let dir = short_dir();
+            let binary = script(
+                dir.path(),
+                "capture",
+                &format!(
+                    r#"
+echo attempt >> "$(dirname "$0")/calls"
+for last; do :; done
+if [ "{case}" = partial ]; then echo data > "$last"; fi
+echo "pulse: Connection refused {case}" >&2
+exit 1
+"#
+                ),
+            );
+            let wav = dir.path().join("clip.wav");
+            let mut recorder = Recorder::start(&binary, wav.clone(), None).unwrap();
+            recorder.retry = Some((binary, None));
+            let (ask, control) = mpsc::channel();
+            recorder.child.wait().unwrap();
+            if case == "cancel" {
+                ask.send(Control::Cancel).unwrap();
+            }
+            match recorder.recover(&control) {
+                Ok(None) => assert_eq!(case, "cancel"),
+                Err(error) if case == "denied" => assert_eq!(error.code, "microphone-blocked"),
+                Err(_) => assert_eq!(case, "partial"),
+                Ok(Some(mut next)) => {
+                    assert_eq!(case, "offline");
+                    next.child.wait().unwrap();
+                    assert!(next.recover(&control).is_err());
+                }
+            }
+            assert!(!wav.exists() && !wav.with_extension("log").exists());
+            assert_eq!(std::fs::read_to_string(dir.path().join("calls")).unwrap().lines().count(), if case == "offline" { 2 } else { 1 });
+        }
     }
 
     #[test]
@@ -691,7 +926,7 @@ mod tests {
             ended,
             vec![
                 DictationEvent::Started { engine: "recorder".into() },
-                DictationEvent::Error { code: "microphone-blocked".into(), message: "Allow Microphone for Agent in System Settings, Privacy & Security.".into() },
+                DictationEvent::Error { code: "microphone-blocked".into(), message: recording_failure("Permission denied").message },
                 DictationEvent::Stopped,
             ]
         );

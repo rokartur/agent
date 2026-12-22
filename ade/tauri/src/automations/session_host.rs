@@ -64,7 +64,13 @@ impl SessionHost {
                         Seen::Started => (SessionEvent::TurnStarted { run: run.clone() }, false),
                         Seen::Asked(question) => (SessionEvent::Asked { run: run.clone(), question }, false),
                         Seen::Answered(question) => (SessionEvent::Answered { run: run.clone(), question }, false),
-                        Seen::Ended { replied, error } => (SessionEvent::TurnEnded { run: run.clone(), replied, error }, true),
+                        Seen::Ended { replied, error } => {
+                            let reply = records[..scan.cursor].iter().rev().take_while(|record| !matches!(record.event, Event::TurnStart)).find_map(|record| match &record.event {
+                                Event::AgentText { text } if !text.trim().is_empty() => Some(text.clone()),
+                                _ => None,
+                            });
+                            (SessionEvent::TurnEnded { run: run.clone(), replied, reply, error }, true)
+                        }
                     };
                     automations.report(&app, event);
                     if last {
@@ -85,6 +91,10 @@ fn wait<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<
 }
 
 impl Host for SessionHost {
+    fn opened(&self, project: &str, pull_requests: bool, query: &str) -> Result<Vec<Value>, String> {
+        crate::forge::workflow_items(&self.app.state::<Mutex<Store>>(), project, pull_requests, query)
+    }
+
     fn session(&self, id: &str) -> SessionState {
         let store = self.app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
@@ -99,7 +109,9 @@ impl Host for SessionHost {
     fn launch(&self, launch: &Launch) -> Result<Launched, String> {
         let (session, via) = match &launch.target {
             Target::New { project, command, title } => {
-                let id = ipc::start_session(self.app.state::<Mutex<Store>>(), command.clone(), project.clone())?;
+                let worktree = ipc::unattended_mode(&self.app.state::<Mutex<Store>>().lock().unwrap(), project)?;
+                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree);
+                let id = wait(move || tauri::async_runtime::block_on(start))??;
                 let store = self.app.state::<Mutex<Store>>();
                 let mut store = store.lock().unwrap();
                 if let Some(meta) = store.session(&id) {
@@ -121,7 +133,7 @@ impl Host for SessionHost {
                 tauri::async_runtime::spawn(async move {
                     // A prompt that was refused leaves no record: its error is the run's.
                     if let Err(error) = ipc::send_prompt(app.clone(), id, text, Vec::new()).await {
-                        let event = SessionEvent::TurnEnded { run, replied: false, error: Some(ade_core::log::redact(&error)) };
+                        let event = SessionEvent::TurnEnded { run, replied: false, reply: None, error: Some(ade_core::log::redact(&error)) };
                         let _ = tauri::async_runtime::spawn_blocking(move || app.state::<Automations>().report(&app, event)).await;
                     }
                 });
@@ -265,6 +277,22 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_new_threads_refuse_unapproved_layout_before_opening_a_session() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(&root.path().join("store")).unwrap();
+        let target = root.path().join("project");
+        std::fs::create_dir(&target).unwrap();
+        let project = target.to_string_lossy();
+        let text = "echo blocked > proof";
+        std::fs::write(target.join("t3.json"), json!({"defaultThreadEnvMode":"worktree","worktreeLayout":{"create":text}}).to_string()).unwrap();
+        assert!(ipc::unattended_mode(&store, &project).unwrap_err().contains("worktreeLayout.create"));
+        assert!(store.sessions().is_empty() && !target.join("proof").exists());
+        assert!(!ipc::unattended_mode(&store, "").unwrap());
+        std::fs::write(target.join("t3.json"), json!({"defaultThreadEnvMode":"local","worktreeLayout":{"create":text}}).to_string()).unwrap();
+        assert!(!ipc::unattended_mode(&store, &project).unwrap());
+    }
 
     fn records(events: Vec<Event>) -> Vec<Record> {
         events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 100 + seq as u64, event }).collect()

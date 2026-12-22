@@ -12,6 +12,8 @@ specta = ["dep:specta"]
 
 [dependencies]
 cap-std = "4"
+url = "2"
+tempfile = "3"
 notify = "9"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -24,14 +26,15 @@ libghostty-vt.workspace = true
 specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
+plist = "1"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSColorSpace", "NSGraphics", "NSPanel", "NSResponder", "NSScreen", "NSWindow", "objc2-core-foundation"] }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSError", "NSString", "NSURL"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
 # A window snap shot: the windows on screen, and the text of one through the accessibility API.
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow", "CGGeometry"] }
 objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "HIServices", "libc"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

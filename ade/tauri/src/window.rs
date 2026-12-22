@@ -35,6 +35,9 @@ pub struct SessionInfo {
     /// `cwd` with the home folder as `~`.
     pub folder: String,
     pub branch: Option<String>,
+    /// Pull requests already linked to this thread. Reading the palette never calls a forge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_requests: Option<Vec<String>>,
     /// An untouched new thread can use the welcome view without a duplicate row.
     pub pristine: bool,
     /// The agent's command line; empty for the default agent.
@@ -126,7 +129,9 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
             (branch, folder)
         };
         let pristine = meta.title.is_empty() && meta.draft.is_empty() && meta.draft_attachments.is_empty() && meta.stash.is_empty() && !meta.working && !meta.failed && !meta.unread;
+        let pull_requests: Vec<_> = meta.links.iter().filter(|(kind, _)| kind == "pr").map(|(_, number)| number.to_string()).collect();
         sessions.push(SessionInfo {
+            pull_requests: (!pull_requests.is_empty()).then_some(pull_requests),
             side_parent: (meta.side && !meta.forked_from.is_empty()).then(|| meta.forked_from.clone()),
             private: meta.private.then_some(true),
             transfer: crate::ipc::transfer::stored(&meta),

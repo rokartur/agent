@@ -38,6 +38,17 @@ fn fixed_cron(time: &str, weekdays: &[u8]) -> Result<Cron, String> {
 pub fn validate(trigger: &Trigger) -> Result<(), String> {
     match trigger {
         Trigger::Interval { every_ms } if *every_ms < MIN_INTERVAL_MS => Err("A task repeats every minute at the shortest.".into()),
+        Trigger::Opened { project, query, labels, .. } => {
+            if !std::path::Path::new(project).is_absolute()
+                || query.len() > 1024
+                || query.contains('\0')
+                || labels.len() > 32
+                || labels.iter().any(|label| label.trim().is_empty() || label.len() > 128)
+            {
+                return Err("A tracker trigger requires an absolute project path, a short query and at most 32 labels.".into());
+            }
+            Ok(())
+        }
         Trigger::Interval { .. } | Trigger::Once { .. } => Ok(()),
         Trigger::FixedTime { time_of_day, weekdays } => fixed_cron(time_of_day, weekdays).map(|_| ()),
         Trigger::Cron { cron } => Cron::parse(cron).map(|_| ()),
@@ -89,6 +100,7 @@ pub fn next(trigger: &Trigger, anchor: u64, ran: bool) -> Option<u64> {
         Trigger::FixedTime { time_of_day, weekdays } => fixed_cron(time_of_day, weekdays).ok()?.next_after(anchor),
         Trigger::Cron { cron } => Cron::parse(cron).ok()?.next_after(anchor),
         Trigger::Once { run_at } => (!ran).then_some(*run_at),
+        Trigger::Opened { .. } => Some(anchor.saturating_add(60_000)),
         Trigger::Webhook { .. } => None,
     }
 }

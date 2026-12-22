@@ -19,6 +19,9 @@ impl Server {
 
 /// The servers whose process works in `dir` or below it, by port. An `lsof` that fails or is missing finds none.
 pub fn listening(dir: &Path) -> Vec<Server> {
+    if std::env::var_os("T3CODE_PORT_DISCOVERY").is_some_and(|value| value == "0") {
+        return Vec::new();
+    }
     let Some(listeners) = lsof(&["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]) else { return Vec::new() };
     let servers = parse_listeners(&listeners);
     if servers.is_empty() {

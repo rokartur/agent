@@ -74,6 +74,34 @@ pub struct Found {
 
 /// The lines of the folder's tracked and untracked files that hold `query`, case aside, `FOUND_LIMIT` at most.
 pub fn grep(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
+    if query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut found = grep_repository(cwd, query)?;
+    if found.len() >= FOUND_LIMIT {
+        return Ok(found);
+    }
+    // Git skips the contents of gitlinks. Search only tracked, checked-out repositories inside the project.
+    let entries = workspace::git(cwd, &["ls-files", "--stage", "-z"])?;
+    let root = cwd.canonicalize().map_err(|error| error.to_string())?;
+    for entry in entries.split('\0').filter(|entry| entry.starts_with("160000 ")) {
+        let Some((_, relative)) = entry.split_once('\t') else { continue };
+        let path = root.join(relative);
+        if path.canonicalize().ok().as_ref() != Some(&path) || !path.starts_with(&root) || !path.join(".git").exists() {
+            continue;
+        }
+        for mut hit in grep_repository(&path, query)? {
+            hit.path = format!("{relative}/{}", hit.path);
+            found.push(hit);
+            if found.len() == FOUND_LIMIT {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn grep_repository(cwd: &Path, query: &str) -> Result<Vec<Found>, String> {
     let output = workspace::git_raw(cwd, &["grep", "-n", "-z", "-I", "-i", "--untracked", "--fixed-strings", "--max-count=20", "-e", query.trim(), "--"])?;
     // 1: nothing found.
     if !output.status.success() && output.status.code() != Some(1) {

@@ -158,6 +158,7 @@ pub fn start(app: &AppHandle) {
     if !background.begin() {
         return;
     }
+    crate::ipc::hibernate::start(app);
     let (resumed, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap());
     *background.report.lock().unwrap() = report;
     for id in resumed {

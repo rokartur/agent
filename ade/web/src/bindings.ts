@@ -69,11 +69,13 @@ export type ActionsView = ActionsView_Serialize | ActionsView_Deserialize;
 
 export type ActionsView_Deserialize = {
 	actions: Action_Deserialize[],
+	default_tabs: string[],
 	warnings: string[],
 };
 
 export type ActionsView_Serialize = {
 	actions: Action_Serialize[],
+	default_tabs: string[],
 	warnings: string[],
 };
 
@@ -548,21 +550,80 @@ export type CheckoutInfo = {
 	conflicted_count: number,
 };
 
+export type ChildApproval = ChildApproval_Serialize | ChildApproval_Deserialize;
+
+export type ChildApproval_Deserialize = {
+	child: string,
+	name: string,
+	token: string,
+	title: string,
+	command?: string | null,
+	feedback: boolean,
+	options: PermissionOption_Deserialize[],
+};
+
+export type ChildApproval_Serialize = {
+	child: string,
+	name: string,
+	token: string,
+	title: string,
+	command: string | null,
+	feedback: boolean,
+	options: PermissionOption_Serialize[],
+};
+
 export type Choice = Choice_Serialize | Choice_Deserialize;
 
 export type Choice_Deserialize = {
+	/**  Only present when a model and its provider both accept native audio input. */
+	audio_input?: boolean | null,
 	value?: string,
 	name?: string,
 	description?: string,
 };
 
 export type Choice_Serialize = {
+	/**  Only present when a model and its provider both accept native audio input. */
+	audio_input?: boolean,
 	value: string,
 	name: string,
 	description: string,
 };
 
+export type CliCustomModel = {
+	id: string,
+	context_window: string,
+	max_tokens: string,
+};
+
+export type CliCustomProvider = {
+	name: string,
+	api: string,
+	discover: boolean,
+	models: CliCustomModel[],
+};
+
+export type CliCustomProviders = {
+	providers: CliCustomProvider[],
+	hidden: boolean,
+};
+
 export type CliSession = CliSession_Serialize | CliSession_Deserialize;
+
+export type CliSessionLimits = {
+	prune_sessions: string,
+	concurrency: string,
+	implementation_effort: string,
+	model: string,
+	max_running: string,
+	max_sessions: string,
+	switch_at_percent: string,
+	when_all_over_limit: string,
+	fallback_model: string,
+	accounts: { [key in string]: string[] },
+	defaults: { [key in string]: string },
+	headroom_keys: string[],
+};
 
 export type CliSession_Deserialize = {
 	session: string,
@@ -745,7 +806,34 @@ export type ConfigOption_Serialize = {
 	mode_revision?: string,
 };
 
+export type CustomPrice = {
+	input: number | null,
+	output: number | null,
+	cacheRead: number | null,
+	cacheWrite: number | null,
+};
+
+export type DeviceAccount = {
+	provider: string,
+	name: string,
+	pool: boolean,
+	server: string,
+};
+
+export type DeviceAccountEdit = { type: "login"; plugin: string; method: string; server: string; name: string; token: string; replace: boolean } | { type: "rotate"; name: string; server: string; token: string } | { type: "remove"; provider: string; name: string };
+
+export type DeviceAccounts = {
+	accounts: DeviceAccount[],
+	methods: DeviceLogin[],
+};
+
 export type DeviceKind = "simulator" | "android";
+
+export type DeviceLogin = {
+	plugin: string,
+	name: string,
+	url: string,
+};
 
 export type DeviceSource = {
 	id: string,
@@ -798,6 +886,13 @@ export type DictationOptions_Deserialize = {
 	engine?: string | null,
 	/**  A language code for the whisper engine; None uses the `voice_language` setting. */
 	language?: string | null,
+	/**  Translate local multilingual Whisper dictation to English. */
+	translate?: boolean | null,
+	acceleration?: string | null,
+	unload_timeout?: string | null,
+	streaming?: boolean | null,
+	microphones?: string[] | null,
+	silence_filtering?: boolean | null,
 };
 
 export type DictationOptions_Serialize = {
@@ -806,6 +901,13 @@ export type DictationOptions_Serialize = {
 	engine: string | null,
 	/**  A language code for the whisper engine; None uses the `voice_language` setting. */
 	language: string | null,
+	/**  Translate local multilingual Whisper dictation to English. */
+	translate: boolean | null,
+	acceleration: string | null,
+	unload_timeout: string | null,
+	streaming: boolean | null,
+	microphones: string[] | null,
+	silence_filtering: boolean | null,
 };
 
 export type DiffKind = "same" | "add" | "remove" | 
@@ -867,7 +969,7 @@ export type Dock_Serialize = {
 	open: boolean,
 };
 
-export type Done = { type: "nothing"; reason: string } | { type: "switched_account"; from: string; to: string } | { type: "switched_agent"; name: string };
+export type Done = { type: "switched_model"; model: string } | { type: "nothing"; reason: string } | { type: "switched_account"; from: string; to: string } | { type: "switched_agent"; name: string };
 
 export type EditHookRule = {
 	glob: string,
@@ -971,6 +1073,12 @@ export type Event_Deserialize =
 { type: "user"; text?: string; attachments?: string[] } | { type: "agent_text"; text?: string } | { type: "agent_image"; mime?: string; data?: string } | 
 /**  One-shot request from a live CLI. Its private URL must not enter the session log or a replay. */
 { type: "open_page"; url: string } | 
+/**  Private, transient request offered to the window that initiated this turn. */
+{ type: "move_proposal"; state: string } | 
+/**  One-shot model notification from the unrestricted local session. Never replay. */
+{ type: "push"; text: string } | 
+/**  Active time reported by the CLI, including earlier turns restored from disk. */
+{ type: "turn_timing"; elapsed_ms: number; session_ms: number } | 
 /**
  *  Full replacement for the live plugin footer and account labels of an
  *  unrestricted local CLI. The window keeps it out of persisted records.
@@ -998,7 +1106,7 @@ tool?: Value } |
 /**  The answer to a Permission or Question with the same `request`; Null when it was cancelled. */
 { type: "answered"; request?: Value; answer?: Value } | { type: "usage"; used?: number; size?: number; 
 /**  The session's cost so far in dollars, when the agent prices its requests. */
-cost?: number | null } | { type: "commands"; commands?: Command_Deserialize[] } | 
+cost?: number | null } | { type: "commands"; commands?: Command_Deserialize[]; transcript?: TranscriptPreferences | null } | 
 /**
  *  The account's usage limits, where the protocol reports them: Codex's `account/rateLimits/updated`, Claude Code's
  *  `_claude/rateLimit` in `usage_update`.
@@ -1069,6 +1177,12 @@ export type Event_Serialize =
 { type: "user"; text: string; attachments: string[] } | { type: "agent_text"; text: string } | { type: "agent_image"; mime: string; data: string } | 
 /**  One-shot request from a live CLI. Its private URL must not enter the session log or a replay. */
 { type: "open_page"; url: string } | 
+/**  Private, transient request offered to the window that initiated this turn. */
+{ type: "move_proposal"; state: string } | 
+/**  One-shot model notification from the unrestricted local session. Never replay. */
+{ type: "push"; text: string } | 
+/**  Active time reported by the CLI, including earlier turns restored from disk. */
+{ type: "turn_timing"; elapsed_ms: number; session_ms: number } | 
 /**
  *  Full replacement for the live plugin footer and account labels of an
  *  unrestricted local CLI. The window keeps it out of persisted records.
@@ -1096,7 +1210,7 @@ tool: Value } |
 /**  The answer to a Permission or Question with the same `request`; Null when it was cancelled. */
 { type: "answered"; request: Value; answer: Value } | { type: "usage"; used: number; size: number; 
 /**  The session's cost so far in dollars, when the agent prices its requests. */
-cost: number | null } | { type: "commands"; commands: Command_Serialize[] } | 
+cost: number | null } | { type: "commands"; commands: Command_Serialize[]; transcript: TranscriptPreferences | null } | 
 /**
  *  The account's usage limits, where the protocol reports them: Codex's `account/rateLimits/updated`, Claude Code's
  *  `_claude/rateLimit` in `usage_update`.
@@ -1761,6 +1875,8 @@ export type ForgeLineComment = ForgeLineComment_Serialize | ForgeLineComment_Des
 export type ForgeLineComment_Deserialize = {
 	path: string,
 	line: number,
+	/**  The first line of a comment on several. */
+	start_line?: number | null,
 	/**  `old` for a removed line; anything else is the new side. */
 	side?: string,
 	body: string,
@@ -1770,6 +1886,8 @@ export type ForgeLineComment_Deserialize = {
 export type ForgeLineComment_Serialize = {
 	path: string,
 	line: number,
+	/**  The first line of a comment on several. */
+	start_line: number | null,
 	/**  `old` for a removed line; anything else is the new side. */
 	side: string,
 	body: string,
@@ -1796,7 +1914,29 @@ export type ForgeLinear_Serialize = {
 };
 
 /**  A pull request or issue a session links to, with what is known of it now. */
-export type ForgeLink = {
+export type ForgeLink = ForgeLink_Serialize | ForgeLink_Deserialize;
+
+/**  A linked pull request as the thread details card shows it. */
+export type ForgeLinkPull = {
+	draft: boolean,
+	conflicting: boolean,
+	/**  Whether the host would merge it now. */
+	mergeable: boolean,
+	base: string,
+	branch: string,
+	/**  The commit that was read; a merge names it. */
+	head: string,
+	additions: number,
+	deletions: number,
+	changed_files: number,
+	breakdown: ForgePart[],
+	checks: ForgeCheck[],
+	/**  The merge method used last in this repository. */
+	method: string,
+};
+
+/**  A pull request or issue a session links to, with what is known of it now. */
+export type ForgeLink_Deserialize = {
 	/**  `pr` or `issue`. */
 	kind: string,
 	number: number,
@@ -1807,6 +1947,36 @@ export type ForgeLink = {
 	watching: boolean,
 	/**  Why its status is unknown; the link itself is kept. */
 	error: string,
+	/**  The host's id, for its mark: `github`, `gitlab`. */
+	provider: string,
+	/**  An issue's assignees, by login. */
+	assignees: string[],
+	/**  How many comments an issue has. */
+	comments: number,
+	/**  What a pull request adds to that, once its host was read. */
+	pull?: ForgeLinkPull | null,
+};
+
+/**  A pull request or issue a session links to, with what is known of it now. */
+export type ForgeLink_Serialize = {
+	/**  `pr` or `issue`. */
+	kind: string,
+	number: number,
+	title: string,
+	state: string,
+	url: string,
+	checks: string,
+	watching: boolean,
+	/**  Why its status is unknown; the link itself is kept. */
+	error: string,
+	/**  The host's id, for its mark: `github`, `gitlab`. */
+	provider: string,
+	/**  An issue's assignees, by login. */
+	assignees: string[],
+	/**  How many comments an issue has. */
+	comments: number,
+	/**  What a pull request adds to that, once its host was read. */
+	pull: ForgeLinkPull | null,
 };
 
 /**  What an action did. With `confirm` set it did nothing yet: the same call with `confirm.token` does it. */
@@ -2070,6 +2240,8 @@ export type ForgeView_Deserialize = {
 	author?: string,
 	label?: string,
 	group?: string,
+	/**  Grouping is independent of the review status filter. Older views used `group` for both. */
+	grouping?: string,
 	sort?: string,
 };
 
@@ -2083,6 +2255,8 @@ export type ForgeView_Serialize = {
 	author: string,
 	label: string,
 	group: string,
+	/**  Grouping is independent of the review status filter. Older views used `group` for both. */
+	grouping: string,
 	sort: string,
 };
 
@@ -2414,12 +2588,16 @@ export type LaunchInfo_Deserialize = {
 	bench?: Bench | null,
 	/**  This app as a fake ACP agent, for the benches and tests. */
 	fake_agent: string[],
+	/**  The phone options are on (`features::phones`). */
+	phones: boolean,
 };
 
 export type LaunchInfo_Serialize = {
 	bench: Bench | null,
 	/**  This app as a fake ACP agent, for the benches and tests. */
 	fake_agent: string[],
+	/**  The phone options are on (`features::phones`). */
+	phones: boolean,
 };
 
 export type Layout = Layout_Serialize | Layout_Deserialize;
@@ -2514,9 +2692,22 @@ export type Listing_Serialize = {
 };
 
 /**  A server listening in a session's folder, by the command that runs it. */
-export type LocalServer = {
+export type LocalServer = LocalServer_Serialize | LocalServer_Deserialize;
+
+/**  A server listening in a session's folder, by the command that runs it. */
+export type LocalServer_Deserialize = {
 	port: number,
 	command: string,
+	pid?: number | null,
+	started?: number | null,
+};
+
+/**  A server listening in a session's folder, by the command that runs it. */
+export type LocalServer_Serialize = {
+	port: number,
+	command: string,
+	pid?: number,
+	started?: number,
 };
 
 export type LogChunk = {
@@ -2767,11 +2958,24 @@ export type MediaFile = {
 	data: string,
 };
 
-export type MediaPermissions = {
+export type MediaPermissions = MediaPermissions_Serialize | MediaPermissions_Deserialize;
+
+export type MediaPermissions_Deserialize = {
 	/**  Without it a window's picture is empty and its title unknown. */
 	screen_recording: Permission,
 	/**  Without it a window snapshot has no text. */
 	accessibility: Permission,
+	microphone?: Permission | null,
+	full_disk_access?: Permission | null,
+};
+
+export type MediaPermissions_Serialize = {
+	/**  Without it a window's picture is empty and its title unknown. */
+	screen_recording: Permission,
+	/**  Without it a window snapshot has no text. */
+	accessibility: Permission,
+	microphone?: Permission,
+	full_disk_access?: Permission,
 };
 
 export type MediaSources = {
@@ -2931,7 +3135,7 @@ export type Opened =
 /**  A directory a launch named, as an absolute path. */
 { kind: "project"; dir: string } | 
 /**  A click on the notification of this session; the page finds where it shows at click time. */
-{ kind: "session"; session: number };
+{ kind: "session"; session: string };
 
 /**  Everything the new-session controls show for a project folder. */
 export type Options = Options_Serialize | Options_Deserialize;
@@ -3384,7 +3588,7 @@ export type PreviousRow = {
 	text: string,
 };
 
-export type PrivacyPane = "screen_recording" | "accessibility" | "microphone" | "speech_recognition";
+export type PrivacyPane = "screen_recording" | "accessibility" | "microphone" | "speech_recognition" | "full_disk_access";
 
 export type ProfileRow = {
 	name: string,
@@ -3396,6 +3600,7 @@ export type ProfileRow = {
 export type ProjectEntry = {
 	name: string,
 	path: string,
+	pinned: boolean,
 };
 
 export type ProjectInfo = {
@@ -3425,6 +3630,8 @@ export type ProviderChange_Serialize = { type: "enable"; id: string; enabled: bo
 export type ProviderEntry = ProviderEntry_Serialize | ProviderEntry_Deserialize;
 
 export type ProviderEntry_Deserialize = {
+	accent: string,
+	project_enabled: { [key in string]: boolean },
 	/**  T3's driver id where T3 has the provider (`codex`, `claudeAgent`, `kiro`, ...), else one of ADE's own. */
 	id: string,
 	name: string,
@@ -3465,6 +3672,8 @@ export type ProviderEntry_Deserialize = {
 };
 
 export type ProviderEntry_Serialize = {
+	accent: string,
+	project_enabled: { [key in string]: boolean },
 	/**  T3's driver id where T3 has the provider (`codex`, `claudeAgent`, `kiro`, ...), else one of ADE's own. */
 	id: string,
 	name: string,
@@ -3502,6 +3711,36 @@ export type ProviderEntry_Serialize = {
 	env: EnvVar[],
 	/**  What the window cannot do with this provider, and why; empty when it does everything. */
 	note: string,
+};
+
+export type ProviderRouting = {
+	custom: CliCustomProviders,
+	behavior: SessionBehavior,
+	limits: CliSessionLimits,
+	locked: string[],
+	sort: string,
+	providers: string[],
+	search: string[],
+	models: string[],
+	windows: { [key in string]: number },
+	headroom: boolean,
+	url: string,
+	has_token: boolean,
+	managed: boolean,
+	model: string,
+	thinking: string,
+	default_model: string,
+	default_thinking: string,
+	efforts: string[],
+	speed: string,
+	cache_ttl: string,
+	message_threads: boolean,
+	reviewer_model: string,
+	small_model: string,
+	image_model: string,
+	permission_mode: string,
+	rules: { [key in string]: string[] },
+	hidden_rules: boolean,
 };
 
 /**  What a probe of one provider and account found. */
@@ -3576,6 +3815,46 @@ export type Pruned = {
 	deleted: string[],
 	/**  Branches that stay because they hold commits, with the reason. */
 	kept: string[],
+};
+
+export type QuotaAccount = QuotaAccount_Serialize | QuotaAccount_Deserialize;
+
+export type QuotaAccount_Deserialize = {
+	id: string,
+	label: string,
+	providerInstanceId?: string | null,
+	windows: QuotaWindow_Deserialize[],
+};
+
+export type QuotaAccount_Serialize = {
+	id: string,
+	label: string,
+	providerInstanceId: string | null,
+	windows: QuotaWindow_Serialize[],
+};
+
+export type QuotaSource = {
+	id: string,
+	endpoint: string,
+	authenticated: boolean,
+};
+
+export type QuotaWindow = QuotaWindow_Serialize | QuotaWindow_Deserialize;
+
+export type QuotaWindow_Deserialize = {
+	id: string,
+	label: string,
+	kind: string,
+	usedPercent: number | null,
+	resetsAt?: string | null,
+};
+
+export type QuotaWindow_Serialize = {
+	id: string,
+	label: string,
+	kind: string,
+	usedPercent: number | null,
+	resetsAt: string | null,
 };
 
 /**  A page the user opened, for the start page. */
@@ -3815,6 +4094,12 @@ export type ReviewSnapshot_Serialize = {
 	commits: CommitSummary[],
 };
 
+export type RoutingEdit = RoutingEdit_Serialize | RoutingEdit_Deserialize;
+
+export type RoutingEdit_Deserialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value?: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };
+
+export type RoutingEdit_Serialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };
+
 /**  A row: its project and age, its title, then what the agent does or its status. */
 export type Row = Row_Serialize | Row_Deserialize;
 
@@ -3990,7 +4275,39 @@ export type ScriptView_Serialize = {
 /**  The sidebar section a session was put in; Working is not stored, it follows the status. */
 export type Section = "active" | "pinned" | "settled" | "snoozed";
 
-export type SessionAction = "workspace_paths" | "command" | "queue" | "steer";
+export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups";
+
+export type SessionBehavior = {
+	footer_cost: boolean,
+	footer_account: boolean,
+	notifications: boolean,
+	progress_bar: boolean,
+	menu_rows: string,
+	working_animation: string,
+	theme: string,
+	syntax_theme: string,
+	group_tools: string,
+	syntax_themes: string[],
+	themes: string[],
+	animations: string[],
+	auto_compact: boolean,
+	precompute_compaction: boolean,
+	reserve_tokens: string,
+	condense: boolean,
+	ponytail: string,
+	caveman: string,
+	output_style: string,
+	memory_mode: boolean,
+	windows: boolean,
+	shell: string,
+	shell_snapshot: boolean,
+	rtk: boolean,
+	context_source: string,
+	web_search_max_uses: string,
+	instruction_excludes: string[],
+	claude_md_excludes: string[],
+	hidden_exclusions: boolean,
+};
 
 export type SessionChoice = SessionChoice_Serialize | SessionChoice_Deserialize;
 
@@ -4091,6 +4408,8 @@ export type SessionInfo_Deserialize = {
 	/**  `cwd` with the home folder as `~`. */
 	folder: string,
 	branch?: string | null,
+	/**  Pull requests already linked to this thread. Reading the palette never calls a forge. */
+	pull_requests?: string[] | null,
 	/**  An untouched new thread can use the welcome view without a duplicate row. */
 	pristine: boolean,
 	/**  The agent's command line; empty for the default agent. */
@@ -4115,6 +4434,8 @@ export type SessionInfo_Serialize = {
 	/**  `cwd` with the home folder as `~`. */
 	folder: string,
 	branch: string | null,
+	/**  Pull requests already linked to this thread. Reading the palette never calls a forge. */
+	pull_requests?: string[],
 	/**  An untouched new thread can use the welcome view without a duplicate row. */
 	pristine: boolean,
 	/**  The agent's command line; empty for the default agent. */
@@ -4172,6 +4493,13 @@ export type SessionLimits_Serialize = {
 	suggestion: Suggestion,
 };
 
+export type SessionModel = {
+	id: string,
+	levels: string[],
+	current: string,
+	pinned: boolean,
+};
+
 /**  One line of a session log. */
 export type SessionRecord = SessionRecord_Serialize | SessionRecord_Deserialize;
 
@@ -4196,6 +4524,7 @@ export type SessionReply = SessionReply_Serialize | SessionReply_Deserialize;
 export type SessionReply_Deserialize = {
 	text?: string,
 	choices?: SessionChoice_Deserialize[],
+	model_options?: SessionModel[] | null,
 	copy?: string | null,
 	draft?: string | null,
 	started?: boolean,
@@ -4219,6 +4548,7 @@ export type SessionReply_Deserialize = {
 export type SessionReply_Serialize = {
 	text: string,
 	choices: SessionChoice_Serialize[],
+	model_options?: SessionModel[],
 	copy: string | null,
 	draft: string | null,
 	started: boolean,
@@ -4339,6 +4669,8 @@ export type SettingsView = SettingsView_Serialize | SettingsView_Deserialize;
 export type SettingsView_Deserialize = {
 	/**  The generated pages, then Environment, and Appearance at device scope. */
 	pages: SettingsGroup_Deserialize[],
+	/**  Project path, setting path and safe scalar display value, in project order. */
+	project_overrides?: ([string, string[], string])[],
 	/**  The MCP servers every session gets, as the scope sees them. */
 	mcp_servers: McpEntry[],
 	diagnostics: Diagnostics,
@@ -4349,6 +4681,8 @@ export type SettingsView_Deserialize = {
 export type SettingsView_Serialize = {
 	/**  The generated pages, then Environment, and Appearance at device scope. */
 	pages: SettingsGroup_Serialize[],
+	/**  Project path, setting path and safe scalar display value, in project order. */
+	project_overrides?: ([string, string[], string])[],
 	/**  The MCP servers every session gets, as the scope sees them. */
 	mcp_servers: McpEntry[],
 	diagnostics: Diagnostics,
@@ -4566,9 +4900,24 @@ export type Source_Serialize = {
 };
 
 /**  What the palette needs before it asks anything: where `~` is and where new projects go. */
-export type SourcesInfo = {
+export type SourcesInfo = SourcesInfo_Serialize | SourcesInfo_Deserialize;
+
+/**  What the palette needs before it asks anything: where `~` is and where new projects go. */
+export type SourcesInfo_Deserialize = {
 	home: string,
 	projects_root: string,
+	add_project_base_directory?: string | null,
+	ghq_clone_layout: boolean,
+	/**  `macos`, `windows` or `linux`. */
+	platform: string,
+};
+
+/**  What the palette needs before it asks anything: where `~` is and where new projects go. */
+export type SourcesInfo_Serialize = {
+	home: string,
+	projects_root: string,
+	add_project_base_directory: string | null,
+	ghq_clone_layout: boolean,
 	/**  `macos`, `windows` or `linux`. */
 	platform: string,
 };
@@ -4596,18 +4945,29 @@ export type Stop = {
 	note: string,
 };
 
-export type Suggestion = { type: "none" } | { type: "switch_account"; account: string } | 
+export type Suggestion = { type: "switch_model"; model: string } | { type: "none" } | { type: "switch_account"; account: string } | 
 /**  Every account is limited: the earliest reset, in seconds since the Unix epoch, 0 when unknown. */
 { type: "wait"; until: number } | { type: "switch_agent"; name: string; command: string[] } | { type: "stop" };
 
-export type SweepEntry = {
+export type SweepEntry = SweepEntry_Serialize | SweepEntry_Deserialize;
+
+export type SweepEntry_Deserialize = {
+	status: string,
+	confirmation?: string | null,
+	path: string,
+	verdict: Verdict,
+};
+
+export type SweepEntry_Serialize = {
+	status: string,
+	confirmation: string | null,
 	path: string,
 	verdict: Verdict,
 };
 
 export type Tab = Tab_Serialize | Tab_Deserialize;
 
-export type Tab_Deserialize = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | 
+export type Tab_Deserialize = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | { kind: "review_diff"; session: string } | { kind: "pull_request"; session: string } | { kind: "linked_items"; session: string } | { kind: "subagents"; session: string } | 
 /**  The active browser belongs to this window only. Its URL is never part of a layout. */
 { kind: "browser"; instance?: string | null; profile?: string | null } | 
 /**  Device streams are opt-in and window-local. Never restart one from a saved tab. */
@@ -4619,7 +4979,7 @@ document: boolean } | { kind: "terminal"; terminal: string } |
 /**  Another session beside the chat, with its own transcript and composer. */
 { kind: "lane"; session: string };
 
-export type Tab_Serialize = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | 
+export type Tab_Serialize = { kind: "chat" } | { kind: "diff" } | { kind: "files" } | { kind: "overview" } | { kind: "review_diff"; session: string } | { kind: "pull_request"; session: string } | { kind: "linked_items"; session: string } | { kind: "subagents"; session: string } | 
 /**  The active browser belongs to this window only. Its URL is never part of a layout. */
 { kind: "browser"; instance?: string; profile?: string } | 
 /**  Device streams are opt-in and window-local. Never restart one from a saved tab. */
@@ -4717,6 +5077,7 @@ export type ToolSettingsView_Deserialize = {
 	lsp: LspRow[],
 	/**  The CLI's experimental Code tool. */
 	code_mode: boolean,
+	native_web_search: boolean,
 };
 
 export type ToolSettingsView_Serialize = {
@@ -4732,9 +5093,18 @@ export type ToolSettingsView_Serialize = {
 	lsp: LspRow[],
 	/**  The CLI's experimental Code tool. */
 	code_mode: boolean,
+	native_web_search: boolean,
 };
 
 export type Transcript = Transcript_Serialize | Transcript_Deserialize;
+
+/**  Only display preferences from Agent's control snapshot. Older hosts omit the entire snapshot. */
+export type TranscriptPreferences = {
+	scroll_lines: number,
+	expand_tools: boolean,
+	expand_thinking: boolean,
+	copy_on_select: boolean,
+};
 
 export type Transcript_Deserialize = {
 	previous_session?: string | null,
@@ -4752,6 +5122,7 @@ export type Transcript_Deserialize = {
 	working: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
 	enter_sends: boolean,
+	hidden_skills: string[],
 	/**  Visibility follows the current project, including a managed policy. */
 	tool_calls: ToolCalls,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */
@@ -4774,6 +5145,7 @@ export type Transcript_Serialize = {
 	working: boolean,
 	/**  Enter sends the prompt; otherwise mod+Enter does. */
 	enter_sends: boolean,
+	hidden_skills: string[],
 	/**  Visibility follows the current project, including a managed policy. */
 	tool_calls: ToolCalls,
 	/**  The command line of the session's agent, `agent acp` when it stores none. */
@@ -4884,13 +5256,36 @@ export type UsageAccountRow = {
 /**  The agents that run outside Agent and keep their own history. Add one here, with a reader, to ask about it. */
 export type UsageAgent = "claude" | "codex";
 
-export type UsageBucket = {
+export type UsageBucket = UsageBucket_Serialize | UsageBucket_Deserialize;
+
+export type UsageBucket_Deserialize = {
 	/**  The bucket's position in the edges the page sent. */
 	index: number,
 	provider: string,
 	model: string,
 	tokens: UsageTokens,
-	/**  The known cost only: billed by the provider or priced from the CLI's catalog. */
+	/**  The known cost only, from the bill, catalog or a custom price. */
+	cost_usd: number | null,
+	cache_savings_usd?: number | null,
+	records: number,
+	/**  Requests whose cost is the provider's billed figure. */
+	reported_records: number,
+	/**  Requests priced from the model catalog. */
+	priced_records: number,
+	custom_records: number,
+	/**  Requests with no billed cost and no catalog price: their tokens count, their cost is unknown. */
+	unpriced_records: number,
+	unpriced_tokens: UsageTokens,
+	sessions: number,
+};
+
+export type UsageBucket_Serialize = {
+	/**  The bucket's position in the edges the page sent. */
+	index: number,
+	provider: string,
+	model: string,
+	tokens: UsageTokens,
+	/**  The known cost only, from the bill, catalog or a custom price. */
 	cost_usd: number | null,
 	cache_savings_usd: number | null,
 	records: number,
@@ -4898,6 +5293,7 @@ export type UsageBucket = {
 	reported_records: number,
 	/**  Requests priced from the model catalog. */
 	priced_records: number,
+	custom_records: number,
 	/**  Requests with no billed cost and no catalog price: their tokens count, their cost is unknown. */
 	unpriced_records: number,
 	unpriced_tokens: UsageTokens,
@@ -4905,6 +5301,8 @@ export type UsageBucket = {
 };
 
 export type UsageLimitGroup = {
+	/**  Masked account tag. Empty for the default login. */
+	account: string,
 	provider: string,
 	session: string,
 	title: string,
@@ -5028,16 +5426,31 @@ export type UsageStatus = "ok" | "missing" | "partial" | "failed" |
 
 export type UsageSummary = UsageSummary_Serialize | UsageSummary_Deserialize;
 
-export type UsageSummaryInput = {
+export type UsageSummaryInput = UsageSummaryInput_Serialize | UsageSummaryInput_Deserialize;
+
+export type UsageSummaryInput_Deserialize = {
 	/**  Epoch milliseconds, ascending: bucket `i` covers `[edges[i], edges[i + 1])`. */
 	edges: number[],
+	/**  Original model ID to final model ID, resolved by the price editor. */
+	aliases?: { [key in string]: string } | null,
+	/**  Dollars per million tokens. A provider bill or catalog rate takes precedence. */
+	prices?: { [key in string]: CustomPrice } | null,
+};
+
+export type UsageSummaryInput_Serialize = {
+	/**  Epoch milliseconds, ascending: bucket `i` covers `[edges[i], edges[i + 1])`. */
+	edges: number[],
+	/**  Original model ID to final model ID, resolved by the price editor. */
+	aliases: { [key in string]: string } | null,
+	/**  Dollars per million tokens. A provider bill or catalog rate takes precedence. */
+	prices: { [key in string]: CustomPrice } | null,
 };
 
 export type UsageSummary_Deserialize = {
 	read_at: number,
 	since: number,
 	until: number,
-	buckets: UsageBucket[],
+	buckets: UsageBucket_Deserialize[],
 	sessions: UsageSessionRow[],
 	sessions_total: number,
 	sources: UsageSource_Deserialize[],
@@ -5049,7 +5462,7 @@ export type UsageSummary_Serialize = {
 	read_at: number,
 	since: number,
 	until: number,
-	buckets: UsageBucket[],
+	buckets: UsageBucket_Serialize[],
 	sessions: UsageSessionRow[],
 	sessions_total: number,
 	sources: UsageSource_Serialize[],

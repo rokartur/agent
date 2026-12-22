@@ -600,10 +600,16 @@ fn a_method_outside_the_table_does_not_exist() {
     // Commands of the app's own window that stay at the computer, whatever a client was paired with.
     for name in [
         "providers_view",
+        "provider_sessions",
         "provider_change",
         "worktree_jobs",
         "worktree_remove",
+        "worktree_finish",
+        "forge_answer_link",
+        "forge_github_app",
         "session_save_memory",
+        "session_shell",
+        "restart_provider",
         "widgets_list",
         "widget_apply_edits",
         "term_open",
@@ -617,8 +623,10 @@ fn a_method_outside_the_table_does_not_exist() {
         "add_mcp_server",
         "environment_run",
         "update_install",
+        "secure_pasted_key",
         "save_attachment",
         "browser_open",
+        "stop_browser_server",
         "quit",
         "subscribe",
         "client_access_pair",
@@ -1122,6 +1130,37 @@ fn a_file_sent_in_pieces_resumes_where_it_stopped_and_only_for_its_own_device() 
     }
     let (status, _, response) = lab.send(request("PUT", &at).bearer(&other));
     assert_eq!((status, response.header("Allow")), (405, Some("GET, PATCH, DELETE")));
+}
+
+#[test]
+fn resumable_upload_limits_follow_the_paired_route_and_image_type() {
+    let lab = Lab::new();
+    let token = lab.paired(&ALL);
+    let start = |name: &str, size: u64| lab.send(request("POST", "uploads").bearer(&token).json(json!({"name":name,"size":size,"session":"open"}))).0;
+    assert_eq!(start("large.bin", uploads::LOCAL_FILE_BYTES + 1), 413);
+    assert_eq!(start("photo.JPG", (10 << 20) + 1), 413);
+    assert_eq!(start("large.bin", uploads::LOCAL_FILE_BYTES), 200);
+    assert!(Via::Declared("https://mac.example.ts.net".into()).large_uploads());
+    assert!(Via::Declared("https://100.64.0.1".into()).large_uploads());
+    assert!(!Via::Declared("https://100.128.0.1".into()).large_uploads());
+    assert!(!Via::Declared("https://mac.example.ts.net.invalid".into()).large_uploads());
+}
+
+#[test]
+fn the_pairing_and_upload_must_agree_on_the_large_file_route() {
+    for (host, limit) in [("studio.example.ts.net", uploads::LOCAL_FILE_BYTES), ("studio.example.org", uploads::REMOTE_FILE_BYTES)] {
+        let lab = Lab::new();
+        let origin = format!("https://{host}");
+        lab.context.access.lock().unwrap().add_address(&origin).unwrap();
+        let remote = |call: Request| call.header("Host", host).header("Origin", &origin);
+        let (status, body, _) = lab.send(remote(request("POST", "pair").json(json!({"code": lab.code(&ALL),"label":"Test device","bearer":true}))));
+        assert_eq!(status, 200, "{body}");
+        let token = body["result"]["token"].as_str().unwrap();
+        let start = |size: u64| request("POST", "uploads").bearer(token).json(json!({"name":"archive.zip","size":size,"session":"open"}));
+        assert_eq!(lab.send(start(uploads::REMOTE_FILE_BYTES + 1)).0, 413, "different route");
+        assert_eq!(lab.send(remote(start(limit + 1))).0, 413);
+        assert_eq!(lab.send(remote(start(limit))).0, 200);
+    }
 }
 
 #[test]

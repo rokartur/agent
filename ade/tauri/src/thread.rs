@@ -1,7 +1,6 @@
 //! The thread's commands: a stored session's records, as the transcript draws them, and the links in them.
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::Mutex;
 
 use ade_core::agents;
@@ -30,6 +29,7 @@ pub struct Transcript {
     pub working: bool,
     /// Enter sends the prompt; otherwise mod+Enter does.
     pub enter_sends: bool,
+    pub hidden_skills: Vec<String>,
     /// Visibility follows the current project, including a managed policy.
     pub tool_calls: store::ToolCalls,
     /// The command line of the session's agent, `agent acp` when it stores none.
@@ -59,6 +59,7 @@ pub fn session_records(store: State<Mutex<Store>>, sessions: State<crate::ipc::S
         served,
         working,
         enter_sends: settings.enter_sends,
+        hidden_skills: settings.hidden_skills,
         tool_calls: settings.tool_calls,
         command,
     })
@@ -101,13 +102,39 @@ pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) ->
         return Ok(None);
     }
     let Some(mime) = ade_core::prompt::image_mime(&path.to_string_lossy()) else { return Ok(None) };
+    if path.metadata().map_err(|error| error.to_string())?.len() > 10 << 20 {
+        return Ok(None);
+    }
     let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
     Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
 }
 
+/// A restored large attachment is read a piece at a time. Older clients must never receive a truncated copy.
+pub fn draft_bytes(path: &str, offset: Option<u64>) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let failed = |error| format!("Cannot reopen this attachment ({error}). Attach it again.");
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let limit = match offset {
+        Some(offset) => {
+            file.seek(SeekFrom::Start(offset)).map_err(failed)?;
+            crate::client_access::uploads::MAX_CHUNK_BYTES as u64
+        }
+        None => {
+            let limit = crate::client_access::uploads::MAX_FILE_BYTES;
+            if file.metadata().map_err(failed)?.len() > limit {
+                return Err("Update Agent to reopen this large attachment.".into());
+            }
+            limit
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).map_err(failed)?;
+    Ok(bytes)
+}
+
 /// A stored upload is private to the draft that references it. A restored preview must not upload it twice.
 #[tauri::command]
-pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>, id: String, path: String) -> Result<tauri::ipc::Response, String> {
+pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>, id: String, path: String, offset: Option<u64>) -> Result<tauri::ipc::Response, String> {
     {
         let store = store.lock().unwrap();
         let meta = store.session(&id).ok_or("This session is closed.")?;
@@ -115,11 +142,18 @@ pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_
             return Err("This file is no longer in the draft.".into());
         }
         if meta.private {
-            return Ok(tauri::ipc::Response::new(sessions.uploads.read(&id, &path)?.to_vec()));
+            let bytes = sessions.uploads.read(&id, &path)?;
+            let chunk = if let Some(at) = offset {
+                let start = usize::try_from(at).map_err(|_| "Invalid file offset.")?.min(bytes.len());
+                &bytes[start..bytes.len().min(start + crate::client_access::uploads::MAX_CHUNK_BYTES)]
+            } else {
+                &bytes[..]
+            };
+            return Ok(tauri::ipc::Response::new(chunk.to_vec()));
         }
         crate::ipc::validate_attachments(&store, std::slice::from_ref(&path))?;
     }
-    let bytes = std::fs::read(&path).map_err(|error| format!("Cannot reopen this attachment ({error}). Attach it again."))?;
+    let bytes = draft_bytes(&path, offset)?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -166,6 +200,7 @@ pub fn save_draft(
     if prior == fresh.value && meta.draft == draft && attachments.as_ref().is_none_or(|paths| *paths == meta.draft_attachments) {
         return Ok(());
     }
+    crate::ipc::require_unarchived(&meta)?;
     if prior != fresh.previous || previous.is_some_and(|text| text != meta.draft) || previous_attachments.is_some_and(|paths| paths != meta.draft_attachments) {
         return Err("The draft changed in another window. Copy your text, reopen this chat and merge your changes.".into());
     }
@@ -190,7 +225,7 @@ pub fn save_draft(
 pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool, expected: String) -> Result<String, String> {
     let store = app.state::<Mutex<Store>>();
     let sessions = app.state::<crate::ipc::Sessions>();
-    let (served, prior) = {
+    let (served, prior, check) = {
         let mut store = store.lock().unwrap();
         let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
         if store.running().contains(&id) {
@@ -199,12 +234,36 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
         let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
         if !served {
             if files {
-                return Err("This adapter has no file snapshots. Rewind the conversation only.".into());
+                if meta.remote_host().is_some() {
+                    return Err("Rewind files only in a local ACP workspace.".into());
+                }
+                let root = std::fs::canonicalize(&meta.cwd).map_err(|error| error.to_string())?;
+                for other in store.sessions().into_iter().filter(|s| s.id != id && s.remote_host().is_none() && (store.running().contains(&s.id) || sessions.has_live_agent(&s.id))) {
+                    if std::fs::canonicalize(&other.cwd).is_ok_and(|peer| peer.starts_with(&root) || root.starts_with(peer)) || shared_checkout(&meta.cwd, &[other.cwd]) {
+                        return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
+                    }
+                }
             }
-            return rewind_local(&mut store, &sessions, meta, nth, &expected);
+            return rewind_local(&mut store, &sessions, meta, nth, &expected, files);
         }
-        (meta.agent_session, meta.draft)
+        // The CLI can check its own host. It cannot see private, in-process adapters.
+        let check = (files && meta.remote_host().is_none()).then(|| {
+            let peers = store
+                .sessions()
+                .into_iter()
+                .filter(|other| other.id != id && other.remote_host().is_none() && (store.running().contains(&other.id) || sessions.has_live_agent(&other.id)))
+                .map(|other| other.cwd)
+                .collect::<Vec<_>>();
+            (meta.cwd, peers)
+        });
+        (meta.agent_session, meta.draft, check)
     };
+    if let Some((cwd, peers)) = check
+        && !peers.is_empty()
+        && tauri::async_runtime::spawn_blocking(move || shared_checkout(&cwd, &peers)).await.map_err(|error| error.to_string())?
+    {
+        return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
+    }
     let reply = crate::ipc::control(&app, &id, serde_json::json!({"method":"rewind","nth":nth,"files":files,"expected":expected})).await?;
     let draft = reply.draft.ok_or("The server did not return the prompt. Check the conversation before trying again.")?;
     let mut store = store.lock().unwrap();
@@ -221,6 +280,14 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
     Ok(reply.text)
 }
 
+fn shared_checkout(cwd: &str, peers: &[String]) -> bool {
+    let root = |path: &str| {
+        let path = std::fs::canonicalize(path).ok()?;
+        path.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_owned)
+    };
+    root(cwd).is_some_and(|tree| peers.iter().any(|peer| root(peer).as_ref() == Some(&tree)))
+}
+
 fn restore_prompt(meta: &mut store::SessionMeta, text: String, attachments: Vec<String>) {
     if !meta.draft.is_empty() && meta.draft != text {
         meta.stash.push(std::mem::take(&mut meta.draft));
@@ -230,13 +297,14 @@ fn restore_prompt(meta: &mut store::SessionMeta, text: String, attachments: Vec<
     meta.draft_attachments = attachments;
 }
 
-fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: store::SessionMeta, nth: usize, expected: &str) -> Result<String, String> {
+fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: store::SessionMeta, nth: usize, expected: &str, files: bool) -> Result<String, String> {
     let id = meta.id.clone();
     let (mut log, records) = store.open_session(&id)?;
     let next = records.last().map_or(0, |record| record.seq + 1);
-    let (from, text, attachments) = event::retire(records)
-        .into_iter()
-        .filter_map(|record| match record.event {
+    let visible = event::retire(records);
+    let (from, text, attachments) = visible
+        .iter()
+        .filter_map(|record| match &record.event {
             Event::User { text, attachments } => Some((record.seq, text, attachments)),
             _ => None,
         })
@@ -245,11 +313,41 @@ fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: st
     if text != expected {
         return Err("The conversation changed. Select the prompt again.".into());
     }
+    let mut append = || log.append(&[Record { seq: next, at: store::now_ms(), event: Event::Rewind { from } }]);
+    if files {
+        let paths = visible.iter().filter(|r| r.seq >= from).filter_map(|r| if let Event::Wrote { path, .. } = &r.event { Some(path.as_str()) } else { None }).collect::<Vec<_>>();
+        sessions.rewind_acp_files(&id, Path::new(&meta.cwd), &paths, append)?;
+    } else {
+        append()?;
+    }
     sessions.forget(&id);
-    log.append(&[Record { seq: next, at: store::now_ms(), event: Event::Rewind { from } }])?;
-    meta.agent_session.clear();
-    meta.handoff = true;
-    restore_prompt(&mut meta, text, attachments);
+    // A native checkpoint belongs to a completed SDK run. A steering message inside a run,
+    // a switch between providers or an older log must use the exact surviving transcript.
+    let previous = visible.iter().rev().find(|r| r.seq < from && matches!(&r.event, Event::User { .. } | Event::TurnEnd { .. } | Event::Handoff { .. }));
+    let restore = previous
+        .filter(|r| meta.command == crate::providers::grok::COMMAND && matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))
+        .and_then(|r| meta.extra.get("grok_runs")?.as_array()?.iter().find(|entry| entry["session"] == meta.agent_session && entry["seq"] == r.seq))
+        .cloned();
+    let pi = previous
+        .filter(|r| meta.command == ["pi", "--mode", "rpc"] && matches!(&r.event,Event::TurnEnd{stop_reason,..} if stop_reason=="end_turn"))
+        .and_then(|r| meta.extra.get("pi_runs")?.as_array()?.iter().find(|entry| entry["session"] == meta.agent_session && entry["seq"] == r.seq))
+        .cloned();
+    if let Some(pi) = pi {
+        // Fork at the original native boundary. Never truncate the source file.
+        meta.extra.insert("pi_fork".into(), pi);
+        meta.agent_session.clear();
+        meta.handoff = false;
+    } else if let Some(restore) = restore {
+        meta.extra.insert("grok_restore".into(), restore);
+        meta.handoff = false;
+    } else {
+        if meta.extra.contains_key("grok_restore") {
+            meta.extra.insert("grok_restore".into(), Value::Null);
+        }
+        meta.agent_session.clear();
+        meta.handoff = true;
+    }
+    restore_prompt(&mut meta, text.clone(), attachments.clone());
     store.save_session(meta)?;
     Ok("Rewound the conversation".into())
 }
@@ -259,7 +357,7 @@ fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: st
 #[tauri::command]
 pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) -> Result<(), String> {
     if ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
-        return open::that_detached(&url).map_err(|error| error.to_string());
+        return crate::media::open_target(url.as_ref(), false);
     }
     let session = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?;
     let cwd = crate::files::local_folder(&session)?;
@@ -270,22 +368,12 @@ pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) 
 #[tauri::command]
 pub async fn open_terminal_link(cwd: String, url: String) -> Result<(), String> {
     if url.starts_with("https://") || url.starts_with("http://") {
-        return open::that_detached(&url).map_err(|error| error.to_string());
+        return crate::media::open_target(url.as_ref(), false);
     }
     open_local(&url, &cwd)
 }
 
 fn open_local(url: &str, cwd: &str) -> Result<(), String> {
     let Some(path) = local_file(url, cwd) else { return Ok(()) };
-    let opened = if is_document(&path) { open::that_detached(&path) } else { reveal(&path) };
-    opened.map_err(|error| error.to_string())
-}
-
-/// Shows `path` in its folder without opening it. macOS's `open` on the folder would launch it when the folder is an
-/// app bundle, such as `Evil.app` for a link to `Evil.app/x`, so Finder selects the path instead.
-fn reveal(path: &Path) -> std::io::Result<()> {
-    if cfg!(target_os = "macos") {
-        return Command::new("open").arg("-R").arg(path).status().map(drop);
-    }
-    open::that_detached(path.parent().unwrap_or(path))
+    crate::media::open_target(path.as_os_str(), !is_document(&path))
 }

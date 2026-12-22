@@ -20,8 +20,8 @@ pub struct Created {
 }
 
 /// Creates project `name` in folder `folder` (the palette's slug of the name) under `root`, or `folder-2` up to
-/// `folder-100` when taken.
-pub fn create(git: &Tool, root: &Path, folder: &str, name: &str) -> Result<Created, String> {
+/// `folder-100` when taken. An exact path shown in a preview may not change under the user.
+pub fn create(git: &Tool, root: &Path, folder: &str, name: &str, exact: bool) -> Result<Created, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Enter a project name.".into());
@@ -30,7 +30,7 @@ pub fn create(git: &Tool, root: &Path, folder: &str, name: &str) -> Result<Creat
         return Err(format!("\"{folder}\" is not a project folder name."));
     }
     std::fs::create_dir_all(root).map_err(|error| format!("Could not create {}: {error}", root.display()))?;
-    let path = claim(root, folder)?;
+    let path = claim(root, folder, exact)?;
     match scaffold(git, &path, name) {
         Ok(commit_error) => Ok(Created { path, commit_error }),
         Err(error) => {
@@ -45,12 +45,16 @@ fn valid_folder(folder: &str) -> bool {
     !folder.is_empty() && folder.len() <= 80 && folder.split('-').all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
 }
 
-fn claim(root: &Path, folder: &str) -> Result<PathBuf, String> {
+fn claim(root: &Path, folder: &str, exact: bool) -> Result<PathBuf, String> {
     for attempt in 1..=ATTEMPTS {
         let path = if attempt == 1 { root.join(folder) } else { root.join(format!("{folder}-{attempt}")) };
         match std::fs::create_dir(&path) {
             Ok(()) => return Ok(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if exact {
+                    return Err(format!("{} already exists. Choose a different project name.", path.display()));
+                }
+            }
             Err(error) => return Err(format!("Could not create {}: {error}", path.display())),
         }
     }
@@ -137,7 +141,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let git = fixture_git(temp.path(), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n[init]\n\tdefaultBranch = trunk\n");
         let root = temp.path().join("projects");
-        let created = create(&git, &root, "my-app", " My App ").unwrap();
+        let created = create(&git, &root, "my-app", " My App ", false).unwrap();
         assert_eq!(created.path, root.join("my-app"));
         assert_eq!(created.commit_error, None);
         assert_eq!(std::fs::read_to_string(created.path.join("README.md")).unwrap(), readme("My App"));
@@ -155,18 +159,20 @@ mod tests {
         let root = temp.path().join("projects");
         std::fs::create_dir_all(root.join("demo")).unwrap();
         std::fs::create_dir_all(root.join("demo-2")).unwrap();
-        assert_eq!(create(&git, &root, "demo", "Demo").unwrap().path, root.join("demo-3"));
+        assert!(create(&git, &root, "demo", "Demo", true).unwrap_err().contains("already exists"));
+        assert!(!root.join("demo/.git").exists() && !root.join("demo-3").exists());
+        assert_eq!(create(&git, &root, "demo", "Demo", false).unwrap().path, root.join("demo-3"));
         for attempt in 4..=ATTEMPTS {
             std::fs::create_dir_all(root.join(format!("demo-{attempt}"))).unwrap();
         }
-        assert_eq!(create(&git, &root, "demo", "Demo").unwrap_err(), "Every folder name for \"demo\" is taken.");
+        assert_eq!(create(&git, &root, "demo", "Demo", false).unwrap_err(), "Every folder name for \"demo\" is taken.");
     }
 
     #[test]
     fn no_identity_keeps_the_project_and_says_how_to_fix_it() {
         let temp = tempfile::tempdir().unwrap();
         let git = fixture_git(temp.path(), "[user]\n\tuseConfigOnly = true\n");
-        let created = create(&git, &temp.path().join("projects"), "x", "X").unwrap();
+        let created = create(&git, &temp.path().join("projects"), "x", "X", false).unwrap();
         assert!(created.path.join(".git").is_dir());
         assert_eq!(created.commit_error.as_deref(), Some("Git has no name or email on this machine. Set user.name and user.email, then commit."));
     }
@@ -176,7 +182,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let git = Tool { program: temp.path().join("no-git").into_os_string(), ..Tool::default() };
         let root = temp.path().join("projects");
-        assert_eq!(create(&git, &root, "x", "X").unwrap_err(), GIT_MISSING);
+        assert_eq!(create(&git, &root, "x", "X", false).unwrap_err(), GIT_MISSING);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
     }
 
@@ -185,9 +191,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let git = fixture_git(temp.path(), "");
         for folder in ["", "../x", "a/b", "A", "a--b", "-a", "a-", "a b"] {
-            assert!(create(&git, temp.path(), folder, "X").is_err(), "{folder:?}");
+            assert!(create(&git, temp.path(), folder, "X", false).is_err(), "{folder:?}");
         }
-        assert_eq!(create(&git, temp.path(), "x", "  ").unwrap_err(), "Enter a project name.");
+        assert_eq!(create(&git, temp.path(), "x", "  ", false).unwrap_err(), "Enter a project name.");
     }
 
     #[test]

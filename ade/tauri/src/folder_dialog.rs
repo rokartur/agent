@@ -13,6 +13,12 @@ static PICKING: AtomicBool = AtomicBool::new(false);
 /// Frees [`PICKING`] however the pick ends, a closed window dropping its future included.
 struct Picking;
 
+impl Picking {
+    fn begin() -> Option<Self> {
+        if PICKING.swap(true, Ordering::SeqCst) { None } else { Some(Self) }
+    }
+}
+
 impl Drop for Picking {
     fn drop(&mut self) {
         PICKING.store(false, Ordering::SeqCst);
@@ -36,11 +42,8 @@ pub async fn project_pick_folder(window: WebviewWindow, initial_path: Option<Str
     if let Some(answer) = harness_pick(std::env::args().skip(1), std::env::var_os("ADE_FAKE_PICKED_FOLDER")) {
         return Ok(answer);
     }
-    if PICKING.swap(true, Ordering::SeqCst) {
-        return Ok(None);
-    }
-    let _picking = Picking;
-    pick(&window, initial_path.as_deref().and_then(existing_folder)).await
+    let Some(_picking) = Picking::begin() else { return Ok(None) };
+    pick(&window, initial_path.as_deref().and_then(existing_folder), true).await
 }
 
 /// The end-to-end harness's answer in place of the chooser: `ADE_FAKE_PICKED_FOLDER`, a path, or empty for a cancel.
@@ -61,23 +64,46 @@ fn existing_folder(path: &str) -> Option<String> {
     Path::new(path).ancestors().find(|folder| folder.is_dir()).map(|folder| folder.to_string_lossy().into_owned())
 }
 
-async fn pick(window: &WebviewWindow, start: Option<String>) -> Result<Option<String>, String> {
+pub(crate) async fn pick_model(window: &WebviewWindow) -> Result<Option<String>, String> {
+    if let Some(answer) = harness_pick(std::env::args().skip(1), std::env::var_os("ADE_FAKE_PICKED_VOICE_MODEL")) {
+        return Ok(answer);
+    }
+    let Some(_picking) = Picking::begin() else { return Ok(None) };
+    pick(window, None, false).await
+}
+
+async fn pick(window: &WebviewWindow, start: Option<String>, folder: bool) -> Result<Option<String>, String> {
     let (result, picked) = async_channel::bounded(1);
     window
         .with_webview(move |webview| {
             if let Some(host) = webview.downcast_ref::<tauri_runtime_cef::Webview>().and_then(|view| view.browser().host()) {
                 let start = start.map(|start| CefString::from(start.as_str()));
                 // CEF reads the filter list even for a folder-only dialog.
-                host.run_file_dialog(FileDialogMode::OPEN_FOLDER, None, start.as_ref(), Some(&mut CefStringList::new()), Some(&mut FolderPicked::new(result)));
+                host.run_file_dialog(
+                    if folder { FileDialogMode::OPEN_FOLDER } else { FileDialogMode::OPEN },
+                    None,
+                    start.as_ref(),
+                    Some(&mut CefStringList::new()),
+                    Some(&mut FolderPicked::new(result)),
+                );
             }
         })
         .map_err(|error| error.to_string())?;
-    picked.recv().await.map_err(|_| "The folder picker could not open.".to_string())
+    picked.recv().await.map_err(|_| "The picker could not open.".to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_picker_stays_closed_until_the_first_one_leaves() {
+        let open = Picking::begin().unwrap();
+        assert!(Picking::begin().is_none());
+        assert!(Picking::begin().is_none());
+        drop(open);
+        assert!(Picking::begin().is_some());
+    }
 
     #[test]
     fn the_chooser_opens_at_the_nearest_folder_that_is_there() {

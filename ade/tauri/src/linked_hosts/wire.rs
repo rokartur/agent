@@ -27,15 +27,16 @@ pub struct Call {
     /// The link's token, for a route that proved it is the linked computer.
     pub token: Option<String>,
     pub body: Option<Value>,
+    pub(super) deferred: bool,
 }
 
 impl Call {
     pub fn get(path: &str) -> Call {
-        Call { method: "GET", path: path.into(), token: None, body: None }
+        Call { method: "GET", path: path.into(), token: None, deferred: false, body: None }
     }
 
     pub fn post(path: &str, body: Value) -> Call {
-        Call { method: "POST", path: path.into(), token: None, body: Some(body) }
+        Call { method: "POST", path: path.into(), token: None, deferred: false, body: Some(body) }
     }
 
     pub fn with_token(mut self, token: &str) -> Call {
@@ -192,6 +193,9 @@ fn fault(origin: &Origin, error: &std::io::Error) -> Fault {
 
 fn request_bytes(origin: &Origin, call: &Call, accept: &str) -> Vec<u8> {
     let mut head = format!("{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Agent-linked-environments/1\r\nAccept: {accept}\r\nConnection: close\r\n", call.method, call.path, origin.authority());
+    if call.deferred {
+        head.push_str("Agent-Tool-Exposure: deferred-proxy\r\n");
+    }
     if let Some(token) = &call.token {
         head.push_str(&format!("Authorization: Bearer {token}\r\n"));
     }

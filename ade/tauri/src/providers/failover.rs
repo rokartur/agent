@@ -32,12 +32,16 @@ pub(super) fn limits(app: &AppHandle, id: &str) -> Result<SessionLimits, String>
 /// Runs the failover for session `id`'s limits record `seq`: once per record, in `auto` mode, while no turn runs. The
 /// prompt the limit stopped goes back to the window to send once more only when nothing of its turn could happen twice;
 /// otherwise the user decides, and a new draft stays as it is either way.
-pub(super) fn run(app: &AppHandle, id: &str, seq: u64) -> Result<FailoverOutcome, String> {
+pub(super) async fn run(app: &AppHandle, id: &str, seq: u64, requested: Option<&str>) -> Result<FailoverOutcome, String> {
     let (now, records, draft) = state(app, id)?;
     if now.seq == 0 || now.seq != seq {
         return nothing("A newer limits record came: the failover acts on the latest one.", now);
     }
-    if now.policy.mode != FailoverMode::Auto {
+    if let Some(chosen) = requested {
+        if !matches!(&now.suggestion,Suggestion::SwitchModel{model} if model==chosen) {
+            return Err("The suggested model changed. Review the new limit.".into());
+        }
+    } else if now.policy.mode != FailoverMode::Auto {
         return nothing("The failover asks first: pick what to do in the banner.", now);
     }
     if now.running {
@@ -47,6 +51,14 @@ pub(super) fn run(app: &AppHandle, id: &str, seq: u64) -> Result<FailoverOutcome
         return nothing("The failover already acted on this limit.", now);
     }
     let done = match &now.suggestion {
+        Suggestion::SwitchModel { model } => {
+            crate::ipc::switch_fallback_model(app, id, model.clone()).await?;
+            let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+            let mut meta = store.session(id).ok_or("The session was closed.")?;
+            remember_prior_limit(&mut meta, &records);
+            store.save_session(meta)?;
+            Done::SwitchedModel { model: model.clone() }
+        }
         Suggestion::SwitchAccount { account } => {
             switch_account(app, id, account)?;
             Done::SwitchedAccount { from: now.account.clone(), to: account.clone() }
@@ -59,7 +71,7 @@ pub(super) fn run(app: &AppHandle, id: &str, seq: u64) -> Result<FailoverOutcome
         Suggestion::Stop => return nothing("Every account is limited: the failover stops here.", now),
         Suggestion::None => return nothing("There is nothing to switch to.", now),
     };
-    let stopped = if now.policy.resume { unanswered(&records) } else { None };
+    let stopped = if requested.is_none() && now.policy.resume { unanswered(&records) } else { None };
     let (resend, confirm) = resume(stopped, &draft);
     Ok(FailoverOutcome { done, resend, confirm, limits: limits(app, id)? })
 }
@@ -72,9 +84,16 @@ fn nothing(reason: &str, limits: SessionLimits) -> Result<FailoverOutcome, Strin
 /// Moves session `id` to `account` of its agent from its next start, as ADE's own window does: refused while a turn
 /// runs; after a prompt, a handoff record says so and the next prompt carries the history to the new login.
 pub(super) fn switch_account(app: &AppHandle, id: &str, account: &str) -> Result<(), String> {
+    switch_checked(app, id, account, None)
+}
+
+pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from: Option<&str>) -> Result<(), String> {
     let store = app.state::<Mutex<Store>>();
     let mut store = store.lock().unwrap();
     let mut meta = store.session(id).ok_or_else(|| format!("There is no session {id}."))?;
+    if let Some(expected) = grok_from {
+        super::grok::check_switch(&store, &meta, expected, account)?;
+    }
     if store.running().contains(id) {
         return Err("A turn is running: switch the account once it ends.".into());
     }
@@ -92,17 +111,25 @@ pub(super) fn switch_account(app: &AppHandle, id: &str, account: &str) -> Result
         return Err(format!("{} has no account {account}.", known.name));
     }
     let sessions = app.state::<crate::ipc::Sessions>();
-    let prompted = sessions.records(&store, &meta)?.iter().any(|record| matches!(record.event, Event::User { .. }));
-    if prompted {
+    let records = sessions.records(&store, &meta)?;
+    let prompted = records.iter().any(|record| matches!(record.event, Event::User { .. }));
+    let shared = super::profile::same_history(&store, known.name, &meta.account, account)?;
+    if known.name == "Claude Code" && !shared && (prompted || !meta.agent_session.is_empty()) {
+        return Err("This Claude session belongs to another CLAUDE_CONFIG_DIR. Choose an account with the same home or start a new session.".into());
+    }
+    if prompted && !shared {
         let name = |account: &str| if account.is_empty() { "the default account".to_string() } else { account.to_string() };
         let (mut log, stored) = store.open_session(id)?;
         let seq = stored.last().map_or(0, |record| record.seq + 1);
         log.append(&[Record { seq, at: store::now_ms(), event: Event::Handoff { from: name(&meta.account), to: name(account) } }])?;
         log.sync()?;
     }
+    remember_prior_limit(&mut meta, &records);
     meta.account = account.to_string();
-    meta.agent_session.clear();
-    meta.handoff |= prompted;
+    if !shared {
+        meta.agent_session.clear();
+        meta.handoff |= prompted;
+    }
     store.save_session(meta)?;
     sessions.forget(id);
     Ok(())
@@ -135,12 +162,13 @@ impl Draft {
 
 /// What the window knows of the limits of `meta`'s session at `now` (milliseconds since the Unix epoch). The session's
 /// latest limits record is also kept as its account's, so another session of the agent skips that account.
-fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: &[Record], now: u64) -> SessionLimits {
+pub(super) fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: &[Record], now: u64) -> SessionLimits {
     let command = crate::ipc::command_of(meta);
     let known = agents::known(&command);
     let agent = known.map_or_else(|| agents::name(&command).to_string(), |known| known.name.to_string());
     let agent_cli = known.is_some_and(|known| known.program() == "agent");
-    let (seq, limits) = match latest_limits(records) {
+    let managed = agents::speaks_codex(&command) && super::chatgpt::active(store, &meta.account);
+    let (seq, limits) = match current_limits(meta, records).filter(|_| !managed) {
         Some((seq, at, limits)) => {
             probes.limits.lock().unwrap().insert((agent.clone(), meta.account.clone()), (limits.clone(), at));
             (seq, Some(limits))
@@ -162,7 +190,13 @@ fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: &[Record], 
     drop(seen);
     let config = config::read(store);
     let reached = limits.as_ref().is_some_and(|limits| limits.reached);
-    let suggestion = if agent_cli { Suggestion::None } else { suggest(&config.failover, reached, &accounts, limits.as_ref().map_or(0, reset_of), fallback(store, &config.failover, &command)) };
+    let suggestion = if agent_cli || config.failover.mode == FailoverMode::Off {
+        Suggestion::None
+    } else if reached && let Some(model) = super::models::fallback(store, &command, records) {
+        Suggestion::SwitchModel { model }
+    } else {
+        suggest(&config.failover, reached, &accounts, limits.as_ref().map_or(0, reset_of), fallback(store, &config.failover, &command))
+    };
     SessionLimits {
         session: meta.id.clone(),
         agent,
@@ -178,6 +212,19 @@ fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: &[Record], 
         policy: config.failover,
         suggestion,
     }
+}
+
+// Switching between shared homes preserves the native conversation, so it has no
+// handoff event. A status can also arrive before the first prompt. Remember only
+// the previous limit's identity, never account credentials or the limit contents.
+pub(crate) fn remember_prior_limit(meta: &mut SessionMeta, records: &[Record]) {
+    if let Some((seq, at, _)) = latest_limits(records) {
+        meta.extra.insert("previous_account_limit".into(), serde_json::json!([seq, at]));
+    }
+}
+
+pub(super) fn current_limits(meta: &SessionMeta, records: &[Record]) -> Option<(u64, u64, Limits)> {
+    latest_limits(records).filter(|(seq, at, _)| meta.extra.get("previous_account_limit") != Some(&serde_json::json!([seq, at])))
 }
 
 /// The session's latest limits record with its `seq` and time. One from before the session's last handoff was the
@@ -242,14 +289,14 @@ fn limited(limits: &Limits, seen: u64, now: u64) -> bool {
 
 /// When the limits let a turn run again, in seconds since the Unix epoch: the last reset of the windows that are full,
 /// else the reset of the tightest window; 0 when unknown.
-fn reset_of(limits: &Limits) -> u64 {
+pub(super) fn reset_of(limits: &Limits) -> u64 {
     let full = limits.windows.iter().filter(|window| window.used >= 100.0).map(|window| window.resets_at).max();
     full.or_else(|| limits.tightest().map(|window| window.resets_at)).unwrap_or(0)
 }
 
 /// The last prompt, when its turn has not ended or ended only as a limit ends one: the prompt the limit stopped, with
 /// what its turn did before that a second run could do again.
-fn unanswered(records: &[Record]) -> Option<Resend> {
+pub(super) fn unanswered(records: &[Record]) -> Option<Resend> {
     let last = records.iter().rposition(|record| matches!(record.event, Event::User { .. }))?;
     let Event::User { text, attachments } = &records[last].event else { return None };
     let after = &records[last + 1..];
@@ -369,6 +416,19 @@ mod tests {
         assert_eq!(latest_limits(&records), None, "the limit was the work account's");
         records.push(record(3, Event::Limits { limits: limits.clone() }));
         assert_eq!(latest_limits(&records).map(|(seq, _, _)| seq), Some(3));
+    }
+
+    #[test]
+    fn switching_without_a_handoff_skips_only_the_previous_accounts_limit() {
+        let mut meta = SessionMeta::default();
+        let event = Event::Limits { limits: reached(&[(100.0, 0)]) };
+        let mut records = vec![record(1, event.clone())];
+        assert!(current_limits(&meta, &records).is_some());
+        remember_prior_limit(&mut meta, &records);
+        let saved: SessionMeta = serde_json::from_value(serde_json::to_value(meta).unwrap()).unwrap();
+        assert_eq!(current_limits(&saved, &records), None);
+        records.push(record(2, event));
+        assert_eq!(current_limits(&saved, &records).unwrap().0, 2);
     }
 
     fn record(seq: u64, event: Event) -> Record {

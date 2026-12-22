@@ -32,6 +32,8 @@ use serde_json::Value;
 
 use crate::store::{Layers, Scripts, Submodules, WorktreeDefaults, read_json, repo_file};
 
+pub mod custom;
+pub mod fast;
 /// Worktree creation as a job: a log, the exit code, cancellation and a rollback that never loses work.
 pub mod job;
 /// One folder per session over several repositories of a project.
@@ -118,6 +120,7 @@ pub struct ProjectFile {
     pub action_warnings: Vec<String>,
     /// The setup script comes from `t3.json` without `"async": false`: the agent need not wait for it.
     pub setup_in_background: bool,
+    pub automatic_setup: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -147,8 +150,20 @@ impl ProjectFile {
             file => serde_json::from_value(file.clone()).map_err(|error| format!("{}: {error}", repo.join("agent.json").display()))?,
         };
         let t3 = read_json::<Value>(&repo.join("t3.json"))?.unwrap_or_default();
-        let t3_scripts = || t3["scripts"].as_array().into_iter().flatten();
-        let (actions, action_warnings) = plan::actions_of(&t3, &repo_only.commands);
+        let defaults = [("Policy", &layers.policy), ("Project override", &layers.project), ("Environment", &layers.user)]
+            .into_iter()
+            .find_map(|(name, layer)| layer.get("defaultProjectScripts").filter(|value| !value.is_null()).map(|value| (name, value)));
+        let (origin, scripts) = defaults.unwrap_or(("t3.json", &t3["scripts"]));
+        if defaults.is_some() && !scripts.is_array() {
+            return Err(format!("{origin} defaultProjectScripts must be an array."));
+        }
+        let (mut actions, action_warnings) = plan::actions_of(&serde_json::json!({"scripts":scripts}), &repo_only.commands);
+        for action in &mut actions {
+            if action.source == "t3.json" {
+                action.source = origin.into();
+            }
+        }
+        let t3_scripts = || scripts.as_array().into_iter().flatten().filter(|script| script["command"].as_str().is_some_and(|command| !command.trim().is_empty())).take(plan::ACTIONS_MAX);
         let mut commands = repo_only.commands;
         for script in t3_scripts() {
             let (Some(name), Some(command)) = (script["name"].as_str(), script["command"].as_str()) else { continue };
@@ -167,6 +182,7 @@ impl ProjectFile {
             actions,
             action_warnings,
             setup_in_background: false,
+            automatic_setup: false,
         };
         // A cloned repo writes agent.json: a shared link may only land inside the worktree.
         if let Some(name) = file.worktree.shared.iter().find(|name| !Path::new(name).components().all(|part| matches!(part, std::path::Component::Normal(_)))) {
@@ -176,7 +192,8 @@ impl ProjectFile {
             // T3 Code's scripts that run on worktree creation, joined into one command.
             let on_create: Vec<&Value> = t3_scripts().filter(|script| script["runOnWorktreeCreate"] == true).collect();
             file.scripts.setup = on_create.iter().filter_map(|script| script["command"].as_str()).collect::<Vec<_>>().join(" && ");
-            file.setup_file = "t3.json";
+            file.setup_file = origin;
+            file.automatic_setup = !on_create.is_empty();
             // T3 Code's default: the agent starts at once; only `"async": false` makes it wait.
             file.setup_in_background = !on_create.is_empty() && on_create.iter().all(|script| script["async"] != false);
         }
@@ -455,9 +472,44 @@ pub fn git_ceiling(root: &Path) -> std::ffi::OsString {
     std::env::join_paths(dirs).expect("no store path holds a colon")
 }
 
-/// The directory that holds every session worktree of `repo`.
+/// Only device settings and administrator policy determine managed locations.
+/// No project file can grant ownership of a different checkout.
+fn device_locations(root: &Path) -> crate::store::Settings {
+    let policy = crate::policy::read(Path::new(crate::policy::PATH)).unwrap_or_default();
+    let user = read_json::<Value>(&root.join("settings.json")).ok().flatten().unwrap_or_default();
+    crate::store::resolve(&[&policy.settings, &user, &policy.defaults]).unwrap_or_default()
+}
+
+pub(crate) fn worktrees_directory(setting: &str) -> Option<PathBuf> {
+    let path = if let Some(tail) = setting.strip_prefix("~/") { std::env::home_dir()?.join(tail) } else { PathBuf::from(setting) };
+    if !path.is_absolute() || path.parent().is_none() || path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+        return None;
+    }
+    match path.canonicalize() {
+        Ok(real) if real.parent().is_some() && real.is_dir() => Some(real),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() => Some(path),
+        _ => None,
+    }
+}
+
+/// The directory for new worktrees of `repo`.
 pub fn worktrees_of(root: &Path, repo: &Path) -> PathBuf {
-    root.join("worktrees").join(repo.file_name().unwrap_or_default())
+    worktrees_directory(&device_locations(root).worktrees_directory).unwrap_or_else(|| root.join("worktrees")).join(repo.file_name().unwrap_or_default())
+}
+
+/// Keep past locations visible for recovery, without following a swapped session or repository symlink.
+pub fn managed_worktree_folder(root: &Path, repo: &Path, path: &Path) -> bool {
+    let Some(parent) = path.parent() else { return false };
+    if !path.symlink_metadata().is_ok_and(|info| info.is_dir()) || !parent.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+        return false;
+    }
+    let settings = device_locations(root);
+    std::iter::once(root.join("worktrees")).chain(std::iter::once(&settings.worktrees_directory).chain(&settings.previous_worktrees_directories).filter_map(|dir| worktrees_directory(dir))).any(
+        |base| {
+            let expected = base.join(repo.file_name().unwrap_or_default());
+            expected.symlink_metadata().is_ok_and(|info| info.is_dir()) && same_dir(parent, &expected)
+        },
+    )
 }
 
 /// The start-from choices: local branches, then remote ones, then tags, most recent commit first.
@@ -532,6 +584,35 @@ pub enum Progress {
     /// The setup script failed, with its last lines; the worktree is made all the same.
     SetupFailed(String),
     Done(Result<Worktree, String>),
+}
+
+// A cleanup script runs before Git unlinks the checkout. During that interval
+// Git still reports the old branch, but the folder cannot take a new session.
+static REMOVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+struct Removing(PathBuf);
+
+impl Removing {
+    fn begin(path: &Path) -> Result<Self, String> {
+        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        let mut paths = REMOVING.lock().unwrap();
+        if paths.contains(&path) {
+            return Err("This worktree is already being removed.".into());
+        }
+        paths.push(path.clone());
+        Ok(Self(path))
+    }
+}
+
+impl Drop for Removing {
+    fn drop(&mut self) {
+        REMOVING.lock().unwrap().retain(|path| path != &self.0);
+    }
+}
+
+/// A checkout being removed cannot take new threads, even in a subfolder.
+pub fn checkout_available(path: &Path) -> bool {
+    path.canonicalize().is_ok_and(|dir| dir.is_dir() && !REMOVING.lock().unwrap().iter().any(|root| dir.starts_with(root)))
 }
 
 fn writing() -> MutexGuard<'static, ()> {
@@ -820,25 +901,44 @@ pub fn name_branch(dir: &Path, id: &str, name: &str, layers: &Layers, busy: &[Pa
     if slug.is_empty() {
         return Ok(None);
     }
-    let taken = |branch: &str| git(dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
-    let Some(new) = (1..10).map(|n| if n == 1 { format!("{prefix}{slug}") } else { format!("{prefix}{slug}-{n}") }).find(|branch| !taken(branch)) else { return Ok(None) };
+    rename_generated(dir, id, layers, &format!("{prefix}{slug}"))
+}
+
+/// Apply a validated suggestion only to the same unpushed, unnamed checkout.
+pub fn rename_generated(dir: &Path, id: &str, layers: &Layers, proposed: &str) -> Result<Option<String>, String> {
     let _writing = writing();
-    git(dir, &["branch", "-m", &worktree.branch, &new])?;
+    let Some((tree, _)) = unnamed_branch(dir, id, layers) else { return Ok(None) };
+    let preview = plan::preview_branch(&tree.repo, "", proposed);
+    let new = if preview.taken {
+        let Some(free) = preview.suggestion else { return Ok(None) };
+        free
+    } else if preview.error.is_some() || protected(proposed) {
+        return Ok(None);
+    } else {
+        preview.name
+    };
+    git(dir, &["branch", "-m", &tree.branch, &new])?;
     Ok(Some(new))
 }
 
 /// The ignored files `worktree remove --force` deletes with the worktree, a folder as one entry, the shared links
 /// left out; past `IGNORED_SHOWN` the last line says how many more.
 pub fn ignored(worktree: &Worktree) -> Result<Vec<String>, String> {
-    let listed = git(&worktree.path, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
-    let is_link = |name: &str| worktree.path.join(name.trim_end_matches('/')).symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink());
-    let mut names: Vec<String> = listed.split('\0').filter(|name| !name.is_empty() && !is_link(name)).map(String::from).collect();
-    names.sort();
+    let mut names = ignored_entries(worktree)?;
     if names.len() > IGNORED_SHOWN {
         let more = names.len() - IGNORED_SHOWN;
         names.truncate(IGNORED_SHOWN);
         names.push(format!("and {more} more"));
     }
+    Ok(names)
+}
+
+/// Complete list for clients that compare the confirmation before removal.
+pub fn ignored_entries(worktree: &Worktree) -> Result<Vec<String>, String> {
+    let listed = git(&worktree.path, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
+    let is_link = |name: &str| worktree.path.join(name.trim_end_matches('/')).symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink());
+    let mut names: Vec<String> = listed.split('\0').filter(|name| !name.is_empty() && !is_link(name)).map(String::from).collect();
+    names.sort();
     Ok(names)
 }
 
@@ -871,7 +971,8 @@ pub fn discard(worktree: &Worktree, confirmed: &[String], consent: Option<&str>,
     }
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
     let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
-    remove(worktree, &cleanup, run_cleanup, true).map(Discard::Removed)
+    let layout = custom::preflight_remove(root, worktree, layers)?;
+    remove(worktree, &cleanup, run_cleanup, true, layout.as_deref()).map(Discard::Removed)
 }
 
 /// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json.
@@ -891,6 +992,7 @@ pub fn merge(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &L
     merge_check(worktree, layers)?;
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
     let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
+    let layout = custom::preflight_remove(root, worktree, layers)?;
     let target = merge_target(worktree)?;
     match checkout_of(&worktree.repo, &target)? {
         Some(checkout) => {
@@ -905,16 +1007,26 @@ pub fn merge(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &L
         None => merge_without_checkout(&worktree.repo, &target, &worktree.branch)?,
     }
     // Not forced: a file written since the check above keeps the worktree.
-    remove(worktree, &cleanup, run_cleanup, false).map_err(|error| format!("Merged {} into {target}, but the worktree stays: {error}", worktree.branch))
+    remove(worktree, &cleanup, run_cleanup, false, layout.as_deref()).map_err(|error| format!("Merged {} into {target}, but the worktree stays: {error}", worktree.branch))
 }
 
 /// Refuses while a turn of another session runs in `busy`: in the worktree, which a removal takes away, or, for a
 /// merge, in the checkout whose files the merge changes.
 pub fn not_in_use(worktree: &Worktree, busy: &[PathBuf], merging: bool) -> Result<(), String> {
+    let used = removal_paths(worktree, merging)?;
+    check_occupancy(&used, busy)
+}
+
+/// Both sides of a merge must stay idle until the checkout is released.
+pub fn removal_paths(worktree: &Worktree, merging: bool) -> Result<Vec<PathBuf>, String> {
     let mut used = vec![worktree.path.clone()];
     if merging && let Some(checkout) = checkout_of(&worktree.repo, &merge_target(worktree)?)? {
         used.push(checkout);
     }
+    Ok(used)
+}
+
+pub fn check_occupancy(used: &[PathBuf], busy: &[PathBuf]) -> Result<(), String> {
     let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     match used.iter().find(|path| busy.iter().any(|dir| canonical(dir).starts_with(canonical(path)))) {
         Some(path) => Err(format!("Another session's turn runs in {}; wait until it ends.", path.display())),
@@ -957,6 +1069,11 @@ fn merge_without_checkout(repo: &Path, target: &str, branch: &str) -> Result<(),
     let target_ref = format!("refs/heads/{target}");
     let old = git(repo, &["rev-parse", &target_ref])?;
     let new = git(repo, &["rev-parse", &format!("refs/heads/{branch}")])?;
+    // Git 2.43 can report a clean merge with a missing input tree. Check the exact
+    // commits we will use before either merge-tree or a fast-forward can move the ref.
+    for head in [&old, &new] {
+        git(repo, &["cat-file", "-e", &format!("{head}^{{tree}}")]).map_err(|error| format!("git merge-tree cannot read the input tree: {error}"))?;
+    }
     if git(repo, &["merge-base", "--is-ancestor", &old, &new]).is_ok() {
         return git(repo, &["update-ref", &target_ref, &new, &old]).map(drop);
     }
@@ -976,8 +1093,59 @@ fn merge_without_checkout(repo: &Path, target: &str, branch: &str) -> Result<(),
 
 /// Runs the cleanup script when `run_cleanup`, then removes the worktree and its branch. A failing script does not
 /// stop the removal; its error comes back.
-fn remove(worktree: &Worktree, cleanup: &str, run_cleanup: bool, force: bool) -> Result<Option<String>, String> {
+/// Bulk deletion never forces Git, never removes ignored files and never approves scripts.
+/// Revalidate after cleanup, which can run arbitrary approved project commands.
+pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers) -> Result<(), String> {
+    let _removing = Removing::begin(&worktree.path)?;
+    if custom::declared(&worktree.repo, custom::REMOVE)?.is_some() {
+        return Err("Use the individual worktree removal to review this project's layout command.".into());
+    }
+    let check = || -> Result<(), String> {
+        let now = Worktree::of(&worktree.path)?;
+        if !now.made_by_ade() || now.repo != worktree.repo || now.branch != worktree.branch || now.branch.is_empty() || git(&now.path, &["rev-parse", "HEAD"])? != head {
+            return Err("The checkout changed since review.".into());
+        }
+        if !at_risk(&now)?.is_empty() || !ignored_entries(&now)?.is_empty() {
+            return Err("The checkout now contains local work.".into());
+        }
+        Ok(())
+    };
+    check()?;
+    let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
+    if will_run(root, &worktree.repo, &cleanup, None)? {
+        run_script(&cleanup, &worktree.repo, &worktree.path, &mut |_| {})?;
+    }
+    let _writing = writing();
+    check()?;
+    git(&worktree.repo, &["worktree", "remove", &worktree.path.to_string_lossy()])?;
+    // update-ref checks the old commit atomically, but unlike branch -D it leaves the
+    // ownership marker behind. A later manual branch with this name must not inherit it.
+    git(&worktree.repo, &["config", "--local", "--unset-all", &format!("branch.{}.{START_KEY}", worktree.branch)])?;
+    git(&worktree.repo, &["config", "--local", "--unset-all", &format!("branch.{}.{BASE_KEY}", worktree.branch)])?;
+    git(&worktree.repo, &["update-ref", "-d", &format!("refs/heads/{}", worktree.branch), head])?;
+    Ok(())
+}
+
+fn remove(worktree: &Worktree, cleanup: &str, run_cleanup: bool, force: bool, layout: Option<&str>) -> Result<Option<String>, String> {
+    let _removing = Removing::begin(&worktree.path)?;
     let notice = if run_cleanup { run_script(cleanup, &worktree.repo, &worktree.path, &mut |_| {}).err() } else { None };
+    if let Some(text) = layout {
+        let head = git(&worktree.path, &["rev-parse", "HEAD"])?;
+        custom::execute(text, &worktree.repo, &worktree.path, &worktree.branch, &worktree.start_from, ".", None)?;
+        if !worktree.path.exists() {
+            if plan::list_worktrees(&worktree.repo)?.iter().any(|entry| entry.path == worktree.path) {
+                return Err("The layout command left a Git worktree registration behind. Review it before pruning.".into());
+            }
+            if git(&worktree.repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", worktree.branch)]).is_ok_and(|value| value == head) {
+                git(&worktree.repo, &["branch", "-D", &worktree.branch])?;
+            }
+            return Ok(notice);
+        }
+        let current = Worktree::of(&worktree.path)?;
+        if current.repo != worktree.repo || current.branch != worktree.branch || !current.made_by_ade() || git(&worktree.path, &["rev-parse", "HEAD"])? != head {
+            return Err("The worktree changed during its layout command. Review the checkout before removing it.".into());
+        }
+    }
     let path = worktree.path.to_string_lossy();
     let mut args = vec!["worktree", "remove"];
     if force {
@@ -1213,6 +1381,9 @@ pub mod test_support {
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "--quiet", "--initial-branch=main"]).unwrap();
+        // Later commits and merge commits in linked worktrees also need an identity on clean CI hosts.
+        git(&repo, &["config", "--local", "user.name", "ade"]).unwrap();
+        git(&repo, &["config", "--local", "user.email", "ade@localhost"]).unwrap();
         std::fs::write(repo.join("README.md"), "one\ntwo\n").unwrap();
         commit_all(&repo, "first");
         repo.canonicalize().unwrap()
@@ -1271,6 +1442,24 @@ mod tests {
     }
 
     #[test]
+    fn a_removing_checkout_stops_accepting_threads_until_cleanup_returns() {
+        let root = repo("bar17-removing");
+        let path = root.join("tree");
+        let nested = path.join("folder");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(checkout_available(&nested));
+        let removal = Removing::begin(&path).unwrap();
+        assert!(!checkout_available(&path));
+        assert!(!checkout_available(&nested));
+        assert!(checkout_available(&root));
+        assert!(Removing::begin(&path).is_err());
+        drop(removal);
+        assert!(checkout_available(&nested));
+        std::fs::remove_dir(&nested).unwrap();
+        assert!(!checkout_available(&nested));
+    }
+
+    #[test]
     fn the_scratch_root_and_its_folders_inside_a_repository_are_in_none() {
         let repo = repo("scratch-ceiling");
         let root = repo.join("app");
@@ -1304,6 +1493,32 @@ mod tests {
         assert_eq!(discard(&worktree, &["new.txt".into()], None, &app_root(&repo), &Layers::default()).unwrap(), Discard::Removed(None));
         assert!(!worktree.path.exists());
         assert!(!branches(&repo).contains("ade/s1"));
+    }
+
+    #[test]
+    fn sweep_clean_rechecks_after_cleanup_and_preserves_a_file_it_wrote() {
+        let repo = repo("sweep-late");
+        let root = app_root(&repo);
+        project(&repo, serde_json::json!({"scripts": {"cleanup": "echo late > late.txt"}}));
+        commit_all(&repo, "project");
+        approve(&root, &repo, "echo late > late.txt").unwrap();
+        let tree = new_worktree(&repo, "s1");
+        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
+        assert!(sweep_clean(&tree, &head, &root, &Layers::default()).is_err());
+        assert_eq!(std::fs::read_to_string(tree.path.join("late.txt")).unwrap().trim(), "late");
+    }
+
+    #[test]
+    fn sweep_clean_checks_head_and_releases_the_ownership_marker() {
+        let repo = repo("sweep-marker");
+        let tree = new_worktree(&repo, "s1");
+        let root = app_root(&repo);
+        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
+        assert!(sweep_clean(&tree, "another", &root, &Layers::default()).is_err());
+        sweep_clean(&tree, &head, &root, &Layers::default()).unwrap();
+        assert!(!tree.path.exists());
+        assert!(git(&repo, &["config", "--get", &format!("branch.{}.{START_KEY}", tree.branch)]).is_err());
+        assert!(git(&repo, &["rev-parse", "--verify", &format!("refs/heads/{}", tree.branch)]).is_err());
     }
 
     #[test]
@@ -1421,10 +1636,24 @@ mod tests {
         let worktree = new_worktree(&repo, "s1");
         commit_all_with(&worktree.path, "feature.txt");
         commit_all_with(&repo, "moved.txt");
+        let before = git(&repo, &["rev-parse", "main"]).unwrap();
         let tree = git(&repo, &["rev-parse", "ade/s1^{tree}"]).unwrap();
         std::fs::remove_file(repo.join(".git/objects").join(&tree[..2]).join(&tree[2..])).unwrap();
         let error = merge_without_checkout(&repo, "main", "ade/s1").unwrap_err();
         assert!(!error.contains("conflicts") && error.contains("merge-tree"), "{error}");
+        assert_eq!(git(&repo, &["rev-parse", "main"]).unwrap(), before);
+    }
+
+    #[test]
+    fn a_fast_forward_never_installs_a_commit_with_a_missing_tree() {
+        let repo = repo("missing-fast-forward-tree");
+        let worktree = new_worktree(&repo, "s1");
+        commit_all_with(&worktree.path, "feature.txt");
+        let before = git(&repo, &["rev-parse", "main"]).unwrap();
+        let tree = git(&repo, &["rev-parse", "ade/s1^{tree}"]).unwrap();
+        std::fs::remove_file(repo.join(".git/objects").join(&tree[..2]).join(&tree[2..])).unwrap();
+        assert!(merge_without_checkout(&repo, "main", "ade/s1").unwrap_err().contains("input tree"));
+        assert_eq!(git(&repo, &["rev-parse", "main"]).unwrap(), before);
     }
 
     #[test]

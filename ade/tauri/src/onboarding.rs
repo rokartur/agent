@@ -9,7 +9,7 @@ mod history;
 mod import;
 mod install;
 mod process;
-mod scan;
+pub(crate) mod scan;
 mod star;
 mod state;
 mod types;
@@ -331,7 +331,7 @@ pub fn onboarding_install_cancel(app: AppHandle, id: String) -> Option<InstallSt
 #[tauri::command]
 pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>) -> Result<AuthFlow, String> {
     let entry = provider(&app, &id)?;
-    let command = crate::providers::provider_auth_command(app.state(), app.state(), id.clone(), entry.default_account.clone(), crate::providers::AuthAction::Login, None)?;
+    let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), entry.default_account.clone(), crate::providers::AuthAction::Login, None)?;
     let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Sign in from Settings → Providers instead.")?;
     let launch = view::launch(&command.command, &home).ok_or_else(|| format!("{} signs in from a terminal here: use Open terminal.", entry.name))?;
     app.state::<Onboarding>().flows.start(&id, method.as_deref(), launch)

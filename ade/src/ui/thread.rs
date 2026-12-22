@@ -526,7 +526,13 @@ impl ThreadView {
                 self.remeasure(ix, cx);
             }
             // Desktop-only controls and the plugin footer never produce a transcript row.
-            Event::OpenPage { .. } | Event::WorkspaceChanged { .. } | Event::TransferChanged { .. } | Event::PluginStatus { .. } => {}
+            Event::Push { .. }
+            | Event::MoveProposal { .. }
+            | Event::TurnTiming { .. }
+            | Event::OpenPage { .. }
+            | Event::WorkspaceChanged { .. }
+            | Event::TransferChanged { .. }
+            | Event::PluginStatus { .. } => {}
             Event::Commands { .. } | Event::Limits { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
@@ -2248,7 +2254,7 @@ mod tests {
         let mut store = Store::open(&root).unwrap();
         let meta = Session::new_meta("/", Vec::new());
         let (mut log, _) = store.open_session(&meta.id).unwrap();
-        let choices = ["plan", "ask"].map(|value| crate::event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
+        let choices = ["plan", "ask"].map(|value| crate::event::Choice { value: value.into(), name: value.into(), description: String::new(), audio_input: None }).to_vec();
         let mode = crate::event::ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "plan".into(), choices, via_mode: true, mode_revision: None };
         let events = [
             Event::Config { options: vec![mode] },
@@ -2563,7 +2569,7 @@ mod tests {
         let session = cx.new(|cx| Session::open(store, Session::new_meta(&root.to_string_lossy(), Vec::new()), cx).unwrap());
         let commands = vec![crate::event::Command { name: "skill:review".into(), ..Default::default() }];
         let text = "Ran $review, not $HOME, for @src/main.rs. See ade://session/abc";
-        session.update(cx, |session, cx| session.push(vec![Event::Commands { commands }, Event::AgentText { text: text.into() }], cx));
+        session.update(cx, |session, cx| session.push(vec![Event::Commands { commands, transcript: None }, Event::AgentText { text: text.into() }], cx));
         let mut view = None;
         let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
             let thread = cx.new(|cx| ThreadView::new(session.clone(), ToolCalls::All, window, cx));

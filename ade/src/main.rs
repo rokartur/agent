@@ -268,7 +268,7 @@ impl Ade {
         let mut sessions = vec![session.clone()];
         let mut lanes = Vec::new();
         // A layout of a kit version that no longer parses is dropped, as an unknown record was before.
-        let layout = store.borrow().layout().and_then(|layout| serde_json::from_value::<gpui_kit::component::dock::DockAreaState>(layout).ok());
+        let layout = store.borrow().layout().and_then(ade_core::layout::Layout::for_gpui).and_then(|layout| serde_json::from_value::<gpui_kit::component::dock::DockAreaState>(layout).ok());
         if let Some(layout) = layout {
             // The main chat shows the newest session, so a lane saved with it is left out.
             let ids: Vec<String> = dock::saved_lanes(&layout).into_iter().filter(|id| *id != session.read(cx).meta.id).collect();
@@ -2542,6 +2542,11 @@ fn main() {
             arg => dir = Some(arg.to_string()),
         }
     }
+    let bench_home = bench.map(|_| ade_core::fake::bench_home());
+    if let Some(home) = &bench_home {
+        // SAFETY: startup is still single-threaded. This also isolates agent serve's peer registry.
+        unsafe { std::env::set_var("HOME", home.path()) };
+    }
     let home = std::env::home_dir().expect("a home directory");
     let mut cwd = match dir.clone().map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().expect("a current directory")).canonicalize() {
         Ok(cwd) => cwd.to_string_lossy().into_owned(),
@@ -2562,7 +2567,7 @@ fn main() {
     }
     // Benches run on a store of their own, so they neither read the user's sessions nor start an agent.
     let root = match bench {
-        Some(bench) => bench_store(bench),
+        Some(bench) => bench_store(bench, bench_home.as_ref().unwrap().path().join(".agents/app")),
         None => home.join(".agents/app"),
     };
     // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
@@ -2696,9 +2701,7 @@ fn main() {
 
 /// A fresh store; the frame bench's holds one session of `BENCH_ROWS` messages, the stream bench's `BENCH_STREAMS`
 /// empty sessions whose agent is this binary's fake one.
-fn bench_store(bench: Bench) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("ade-bench-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+fn bench_store(bench: Bench, root: PathBuf) -> PathBuf {
     let mut store = Store::open(&root).expect("a temporary store");
     match bench {
         Bench::Start | Bench::Terminal | Bench::Echo | Bench::Attach => {}
@@ -2828,10 +2831,11 @@ fn run_bench(bench: Bench, ade: Entity<Ade>, window: &mut Window, cx: &mut App) 
 fn measure_attach(cx: &mut App) {
     let agent = std::env::var("ADE_BENCH_AGENT").unwrap_or_else(|_| "agent".into());
     let command = vec![agent, "serve".into()];
-    let cwd = std::env::temp_dir().join(format!("ade-bench-attach-{}", std::process::id()));
-    std::fs::create_dir_all(&cwd).expect("a bench directory");
-    let cwd = cwd.to_string_lossy().into_owned();
+    let cwd = ade_core::fake::bench_home();
+    let cwd_path = cwd.path().to_path_buf();
     cx.spawn(async move |cx| {
+        let _guard = cwd;
+        let cwd = cwd_path.to_string_lossy().into_owned();
         let attach = async |resume: &str| {
             let (events, received) = async_channel::unbounded();
             let started = Instant::now();
@@ -5081,6 +5085,39 @@ exit 1
         cx.update_window(second.into(), |_, window, cx| window.render_frame(cx)).unwrap();
         let chat = restored.unwrap().read_with(cx, |ade, cx| crate::ui::dock::placement_of(ade.dock.read(cx), PanelId::from(ade.chat_tab.entity_id())));
         assert_eq!(chat, Some(DockPlacement::Center));
+    }
+
+    #[gpui_kit::test]
+    fn legacy_reader_opens_the_tauri_tree_without_overwriting_it(cx: &mut TestAppContext) {
+        use ade_core::layout::{Layout, Node, Tab};
+        cx.update(gpui_kit::init);
+        let root = std::env::temp_dir().join(format!("ade-win56-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = Store::open(&root).unwrap();
+        let first = crate::store::SessionMeta { id: "first".into(), title: "First".into(), ..Session::new_meta("/", vec!["/nonexistent/agent".into()]) };
+        let second = crate::store::SessionMeta { id: "second".into(), title: "Second".into(), ..first.clone() };
+        store.save_session(first.clone()).unwrap();
+        store.save_session(second).unwrap();
+        let tabs =
+            vec![Tab::Chat, Tab::Subagents { session: "first".into() }, Tab::Lane { session: "second".into() }, Tab::Lane { session: "gone".into() }, Tab::Terminal { terminal: "ended".into() }];
+        let saved = Layout { center: Node::Tabs { tabs, active: 2 }, ..Layout::default() }.record();
+        store.save_layout(saved.clone()).unwrap();
+        drop(store);
+        let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
+        let mut restored = None;
+        let window = cx.open_window(size(px(1200.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Ade::new(store.clone(), first, false, None, window, cx));
+            restored = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+        cx.run_until_parked();
+        let state = restored.unwrap().read_with(cx, |ade, cx| ade.dock.read(cx).dump(cx));
+        assert_eq!(crate::ui::dock::saved_lanes(&state), ["second"]);
+        let legacy = serde_json::to_value(state).unwrap();
+        assert!(!legacy.to_string().contains("ended"));
+        assert!(store.borrow_mut().save_layout(legacy).is_err());
+        assert_eq!(Store::open(&root).unwrap().layout(), Some(saved));
     }
 
     fn lane_count(ade: &Entity<Ade>, cx: &mut TestAppContext) -> usize {

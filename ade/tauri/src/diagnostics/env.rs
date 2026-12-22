@@ -9,8 +9,8 @@ use serde_json::Value;
 
 /// The variables the module reads besides the `AGENT_` and `OTEL_` ones: the rest of the environment is not kept.
 /// The last three say where an agent CLI keeps its state, for `triage` when that agent fails to start.
-const KEPT: &[&str] = &["DO_NOT_TRACK", "PATH", "PATHEXT", "USER", "LOGNAME", "USERNAME", "COMPUTERNAME", "HOSTNAME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME"];
-const KEPT_PREFIXES: &[&str] = &["AGENT_", "OTEL_"];
+const KEPT: &[&str] = &["DO_NOT_TRACK", "T3CODE_TELEMETRY_ENABLED", "PATH", "PATHEXT", "USER", "LOGNAME", "USERNAME", "COMPUTERNAME", "HOSTNAME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME"];
+const KEPT_PREFIXES: &[&str] = &["AGENT_", "OTEL_", "T3CODE_OTLP_"];
 
 #[derive(Clone, Debug, Default)]
 pub struct Env {

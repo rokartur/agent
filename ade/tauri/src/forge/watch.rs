@@ -57,6 +57,7 @@ pub struct Seen {
     pub reviews: usize,
     pub conflicts: bool,
     pub queued: bool,
+    pub auto_merge: bool,
     pub comment_wakes: u32,
     pub failures: u32,
 }
@@ -72,8 +73,7 @@ pub struct Reason {
 pub struct Step {
     /// What the session is told: the kinds the setting says to react to.
     pub told: Vec<Reason>,
-    /// What only the status shows: the kinds the setting keeps as context. Agent has no way to hand a note to a
-    /// session's next prompt from here, so these are for the person.
+    /// Framed notes carried by the next prompt, without starting a turn.
     pub noted: Vec<Reason>,
     /// Why the watch ends; empty while it goes on.
     pub ended: String,
@@ -160,18 +160,23 @@ pub fn step(seen: &mut Seen, pr: &Value, me: &str, reactions: &Reactions) -> Ste
     }
     let checks: Vec<&Value> = pr["statusCheckRollup"].as_array().into_iter().flatten().collect();
     let failed: Vec<String> = checks.iter().filter(|check| forge::outcome(check) == Outcome::Failed).map(|check| forge::check_name(check).to_string()).collect();
-    let running = checks.iter().any(|check| forge::outcome(check) == Outcome::Running);
+    // Failures are reported even for optional jobs. Only required jobs gate the success notification
+    // when the host identified them. Otherwise wait for the full rollup.
+    let required = checks.iter().any(|check| check["isRequired"] == true);
+    let passed = !checks.is_empty() && checks.iter().all(|check| (required && check["isRequired"] == false) || forge::outcome(check) == Outcome::Passed);
     let comments = by_others(&pr["comments"], me).len();
     let reviews = by_others(&pr["reviews"], me).len();
     let conflicts = pr["mergeable"] == "CONFLICTING" || pr["mergeStateStatus"] == "DIRTY";
-    let queued = !pr["autoMergeRequest"].is_null() || pr["isInMergeQueue"] == true;
+    // A failed supplemental read says nothing about queue membership.
+    let queued = pr["isInMergeQueue"].as_bool().unwrap_or(seen.queued);
+    let auto_merge = !pr["autoMergeRequest"].is_null();
     let mut comment_only = false;
     if seen.started {
         let new: Vec<&str> = failed.iter().filter(|name| !seen.failed.contains(name)).map(String::as_str).collect();
         if !new.is_empty() {
             found.push(Reason { kind: Kind::Checks, text: format!("{} failed: {}.", if new.len() == 1 { "A check" } else { "Checks" }, list(&new)) });
         }
-        if !checks.is_empty() && failed.is_empty() && !running && !seen.passed {
+        if passed && !seen.passed {
             found.push(Reason { kind: Kind::Checks, text: "The required checks passed.".to_string() });
         }
         if conflicts && !seen.conflicts {
@@ -180,6 +185,8 @@ pub fn step(seen: &mut Seen, pr: &Value, me: &str, reactions: &Reactions) -> Ste
         }
         if seen.queued && !queued && pr["state"] == "OPEN" {
             found.push(Reason { kind: Kind::Merge, text: "It left the merge queue without merging.".to_string() });
+        } else if seen.auto_merge && !auto_merge && !queued && pr["state"] == "OPEN" {
+            found.push(Reason { kind: Kind::Merge, text: "Auto-merge was disabled.".into() });
         }
         let talk = (comments > seen.comments, reviews > seen.reviews);
         if talk.0 || talk.1 {
@@ -192,9 +199,10 @@ pub fn step(seen: &mut Seen, pr: &Value, me: &str, reactions: &Reactions) -> Ste
             found.push(Reason { kind: Kind::Review, text: text.to_string() });
         }
     }
+    seen.auto_merge = auto_merge;
     seen.started = true;
     seen.failed = failed.clone();
-    seen.passed = !checks.is_empty() && failed.is_empty() && !running;
+    seen.passed = passed;
     (seen.comments, seen.reviews, seen.conflicts, seen.queued) = (comments, reviews, conflicts, queued);
     let mut ended = String::new();
     match pr["state"].as_str().unwrap_or("") {
@@ -264,7 +272,9 @@ pub fn interval(timing: &Timing, provider: Provider, pr: &Value) -> Duration {
 /// Why `meta` can no longer have a watch, or None while the user's choice stands: a session that was archived or put
 /// aside is one the user is done with, and a session that moved to another folder is not the one the watch was for.
 pub fn revoked(meta: &SessionMeta, dir: &str) -> Option<String> {
-    if meta.archived {
+    if !meta.parent.is_empty() {
+        Some("Subagents cannot watch pull requests.".to_string())
+    } else if meta.archived {
         Some("The session was archived.".to_string())
     } else if meta.section == Section::Settled {
         Some("The session was settled.".to_string())

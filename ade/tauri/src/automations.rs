@@ -7,7 +7,12 @@
 //! while Agent is open, and a time that passed while it was closed is caught up or skipped when it opens. The
 //! webhook listener is off until the user turns it on, and then listens on 127.0.0.1 only (ADR 0002).
 
-mod crypto;
+#[cfg(unix)]
+mod workflow_cli;
+#[cfg(unix)]
+pub(crate) use workflow_cli::workflow_request;
+pub(crate) mod crypto;
+mod durable;
 mod engine;
 mod listener;
 mod model;
@@ -101,8 +106,16 @@ impl Inner {
 
 impl Automations {
     /// Reads the files under `root`. Nothing runs and nothing listens until `start`.
-    pub fn open(root: &Path) -> Automations {
-        Automations { inner: Arc::new(Inner { engine: Engine::open(root), host: OnceLock::new(), listening: Mutex::default(), poked: Mutex::new(false), wake: Condvar::new() }) }
+    pub fn open(root: &Path, policy: &ade_core::policy::Policy) -> Automations {
+        Automations {
+            inner: Arc::new(Inner {
+                engine: Engine::open(root, policy.webhook_tasks != Some(false)),
+                host: OnceLock::new(),
+                listening: Mutex::default(),
+                poked: Mutex::new(false),
+                wake: Condvar::new(),
+            }),
+        }
     }
 
     /// Whether the run was handed to a session and has not ended.
@@ -134,6 +147,23 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         return Err("Automations were started twice.".into());
     }
     inner.listen();
+    let tracker = Arc::downgrade(&inner);
+    std::thread::Builder::new()
+        .name("ade-workflow-trackers".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                let Some(inner) = tracker.upgrade() else { break };
+                if let Ok(host) = inner.host() {
+                    match inner.engine.poll_opened(host, now_ms()) {
+                        Ok(true) => inner.poke(),
+                        Ok(false) => {}
+                        Err(error) => eprintln!("ade: tracker trigger: {}", ade_core::log::redact(&error)),
+                    }
+                }
+            }
+        })
+        .map_err(|error| format!("The workflow tracker timer did not start: {error}"))?;
     let app = app.clone();
     std::thread::Builder::new()
         .name("ade-automations".into())
@@ -251,6 +281,32 @@ pub async fn automation_settings(app: AppHandle, patch: SettingsPatch) -> Result
     .await
 }
 
+/// Only an explicit local request inspects T3 Code's scripts. The source path is never supplied by a caller.
+#[tauri::command]
+pub async fn workflow_import(app: AppHandle, file: Option<String>, expected: Option<String>) -> Result<serde_json::Value, String> {
+    work(app, move |automations, app| {
+        let home = std::env::home_dir().ok_or("Cannot find the home directory.")?;
+        let source = workflows::t3_directory(&home)?;
+        let Some(file) = file else { return workflows::t3_names(&source).map(|files| serde_json::json!(files)) };
+        if !file.ends_with(".ts") {
+            return Err("Only TypeScript workflows can be imported.".into());
+        }
+        let script = workflows::read(&source, &file)?;
+        let Some(hash) = expected else { return serde_json::to_value(script).map_err(|error| error.to_string()) };
+        if script.definition.hash != hash {
+            return Err("The source changed. Preview the latest version before importing.".into());
+        }
+        let target = automations.inner.engine.workflows_dir();
+        if view(&automations.inner)?.tasks.iter().any(|entry| entry.task.workflow.as_deref() == Some(&file)) {
+            return Err("An existing task already refers to this script. Choose another script.".into());
+        }
+        let (definition, _) = workflows::save_checked(&target, &file, &script.text, None, false)?;
+        automations.changed(app);
+        serde_json::to_value(definition).map_err(|error| error.to_string())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn workflow_definitions(app: AppHandle) -> Result<Vec<Definition>, String> {
     work(app, |automations, _| workflows::list(&automations.inner.engine.workflows_dir())).await
@@ -264,13 +320,26 @@ pub async fn workflow_definition(app: AppHandle, file: String) -> Result<Definit
 /// Writes the script. `expected` is the hash of the text the page read, or None for a new file: a file that changed
 /// since, or one that already exists, is not overwritten.
 #[tauri::command]
-pub async fn workflow_definition_save(app: AppHandle, file: String, text: String, expected: Option<String>) -> Result<Definition, String> {
-    work(app, move |automations, _| workflows::save(&automations.inner.engine.workflows_dir(), &file, &text, expected.as_deref())).await
+pub async fn workflow_definition_save(app: AppHandle, file: String, text: String, expected: Option<String>, enable_triggers: Option<bool>) -> Result<Definition, String> {
+    change(app, move |inner| {
+        let enable = enable_triggers.unwrap_or(false);
+        if enable && !inner.engine.settings().workflows {
+            return Err("Turn on Workflows in Labs before enabling triggers.".into());
+        }
+        let (definition, triggers) = workflows::save_checked(&inner.engine.workflows_dir(), &file, &text, expected.as_deref(), enable)?;
+        inner.engine.replace_triggers(&file, &definition.hash, triggers, now_ms()).map_err(|e| format!("The script was saved but the triggers could not be updated: {e}"))?;
+        Ok(definition)
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn workflow_definition_delete(app: AppHandle, file: String) -> Result<(), String> {
-    work(app, move |automations, _| workflows::delete(&automations.inner.engine.workflows_dir(), &file)).await
+    change(app, move |inner| {
+        workflows::delete(&inner.engine.workflows_dir(), &file)?;
+        inner.engine.replace_triggers(&file, "", vec![], now_ms())
+    })
+    .await
 }
 
 /// Starts a saved workflow in a new session of `project`. A `key` that a run already has returns that run.
@@ -331,7 +400,7 @@ mod tests {
     #[test]
     fn nothing_listens_and_nothing_runs_until_it_is_asked_to() {
         let root = store::scratch("root-defaults");
-        let automations = Automations::open(&root);
+        let automations = Automations::open(&root, &Default::default());
         let inner = &automations.inner;
         assert_eq!(inner.engine.settings(), Settings::default());
         inner.listen();

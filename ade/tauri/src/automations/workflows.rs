@@ -13,11 +13,11 @@ use super::model::{Definition, DefinitionText};
 pub const MAX_BYTES: usize = 512 * 1024;
 const MISSING: &str = "The script must begin with `export const meta = { name, description }` as a literal.";
 
-/// A file name: letters, digits, `-`, `_` and `.`, ending in `.js`, and no dot-file.
+/// A file name: letters, digits, `-`, `_` and `.`, ending in `.js` or `.ts`, and no dot-file.
 pub fn check_name(file: &str) -> Result<(), String> {
     let plain = !file.is_empty() && file.len() <= 96 && file.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-    if !plain || file.starts_with('.') || !file.ends_with(".js") || file == ".js" {
-        return Err(format!("\"{file}\" is not a workflow file name. Use letters, digits, \"-\", \"_\" and \".\", ending in .js, such as release.js."));
+    if !plain || file.starts_with('.') || !(file.ends_with(".js") || file.ends_with(".ts")) {
+        return Err(format!("\"{file}\" is not a workflow file name. Use letters, digits, \"-\", \"_\" and \".\", ending in .js or .ts, such as release.js."));
     }
     Ok(())
 }
@@ -207,9 +207,13 @@ impl Reader<'_> {
 }
 
 fn definition(file: &str, text: &str, modified: u64) -> Definition {
-    let (meta, problem) = match parse_meta(text) {
-        Ok(meta) => (meta, None),
-        Err(problem) => (Meta::default(), Some(problem)),
+    let (meta, problem) = if let Some(name) = file.strip_suffix(".ts") {
+        (Meta { name: name.into(), description: "TypeScript workflow".into(), phases: vec![] }, None)
+    } else {
+        match parse_meta(text) {
+            Ok(meta) => (meta, None),
+            Err(problem) => (Meta::default(), Some(problem)),
+        }
     };
     Definition { file: file.to_string(), name: meta.name, description: meta.description, phases: meta.phases, problem, hash: crypto::hex(&crypto::sha256(text.as_bytes())), modified }
 }
@@ -237,8 +241,8 @@ pub fn list(dir: &Path) -> Result<Vec<Definition>, String> {
         if check_name(&name).is_err() || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
-        match std::fs::read_to_string(entry.path()) {
-            Ok(text) => found.push(definition(&name, &text, modified(&entry.path()))),
+        match read(dir, &name) {
+            Ok(script) => found.push(script.definition),
             Err(error) => found.push(Definition {
                 file: name,
                 name: String::new(),
@@ -254,20 +258,93 @@ pub fn list(dir: &Path) -> Result<Vec<Definition>, String> {
     Ok(found)
 }
 
+pub(super) fn t3_directory(home: &Path) -> Result<PathBuf, String> {
+    let mut path = home.to_owned();
+    for component in [".t3", "workflows"] {
+        path.push(component);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err("The T3 Code workflow folder must be a regular directory.".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(path)
+}
+
+pub(super) fn t3_names(dir: &Path) -> Result<Vec<String>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut names = vec![];
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".ts") && check_name(&name).is_ok() && entry.file_type().is_ok_and(|t| t.is_file()) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 pub fn read(dir: &Path, file: &str) -> Result<DefinitionText, String> {
     let path = path(dir, file)?;
-    let text = std::fs::read_to_string(&path).map_err(|error| format!("Cannot read {file}: {error}"))?;
+    let meta = std::fs::symlink_metadata(&path).map_err(|error| format!("Cannot read {file}: {error}"))?;
+    if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+        return Err(format!("Choose a regular script of at most {} KiB.", MAX_BYTES / 1024));
+    }
+    use std::io::Read as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let input = options.open(&path).map_err(|error| format!("Cannot read {file}: {error}"))?;
+    if !input.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("Choose a regular script file.".into());
+    }
+    let mut text = String::new();
+    input.take(MAX_BYTES as u64 + 1).read_to_string(&mut text).map_err(|error| format!("Cannot read {file}: {error}"))?;
+    if text.len() > MAX_BYTES {
+        return Err("The workflow exceeds 512 KiB.".into());
+    }
     Ok(DefinitionText { definition: definition(file, &text, modified(&path)), text })
+}
+
+/// An external editor may have replaced a definition since the task was scheduled.
+pub fn runnable(dir: &Path, file: &str) -> Result<(), String> {
+    let source = read(dir, file)?;
+    if let Some(problem) = source.definition.problem {
+        return Err(format!("{file}: {problem}"));
+    }
+    Ok(())
 }
 
 /// Writes `text` as `file`. `expected` is the hash the editor read, or None for a new file: a file that changed or
 /// appeared since is not written over, and the text in the editor stays.
+#[cfg(test)]
 pub fn save(dir: &Path, file: &str, text: &str, expected: Option<&str>) -> Result<Definition, String> {
+    save_checked(dir, file, text, expected, false).map(|pair| pair.0)
+}
+
+pub fn save_checked(dir: &Path, file: &str, text: &str, expected: Option<&str>, enable: bool) -> Result<(Definition, Vec<(String, super::model::Trigger)>), String> {
     let path = path(dir, file)?;
     if text.len() > MAX_BYTES {
         return Err(format!("The script is larger than {} KiB. Nothing was saved.", MAX_BYTES / 1024));
     }
-    parse_meta(text).map_err(|problem| format!("{problem} Nothing was saved."))?;
+    let triggers = if file.ends_with(".ts") {
+        super::durable::inspect(text)?
+    } else {
+        parse_meta(text).map_err(|problem| format!("{problem} Nothing was saved."))?;
+        vec![]
+    };
+    if enable && triggers.is_empty() {
+        return Err("The definition has no triggers. Choose Save workflow.".into());
+    }
     let current = match std::fs::symlink_metadata(&path) {
         Ok(meta) if !meta.is_file() => return Err(format!("{file} is not a regular file. Nothing was saved.")),
         Ok(_) => Some(crypto::hex(&crypto::sha256(&std::fs::read(&path).map_err(|error| format!("Cannot read {file}: {error}"))?))),
@@ -281,8 +358,8 @@ pub fn save(dir: &Path, file: &str, text: &str, expected: Option<&str>) -> Resul
         (Some(_), Some(_)) => return Err(format!("{file} changed outside this window. Your text is kept here; reload to see the other version before saving.")),
     }
     std::fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
-    super::store::write_text(&path, text)?;
-    Ok(definition(file, text, modified(&path)))
+    super::store::write_text(&path, text, expected.is_some())?;
+    Ok((definition(file, text, modified(&path)), if enable { triggers } else { vec![] }))
 }
 
 pub fn delete(dir: &Path, file: &str) -> Result<(), String> {
@@ -324,10 +401,10 @@ mod tests {
 
     #[test]
     fn a_file_name_cannot_leave_the_folder_or_hide() {
-        for good in ["release.js", "nightly-triage_2.js", "a.b.js"] {
+        for good in ["release.js", "nightly-triage_2.js", "a.b.js", "notes.ts"] {
             assert!(check_name(good).is_ok(), "{good}");
         }
-        for bad in ["", ".js", ".hidden.js", "../escape.js", "a/b.js", "a\\b.js", "notes.ts", "spaces in.js", "żółć.js", "a.js\0"] {
+        for bad in ["", ".js", ".hidden.js", "../escape.js", "a/b.js", "a\\b.js", ".ts", "spaces in.js", "żółć.js", "a.js\0"] {
             assert!(check_name(bad).is_err(), "{bad:?}");
         }
     }

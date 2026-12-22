@@ -17,6 +17,7 @@ const COPY_GAP_MS: u64 = 1000;
 /// The newest window report found in the history: what Codex last wrote about its limits, and when.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Observed {
+    pub session: String,
     pub at: u64,
     pub cwd: String,
     /// `(window label, percent used, resets at in epoch seconds or 0)`.
@@ -209,7 +210,7 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
                 let found = windows(&payload["rate_limits"], at);
                 if !found.is_empty() && observed.as_ref().is_none_or(|best| at >= best.at) {
                     let reached = found.iter().any(|(_, used, _)| *used >= 100.0);
-                    observed = Some(Observed { at, cwd: journal.cwd.clone(), windows: found, reached });
+                    observed = Some(Observed { session: journal.id.clone(), at, cwd: journal.cwd.clone(), windows: found, reached });
                 }
                 let info = &payload["info"];
                 if !info.is_object() {
@@ -282,6 +283,7 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
                     // Codex counts the cached part inside the input.
                     input: last.input - last.cached - last.written,
                     output: last.output,
+                    reasoning: last.reasoning,
                     cache_read: last.cached,
                     cache_write: last.written,
                     ..Rec::default()

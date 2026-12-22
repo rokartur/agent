@@ -375,16 +375,51 @@ fn predefined(app: &AppHandle, role: Native, text: &str) -> tauri::Result<Predef
     }
 }
 
-fn append(app: &AppHandle, parent: &Submenu, item: &Item) -> tauri::Result<()> {
+// menu-locales.json adapts apps/desktop/src/i18n/translations from T3 Code at
+// 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc.
+// MIT license in web/public/licenses/t3-code-MIT.txt.
+static CATALOGS: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("menu-locales.json")).expect("valid menu catalogs"));
+
+pub fn has_locale(locale: &str) -> bool {
+    CATALOGS[locale].is_object()
+}
+
+struct Labels<'a> {
+    locale: &'a str,
+    app: &'a str,
+}
+
+impl Labels<'_> {
+    fn get<'a>(&self, text: &'a str) -> &'a str {
+        CATALOGS[self.locale][text].as_str().unwrap_or(text)
+    }
+
+    fn native(&self, role: Native, text: &str) -> String {
+        let pattern = match role {
+            Native::About => "About {app}",
+            Native::Hide => "Hide {app}",
+            Native::Quit => "Quit {app}",
+            _ => text,
+        };
+        self.get(pattern).replace("{app}", self.app)
+    }
+}
+
+fn append(app: &AppHandle, parent: &Submenu, item: &Item, labels: &Labels) -> tauri::Result<()> {
     match item {
         Item::Separator => parent.append(&PredefinedMenuItem::separator(app)?),
-        Item::Native { role, text } => parent.append(&predefined(app, *role, text)?),
-        Item::Action { action, text, accelerator } => parent.append(&MenuItem::with_id(app, action.menu_id(), text, true, *accelerator)?),
-        Item::Label(text) => parent.append(&MenuItem::new(app, text, false, None::<&str>)?),
+        // The predefined macOS item owns Cmd+Q, bypassing the renderer's shortcut preference.
+        Item::Native { role: Native::Quit, text } => parent.append(&MenuItem::with_id(app, Action::Quit.menu_id(), labels.native(Native::Quit, text), true, None::<&str>)?),
+        Item::Native { role, text } => parent.append(&predefined(app, *role, &labels.native(*role, text))?),
+        Item::Action { action, text, accelerator } => parent.append(&MenuItem::with_id(app, action.menu_id(), labels.get(text), true, *accelerator)?),
+        Item::Label(text) => {
+            let label = if text == "Saved frontend unavailable" { labels.get(text) } else { text };
+            parent.append(&MenuItem::new(app, label, false, None::<&str>)?)
+        }
         Item::Submenu { text, items } => {
-            let submenu = Submenu::new(app, text, true)?;
+            let submenu = Submenu::new(app, labels.get(text), true)?;
             for item in items {
-                append(app, &submenu, item)?;
+                append(app, &submenu, item, labels)?;
             }
             parent.append(&submenu)
         }
@@ -392,12 +427,13 @@ fn append(app: &AppHandle, parent: &Submenu, item: &Item) -> tauri::Result<()> {
 }
 
 /// Builds the native menu for `menus`.
-pub fn build(app: &AppHandle, menus: &[Top]) -> tauri::Result<Menu> {
+pub fn build(app: &AppHandle, menus: &[Top], locale: &str, name: &str) -> tauri::Result<Menu> {
+    let labels = &Labels { locale, app: name };
     let menu = Menu::new(app)?;
     for top in menus {
-        let submenu = Submenu::new(app, &top.text, true)?;
+        let submenu = Submenu::new(app, labels.get(&top.text), true)?;
         for item in &top.items {
-            append(app, &submenu, item)?;
+            append(app, &submenu, item, labels)?;
         }
         menu.append(&submenu)?;
         // macOS lists the open windows in the one and puts its search field in the other.
@@ -447,6 +483,22 @@ mod tests {
 
     fn shown(devtools: bool) -> Shown<'static> {
         Shown { app: "Agent", frontend: None, devtools, development: false }
+    }
+
+    #[test]
+    fn menu_languages_keep_dynamic_names_and_fall_back_to_english() {
+        for locale in ["de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv", "zh"] {
+            assert!(has_locale(locale));
+            let labels = Labels { locale, app: "Agent" };
+            for role in [Native::About, Native::Hide, Native::Quit] {
+                assert!(labels.native(role, "").contains("Agent"));
+            }
+            assert_ne!(labels.get("Settings..."), "Settings...");
+            assert_eq!(labels.get("Unknown future item"), "Unknown future item");
+        }
+        let labels = Labels { locale: "en", app: "Agent" };
+        assert_eq!(labels.native(Native::Quit, "Quit Agent"), "Quit Agent");
+        assert_eq!(labels.get("Close Window"), "Close Window");
     }
 
     /// T3 Code's template for a packaged build, with its hidden items left out: `DesktopApplicationMenu.ts`.

@@ -7,12 +7,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::worktrees::finish;
 use ade_core::agents;
 use ade_core::store::{Section, SessionMeta, Store};
 use ade_core::workspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 /// The extension key in a session's index record.
 const KEY: &str = "sidebar";
@@ -103,14 +104,39 @@ fn view(meta: &SessionMeta) -> SessionView {
 
 pub fn state(store: &Store) -> ViewsState {
     let mut prefs = store.layers("").user.get(PREFS).filter(|value| value.is_object()).cloned().unwrap_or_else(|| Value::Object(Map::new()));
+    super::layout::resolve(&mut prefs);
     if prefs.get(AUTO_SETTLE_SINCE).is_none()
         && let Ok(Some(since)) = ade_core::store::read_json::<u64>(&store.root.join(AUTO_SETTLE_FILE))
     {
         prefs[AUTO_SETTLE_SINCE] = since.into();
     }
+    let settings = store.settings(None);
+    let cards = settings.sidebar_card == ade_core::store::CardStyle::PullRequest;
+    if cards || prefs.get("pullRequestCards").is_some() {
+        prefs["pullRequestCards"] = cards.into();
+    }
     ViewsState {
         prefs,
-        sessions: store.sessions().iter().filter(|meta| !meta.side || meta.forked_from.is_empty()).map(view).collect(),
+        sessions: store
+            .sessions()
+            .iter()
+            .filter(|meta| !meta.side || meta.forked_from.is_empty())
+            .map(|meta| {
+                let mut row = view(meta);
+                if let Some(fields) = row.sidebar.as_object_mut() {
+                    fields.remove("pullRequestCard");
+                }
+                if cards && let Some(wake) = meta.wake.as_ref().filter(|wake| wake.number > 0) {
+                    row.sidebar["pullRequestCard"] = serde_json::json!({"number":wake.number,"label":wake.label,"branch":wake.branch,"waiting":wake.waiting});
+                }
+                if let Some(own) = ade_core::agents::known(&crate::ipc::command_of(meta)).and_then(|known| settings.agents.get(known.name))
+                    && crate::providers::defaults::valid_accent(&own.accent)
+                {
+                    row.sidebar["agentAccent"] = Value::String(own.accent.clone());
+                }
+                row
+            })
+            .collect(),
         scratch: workspace::scratch_root(&store.root).to_string_lossy().into_owned(),
     }
 }
@@ -119,6 +145,16 @@ pub fn state(store: &Store) -> ViewsState {
 pub fn set_pref(store: &mut Store, key: &str, value: Value) -> Result<(), String> {
     if key.is_empty() || key.contains(['.', '/']) {
         return Err("Choose a sidebar setting before saving.".into());
+    }
+    if key == "sidebarRowLayout" {
+        return super::layout::write(store, value, false);
+    }
+    if matches!(key, "defaultSidebarRowLayout" | "defaultSidebarRowLayoutSetAt" | "sidebarRowLayoutSetAt") {
+        return Err("Use the sidebar layout editor.".into());
+    }
+    if key == "pullRequestCards" {
+        let enabled = value.as_bool().ok_or("Choose a sidebar card style.")?;
+        return store.set_key(None, &["sidebar_card"], Some(Value::from(if enabled { "pull_request" } else { "row" })));
     }
     if key == AUTO_SETTLE_SINCE {
         // The sidebar sends this on mount. A second window can mount before the first
@@ -163,6 +199,9 @@ fn apply(meta: &mut SessionMeta, patch: &Map<String, Value>) {
 
 /// Files sessions and merges `patch` into each one's sidebar state; returns how each was, for `restore`.
 pub fn update(store: &mut Store, ids: &[String], patch: &Map<String, Value>, section: Option<Section>, archived: Option<bool>, unread: Option<bool>) -> Result<Vec<Previous>, String> {
+    if archived == Some(true) {
+        ade_core::sidebar::require_idle_children(store, ids)?;
+    }
     let mut before = Vec::new();
     for id in ids {
         let Some(mut meta) = store.session(id) else { continue };
@@ -195,6 +234,7 @@ pub fn update(store: &mut Store, ids: &[String], patch: &Map<String, Value>, sec
 }
 
 pub fn restore(store: &mut Store, previous: &[Previous]) -> Result<(), String> {
+    ade_core::sidebar::require_idle_children(store, &previous.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
     for was in previous {
         let Some(mut meta) = store.session(&was.id) else { continue };
         (meta.section, meta.archived, meta.unread, meta.order) = (was.section, was.archived, was.unread, was.order);
@@ -240,6 +280,84 @@ pub fn delete(store: &mut Store, ids: &[String]) -> Result<Vec<String>, String> 
 
 fn is_scratch(store: &Store, meta: &SessionMeta) -> bool {
     Path::new(&meta.project) == workspace::scratch_root(&store.root)
+}
+
+/// A live thread can be showing a stale path, so check the saved session again before changing its folder.
+fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Option<&str>, scratch: bool, project: bool) -> Result<(bool, Vec<String>), String> {
+    let meta = store.session(id).ok_or("Session is no longer available.")?;
+    if meta.cwd != expected || meta.archived || meta.remote_host().is_some() || !Path::new(expected).is_absolute() {
+        return Err("The session or working folder changed. Reopen this session.".into());
+    }
+    if meta.extra.get("setup_status").and_then(Value::as_str) == Some("preparing") {
+        return Err("Wait for worktree setup to finish.".into());
+    }
+    let missing = match std::fs::metadata(expected) {
+        Ok(info) => !info.is_dir(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) => return Err(format!("Could not check the session folder: {error}")),
+    };
+    if replacement.is_none() && !scratch {
+        return Ok((!missing, Vec::new()));
+    }
+    if !missing {
+        return Err("The original folder is available again. Check it again before moving.".into());
+    }
+    if project && (scratch || meta.project() != expected) {
+        return Err("Choose a folder for this session only.".into());
+    }
+    let affected = store.sessions().into_iter().filter(|m| m.id == id || (project && m.cwd == expected && m.project() == expected && m.remote_host().is_none()));
+    let mut ids = Vec::new();
+    for item in affected {
+        if store.running().contains(&item.id) || item.private || crate::ipc::transfer::stored(&item).is_some() || item.extra.get("setup_status").and_then(Value::as_str) == Some("preparing") {
+            return Err("A session in this folder is busy, private or transferred. Its folder cannot be changed.".into());
+        }
+        if agents::attaches(&item.command) && !item.agent_session.is_empty() {
+            return Err("This session is managed by a CLI server. Restore its folder before continuing.".into());
+        }
+        ids.push(item.id);
+    }
+    let folder = if scratch {
+        let root = store.root.canonicalize().map_err(|e| e.to_string())?;
+        let scratch = workspace::scratch_root(&root);
+        if root.ancestors().any(|dir| dir.join(".git").exists()) || scratch.join(".git").exists() || scratch.is_symlink() {
+            return Err("Cannot start without a project inside a repository or a linked scratch folder.".into());
+        }
+        std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+        let dir = scratch.join(crate::ipc::new_id());
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        dir.to_string_lossy().into_owned()
+    } else {
+        let path = replacement.ok_or("Choose a folder.")?;
+        if !Path::new(path).is_absolute() || !Path::new(path).is_dir() {
+            return Err("Choose an existing folder.".into());
+        }
+        path.to_owned()
+    };
+    if let Err(error) = store.recover_folders(&ids, expected, &folder, project, scratch) {
+        if scratch {
+            let _ = std::fs::remove_dir(&folder);
+        }
+        return Err(error);
+    }
+    Ok((true, ids))
+}
+
+#[tauri::command]
+pub fn sidebar_views_recover_folder(
+    store: State<Mutex<Store>>,
+    sessions: State<crate::ipc::Sessions>,
+    id: String,
+    expected: String,
+    replacement: Option<String>,
+    scratch: Option<bool>,
+    project: Option<bool>,
+) -> Result<bool, String> {
+    let mut store = store.lock().unwrap();
+    let (found, ids) = recover_folder(&mut store, &id, &expected, replacement.as_deref(), scratch.unwrap_or_default(), project.unwrap_or_default())?;
+    for key in ids {
+        sessions.forget(&key);
+    }
+    Ok(found)
 }
 
 /// Moves an idle session to project folder `project`: the next turn runs there with the whole history. Its files do
@@ -302,17 +420,58 @@ pub fn attach(store: &mut Store, id: &str, paths: &[String]) -> Result<(), Strin
     if meta.archived {
         return Err("This session is archived and read-only. Unarchive it to add files.".into());
     }
-    let blobs = store.blobs().canonicalize().map_err(|error| format!("Cannot read Agent storage: {error}"))?;
     for path in paths {
-        let inside = Path::new(path).canonicalize().is_ok_and(|file| file.starts_with(&blobs) && file.is_file());
-        if !inside {
-            return Err("An attachment is missing or outside Agent storage. Add the file again.".into());
-        }
         if !meta.draft_attachments.contains(path) {
             meta.draft_attachments.push(path.clone());
         }
     }
+    crate::ipc::validate_attachments(store, &meta.draft_attachments)?;
     store.save_session(meta)
+}
+
+/// Resolve only local folders, outside the store lock. A path from another
+/// machine is never opened here, even when it also exists on this machine.
+#[tauri::command]
+pub async fn sidebar_repositories(store: State<'_, Mutex<Store>>) -> Result<Value, String> {
+    let (root, sessions) = {
+        let store = store.lock().unwrap();
+        (store.root.clone(), store.sessions())
+    };
+    tauri::async_runtime::spawn_blocking(move || repository_hints(&root, &sessions)).await.map_err(|error| error.to_string())
+}
+
+fn repository_hints(root: &Path, sessions: &[SessionMeta]) -> Value {
+    use crate::onboarding::scan;
+    use std::collections::HashMap;
+    let mut hints = Map::new();
+    let mut folders = HashMap::new();
+    for session in sessions.iter().filter(|s| !s.private) {
+        if session.remote_host().is_some() {
+            if let Some(identity) = session.extra.get("remote_repository") {
+                hints.insert(session.id.clone(), identity.clone());
+            }
+            continue;
+        }
+        let folder = Path::new(session.project());
+        if !folder.is_absolute() || folder.starts_with(root) {
+            continue;
+        }
+        folders.entry(folder).or_insert_with(|| folder.ancestors().find(|p| p.join(".git").exists()));
+    }
+    let roots: Vec<_> = folders.values().flatten().map(|p| p.to_path_buf()).collect();
+    let exclusions = scan::Exclusions::new(root.parent().unwrap_or(root), &std::env::temp_dir(), root);
+    let projects = scan::resolve_projects(&roots, &exclusions);
+    for session in sessions.iter().filter(|s| !s.private && s.remote_host().is_none()) {
+        let folder = Path::new(session.project());
+        let Some(Some(repo)) = folders.get(folder) else { continue };
+        let Some(git) = projects.get(*repo).and_then(Option::as_ref).and_then(|p| p.git.as_ref()) else { continue };
+        if let (Some(key), Some(_)) = (&git.remote_key, &git.repository)
+            && let Ok(relative) = folder.strip_prefix(repo)
+        {
+            hints.insert(session.id.clone(), serde_json::json!({"key":key,"relative":relative.to_string_lossy().replace('\\', "/")}));
+        }
+    }
+    Value::Object(hints)
 }
 
 #[tauri::command]
@@ -354,10 +513,24 @@ pub fn sidebar_views_restore(store: State<Mutex<Store>>, previous: Vec<Previous>
     restore(&mut store.lock().unwrap(), &previous)
 }
 
-/// Deletes sessions for good, after their agents stop.
 #[tauri::command]
-pub fn sidebar_views_delete(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, ids: Vec<String>) -> Result<Vec<String>, String> {
-    let mut store = store.lock().unwrap();
+pub async fn sidebar_views_delete_preview(app: AppHandle, ids: Vec<String>) -> Result<Vec<finish::Removal>, String> {
+    finish::preview(app, ids).await
+}
+
+/// A timed draft discard and legacy clients send no worktree confirmation.
+/// Those requests only remove the record, never the user's files.
+#[tauri::command]
+pub async fn sidebar_views_delete(app: AppHandle, ids: Vec<String>, confirmed: Option<Vec<finish::Removal>>) -> Result<Vec<String>, String> {
+    if let Some(confirmed) = confirmed {
+        finish::remove_selected(app.clone(), &ids, confirmed).await?;
+    } else if finish::preview(app.clone(), ids.clone()).await?.iter().any(finish::Removal::has_local_changes) {
+        return Err("Worktree changes found. Review the files before deleting this thread.".into());
+    }
+    let state = app.state::<Mutex<Store>>();
+    let sessions = app.state::<crate::ipc::Sessions>();
+    let mut store = state.lock().unwrap();
+    ade_core::sidebar::require_idle_children(&store, &ids)?;
     let children = ade_core::sidebar::side_chats_of(&store, &ids);
     for id in ids.iter().chain(children.iter().map(|child| &child.id)) {
         sessions.forget(id);
@@ -404,6 +577,42 @@ mod tests {
 
     fn patch(value: Value) -> Map<String, Value> {
         value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn sidebar_repository_metadata_is_scoped_to_its_host() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("repo");
+        let cwd = repo.join("app");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git/config"), "[remote \"origin\"]\n url = https://user:pass@example.org/Team/Repo.git").unwrap();
+        let local = SessionMeta { id: "local".into(), cwd: cwd.to_string_lossy().into_owned(), ..Default::default() };
+        let mut remote = local.clone();
+        remote.id = "host".into();
+        remote.command = agents::attach::on_host(&crate::cli_sessions::default_command(), Some("studio"));
+        let root = home.path().join(".agents");
+        let hints = repository_hints(&root, &[local, remote.clone()]);
+        assert_eq!(hints, json!({"local":{"key":"example.org/team/repo","relative":"app"}}));
+        remote.extra.insert("remote_repository".into(), hints["local"].clone());
+        assert_eq!(repository_hints(&root, &[remote.clone()])["host"], hints["local"]);
+        remote.private = true;
+        assert_eq!(repository_hints(&root, &[remote]), json!({}));
+    }
+
+    #[test]
+    fn pull_request_cards_follow_the_existing_device_style_and_only_expose_display_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let mut meta = session(&mut store, "watch", "/repo");
+        meta.wake = Some(ade_core::wake::Wake { number: 44, label: "repo#44".into(), branch: "topic".into(), waiting: "checks".into(), head: "private".into(), ..Default::default() });
+        store.save_session(meta).unwrap();
+        assert!(state(&store).sessions[0].sidebar.get("pullRequestCard").is_none());
+        set_pref(&mut store, "pullRequestCards", json!(true)).unwrap();
+        let restored = Store::open(dir.path()).unwrap();
+        assert_eq!(state(&restored).sessions[0].sidebar["pullRequestCard"], json!({"number":44,"label":"repo#44","branch":"topic","waiting":"checks"}));
+        set_pref(&mut store, "pullRequestCards", json!(false)).unwrap();
+        assert!(state(&store).sessions[0].sidebar.get("pullRequestCard").is_none());
     }
 
     #[test]
@@ -578,6 +787,47 @@ mod tests {
         assert!(!blob.exists() && !blob_dir.exists());
         assert!(outside.exists(), "a file outside the store's blobs is never removed");
         assert!(folder.is_dir());
+    }
+
+    #[test]
+    fn only_a_missing_folder_can_be_replaced_and_the_session_survives() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        let old = home.path().join("gone");
+        let cwd = old.to_string_lossy();
+        let folder = home.path().to_string_lossy();
+        session(&mut store, "saved", &cwd);
+        assert!(!recover_folder(&mut store, "saved", &cwd, None, false, false).unwrap().0);
+        assert!(recover_folder(&mut store, "saved", &cwd, Some("relative"), false, false).is_err());
+        std::fs::create_dir(&old).unwrap();
+        assert!(recover_folder(&mut store, "saved", &cwd, None, false, false).unwrap().0);
+        assert!(recover_folder(&mut store, "saved", &cwd, Some(&folder), false, false).is_err());
+        std::fs::remove_dir(&old).unwrap();
+        assert!(recover_folder(&mut store, "saved", &cwd, Some(&folder), false, false).unwrap().0);
+        assert_eq!(store.session("saved").unwrap().cwd, folder);
+        assert!(recover_folder(&mut store, "saved", &cwd, Some(&folder), false, false).is_err());
+    }
+
+    #[test]
+    fn missing_project_recovery_validates_every_thread_before_changing_any() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        let old = home.path().join("gone").to_string_lossy().into_owned();
+        let target = home.path().to_string_lossy();
+        ade_core::projects::add(&mut store, &old).unwrap();
+        session(&mut store, "one", &old);
+        session(&mut store, "two", &old);
+        store.set_running("two", true);
+        assert!(recover_folder(&mut store, "one", &old, Some(&target), false, true).is_err());
+        assert_eq!(store.session("one").unwrap().cwd, old);
+        store.set_running("two", false);
+        assert_eq!(recover_folder(&mut store, "one", &old, Some(&target), false, true).unwrap().1.len(), 2);
+        drop(store);
+        let store = Store::open(home.path()).unwrap();
+        assert_eq!(store.session("one").unwrap().cwd, target.as_ref());
+        assert_eq!(store.session("two").unwrap().cwd, target.as_ref());
+        assert!(store.project(&target).is_some());
+        assert!(store.project(&old).is_none());
     }
 
     #[test]

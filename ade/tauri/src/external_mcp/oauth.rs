@@ -4,7 +4,7 @@
 //!
 //! A registration is not stored. The client id is what was registered, signed with a key of this installation
 //! (HMAC-SHA256 of `ring`), so a client id nobody here signed names no redirect address. No client gets a secret, and
-//! there is no refresh token: a token unused for 30 days stops working, as a paired device does.
+//! there is no refresh token: an app token expires 30 days after sign-in, even while in use.
 //!
 //! The person at the browser decides, on a page of this computer (`page`), with a code they read in Agent or with
 //! one click in Agent's own window. Nothing is paired before that, and nothing is sent to an address a request

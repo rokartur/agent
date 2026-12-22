@@ -75,6 +75,8 @@ pub struct ForgeView {
     pub author: String,
     pub label: String,
     pub group: String,
+    /// Grouping is independent of the review status filter. Older views used `group` for both.
+    pub grouping: String,
     pub sort: String,
 }
 
@@ -160,8 +162,71 @@ pub fn load(root: &Path) -> Result<ForgeSettings, String> {
     serde_json::from_str(&text).map_err(|error| format!("{} is not valid: {error}. Fix or remove the file; nothing was changed.", path.display()))
 }
 
+static EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Serialize with host edits and retain unknown nested settings. If the device edit
+/// fails, restore the original document unless a newer edit has superseded it.
+pub(crate) fn remove_onepassword(root: &Path, update: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let _guard = EDIT.lock().unwrap();
+    let file = path(root);
+    let failed = "Could not safely update forge.json. Check the file and retry.";
+    match file.symlink_metadata() {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return update(),
+        Ok(m) if m.is_file() => {}
+        _ => return Err(failed.into()),
+    }
+    let before = std::fs::read(&file).map_err(|_| failed)?;
+    let mut document: Map<String, Value> = serde_json::from_slice(&before).map_err(|_| failed)?;
+    let mut changed = false;
+    for (group, key) in [("hosts", "token"), ("hosts", "api_token"), ("linear", "key"), ("jira", "token")] {
+        if let Some(items) = document.get_mut(group).and_then(Value::as_array_mut) {
+            for item in items {
+                if item[key].as_str().is_some_and(|v| v.starts_with("op://")) {
+                    item[key] = Value::from("");
+                    changed = true;
+                }
+            }
+        }
+    }
+    if !changed {
+        return update();
+    }
+    let replace = |previous: &[u8], next: &[u8]| -> Result<(), String> {
+        use std::io::Write;
+        let mut temp = tempfile::NamedTempFile::new_in(root).map_err(|_| failed)?;
+        temp.write_all(next).map_err(|_| failed)?;
+        temp.as_file().sync_all().map_err(|_| failed)?;
+        if std::fs::read(&file).map_err(|_| failed)? != previous {
+            return Err("Source control settings changed. Reload them before removing 1Password.".into());
+        }
+        temp.persist(&file).map_err(|_| failed)?;
+        Ok(())
+    };
+    let after = serde_json::to_vec_pretty(&document).map_err(|_| failed)?;
+    replace(&before, &after)?;
+    if let Err(error) = update() {
+        replace(&after, &before).map_err(|_| "Could not remove 1Password. Check the source control references before retrying.")?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[test]
+fn forge_reference_cleanup_preserves_unknown_fields_and_rolls_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = path(dir.path());
+    let data = serde_json::json!({"hosts":[{"token":"op://work/app/token","api_token":"keychain:kept","other":"op://unchanged"}],"linear":[{"key":"op://work/app/key"}],"jira":[{"token":"op://work/jira/token"}]});
+    std::fs::write(&file, data.to_string()).unwrap();
+    assert!(remove_onepassword(dir.path(), || Err("settings conflict".into())).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), data.to_string());
+    remove_onepassword(dir.path(), || Ok(())).unwrap();
+    let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({"hosts":[{"token":"","api_token":"keychain:kept","other":"op://unchanged"}],"linear":[{"key":""}],"jira":[{"token":""}]}));
+}
+
 /// Saves `settings` after `check`, keeping the keys of a newer Agent this one does not know.
 pub fn save(root: &Path, settings: &ForgeSettings) -> Result<(), String> {
+    let _guard = EDIT.lock().unwrap();
     check(settings)?;
     let path = path(root);
     let mut kept: Map<String, Value> = match std::fs::read_to_string(&path) {
@@ -233,6 +298,9 @@ pub fn secret(cli: &Cli, reference: &str) -> Result<String, String> {
         }
         cli.text(Program::Security, &dir, &["find-generic-password", "-s", service, "-w"], READ)
     } else if reference.starts_with("op://") {
+        if cli.bin.is_none() {
+            return ade_core::agents::onepassword::read(cli.command(Program::Op, &dir), reference);
+        }
         cli.text(Program::Op, &dir, &["read", "--no-newline", "--", reference], READ)
     } else {
         return Err("A token is given as a keychain:<service> or op://vault/item/field reference.".to_string());

@@ -945,7 +945,7 @@ impl Session {
         match event {
             Event::Config { options } => self.config = options.clone(),
             Event::Mode { id } => self.config = event::with_mode(&self.config, id),
-            Event::Commands { commands } => self.commands = commands.clone(),
+            Event::Commands { commands, .. } => self.commands = commands.clone(),
             Event::Limits { limits } => self.limits = Some(limits.clone()),
             Event::Usage { used, size, cost } => {
                 self.usage = Some((*used, *size));
@@ -1479,7 +1479,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ade-child-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Rc::new(RefCell::new(Store::open(&root).unwrap()));
-        let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
+        let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new(), audio_input: None }).to_vec();
         let config = |current: &str| Event::Config {
             options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: current.into(), choices: modes.clone(), via_mode: true, mode_revision: None }],
         };
@@ -1513,7 +1513,7 @@ mod tests {
         use gpui_kit::AppContext as _;
         let (store, _) = dumping_store("policy");
         store.borrow_mut().policy.max_mode = "ask".into();
-        let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new() }).to_vec();
+        let modes = ["ask", "auto", "full-access"].map(|value| event::Choice { value: value.into(), name: value.into(), description: String::new(), audio_input: None }).to_vec();
         let config = Event::Config {
             options: vec![ConfigOption { id: "mode".into(), name: "Mode".into(), category: "mode".into(), current: "ask".into(), choices: modes, via_mode: true, mode_revision: None }],
         };

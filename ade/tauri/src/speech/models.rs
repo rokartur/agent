@@ -4,6 +4,7 @@
 //! into place only when its size and SHA-256 are the published ones, so a cut or tampered transfer never becomes the
 //! model. A cut transfer keeps its part, and the next try, here or in the CLI, goes on from it.
 
+pub(super) mod existing;
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -126,7 +127,11 @@ impl Downloads {
         if path.is_file() {
             return Ok(());
         }
-        let curl = curl.ok_or_else(|| "Downloading a model needs curl, and this device has none.".to_string())?.to_path_buf();
+        let cached = existing::candidates(home, model);
+        let curl = curl.map(Path::to_path_buf);
+        if cached.is_empty() && curl.is_none() {
+            return Err("Downloading a model needs curl, and this device has none.".into());
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut inner = self.0.lock().unwrap();
@@ -139,7 +144,22 @@ impl Downloads {
         let (downloads, home) = (self.clone(), home.to_path_buf());
         let url = format!("{MODELS_URL}/ggml-{}.bin", model.name);
         std::thread::spawn(move || {
-            let result = download(&curl, &url, &path, model, &cancel).and_then(|()| super::set_voice(&home, None, Some(model.name)));
+            let install = || -> Result<(), String> {
+                for source in cached {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("Import cancelled.".into());
+                    }
+                    if existing::install(&home, &source, model, &cancel).is_ok() {
+                        return Ok(());
+                    }
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Download cancelled.".into());
+                }
+                let curl = curl.as_deref().ok_or("Could not verify the cached model. Install curl to download a fresh copy.")?;
+                download(curl, &url, &path, model, &cancel)
+            };
+            let result = install().and_then(|()| super::set_voice(&home, None, Some(model.name)));
             let mut inner = downloads.0.lock().unwrap();
             inner.running.remove(model.name);
             // A cancel is what the user asked for, not a problem to show.
@@ -240,6 +260,29 @@ pub(super) fn delete(home: &Path, chosen: &str, name: &str, downloads: &Download
     }
     downloads.0.lock().unwrap().problems.remove(name);
     Ok(())
+}
+
+const VAD: Known = Known { name: "silero-v5.1.2", bytes: 885098, sha256: "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf", speed: 0, accuracy: 0 };
+pub(super) fn verified_vad(home: &Path) -> Option<PathBuf> {
+    let path = file(home, VAD.name);
+    if !path.metadata().is_ok_and(|m| m.is_file() && m.len() == VAD.bytes) {
+        return None;
+    }
+    let (size, digest) = digest(&path, &AtomicBool::new(false)).ok()??;
+    (size == VAD.bytes && digest == VAD.sha256).then_some(path)
+}
+
+pub(super) fn install_vad(home: &Path, curl: &Path) -> Result<(), String> {
+    // Stage separately to avoid racing another window or a CLI download.
+    let path = file(home, VAD.name);
+    if path.exists() {
+        return Err("The existing Silero VAD file differs from the published model.".into());
+    }
+    let stage = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = stage.path().join("vad.bin");
+    let cancel = AtomicBool::new(false);
+    download(curl, "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin", &source, &VAD, &cancel)?;
+    existing::install(home, &source, &VAD, &cancel)
 }
 
 /// Fetches `model` from `url` to `path` with `curl`. The part stays after a cut transfer, for the next try; it goes
