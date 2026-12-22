@@ -4,6 +4,8 @@ import { ICONLY } from "../icons";
 
 test("the component page draws every @rokartur/ui demo in light and in dark", async ({ app }) => {
   const count = readdirSync("node_modules/@rokartur/ui/demos").filter((file) => file.endsWith(".tsx")).length;
+  // Each demo is scrolled to and drawn in both themes, so the limit grows with the library.
+  test.setTimeout(30_000 + count * 250);
   for (const theme of ["light", "dark"]) {
     await show(app, `/components?theme=${theme}`);
     await expect(app.locator("html")).toHaveAttribute("data-theme", theme);
