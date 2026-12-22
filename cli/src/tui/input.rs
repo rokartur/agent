@@ -72,9 +72,8 @@ impl App {
                 }
                 let point = self.layout.transcript_point(self.scroll, row, mouse.column);
                 let line = self.transcript_line(point.line);
-                let plain: String = line.iter().map(|s| s.text.as_str()).collect();
-                if let Some(tag) = plain.trim().strip_prefix("⎿ ").filter(|t| self.attached_images.contains_key(*t)) {
-                    self.panel = Some(Panel::ImagePreview { tag: tag.to_string() });
+                if let Some((tag, _)) = thumbnails::attached_in(&self.attached_images, &line) {
+                    self.panel = Some(Panel::ImagePreview { tag: tag.clone() });
                     return;
                 }
                 let Some(url) = link_at(&line, point.column) else { return };

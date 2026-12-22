@@ -1,5 +1,5 @@
 use super::hidden::{CODE_END, CODE_START};
-use super::render::width as display_width;
+use super::render::drawn_width as display_width;
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 

@@ -261,7 +261,9 @@ impl App {
     fn request_git_diff(&mut self, checkout: PathBuf, file: Changed) {
         self.git_sidebar.showing = Some((checkout.clone(), file.clone()));
         let events = self.events.clone();
+        let codes = hidden::are_shown();
         std::thread::spawn(move || {
+            hidden::set_shown(codes);
             let change = file_diff(&checkout, &file);
             let lines = diff::diff_lines(&change);
             let _ = events.send(Msg::GitDiff { checkout, change, lines });
@@ -472,6 +474,23 @@ mod tests {
     fn path_tail_keeps_the_file_name() {
         assert_eq!(path_tail("src/tui/mod.rs", 20), "src/tui/mod.rs");
         assert_eq!(path_tail("source/src/tui/mod.rs", 12), "…/tui/mod.rs");
+    }
+
+    #[test]
+    fn a_diff_drawn_off_the_ui_thread_shows_hidden_characters_the_way_the_session_does() {
+        let home = std::env::temp_dir().join(format!("agent-git-sidebar-hidden-{}", std::process::id()));
+        let mut app = crate::tui::tests::test_app(&home);
+        let (events, drawn) = std::sync::mpsc::channel();
+        app.events = events;
+        std::fs::write(home.join("a.txt"), "run\u{200B}it\n").unwrap();
+        for (shown, code) in [(false, "run\u{200B}it"), (true, "runU+200Bit")] {
+            app.settings.show_hidden_characters = shown;
+            app.frame(80, 20);
+            app.request_git_diff(home.clone(), Changed { path: "a.txt".into(), status: "??".into(), lines: None });
+            let Ok(Msg::GitDiff { lines, .. }) = drawn.recv_timeout(Duration::from_secs(30)) else { panic!("the diff never came") };
+            assert!(lines.iter().any(|line| text_in(line, 0, usize::MAX).ends_with(code)), "{lines:?}");
+        }
+        std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]

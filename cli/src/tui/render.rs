@@ -192,7 +192,9 @@ pub type Line = Vec<Span>;
 
 /// Tabs become four spaces and hidden characters their codes here, so `width` measures what `to_ansi` draws.
 pub fn span(text: impl Into<String>, style: Style) -> Span {
-    let text = text.into().replace('\t', "    ");
+    let mut text = text.into().replace('\t', "    ");
+    // Binary output holds these too, and only `reveal` may mark a code.
+    text.retain(|c| !matches!(c, CODE_START | CODE_END));
     let text = reveal(&text).unwrap_or(text);
     let text = if GLYPH_MODE.with(|mode| mode.get().0) { to_ascii_glyphs(&text) } else { text };
     Span { text, style, link: None, link_id: None, run_on: None }
@@ -200,16 +202,21 @@ pub fn span(text: impl Into<String>, style: Style) -> Span {
 
 /// Columns `text` takes once drawn, so a label measured before it becomes a span counts its hidden characters' codes.
 pub fn width(text: &str) -> usize {
+    reveal(text).map_or_else(|| drawn_width(text), |shown| drawn_width(&shown))
+}
+
+/// Columns of text out of a span. It has its codes already, and a joiner left in it must not count as hidden once cut from its word.
+pub fn drawn_width(text: &str) -> usize {
     if text.bytes().all(|b| matches!(b, b' '..=b'~')) {
         return text.len();
     }
     let measure = if GLYPH_MODE.with(|mode| mode.get().1) { UnicodeWidthStr::width_cjk } else { UnicodeWidthStr::width };
     // `to_ansi` drops control characters, which unicode-width counts as one column.
-    reveal(text).as_deref().unwrap_or(text).split(char::is_control).map(measure).sum()
+    text.split(char::is_control).map(measure).sum()
 }
 
 pub fn line_width(line: &Line) -> usize {
-    line.iter().map(|s| width(&s.text)).sum()
+    line.iter().map(|s| drawn_width(&s.text)).sum()
 }
 
 /// Marks where the terminal cursor sits in a rendered line. A control character, so `width` counts nothing for it and wrapping and truncation ignore it.
@@ -222,9 +229,9 @@ pub fn take_cursor(lines: &mut [Line]) -> Option<(usize, usize)> {
         for span in line.iter_mut() {
             if let Some(at) = span.text.find(CURSOR) {
                 span.text.remove(at);
-                return Some((column + width(&span.text[..at]), row));
+                return Some((column + drawn_width(&span.text[..at]), row));
             }
-            column += width(&span.text);
+            column += drawn_width(&span.text);
         }
     }
     None
@@ -243,7 +250,7 @@ pub fn wrap(spans: &[Span], max: usize, indent: &Line) -> Vec<Line> {
             used = 0;
             continue;
         }
-        let piece_width = width(&piece.text);
+        let piece_width = drawn_width(&piece.text);
         let is_space = piece.text.trim().is_empty();
         if used + piece_width > room && used > 0 {
             let ends_in_space = current.last().is_some_and(|s| s.text.ends_with(' '));
@@ -260,7 +267,7 @@ pub fn wrap(spans: &[Span], max: usize, indent: &Line) -> Vec<Line> {
             continue;
         }
         for part in unbroken(&piece.text, room) {
-            let w = width(part);
+            let w = drawn_width(part);
             if used + w > room {
                 rows.push((run_on, std::mem::take(&mut current)));
                 run_on = Some("");
@@ -328,17 +335,18 @@ fn mark_links(mut word: Span) -> Vec<Span> {
         }
         return vec![word];
     }
+    let plain = |text: &str| Span { text: text.to_string(), style: word.style, link: None, link_id: None, run_on: None };
     let mut out = Vec::new();
     let mut rest = word.text.as_str();
     while let Some((before, url, after)) = split_link(rest) {
         if !before.is_empty() {
-            out.push(span(before, word.style));
+            out.push(plain(before));
         }
         out.push(Span { text: url.to_string(), style: word.style.underline(), link: Some(url.to_string()), link_id: Some(next_link_id()), run_on: None });
         rest = after;
     }
     if !rest.is_empty() || out.is_empty() {
-        out.push(span(rest, word.style));
+        out.push(plain(rest));
     }
     out
 }
@@ -363,7 +371,7 @@ pub fn truncate(line: &Line, max: usize) -> Line {
     for s in line {
         let mut text = String::new();
         for part in unbroken(&s.text, max) {
-            let w = width(part);
+            let w = drawn_width(part);
             if used + w + 1 > max {
                 out.push(Span { text, ..s.clone() });
                 out.push(Span { text: "…".into(), ..s.clone() });
@@ -383,7 +391,7 @@ fn split_columns(line: &Line, from: usize, to: usize) -> [Line; 3] {
     let mut column = 0;
     for s in line {
         for grapheme in s.text.graphemes(true) {
-            let w = width(grapheme);
+            let w = drawn_width(grapheme);
             // A wide glyph that crosses `from` goes in the middle, or the part before would end past `from`.
             let part = if column + w <= from {
                 0
@@ -426,7 +434,7 @@ pub fn plain_text(rows: &[(&Line, usize, usize)]) -> String {
         let run_on = row.iter().enumerate().find_map(|(at, s)| Some((at, s.run_on?)));
         match (run_on, lines.last_mut()) {
             (Some((at, joiner)), Some(last)) => {
-                let indent = row[..at].iter().map(|s| width(&s.text)).sum();
+                let indent = row[..at].iter().map(|s| drawn_width(&s.text)).sum();
                 last.push_str(joiner);
                 last.push_str(text_in(row, from.max(indent), to).trim_end());
             }
@@ -581,7 +589,7 @@ pub fn link_target_at(line: &Line, column: usize) -> Option<(String, Option<u64>
     let mut col = 0;
     for s in line {
         let start = col;
-        col += width(&s.text);
+        col += drawn_width(&s.text);
         if !(start..col).contains(&column) {
             continue;
         }
@@ -602,8 +610,8 @@ fn url_at(text: &str, column: usize) -> Option<&str> {
     let mut rest = text;
     let mut col = 0;
     while let Some((before, url, after)) = split_link(rest) {
-        let start = col + width(before);
-        col = start + width(url);
+        let start = col + drawn_width(before);
+        col = start + drawn_width(url);
         if (start..col).contains(&column) {
             return Some(url);
         }
@@ -759,6 +767,25 @@ mod tests {
         let line = vec![span("👩‍💻 ok", PLAIN)];
         assert_eq!((text_in(&line, 0, 2).as_str(), text_in(&line, 3, 5).as_str()), ("👩‍💻", "ok"));
         assert_eq!(text(&[truncate(&line, 4)]), ["👩‍💻 …"]);
+    }
+
+    #[test]
+    fn a_joiner_that_stays_hidden_takes_no_columns_when_its_word_is_cut() {
+        // Each needs the letter after it, so on its own it would count as hidden.
+        for (word, columns) in [("CPU\u{200C}ها", 5), ("ᠨ\u{180E}ᠠ", 2)] {
+            let line = vec![span(format!("{word} ok"), PLAIN)];
+            assert_eq!(line_width(&line), columns + 3);
+            assert_eq!(text_in(&line, columns + 1, columns + 3), "ok");
+            let rows = wrap(&[span(word.repeat(3), PLAIN)], columns, &vec![]);
+            assert_eq!(rows.iter().map(line_width).collect::<Vec<_>>(), [columns; 3], "{word}");
+        }
+    }
+
+    #[test]
+    fn control_characters_in_the_text_do_not_pass_for_the_marks_of_a_code() {
+        let palette = Palette::default();
+        assert_eq!(to_ansi(&vec![span("\u{2}a\u{3}b\u{2}c", PLAIN)], palette), to_ansi(&vec![span("abc", PLAIN)], palette));
+        assert_eq!(link_at(&vec![span("https://a.dev/\u{2}x", PLAIN)], 0).as_deref(), Some("https://a.dev/x"));
     }
 
     #[test]

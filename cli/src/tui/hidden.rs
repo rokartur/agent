@@ -30,6 +30,11 @@ pub fn set_shown(shown: bool) -> bool {
     SHOWN.replace(shown) != shown
 }
 
+/// What a thread that draws rows for this one passes to its own `set_shown`.
+pub fn are_shown() -> bool {
+    SHOWN.get()
+}
+
 pub fn opted_out(env: impl Fn(&str) -> Option<String>) -> bool {
     env(ENV).is_some_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
 }
@@ -55,21 +60,21 @@ pub fn visible(text: String) -> String {
     reveal(&text).map_or(text, |shown| shown.replace([CODE_START, CODE_END], ""))
 }
 
-/// `text` in the steps the cursor takes: graphemes, and each hidden character on its own, so it can be deleted alone.
-pub fn steps(text: &str) -> Vec<&str> {
+/// `text` in the steps the cursor takes: graphemes, and each hidden character on its own, so it can be deleted alone; true for the hidden ones.
+pub fn steps(text: &str) -> Vec<(&str, bool)> {
     let looked_at = !text.is_ascii() && SHOWN.get();
     let mut steps = Vec::new();
     for (start, grapheme) in text.grapheme_indices(true) {
         let mut rest = start;
         if looked_at && grapheme.chars().any(invisible) {
             for (at, c) in grapheme.char_indices().map(|(at, c)| (start + at, c)).filter(|&(at, c)| hidden(text, at, c)) {
-                steps.extend([&text[rest..at], &text[at..at + c.len_utf8()]]);
+                steps.extend([(&text[rest..at], false), (&text[at..at + c.len_utf8()], true)]);
                 rest = at + c.len_utf8();
             }
         }
-        steps.push(&text[rest..start + grapheme.len()]);
+        steps.push((&text[rest..start + grapheme.len()], false));
     }
-    steps.retain(|step| !step.is_empty());
+    steps.retain(|(step, _)| !step.is_empty());
     steps
 }
 
@@ -218,9 +223,9 @@ mod tests {
 
     #[test]
     fn a_hidden_character_is_a_step_of_its_own_and_an_emoji_one_step() {
-        assert_eq!(steps("a\u{200D}b\u{200B}👩‍💻\u{E0041}"), ["a", "\u{200D}", "b", "\u{200B}", "👩‍💻", "\u{E0041}"]);
+        assert_eq!(steps("a\u{200D}b\u{200B}👩‍💻\u{E0041}"), [("a", false), ("\u{200D}", true), ("b", false), ("\u{200B}", true), ("👩‍💻", false), ("\u{E0041}", true)]);
         set_shown(false);
-        assert_eq!(steps("a\u{200D}b"), ["a\u{200D}", "b"]);
+        assert_eq!(steps("a\u{200D}b"), [("a\u{200D}", false), ("b", false)]);
         assert_eq!(shown("a\u{200B}b"), "a\u{200B}b");
         set_shown(true);
     }

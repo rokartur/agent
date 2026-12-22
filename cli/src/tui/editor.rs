@@ -1,5 +1,5 @@
 use super::hidden::steps;
-use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link, width as display_width};
+use super::render::{CURSOR, Line, PLAIN, Style, drawn_width, select, span, split_link, width as display_width};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ops::Range;
 
@@ -603,13 +603,13 @@ impl Editor {
         let tag = before.strip_suffix(']').and_then(|rest| rest.rfind('[')).map(|at| &before[at..]);
         match tag {
             Some(tag) if !self.document && is_tag(tag) => tag.chars().count(),
-            _ => steps(before).last().map_or(1, |step| step.chars().count()),
+            _ => steps(before).last().map_or(1, |(step, _)| step.chars().count()),
         }
     }
 
     /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else over one step.
     fn step_forward(&self) -> usize {
-        self.tag_ahead().unwrap_or_else(|| steps(&self.lines[self.row][self.byte_at(self.col)..]).first().map_or(1, |step| step.chars().count()))
+        self.tag_ahead().unwrap_or_else(|| steps(&self.lines[self.row][self.byte_at(self.col)..]).first().map_or(1, |(step, _)| step.chars().count()))
     }
 
     /// Chars of the `[Image #n]` or paste tag starting at the cursor.
@@ -837,8 +837,8 @@ impl Editor {
             let room = width.saturating_sub(display_width(first)).max(1);
             let mut shown = String::new();
             let mut used = 0;
-            for step in steps(ghost) {
-                let w = display_width(step);
+            for (step, hidden) in steps(ghost) {
+                let w = step_width(step, hidden);
                 if used + w > room {
                     break;
                 }
@@ -886,8 +886,8 @@ impl Editor {
             let mut after_space: Option<(usize, usize, usize)> = None;
             let mut col = 0;
             // An emoji of several code points, like 👨‍👩‍👧, is one step two columns wide.
-            for step in steps(line) {
-                let w = display_width(step);
+            for (step, hidden) in steps(line) {
+                let w = step_width(step, hidden);
                 if used + w > room {
                     match after_space.take() {
                         Some((bytes, spot_count, width)) if step != " " => {
@@ -941,6 +941,11 @@ impl Editor {
         self.col = target.col;
         true
     }
+}
+
+/// Columns of a step: the code of a hidden character, else the glyph. A joiner the text needs is no code, though alone it would be.
+fn step_width(step: &str, hidden: bool) -> usize {
+    if hidden { display_width(step) } else { drawn_width(step) }
 }
 
 /// `row` as spans with its URLs underlined, plus the URL `row` ends inside so the next row keeps underlining it.
@@ -1126,6 +1131,16 @@ mod tests {
         let mut field = vec![vec![span(editor.field(None), PLAIN)]];
         assert_eq!(super::super::render::take_cursor(&mut field), Some((7, 0)));
         assert_eq!(super::super::render::take_cursor(&mut editor.document_rows(20, 3)), Some((7, 0)));
+    }
+
+    #[test]
+    fn the_cursor_counts_no_columns_for_a_joiner_that_stays_hidden() {
+        for (word, columns) in [("CPU\u{200C}ها", 5), ("ᠨ\u{180E}ᠠ", 2)] {
+            let mut editor = Editor::from_text(word);
+            assert_eq!(editor.render(40).1, (2 + columns, 0), "{word}");
+            editor.left();
+            assert_eq!(super::super::render::take_cursor(&mut [vec![span(editor.field(None), PLAIN)]]).map(|(x, _)| x), Some(editor.render(40).1.0 - 2));
+        }
     }
 
     #[test]

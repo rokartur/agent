@@ -585,9 +585,35 @@ fn hidden_characters_are_shown_and_copied_as_codes_until_the_setting_or_a_termin
     app.change_setting(Setting::ShowHiddenCharacters, true);
     assert!(drawn(&mut app).iter().any(|row| row.contains("U+200B")));
 
+    // An open diff keeps its drawn lines, and a terminal that opts out can attach behind it.
+    let file = FileChange { path: "a.rs".into(), diff: "@@ -0,0 +1 @@\n+a\u{200B}b\n".into() };
+    app.panel = Some(Panel::Diff { lines: diff::diff_lines(&file), files: vec![file], index: 0, scroll: 0 });
+    assert!(drawn(&mut app).iter().any(|row| row.contains("U+200B")));
     app.clients[0].env.insert(hidden::ENV.into(), "0".into());
     assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
+    app.panel = None;
+    assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
     assert_eq!(text(&app.setting_value(Setting::ShowHiddenCharacters)), "on  off while AGENT_SHOW_HIDDEN_CHARACTERS=0 is set");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_preview() {
+    let home = std::env::temp_dir().join(format!("agent-tui-hidden-image-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let tag = "[Image #1] /tmp/\u{200E}WhatsApp.png".to_string();
+    let asset = thumbnails::ThumbnailAsset { id: 7, path: None, png_base64: Some(String::new()), dimensions: Some((8, 8)) };
+    app.attached_images.insert(tag.clone(), asset);
+    // Moves the row below the status column in the corner.
+    app.push(Item::Assistant { text: "line\n\n".repeat(8), thinking: String::new() });
+    app.push(Item::Images(vec![tag.clone()]));
+    let (rows, _) = app.frame(80, 30);
+    let row = rows.iter().position(|row| text_in(row, 0, usize::MAX).contains("U+200EWhatsApp")).unwrap();
+    assert_eq!(app.kitty_placements.iter().map(|image| (image.id, image.row)).collect::<Vec<_>>(), [(7, row)]);
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        app.mouse(MouseEvent { kind, column: 6, row: row as u16, modifiers: KeyModifiers::NONE });
+    }
+    assert!(matches!(&app.panel, Some(Panel::ImagePreview { tag: shown }) if *shown == tag));
     std::fs::remove_dir_all(&home).ok();
 }
 

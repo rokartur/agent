@@ -72,6 +72,11 @@ impl App {
             if let Some(view) = &mut self.viewed {
                 view.loaded = None;
             }
+            match &mut self.panel {
+                Some(Panel::Diff { files, index, lines, .. }) => *lines = diff::diff_lines(&files[*index]),
+                Some(Panel::Terminal { loaded, .. }) => *loaded = None,
+                _ => {}
+            }
             (self.selection, self.input_selection) = Default::default();
         }
         if matches!(self.panel, Some(Panel::Diff { .. })) {
@@ -301,9 +306,7 @@ impl App {
         self.kitty_placements.clear();
         self.kitty_placements.extend(composer_preview);
         for (r, line) in rows.iter().take(transcript_area).enumerate() {
-            let plain: String = line.iter().map(|s| s.text.as_str()).collect();
-            if let Some(tag) = plain.trim().strip_prefix("⎿ ")
-                && let Some(asset) = self.attached_images.get(tag)
+            if let Some((_, asset)) = thumbnails::attached_in(&self.attached_images, line)
                 && let Some(b64) = &asset.png_base64
             {
                 let col = (line_width(line) + 1).min(content_width.saturating_sub(4));
