@@ -202,8 +202,11 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       await expect(full).toBeVisible();
       await app.page.keyboard.press("Escape");
       await expect(full).toHaveCount(0);
-      await inside.locator("#full").click();
-      await expect(full).toBeVisible();
+      // The frame has just shrunk back into the thread, and a click sent before it repaints can miss the button.
+      await expect(async () => {
+        await inside.locator("#full").click();
+        await expect(full).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 10_000 });
       await full.getByRole("button", { name: "Exit full screen" }).click();
       await expect(full).toHaveCount(0);
 
