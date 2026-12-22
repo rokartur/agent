@@ -307,7 +307,7 @@ test("/resume excludes the current conversation and /attach excludes stopped and
   const resumed = await picker(page, "/resume");
   await expect(resumed.panel.getByRole("status")).toHaveText("No saved sessions.");
   server.terminal.prompt("/resume ");
-  await expect.poll(server.terminal.screen).toContain("No saved sessions.");
+  await expect.poll(server.terminal.screen).toContain("No matching sessions.");
   server.terminal.key("Esc");
   await expect(resumed.panel.getByText("Current workspace", { exact: true })).toBeVisible();
   await expect(resumed.row(server.session)).toHaveCount(0);

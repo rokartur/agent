@@ -87,7 +87,7 @@ test("review preserves /changes vs /git distinction, SQL patch anchors, find-in-
     await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/query\.sql/]);
     await expect(diff.locator("[data-slot=diff-review-file-header]")).not.toContainText(["pulled.txt"]);
     await expect(diff.getByTestId("agent-attribution-query.sql")).toHaveAttribute("title", "Agent-authored lines: 2");
-    const written = diff.getByRole("img", { name: "Written by the agent" });
+    const written = app.page.getByRole("img", { name: "Written by the agent" });
     await expect(diff.locator("[data-new-line]").filter({ has: written })).toHaveText([/new comment/]);
   } finally {
     await app.quit();

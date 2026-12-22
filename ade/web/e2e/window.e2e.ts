@@ -136,7 +136,11 @@ test("WIN-58/59: Labs gates the thread menu, and both windows can return the las
   expect(await find.evaluate((item) => item instanceof HTMLElement && item.offsetHeight)).toBe(28);
   expect(await find.evaluate((item) => item.closest<HTMLElement>('[role="menu"]')?.offsetWidth)).toBe(251);
   await expect(action).toHaveCount(0);
-  await page.keyboard.press("Escape");
+  // The menu ignores an Escape pressed while it opens, and takes a press outside it until its exit ends.
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(find).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
   await page.locator("nav.settings-nav").getByRole("button", { name: "Labs", exact: true }).click();
   await page.getByRole("button", { name: "I understand" }).click();
@@ -186,7 +190,9 @@ test("WIN-58: the thread.popout binding and sidebar return a thread even after d
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await expect(palette).toBeVisible();
   await page.keyboard.type("Pop out into window");
-  await expect(palette.getByText("Pop out into window", { exact: true })).toHaveCount(0);
+  await expect(palette.getByRole("option", { name: /Pop out into window/ })).toContainText(
+    "Enable separate thread windows in Settings.",
+  );
   await palette.getByRole("button", { name: "Close command palette" }).click();
   await expect(palette).toBeHidden();
   expect(await pageTargets(app.port)).toHaveLength(1);

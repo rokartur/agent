@@ -212,11 +212,12 @@ test("CHAT-37: a connection loss keeps the file but invalidates its upload until
   relay!.drop();
   await expect.poll(() => relay!.greetings).toHaveLength(2);
   await expect(chat(page).getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
-  await expect(card(form, name)).toHaveAttribute("data-state", "error");
-  await expect(submitAnswer(form)).toBeDisabled();
+  // The composer, and the question in it, is hidden until the connection is back.
+  await expect(form).toHaveCount(0);
   await expect.poll(() => answerFiles(shared, server.session)).toHaveLength(0);
   relay!.resume();
   await expect(chat(page).getByRole("button", { name: "Reconnect", exact: true })).toHaveCount(0);
+  await expect(card(form, name)).toHaveAttribute("data-state", "error");
   await expect(own(form)).toHaveValue(text);
   await expect(submitAnswer(form)).toBeDisabled();
   expect(shared.model.requests).toHaveLength(2);
