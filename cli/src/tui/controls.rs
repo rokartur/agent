@@ -555,5 +555,5 @@ fn select_option(id: &str, name: &str, category: &str, current: &str, options: V
 }
 
 fn lines_text(lines: &[Line]) -> String {
-    lines.iter().map(|row| row.iter().map(|span| span.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    lines.iter().map(|row| text_in(row, 0, usize::MAX)).collect::<Vec<_>>().join("\n")
 }

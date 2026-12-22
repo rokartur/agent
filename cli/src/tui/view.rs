@@ -63,6 +63,17 @@ impl App {
         let ascii = self.settings.glyphs == "ascii";
         let ambiguous_wide = !ascii && self.settings.glyphs == "auto" && self.clients.iter().any(|client| client.ambiguous_wide);
         render::set_glyph_mode(ascii, ambiguous_wide);
+        if hidden::set_shown(self.settings.show_hidden_characters && !self.hides_hidden_characters()) {
+            // The codes change what every row holds, so the cached ones and the selections in them are out of date.
+            for entry in &mut self.entries {
+                entry.cache = None;
+            }
+            markdown::forget_blocks();
+            if let Some(view) = &mut self.viewed {
+                view.loaded = None;
+            }
+            (self.selection, self.input_selection) = Default::default();
+        }
         if matches!(self.panel, Some(Panel::Diff { .. })) {
             return (self.diff_view(width, height), None);
         }
@@ -339,6 +350,11 @@ impl App {
         }
         let rows = rows.iter().map(|row| truncate(row, width)).collect();
         (rows, cursor)
+    }
+
+    /// Whether an attached terminal opted out of the codes for hidden characters. One frame goes to every terminal, so one is enough.
+    pub(super) fn hides_hidden_characters(&self) -> bool {
+        self.clients.iter().any(|client| hidden::opted_out(|name| client.env(name)))
     }
 
     /// The last `needed` transcript lines (or all of them if there are fewer), the transcript's total line count,

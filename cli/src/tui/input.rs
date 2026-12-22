@@ -100,7 +100,7 @@ impl App {
     /// Same selection as the transcript, over the editor rows; a drag outside them clamps to the edge row.
     pub(super) fn input_mouse(&mut self, kind: MouseEventKind, row: usize, column: u16) {
         let point = self.layout.input_point(row, column);
-        let text = text_in(&self.input_line(point.line), 0, usize::MAX);
+        let text: String = self.input_line(point.line).iter().map(|s| s.text.as_str()).collect();
         match kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.selection = Selection::default();
@@ -548,7 +548,7 @@ impl App {
                 return;
             }
             KeyCode::Char('[') => {
-                let plain = self.plain_transcript();
+                let plain = hidden::visible(self.plain_transcript());
                 self.ask_terminal(json!({"dump_scrollback": plain}));
                 return;
             }
@@ -631,7 +631,7 @@ impl App {
                 self.transcript_nav.col += 1;
             }
             KeyCode::Char('w') => {
-                let text = self.transcript_line(self.transcript_nav.line).iter().map(|s| s.text.as_str()).collect::<String>();
+                let text = text_in(&self.transcript_line(self.transcript_nav.line), 0, usize::MAX);
                 let chars: Vec<char> = text.chars().collect();
                 let mut c = self.transcript_nav.col.min(chars.len());
                 while c < chars.len() && !chars[c].is_whitespace() {
@@ -643,7 +643,7 @@ impl App {
                 self.transcript_nav.col = c;
             }
             KeyCode::Char('b') => {
-                let text = self.transcript_line(self.transcript_nav.line).iter().map(|s| s.text.as_str()).collect::<String>();
+                let text = text_in(&self.transcript_line(self.transcript_nav.line), 0, usize::MAX);
                 let chars: Vec<char> = text.chars().collect();
                 let mut c = self.transcript_nav.col.min(chars.len());
                 while c > 0 && chars[c - 1].is_whitespace() {

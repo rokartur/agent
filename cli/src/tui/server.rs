@@ -59,7 +59,7 @@ pub struct Client {
     pointer_active: bool,
     /// Active Kitty graphics protocol thumbnail placements on this terminal.
     kitty: super::thumbnails::KittyState,
-    env: HashMap<String, String>,
+    pub env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
     pending: String,

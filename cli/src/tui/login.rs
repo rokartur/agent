@@ -384,7 +384,7 @@ mod tests {
         login.key(KeyCode::Enter.into());
         login.paste(" sk-ant-123 ");
         let shown: String = login.render(80, 8).iter().flatten().map(|s| s.text.as_str()).collect();
-        assert!(!shown.contains("sk-ant") && shown.contains(&format!("{}\u{E0001}", "•".repeat(10))));
+        assert!(!shown.contains("sk-ant") && shown.contains(&format!("{}{}", "•".repeat(10), super::super::render::CURSOR)));
         login.key(KeyCode::Enter.into());
         login.key(KeyCode::Backspace.into());
         login.key(KeyCode::Char('2').into());

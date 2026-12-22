@@ -14,6 +14,7 @@ mod extension_panels;
 mod file_links;
 mod footer;
 mod git_sidebar;
+mod hidden;
 mod history;
 mod input;
 mod keybindings;
@@ -851,7 +852,7 @@ fn exit_summary(app: &App, session_path: &Path) -> String {
     const RESET: &str = "\x1b[0m";
     let mut text = format!("\n  {DIM}░▒▓{RESET}\x1b[1m█▶ agent{RESET}   {MUTED}session saved{RESET}\n\n");
     if let Some(title) = app.saved_title(&app.session_id) {
-        let title: String = title.chars().filter(|c| !c.is_control()).collect();
+        let title = hidden::visible(title.chars().filter(|c| !c.is_control()).collect());
         text += &format!("  {MUTED}title {RESET}  {title}\n");
     }
     let totals = usage::session_totals(session_path);

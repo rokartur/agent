@@ -1,5 +1,7 @@
-use super::render::{char_width, width as display_width};
+use super::hidden::{CODE_END, CODE_START};
+use super::render::width as display_width;
 use std::time::{Duration, Instant};
+use unicode_segmentation::UnicodeSegmentation;
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -154,11 +156,16 @@ fn class(ch: char) -> Class {
 fn word_bounds(text: &str, column: usize) -> Option<(usize, usize)> {
     let mut cells: Vec<(usize, usize, Class)> = Vec::new();
     let mut col = 0;
-    for ch in text.chars() {
-        let width = char_width(ch);
+    // The code of a hidden character belongs to the word around it, `+` included.
+    let mut code = false;
+    for grapheme in text.graphemes(true) {
+        let width = display_width(grapheme);
+        let first = grapheme.chars().next().expect("a grapheme has a character");
+        code = first == CODE_START || (code && first != CODE_END);
         let class = match cells.last() {
             Some(&(_, _, previous)) if width == 0 => previous,
-            _ => class(ch),
+            _ if code => Class::Word,
+            _ => class(first),
         };
         cells.push((col, col + width, class));
         col += width;
@@ -220,6 +227,15 @@ mod tests {
         assert!(selection.release());
         assert_eq!(selection.columns(0), Some((4, 18)));
         assert_eq!(word_bounds(text, 3), None);
+    }
+
+    #[test]
+    fn double_click_takes_the_code_of_a_hidden_character_with_its_word() {
+        let line = super::super::render::span("(admin\u{200B}istrator) \u{202E}", super::super::render::PLAIN);
+        let text = &line.text;
+        assert_eq!(word_bounds(text, 3), Some((1, 20)));
+        assert_eq!(word_bounds(text, 8), Some((1, 20)));
+        assert_eq!(word_bounds(text, 24), Some((22, 28)));
     }
 
     #[test]

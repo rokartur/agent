@@ -544,6 +544,54 @@ fn cmd_c_copies_the_selection_when_copy_on_select_is_off() {
 }
 
 #[test]
+fn hidden_characters_are_shown_and_copied_as_codes_until_the_setting_or_a_terminal_turns_them_off() {
+    let home = std::env::temp_dir().join(format!("agent-tui-hidden-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    let reply = "run\u{200B}it \u{E0041}👩‍💻";
+    app.push(Item::Assistant { text: reply.into(), thinking: String::new() });
+    app.push(Item::Tool {
+        id: "1".into(),
+        name: "Bash".into(),
+        input: json!({"command": "ls \u{202E}x"}),
+        result: Some(("\u{FEFF}a\nb".into(), false)),
+        progress: None,
+        started: None,
+        calls: Vec::new(),
+    });
+    app.push(Item::Assistant { text: "```rust\nlet a = 1; // \u{2060}\n```".into(), thinking: String::new() });
+    let drawn = |app: &mut App| app.frame(80, 30).0.iter().map(|row| text_in(row, 0, usize::MAX)).collect::<Vec<_>>();
+    let rows = drawn(&mut app);
+    for shown in ["runU+200Bit U+E0041👩‍💻", "ls U+202Ex", "U+FEFFa", "// U+2060"] {
+        assert!(rows.iter().any(|row| row.contains(shown)), "{shown}: {rows:#?}");
+    }
+
+    let row = rows.iter().position(|row| row.contains("U+200B")).unwrap() as u16;
+    let mouse = |kind, column| MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE };
+    let copied = |app: &mut App| {
+        while sent.try_recv().is_ok() {}
+        app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2));
+        app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 70));
+        app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 70));
+        sent.try_iter().filter_map(|line| serde_json::from_str::<Value>(&line).unwrap()["copy"].as_str().map(String::from)).next().unwrap()
+    };
+    assert_eq!(copied(&mut app), "runU+200Bit U+E0041👩‍💻");
+
+    app.change_setting(Setting::ShowHiddenCharacters, true);
+    assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
+    assert_eq!(copied(&mut app), reply);
+    app.change_setting(Setting::ShowHiddenCharacters, true);
+    assert!(drawn(&mut app).iter().any(|row| row.contains("U+200B")));
+
+    app.clients[0].env.insert(hidden::ENV.into(), "0".into());
+    assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
+    assert_eq!(text(&app.setting_value(Setting::ShowHiddenCharacters)), "on  off while AGENT_SHOW_HIDDEN_CHARACTERS=0 is set");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn ctrl_c_on_context_windows_goes_back_to_its_settings_row() {
     let home = std::env::temp_dir().join(format!("agent-tui-ctrl-c-{}", std::process::id()));
     let mut app = test_app(&home);

@@ -88,6 +88,15 @@ In Stats press Down, then Left or Right to switch between Overview and Models. P
 ## Theme
 
 Open `/theme` to pick the TUI's colors. `auto` asks each attached terminal for its background when it attaches and again when it regains focus, falling back to `COLORFGBG`, then dark. `light` and `dark` force one, `dark-daltonized` and `light-daltonized` show added and removed lines, ok and error as blue and orange instead of green and red, and `ansi` uses only the 16 colors of the Linux console and conhost. A set `NO_COLOR` turns colors off. Syntax theme picks the colors of code blocks and diffs: `auto` adapts OneHalfDark to the theme, a named one shows as its author made it.
+
+## Hidden characters
+
+Characters that draw nothing can hide instructions in a web page or a tool result, or make code read differently from what it does. The terminal shows each one as its code in the warning color: `U+200B` (zero-width space), `U+202E` (text direction override), `U+FEFF` (byte order mark), `U+E0041` (Unicode tag). A code can be selected like other text, and copying from the screen copies it. The model, the tools and a sent prompt keep the original characters, and so does `/copy`.
+
+A character that a visible one needs stays as it is: joiners and variation selectors in emoji, joiners in Arabic, Persian and Indic words, variants of Chinese and Japanese characters, the flags of England, Scotland and Wales. Direction marks (`U+200E`, `U+200F`) always show, also in Arabic and Hebrew text. A link ends before a hidden character.
+
+Turn it off with **Show hidden characters** in `/config` (`show_hidden_characters`), or start with `AGENT_SHOW_HIDDEN_CHARACTERS=0` in the environment. The variable counts in every session its terminal is attached to, and other terminals on the same session then see no codes either.
+
 ## Reasoning effort
 
 Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`, except for `max` selected on the slider, which lasts for this session only. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.

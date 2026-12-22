@@ -15,7 +15,7 @@ impl App {
         if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
             let Some(Panel::SettingsInfo(info)) = &self.panel else { return };
             let lines = self.settings_info(info, self.size.0.max(40), usize::MAX);
-            let text = lines.iter().map(|line| line.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>().join("\n");
+            let text = lines.iter().map(|line| text_in(line, 0, usize::MAX)).collect::<Vec<_>>().join("\n");
             self.copy_selection(&text);
             return;
         }

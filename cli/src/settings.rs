@@ -48,6 +48,8 @@ pub struct Settings {
     pub expand_thinking: bool,
     /// Show compact coloured diffs inline under Edit / ReplaceLines / InsertLines calls.
     pub inline_diffs: bool,
+    /// Show characters that draw nothing, such as a zero-width space, as `U+200B`.
+    pub show_hidden_characters: bool,
     /// Suggest a short next prompt as dim ghost text after a turn ends (Tab or Right accepts).
     pub prompt_suggestions: bool,
     /// Composer editing mode: "normal" or "vim".
@@ -650,6 +652,7 @@ fn from_json(own: &Value) -> Settings {
         expand_tools: own["expand_tools"].as_bool().unwrap_or(false),
         expand_thinking: own["expand_thinking"].as_bool().unwrap_or(true),
         inline_diffs: own["inline_diffs"].as_bool().unwrap_or(true),
+        show_hidden_characters: own["show_hidden_characters"].as_bool().unwrap_or(true),
         prompt_suggestions: own["prompt_suggestions"].as_bool().unwrap_or(true),
         editor_mode: level(&own["editor_mode"], &["normal", "vim"], "normal"),
         status_line_command: own["status_line"]["command"].as_str().or_else(|| own["statusLine"]["command"].as_str()).unwrap_or_default().trim().to_string(),
@@ -846,6 +849,7 @@ fn to_json(settings: &Settings) -> Value {
         "expand_tools": settings.expand_tools,
         "expand_thinking": settings.expand_thinking,
         "inline_diffs": settings.inline_diffs,
+        "show_hidden_characters": settings.show_hidden_characters,
         "prompt_suggestions": settings.prompt_suggestions,
         "editor_mode": settings.editor_mode,
         "status_line": { "command": settings.status_line_command },

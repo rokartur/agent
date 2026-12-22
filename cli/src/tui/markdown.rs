@@ -155,9 +155,9 @@ pub fn render(text: &str, width: usize) -> Vec<Line> {
                         s.link_id = id;
                     }
                 }
-                if label != url {
+                let mut url_span = span(url.clone(), MUTED);
+                if label != url_span.text {
                     spans.push(span(" (", MUTED));
-                    let mut url_span = span(url.clone(), MUTED);
                     if valid {
                         url_span.link = Some(url);
                         url_span.link_id = id;
@@ -240,6 +240,11 @@ thread_local! {
     static HIGHLIGHTED: RefCell<Vec<Highlighted>> = const { RefCell::new(Vec::new()) };
 }
 const REMEMBERED_BLOCKS: usize = 64;
+
+/// Drops the remembered blocks, whose spans hold hidden characters the way they were shown when drawn.
+pub fn forget_blocks() {
+    HIGHLIGHTED.with_borrow_mut(Vec::clear);
+}
 
 /// A block's lines, highlighted when `language` names a syntax (`rust`, `ts`, `sh`) and the block is short enough.
 fn code_lines(language: &str, source: &str) -> Vec<Line> {
@@ -415,6 +420,14 @@ mod tests {
         assert_eq!(text(&render("[docs](https://a.dev) <https://b.dev>", 60)), [" docs (https://a.dev) https://b.dev"]);
         let lines = render("~~old~~", 20);
         assert!(lines[0].iter().any(|s| s.text == "old" && s.style.strikethrough));
+    }
+
+    #[test]
+    fn a_link_keeps_its_target_and_shows_the_hidden_characters_in_it() {
+        let lines = render("[docs\u{200B}](https://a.dev/\u{200B}x) <https://b.dev/\u{2060}>", 80);
+        let shown = crate::tui::render::text_in(&lines[0], 0, usize::MAX);
+        assert_eq!(shown, " docsU+200B (https://a.dev/U+200Bx) https://b.dev/U+2060");
+        assert_eq!(crate::tui::render::link_at(&lines[0], 2).as_deref(), Some("https://a.dev/\u{200B}x"));
     }
 
     #[test]
