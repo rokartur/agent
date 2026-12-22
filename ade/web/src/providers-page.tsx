@@ -705,7 +705,7 @@ function ProviderRow({
         aria-current={selected ? "true" : undefined}
         tabIndex={selected ? 0 : -1}
         onClick={onSelect}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-foreground/30"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:[--focus-outline-offset:-2px]"
       >
         <ProviderMark entry={entry} className="size-5" />
         <span className="min-w-0 flex-1">

@@ -22,8 +22,7 @@ import { groupSummary, limitReading, upcoming, type CardLimit, type Reading, typ
 
 const PACE: Record<Pace, string> = { ahead: "Ahead of pace", on: "On pace", under: "Under pace" };
 const MARK_COLOR: Record<string, string> = { anthropic: "text-[#d97757]", antigravity: "text-[#5b87bf]" };
-const HOVER =
-  "hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.08]";
+const HOVER = "hover:bg-black/[0.035] focus-visible:[--focus-outline-offset:-2px] dark:hover:bg-white/[0.08]";
 const valueColor = (tone: Tone) =>
   tone === "error" ? "text-danger" : tone === "warning" ? "text-warning" : "text-foreground";
 

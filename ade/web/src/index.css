@@ -37,6 +37,7 @@
 @import "@rokartur/ui/sources/tabs.css";
 @import "@rokartur/ui/sources/combobox.css";
 @import "./window.css";
+@import "./focus.css";
 @source "./";
 /* Tailwind negates hover for the library's pressed state. Group the two
    media features so the negation covers the entire feature condition. */
@@ -108,10 +109,6 @@
 }
 main header button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
-}
-main button:focus-visible {
-  outline: 2px solid var(--system-accent);
-  outline-offset: -2px;
 }
 [data-testid="chat"],
 [data-testid^="lane-"] {

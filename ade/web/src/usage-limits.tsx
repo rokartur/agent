@@ -244,7 +244,7 @@ function LocalUse({ rows, now }: { rows: UsageLocalRow[]; now: number }) {
         role="region"
         aria-label="Spending by agent run on its own"
         tabIndex={0}
-        className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="overflow-x-auto focus-visible:[--focus-outline-offset:-2px]"
       >
         <table className="w-full text-sm whitespace-nowrap">
           <thead>
@@ -309,7 +309,7 @@ function Accounts({ accounts, now }: { accounts: UsageAccountRow[]; now: number 
           role="region"
           aria-label="Account activity by time window"
           tabIndex={0}
-          className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="overflow-x-auto focus-visible:[--focus-outline-offset:-2px]"
         >
           <table className="w-full text-sm whitespace-nowrap">
             <thead>

@@ -371,7 +371,7 @@ export function Palette({
           <DialogTitle className="sr-only">{TITLES[kind ?? "commands"]}</DialogTitle>
           {kind && (
             <CommandPaletteRoot key={menu?.id ?? kind} autoFocus items={items[kind]} onClose={close} onSelect={pick}>
-              <CommandPaletteHeader placeholder={menu?.label ?? PLACEHOLDERS[kind]} />
+              <CommandPaletteHeader className="palette-header" placeholder={menu?.label ?? PLACEHOLDERS[kind]} />
               {(kind === "search" || kind === "found") && <QueryWatch onQuery={(query) => void search(query)} />}
               {kind === "files" && <QuickOpenQuery onQuery={setQuery} />}
               {kind === "sessions" && <JumpChips rows={rows} filters={filters} setFilters={setFilters} />}

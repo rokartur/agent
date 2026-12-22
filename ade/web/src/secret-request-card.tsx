@@ -191,7 +191,7 @@ function SecretInput({
         {field.label}
         {field.optional && " (optional)"}
       </label>
-      <div className="flex items-center gap-1 rounded-md border border-border bg-background pe-1 focus-within:border-primary">
+      <div data-focus-frame="" className="flex items-center gap-1 rounded-md border border-border bg-background pe-1">
         <input
           id={id}
           ref={node}

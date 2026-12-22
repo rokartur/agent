@@ -1,0 +1,77 @@
+/* One focus ring for every control: round, in the system's accent or the theme's own ring color, and only for the
+   keyboard. The kit draws it as an `!important` outline of these variables, so a rule or class of a control changes a
+   variable (`--focus-outline-offset: -2px` where a scroller would cut the ring off) and never the outline itself. */
+:root {
+  --focus-outline: color-mix(in oklab, var(--system-accent) 80%, var(--foreground));
+  --focus-outline-offset: 1px;
+}
+:root[data-high-contrast="true"] {
+  --focus-outline: var(--foreground);
+  --focus-outline-width: 3px;
+}
+
+/* The ring follows the corners of its control. One without corners of its own gets some while it has the focus. */
+@layer components {
+  :where(:focus-visible) {
+    border-radius: var(--radius-md);
+  }
+}
+
+/* These sit in rows and scrollers that end at their edge. */
+:is([role="tab"], [role="option"], [role="treeitem"], [role="row"], [role="gridcell"], summary):focus-visible {
+  --focus-outline-offset: -2px;
+}
+
+@media (forced-colors: none) {
+  /* A field in a frame lights the frame, which has the corners. `.rounded-control` is the frame of the kit's search
+     field and combobox. */
+  :is([data-focus-frame], .rounded-control, .session-search label, .settings-nav-search) > input:focus-visible,
+  :is(.question-composer, [data-slot="prompt-input"]) textarea:focus-visible {
+    --focus-outline-width: 0px;
+  }
+  :is([data-focus-frame], .rounded-control, .session-search label, .settings-nav-search):has(> input:focus-visible) {
+    outline: 2px solid var(--focus-outline);
+    outline-offset: 0;
+  }
+  /* The message field has the focus most of the time, so its frame glows instead of drawing a hard line. */
+  .question-composer:has(textarea:focus-visible),
+  .composer-wrap [data-slot="prompt-input"]:has([data-slot="prompt-input-textarea"]:focus-visible) {
+    border-color: color-mix(in oklab, var(--focus-outline) 65%, transparent);
+    box-shadow:
+      var(--composer-shadow),
+      0 0 0 3px color-mix(in oklab, var(--focus-outline) 18%, transparent);
+  }
+
+  /* The field that opens a palette fills its top edge, where the caret shows the focus. */
+  :is(.palette-header input, .ap-input):focus-visible {
+    --focus-outline-width: 0px;
+  }
+
+  /* A slider shows the ring on its thumb, where the kit draws it around the element that holds the slider too. */
+  :is(.appearance-range:focus-visible, :has(> .appearance-range:focus-visible)) {
+    --focus-outline-width: 0px;
+  }
+
+  /* A page or panel that a script focuses is no control. */
+  :is(main, section, div)[tabindex="-1"]:not([role]):focus-visible {
+    --focus-outline-width: 0px;
+  }
+
+  /* A switch is its track, not the 32 px box a finger can hit. */
+  [role="switch"]:focus-visible {
+    --focus-outline-width: 0px;
+  }
+  [role="switch"]:focus-visible > :first-child {
+    outline: 2px solid var(--focus-outline);
+    outline-offset: 2px;
+  }
+
+  /* The dividers show their own line. */
+  :is(.sidebar-rail, .workspace-divider):focus-visible {
+    --focus-outline-width: 0px;
+  }
+  :is(.sidebar-rail, .workspace-divider):focus-visible::before {
+    border-radius: 9999px;
+    background: var(--focus-outline);
+  }
+}

@@ -121,7 +121,7 @@
   box-shadow: inset 0 0 0 1px var(--sb-active-ring);
 }
 .sb-row:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--sb-ring);
+  --focus-outline-offset: -2px;
 }
 .sb-row[data-unsent="true"]:not([aria-current="true"], [aria-pressed="true"]) {
   background: var(--sb-draft);
@@ -275,8 +275,7 @@ button.sb-pin:hover {
   color: var(--foreground);
 }
 button.sb-pin:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -1px;
+  --focus-outline-offset: -1px;
 }
 .sb-rename {
   flex: 1 1 0;
@@ -346,8 +345,7 @@ button.sb-pin:focus-visible {
   color: var(--foreground);
 }
 .sb-control:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 .sb-settle {
   gap: 0.25rem;
@@ -597,8 +595,7 @@ button.sb-pin:focus-visible {
   color: var(--foreground);
 }
 .sb-children:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 
 /* Thread groups' outline rows: a connector from the group header down the left. */
@@ -662,8 +659,7 @@ button.sb-pin:focus-visible {
   line-height: 1rem;
 }
 .sb-shelf:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 .sb-shelf[data-drop="true"],
 .sb-folder[data-drop="true"],
@@ -738,8 +734,7 @@ button.sb-pin:focus-visible {
   color: var(--foreground);
 }
 .sb-more:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 
 /* Project folders (boring sidebar, Group by project). */
@@ -771,8 +766,7 @@ button.sb-pin:focus-visible {
 .sb-folder-new:focus-visible,
 .sb-group-toggle:focus-visible,
 .sb-group-actions:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 .sb-folder-name {
   min-width: 0;
@@ -988,6 +982,7 @@ button.sb-pin:focus-visible {
   max-height: min(24rem, 70vh);
 }
 .sb-scope-search {
+  flex: none;
   height: 2rem;
   margin: 0.25rem;
   padding-inline: 0.5rem;
@@ -1172,8 +1167,7 @@ button.sb-pin:focus-visible {
   background: var(--sb-hover);
 }
 .sb-text-button:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 .sb-notices {
   display: flex;
@@ -1235,8 +1229,7 @@ button.sb-pin:focus-visible {
   background: var(--sb-hover);
 }
 .sb-undo-button:focus-visible {
-  outline: 2px solid var(--sb-ring);
-  outline-offset: -2px;
+  --focus-outline-offset: -2px;
 }
 
 /* Dialogs: custom snooze, groups, move, confirmations. */

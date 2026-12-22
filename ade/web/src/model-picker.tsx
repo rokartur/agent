@@ -138,7 +138,7 @@ export function ModelBrowser({ rows, current, starred, recent, children }: Props
             type="button"
             aria-label={name || "Favorites"}
             title={name || "Favorites"}
-            className="min-h-7 truncate rounded-md px-2 text-left text-xs hover:bg-surface-muted aria-pressed:bg-surface-muted focus-visible:ring-2 focus-visible:ring-inset"
+            className="min-h-7 truncate rounded-md px-2 text-left text-xs hover:bg-surface-muted aria-pressed:bg-surface-muted focus-visible:[--focus-outline-offset:-2px]"
             aria-pressed={name === selected}
             tabIndex={name === selected ? 0 : -1}
             onClick={() => change(name)}

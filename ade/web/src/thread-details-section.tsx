@@ -10,7 +10,7 @@ import type { SurfaceIcon } from "../icons";
 import { Icon } from "./icon";
 
 const HOVER = "hover:bg-black/[0.035] dark:hover:bg-white/[0.08]";
-const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+const FOCUS = "focus-visible:[--focus-outline-offset:-2px]";
 export const ROW = cn(
   "flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-foreground/80 transition-[scale] active:scale-[0.97] motion-reduce:transition-none",
   HOVER,
