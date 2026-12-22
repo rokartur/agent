@@ -559,7 +559,7 @@ pub(crate) async fn send_as(app: AppHandle, id: String, text: String, mut attach
             *active = Some(cancel);
         }
         // A cancel either ended the job before this look, or comes after it and finds the channel above.
-        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root)) {
+        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root, &meta.bot)) {
             live.cancel.lock().unwrap().take();
             return Err(error);
         }

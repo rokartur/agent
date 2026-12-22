@@ -338,9 +338,11 @@ pub fn sees(file: &core::Bots, bot: &Bot, session: &str, meta: &SessionMeta) -> 
     if meta.private {
         return false;
     }
-    if file.asked_about(session, &meta.id) {
-        return true;
-    }
+    file.asked_about(session, &meta.id) || works_in(file, bot, meta)
+}
+
+/// Whether `bot` may also change the session: one it was only asked about is there to read.
+fn works_in(file: &core::Bots, bot: &Bot, meta: &SessionMeta) -> bool {
     file.reads(&bot.id, &meta.id, &meta.bot) && (!meta.bot.is_empty() || bot.project.is_empty() || same_folder(meta.project(), &bot.project))
 }
 
@@ -828,6 +830,9 @@ impl Call<'_> {
         let meta = self.store().lock().unwrap().session(id).filter(|meta| self.sees(file, meta)).ok_or("There is no such session, or it is not yours to see.")?;
         if change && !self.user && meta.id == self.meta.id {
             return Err("This is the session you work in now.".into());
+        }
+        if change && !self.user && !works_in(file, &self.bot, &meta) {
+            return Err("You were asked about this session, so you may read it and not change it. Answer the user instead.".into());
         }
         Ok(meta)
     }

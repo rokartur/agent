@@ -138,6 +138,15 @@ impl Automations {
         self.inner.engine.task_from(source, bot)
     }
 
+    pub(crate) fn tasks_of(&self, import: &str, bot: &str) -> Vec<model::Task> {
+        self.inner.engine.tasks_of(import, bot)
+    }
+
+    /// Where the task's webhook listens; empty for a task without one.
+    pub(crate) fn address(&self, task: &str) -> String {
+        self.inner.engine.webhook_address(task, None).map(|address| address.path).unwrap_or_default()
+    }
+
     /// Makes or changes a task for a bot's routine.
     pub(crate) fn save(&self, app: &AppHandle, draft: TaskDraft) -> Result<model::Task, String> {
         let saved = self.inner.engine.save_task(draft, now_ms());

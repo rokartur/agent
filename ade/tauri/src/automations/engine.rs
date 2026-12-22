@@ -488,6 +488,12 @@ impl Engine {
         self.state.lock().unwrap().data.tasks.iter().find(|task| task.source == source && task.bot == bot).cloned()
     }
 
+    /// The tasks an import made for `bot`.
+    pub fn tasks_of(&self, import: &str, bot: &str) -> Vec<Task> {
+        let of = |task: &&Task| task.bot == bot && task.source.split_once('/').is_some_and(|(from, _)| from == import);
+        self.state.lock().unwrap().data.tasks.iter().filter(of).cloned().collect()
+    }
+
     /// Returns the runs whose sessions must stop.
     fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<(String, String)> {
         data.tasks.retain(|saved| saved.id != task);
@@ -995,12 +1001,18 @@ impl Engine {
                 dropped.push(run.task.clone());
                 self.files.forget_deliveries(&run.task);
             }
+            let mut late = None;
             self.write(|data| {
                 if let Decision::DropTask(why) = &decision {
                     Self::drop_task(data, &run.task, now, why);
                     return Ok(());
                 }
-                let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run.id) else { return Ok(()) };
+                let saved = data.runs.iter_mut().find(|saved| saved.id == run.id);
+                // Cancelled, or its task deleted, while it started: nobody could stop what was not there yet.
+                let Some(saved) = saved.filter(|saved| !saved.status.ended()) else {
+                    late = outcome.and_then(Result::ok);
+                    return Ok(());
+                };
                 let task = data.tasks.iter_mut().find(|task| task.id == run.task && !run.task.is_empty());
                 let mut status = None;
                 match (&decision, outcome) {
@@ -1042,6 +1054,9 @@ impl Engine {
                 }
                 Ok(())
             })?;
+            if let Some(launched) = late {
+                host.stop(&run.id, &launched.session)?;
+            }
             let early = self.state.lock().unwrap().early.remove(&run.id);
             if let Some(ended) = early {
                 self.session_event(host, ended, now)?;

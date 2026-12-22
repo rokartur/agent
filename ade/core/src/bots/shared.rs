@@ -71,9 +71,11 @@ pub fn write(project: &Path, bot: &Bot) -> Result<PathBuf, String> {
     let name = bot.name.to_lowercase();
     let stem = name.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
     let stem = if stem.is_empty() { "bot".to_string() } else { stem };
-    let path = (1..=MAX_FILES)
-        .map(|n| folder.join(if n == 1 { format!("{stem}.json") } else { format!("{stem}-{n}.json") }))
-        .find(|path| !path.exists() || self::bot(path).is_some_and(|kept| kept.name.to_lowercase() == name))
+    let paths = || (1..=MAX_FILES).map(|n| folder.join(if n == 1 { format!("{stem}.json") } else { format!("{stem}-{n}.json") }));
+    // Its own file first, wherever it is: a free name before it would leave two of the bot.
+    let path = paths()
+        .find(|path| self::bot(path).is_some_and(|kept| kept.name.to_lowercase() == name))
+        .or_else(|| paths().find(|path| !path.exists()))
         .ok_or_else(|| format!("{FOLDER} has too many bots with a name like this one."))?;
     let Bot { name, role, instructions, avatar, captain, group, skills, model, effort, worktree, .. } = bot.clone();
     let shared = Shared { name, role, instructions, avatar, captain, group, skills, model, effort, worktree };
@@ -156,5 +158,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(write(&dir, &named("QA / Docs", "newer")).unwrap(), first);
         assert_eq!(read(&dir).unwrap().iter().map(|bot| bot.role.as_str()).collect::<Vec<_>>(), ["newer", "two"]);
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(write(&dir, &named("QA Docs", "later")).unwrap(), second, "its own file, though the first name is free");
     }
 }

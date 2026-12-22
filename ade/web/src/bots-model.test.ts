@@ -347,11 +347,14 @@ test("damaged panel preferences fall back to the defaults", () => {
 });
 
 test("an import's progress counts the pass that runs", () => {
-  const one = (phase: string, read: Record<string, Record<string, number>>) =>
-    ({ analysis: { phase, read }, conversations: [{ messages: 3 }] }) as unknown as Parameters<typeof readInPass>[0];
+  const one = (phase: string, read: Record<string, Record<string, number>>, partial = {}) =>
+    ({ analysis: { phase, read, partial }, conversations: [{ messages: 3 }] }) as unknown as Parameters<
+      typeof readInPass
+    >[0];
   const whole = { a: { 0: 5, 1: 5, 2: 5 } };
   expect(readInPass(one("reading", { a: { 0: 5 } }))).toEqual({ read: 1, all: 3 });
   expect(readInPass(one("checking", { ...whole, "check:a": { 0: 5, 1: 5 } }))).toEqual({ read: 2, all: 3 });
+  expect(readInPass(one("reading", whole, { a: ["1"] })), "one is read in part").toEqual({ read: 2, all: 3 });
   expect(readInPass(one("summing", whole))).toEqual({ read: 3, all: 3 });
 });
 

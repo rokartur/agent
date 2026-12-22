@@ -502,7 +502,7 @@ export function readInPass({ analysis, conversations }: Pick<Import, "analysis" 
   if (!checking && analysis.phase !== "reading") return { read: all, all };
   const read = Object.entries(analysis.read)
     .filter(([id]) => id.startsWith("check:") === checking)
-    .reduce((sum, [, messages]) => sum + Object.keys(messages).length, 0);
+    .reduce((sum, [id, messages]) => sum + Object.keys(messages).length - (analysis.partial[id]?.length ?? 0), 0);
   return { read: Math.min(read, all), all };
 }
 

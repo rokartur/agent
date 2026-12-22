@@ -148,6 +148,7 @@
     "allow-forge-guide",
     "allow-link-session",
     "allow-projects",
+    "allow-hidden-projects",
     "allow-project-form",
     "allow-add-project",
     "allow-save-project-field",

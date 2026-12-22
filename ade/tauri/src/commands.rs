@@ -145,6 +145,7 @@ macro_rules! all {
             forge::forge_guide,
             forge::link_session,
             projects::projects,
+            projects::hidden_projects,
             projects::project_form,
             projects::add_project,
             projects::save_project_field,

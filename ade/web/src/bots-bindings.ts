@@ -49,6 +49,8 @@ export type Analysis_Deserialize = {
 	 *  the conversation's id. A message that grew since is read again from the part that grew.
 	 */
 	read?: { [key in string]: { [key in string]: number } },
+	/**  Those of `read` that were not read to their end yet. */
+	partial?: { [key in string]: string[] },
 	findings?: Finding_Deserialize[],
 	routines?: Routine_Deserialize[],
 	/**  By conversation. */
@@ -70,6 +72,8 @@ export type Analysis_Serialize = {
 	 *  the conversation's id. A message that grew since is read again from the part that grew.
 	 */
 	read: { [key in string]: { [key in string]: number } },
+	/**  Those of `read` that were not read to their end yet. */
+	partial: { [key in string]: string[] },
 	findings: Finding_Serialize[],
 	routines: Routine_Serialize[],
 	/**  By conversation. */

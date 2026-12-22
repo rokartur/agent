@@ -315,7 +315,7 @@ impl Import {
             });
         }
         for memory in self.wanted() {
-            let saved = bots.memories.iter().find(|saved| saved.id == memory.id && bot.is_some_and(|bot| saved.bot == bot.id));
+            let saved = bots.memories.iter().find(|saved| part_of(saved) == memory.id && bot.is_some_and(|bot| saved.bot == bot.id));
             let version = &memory.versions[0];
             let last = saved.and_then(|saved| saved.versions.last());
             let old = last.map(|last| last.text.clone()).unwrap_or_default();
@@ -363,16 +363,16 @@ impl Import {
         }
         // What the import brought before and the source no longer holds to.
         let wanted: Vec<String> = self.wanted().into_iter().map(|memory| memory.id).collect();
-        for saved in bots.memories.iter().filter(|saved| saved.import == self.id && !wanted.contains(&saved.id) && bot.is_some_and(|bot| saved.bot == bot.id)) {
+        for saved in bots.memories.iter().filter(|saved| saved.import == self.id && !wanted.iter().any(|id| id == part_of(saved)) && bot.is_some_and(|bot| saved.bot == bot.id)) {
             let Some(version) = saved.current() else { continue };
-            let finding = self.analysis.findings.iter().find(|finding| saved.id == self.memory_id(&finding.id));
+            let finding = self.analysis.findings.iter().find(|finding| part_of(saved) == self.memory_id(&finding.id));
             let why = match finding.map(|finding| finding.standing) {
                 Some(Standing::Replaced) => "A later message replaced it.",
                 Some(Standing::Withdrawn) => "It was taken back or finished later.",
                 _ => "The source no longer has it.",
             };
             items.push(Item {
-                id: saved.id.clone(),
+                id: part_of(saved).into(),
                 section: Section::Rule,
                 change: if version.by_user { Change::Conflict } else { Change::Remove },
                 title: saved.title.clone(),
@@ -489,18 +489,21 @@ impl Import {
         }
         bots.save(profile, now)?;
         let wanted = self.wanted();
-        // What an import that was undone left with another bot stays that bot's, under an id of its own.
-        for left in bots.memories.iter_mut().filter(|saved| saved.import == self.id && saved.bot != bot) {
-            left.id = format!("{}-{}", left.id, left.bot);
-        }
         for memory in wanted.iter().filter(|memory| picked(&memory.id)) {
             let version = Version { at: now, ..memory.versions[0].clone() };
-            if bots.memories.iter().any(|saved| saved.id == memory.id && saved.current().is_some_and(|current| current.text == version.text)) {
+            let mine = bots.memories.iter().find(|saved| saved.bot == bot && part_of(saved) == memory.id);
+            if mine.is_some_and(|saved| saved.current().is_some_and(|current| current.text == version.text)) {
                 continue;
             }
-            bots.remember(Memory { bot: bot.into(), ..memory.clone() }, version)?;
+            // What an import that was undone left with another bot stays there, so this one's gets an id with its bot.
+            let id = match mine {
+                Some(saved) => saved.id.clone(),
+                None if bots.memories.iter().any(|saved| saved.id == memory.id) => format!("{}-{bot}", memory.id),
+                None => memory.id.clone(),
+            };
+            bots.remember(Memory { id, bot: bot.into(), ..memory.clone() }, version)?;
         }
-        for saved in bots.memories.iter_mut().filter(|saved| saved.import == self.id && picked(&saved.id) && !wanted.iter().any(|memory| memory.id == saved.id)) {
+        for saved in bots.memories.iter_mut().filter(|saved| saved.import == self.id && saved.bot == bot && picked(part_of(saved)) && !wanted.iter().any(|memory| memory.id == part_of(saved))) {
             saved.versions.push(Version { at: now, ..Version::default() });
         }
         applied.at = now;
@@ -509,8 +512,8 @@ impl Import {
     }
 
     /// Takes the import back: what the user wrote or changed since stays, and so does all history. Returns the
-    /// scheduled tasks to delete.
-    pub fn undo(&mut self, bots: &mut Bots, now: u64) -> Result<Vec<String>, String> {
+    /// scheduled tasks to delete. `kept`: some of its tasks stay, so the bot that runs them must stay too.
+    pub fn undo(&mut self, bots: &mut Bots, kept: bool, now: u64) -> Result<Vec<String>, String> {
         let applied = self.applied.as_mut().filter(|applied| !applied.undone).ok_or("This import is not in effect.")?;
         for memory in bots.memories.iter_mut().filter(|memory| memory.import == self.id) {
             if memory.current().is_some_and(|version| !version.by_user) {
@@ -527,7 +530,7 @@ impl Import {
             let id = bot.id.clone();
             bots.save(bot, now)?;
             // A bot the import made stays in the archive with its conversations.
-            if applied.made {
+            if applied.made && !kept {
                 bots.set_state(&id, BotState::Archived, now)?;
             }
         }
@@ -539,6 +542,11 @@ impl Import {
     pub fn is_read(&self) -> bool {
         self.analysis.phase == Phase::Done
     }
+}
+
+/// The id a memory of an import has in its plans, whichever bot it is with.
+fn part_of(saved: &Memory) -> &str {
+    saved.id.strip_suffix(saved.bot.as_str()).and_then(|id| id.strip_suffix('-')).filter(|_| !saved.bot.is_empty()).unwrap_or(&saved.id)
 }
 
 impl Routine {
@@ -670,11 +678,33 @@ mod tests {
         let mut bots = Bots::default();
         let picked = chosen(&import.plan(&bots, None, &none()).unwrap());
         import.apply(&mut bots, "b1", &picked, 5).unwrap();
-        import.undo(&mut bots, 6).unwrap();
+        import.undo(&mut bots, false, 6).unwrap();
         let picked = chosen(&import.plan(&bots, None, &none()).unwrap());
         import.apply(&mut bots, "b2", &picked, 7).unwrap();
         assert!(bots.brief("b2", "").unwrap().contains("every Friday") && !bots.brief("b1", "").unwrap().contains("every Friday"));
         assert!(bots.memories.iter().any(|memory| memory.bot == "b1" && memory.versions.len() > 1), "the first bot keeps its history");
+        // Back to the first one, whose rule the user wrote anew: it is known there still.
+        import.undo(&mut bots, false, 8).unwrap();
+        let rule = bots.memories.iter().position(|memory| memory.bot == "b1" && memory.versions.iter().any(|version| version.text.contains("every Friday"))).unwrap();
+        bots.memories[rule].versions.push(Version { text: "Every Thursday.".into(), by_user: true, at: 9, ..Version::default() });
+        let id = bots.memories[rule].id.clone();
+        let items = import.plan(&bots, Some("b1"), &none()).unwrap();
+        let item = items.iter().find(|item| item.id == id).unwrap();
+        assert!(item.change == Change::Conflict && !item.chosen);
+        let items = import.plan(&bots, Some("b2"), &none()).unwrap();
+        assert!(items.iter().any(|item| item.id == id && item.change == Change::Add), "the second bot's own id is the same part");
+    }
+
+    #[test]
+    fn a_bot_whose_routine_stays_is_not_put_away() {
+        for (kept, state) in [(false, BotState::Archived), (true, BotState::Active)] {
+            let (mut import, _) = imported();
+            let mut bots = Bots::default();
+            let picked = chosen(&import.plan(&bots, None, &none()).unwrap());
+            import.apply(&mut bots, "b1", &picked, 5).unwrap();
+            import.undo(&mut bots, kept, 6).unwrap();
+            assert_eq!(bots.bot("b1").unwrap().state, state);
+        }
     }
 
     #[test]
@@ -718,8 +748,8 @@ mod tests {
         import.applied.as_mut().unwrap().tasks.insert("a1".into(), Placed { task: "t1".into(), ..Placed::default() });
         save(&root, &import).unwrap();
         let mut import = load(&root, "i1").unwrap();
-        assert_eq!(import.undo(&mut bots, 6).unwrap(), ["t1"]);
-        assert!(import.undo(&mut bots, 7).is_err(), "once");
+        assert_eq!(import.undo(&mut bots, false, 6).unwrap(), ["t1"]);
+        assert!(import.undo(&mut bots, false, 7).is_err(), "once");
         save(&root, &import).unwrap();
         let brief = bots.brief("b1", "").unwrap();
         assert!(brief.contains("Before.") && brief.contains("Own rule.") && !brief.contains("Friday"), "{brief}");

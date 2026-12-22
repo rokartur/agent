@@ -51,6 +51,8 @@ Active work says why a job waits.
 - **Clone without credentials** copies a profile without its account, access and permission mode.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
 - **Read-only bots** in Settings → Labs stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
+- A routine that runs in an existing conversation keeps that conversation's account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
+- An Agent from before bots runs a bot's routine as an ordinary scheduled task, without the bot. Switch the routines off before you open the same data with one.
 
 Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
 
@@ -62,7 +64,7 @@ The chip in a session's header names the bot it belongs to. Use it to give the s
 
 ### Ask a bot about your own session
 
-Start a message with `@` and the bot's name in any session, also while the session works. The message goes to the bot and not to the session's agent. The bot opens a session of its own in the same folder and may read the one you asked about, whatever its access is. Its answer appears above the message field. **Use in the message** puts the answer into your draft. Ask the same bot again and it goes on in the conversation it has about this session.
+Start a message with `@` and the bot's name in any session, also while the session works. The message goes to the bot and not to the session's agent. The bot opens a session of its own in the same folder and may read the one you asked about, whatever its access is. It cannot change or stop that one unless it could before. Its answer appears above the message field. **Use in the message** puts the answer into your draft. Ask the same bot again and it goes on in the conversation it has about this session.
 
 **Give to a bot…** in a session's menu does the same, or hands the session over so the bot goes on in it.
 

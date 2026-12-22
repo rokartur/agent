@@ -3,7 +3,7 @@
 //! saved, so a reading that stops goes on where it was. Later messages correct earlier ones, a second pass looks for
 //! what the first missed, and quotes and one-time requests stay in the history and never become rules.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,6 +112,8 @@ pub struct Analysis {
     /// How many bytes of each message were read, by conversation and message. The second pass counts under `check:` and
     /// the conversation's id. A message that grew since is read again from the part that grew.
     pub read: HashMap<String, HashMap<String, u64>>,
+    /// Those of `read` that were not read to their end yet.
+    pub partial: HashMap<String, HashSet<String>>,
     pub findings: Vec<Finding>,
     pub routines: Vec<Routine>,
     /// By conversation.
@@ -166,6 +168,13 @@ impl Analysis {
         if self.phase != Phase::Reading && conversations.iter().any(|conversation| conversation.messages.iter().any(|message| !self.has_read(conversation, message))) {
             self.phase = Phase::Reading;
         }
+        for conversation in conversations {
+            for key in [conversation.id.clone(), format!("check:{}", conversation.id)] {
+                let grown = conversation.messages.iter().filter(|message| self.read_of(&key, message).is_some_and(|read| !parts(message, Some(read)).is_empty()));
+                let grown: HashSet<String> = grown.map(|message| message.id.clone()).collect();
+                self.partial.entry(key).or_default().extend(grown);
+            }
+        }
         (self.tries, self.stopped) = (0, String::new());
     }
 
@@ -207,7 +216,7 @@ impl Analysis {
     /// Messages read and messages to read, over both passes.
     pub fn progress(&self, conversations: &[Conversation]) -> (usize, usize) {
         let all: usize = conversations.iter().map(|conversation| conversation.messages.len()).sum();
-        let read = self.read.values().map(HashMap::len).sum::<usize>();
+        let read = self.read.values().map(HashMap::len).sum::<usize>() - self.partial.values().map(HashSet::len).sum::<usize>();
         if self.phase == Phase::Done { (2 * all, 2 * all) } else { (read.min(2 * all), 2 * all) }
     }
 
@@ -373,6 +382,14 @@ impl Analysis {
         self.summaries.insert(batch.conversation.id.clone(), redact(&text(&value, "summary")));
         let ends: Vec<(String, u64)> = batch.parts.iter().map(|part| (part.message.id.clone(), part.end as u64)).collect();
         let key = self.key(batch.conversation);
+        let partial = self.partial.entry(key.clone()).or_default();
+        for part in &batch.parts {
+            if part.number < part.of {
+                partial.insert(part.message.id.clone());
+            } else {
+                partial.remove(&part.message.id);
+            }
+        }
         self.read.entry(key).or_default().extend(ends);
         (self.tries, self.batches) = (0, self.batches + 1);
         true

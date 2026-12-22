@@ -38,6 +38,11 @@ impl SessionHost {
         app.state::<Sessions>().records(&store, &meta).ok()
     }
 
+    /// The bot the session belongs to, empty for none; None for a session that is gone.
+    fn bot_of(&self, session: &str) -> Option<String> {
+        self.app.state::<Mutex<Store>>().lock().unwrap().session(session).map(|meta| meta.bot)
+    }
+
     /// The next prompt starts a new agent session there, without the conversation before it.
     fn fresh(&self, session: &str) -> Result<(), String> {
         self.app.state::<Sessions>().forget(session);
@@ -106,7 +111,8 @@ impl Host for SessionHost {
             let (session, project, title) = match &launch.target {
                 Target::New { project, title, .. } => (String::new(), project.clone(), title.clone()),
                 Target::Session { id, fresh, .. } => {
-                    if *fresh {
+                    // Another bot's session is refused below, and stays as it is.
+                    if *fresh && self.bot_of(id).as_ref() == Some(&launch.bot) {
                         self.fresh(id)?;
                     }
                     (id.clone(), String::new(), String::new())
@@ -157,8 +163,11 @@ impl Host for SessionHost {
 
     fn stop(&self, run: &str, session: &str) -> Result<(), String> {
         // A bot's job outlives its turns: it ends as a whole, with what it handed on.
-        if crate::bots::stop_run(&self.app, run)? {
-            return Ok(());
+        match crate::bots::stop_run(&self.app, run) {
+            Ok(true) => return Ok(()),
+            // Bots that do not read are no reason to let an ordinary run go on.
+            Err(error) if self.bot_of(session).is_some_and(|bot| !bot.is_empty()) => return Err(error),
+            _ => {}
         }
         ipc::cancel_turn(self.app.state::<Sessions>(), session.to_string())
     }

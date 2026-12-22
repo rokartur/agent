@@ -168,9 +168,13 @@ impl Author {
         tools::sees(bots, &self.bot, &self.session, other)
     }
 
-    /// Why the prompt must not be sent any more: its job ended while its session got ready.
-    pub fn refused(&self, root: &Path) -> Option<String> {
+    /// Why the prompt must not be sent any more: its job ended, or its session went to another bot, while it got ready.
+    /// `owner` is the bot the session belongs to.
+    pub fn refused(&self, root: &Path, owner: &str) -> Option<String> {
         let job = self.job.as_ref()?;
+        if owner != self.bot.id {
+            return Some("The session was given away before the job's message was sent.".into());
+        }
         let ended = core::load(root).is_ok_and(|bots| bots.job(job).is_ok_and(|job| job.state.ended()));
         ended.then(|| "The job ended before its message was sent.".into())
     }

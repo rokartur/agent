@@ -19,6 +19,7 @@ import {
   deviceName,
   dropSession,
   fileSessions,
+  hiddenProjects,
   projects,
   regenerateTitle,
   regeneratingTitle,
@@ -340,11 +341,9 @@ export function Sidebar(props: Props) {
   const byProject = !!view.by_project;
   const [onlyNew, setOnlyNew] = useState(false);
   const unread = botsOn && onlyNew;
-  const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
-  const hiddenProjects = useMemo(
-    () => new Set(view.show_hidden ? [] : folders.data?.flatMap((project) => (project.hidden ? [project.path] : []))),
-    [folders.data, view.show_hidden],
-  );
+  // Core lists the folders with sessions; one that only bots have is hidden here.
+  const hidden = useQuery({ queryKey: ["projects", "hidden"], queryFn: hiddenProjects });
+  const leftOut = useMemo(() => new Set(view.show_hidden ? [] : hidden.data), [hidden.data, view.show_hidden]);
   const bots = useBotsInList({
     enabled: botsOn,
     place: props.botPlace ?? null,
@@ -352,7 +351,7 @@ export function Sidebar(props: Props) {
     openSession: (id) => openRow(id),
     unread,
     query: view.query ?? "",
-    hidden: hiddenProjects,
+    hidden: leftOut,
   });
   const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
   // An archived bot has no row, so its sessions keep theirs.
@@ -363,6 +362,7 @@ export function Sidebar(props: Props) {
   const named = botsNamed(bots.view?.bots, view.query);
   const asked = coreView(named.length ? { ...view, bots: named } : view, prefs.boring);
   const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
+  const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
   // T3 Code's environment label: a local thread names this machine.
   const machine = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity }).data ?? null;
   const [now, setNow] = useNow(60_000);
@@ -1050,7 +1050,12 @@ export function Sidebar(props: Props) {
     menu.open(
       {
         label: `${label} project`,
-        items: projectMenu({ pinned: !!kind?.pinned, hidden: !!kind?.hidden, hasSettings: true, bots: botsOn }),
+        items: projectMenu({
+          pinned: !!kind?.pinned,
+          hidden: kind ? kind.hidden : !!hidden.data?.includes(project),
+          hasSettings: true,
+          bots: botsOn,
+        }),
         run: (choice) => {
           switch (choice) {
             case "new-session":

@@ -12,14 +12,17 @@ use tauri::State;
 pub struct ProjectEntry {
     pub name: String,
     pub path: String,
-    pub hidden: bool,
 }
 
 #[tauri::command]
 pub fn projects(store: State<Mutex<Store>>) -> Vec<ProjectEntry> {
-    let store = store.lock().unwrap();
-    let hidden = store.settings(None).hidden_projects;
-    ade_core::projects::named(&store).into_iter().map(|(name, path)| ProjectEntry { hidden: hidden.contains(&path), name, path }).collect()
+    ade_core::projects::named(&store.lock().unwrap()).into_iter().map(|(name, path)| ProjectEntry { name, path }).collect()
+}
+
+/// The folders the user hid, also those only bots have.
+#[tauri::command]
+pub fn hidden_projects(store: State<Mutex<Store>>) -> Vec<String> {
+    store.lock().unwrap().settings(None).hidden_projects
 }
 
 #[tauri::command]

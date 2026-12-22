@@ -120,7 +120,7 @@ pub struct Package {
 }
 
 /// An id that stays the same between runs and versions of this app: FNV-1a.
-fn fingerprint(text: &str) -> String {
+pub fn fingerprint(text: &str) -> String {
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
     format!("m{hash:016x}")
 }

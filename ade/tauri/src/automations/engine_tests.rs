@@ -617,6 +617,41 @@ fn a_workflow_start_that_fails_is_retried_then_pauses_and_a_failed_turn_pauses_a
     assert_eq!((failed.status, failed.retry_at, failed.error.as_deref()), (RunStatus::Failed, None, Some("No agent on PATH.")));
 }
 
+/// A host whose sessions start slowly: the task is gone by the time one runs.
+struct SlowHost<'a>(&'a Lab, String);
+
+impl Host for SlowHost<'_> {
+    fn session(&self, id: &str) -> SessionState {
+        self.0.host.session(id)
+    }
+
+    fn launch(&self, launch: &Launch) -> Result<Launched, String> {
+        self.0.engine.delete_task(&self.0.host, &self.1, T0)?;
+        self.0.host.launch(launch)
+    }
+
+    fn stop(&self, run: &str, session: &str) -> Result<(), String> {
+        self.0.host.stop(run, session)
+    }
+
+    fn settle(&self, session: &str) -> Result<(), String> {
+        self.0.host.settle(session)
+    }
+
+    fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String> {
+        self.0.host.answer(session, question, choice, reason)
+    }
+}
+
+#[test]
+fn a_task_deleted_while_its_run_starts_leaves_nothing_at_work() {
+    let lab = Lab::new("late");
+    let task = lab.save(draft("Check", Trigger::Interval { every_ms: MINUTE }), T0);
+    lab.engine.tick(&SlowHost(&lab, task.id), T0 + MINUTE).unwrap();
+    assert_eq!(*lab.host.stopped.lock().unwrap(), ["s1"]);
+    assert_eq!(lab.runs()[0].status, RunStatus::Cancelled);
+}
+
 #[test]
 fn a_task_limit_starts_runs_in_order_and_cancel_stops_one() {
     let lab = Lab::new("limit");

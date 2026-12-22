@@ -27,6 +27,8 @@ pub struct Turn {
     pub queued: Vec<Queued>,
     /// What the agent says since its last tool call, as far as `SAID` reaches.
     said: String,
+    /// Not all of it fitted, so nothing said later may follow it.
+    said_cut: bool,
     /// The Stop button ended the Turn, so the queue waits instead of sending its next prompt.
     stopping: bool,
 }
@@ -76,7 +78,7 @@ impl Turn {
                 }
                 Event::TurnStart => {
                     (self.open, self.tool) = (true, None);
-                    self.said.clear();
+                    self.hear("", true);
                     self.requests.clear();
                     effects.extend([Effect::Running(true), Effect::Failed(false)]);
                 }
@@ -89,8 +91,9 @@ impl Turn {
                     self.tokens = (*tokens).or(self.tokens);
                     effects.extend([Effect::Running(false), Effect::Failed(failed), if visible { Effect::Seen(record.seq) } else { Effect::Unread }]);
                     if !self.said.trim().is_empty() {
-                        effects.push(Effect::Said(std::mem::take(&mut self.said).trim().into()));
+                        effects.push(Effect::Said(self.said.trim().into()));
                     }
+                    self.hear("", true);
                 }
                 Event::Permission { title: asked, .. } | Event::Question { message: asked, .. } => {
                     self.requests.push(record.event.clone());
@@ -101,16 +104,29 @@ impl Turn {
                 Event::Answered { request, .. } => self.requests.retain(|asked| request_of(asked) != Some(request)),
                 Event::ToolCall { title, .. } => {
                     self.tool = Some(title.clone());
-                    self.said.clear();
+                    self.hear("", true);
                 }
-                Event::AgentText { text } if self.said.len() < SAID => self.said.push_str(&text[..text.floor_char_boundary(SAID - self.said.len())]),
-                Event::Error { text } => self.said = text[..text.floor_char_boundary(SAID)].into(),
+                Event::AgentText { text } => self.hear(text, false),
+                Event::Error { text } => self.hear(text, true),
                 Event::Gate { question } => self.gate = Some(question.clone()),
                 Event::Decided => self.gate = None,
                 _ => {}
             }
         }
         effects
+    }
+
+    /// Adds to what was said, or starts it `anew`, up to where `SAID` cuts it off.
+    fn hear(&mut self, text: &str, anew: bool) {
+        if anew {
+            self.said.clear();
+            self.said_cut = false;
+        }
+        if !self.said_cut {
+            let fits = text.floor_char_boundary(SAID - self.said.len());
+            self.said.push_str(&text[..fits]);
+            self.said_cut = fits < text.len();
+        }
     }
 
     /// The permission request or question the agent waits on, if any.
@@ -238,6 +254,7 @@ mod tests {
         assert_eq!(said(vec![Event::TurnStart, Event::Question { request: json!(1), message: "Which one?".into(), schema: json!({}) }]), ["Which one?"]);
         assert_eq!(said(vec![Event::TurnStart, text("ż".repeat(900).as_str()), end("end_turn")]).concat().len(), SAID);
         assert_eq!(said(vec![Event::TurnStart, text("a".repeat(399).as_str()), text("ż".repeat(200).as_str()), end("end_turn")]).concat().len(), 399, "a chunk fills only what is left");
+        assert_eq!(said(vec![Event::TurnStart, text("a".repeat(399).as_str()), text("ż"), text("x"), end("end_turn")]), ["a".repeat(399)], "nothing follows a cut");
         assert!(said(vec![Event::TurnStart, end("end_turn")]).is_empty(), "a silent turn keeps the line before it");
     }
 

@@ -346,11 +346,13 @@ fn text_of(task: &Task) -> String {
 }
 
 /// Everything of a task the user may edit, to tell whether they did since the import wrote it. Not its switch: turning
-/// it on is what it was made for.
-fn settings_of(task: &Task) -> String {
-    let Task { title, prompt, trigger, project, command, thread_mode, send_mode, workflow, concurrency, time_zone, bot, skip_missed, .. } = task;
-    // The session is left out as well: a run writes it.
-    serde_json::json!([title, prompt, trigger, project, command, thread_mode, send_mode, workflow, concurrency, time_zone, bot, skip_missed]).to_string()
+/// it on is what it was made for. `address`: of its webhook, of which only a mark is kept.
+fn settings_of(task: &Task, address: &str) -> String {
+    let Task { title, prompt, trigger, project, command, thread_mode, send_mode, workflow, concurrency, time_zone, bot, skip_missed, thread, .. } = task;
+    // A run writes the session it made; another one is the user's choice.
+    let thread = thread.as_deref().filter(|thread| !thread.starts_with("b-run-"));
+    let address = ade_core::bots::import::fingerprint(address);
+    serde_json::json!([title, prompt, trigger, project, command, thread_mode, send_mode, workflow, concurrency, time_zone, bot, skip_missed, thread, address]).to_string()
 }
 
 /// The texts of the import's tasks as they are now, by routine, and whether the user changed the task.
@@ -360,7 +362,7 @@ fn tasks(app: &AppHandle, import: &Import) -> HashMap<String, (String, bool)> {
     placed
         .filter_map(|(routine, placed)| {
             let task = automations.task(&placed.task)?;
-            Some((routine.clone(), (text_of(&task), settings_of(&task) != placed.wrote)))
+            Some((routine.clone(), (text_of(&task), settings_of(&task, &automations.address(&task.id)) != placed.wrote)))
         })
         .collect()
 }
@@ -404,6 +406,11 @@ fn draft(routine: &Routine, bot: &str, project: &str, source: String, known: Opt
     })
 }
 
+/// Whether the task is as `routine` makes one.
+fn untouched(routine: &Routine, task: &Task) -> bool {
+    draft(routine, &task.bot, &task.project, String::new(), None, true).is_ok_and(|draft| (&draft.title, &draft.prompt, &draft.trigger) == (&task.title, &task.prompt, &task.trigger))
+}
+
 /// Writes the chosen items to `bot`, or to a new one, and returns its id. Its routines become tasks, switched off
 /// unless `enable`: nothing of the source runs twice before the user stopped it there.
 pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bool) -> Result<String, String> {
@@ -428,16 +435,11 @@ pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bo
             let applied = import.applied.as_mut().expect("apply sets it");
             let source = format!("{}/{}", import.id, routine.id);
             // Or the one an earlier try made and had no time to write down.
-            let known = applied.tasks.get(&routine.id).and_then(|placed| automations.task(&placed.task)).or_else(|| {
-                let same = |task: &Task| {
-                    draft(&routine, &bot, &project, source.clone(), None, enable).is_ok_and(|draft| (&draft.title, &draft.prompt, &draft.trigger) == (&task.title, &task.prompt, &task.trigger))
-                };
-                automations.task_from(&source, &bot).filter(same)
-            });
+            let known = applied.tasks.get(&routine.id).and_then(|placed| automations.task(&placed.task)).or_else(|| automations.task_from(&source, &bot).filter(|task| untouched(&routine, task)));
             let saved = draft(&routine, &bot, &project, source, known.as_ref(), enable).and_then(|draft| automations.save(app, draft));
             match saved {
                 Ok(task) => {
-                    applied.tasks.insert(routine.id.clone(), Placed { wrote: settings_of(&task), task: task.id, from: routine.text() });
+                    applied.tasks.insert(routine.id.clone(), Placed { wrote: settings_of(&task, &automations.address(&task.id)), task: task.id, from: routine.text() });
                     plan::save(&bots.root, import)?;
                 }
                 Err(error) => failed.push(format!("{}: {error}", routine.name)),
@@ -458,12 +460,21 @@ pub fn undo(app: &AppHandle, id: &str) -> Result<(), String> {
     change(app, id, |import, _| {
         // The tasks first: a routine must not stay active when a later step fails.
         let automations = app.state::<Automations>();
-        for placed in import.applied.iter().filter(|applied| !applied.undone).flat_map(|applied| applied.tasks.values()) {
-            if automations.task(&placed.task).is_some_and(|task| settings_of(&task) == placed.wrote) {
-                automations.delete(app, &placed.task)?;
+        let routines = import.all_routines();
+        let mut kept = false;
+        for task in automations.tasks_of(&import.id, &import.bot) {
+            let placed = import.applied.iter().filter(|applied| !applied.undone).flat_map(|applied| applied.tasks.values()).find(|placed| placed.task == task.id);
+            let mine = match placed {
+                Some(placed) => settings_of(&task, &automations.address(&task.id)) == placed.wrote,
+                // Made, and Agent ended before it wrote that down.
+                None => routines.iter().any(|routine| task.source.ends_with(&format!("/{}", routine.id)) && untouched(routine, &task)),
+            };
+            if mine {
+                automations.delete(app, &task.id)?;
             }
+            kept |= !mine;
         }
-        bots.change(app, |file| import.undo(file, now_ms())).map(drop)
+        bots.change(app, |file| import.undo(file, kept, now_ms())).map(drop)
     })
 }
 

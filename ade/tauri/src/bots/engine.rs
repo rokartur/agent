@@ -219,7 +219,7 @@ const UNSET: &str = "bot_unset";
 /// Puts the session's agent on the bot's model, and a new session's also on its thinking level and permission mode: the
 /// user may have changed the pickers of one that ran before.
 pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), String> {
-    let fresh = app.state::<Mutex<Store>>().lock().unwrap().session(session).is_some_and(|meta| meta.extra.contains_key(UNSET));
+    let fresh = app.state::<Mutex<Store>>().lock().unwrap().session(session).is_some_and(|meta| meta.extra.get(UNSET) == Some(&true.into()));
     // The model first: the levels are its own.
     for (category, value, wanted) in [("model", &bot.model, true), ("thought_level", &bot.effort, fresh), ("mode", &bot.mode, fresh)] {
         if wanted && !value.is_empty() {
@@ -230,7 +230,8 @@ pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), Str
         let store = app.state::<Mutex<Store>>();
         let mut store = store.lock().unwrap();
         if let Some(mut meta) = store.session(session) {
-            meta.extra.remove(UNSET);
+            // Said, not left out: the store keeps a field that a save does not name.
+            meta.extra.insert(UNSET.into(), false.into());
             store.save_session(meta)?;
         }
     }
