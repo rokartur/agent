@@ -273,7 +273,7 @@ fn the_agent_lists_remote_sessions_and_routes_messages_without_forwarding_local_
     }
     let sent = api.requests.recv_timeout(WAIT).unwrap();
     let messages = sent["messages"].to_string();
-    let not_running = "is saved but not running. `agent attach 5a5ed001` or /resume on its computer opens it again";
+    let not_running = "is saved but not running, so nothing reached it. `agent attach 5a5ed001` or /resume on its computer opens it again";
     assert_eq!(messages.matches(not_running).count(), 2, "SendMessage and TaskStop: {messages}");
     for expected in [
         "127.0.0.1:abc123",

@@ -1632,7 +1632,7 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
         for (kind, mode, flag) in
             [("session", "auto", "--auto"), ("private_session", "auto", "--auto"), ("delegated_session", "ask", "--ask"), ("private_delegated_session", "accept edits", "--accept-edits")]
         {
-            let request = json!({kind:{"mode":mode,"cwd":project,"title":"Project report","prompt":"Describe this project.","thinking":"off","model":"fixture/steady","by":"origin"}});
+            let request = json!({kind:{"mode":mode,"cwd":project,"title":"Project report","prompt":"Describe this project.","thinking":"off","model":"fixture/steady","by":"origin","delegated":kind == "private_session"}});
             let reply = ask(request).2;
             assert_eq!(reply["ok"], true, "{reply}");
             let id = reply["session"].as_str().unwrap();
@@ -1641,6 +1641,8 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
             assert_eq!(peer.private, kind.starts_with("private_"));
             assert_eq!(args(peer.pid).iter().any(|arg| arg == "--no-session"), peer.private);
             assert!(args(peer.pid).iter().any(|arg| arg == flag));
+            // A narrower mode comes only from delegate_task, also from a sender that does not say so.
+            assert_eq!(args(peer.pid).iter().any(|arg| arg == "--delegated"), kind != "session");
             assert_eq!(home.join(format!(".agents/sessions/{id}.jsonl")).exists(), !peer.private);
             assert!(ask(json!({"stop":{"session":id,"by":"other"}})).2["error"].is_string());
             let stopped = ask(json!({"stop":{"session":id,"by":"origin"}})).2;

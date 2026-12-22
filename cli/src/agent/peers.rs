@@ -222,14 +222,17 @@ pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
 }
 
 /// Ends `not_running`: without it a model tells the user again in each answer.
-pub const NOT_NEWS: &str = " Nothing is lost, so tell the user only if they need that session now, and only once.";
+pub const NOT_NEWS: &str = " Tell the user only if they need that session now, and only once.";
 
 /// What answers a call for a session `find` does not know, when `to` names a saved one that no process has open.
 pub fn not_running(home: &Path, to: &str) -> Option<String> {
     const MAX_TITLE_CHARS: usize = 80;
     let info = Session::closed(&home.join(".agents/sessions"), to.trim_start_matches('@').trim_matches('"'))?;
     let title: String = info.name.unwrap_or(info.title).chars().filter(|c| !c.is_control()).take(MAX_TITLE_CHARS).collect();
-    Some(format!("Session {id} \"{title}\" is saved but not running. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}", id = info.id))
+    Some(format!(
+        "Session {id} \"{title}\" is saved but not running, so nothing reached it. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
+        id = info.id
+    ))
 }
 
 /// Sends `text` (or, when empty, only the idle subscription) to `peer`.
@@ -308,7 +311,9 @@ mod tests {
         // Open in this process, as an `agent -p` run has it: it is running, only not listening.
         assert_eq!(not_running(&home, &id), None);
         drop(session);
-        let expected = format!("Session {id} \"api pagination\" is saved but not running. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}");
+        let expected = format!(
+            "Session {id} \"api pagination\" is saved but not running, so nothing reached it. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}"
+        );
         for to in [&id, &id[..4], "@api pagination"] {
             assert_eq!(not_running(&home, to).as_ref(), Some(&expected), "{to}");
         }
