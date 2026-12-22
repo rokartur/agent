@@ -42,6 +42,14 @@ An ACP agent in a trusted local project can use `watch_pull_request` and `unwatc
 
 For GitHub, Agent checks merge queue membership separately from auto-merge. It ignores queue information for a different commit. An unavailable queue response leaves the last known membership unchanged. When GitHub identifies required checks, Agent reports their success even if optional jobs are still running. You still hear about optional failures.
 
+## Choose agents and accounts
+
+New threads run on Agent or Antigravity. A thread started earlier with another agent still opens. To offer every agent again, set `"providers": {"showAll": true}` in `~/.agents/app/settings.json`.
+
+In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. When one account hits its limit, Agent moves to the next. Antigravity keeps its own list of accounts and does the same.
+
+The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
+
 ## Check providers in the background
 
 Open **Settings → Background activity** and select **Custom** to change the provider health interval. Enter a value from 30 to 86400 seconds, or 0 to turn off repeat checks. Your custom values stay saved when you switch profiles.
