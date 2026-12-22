@@ -37,6 +37,18 @@ fn singleton_limit_counts_bytes_and_the_separator() {
     assert!(!singleton_fits(Path::new(&format!("/{}", "ą".repeat(limit / 2 + 1)))));
 }
 
+/// Reads the system's fonts before CEF starts. Otherwise Pango reads them on a thread of its own, with `getenv` for each font
+/// file, while Chromium sets variables for its sandbox: glibc then moves the environment under that thread, a SIGSEGV at start.
+#[cfg(target_os = "linux")]
+pub fn load_fonts() {
+    #[link(name = "fontconfig")]
+    unsafe extern "C" {
+        fn FcInit() -> std::ffi::c_int;
+    }
+    // SAFETY: takes no arguments, and only the first call loads the configuration. A failure is Pango's to report.
+    unsafe { FcInit() };
+}
+
 /// Starts what a Linux window needs once CEF is up. Call it from `setup`, which runs on the main thread inside the event loop.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(target_os = "linux")]

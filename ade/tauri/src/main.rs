@@ -245,6 +245,8 @@ fn main() {
     // A scratch folder is in no repository, even when the store sits inside one, such as a dotfiles checkout of ~/.agents.
     // Safe: as for PATH above. Children inherit it: the agent and the terminal see no repo either.
     unsafe { std::env::set_var("GIT_CEILING_DIRECTORIES", ade_core::workspace::git_ceiling(&root)) };
+    #[cfg(target_os = "linux")]
+    linux_window::load_fonts();
     #[cfg(target_os = "macos")]
     os::skip_window_restoration();
     if let Err(error) = std::fs::create_dir_all(&root) {
