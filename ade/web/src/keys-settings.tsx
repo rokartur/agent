@@ -297,6 +297,10 @@ export function KeybindingsSettings() {
     const shown = draft.key.trim() ? spoken(draft.key) : "";
     const name = nameOf(row, command);
     const state = active ? t("Press shortcut") : shown || t("Unassigned");
+    const caps = !active && !!shown;
+    const spelled = name
+      ? t("Keybinding for {command}: {shortcut}", { command: name, shortcut: state })
+      : t("Keybinding for new keybinding: {shortcut}", { shortcut: state });
     return (
       <>
         {(dirty || !row) && (
@@ -313,16 +317,20 @@ export function KeybindingsSettings() {
           data-keybinding-capture=""
           data-recording={active || undefined}
           disabled={readOnly}
-          aria-label={
-            name
-              ? t("Keybinding for {command}: {shortcut}", { command: name, shortcut: state })
-              : t("Keybinding for new keybinding: {shortcut}", { shortcut: state })
-          }
+          aria-label={caps ? undefined : spelled}
           onClick={() => (active ? recorder.stopRecording() : record(id))}
           onBlur={() => active && recorder.stopRecording()}
-          className="inline-flex h-7 min-w-24 items-center justify-center rounded-md border border-transparent px-1.5 text-sm text-secondary outline-none transition-colors hover:border-border hover:bg-surface-muted focus-visible:border-ring disabled:opacity-60 data-recording:w-44 data-recording:justify-start data-recording:border-border data-recording:font-mono data-recording:text-xs data-recording:text-muted"
+          className="relative inline-flex h-7 min-w-24 items-center justify-center rounded-md border border-transparent px-1.5 text-sm text-secondary outline-none transition-colors hover:border-border hover:bg-surface-muted focus-visible:border-ring disabled:opacity-60 data-recording:w-44 data-recording:justify-start data-recording:border-border data-recording:font-mono data-recording:text-xs data-recording:text-muted"
         >
-          {active ? t("Press shortcut") : shown ? <KeyCaps text={draft.key} /> : t("Unassigned")}
+          {caps ? (
+            <>
+              {/* Caps have no "+" between them, so as an aria-label the name would not contain what is shown. */}
+              <span className="sr-only">{spelled}</span>
+              <KeyCaps text={draft.key} />
+            </>
+          ) : (
+            state
+          )}
         </button>
       </>
     );

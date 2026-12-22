@@ -129,13 +129,13 @@ export function definitions(
               matchesKeyboardEvent(press, "Mod+Shift+B")
             )
               return false;
-            // The focused model row owns Mod+D. Let the event reach its star
+            // The focused model row owns Mod+D. Let the event reach its star, or a voice model's delete,
             // instead of opening the review tab during the capture phase.
             if (
               press &&
               typeof Element !== "undefined" &&
               press.target instanceof Element &&
-              press.target.closest("[data-model-picker-row]") &&
+              press.target.closest("[data-model-picker-row], [data-voice-models]") &&
               matchesKeyboardEvent(press, "Mod+D")
             )
               return false;

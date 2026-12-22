@@ -1,6 +1,8 @@
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import type { Edit } from "./composer-markdown";
 
+const mac = navigator.userAgent.includes("Mac");
+
 // Mirror cli/src/tui/editor.rs. Punctuation belongs to the word, and a word
 // motion never crosses a hard line break. Browser offsets are UTF-16 indices.
 export function lineEdit(event: KeyboardEvent, text: string, start: number, end: number): Edit | null {
@@ -19,6 +21,8 @@ export function lineEdit(event: KeyboardEvent, text: string, start: number, end:
     const next = text.indexOf("\n", end);
     return next < 0 ? text.length : next;
   };
+  // Off macOS Ctrl+A selects the whole message, as in every field there.
+  if (ctrl && !mac && matchesKeyboardEvent(event, "Control+A")) return null;
   if ((plain && key === "Home") || (cmd && key === "ArrowLeft") || (ctrl && matchesKeyboardEvent(event, "Control+A")))
     return cursor(lineStart());
   if ((plain && key === "End") || (cmd && key === "ArrowRight") || (ctrl && matchesKeyboardEvent(event, "Control+E")))

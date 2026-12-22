@@ -555,7 +555,7 @@ export function VoiceSettingsView({
               {notice}
             </p>
           )}
-          <ul aria-label="Whisper models" className="flex flex-col">
+          <ul aria-label="Whisper models" data-voice-models="" className="flex flex-col">
             {rows.map((row) => (
               <ModelLine
                 key={row.model.name}

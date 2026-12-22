@@ -309,6 +309,7 @@ fn main() {
         .enable_macos_default_menu(false)
         .on_menu_event(desktop::menu_event)
         .on_page_load(loopback_frames::on_page_load)
+        .on_permission_request(|webview, kind| window::permission(webview.label(), kind))
         .manage(desktop)
         .manage(linked_hosts)
         .manage(background::Background::default())
@@ -425,6 +426,7 @@ fn main() {
                 client_access::stop(app);
                 onboarding::stop_all(app);
                 ade_core::store::settle();
+                window::settle();
             }
             _ => {}
         }),

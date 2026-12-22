@@ -2744,6 +2744,8 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
         }
     }
     let mut started = async {
+        // An earlier start may have advertised pickers already. Only this adapter's count.
+        let before = live.state.lock().unwrap().config_version;
         let adapter = start_agent(live, meta, launch).await?;
         let initial = live.starting_mode.lock().unwrap().clone();
         if let Some(mode) = initial {
@@ -2751,12 +2753,12 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
             // never turn Autopilot on without the in-session confirmation.
             let mode = if launch.kiro && matches!(mode.as_str(), "auto" | "acceptEdits" | "accept-edits" | "default") { "ask".to_string() } else { mode };
             let mode = if launch.fx.is_some() && matches!(mode.as_str(), "acceptEdits" | "accept-edits" | "default") { "ask".to_string() } else { mode };
-            apply_picker(live, &adapter, "mode", mode).await?;
+            apply_picker(live, &adapter, before, "mode", mode).await?;
             live.starting_mode.lock().unwrap().take();
         }
         let initial_model = live.starting_model.lock().unwrap().clone();
         if let Some(model) = initial_model {
-            apply_picker(live, &adapter, "model", model).await?;
+            apply_picker(live, &adapter, before, "model", model).await?;
             live.starting_model.lock().unwrap().take();
         }
         Ok(Arc::new(adapter))
@@ -2777,16 +2779,17 @@ pub(crate) async fn switch_fallback_model(app: &AppHandle, id: &str, model: Stri
         return Err("A turn is running.".into());
     }
     let agent = live.agent.lock().unwrap().clone().ok_or("The agent stopped. Choose a model before retrying.")?;
-    apply_picker(&live, &agent, "model", model).await
+    apply_picker(&live, &agent, 0, "model", model).await
 }
 
 /// The recorder folds Config on another thread. Never send the first prompt
 /// until the adapter has advertised the picker and accepted the selection.
-async fn apply_picker(live: &Arc<Live>, agent: &Agent, category: &'static str, mode: String) -> Result<(), String> {
+/// The adapter's answer is on its way by now, so only a busy machine waits long.
+async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'static str, mode: String) -> Result<(), String> {
     let ready = live.clone();
     let (shown, version) = tauri::async_runtime::spawn_blocking(move || {
         let state = ready.state.lock().unwrap();
-        let (state, _) = ready.config_ready.wait_timeout_while(state, Duration::from_secs(3), |state| state.config_version == 0).unwrap();
+        let (state, _) = ready.config_ready.wait_timeout_while(state, Duration::from_secs(10), |state| state.config_version <= before).unwrap();
         (state.options.iter().find(|item| item.category == category).cloned(), state.config_version)
     })
     .await

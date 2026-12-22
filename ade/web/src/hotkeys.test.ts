@@ -115,3 +115,16 @@ test("Ctrl+~ floats the terminal from a shell or composer and plain Ctrl+Backquo
     expect(commands(focused, false)).toEqual(["terminal::ToggleTerminal"]);
   }
 });
+
+test("the focused model of the voice settings keeps the mod+d its own hint names", () => {
+  const [review] = of(
+    definitions(keyState(null, RULE_CONTEXT).rules, () => {}),
+    "ade::ReviewChanges",
+  );
+  const takes = (target: object) => {
+    vi.stubGlobal("Element", Object);
+    return live(review, target, { ...press("KeyD", "d", { ctrl: true }), target });
+  };
+  expect(takes(inside("[data-voice-models]"))).toBe(false);
+  expect(takes(inside())).toBe(true);
+});

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use ade_core::layout::{Layout, Tab};
 use ade_core::store::Store;
 use serde::Serialize;
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
 
 /// What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle.
@@ -156,6 +157,12 @@ pub fn working(store: State<Mutex<Store>>) -> bool {
     !store.lock().unwrap().running().is_empty()
 }
 
+/// Answers a page that asks for a permission. The app's own windows read the clipboard: Chromium's question about it never
+/// shows on Linux, so a paste from the terminal's menu waited forever. A browser tab's page keeps Chromium's own answer.
+pub fn permission(label: &str, kind: PermissionKind) -> PermissionResponse {
+    if kind == PermissionKind::ClipboardRead && (label == "main" || label.starts_with("pop-")) { PermissionResponse::Allow } else { PermissionResponse::Default }
+}
+
 /// Set once the app exits: its pop-out windows close then, and give no tab back to a main window going away too.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
@@ -168,6 +175,16 @@ pub fn exiting() {
 pub fn main_destroyed(app: &AppHandle) {
     if !EXITING.swap(true, Ordering::Relaxed) && app.windows().keys().any(|label| label.starts_with("pop-")) {
         app.exit(0);
+    }
+}
+
+/// Runs what the closed windows left for Chromium's next tick. It reports a browser closed before it deletes it, and CEF's
+/// shutdown crashes over one that is still there: a quit on Linux and Windows then ended in a segmentation fault now and then.
+pub fn settle() {
+    #[cfg(not(target_os = "macos"))]
+    for _ in 0..10 {
+        tauri_runtime_cef::cef::do_message_loop_work();
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
