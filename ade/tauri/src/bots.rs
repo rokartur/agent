@@ -703,27 +703,31 @@ fn move_session(app: &AppHandle, session: &str, change: impl FnOnce(&core::Bots,
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    core::hold(&state(app).root, |bots| {
-        bots.writable()?;
-        if bots.job_of(session).is_some() {
-            return Err("A job of a bot still runs here. Cancel it or wait for it first.".into());
-        }
-        let store = app.state::<Mutex<Store>>();
-        let mut store = store.lock().unwrap();
-        let mut meta = store.session(session).ok_or("The session no longer exists.")?;
-        if store.running().contains(session) || sessions.writes(session) {
-            return Err("Wait for the turn to end first.".into());
-        }
-        let before = meta.account.clone();
-        change(bots, &mut meta)?;
-        let account = (meta.account != before).then(|| meta.account.clone());
-        // Emptied, not removed: the store brings a missing field back.
-        meta.extra.insert(BRIEFED.into(), Value::Null);
-        store.save_session(meta)?;
-        // Under the store's lock: what the old agent still had to say must not put its session back.
-        sessions.forget(session);
-        Ok(account)
-    })
+    core::hold(&state(app).root, |bots| move_held(bots, &mut app.state::<Mutex<Store>>().lock().unwrap(), &sessions, session, change))
+}
+
+/// `move_session` with the bots' file and the store held.
+fn move_held(bots: &core::Bots, store: &mut Store, sessions: &Sessions, session: &str, change: impl FnOnce(&core::Bots, &mut SessionMeta) -> Result<(), String>) -> Result<Option<String>, String> {
+    bots.writable()?;
+    if bots.job_of(session).is_some() {
+        return Err("A job of a bot still runs here. Cancel it or wait for it first.".into());
+    }
+    let mut meta = store.session(session).ok_or("The session no longer exists.")?;
+    if store.running().contains(session) {
+        return Err("Wait for the turn to end first.".into());
+    }
+    if sessions.writes(session) {
+        return Err("The last turn is not saved yet. Try again in a moment. If this stays, copy what you need and reopen the session.".into());
+    }
+    let before = meta.account.clone();
+    change(bots, &mut meta)?;
+    let account = (meta.account != before).then(|| meta.account.clone());
+    // Emptied, not removed: the store brings a missing field back.
+    meta.extra.insert(BRIEFED.into(), Value::Null);
+    store.save_session(meta)?;
+    // Under the store's lock: what the old agent still had to say must not put its session back.
+    sessions.forget(session);
+    Ok(account)
 }
 
 /// Stops the turns of jobs in `sessions`. One the user started there meanwhile goes on.
@@ -1004,6 +1008,23 @@ mod tests {
         let mut meta = Store::open(folder.path()).unwrap().session("s").unwrap();
         assert_eq!((meta.bot.as_str(), meta.account.as_str()), ("", "mine"));
         assert!(hand_back(&mut meta, "1", |_, _| Ok(())).is_err(), "once");
+    }
+
+    #[test]
+    fn a_handoff_is_not_undone_while_the_recorder_holds_an_unsaved_turn() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path()).unwrap();
+        let mut meta = SessionMeta { id: "s".into(), ..SessionMeta::default() };
+        hand(&mut meta, &Bot { id: "a".into(), account: "work".into(), ..Bot::default() }, "1");
+        store.save_session(meta.clone()).unwrap();
+        let sessions = Sessions::with_a_turn_in_the_recorders_hand(folder.path(), &meta);
+        let back = |store: &mut Store| move_held(&core::Bots::default(), store, &sessions, "s", |_, meta| hand_back(meta, "1", |_, _| Ok(())));
+        // As long as it is not saved, also when saving it failed.
+        assert!(back(&mut store).unwrap_err().contains("not saved"));
+        assert_eq!(store.session("s").unwrap().bot, "a");
+        sessions.turn_saved("s");
+        assert_eq!(back(&mut store).unwrap().as_deref(), Some(""), "back on its own account");
+        assert_eq!(store.session("s").unwrap().bot, "");
     }
 
     #[test]

@@ -124,6 +124,31 @@ struct Live {
     plugins: Mutex<Vec<event::PluginStatus>>,
 }
 
+impl Live {
+    fn new(root: &Path, meta: &SessionMeta, events: async_channel::Sender<Event>, state: SessionState, inbox: peers::Inbox) -> Self {
+        Self {
+            pull_request_token: Default::default(),
+            parent: meta.parent.clone(),
+            starting_mode: Mutex::default(),
+            starting_model: Mutex::default(),
+            tui_watcher: std::sync::Once::new(),
+            last_active: Mutex::new(std::time::Instant::now()),
+            root: root.to_path_buf(),
+            events,
+            ends: Ends::default(),
+            agent: Mutex::new(None),
+            cancel: Mutex::new(None),
+            starting: Mutex::new(None),
+            file_requests: tauri::async_runtime::Mutex::new(()),
+            refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
+            state: Mutex::new(state),
+            inbox: Mutex::new(inbox),
+            config_ready: std::sync::Condvar::new(),
+            plugins: Mutex::new(Vec::new()),
+        }
+    }
+}
+
 /// The turn ends that were sent and are not in the log yet. The recorder may have taken one from the channel already.
 #[derive(Default)]
 struct Ends(std::sync::atomic::AtomicUsize);
@@ -272,6 +297,22 @@ impl Sessions {
     /// Whether something the session's agent said, such as the end of its turn, may not be in the log yet.
     pub fn writes(&self, id: &str) -> bool {
         self.live.lock().unwrap().get(id).is_some_and(|live| live.ends.waiting() || !live.events.is_empty() || live.state.lock().unwrap().turn.open)
+    }
+
+    /// A session whose turn has ended and whose recorder took the whole turn from the channel, but did not save it yet.
+    #[cfg(test)]
+    pub fn with_a_turn_in_the_recorders_hand(root: &Path, meta: &SessionMeta) -> Self {
+        let live = Live::new(root, meta, async_channel::unbounded().0, SessionState::new(Vec::new(), false, String::new()), peers::Inbox::new(meta, &[]));
+        live.ends.sent();
+        let sessions = Self::default();
+        sessions.live.lock().unwrap().insert(meta.id.clone(), Arc::new(live));
+        sessions
+    }
+
+    /// The recorder saved that turn.
+    #[cfg(test)]
+    pub fn turn_saved(&self, id: &str) {
+        self.live.lock().unwrap()[id].ends.recorded(&[Record { seq: 0, at: 0, event: Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None } }]);
     }
 
     /// Keep a CLI transcript in its live mirror. The bell needs only its most recent reply.
@@ -2692,7 +2733,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let next = records.last().map_or(0, |record| record.seq + 1);
     let prefix = if served { records.clone() } else { Vec::new() };
     let max_mode = ade_core::policy::tighter(&meta.max_mode, &store.policy.max_mode);
-    let inbox = Mutex::new(peers::Inbox::new(&meta, &records));
+    let inbox = peers::Inbox::new(&meta, &records);
     let starting_mode = if !meta.parent.is_empty() && !meta.extra.contains_key("crew_task") && !meta.max_mode.is_empty() && records.is_empty() && !served {
         Some(meta.max_mode.clone())
     } else if records.is_empty() && meta.agent_session.is_empty() && !served && !meta.private && meta.command.first().is_none_or(|arg| arg != "terminal") {
@@ -2715,26 +2756,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
         ends.sent();
         let _ = events.send_blocking(Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
     }
-    let live = Arc::new(Live {
-        pull_request_token: Default::default(),
-        parent: meta.parent.clone(),
-        starting_mode: Mutex::new(starting_mode),
-        starting_model: Mutex::new(starting_model),
-        tui_watcher: std::sync::Once::new(),
-        last_active: Mutex::new(std::time::Instant::now()),
-        root: store.root.clone(),
-        events,
-        ends,
-        agent: Mutex::new(None),
-        cancel: Mutex::new(None),
-        starting: Mutex::new(None),
-        file_requests: tauri::async_runtime::Mutex::new(()),
-        refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
-        state: Mutex::new(state),
-        inbox,
-        config_ready: std::sync::Condvar::new(),
-        plugins: Mutex::new(Vec::new()),
-    });
+    let live = Arc::new(Live { starting_mode: Mutex::new(starting_mode), starting_model: Mutex::new(starting_model), ends, ..Live::new(&store.root, &meta, events, state, inbox) });
     let (app, session, weak) = (app.clone(), id.to_string(), Arc::downgrade(&live));
     std::thread::spawn(move || record_events(&app, &session, log.as_ref(), next, &weak, &prefix, &received));
     all.insert(id.to_string(), live.clone());
@@ -3032,8 +3054,9 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             })
             .flatten();
         let indexed = update_meta(&mut store, id, &records, &effects, readable, checkpoint);
-        // A served session's ends are its server's: none is counted, as none can be lost here.
-        if log.is_some() {
+        // A served session's ends are its server's: none is counted, as none can be lost here. One that was not saved
+        // keeps the session where it is, with what the window still shows of it.
+        if log.is_some() && saved.is_ok() {
             live.ends.recorded(&records);
         }
         if saved.is_ok() && indexed.is_ok() {
