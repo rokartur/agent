@@ -1578,6 +1578,8 @@ describe("Group by project (ADE)", () => {
       "folder:/work/repo",
       "folder:/work/beacon",
     ]);
+    const folder = buildProjectItems([], infos, { prefs: DEFAULT_PREFS, current: undefined, now: NOW, bots })[0];
+    expect(folder, "the count holds the bots too").toMatchObject({ project: "/work/repo", count: 2 });
     expect(listed({ projectScope: ["/work/repo"] }), "a list of one project shows no other's bots").not.toContain(
       "folder:/work/beacon",
     );

@@ -47,7 +47,7 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
   return (
     <section aria-label={bot.name} className="bots-page">
       <header className="bots-head">
-        <Figure avatar={bot.avatar} size={42} />
+        <Figure avatar={bot.avatar} size={36} asleep={bot.state === "paused"} />
         <div className="min-w-0 flex-1">
           <h1>{bot.name}</h1>
           <p>

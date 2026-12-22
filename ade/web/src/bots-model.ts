@@ -77,6 +77,54 @@ export function statusOf(bot: Bot, of: Belongings | undefined): BotStatus {
   return bot.state === "paused" ? "paused" : "idle";
 }
 
+/** What a bot's row says under its name, and in which tone. */
+export type Line = { text: string; tone: "asks" | "failed" | "working" | "" };
+
+/** The first words of a reply on one line, without the marks of Markdown. */
+export function headline(text: string): string {
+  const line = text.split("\n").find((one) => /[\p{L}\p{N}]/u.test(one) && !one.startsWith("```")) ?? "";
+  return line
+    .replace(/^[\s>#*+-]+/u, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+    .replace(/\*\*|__|`/gu, "")
+    .trim()
+    .slice(0, 160);
+}
+
+/** As in a list of chats: its question, what it works on, or what it said last. Its role until it said something. */
+export function lineOf(bot: Bot, of: Belongings | undefined, status: BotStatus): Line {
+  const jobs = [...(of?.jobs ?? [])].sort((a, b) => b.updated - a.updated);
+  const sessions = (of?.sessions ?? []).filter((one) => !one.archived).sort((a, b) => b.updated - a.updated);
+  const saidIn = (id: string) => (id && of?.sessions.find((one) => one.id === id)?.said) || "";
+  if (status === "asks") {
+    const approval = of?.approvals.find((one) => one.verdict === "open");
+    const waiting = jobs.find((job) => job.state === "waiting");
+    const asked = sessions.find((session) => session.asks);
+    const idea = jobs.find((job) => job.state === "suggested");
+    const text = approval
+      ? approval.title
+      : waiting
+        ? saidIn(waiting.session) || waiting.title
+        : asked
+          ? asked.said || asked.title
+          : idea
+            ? `Suggests: ${idea.title}`
+            : "Proposes a memory";
+    return { text: headline(text) || "Needs you", tone: "asks" };
+  }
+  const work = jobs.find((job) => job.state === "working")?.title || sessions.find((one) => one.running)?.title;
+  if (status === "working") return { text: headline(work ?? "") || "Working", tone: "working" };
+  if (bot.state === "paused") return { text: "Paused", tone: "" };
+  const last = [
+    ...jobs.filter((job) => job.report && ended(job.state)).map((job) => ({ at: job.updated, text: job.report })),
+    ...sessions.filter((one) => one.said).map((one) => ({ at: one.updated, text: one.said })),
+  ].sort((a, b) => b.at - a.at)[0];
+  return {
+    text: headline(last?.text ?? "") || bot.role || "No messages yet",
+    tone: status === "failed" ? "failed" : "",
+  };
+}
+
 /** When the bot last did something; 0 for never. */
 export const lastActive = (of: Belongings | undefined) =>
   Math.max(0, ...(of?.sessions ?? []).map((one) => one.updated), ...(of?.jobs ?? []).map((job) => job.updated));
@@ -105,25 +153,12 @@ export const NO_FILTER: PanelFilter = { role: "", group: "", project: "", status
 export const filtering = (filter: PanelFilter) => Object.values(filter).some(Boolean);
 
 export type PanelItem =
-  | { kind: "nav"; key: string; page: "inbox" | "work" | "calendar"; count: number }
-  | { kind: "captains"; key: string }
-  | { kind: "tiles"; key: string; bots: Bot[] }
   | { kind: "bot"; key: string; bot: Bot }
   | { kind: "group"; key: string; name: string; project: string; collapsed: boolean; bots: Bot[] }
   | { kind: "note"; key: string; text: string };
 
-/** The rows' heights, from the reference at 295 px. */
-export const HEIGHT: Record<PanelItem["kind"], number> = {
-  nav: 36,
-  captains: 44,
-  tiles: 92,
-  bot: 55,
-  group: 40,
-  note: 40,
-};
-
-/** How many tiles of at least 78 px with 11 px between them fit the panel: three of 82 px at 295 px. */
-export const columns = (width: number) => Math.max(2, Math.floor((width - 27 + 11) / (78 + 11)));
+/** The rows' heights; a bot's fits a 22 px figure beside its name and what it said. */
+export const HEIGHT: Record<PanelItem["kind"], number> = { bot: 44, group: 30, note: 40 };
 
 const NEWS: readonly BotStatus[] = ["asks", "failed", "unread"];
 /** The bots the panel's filter lets through; with `unread`, only those with something new for the user. */
@@ -139,44 +174,41 @@ export function shownBots(view: BotsView, filter: PanelFilter, of = byBot(view),
   );
 }
 
-/**
- * The bots listed among their project's sessions, by project. Captains lead across projects and stay in their tiles.
- * A search keeps those it names.
- */
+/** Captains lead wherever they stand; the others keep their order. */
+const captainsFirst = (bots: readonly Bot[]) => [
+  ...bots.filter((bot) => bot.captain),
+  ...bots.filter((bot) => !bot.captain),
+];
+
+/** The bots listed among their project's sessions, by project. A search keeps those it names. */
 export function projectBots(bots: readonly Bot[], query = ""): Map<string, Bot[]> {
-  const words = query.trim().toLowerCase();
   const projects = new Map<string, Bot[]>();
-  for (const bot of bots)
-    if (bot.project && !bot.captain && `${bot.name} ${bot.role}`.toLowerCase().includes(words))
-      projects.set(bot.project, [...(projects.get(bot.project) ?? []), bot]);
+  for (const bot of captainsFirst(named(bots, query)))
+    if (bot.project) projects.set(bot.project, [...(projects.get(bot.project) ?? []), bot]);
   return projects;
+}
+
+function named(bots: readonly Bot[], query: string) {
+  const words = query.trim().toLowerCase();
+  return words ? bots.filter((bot) => `${bot.name} ${bot.role}`.toLowerCase().includes(words)) : bots;
 }
 
 export type PanelInput = {
   view: BotsView;
   filter: PanelFilter;
-  work: WorkFilter;
   collapsed: readonly string[];
   /** The sidebar lists the projects, each with its bots; otherwise the panel does, under a heading for each. */
   projects: boolean;
-  width: number;
+  query?: string;
   /** Only the bots with something new. */
   unread?: boolean;
 };
 
-export function panelItems({ view, filter, work, collapsed, projects, width, unread }: PanelInput): PanelItem[] {
-  const shown = shownBots(view, filter, undefined, unread);
-  const items: PanelItem[] = [
-    { kind: "nav", key: "nav:inbox", page: "inbox", count: inbox(view).length },
-    { kind: "nav", key: "nav:work", page: "work", count: activeWork(view, work).length },
-    { kind: "nav", key: "nav:calendar", page: "calendar", count: 0 },
-    { kind: "captains", key: "captains" },
-  ];
-  const captains = shown.filter((bot) => bot.captain);
-  const per = columns(width);
-  for (let at = 0; at < captains.length; at += per)
-    items.push({ kind: "tiles", key: `tiles:${captains[at]!.id}`, bots: captains.slice(at, at + per) });
-  const free = shown.filter((bot) => !bot.captain && !bot.project);
+export function panelItems({ view, filter, collapsed, projects, query = "", unread }: PanelInput): PanelItem[] {
+  const all = shownBots(view, filter, undefined, unread);
+  const shown = captainsFirst(named(all, query));
+  const items: PanelItem[] = [];
+  const free = shown.filter((bot) => !bot.project);
   for (const bot of free) if (!bot.group) items.push({ kind: "bot", key: bot.id, bot });
   const heading = (key: string, name: string, project: string, bots: Bot[]) => {
     const folded = collapsed.includes(key);
@@ -193,7 +225,7 @@ export function panelItems({ view, filter, work, collapsed, projects, width, unr
   if (!projects)
     for (const [project, bots] of projectBots(shown))
       heading(`project:${project}`, project.split(/[\\/]/).findLast(Boolean) ?? project, project, bots);
-  if (!shown.length)
+  if (!shown.length && !query.trim())
     items.push({
       kind: "note",
       key: "note:bots",
@@ -215,16 +247,13 @@ export function roomsOf(view: BotsView, search = ""): Room[] {
 }
 export const roomAt = (room: Room) => room.messages.at(-1)?.at ?? room.created;
 
-/** What dropping a bot on a place of the sidebar changes: `captains`, `group:<name>` or `project:<folder>`. */
+/** What dropping a bot on a place of the sidebar changes: `group:<name>`, empty for none, or `project:<folder>`. */
 export function dropPatch(bot: Bot, place: string): Partial<Bot> | null {
-  const patch: Partial<Bot> | null =
-    place === "captains"
-      ? { captain: true }
-      : place.startsWith("group:")
-        ? { captain: false, project: "", group: place.slice(6) }
-        : place.startsWith("project:")
-          ? { captain: false, project: place.slice(8) }
-          : null;
+  const patch: Partial<Bot> | null = place.startsWith("group:")
+    ? { project: "", group: place.slice(6) }
+    : place.startsWith("project:")
+      ? { project: place.slice(8) }
+      : null;
   return patch && Object.entries(patch).some(([field, value]) => bot[field as keyof Bot] !== value) ? patch : null;
 }
 

@@ -42,7 +42,6 @@ import {
 
 export const SESSION_MIME = "application/x-ade-session";
 const PADDING = 8;
-const STICKY = 48;
 
 type GroupItem = Extract<Item, { kind: "group" }>;
 type MoreItem = Extract<Item, { kind: "more" }>;
@@ -81,7 +80,7 @@ export type ListProps = {
   onDropRow: (dragged: string, target: string) => void;
   onDropTarget?: (key: string | null) => void;
   hoverCard?: (row: ThreadRow) => ReactNode;
-  /** What scrolls with the list over it: the bots, then the search. It gets the scrolling element once it is there. */
+  /** What scrolls with the list over it: the bots without a project. It gets the scrolling element once it is there. */
   head?: (scroll: HTMLElement | null) => ReactNode;
   bots?: {
     /** A bot in its project's folder. */
@@ -102,7 +101,7 @@ const ESTIMATES: Record<Item["kind"], number> = {
   group: 30,
   folder: 30,
   more: 26,
-  bot: 55,
+  bot: 44,
   spacer: 0,
   shelf: 32,
 };
@@ -233,8 +232,6 @@ export function SidebarList(props: ListProps) {
     paddingStart: 0,
     paddingEnd: PADDING,
     scrollMargin: head,
-    // The search stays at the top while the list scrolls under it.
-    scrollPaddingStart: props.head ? STICKY : 0,
     initialRect: props.initialRect,
   });
 

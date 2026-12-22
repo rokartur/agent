@@ -187,6 +187,8 @@ pub struct BotSession {
     pub id: String,
     pub bot: String,
     pub title: String,
+    /// How its last answer or question starts.
+    pub said: String,
     pub project: String,
     pub updated: u64,
     pub unread: bool,
@@ -229,6 +231,7 @@ fn view(app: &AppHandle) -> Result<View, String> {
                 id: meta.id,
                 bot: meta.bot,
                 title: meta.title,
+                said: meta.said,
                 updated: meta.updated,
                 unread: meta.unread,
                 failed: meta.failed,

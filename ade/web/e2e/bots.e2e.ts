@@ -76,7 +76,7 @@ async function showBots(page: Page) {
   await expect(panelOf(page)).toBeVisible();
 }
 
-/** The menu behind the plus beside "Captains", which makes a bot, a group conversation or an import. */
+/** The menu behind the plus beside "Bots", which makes a bot, a group conversation or an import. */
 async function add(page: Page, name: string) {
   await panelOf(page).getByRole("button", { name: "Add a bot or a conversation" }).click();
   await page.getByRole("menuitem", { name }).click();
@@ -89,7 +89,7 @@ async function shot(page: Page, name: string) {
 /** The reference picture's team, under its own names. */
 const TEAM = [
   { id: "otto", name: "otto", role: "Plans the week", avatar: avatarOf("hat", "violet"), captain: true },
-  { id: "content", name: "content", role: "Leads content", avatar: avatarOf("robot", "pink"), captain: true },
+  { id: "content", name: "content", role: "Leads content", avatar: avatarOf("crown", "pink"), captain: true },
   { id: "instabox", name: "instabox", role: "Leads support", avatar: avatarOf("bull", "orange"), captain: true },
   { id: "studio", name: "content studio", role: "Edits, sound and production", avatar: avatarOf("cat", "purple") },
   { id: "scout", name: "scout", role: "Finds ideas", avatar: avatarOf("robot", "teal"), group: "Discovery" },
@@ -98,21 +98,21 @@ const TEAM = [
     id: "marketing",
     name: "marketing",
     role: "Campaigns and launches",
-    avatar: avatarOf("ghost", "magenta"),
+    avatar: avatarOf("cloud", "magenta"),
     group: "Growth",
   },
   {
     id: "outreach",
     name: "outreach",
     role: "Listings and follow-ups",
-    avatar: avatarOf("cat", "blue"),
+    avatar: avatarOf("agent", "blue"),
     group: "Partnerships",
   },
   {
     id: "ambassadors",
     name: "ambassadors",
     role: "Partner program",
-    avatar: avatarOf("bull", "amber"),
+    avatar: avatarOf("fin", "amber"),
     group: "Partnerships",
   },
 ];
@@ -128,7 +128,7 @@ const done = (id: string, bot: string, ago: number, unread = true) => ({
   updated: NOW - ago,
 });
 
-test("the panel is the reference at 295 px, in one list with the sessions, pins and each project's bots", async ({
+test("bots are small rows with what they say, in one list with the sessions, pins and each project's bots", async ({
   launch,
 }) => {
   const lighthouse = join(newHome(), "lighthouse");
@@ -137,7 +137,13 @@ test("the panel is the reference at 295 px, in one list with the sessions, pins 
     {
       bots: [
         ...TEAM,
-        { id: "docs", name: "docs", role: "Writes the notes", avatar: avatarOf("robot", "blue"), project: lighthouse },
+        {
+          id: "docs",
+          name: "docs",
+          role: "Writes the notes",
+          avatar: avatarOf("terminal", "blue"),
+          project: lighthouse,
+        },
         { id: "tests", name: "tests", role: "Runs the suites", avatar: avatarOf("cat", "teal"), project: lighthouse },
         { id: "lone", name: "lone", role: "Watches releases", project: join(lighthouse, "..", "beacon") },
       ],
@@ -172,32 +178,41 @@ test("the panel is the reference at 295 px, in one list with the sessions, pins 
   const panel = panelOf(page);
   await panel.getByRole("button", { name: /^Discovery/ }).click();
   await expect(panel.getByRole("button", { name: /^Discovery/ })).toHaveAttribute("aria-expanded", "false");
-  // Work that runs, for the green bubble: the agent waits in its turn.
+  // Work that runs, for the green line: the agent waits in its turn.
   await invoke(page, "bots_change", {
-    change: { type: "start", job: { bot: "instabox", title: "Answers", prompt: "%%wait 60000" } },
+    change: { type: "start", job: { bot: "instabox", title: "Answers the mail", prompt: "%%wait 60000" } },
   });
-  const tile = panel.getByRole("button", { name: /instabox$/ });
-  await tile.click();
-  await expect(tile).toHaveAttribute("aria-current", "true");
-  await expect(tile.getByRole("img", { name: "Working" })).toBeVisible();
+  await invoke(page, "bots_change", {
+    change: { type: "start", job: { bot: "radar", title: "Asks", prompt: "%%ask Which three numbers matter?" } },
+  });
+  const row = (name: string | RegExp) => panel.getByRole("button", { name });
+  const instabox = row(/instabox/);
+  await instabox.click();
+  await expect(instabox).toHaveAttribute("aria-current", "true");
+  await expect(instabox.getByRole("img", { name: "Working" })).toBeVisible();
+  await expect(instabox).toContainText("Answers the mail");
+  await expect(instabox).toContainText("captain");
   await expect(page.getByRole("region", { name: "instabox", exact: true })).toBeVisible();
+  await expect(row("Inbox, 5")).toBeVisible({ timeout: 30_000 });
   await page.mouse.move(700, 500);
   await shot(page, "panel-dark");
 
-  const box = async (name: string | RegExp) => (await panel.getByRole("button", { name }).boundingBox())!;
-  const [inbox, work, calendar] = [await box(/^Inbox/), await box(/^Active work/), await box("Calendar")];
-  expect([inbox.height, work.y - inbox.y, calendar.y - work.y]).toEqual([36, 36, 36]);
-  const [first, second, third] = [await box(/otto$/), await box(/content$/), await box(/instabox$/)];
-  expect([first.y, second.y]).toEqual([third.y, third.y]);
-  expect(first.height).toBe(88);
-  expect(Math.abs(first.width - 82), `a tile is ${first.width} px wide`).toBeLessThan(2);
-  await expect(tile.locator("svg")).toHaveAttribute("width", "42");
-  expect((await box(/marketing/)).height).toBe(55);
-  await expect(panel.getByRole("button", { name: /marketing/ }).locator("svg")).toHaveAttribute("width", "28");
-  await expect(panel.getByRole("button", { name: /marketing/ }).getByRole("img", { name: "New result" })).toBeVisible();
-  await expect(panel.getByRole("button", { name: /content studio/ })).toContainText("20h");
-  await expect(panel.getByRole("button", { name: /^scout/ }), "a folded group hides its bots").toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "Active work, 1" })).toBeVisible();
+  const box = async (name: string | RegExp) => (await row(name).boundingBox())!;
+  const [search, otto, studio] = [
+    (await threads.getByRole("searchbox", { name: "Search threads" }).boundingBox())!,
+    await box(/otto/),
+    await box(/content studio/),
+  ];
+  expect(search.y, "the search stands over both").toBeLessThan((await panel.boundingBox())!.y);
+  expect(otto.height).toBe(44);
+  expect(otto.y, "captains lead").toBeLessThan(studio.y);
+  await expect(instabox.locator("svg")).toHaveAttribute("width", "22");
+  await expect(row(/marketing/).getByRole("img", { name: "New result" })).toBeVisible();
+  await expect(row(/marketing/), "the row says what the bot said").toContainText("Finished.");
+  await expect(row(/content studio/)).toContainText("20h");
+  await expect(row(/scout/), "a folded group hides its bots").toHaveCount(0);
+  await row(/^Discovery/).click();
+  await expect(row(/radar/)).toContainText("Which three numbers matter?");
 
   await paintedTheme(page, "light");
   await shot(page, "panel-light");
@@ -216,7 +231,8 @@ test("the panel is the reference at 295 px, in one list with the sessions, pins 
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-session") ?? row.getAttribute("data-bot")!));
     return ["docs", "tests", "bot-b1", "plain"].map((id) => seen.indexOf(id));
   };
-  await threads.locator('[data-session="plain"]').scrollIntoViewIfNeeded();
+  await threads.getByLabel("Thread list").evaluate((list) => list.scrollTo(0, list.scrollHeight));
+  await expect(threads.locator('[data-session="plain"]')).toBeVisible();
   await expect(threads.locator('[data-session="pin"]')).toHaveAttribute("data-section", "pinned");
   const places = await order();
   expect(places, "bots, then sessions").toEqual([...places].sort((left, right) => left - right));
@@ -244,13 +260,9 @@ test("keys and the menu reach every bot; read-only stops work and leaves the rea
   const { page, quit } = await launch(home, env);
   await showBots(page);
   const panel = panelOf(page);
-  await panel.getByRole("button", { name: "Inbox" }).focus();
+  await panel.getByRole("button", { name: /^otto/ }).focus();
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await expect(panel.getByRole("button", { name: "otto" })).toBeFocused();
-  await page.keyboard.press("ArrowRight");
-  await expect(panel.getByRole("button", { name: "content", exact: true })).toBeFocused();
+  await expect(panel.locator('[data-bot="content"]')).toBeFocused();
   await page.keyboard.press("End");
   await expect(panel.getByRole("button", { name: /ambassadors/ })).toBeFocused();
   await page.keyboard.press("ArrowUp");
@@ -268,7 +280,7 @@ test("keys and the menu reach every bot; read-only stops work and leaves the rea
 
   await invoke(page, "bots_change", { change: { type: "read_only", on: true } });
   await expect(page.getByText("Bots are read-only", { exact: true })).toBeVisible();
-  await panel.getByRole("button", { name: "otto" }).click();
+  await panel.getByRole("button", { name: /^otto/ }).click();
   const otto = page.getByRole("region", { name: "otto", exact: true });
   await expect(otto.getByRole("button", { name: "New conversation", exact: true }).first()).toBeDisabled();
   await expect(
@@ -348,8 +360,9 @@ test("a captain hands work to two bots, gets one report with links, and the job 
     Object.fromEntries((await view(page)).jobs.map((job) => [String(job.title), job.state]));
   await expect.poll(() => states(first.page), { timeout: 30_000 }).toMatchObject({ Write: "working", Test: "done" });
   await panelOf(first.page)
-    .getByRole("button", { name: /^Active work/ })
+    .getByRole("button", { name: /^Inbox/ })
     .click();
+  await first.page.getByRole("button", { name: "Active work (2)" }).click();
   const work = first.page.getByRole("region", { name: "Active work" });
   await expect(work.getByRole("article")).toHaveCount(2);
   await shot(first.page, "active-work");

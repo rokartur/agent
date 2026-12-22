@@ -8,13 +8,16 @@ Turn bots on in **Settings → Labs → Bots**. Turning them off hides the panel
 
 Bots and sessions share one list. **Unread** above it leaves only the sessions and bots with something new, and counts them.
 
-- **Inbox**, **Active work** and **Calendar** come first.
-- **Captains** are the tiles below them, whatever project they belong to. Bots without a project follow, under their group. A group shows how many bots it has and whether one of them works or needs you.
-- Next come the search, your group conversations and the projects. Each project lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure.
+- The search is at the top. It finds sessions by their title and by the name of their bot, and bots by their name and role.
+- **Bots** comes next, with the Inbox, the calendar and a plus. A dot on the Inbox says that something waits for you. Active work opens from the Inbox.
+- Bots without a project follow, then your groups and group conversations.
+- Below the line are the projects. Each lists its bots first, then its sessions. A session that belongs to a bot carries the bot's figure.
 
-A blue dot marks an unread result and a green bubble marks work. A question or an error takes the place of either. Search finds sessions by their title and by the name of their bot.
+A bot's row says what it asks you, what it works on, or what it said last. Until it said something, the row shows its role. Captains carry a tag and lead wherever they stand.
 
-Use the plus beside **Captains** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group, a project or the captains to move it. Drag a session onto a bot to give it that session. Arrow keys walk the panel, and Shift+F10 opens a bot's menu.
+The dot on a figure is blue for an unread result, green for work, amber for a question and red for an error. The bars of a working bot's figure move, and a paused bot sleeps.
+
+Use the plus beside **Bots** to make a bot or a group conversation, or to import from Grok Bot. Drag a bot to a group or a project to move it. Drag a session onto a bot to give it that session. Arrow keys walk the bots, and Shift+F10 opens a bot's menu.
 
 ## Make a bot
 

@@ -1375,8 +1375,7 @@ export function Sidebar(props: Props) {
               ? `No threads in ${scopedLabels.join(", ")} yet`
               : "No threads yet";
 
-  // The search, the chips and the notices: over the list, or scrolling with it under the bots.
-  const tools = (
+  const search = (
     <>
       <div className="session-search">
         <label>
@@ -1469,6 +1468,11 @@ export function Sidebar(props: Props) {
           onClear={() => setPicked([])}
         />
       )}
+    </>
+  );
+  // Over the list, or scrolling with it between the bots and the projects.
+  const notes = (
+    <>
       {(listing.data?.notices.length ?? 0) > 0 && (
         <div role="status" className="sb-notices">
           {listing.data!.notices.map((notice) => (
@@ -1521,7 +1525,8 @@ export function Sidebar(props: Props) {
   return (
     <aside ref={aside} aria-label="Sessions" className="session-list" data-bots={botsOn || undefined}>
       <HeaderControls panel={panel} back={back} forward={forward} />
-      {!botsOn && tools}
+      {search}
+      {!botsOn && notes}
       <SidebarList
         items={items}
         machine={machine}
@@ -1565,22 +1570,29 @@ export function Sidebar(props: Props) {
           botsOn
             ? (scroll) => (
                 <>
-                  <div className="bots-seen">
-                    <SegmentedControlRoot
-                      label="Which sessions and bots"
-                      options={[
-                        { value: "all", label: "All" },
-                        { value: "unread", label: news ? `Unread (${news})` : "Unread" },
-                      ]}
-                      value={unread ? "unread" : "all"}
-                      onValueChange={(next) => setOnlyNew(next === "unread")}
-                    >
-                      <SegmentedControlList />
-                    </SegmentedControlRoot>
-                  </div>
-                  <BotsPanel bots={bots} width={panel.width} scroll={scroll} projects={byProject} />
-                  {tools}
+                  <BotsPanel
+                    bots={bots}
+                    width={panel.width}
+                    scroll={scroll}
+                    projects={byProject}
+                    query={view.query ?? ""}
+                    seen={
+                      <SegmentedControlRoot
+                        label="Which sessions and bots"
+                        options={[
+                          { value: "all", label: "All" },
+                          { value: "unread", label: news ? `Unread (${news})` : "Unread" },
+                        ]}
+                        value={unread ? "unread" : "all"}
+                        onValueChange={(next) => setOnlyNew(next === "unread")}
+                      >
+                        <SegmentedControlList />
+                      </SegmentedControlRoot>
+                    }
+                  />
                   {!unread && <BotRooms bots={bots} query={view.query ?? ""} now={now} />}
+                  <hr className="bots-rule" />
+                  {notes}
                 </>
               )
             : undefined
@@ -1600,7 +1612,7 @@ export function Sidebar(props: Props) {
       />
       <div
         className="sidebar-extra"
-        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject}
+        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject !== botsOn}
       >
         <IconButton
           label={byProject ? "Sort by attention" : "Group by project"}

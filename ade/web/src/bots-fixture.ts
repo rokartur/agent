@@ -26,6 +26,7 @@ export const session = (id: string, of: string, patch: Partial<BotSession> = {})
   id,
   bot: of,
   title: `Session ${id}`,
+  said: "",
   project: "",
   updated: NOW,
   unread: false,

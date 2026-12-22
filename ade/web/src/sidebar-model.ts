@@ -944,6 +944,7 @@ export function buildProjectItems(
   const pushBots = (project: string) => {
     for (const { id } of bots?.get(project) ?? []) items.push({ kind: "bot", key: `bot:${id}`, bot: id, project });
   };
+  const botsIn = (project: string) => bots?.get(project)?.length ?? 0;
   const listed = new Set(groups.map((group) => group.title));
   const pushOthers = () => {
     for (const project of bots?.keys() ?? []) {
@@ -959,7 +960,7 @@ export function buildProjectItems(
         monogram: label.slice(0, 1).toUpperCase(),
         pinned: false,
         collapsed,
-        count: 0,
+        count: botsIn(project),
         urgency: null,
       });
       if (!collapsed) pushBots(project);
@@ -991,7 +992,7 @@ export function buildProjectItems(
         pinned: kind.pinned,
         hidden: kind.hidden,
         collapsed,
-        count: group.rows.length,
+        count: group.rows.length + botsIn(group.title),
         urgency: groupUrgency(all),
       });
       if (!collapsed) pushBots(group.title);

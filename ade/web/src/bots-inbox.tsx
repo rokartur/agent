@@ -2,6 +2,7 @@
 // job or session it is for, and Rust refuses the second answer to the same question.
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -63,6 +64,7 @@ export function InboxPage(props: PageProps) {
         <Choice hideLabel label="Bot" value={bot} options={botOptions(view, ["", "Every bot"])} onChange={setBot} />
         <MarkRead entries={readable} {...props} />
       </PageHead>
+      <Places {...props} here="inbox" />
       <Notices acts={acts} />
       {shown.length === 0 ? (
         <Empty title={all.length ? "Nothing matches the filter." : "Nothing waits for you."} />
@@ -76,6 +78,27 @@ export function InboxPage(props: PageProps) {
         />
       )}
     </section>
+  );
+}
+
+/** The Inbox and the active work, which open from one button of the sidebar. */
+function Places({ view, go, here }: PageProps & { here: "inbox" | "work" }) {
+  const waiting = inbox(view).length;
+  const working = activeWork(view).length;
+  return (
+    <div className="bots-places">
+      <SegmentedControlRoot
+        label="What to show"
+        options={[
+          { value: "inbox", label: waiting ? `Inbox (${waiting})` : "Inbox" },
+          { value: "work", label: working ? `Active work (${working})` : "Active work" },
+        ]}
+        value={here}
+        onValueChange={(page) => go({ page: page === "work" ? "work" : "inbox" })}
+      >
+        <SegmentedControlList />
+      </SegmentedControlRoot>
+    </div>
   );
 }
 
@@ -370,7 +393,7 @@ export function WorkPage(props: PageProps) {
   const filtered = Object.values(work).some(Boolean);
   return (
     <section aria-label="Active work" className="bots-page">
-      <PageHead title="Active work" note="Running, queued and waiting jobs. The panel counts the same list.">
+      <PageHead title="Active work" note="Running, queued and waiting jobs.">
         <span role="status" className="bots-quiet">
           {filtered ? `${shown.length} of ${all.length}` : `${all.length} active`}
         </span>
@@ -408,6 +431,7 @@ export function WorkPage(props: PageProps) {
           </Button>
         )}
       </PageHead>
+      <Places {...props} here="work" />
       <Notices acts={acts} />
       {shown.length === 0 ? (
         <Empty title={all.length ? "Nothing matches the filter." : "No bot works now."} />

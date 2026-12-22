@@ -1499,6 +1499,8 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
             Effect::Failed(failed) => meta.failed = *failed,
             Effect::Unread => meta.unread = true,
             Effect::Seen(seq) => meta.seen = Some(*seq),
+            Effect::Said(text) if !meta.bot.is_empty() && !meta.private => meta.said.clone_from(text),
+            Effect::Said(_) => {}
         }
     }
     // A handoff prefix is prior context, never a new message or a new session identity.

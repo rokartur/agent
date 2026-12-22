@@ -8,12 +8,12 @@ import {
   askedAbout,
   askedBot,
   byBot,
-  columns,
   dayIn,
   dropPatch,
-  HEIGHT,
+  headline,
   inbox,
   jobsOn,
+  lineOf,
   mentionAt,
   NO_FILTER,
   panelItems,
@@ -58,68 +58,86 @@ describe("a bot's status", () => {
   });
 });
 
+describe("a bot's line", () => {
+  const line = (patch: Parameters<typeof view>[0], profile: Partial<Bot> = {}) => {
+    const all = view({ bots: [bot("ada", { role: "Writes the notes", ...profile })], ...patch });
+    const of = byBot(all).get("ada");
+    return lineOf(all.bots[0]!, of, statusOf(all.bots[0]!, of));
+  };
+
+  test("is its question, then its work, then what it said last, and its role until it said something", () => {
+    expect(line({})).toEqual({ text: "Writes the notes", tone: "" });
+    expect(line({}, { role: "" }).text).toBe("No messages yet");
+    const old = job("1", "ada", { state: "done", report: "Older.", updated: NOW - 9 });
+    const said = session("s", "ada", { said: "## **Notes** for `2.4` are [ready](x)\nMore.", updated: NOW });
+    expect(line({ jobs: [old], sessions: [said] })).toEqual({ text: "Notes for 2.4 are ready", tone: "" });
+    const running = job("2", "ada", { state: "working", title: "Checks main" });
+    expect(line({ jobs: [old, running], sessions: [said] })).toEqual({ text: "Checks main", tone: "working" });
+    const waits = job("3", "ada", { state: "waiting", session: "q" });
+    const asked = session("q", "ada", { asks: true, said: "Which topic?" });
+    expect(line({ jobs: [running, waits], sessions: [asked] })).toEqual({ text: "Which topic?", tone: "asks" });
+    expect(line({ approvals: [approval("a", "ada")] })).toEqual({ text: "Merge #1", tone: "asks" });
+    expect(line({ memories: [rule("m", "ada", "Write short")] })).toEqual({ text: "Proposes a memory", tone: "asks" });
+  });
+
+  test("says what failed, and that a paused bot is paused", () => {
+    const failed = job("1", "ada", { state: "failed", unread: true, report: "No quota left." });
+    expect(line({ jobs: [failed] })).toEqual({ text: "No quota left.", tone: "failed" });
+    expect(line({ sessions: [session("s", "ada", { said: "Done." })] }, { state: "paused" }).text).toBe("Paused");
+  });
+
+  test("starts with the first words, past rules and code fences", () => {
+    expect(headline("---\n```ts\n\n- **Żuk** works")).toBe("Żuk works");
+    expect(headline("***\n")).toBe("");
+  });
+});
+
 const team = view({
   bots: [
-    bot("cap", { captain: true }),
-    bot("cap2", { captain: true }),
-    bot("cap3", { captain: true }),
-    bot("cap4", { captain: true }),
     bot("lone"),
+    bot("cap", { captain: true }),
     bot("web", { group: "Site" }),
     bot("api", { group: "Backend" }),
     bot("deploy", { project: "/work/api" }),
     bot("docs", { project: "/work/api", group: "Site" }),
+    bot("lead", { project: "/work/api", captain: true }),
     bot("old", { state: "archived" }),
   ],
 });
 const input = (patch: Partial<PanelInput> = {}): PanelInput => ({
   view: team,
   filter: NO_FILTER,
-  work: ALL_WORK,
   collapsed: [],
   projects: true,
-  width: 295,
   ...patch,
 });
 const keys = (patch: Partial<PanelInput> = {}) => panelItems(input(patch)).map((item) => item.key);
 
 describe("the panel", () => {
-  test("lists navigation, captains three to a row, then the bots without a project, by group", () => {
-    expect(keys()).toEqual([
-      "nav:inbox",
-      "nav:work",
-      "nav:calendar",
-      "captains",
-      "tiles:cap",
-      "tiles:cap4",
-      "lone",
-      "group:Backend",
-      "api",
-      "group:Site",
-      "web",
-    ]);
+  test("lists the bots without a project, captains first, then by group", () => {
+    expect(keys()).toEqual(["cap", "lone", "group:Backend", "api", "group:Site", "web"]);
   });
 
   test("a project's bots stand in its folder; sorted by attention, the panel gives them a heading of their own", () => {
     expect([...projectBots(team.bots)].map(([project, bots]) => [project, bots.map((one) => one.id)])).toEqual([
-      ["/work/api", ["deploy", "docs"]],
+      ["/work/api", ["lead", "deploy", "docs"]],
     ]);
     expect([...projectBots(team.bots, "DOC").values()].flat().map((one) => one.id)).toEqual(["docs"]);
-    expect(keys({ projects: false }).slice(-3)).toEqual(["project:/work/api", "deploy", "docs"]);
+    expect(keys({ projects: false }).slice(-4)).toEqual(["project:/work/api", "lead", "deploy", "docs"]);
+  });
+
+  test("a search keeps the bots it names", () => {
+    expect(keys({ query: " WEB " })).toEqual(["group:Site", "web"]);
+    expect(keys({ query: "nobody" }), "the list under it says that nothing was found").toEqual([]);
   });
 
   test("a drop changes the bot's place, and nothing where it already is", () => {
     const docs = team.bots.find((one) => one.id === "docs")!;
     expect(dropPatch(docs, "project:/work/api")).toBeNull();
-    expect(dropPatch(docs, "project:/work/web")).toEqual({ captain: false, project: "/work/web" });
+    expect(dropPatch(docs, "project:/work/web")).toEqual({ project: "/work/web" });
     expect(dropPatch(docs, "group:Site"), "a group is for bots without a project").toMatchObject({ project: "" });
-    expect(dropPatch(docs, "captains")).toEqual({ captain: true });
+    expect(dropPatch(docs, "group:"), "out of the project").toEqual({ project: "", group: "" });
     expect(dropPatch(docs, "elsewhere")).toBeNull();
-  });
-
-  test("fits three 82 px tiles at 295 px, two in the narrowest panel and more in a wide one", () => {
-    expect([columns(200), columns(295), columns(420)]).toEqual([2, 3, 4]);
-    expect([HEIGHT.nav, HEIGHT.bot, HEIGHT.tiles]).toEqual([36, 55, 92]);
   });
 
   test("a folded group keeps its row and its bots for the miniatures", () => {
@@ -134,11 +152,11 @@ describe("the panel", () => {
   test("filters by role, group, project and status", () => {
     const shown = (filter: Partial<typeof NO_FILTER>) =>
       panelItems(input({ projects: false, filter: { ...NO_FILTER, ...filter } }))
-        .flatMap((item) => (item.kind === "tiles" ? item.bots : item.kind === "bot" ? [item.bot] : []))
+        .flatMap((item) => (item.kind === "bot" ? [item.bot] : []))
         .map((one) => one.id);
     expect(shown({ role: "performers" })).toEqual(["lone", "api", "web", "deploy", "docs"]);
     expect(shown({ group: "Site" })).toEqual(["web", "docs"]);
-    expect(shown({ project: "/work/api" })).toEqual(["deploy", "docs"]);
+    expect(shown({ project: "/work/api" })).toEqual(["lead", "deploy", "docs"]);
     expect(shown({ status: "working" })).toEqual([]);
     expect(shown({ status: "archived" }), "an archived bot can be found and restored").toEqual(["old"]);
     expect(keys({ filter: { ...NO_FILTER, status: "working" } })).toContain("note:bots");
@@ -150,7 +168,7 @@ describe("the panel", () => {
       ...team,
       jobs: [job("a", "web", { state: "done", unread: true }), job("b", "lone", { state: "working" })],
     };
-    expect(keys({ view: busy, unread: true }).slice(4)).toEqual(["group:Site", "web"]);
+    expect(keys({ view: busy, unread: true })).toEqual(["group:Site", "web"]);
   });
 
   test("a long list of teams makes one row for each bot and group", () => {
@@ -228,17 +246,13 @@ describe("active work", () => {
     expect(entries[1]).toMatchObject({ why: "Waits for Job three.", project: "/work/api" });
   });
 
-  test("the panel's count is the page's list for every filter", () => {
-    for (const work of [
-      ALL_WORK,
-      { ...ALL_WORK, bot: "web" },
-      { ...ALL_WORK, state: "queued" as const },
-      { ...ALL_WORK, project: "/work/api" },
-      { ...ALL_WORK, bot: "nobody" },
-    ]) {
-      const nav = panelItems(input({ view: all, work })).find((item) => item.key === "nav:work");
-      expect(nav).toMatchObject({ count: activeWork(all, work).length });
-    }
+  test("filters by bot, state and project", () => {
+    const shown = (filter: Partial<typeof ALL_WORK>) =>
+      activeWork(all, { ...ALL_WORK, ...filter }).map((entry) => entry.key);
+    expect(shown({ bot: "web" })).toEqual(["job:three"]);
+    expect(shown({ state: "queued" })).toEqual(["job:two"]);
+    expect(shown({ project: "/work/api" })).toEqual(["job:two"]);
+    expect(shown({ bot: "nobody" })).toEqual([]);
   });
 
   test("a session that waits in a job is one entry", () => {

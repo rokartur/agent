@@ -1,14 +1,14 @@
-// The bots of the sidebar, after the reference in #696 at 295 px: Inbox, Active work and Calendar, the captains as
-// tiles, the bots without a project in their groups. The bots of a project stand in its folder, over its sessions, in
-// the same scrolling list (`sidebar-list.tsx`). Turning bots off in Settings → Labs shows the sessions alone again;
-// the sessions, their pins and folders are the sidebar's own and are not touched here.
+// The bots of the sidebar: their heading with the Inbox and the calendar, then the bots without a project in their
+// groups, as rows like a list of chats. The bots of a project stand in its folder, over its sessions, in the same
+// scrolling list (`sidebar-list.tsx`). Turning bots off in Settings → Labs shows the sessions alone again; the
+// sessions, their pins and folders are the sidebar's own and are not touched here.
 import { Button } from "@rokartur/ui/button";
 import { PopoverContent, Popover, PopoverTrigger } from "@rokartur/ui/popover";
 import { useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import { cn } from "cn";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,12 +24,13 @@ import { changeBots, useBots, type Bot, type BotsView } from "./bots-ipc";
 import {
   age,
   byBot,
-  columns,
   dropPatch,
   filtering,
   groupNames,
   HEIGHT,
+  inbox,
   lastActive,
+  lineOf,
   NO_FILTER,
   panelItems,
   roomAt,
@@ -45,18 +46,13 @@ import {
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import "./bots.css";
 import { errorText, folderName } from "./automations-model";
-import { Icon, SurfaceGlyph, ToolbarGlyph } from "./icon";
+import { Icon, ToolbarGlyph } from "./icon";
 import { Choice } from "./bots-parts";
 import { SESSION_MIME } from "./sidebar-list";
 import { SidebarMenu, useSidebarMenu } from "./sidebar-menu";
 import type { MenuNode } from "./sidebar-model";
 import type { MenuAnchor } from "./sidebar-row";
 
-const NAV: Record<"inbox" | "work" | "calendar", { label: string; glyph: ReactNode }> = {
-  inbox: { label: "Inbox", glyph: <Icon name="inbox" /> },
-  work: { label: "Active work", glyph: <SurfaceGlyph name="list-checks" /> },
-  calendar: { label: "Calendar", glyph: <Icon name="calendar" /> },
-};
 const MIME = "application/x-ade-bot";
 
 /** What the sidebar shares between the panel over its list and the bots in the list's project folders. */
@@ -163,7 +159,7 @@ export function useBotsInList({
       anchor,
     );
 
-  // Drags in the whole sidebar. A bot lands on the captains, a group or a project; a session on a bot, which takes it.
+  // Drags in the whole sidebar. A bot lands on a group, a project or outside of both; a session on a bot, which takes it.
   const [target, setTarget] = useState<string | null>(null);
   const dragged = useRef<string | null>(null);
   const landing = (event: DragEvent) => {
@@ -260,7 +256,7 @@ export function Miniatures({ list, of }: { list: readonly Bot[]; of: BotsInList[
   return (
     <span className="bots-stack">
       {list.slice(0, 4).map((bot) => (
-        <Figure key={bot.id} avatar={bot.avatar} size={14} />
+        <Figure key={bot.id} avatar={bot.avatar} size={16} />
       ))}
       <Worst statuses={list.map((bot) => statusOf(bot, of.get(bot.id)))} />
     </span>
@@ -303,6 +299,10 @@ type Props = {
   scroll: HTMLElement | null;
   /** Whether the sidebar lists the projects with their bots. */
   projects: boolean;
+  /** The sidebar's search, which names bots too. */
+  query: string;
+  /** The switch between everything and what is new, for the bots and the sessions under them. */
+  seen: ReactNode;
 };
 
 export function BotsPanel(props: Props) {
@@ -322,29 +322,41 @@ export function BotsPanel(props: Props) {
   );
 }
 
-export function Panel({ bots, view, width, scroll, projects }: Props & { view: BotsView }) {
+export function Panel({ bots, view, width, scroll, projects, query, seen }: Props & { view: BotsView }) {
   const prefs = useBotPrefs();
   const client = useQueryClient();
   const now = useNow();
   const inner = useRef<HTMLDivElement>(null);
   const { of, place, go, run, botProps, target, unread } = bots;
-  /** The row or tile the arrow keys are on; the only one Tab stops at. */
-  const [at, setAt] = useState<string>("nav:inbox");
+  const waiting = useMemo(() => inbox(view).length, [view]);
+  /** The row the arrow keys are on; the only one Tab stops at. */
+  const [at, setAt] = useState("");
   const focus = useRef<string | null>(null);
   const items = useMemo(
-    () =>
-      panelItems({ view, filter: prefs.filter, work: prefs.work, collapsed: prefs.collapsed, projects, width, unread }),
-    [view, prefs, projects, width, unread],
+    () => panelItems({ view, filter: prefs.filter, collapsed: prefs.collapsed, projects, query, unread }),
+    [view, prefs.filter, prefs.collapsed, projects, query, unread],
   );
-  const stops = useMemo(() => items.flatMap(stopsOf), [items]);
-  const stop = stops.some((one) => one.key === at) ? at : (stops[0]?.key ?? "");
-  const stopRow = items.findIndex((item) => stopsOf(item).some((one) => one.key === stop));
+  const stops = useMemo(() => items.flatMap((item) => (item.kind === "note" ? [] : [item.key])), [items]);
+  const stop = stops.includes(at) ? at : (stops[0] ?? "");
+  const stopRow = items.findIndex((item) => item.key === stop);
+  /** Where the rows start in what scrolls. */
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => setTop(inner.current?.offsetTop ?? 0);
+    measure();
+    const over = inner.current?.parentElement;
+    if (!over || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(over);
+    return () => observer.disconnect();
+  }, []);
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroll,
     getItemKey: (index) => items[index]!.key,
     estimateSize: (index) => HEIGHT[items[index]!.kind],
     overscan: 6,
+    scrollMargin: top,
     initialRect: { width, height: typeof window === "undefined" ? 900 : window.innerHeight },
     // The keys' row stays drawn when the wheel moves it out of sight, or Tab would lose the list.
     rangeExtractor: (range) => {
@@ -364,41 +376,28 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
   const fold = (key: string, folded: boolean) =>
     setBotPrefs({ collapsed: folded ? [...prefs.collapsed, key] : prefs.collapsed.filter((one) => one !== key) });
 
-  const move = (next: { key: string; row: number } | undefined) => {
-    if (!next) return;
-    setAt(next.key);
-    focus.current = next.key;
-    virtual.scrollToIndex(next.row, { align: "auto" });
+  const move = (key: string | undefined) => {
+    if (!key) return;
+    setAt(key);
+    focus.current = key;
+    virtual.scrollToIndex(
+      items.findIndex((item) => item.key === key),
+      { align: "auto" },
+    );
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     const key = (event.target as HTMLElement).getAttribute("data-stop");
-    if (!key) return;
-    const list = items.flatMap((item, row) => stopsOf(item).map((one) => ({ ...one, row })));
-    const index = list.findIndex((one) => one.key === key);
-    const here = list[index];
-    if (!here) return;
-    const item = items[here.row]!;
-    const step = (direction: 1 | -1) => {
-      // Up and down keep a tile's column.
-      const row = list.slice().filter((one) => one.row === here.row + direction * distance(direction));
-      return row[Math.min(here.column, row.length - 1)];
-    };
-    const distance = (direction: 1 | -1) => {
-      let row = here.row + direction;
-      while (row >= 0 && row < items.length && !list.some((one) => one.row === row)) row += direction;
-      return Math.abs(row - here.row);
-    };
-    if (event.key === "ArrowDown") move(step(1));
-    else if (event.key === "ArrowUp") move(step(-1));
-    else if (event.key === "Home") move(list[0]);
-    else if (event.key === "End") move(list.at(-1));
-    else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-      const forward = event.key === "ArrowRight";
-      if (item.kind === "tiles") move(list[index + (forward ? 1 : -1)]);
-      else if (item.kind === "group" && item.collapsed === forward) fold(item.key, !forward);
-      else return;
-    } else return;
+    const index = key ? stops.indexOf(key) : -1;
+    if (index < 0) return;
+    const item = items.find((one) => one.key === key)!;
+    if (event.key === "ArrowDown") move(stops[index + 1]);
+    else if (event.key === "ArrowUp") move(stops[index - 1]);
+    else if (event.key === "Home") move(stops[0]);
+    else if (event.key === "End") move(stops.at(-1));
+    else if (item.kind === "group" && event.key === (item.collapsed ? "ArrowRight" : "ArrowLeft"))
+      fold(item.key, !item.collapsed);
+    else return;
     event.preventDefault();
   };
 
@@ -408,18 +407,54 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
     onFocus: () => setAt(key),
   });
   const placeOf = (item: PanelItem) =>
-    item.kind === "captains" || item.kind === "tiles"
-      ? "captains"
-      : item.kind === "group"
-        ? item.key
-        : item.kind === "bot"
-          ? item.bot.project
-            ? `project:${item.bot.project}`
-            : `group:${item.bot.group}`
-          : undefined;
+    item.kind === "group"
+      ? item.key
+      : item.kind === "bot"
+        ? item.bot.project
+          ? `project:${item.bot.project}`
+          : `group:${item.bot.group}`
+        : "group:";
 
   return (
     <div role="group" aria-label="Bots" className="bots-panel" onKeyDown={onKeyDown}>
+      <div className="bots-heading" data-bot-place="group:" data-drop={target === "group:" || undefined}>
+        <h2>Bots</h2>
+        <button
+          type="button"
+          className="bots-tool"
+          aria-label={waiting ? `Inbox, ${waiting}` : "Inbox"}
+          title="Inbox and active work"
+          aria-current={place?.page === "inbox" || place?.page === "work" || undefined}
+          onClick={() => go({ page: "inbox" })}
+        >
+          <Icon name="inbox" className="size-4" />
+          {waiting > 0 && <span className="bots-dot" />}
+        </button>
+        <button
+          type="button"
+          className="bots-tool"
+          aria-label="Calendar"
+          title="Calendar"
+          aria-current={place?.page === "calendar" || undefined}
+          onClick={() => go({ page: "calendar" })}
+        >
+          <Icon name="calendar" className="size-4" />
+        </button>
+        <button
+          type="button"
+          className="bots-tool"
+          aria-label="Add a bot or a conversation"
+          title="Add a bot or a conversation"
+          aria-haspopup="menu"
+          onClick={(event) => bots.addMenu(event.currentTarget)}
+        >
+          <Icon name="plus" className="size-4" />
+        </button>
+      </div>
+      <div className="bots-seen">
+        {seen}
+        <Filter view={view} />
+      </div>
       {view.read_only && (
         <p role="status" className="bots-lock">
           <Icon name="mode-supervised" className="size-3.5" />
@@ -450,56 +485,9 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
               data-bot-place={placeOf(item)}
               data-drop={(target !== null && target === placeOf(item) && item.kind !== "bot") || undefined}
               className="bots-slot"
-              style={{ height: slot.size, transform: `translateY(${slot.start}px)` }}
+              style={{ height: slot.size, transform: `translateY(${slot.start - top}px)` }}
             >
-              {item.kind === "nav" ? (
-                <button
-                  type="button"
-                  className="bots-nav"
-                  aria-current={place?.page === item.page || undefined}
-                  aria-label={item.count ? `${NAV[item.page].label}, ${item.count}` : NAV[item.page].label}
-                  {...rowProps(item.key)}
-                  onClick={() => go({ page: item.page })}
-                >
-                  {NAV[item.page].glyph}
-                  <span className="sb-grow">{NAV[item.page].label}</span>{" "}
-                  {item.count > 0 && <span className="bots-count">{item.count}</span>}
-                </button>
-              ) : item.kind === "captains" ? (
-                <div className="bots-heading">
-                  <h2>Captains</h2>
-                  <button
-                    type="button"
-                    className="bots-tool"
-                    aria-label="Add a bot or a conversation"
-                    title="Add a bot or a conversation"
-                    aria-haspopup="menu"
-                    onClick={(event) => bots.addMenu(event.currentTarget)}
-                  >
-                    <Icon name="plus" />
-                  </button>
-                  <Filter view={view} />
-                </div>
-              ) : item.kind === "tiles" ? (
-                <div
-                  className="bots-tiles"
-                  style={{ gridTemplateColumns: `repeat(${columns(width)}, minmax(0, 1fr))` }}
-                >
-                  {item.bots.map((bot) => (
-                    <button
-                      key={bot.id}
-                      type="button"
-                      className="bots-tile"
-                      title={bot.role ? `${bot.name}: ${bot.role}` : bot.name}
-                      {...rowProps(bot.id)}
-                      {...botProps(bot)}
-                    >
-                      <Marked bot={bot} size={42} status={statusOf(bot, of.get(bot.id))} />
-                      <span className="bots-tile-name">{bot.name}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : item.kind === "bot" ? (
+              {item.kind === "bot" ? (
                 <BotRow
                   bot={item.bot}
                   of={of.get(item.bot.id)}
@@ -520,7 +508,6 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
                   <span className="bots-group-name">{item.name}</span>{" "}
                   <span className="bots-time">{item.bots.length}</span>
                   {!item.collapsed && <Worst statuses={item.bots.map((bot) => statusOf(bot, of.get(bot.id)))} />}
-                  <span className="bots-line" />
                   {item.collapsed && <Miniatures list={item.bots} of={of} />}
                   <Icon name="chevron-right" className="bots-chevron size-3.5" />
                 </button>
@@ -543,67 +530,50 @@ export function Panel({ bots, view, width, scroll, projects }: Props & { view: B
   );
 }
 
-type Stop = { key: string; column: number };
-function stopsOf(item: PanelItem): Stop[] {
-  switch (item.kind) {
-    case "tiles":
-      return item.bots.map((bot, column) => ({ key: bot.id, column }));
-    case "nav":
-    case "bot":
-    case "group":
-      return [{ key: item.key, column: 0 }];
-    default:
-      return [];
-  }
-}
-
 function BotRow({
   bot,
   of,
   now,
   ...row
 }: { bot: Bot; of: Belongings | undefined; now: number } & ComponentProps<"button">) {
-  const at = lastActive(of);
+  const status = statusOf(bot, of);
+  const line = lineOf(bot, of, status);
   return (
     <button type="button" className="bots-row" title={bot.role ? `${bot.name}: ${bot.role}` : bot.name} {...row}>
-      <Marked bot={bot} size={28} status={statusOf(bot, of)} />
+      <Marked bot={bot} size={22} status={status} />
       <span className="bots-row-text">
         <span className="bots-row-top">
-          <span className="bots-row-name">{bot.name}</span>
-          <span className="bots-time">{age(at, now)}</span>
+          <span className="bots-row-name" data-new={status === "unread" || undefined}>
+            {bot.name}
+          </span>
+          {bot.captain && <span className="bots-tag">captain</span>}
+          <span className="bots-time">{age(lastActive(of), now)}</span>
         </span>
-        <span className="bots-row-role">{bot.role || "No description"}</span>
+        <span className="bots-row-line" data-tone={line.tone || undefined}>
+          {line.text}
+        </span>
       </span>
     </button>
   );
 }
 
-/** A bot's figure with its status at the lower right corner. */
-export function Marked({ bot, size, status }: { bot: Bot; size: number; status: BotStatus }) {
+/** A bot's figure with a dot for its status. A working one's body moves and a paused one sleeps. */
+function Marked({ bot, size, status }: { bot: Bot; size: number; status: BotStatus }) {
   return (
-    <span className={cn("bots-marked", bot.state === "paused" && "bots-paused")} style={{ width: size, height: size }}>
-      <Figure avatar={bot.avatar} size={size} />
+    <span
+      className="bots-marked"
+      data-working={status === "working" || undefined}
+      style={{ width: size, height: size }}
+    >
+      <Figure avatar={bot.avatar} size={size} asleep={bot.state === "paused"} />
       <Mark status={status} />
     </span>
   );
 }
 
 function Mark({ status }: { status: BotStatus }) {
-  if (status === "idle") return null;
-  return (
-    <span role="img" aria-label={STATUS_LABEL[status]} className="bots-mark" data-status={status}>
-      {status === "working" ? (
-        <>
-          <i />
-          <i />
-          <i />
-        </>
-      ) : status === "asks" ? (
-        "?"
-      ) : status === "failed" ? (
-        "!"
-      ) : null}
-    </span>
+  return status === "idle" || status === "paused" ? null : (
+    <span role="img" aria-label={STATUS_LABEL[status]} className="bots-mark" data-status={status} />
   );
 }
 
@@ -626,7 +596,7 @@ function Filter({ view }: { view: BotsView }) {
         title="Filter bots"
         data-on={filtering(filter) || undefined}
       >
-        <ToolbarGlyph name="list-filter" className="size-4" />
+        <ToolbarGlyph name="list-filter" className="size-3.5" />
       </PopoverTrigger>
       <PopoverContent className="bots-filter">
         <Choice

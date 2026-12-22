@@ -262,7 +262,7 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
           <Input label="Name" value={bot.name} maxLength={60} onChange={(event) => set({ name: event.target.value })} />
           <Input
             label="Role"
-            description="One line, shown under the name."
+            description="One line, shown under the name until the bot says something."
             value={bot.role}
             onChange={(event) => set({ role: event.target.value })}
           />

@@ -32,11 +32,13 @@ The samples are in [`ade/tests/grok-bot`](../ade/tests/grok-bot/README.md): an i
 
 ## The panel
 
-At 295 px the panel has the measures of the [reference picture](https://pbs.twimg.com/media/HaEIhOqaMAAHiVV.jpg?name=orig): 36 px rows, three tiles of about 82 by 88 px with 42 px figures, and rows of 55 px with 28 px figures. The e2e scenario "the panel is the reference" checks these numbers, both themes and the accessibility rules. Three things differ:
+The panel does not copy the [reference picture](https://pbs.twimg.com/media/HaEIhOqaMAAHiVV.jpg?name=orig). It started from its measures and was made smaller and simpler:
 
 - Sessions and bots share one list instead of a switch between Chats and Sessions. A project lists its bots before its sessions.
-- The figures are drawn from 16 shapes and are not the ones in the picture.
-- The Agent header stands above the panel.
+- There are no tiles. A captain is a row with a tag, at the top of its place.
+- Rows are 44 px with 22 px figures, where the picture has 55 px with 28 px. Their second line is what the bot asks, does or said last, not its role.
+- Inbox and Calendar are icons beside the heading, and Active work opens from the Inbox.
+- The figures are Agent's own. Each is the head of Agent's mark with a face, over the mark's three fading bars. There are 12 heads in 10 colors.
 
 ## All deviations
 

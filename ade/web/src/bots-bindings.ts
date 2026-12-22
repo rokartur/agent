@@ -242,6 +242,8 @@ export type BotSession = {
 	id: string,
 	bot: string,
 	title: string,
+	/**  How its last answer or question starts. */
+	said: string,
 	project: string,
 	updated: number,
 	unread: boolean,

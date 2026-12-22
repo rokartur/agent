@@ -462,6 +462,9 @@ pub struct SessionMeta {
     /// The bot that owns the session (`bots::Bot`); empty for one without a bot.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bot: String,
+    /// How the bot's last answer or question in it starts, for the bot's row in the sidebar.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub said: String,
     /// Keep fields from a newer window when a rename or a draft rewrites this entry.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
