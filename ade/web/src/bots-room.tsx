@@ -164,9 +164,9 @@ function Message({
   const list = useId();
   const mention = mentionAt(text, cursor);
   const found = mention
-    ? members.filter(
-        (bot) => bot.name.toLowerCase().startsWith(mention.query.toLowerCase()) && bot.name !== mention.query,
-      )
+    ? members
+        .filter((bot) => bot.name.toLowerCase().startsWith(mention.query.toLowerCase()) && bot.name !== mention.query)
+        .slice(0, 8)
     : [];
   const pick = (bot: Bot) => {
     const next = `${text.slice(0, mention!.from)}@${bot.name} ${text.slice(cursor)}`;
@@ -183,8 +183,9 @@ function Message({
     const attachments = files.length ? await acts.run(() => Promise.all(files.map(saveRoomFile)), "", "post") : [];
     if (!attachments) return;
     if ((await acts.change({ type: "post", room: room.id, text, attachments })) === null) return;
-    setText("");
-    setFiles([]);
+    // What was written and attached while it left stays.
+    setText((now) => (now.startsWith(text) ? now.slice(text.length).trimStart() : now));
+    setFiles((now) => now.filter((file) => !files.includes(file)));
   };
   return (
     <form
@@ -196,7 +197,7 @@ function Message({
     >
       {found.length > 0 && (
         <ul id={list} role="listbox" aria-label="Bots" className="bots-mentions">
-          {found.slice(0, 8).map((bot, index) => (
+          {found.map((bot, index) => (
             // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the field's keys pick it
             <li
               key={bot.id}

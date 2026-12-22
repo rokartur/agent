@@ -76,7 +76,7 @@
   "Bots": "ボット",
   "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.": "ボットとそのチームをサイドバーに表示し、受信トレイ、進行中の作業、カレンダーを追加します。オフにしても、ボット、セッション、ピン留めはすべて残ります。",
   "Read-only bots": "読み取り専用のボット",
-  "Bots start no work and change nothing until you turn this off.": "オフにするまで、ボットは作業を開始せず、何も変更しません。",
+  "Bots start nothing new until you turn this off. Work that already runs goes on.": "オフにするまで、ボットは新しい作業を開始しません。進行中の作業は続きます。",
   "Import from Grok Bot": "Grok Bot からインポート",
   "Bring a bot over with its conversations, memory and routines.": "会話、メモリ、ルーティンごとボットを移行します。",
   "Import": "インポート",

@@ -55,7 +55,9 @@ pub struct Routine {
     pub on_error: String,
     /// Whether it ran in the source.
     pub enabled: bool,
-    /// The ids of the messages it was found in; empty for one from the source's setup.
+    /// The conversation it was found in; empty for one from the source's setup.
+    pub conversation: String,
+    /// The ids of the messages it was found in.
     pub sources: Vec<String>,
     pub status: Status,
     /// Why it has this status, and what the source does not state.
@@ -96,7 +98,7 @@ pub fn configured(value: &Value) -> Routine {
         schedule,
         time_zone: zone,
         steps: redact(&[text(value, "prompt"), text(value, "instructions")].into_iter().find(|text| !text.is_empty()).unwrap_or_default()),
-        recipients: targets.map(|target| target.as_str().map_or_else(|| text(target, "name"), String::from)).filter(|name| !name.is_empty()).collect(),
+        recipients: targets.map(|target| redact(&target.as_str().map_or_else(|| text(target, "name"), String::from))).filter(|name| !name.is_empty()).collect(),
         enabled: value["isEnabled"].as_bool().or_else(|| value["enabled"].as_bool()).unwrap_or(false),
         ..Routine::default()
     };
@@ -110,6 +112,9 @@ pub fn configured(value: &Value) -> Routine {
     routine
 }
 
+/// The longest interval that is read as one: ten years, in minutes.
+const MAX_INTERVAL: u64 = 10 * 366 * 24 * 60;
+
 /// Whether a target is the conversation itself, which every routine here reports to.
 fn own_chat(target: &str) -> bool {
     let target = target.to_lowercase();
@@ -121,8 +126,18 @@ impl Routine {
         Cron::parse(&self.schedule)
     }
 
+    /// The milliseconds between two runs of an interval.
+    pub fn every(&self) -> Option<u64> {
+        self.schedule.trim().parse::<u64>().ok().filter(|minutes| (1..=MAX_INTERVAL).contains(minutes)).map(|minutes| minutes * 60_000)
+    }
+
+    /// A time with an offset is one moment, whatever the zone.
+    fn moment(&self) -> Option<jiff::Timestamp> {
+        self.schedule.parse().ok()
+    }
+
     fn once(&self) -> Option<u64> {
-        if let Ok(at) = self.schedule.parse::<jiff::Timestamp>() {
+        if let Some(at) = self.moment() {
             return u64::try_from(at.as_millisecond()).ok();
         }
         let zone = jiff::tz::TimeZone::get(&self.time_zone).ok()?;
@@ -140,7 +155,7 @@ impl Routine {
                     needs.push(format!("Its schedule does not read: {error}."));
                 }
             }
-            When::Interval if self.schedule.parse::<u64>().is_ok_and(|minutes| minutes > 0) => {}
+            When::Interval if self.every().is_some() => {}
             When::Interval => needs.push("Say how many minutes apart it runs.".into()),
             When::Once if self.once().is_some() => {}
             When::Once => needs.push("Say the day and the time it runs at.".into()),
@@ -157,7 +172,7 @@ impl Routine {
             }
             When::Unknown => needs.push("The source does not say when it runs.".into()),
         }
-        if matches!(self.when, When::Cron | When::Once) && !self.schedule.ends_with('Z') {
+        if self.when == When::Cron || (self.when == When::Once && self.moment().is_none()) {
             match Zone::named(&self.time_zone) {
                 Ok(_) => {}
                 Err(_) if self.time_zone.is_empty() => needs.push("The source names no time zone. Choose one.".into()),
@@ -205,7 +220,7 @@ impl Routine {
                 }
                 times
             }
-            When::Interval => self.schedule.parse::<u64>().ok().filter(|minutes| *minutes > 0).map(|minutes| (1..=count as u64).map(|n| from + n * minutes * 60_000).collect()).unwrap_or_default(),
+            When::Interval => self.every().map(|every| (1..=count as u64).map(|n| from + n * every).collect()).unwrap_or_default(),
             When::Once => self.once().filter(|at| *at > from).into_iter().collect(),
             When::Event | When::Unknown => Vec::new(),
         }
@@ -243,6 +258,21 @@ mod tests {
         assert_eq!((routine.when, routine.schedule.as_str(), routine.time_zone.as_str(), routine.status), (When::Cron, "0 8 * * 1-5", "Europe/Warsaw", Status::Restored));
         assert!(routine.why[0].contains("does not state who does it") && routine.conditions.contains("15 minutes early"));
         assert_eq!(routine.simulate(MONDAY, 2), [MONDAY + 6 * 3_600_000, MONDAY + 30 * 3_600_000], "08:00 in Warsaw is 06:00 UTC in June");
+    }
+
+    #[test]
+    fn a_time_with_an_offset_needs_no_zone_and_an_endless_interval_is_refused() {
+        let mut routine = Routine { when: When::Once, schedule: "2027-01-01T09:00:00+01:00".into(), steps: "x".into(), ..Routine::default() };
+        routine.judge();
+        assert_eq!(routine.status, Status::Restored, "{:?}", routine.why);
+        routine.schedule = "2027-01-01T09:00:00".into();
+        routine.judge();
+        assert_eq!(routine.status, Status::NeedsInput);
+        routine = Routine { when: When::Interval, schedule: "307445734561826".into(), steps: "x".into(), ..Routine::default() };
+        routine.judge();
+        assert!(routine.status == Status::NeedsInput && routine.simulate(MONDAY, 3).is_empty());
+        routine.schedule = "90".into();
+        assert_eq!(routine.simulate(MONDAY, 2), [MONDAY + 5_400_000, MONDAY + 10_800_000]);
     }
 
     #[test]

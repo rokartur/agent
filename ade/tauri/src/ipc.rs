@@ -525,7 +525,13 @@ pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
 /// ends. Refused while a turn runs.
 #[tauri::command]
-pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachments: Vec<String>) -> Result<String, String> {
+pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
+    send_as(app, id, text, attachments, None).await
+}
+
+/// `send_prompt` for the user, or for the bot `author`: what a bot writes brings along only the sessions that bot may
+/// read, and the prompt of a job is not sent once the job ended.
+pub(crate) async fn send_as(app: AppHandle, id: String, text: String, mut attachments: Vec<String>, author: Option<crate::bots::Author>) -> Result<String, String> {
     let (cancel, stopped) = async_channel::bounded(1);
     let (meta, launch, live, history, mentions, brief, local) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
@@ -552,13 +558,24 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
             }
             *active = Some(cancel);
         }
+        // A cancel either ended the job before this look, or comes after it and finds the channel above.
+        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root)) {
+            live.cancel.lock().unwrap().take();
+            return Err(error);
+        }
         // Waiting for a cold ACP handshake counts as work, even before we know it is safe to
         // send the prompt. A session server alone decides when a shared turn starts and ends.
         let local = !agents::attaches(&command);
         if local {
             store.set_running(&id, true);
         }
-        let mentions = if meta.private || !text.contains("ade://session/") { Vec::new() } else { crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text) };
+        let mentions = if meta.private || !text.contains("ade://session/") {
+            Vec::new()
+        } else {
+            let known = author.as_ref().map(|author| author.known(&store.root));
+            let may = |other: &SessionMeta| author.as_ref().zip(known.as_ref()).is_none_or(|(author, bots)| author.reads(bots, other));
+            crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text, may)
+        };
         let brief = crate::bots::brief(&store.root, &meta);
         (SessionMeta { command, ..meta }, launch, live, history, mentions, brief, local)
     };
@@ -615,7 +632,8 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         let outcome = if cancelled { Ok(("cancelled".to_string(), None)) } else { prompt_until_stopped(&agent, blocks, stopped).await };
         let (stop_reason, tokens) = match outcome {
             Ok(ended) => {
-                if let Some((_, mark)) = brief {
+                // A prompt that was cancelled before it was sent told the agent nothing.
+                if let Some((_, mark)) = brief.filter(|_| !cancelled) {
                     crate::bots::briefed(&mut app.state::<Mutex<Store>>().lock().unwrap(), &id, mark);
                 }
                 ended

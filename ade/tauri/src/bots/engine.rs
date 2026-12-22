@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, Progress, Used, progress};
+use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, Progress, Used, delivered, progress, used};
 use ade_core::event::Record;
 use ade_core::store::{SessionMeta, Store, now_ms};
 use tauri::{AppHandle, Manager as _};
@@ -131,7 +131,10 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
     let bots = state(app);
     let bot = file.bot(&job.bot)?;
     let known = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).is_some();
-    let session = if job.session.is_empty() {
+    let owner = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).map(|meta| meta.bot);
+    // A group conversation goes on in a new session when the last one is gone or belongs to someone else now.
+    let anew = job.session.is_empty() || (!job.room.is_empty() && owner(&job.session).as_ref() != Some(&bot.id));
+    let session = if anew {
         let id = session_id(&job.id, &bot.id);
         if !known(&id) {
             let beside = match job.about.as_str() {
@@ -141,10 +144,13 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
             make_session(app, bot, &id, Place { project: &job.project, worktree: job.worktree, beside: beside.as_ref() }, &job.title, &job.links)?;
         }
         id
-    } else if known(&job.session) {
-        job.session.clone()
     } else {
-        return Err("Its session was deleted.".into());
+        match owner(&job.session) {
+            Some(owner) if owner == bot.id => job.session.clone(),
+            // The tools a session gets are its own bot's: a job there would work with another one's rights.
+            Some(_) => return Err(format!("The session it was to go on in does not belong to {}. Give it to the bot first, or choose a new session.", bot.name)),
+            None => return Err("Its session was deleted.".into()),
+        }
     };
     let seq = next_seq(app, &session);
     bots.change(app, |bots| bots.started(&job.id, &session, seq, now_ms()))?;
@@ -196,6 +202,7 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
     };
     meta.command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
     (meta.bot, meta.account, meta.updated) = (bot.id.clone(), bot.account.clone(), now_ms());
+    meta.extra.insert(UNSET.into(), true.into());
     meta.title = if title.is_empty() { meta.title } else { title.into() };
     for link in links {
         let link = (link.kind.clone(), link.number);
@@ -206,12 +213,25 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
     app.state::<Mutex<Store>>().lock().unwrap().save_session(meta)
 }
 
-/// Puts the session's agent on the bot's model, thinking level and permission mode.
+/// A session made for a bot whose agent was not put on the bot's settings yet.
+const UNSET: &str = "bot_unset";
+
+/// Puts the session's agent on the bot's model, and a new session's also on its thinking level and permission mode: the
+/// user may have changed the pickers of one that ran before.
 pub async fn settle(app: &AppHandle, session: &str, bot: &Bot) -> Result<(), String> {
+    let fresh = app.state::<Mutex<Store>>().lock().unwrap().session(session).is_some_and(|meta| meta.extra.contains_key(UNSET));
     // The model first: the levels are its own.
-    for (category, value) in [("model", &bot.model), ("thought_level", &bot.effort), ("mode", &bot.mode)] {
-        if !value.is_empty() {
+    for (category, value, wanted) in [("model", &bot.model, true), ("thought_level", &bot.effort, fresh), ("mode", &bot.mode, fresh)] {
+        if wanted && !value.is_empty() {
             ipc::choose(app.clone(), session.into(), category, value.clone()).await?;
+        }
+    }
+    if fresh {
+        let store = app.state::<Mutex<Store>>();
+        let mut store = store.lock().unwrap();
+        if let Some(mut meta) = store.session(session) {
+            meta.extra.remove(UNSET);
+            store.save_session(meta)?;
         }
     }
     Ok(())
@@ -236,13 +256,12 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
     if !bots.sending.lock().unwrap().insert(job.id.clone()) {
         return;
     }
-    // The user may have changed the pickers of a session that ran before; only its model follows the bot.
-    let bot = if job.seq == 0 { bot.clone() } else { Bot { model: bot.model.clone(), ..Bot::default() } };
+    let author = super::Author { bot: bot.clone(), session: job.session.clone(), job: Some(job.id.clone()) };
     let (app, id, session, text) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone());
     tauri::async_runtime::spawn(async move {
         let sent = async {
-            settle(&app, &session, &bot).await?;
-            ipc::send_prompt(app.clone(), session.clone(), text, Vec::new()).await
+            settle(&app, &session, &author.bot).await?;
+            ipc::send_as(app.clone(), session.clone(), text, Vec::new(), Some(author)).await
         }
         .await;
         let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -250,8 +269,8 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
             if let Err(error) = sent {
                 let _gate = bots.gate.lock().unwrap();
                 // The user's own turn was quicker: the job is told after it.
-                let seq = bots.load().ok().and_then(|file| file.job(&id).ok().map(|job| job.seq)).unwrap_or_default();
-                let unsent = records(&app, &session).is_none_or(|records| progress(&records, seq) == Progress::Unsent);
+                let job = bots.load().ok().and_then(|file| file.job(&id).ok().cloned()).unwrap_or_default();
+                let unsent = !job.next.is_empty() && records(&app, &session).is_none_or(|records| delivered(&records, job.seq, &job.next).is_none());
                 if unsent
                     && !running(&app, &session)
                     && let Err(error) = finish(&app, &bots, &id, JobState::Failed, &error, Used::default())
@@ -273,7 +292,9 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
     };
     let sending = bots.sending.lock().unwrap().contains(&job.id);
     let busy = sending || running(app, &job.session);
-    let seen = progress(&records, job.seq);
+    // Until its own message shows, whatever else was said there is the user's.
+    let from = if job.next.is_empty() { Some(job.seq) } else { delivered(&records, job.seq, &job.next) };
+    let seen = from.map_or(Progress::Unsent, |from| progress(&records, from));
     // The turn's last records arrive a moment after it stopped: only a few looks in a row say it was cut off.
     let lost = {
         let mut idle = bots.idle.lock().unwrap();
@@ -286,11 +307,12 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
             *looks >= LOST_AFTER
         }
     };
-    if seen != Progress::Unsent && !job.next.is_empty() {
-        bots.change(app, |bots| bots.sent(&job.id))?;
+    if let Some(from) = from.filter(|_| !job.next.is_empty()) {
+        bots.change(app, |bots| bots.sent(&job.id, from))?;
     }
+    let cut = |from: Option<u64>| cut(app, bots, job, &records, from.unwrap_or(job.seq));
     match seen {
-        _ if lost => cut(app, bots, job, &records),
+        _ if lost => cut(from),
         Progress::Unsent if busy || file.read_only => Ok(()),
         // Sent and gone: the conversation was rewound past it.
         Progress::Unsent if job.next.is_empty() => finish(app, bots, &job.id, JobState::Cancelled, "The conversation was taken back to before this job.", Used::default()),
@@ -315,7 +337,7 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
             Ok(())
         }
         Progress::Ended { .. } if busy => Ok(()),
-        Progress::Ended { cut: true, .. } => cut(app, bots, job, &records),
+        Progress::Ended { cut: true, .. } => cut(from),
         Progress::Ended { state: JobState::Done, report, used, .. } => {
             if job.state == JobState::Waiting {
                 bots.change(app, |bots| bots.waiting(&job.id, false, now))?;
@@ -335,11 +357,11 @@ fn watched(app: &AppHandle, session: &str) -> bool {
     crate::forge::watching(&root, session)
 }
 
-fn cut(app: &AppHandle, bots: &Bots, job: &Job, records: &[Record]) -> Result<(), String> {
+fn cut(app: &AppHandle, bots: &Bots, job: &Job, records: &[Record], from: u64) -> Result<(), String> {
     bots.idle.lock().unwrap().remove(&job.id);
     let seq = after(records);
     let ended = bots.change(app, |bots| {
-        bots.cut(&job.id, GO_ON, seq, now_ms())?;
+        bots.cut(&job.id, GO_ON, seq, used(records, from), now_ms())?;
         Ok(bots.job(&job.id)?.state.ended())
     })?;
     if ended {
@@ -375,6 +397,22 @@ fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, u
     {
         let failed = job.state == JobState::Failed;
         notify(app, bot, failed, &job.session, &format!("{}: {}", if failed { "Failed" } else { "Done" }, job.title));
+    }
+    Ok(())
+}
+
+/// Cancels the job with every job below it, stops their turns, and tells the schedule when one of them is its run.
+pub fn cancel(app: &AppHandle, id: &str) -> Result<(), String> {
+    let bots = state(app);
+    let (ended, sessions) = bots.change(app, |bots| {
+        let open: Vec<String> = bots.jobs.iter().filter(|job| !job.state.ended()).map(|job| job.id.clone()).collect();
+        let sessions = bots.cancel(id, now_ms())?;
+        Ok((open.into_iter().filter(|id| bots.job(id).is_ok_and(|job| job.state.ended())).collect::<Vec<_>>(), sessions))
+    })?;
+    super::stop(app, &sessions);
+    let file = bots.load()?;
+    for id in &ended {
+        tell_task(app, &file, id);
     }
     Ok(())
 }

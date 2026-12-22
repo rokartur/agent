@@ -37,7 +37,7 @@ export function BotsLabs() {
           <SettingsRow
             id="bots-read-only"
             title={t("Read-only bots")}
-            description={t("Bots start no work and change nothing until you turn this off.")}
+            description={t("Bots start nothing new until you turn this off. Work that already runs goes on.")}
             status={error || undefined}
             control={
               <Switch

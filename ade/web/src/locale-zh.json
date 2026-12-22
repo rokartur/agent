@@ -76,7 +76,7 @@
   "Bots": "机器人",
   "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.": "在侧边栏中显示机器人及其团队，并提供收件箱、进行中的工作和日历。关闭后，所有机器人、会话和置顶项都会保留。",
   "Read-only bots": "只读机器人",
-  "Bots start no work and change nothing until you turn this off.": "在您关闭此选项之前，机器人不会开始工作，也不会更改任何内容。",
+  "Bots start nothing new until you turn this off. Work that already runs goes on.": "在您关闭此选项之前，机器人不会开始新的工作。已在进行的工作会继续。",
   "Import from Grok Bot": "从 Grok Bot 导入",
   "Bring a bot over with its conversations, memory and routines.": "迁移机器人及其对话、记忆和例程。",
   "Import": "导入",

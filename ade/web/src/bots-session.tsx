@@ -128,16 +128,20 @@ export function useBotsToAsk(session: string, off: boolean) {
   const { data: view } = useBots(on);
   const client = useQueryClient();
   const bots = useMemo(
-    () => (!view || view.sessions.some((one) => one.id === session) ? [] : ranked(view.bots, "")),
-    [view, session],
+    // The view stays in the cache when bots are switched off, so `on` is asked too.
+    () => (!on || !view || view.sessions.some((one) => one.id === session) ? [] : ranked(view.bots, "")),
+    [on, view, session],
   );
   /** False when the message is for the session itself; else a promise that settles once the bot has it. */
   const ask = (message: string, files: string[]): false | Promise<unknown> => {
     const asked = askedBot(message, bots);
     if (!asked) return false;
     if (!asked.text.trim()) return Promise.reject(new Error(`Write what ${asked.bot.name} should do.`));
-    const attached = files.length ? `\n\nAttached:\n${files.map((file) => `- ${file}`).join("\n")}` : "";
-    return changeBots(client, { type: "start", job: askAbout(session, asked.bot.id, asked.text + attached) });
+    return changeBots(client, {
+      type: "start",
+      job: askAbout(session, asked.bot.id, asked.text),
+      attachments: files,
+    });
   };
   return { bots, ask };
 }
@@ -238,7 +242,7 @@ export function GiveSession({
   const give = async () => {
     if (hand && (await acts.change({ type: "attach", session, bot })) === null) return;
     const job = hand ? { ...askAbout(session, bot, text), about: "", session } : askAbout(session, bot, text);
-    if (text.trim() && (await acts.change({ type: "start", job })) === null) return;
+    if (text.trim() && (await acts.change({ type: "start", job, attachments: [] })) === null) return;
     onClose();
     if (hand) openBotSession(session);
   };
@@ -389,6 +393,7 @@ function Order({
               void acts
                 .change({
                   type: "start",
+                  attachments: [],
                   job: {
                     ...NEW_JOB,
                     bot,

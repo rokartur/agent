@@ -5,7 +5,7 @@ import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { errorText, folderName } from "./automations-model";
 import { Figure } from "./bots-figure";
 import { avatarOf, COLOR_NAMES, DRAWING_NAMES, FIGURE_COLORS, figureOf } from "./bots-figures";
@@ -112,13 +112,25 @@ const PICKERS = [
 ] as const;
 const FULL_ACCESS = /^(?:full[- ]?access|full|bypasspermissions|yolo)$/iu;
 
+/** The value once it has stood for a moment. */
+function useSettled(value: string) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (value === settled) return;
+    const timer = setTimeout(() => setSettled(value), 500);
+    return () => clearTimeout(timer);
+  }, [value, settled]);
+  return settled;
+}
+
 /** The agent's own pickers for the sessions this bot starts. A name can be typed when the agent does not list them. */
 function Pickers({ bot, set }: { bot: Bot; set: (patch: Partial<Bot>) => void }) {
-  // What is typed into the account's field is not asked about letter by letter.
-  const [account] = useState(bot.account);
+  // Asking starts the agent, so what is typed is not asked about letter by letter.
+  const account = useSettled(bot.account);
+  const model = useSettled(bot.model);
   const offered = useQuery({
-    queryKey: ["bots-options", bot.command, account, bot.model],
-    queryFn: () => botsOptions(bot.command, account, bot.model),
+    queryKey: ["bots-options", bot.command, account, model],
+    queryFn: () => botsOptions(bot.command, account, model),
     placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
     retry: false,

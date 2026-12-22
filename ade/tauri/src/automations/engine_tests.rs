@@ -52,7 +52,7 @@ impl Host for FakeHost {
         Ok(Launched { session, queued })
     }
 
-    fn stop(&self, session: &str) -> Result<(), String> {
+    fn stop(&self, _run: &str, session: &str) -> Result<(), String> {
         self.stopped.lock().unwrap().push(session.into());
         Ok(())
     }
@@ -763,6 +763,34 @@ fn a_moved_run_happens_once_and_the_schedule_goes_on() {
 }
 
 #[test]
+fn a_run_moved_forward_does_not_happen_again_at_its_old_time_and_an_interval_keeps_its_beat() {
+    let lab = Lab::new("postpone-early");
+    let hour = 60 * MINUTE;
+    let daily = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", Trigger::Cron { cron: "0 9 * * *".into() }) }, T0);
+    let often = lab.save(draft("Watch", Trigger::Interval { every_ms: 2 * hour }), T0);
+    lab.engine.postpone(&daily.id, T0 + 8 * hour, T0).unwrap();
+    lab.engine.postpone(&often.id, T0 + 3 * hour, T0).unwrap();
+    let of = |id: &str| lab.engine.upcoming(T0 + 34 * hour).into_iter().filter(|run| run.task == id).map(|run| (run.at - T0) / hour).take(3).collect::<Vec<_>>();
+    assert_eq!((of(&daily.id), of(&often.id)), (vec![8, 33], vec![3, 4, 6]));
+    lab.tick(T0 + 3 * hour);
+    assert_eq!(lab.task(&often.id).unwrap().next_run_at, Some(T0 + 4 * hour));
+    lab.tick(T0 + 8 * hour);
+    assert_eq!(lab.task(&daily.id).unwrap().next_run_at, Some(T0 + 33 * hour), "tomorrow, not an hour later");
+}
+
+#[test]
+fn a_run_that_ends_while_it_is_being_started_is_not_left_running() {
+    let lab = Lab::new("early-end");
+    lab.save(draft("Report", every(10)), T0);
+    lab.engine.collect(T0 + 10 * MINUTE).unwrap();
+    let run = lab.runs()[0].id.clone();
+    assert!(!lab.engine.takes_end(&run, &ended(&run, false, Some("refused"))), "kept until the start is written");
+    lab.tick(T0 + 10 * MINUTE);
+    assert_eq!((lab.runs()[0].status, lab.runs()[0].error.as_deref()), (RunStatus::Failed, Some("refused")));
+    assert!(!lab.engine.takes_end("no-run", &ended("no-run", true, None)));
+}
+
+#[test]
 fn a_skipped_run_leaves_a_note_and_does_not_start() {
     let mut lab = Lab::new("skip-next");
     let daily = Trigger::Cron { cron: "0 9 * * *".into() };
@@ -774,7 +802,8 @@ fn a_skipped_run_leaves_a_note_and_does_not_start() {
     lab.reopen();
     lab.tick(nine + MINUTE);
     assert!(lab.host.launches().is_empty());
-    assert!(lab.runs().iter().all(|run| run.status == RunStatus::Skipped && run.error.as_deref() == Some("Skipped by you.")));
+    let noted: Vec<_> = lab.runs().iter().map(|run| (run.task.clone(), run.status, run.error.clone())).collect();
+    assert_eq!(noted, [&task.id, &once.id].map(|id| (id.clone(), RunStatus::Skipped, Some("Skipped by you.".to_string()))));
     assert_eq!((lab.task(&task.id).unwrap().next_run_at, lab.task(&once.id).unwrap().task.enabled), (Some(nine + 24 * 60 * MINUTE), false));
 }
 

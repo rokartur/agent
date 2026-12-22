@@ -275,6 +275,9 @@ pub struct Job {
     pub links: Vec<Link>,
     /// The user's session the job is about: it works in that session's folder, may read it, and its report shows there.
     pub about: String,
+    /// The sessions it may read whatever else its bot sees: those the user linked in its text, and the one another bot
+    /// began it in.
+    pub reads: Vec<String>,
     /// The folder it works in; empty for the bot's own.
     pub project: String,
     /// It gets a worktree of that folder's repository.
@@ -442,6 +445,36 @@ pub enum Progress {
 }
 
 pub fn progress(records: &[Record], from: u64) -> Progress {
+    followed(records, from).0
+}
+
+/// What the turns from record `from` on used up, one that was cut off included.
+pub fn used(records: &[Record], from: u64) -> Used {
+    followed(records, from).1
+}
+
+/// The record from `from` on that sent `text`: a turn the user started meanwhile is not the job's.
+pub fn delivered(records: &[Record], from: u64, text: &str) -> Option<u64> {
+    // A record keeps a very long text cut.
+    let Event::User { text, .. } = crate::event::bound(Event::User { text: text.into(), attachments: Vec::new() }) else { return None };
+    records.iter().find(|record| record.seq >= from && matches!(&record.event, Event::User { text: sent, .. } if *sent == text)).map(|record| record.seq)
+}
+
+/// The sessions `text` links to, as `ade://session/<id>`.
+pub fn linked(text: &str) -> Vec<String> {
+    let id = |rest: &str| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect::<String>();
+    let mut ids: Vec<String> = text.split("ade://session/").skip(1).map(id).filter(|id| !id.is_empty()).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Whether two names are one to a mention, which is read without regard to case.
+fn same_name(one: &str, other: &str) -> bool {
+    one.to_lowercase() == other.to_lowercase()
+}
+
+fn followed(records: &[Record], from: u64) -> (Progress, Used) {
     let mut now = Progress::Unsent;
     let (mut open, mut report, mut error, mut used): (Vec<&Value>, String, String, Used) = (Vec::new(), String::new(), String::new(), Used::default());
     // An agent says what the session cost so far, and may count from zero again after a restart.
@@ -486,7 +519,7 @@ pub fn progress(records: &[Record], from: u64) -> Progress {
             _ => {}
         }
     }
-    if now == Progress::Working && !open.is_empty() { Progress::Waiting } else { now }
+    (if now == Progress::Working && !open.is_empty() { Progress::Waiting } else { now }, used)
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -535,16 +568,13 @@ impl Bots {
         if bot.instructions.chars().count() > MAX_TEXT {
             return Err(format!("Instructions take at most {MAX_TEXT} characters."));
         }
-        if self.bots.iter().any(|other| other.id != bot.id && other.name.eq_ignore_ascii_case(&bot.name)) {
+        if self.bots.iter().any(|other| other.id != bot.id && same_name(&other.name, &bot.name)) {
             return Err(format!("There is already a bot named {}. A mention must reach one bot.", bot.name));
         }
         if let Some(gone) = bot.team.iter().find(|member| **member == bot.id || self.bot(member).is_err()) {
             return Err(format!("{gone} cannot be on this team."));
         }
-        let same = |other: &Computer| !bot.computer.device.is_empty() && (&other.host, &other.device) == (&bot.computer.host, &bot.computer.device);
-        if let Some(other) = self.bots.iter().find(|other| other.id != bot.id && other.state != BotState::Archived && same(&other.computer)) {
-            return Err(format!("{} already works on this device. Every bot has a device of its own.", other.name));
-        }
+        self.own_device(&bot)?;
         bot.updated = now;
         match self.bots.iter_mut().find(|saved| saved.id == bot.id) {
             Some(saved) => *saved = bot,
@@ -553,14 +583,31 @@ impl Bots {
         Ok(())
     }
 
+    fn own_device(&self, bot: &Bot) -> Result<(), String> {
+        let same = |other: &Computer| !bot.computer.device.is_empty() && (&other.host, &other.device) == (&bot.computer.host, &bot.computer.device);
+        match self.bots.iter().find(|other| other.id != bot.id && other.state != BotState::Archived && same(&other.computer)) {
+            Some(other) => Err(format!("{} already works on this device. Every bot has a device of its own.", other.name)),
+            None => Ok(()),
+        }
+    }
+
+    /// `base`, or `base` with a number behind it, that no bot has and that is not too long for one.
+    pub(crate) fn free_name(&self, base: &str, suffix: &str) -> String {
+        (1..)
+            .map(|n| {
+                let end = if n == 1 { suffix.to_string() } else { format!("{suffix} {n}") };
+                let start: String = base.chars().take(MAX_NAME - end.chars().count()).collect();
+                format!("{}{end}", start.trim_end())
+            })
+            .find(|name| !self.bots.iter().any(|bot| same_name(&bot.name, name)))
+            .expect("one of endless names is free")
+    }
+
     /// A copy with the profile and its own memories, without the account, the permission mode and any access until the user
     /// grants them.
     pub fn clone_bot(&mut self, id: &str, new_id: &str, now: u64) -> Result<(), String> {
         let from = self.bot(id)?.clone();
-        let name = (1..)
-            .map(|n| if n == 1 { format!("{} copy", from.name) } else { format!("{} copy {n}", from.name) })
-            .find(|name| !self.bots.iter().any(|bot| bot.name.eq_ignore_ascii_case(name)))
-            .expect("one of endless names is free");
+        let name = self.free_name(&from.name, " copy");
         let copy =
             Bot { id: new_id.into(), name, account: String::new(), access: Access::None, mode: String::new(), computer: Computer::default(), state: BotState::Active, extra: Map::new(), ..from };
         self.save(copy, now)?;
@@ -574,6 +621,11 @@ impl Bots {
 
     /// Pausing or archiving keeps the bot's sessions, memories and jobs, and cancels the jobs that did not start.
     pub fn set_state(&mut self, id: &str, state: BotState, now: u64) -> Result<(), String> {
+        let bot = self.bot(id)?;
+        if bot.state == BotState::Archived && state != BotState::Archived {
+            // Another bot may have been given its device meanwhile.
+            self.own_device(bot)?;
+        }
         let bot = self.bot_mut(id)?;
         (bot.state, bot.updated) = (state, now);
         if state != BotState::Archived {
@@ -685,8 +737,12 @@ impl Bots {
             return Err("Choose the project this memory is for.".into());
         }
         match self.memories.iter_mut().find(|saved| saved.id == memory.id) {
+            Some(saved) if saved.bot != memory.bot => return Err("This memory belongs to another bot.".into()),
             Some(saved) => {
                 (saved.scope, saved.project, saved.proposed) = (memory.scope, memory.project, None);
+                if !memory.title.trim().is_empty() {
+                    saved.title = memory.title;
+                }
                 saved.versions.push(version);
             }
             None => self.memories.push(Memory { versions: vec![version], proposed: None, ..memory }),
@@ -904,9 +960,11 @@ impl Bots {
         Ok(())
     }
 
-    /// The session's records show what was sent.
-    pub fn sent(&mut self, id: &str) -> Result<(), String> {
-        self.job_mut(id)?.next.clear();
+    /// The session's record `seq` is what was sent; the job is the records from there on.
+    pub fn sent(&mut self, id: &str, seq: u64) -> Result<(), String> {
+        let job = self.job_mut(id)?;
+        job.next.clear();
+        job.seq = seq;
         Ok(())
     }
 
@@ -915,10 +973,10 @@ impl Bots {
         self.jobs.iter().rev().find(|job| job.session == session && !job.state.ended())
     }
 
-    /// Whether the user asked the bot that works in `session` about session `other`: it may read that one then, whatever
-    /// else it may see.
+    /// Whether the user asked the bot that works in `session` about session `other`, linked it there, or handed over work
+    /// begun in it: it may read that one then, whatever else it may see.
     pub fn asked_about(&self, session: &str, other: &str) -> bool {
-        !other.is_empty() && self.jobs.iter().any(|job| job.session == session && job.about == other)
+        !other.is_empty() && self.jobs.iter().any(|job| job.session == session && (job.about == other || job.reads.iter().any(|read| read == other)))
     }
 
     /// Whether `bot` may read `session`, which belongs to `owner`: its own, one it handed on, or one of no bot.
@@ -1038,9 +1096,11 @@ impl Bots {
         Ok(())
     }
 
-    /// A restart cut the job's turn: it goes on, or fails once that happened `MAX_RESUMES` times.
-    pub fn cut(&mut self, id: &str, text: &str, seq: u64, now: u64) -> Result<(), String> {
+    /// A restart cut the job's turn: it goes on, or fails once that happened `MAX_RESUMES` times. What the cut turn used
+    /// up counts either way.
+    pub fn cut(&mut self, id: &str, text: &str, seq: u64, used: impl Into<Used>, now: u64) -> Result<(), String> {
         let job = self.job_mut(id)?;
+        job.add(used.into());
         if job.resumed >= MAX_RESUMES {
             end(job, JobState::Failed, "Agent closed during this job several times. Resume it when you are ready.", now);
             return Ok(());
@@ -1079,6 +1139,7 @@ impl Bots {
         if from.is_empty() {
             return Ok(None);
         }
+        job.reads.push(from.clone());
         job.prompt = format!("{}\n\nAnother bot began this in ade://session/{from}. Go on from there; do not repeat what is done.", job.prompt);
         job.state = JobState::Queued;
         Ok(Some(from))
@@ -1205,13 +1266,14 @@ impl Bots {
             asked.push(first.ok_or("No bot of this conversation is active.")?.clone());
         }
         let (id, text) = (message.id.clone(), message.text.clone());
+        let reads = linked(&text);
         self.rooms[at].messages.push(message);
         for bot in asked {
             let prompt = self.room_prompt(at, &bot);
             // The bot goes on where it was in this conversation.
             let session = self.jobs.iter().rev().find(|job| job.room == room && job.bot == bot).map(|job| job.session.clone()).unwrap_or_default();
             let title = text.lines().next().unwrap_or_default().chars().take(80).collect();
-            self.add_job(Job { id: format!("{id}-{bot}"), bot, title, prompt, session, room: room.into(), ..Job::default() }, now)?;
+            self.add_job(Job { id: format!("{id}-{bot}"), bot, title, prompt, session, reads: reads.clone(), room: room.into(), ..Job::default() }, now)?;
         }
         Ok(())
     }
@@ -1611,10 +1673,10 @@ mod tests {
         assert!(bots.add_job(job("j", "ana", ""), 1).is_err(), "the same event again starts nothing");
         bots.started("j", "s", 0, 1).unwrap();
         for _ in 0..MAX_RESUMES {
-            bots.cut("j", "go on", 5, 2).unwrap();
+            bots.cut("j", "go on", 5, 0, 2).unwrap();
             assert_eq!((bots.job("j").unwrap().state, bots.job("j").unwrap().next.as_str()), (JobState::Working, "go on"));
         }
-        bots.cut("j", "go on", 5, 2).unwrap();
+        bots.cut("j", "go on", 5, 0, 2).unwrap();
         assert_eq!(bots.job("j").unwrap().state, JobState::Failed);
         bots.resume("j", "again", 9, 3).unwrap();
         let resumed = bots.job("j").unwrap();
@@ -1757,5 +1819,78 @@ mod tests {
         bots.clone_bot("dan", "d2", 2).unwrap();
         let copy = bots.bot("d2").unwrap();
         assert_eq!((copy.mode.as_str(), copy.effort.as_str()), ("", "high"));
+    }
+
+    #[test]
+    fn names_that_a_mention_cannot_tell_apart_are_one_and_a_copy_of_a_long_one_fits() {
+        let mut bots = team();
+        bots.save(Bot { name: "Żuk".into(), ..bot("z") }, 1).unwrap();
+        assert!(bots.save(Bot { name: "żuk".into(), ..bot("y") }, 1).is_err());
+        bots.save(Bot { name: "n".repeat(MAX_NAME), ..bot("dan") }, 1).unwrap();
+        for id in ["d2", "d3"] {
+            bots.clone_bot("dan", id, 2).unwrap();
+            assert_eq!(bots.bot(id).unwrap().name.chars().count(), MAX_NAME);
+        }
+    }
+
+    #[test]
+    fn a_restored_bot_does_not_share_the_device_another_one_got_meanwhile() {
+        let mut bots = team();
+        let computer = Computer { device: "D1".into(), ..Computer::default() };
+        bots.save(Bot { computer: computer.clone(), ..bot("ana") }, 1).unwrap();
+        bots.set_state("ana", BotState::Archived, 2).unwrap();
+        bots.save(Bot { computer, ..bot("cy") }, 3).unwrap();
+        assert!(bots.set_state("ana", BotState::Active, 4).unwrap_err().contains("already works on this device"));
+        bots.set_state("cy", BotState::Archived, 5).unwrap();
+        bots.set_state("ana", BotState::Active, 6).unwrap();
+    }
+
+    #[test]
+    fn an_edited_procedure_takes_its_new_title_and_stays_with_its_bot() {
+        let mut bots = team();
+        let procedure = Memory { kind: Kind::Procedure, title: "Tag".into(), ..memory("p", "ana", Scope::Private) };
+        bots.remember(procedure.clone(), says("1. Tag", "1")).unwrap();
+        bots.remember(Memory { title: "Release".into(), ..procedure.clone() }, says("1. Tag", "2")).unwrap();
+        assert_eq!(bots.memories[0].title, "Release");
+        assert!(bots.remember(Memory { bot: "dan".into(), ..procedure }, says("x", "3")).is_err());
+    }
+
+    #[test]
+    fn a_turn_that_was_cut_off_still_counts_what_it_cost() {
+        let mut bots = team();
+        bots.add_job(job("j", "ana", ""), 1).unwrap();
+        bots.started("j", "s", 0, 1).unwrap();
+        let record = |seq, event| Record { seq, at: 0, event };
+        let usage = Event::Usage { used: 0, size: 0, cost: Some(0.5) };
+        let records = [record(0, Event::User { text: "do it".into(), attachments: vec![] }), record(1, usage)];
+        assert_eq!(used(&records, 0).cost, 0.5);
+        bots.cut("j", "go on", 2, used(&records, 0), 2).unwrap();
+        assert_eq!(bots.job("j").unwrap().cost, 0.5);
+    }
+
+    #[test]
+    fn a_turn_the_user_started_is_not_the_jobs_own_message() {
+        let user = |seq, text: &str| Record { seq, at: 0, event: Event::User { text: text.into(), attachments: vec![] } };
+        let records = [user(1, "do it"), user(4, "hello"), user(7, "do it")];
+        assert_eq!((delivered(&records, 2, "do it"), delivered(&records, 5, "hello")), (Some(7), None));
+        let mut bots = team();
+        bots.add_job(job("j", "ana", ""), 1).unwrap();
+        bots.started("j", "s", 2, 1).unwrap();
+        bots.sent("j", 7).unwrap();
+        assert_eq!((bots.job("j").unwrap().next.as_str(), bots.job("j").unwrap().seq), ("", 7));
+    }
+
+    #[test]
+    fn a_bot_that_takes_over_and_one_the_user_linked_a_session_for_may_read_it() {
+        assert_eq!(linked("see ade://session/a-1, (ade://session/b) and ade://session/a-1"), ["a-1", "b"]);
+        let mut bots = team();
+        bots.add_job(job("j", "ana", ""), 1).unwrap();
+        bots.started("j", "s-ana", 0, 1).unwrap();
+        bots.hand_over("j", "cy", 2).unwrap();
+        bots.started("j", "s-cy", 0, 3).unwrap();
+        assert!(bots.asked_about("s-cy", "s-ana") && !bots.asked_about("s-ana", "s-cy"));
+        bots.save_room(Room { id: "r".into(), name: "Room".into(), members: vec!["dan".into()], ..Room::default() }, 4).unwrap();
+        bots.post("r", Message { id: "m".into(), text: "Look at ade://session/mine".into(), ..Message::default() }, 5).unwrap();
+        assert_eq!(bots.job("m-dan").unwrap().reads, ["mine"]);
     }
 }

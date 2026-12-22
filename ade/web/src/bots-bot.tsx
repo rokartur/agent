@@ -197,7 +197,7 @@ function Jobs({ bot, view, now, openSession, acts }: PageProps & { bot: Bot }) {
           onSubmit={(event) => {
             event.preventDefault();
             const job: Job = { ...NEW_JOB, bot: bot.id, prompt, worktree, no_merge: noMerge };
-            void acts.change({ type: "start", job }, "Queued.").then((made) => made && setPrompt(""));
+            void acts.change({ type: "start", job, attachments: [] }, "Queued.").then((made) => made && setPrompt(""));
           }}
         >
           <Textarea

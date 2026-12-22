@@ -296,10 +296,23 @@ const isUnread = (row: Row, infos: ReadonlyMap<string, SessionView>) =>
   row.status === "needs_you" || (infos.get(row.id)?.unread ?? row.status === "done");
 
 /** The sessions with something new. The open one stays: reading it must not take it from under the pointer. */
-function unreadGroups(groups: SidebarGroup[], infos: SessionView[], current: string | undefined): SidebarGroup[] {
+export function unreadGroups(
+  groups: SidebarGroup[],
+  infos: SessionView[],
+  current: string | undefined,
+): SidebarGroup[] {
   const byId = new Map(infos.map((info) => [info.id, info]));
   return groups
-    .map((group) => ({ ...group, rows: group.rows.filter((row) => row.id === current || isUnread(row, byId)) }))
+    .map((group) => {
+      // A nested row belongs to the last row before it that is not. Without that one it stands by itself.
+      let parent = false;
+      const rows = group.rows.flatMap((row) => {
+        const kept = row.id === current || isUnread(row, byId);
+        if (!row.nested) parent = kept;
+        return kept ? [row.nested && !parent ? { ...row, nested: false } : row] : [];
+      });
+      return { ...group, rows };
+    })
     .filter((group) => group.rows.length > 0);
 }
 
@@ -327,12 +340,19 @@ export function Sidebar(props: Props) {
   const byProject = !!view.by_project;
   const [onlyNew, setOnlyNew] = useState(false);
   const unread = botsOn && onlyNew;
+  const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
+  const hiddenProjects = useMemo(
+    () => new Set(view.show_hidden ? [] : folders.data?.flatMap((project) => (project.hidden ? [project.path] : []))),
+    [folders.data, view.show_hidden],
+  );
   const bots = useBotsInList({
     enabled: botsOn,
     place: props.botPlace ?? null,
     go: (place) => props.openBots?.(place),
     openSession: (id) => openRow(id),
     unread,
+    query: view.query ?? "",
+    hidden: hiddenProjects,
   });
   const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
   // An archived bot has no row, so its sessions keep theirs.
@@ -343,7 +363,6 @@ export function Sidebar(props: Props) {
   const named = botsNamed(bots.view?.bots, view.query);
   const asked = coreView(named.length ? { ...view, bots: named } : view, prefs.boring);
   const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
-  const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
   // T3 Code's environment label: a local thread names this machine.
   const machine = useQuery({ queryKey: ["device-name"], queryFn: deviceName, staleTime: Infinity }).data ?? null;
   const [now, setNow] = useNow(60_000);
@@ -1050,7 +1069,10 @@ export function Sidebar(props: Props) {
               });
             case "hide-project":
             case "show-project":
-              return void run(() => setProject(project, { hidden: choice === "hide-project" }));
+              return void run(async () => {
+                await setProject(project, { hidden: choice === "hide-project" });
+                await client.invalidateQueries({ queryKey: ["projects"] });
+              });
             case "project-settings":
               return openProjectSettings(project);
           }
@@ -1563,7 +1585,7 @@ export function Sidebar(props: Props) {
         mode={byProject ? "folders" : "inbox"}
         prefs={prefs}
         // A bots' page covers the thread that is open under it.
-        current={props.botPlace ? undefined : current}
+        current={botsOn && props.botPlace ? undefined : current}
         picked={picked}
         now={now}
         presets={presets}

@@ -11,7 +11,7 @@ import { Empty, type Acts } from "./bots-parts";
 const DevicePanel = lazy(async () => ({ default: (await import("./device-panel")).DevicePanel }));
 /** Where Rust puts a tab nobody looks at (`BrowserBounds::beside`). */
 export const BESIDE = { x: -10_000, y: 0, width: 1280, height: 800 };
-const OVER = '[role="dialog"], [role="menu"], [role="listbox"], [data-slot$="popup"]';
+const OVER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot$="popup"]';
 
 export function BotComputer({ bot, acts }: { bot: Bot; acts: Acts }) {
   const client = useQueryClient();

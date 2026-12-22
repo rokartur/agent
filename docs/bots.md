@@ -2,7 +2,7 @@
 
 A bot is a lasting profile: a name, a role, instructions, memory, tools and access of its own. It can hold many conversations and jobs, with or without a project. Ordinary sessions work as before.
 
-Turn bots on in **Settings → Labs → Bots**. Turning them off hides the panel and keeps every bot, session and pin.
+Turn bots on in **Settings → Labs → Bots**. Turning them off hides the panel and keeps every bot, session and pin. Routines that are switched on still run; pause them, or turn on **Read-only bots**, to stop them.
 
 ## The sidebar
 
@@ -50,7 +50,7 @@ Active work says why a job waits.
 
 - **Clone without credentials** copies a profile without its account, access and permission mode.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
-- **Read-only bots** in Settings → Labs stops all bots from starting work or changing anything, by tool or by button.
+- **Read-only bots** in Settings → Labs stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
 
 Bots run on agents that speak ACP on this computer. The default is Agent's own CLI, `agent acp`.
 

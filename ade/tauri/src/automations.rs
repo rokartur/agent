@@ -122,14 +122,20 @@ impl Automations {
 
     /// A bot's job that is the run `run` ended. Any other job's id names no run and changes nothing.
     pub(crate) fn job_ended(&self, app: &AppHandle, run: &str, replied: bool, error: Option<String>) {
-        if self.run_open(run) {
-            self.report(app, SessionEvent::TurnEnded { run: run.into(), replied, error });
+        let ended = SessionEvent::TurnEnded { run: run.into(), replied, error };
+        if self.inner.engine.takes_end(run, &ended) {
+            self.report(app, ended);
         }
     }
 
     /// The task as it is now.
     pub(crate) fn task(&self, id: &str) -> Option<model::Task> {
         self.inner.engine.task(id)
+    }
+
+    /// The task of `bot` that was made from `source`.
+    pub(crate) fn task_from(&self, source: &str, bot: &str) -> Option<model::Task> {
+        self.inner.engine.task_from(source, bot)
     }
 
     /// Makes or changes a task for a bot's routine.

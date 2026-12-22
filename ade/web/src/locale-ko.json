@@ -76,7 +76,7 @@
   "Bots": "봇",
   "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.": "사이드바에 봇과 팀을 받은 편지함, 진행 중인 작업, 캘린더와 함께 표시합니다. 꺼도 모든 봇, 세션, 고정 항목이 유지됩니다.",
   "Read-only bots": "읽기 전용 봇",
-  "Bots start no work and change nothing until you turn this off.": "끌 때까지 봇이 작업을 시작하거나 아무것도 변경하지 않습니다.",
+  "Bots start nothing new until you turn this off. Work that already runs goes on.": "끌 때까지 봇이 새 작업을 시작하지 않습니다. 이미 진행 중인 작업은 계속됩니다.",
   "Import from Grok Bot": "Grok Bot에서 가져오기",
   "Bring a bot over with its conversations, memory and routines.": "봇을 대화, 메모리, 루틴과 함께 가져옵니다.",
   "Import": "가져오기",

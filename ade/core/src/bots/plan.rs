@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::analysis::{Analysis, FindingKind, Origin, Phase, Standing};
-use super::import::{Completeness, Conversation, Package, Text, merge};
+use super::import::{Completeness, Conversation, Package, Text, join};
 use super::routines::{Routine, Status};
 use super::{Access, Bot, BotState, Bots, Kind, Memory, Source, Version};
 use crate::store::{read_json, write_json};
@@ -65,7 +65,7 @@ pub struct Applied {
 #[serde(default)]
 pub struct Placed {
     pub task: String,
-    /// The task's text as the import wrote it: another one now is the user's.
+    /// The task with all its settings as the import wrote it: another one now is the user's.
     pub wrote: String,
     /// The routine's text it was made from.
     pub from: String,
@@ -189,13 +189,7 @@ pub fn all(root: &Path) -> Vec<Import> {
 pub fn take(import: &mut Import, history: &mut Vec<Conversation>, package: &Package, chosen: &[String], now: u64) -> usize {
     let mut added = 0;
     for conversation in package.conversations.iter().filter(|conversation| chosen.contains(&conversation.id)) {
-        match history.iter_mut().find(|known| known.id == conversation.id) {
-            Some(known) => added += merge(known, conversation),
-            None => {
-                added += conversation.messages.len();
-                history.push(conversation.clone());
-            }
-        }
+        added += join(history, conversation.clone());
     }
     let set = |slot: &mut String, new: &str| {
         if !new.is_empty() {
@@ -217,10 +211,10 @@ pub fn take(import: &mut Import, history: &mut Vec<Conversation>, package: &Pack
             None => import.skills.push(skill.clone()),
         }
     }
-    for routine in &package.routines {
-        match import.routines.iter_mut().find(|known| known.id == routine.id && known.name == routine.name) {
-            Some(known) => *known = routine.clone(),
-            None => import.routines.push(routine.clone()),
+    for routine in identified(&package.routines) {
+        match import.routines.iter_mut().find(|known| known.id == routine.id) {
+            Some(known) => *known = routine,
+            None => import.routines.push(routine),
         }
     }
     import.skipped.clone_from(&package.skipped);
@@ -231,12 +225,25 @@ pub fn take(import: &mut Import, history: &mut Vec<Conversation>, package: &Pack
     added
 }
 
+/// The routines of a package, each with an id of its own that is the same when the package is read again. A source may
+/// give none.
+fn identified(routines: &[Routine]) -> Vec<Routine> {
+    let mut made: Vec<Routine> = Vec::new();
+    for routine in routines {
+        let slug: String = routine.name.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+        let base = if routine.id.is_empty() { format!("named-{slug}") } else { routine.id.clone() };
+        let id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !made.iter().any(|other| other.id == *id)).expect("one of endless ids is free");
+        made.push(Routine { id, ..routine.clone() });
+    }
+    made
+}
+
 impl Import {
     /// The source's setup first; what the conversations say fills what it leaves open.
     pub fn all_routines(&self) -> Vec<Routine> {
         let mut all = self.routines.clone();
         for told in &self.analysis.routines {
-            match all.iter_mut().find(|routine| routine.name.eq_ignore_ascii_case(&told.name)) {
+            match all.iter_mut().find(|routine| routine.id == told.id || routine.name.eq_ignore_ascii_case(&told.name)) {
                 Some(routine) => {
                     let fill = |slot: &mut String, new: &str| {
                         if slot.is_empty() {
@@ -254,6 +261,7 @@ impl Import {
                         }
                     }
                     routine.sources.clone_from(&told.sources);
+                    routine.conversation.clone_from(&told.conversation);
                 }
                 None => all.push(told.clone()),
             }
@@ -269,8 +277,8 @@ impl Import {
     }
 
     /// What applying it to `bot` would change; `None` for a new one. `tasks` are the texts of this import's scheduled
-    /// tasks as they are now, by routine.
-    pub fn plan(&self, bots: &Bots, bot: Option<&str>, tasks: &HashMap<String, String>) -> Result<Vec<Item>, String> {
+    /// tasks as they are now, by routine, and whether the user changed them.
+    pub fn plan(&self, bots: &Bots, bot: Option<&str>, tasks: &HashMap<String, (String, bool)>) -> Result<Vec<Item>, String> {
         let bot = bot.map(|id| bots.bot(id)).transpose()?;
         let mut items = Vec::new();
         let applied = self.applied.as_ref().filter(|applied| !applied.undone);
@@ -381,17 +389,15 @@ impl Import {
                 None => (Change::Add, String::new()),
                 Some(placed) => match tasks.get(&routine.id) {
                     None => (Change::Conflict, String::new()),
-                    Some(now) if *now == placed.wrote && placed.from == routine.text() => (Change::Same, now.clone()),
-                    Some(now) if *now == placed.wrote => (Change::Update, now.clone()),
-                    Some(now) => (Change::Conflict, now.clone()),
+                    Some((now, true)) => (Change::Conflict, now.clone()),
+                    Some((now, false)) if placed.from == routine.text() => (Change::Same, now.clone()),
+                    Some((now, false)) => (Change::Update, now.clone()),
                 },
             };
             let mut why = routine.why.join(" ");
             if change == Change::Conflict {
                 why = format!("You changed or deleted this routine here. {why}");
             }
-            let conversation =
-                self.analysis.read.iter().find(|(_, read)| routine.sources.first().is_some_and(|id| read.contains(id))).map(|(id, _)| id.trim_start_matches("check:").to_string()).unwrap_or_default();
             items.push(Item {
                 id: format!("routine:{}", routine.id),
                 section: Section::Routine,
@@ -399,7 +405,7 @@ impl Import {
                 title: routine.name.clone(),
                 old,
                 new,
-                source: Source { conversation, message: routine.sources.first().cloned().unwrap_or_default(), ..Source::default() },
+                source: Source { conversation: routine.conversation.clone(), message: routine.sources.first().cloned().unwrap_or_default(), ..Source::default() },
                 why,
                 chosen: matches!(change, Change::Add | Change::Update) && routine.status == Status::Restored,
             });
@@ -462,11 +468,7 @@ impl Import {
         let made = bots.bot(bot).is_err();
         if made {
             let base = if self.name.trim().is_empty() { "Imported bot" } else { self.name.trim() };
-            let base: String = base.chars().take(50).collect();
-            let name = (1..)
-                .map(|n| if n == 1 { base.clone() } else { format!("{base} {n}") })
-                .find(|name| !bots.bots.iter().any(|other| other.name.eq_ignore_ascii_case(name)))
-                .expect("one of endless names is free");
+            let name = bots.free_name(base, "");
             let avatar = bot.bytes().fold(7u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(u32::from(byte)));
             bots.save(Bot { id: bot.into(), name, avatar, access: Access::None, ..Bot::default() }, now)?;
         }
@@ -487,6 +489,10 @@ impl Import {
         }
         bots.save(profile, now)?;
         let wanted = self.wanted();
+        // What an import that was undone left with another bot stays that bot's, under an id of its own.
+        for left in bots.memories.iter_mut().filter(|saved| saved.import == self.id && saved.bot != bot) {
+            left.id = format!("{}-{}", left.id, left.bot);
+        }
         for memory in wanted.iter().filter(|memory| picked(&memory.id)) {
             let version = Version { at: now, ..memory.versions[0].clone() };
             if bots.memories.iter().any(|saved| saved.id == memory.id && saved.current().is_some_and(|current| current.text == version.text)) {
@@ -608,7 +614,7 @@ mod tests {
         items.iter().filter(|item| item.chosen).map(|item| item.id.clone()).collect()
     }
 
-    fn none() -> HashMap<String, String> {
+    fn none() -> HashMap<String, (String, bool)> {
         HashMap::new()
     }
 
@@ -640,7 +646,7 @@ mod tests {
         for routine in &routines {
             import.applied.as_mut().unwrap().tasks.insert(routine.id.clone(), Placed { task: format!("t-{}", routine.id), wrote: routine.text(), from: routine.text() });
         }
-        let mut tasks: HashMap<String, String> = routines.iter().map(|routine| (routine.id.clone(), routine.text())).collect();
+        let mut tasks: HashMap<String, (String, bool)> = routines.iter().map(|routine| (routine.id.clone(), (routine.text(), false))).collect();
         let again = import.plan(&bots, Some("b1"), &tasks).unwrap();
         assert!(chosen(&again).is_empty(), "{again:#?}");
         let friday = bots.memories.iter().find(|memory| memory.current().unwrap().text.contains("Friday")).unwrap().clone();
@@ -648,7 +654,7 @@ mod tests {
         let mut profile = bots.bot("b1").unwrap().clone();
         profile.instructions = "Mine.".into();
         bots.save(profile, 6).unwrap();
-        tasks.insert(routines[0].id.clone(), "changed by hand".into());
+        tasks.insert(routines[0].id.clone(), ("changed by hand".into(), true));
         let again = import.plan(&bots, Some("b1"), &tasks).unwrap();
         let conflicts: Vec<_> = again.iter().filter(|item| item.change == Change::Conflict).map(|item| item.id.clone()).collect();
         assert_eq!(conflicts, ["instructions".to_string(), friday.id.clone(), format!("routine:{}", routines[0].id)]);
@@ -656,6 +662,30 @@ mod tests {
         import.apply(&mut bots, "b1", &chosen(&again), 7).unwrap();
         assert_eq!((bots.memories.len(), bots.bot("b1").unwrap().instructions.as_str()), (count, "Mine."));
         assert!(bots.brief("b1", "").unwrap().contains("Thursday"));
+    }
+
+    #[test]
+    fn an_undone_import_goes_to_another_bot_and_leaves_the_first_one_alone() {
+        let (mut import, _) = imported();
+        let mut bots = Bots::default();
+        let picked = chosen(&import.plan(&bots, None, &none()).unwrap());
+        import.apply(&mut bots, "b1", &picked, 5).unwrap();
+        import.undo(&mut bots, 6).unwrap();
+        let picked = chosen(&import.plan(&bots, None, &none()).unwrap());
+        import.apply(&mut bots, "b2", &picked, 7).unwrap();
+        assert!(bots.brief("b2", "").unwrap().contains("every Friday") && !bots.brief("b1", "").unwrap().contains("every Friday"));
+        assert!(bots.memories.iter().any(|memory| memory.bot == "b1" && memory.versions.len() > 1), "the first bot keeps its history");
+    }
+
+    #[test]
+    fn routines_without_an_id_stay_apart() {
+        let routine = |id: &str, name: &str| Routine { id: id.into(), name: name.into(), ..Routine::default() };
+        let package = Package { routines: vec![routine("", "Digest"), routine("", "Report"), routine("", "Digest"), routine("x", "One"), routine("x", "Two")], ..Package::default() };
+        let mut import = Import::default();
+        take(&mut import, &mut Vec::new(), &package, &[], 1);
+        take(&mut import, &mut Vec::new(), &package, &[], 2);
+        let ids: Vec<&str> = import.routines.iter().map(|routine| routine.id.as_str()).collect();
+        assert_eq!(ids, ["named-digest", "named-report", "named-digest-2", "x", "x-2"]);
     }
 
     #[test]

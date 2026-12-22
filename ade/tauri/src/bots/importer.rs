@@ -29,6 +29,35 @@ const AGAIN: Duration = Duration::from_secs(5);
 const SHOWN_RUNS: usize = 5;
 /// The largest archive that is unpacked.
 const MAX_ARCHIVE: u64 = 4 << 30;
+/// What may come out of an archive, and how long that may take: a small file can hold endless zeros.
+const ROOM: Room = Room { bytes: 8 << 30, files: 20_000, time: Duration::from_secs(900) };
+
+struct Room {
+    bytes: u64,
+    files: usize,
+    time: Duration,
+}
+
+impl Room {
+    /// Why what `folder` holds after `since` is too much.
+    fn exceeded(&self, folder: &Path, since: std::time::Instant) -> Option<String> {
+        let (mut bytes, mut files, mut folders) = (0, 0, vec![folder.to_path_buf()]);
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                files += 1;
+                match entry.metadata() {
+                    Ok(meta) if meta.is_dir() => folders.push(entry.path()),
+                    Ok(meta) => bytes += meta.len(),
+                    Err(_) => {}
+                }
+            }
+        }
+        if bytes > self.bytes || files > self.files {
+            return Some(format!("it unpacks to more than {} GB or {} files", self.bytes >> 30, self.files));
+        }
+        (since.elapsed() > self.time).then(|| "it takes too long".into())
+    }
+}
 
 /// A bot found in what the user chose, before anything is taken.
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
@@ -54,7 +83,7 @@ fn packages(root: &Path, path: &str) -> Result<(Vec<Package>, Option<Unpacked>),
     if !path.is_file() || !path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("zip")) {
         return Ok((import::read(path)?, None));
     }
-    let unpacked = unpack(root, path)?;
+    let unpacked = unpack(root, path, &ROOM)?;
     Ok((import::read(&unpacked.0)?, Some(unpacked)))
 }
 
@@ -70,7 +99,7 @@ impl Drop for Unpacked {
 }
 
 /// Unpacks with the system's own tool. Both refuse names that lead out of the folder; `import::walk` follows no link.
-fn unpack(root: &Path, archive: &Path) -> Result<Unpacked, String> {
+fn unpack(root: &Path, archive: &Path, room: &Room) -> Result<Unpacked, String> {
     if archive.metadata().map_err(|error| error.to_string())?.len() > MAX_ARCHIVE {
         return Err("The archive is larger than 4 GB. Unpack it yourself and choose the folder.".into());
     }
@@ -81,12 +110,34 @@ fn unpack(root: &Path, archive: &Path) -> Result<Unpacked, String> {
     // `tar` is bsdtar on macOS and Windows and reads ZIP there; GNU tar on Linux does not.
     let tries: [(&str, &[&str], &[&str]); 3] = [("unzip", &["-q", "-o"], &["-d"]), ("tar", &["-xf"], &["-C"]), ("bsdtar", &["-xf"], &["-C"])];
     for (program, before, into) in tries {
-        let output = std::process::Command::new(program).args(before).arg(archive).args(into).arg(&unpacked.0).stdin(std::process::Stdio::null()).output();
-        match output {
-            Ok(output) if output.status.success() => return Ok(unpacked),
-            Ok(output) => why = redact(String::from_utf8_lossy(&output.stderr).trim().lines().next().unwrap_or("it is not a whole ZIP file")),
-            Err(_) => {}
+        let mut command = std::process::Command::new(program);
+        command.args(before).arg(archive).args(into).arg(&unpacked.0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        let Ok(mut child) = command.spawn() else { continue };
+        let mut errors = child.stderr.take().expect("stderr is piped");
+        // Read as it comes: a full pipe would stop the program.
+        let said = std::thread::spawn(move || {
+            let mut said = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut errors, &mut said);
+            said
+        });
+        let since = std::time::Instant::now();
+        let status = loop {
+            let ended = child.try_wait().map_err(|error| error.to_string())?;
+            if let Some(over) = room.exceeded(&unpacked.0, since) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("The archive was not opened: {over}. Unpack it yourself and choose the folder."));
+            }
+            match ended {
+                Some(status) => break status,
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        if status.success() {
+            return Ok(unpacked);
         }
+        let said = said.join().unwrap_or_default();
+        why = redact(String::from_utf8_lossy(&said).trim().lines().next().unwrap_or("it is not a whole ZIP file"));
     }
     Err(format!("The archive does not open: {why}. Export it again, or unpack it yourself and choose the folder."))
 }
@@ -294,11 +345,24 @@ fn text_of(task: &Task) -> String {
     format!("{}\n{when} {}\n{}", task.title, task.time_zone, task.prompt)
 }
 
-/// The texts of the import's tasks as they are now, by routine.
-fn tasks(app: &AppHandle, import: &Import) -> HashMap<String, String> {
+/// Everything of a task the user may edit, to tell whether they did since the import wrote it. Not its switch: turning
+/// it on is what it was made for.
+fn settings_of(task: &Task) -> String {
+    let Task { title, prompt, trigger, project, command, thread_mode, send_mode, workflow, concurrency, time_zone, bot, skip_missed, .. } = task;
+    // The session is left out as well: a run writes it.
+    serde_json::json!([title, prompt, trigger, project, command, thread_mode, send_mode, workflow, concurrency, time_zone, bot, skip_missed]).to_string()
+}
+
+/// The texts of the import's tasks as they are now, by routine, and whether the user changed the task.
+fn tasks(app: &AppHandle, import: &Import) -> HashMap<String, (String, bool)> {
     let automations = app.state::<Automations>();
     let placed = import.applied.iter().filter(|applied| !applied.undone).flat_map(|applied| &applied.tasks);
-    placed.filter_map(|(routine, placed)| Some((routine.clone(), text_of(&automations.task(&placed.task)?)))).collect()
+    placed
+        .filter_map(|(routine, placed)| {
+            let task = automations.task(&placed.task)?;
+            Some((routine.clone(), (text_of(&task), settings_of(&task) != placed.wrote)))
+        })
+        .collect()
 }
 
 pub fn plan(app: &AppHandle, id: &str, bot: &str) -> Result<PlanView, String> {
@@ -309,32 +373,33 @@ pub fn plan(app: &AppHandle, id: &str, bot: &str) -> Result<PlanView, String> {
     Ok(PlanView { items, routines })
 }
 
-/// A routine as a scheduled task of `bot`. One that waits on an outside event gets a webhook address.
-fn draft(routine: &Routine, bot: &str, project: &str, source: String, known: Option<String>, enabled: bool) -> Result<TaskDraft, String> {
+/// A routine as a scheduled task of `bot`. One that waits on an outside event gets a webhook address. What a routine says
+/// nothing of stays as the user set it on the task that is there already.
+fn draft(routine: &Routine, bot: &str, project: &str, source: String, known: Option<&Task>, enabled: bool) -> Result<TaskDraft, String> {
     let trigger = match routine.when {
         When::Cron => Trigger::Cron { cron: routine.schedule.clone() },
-        When::Interval => Trigger::Interval { every_ms: routine.schedule.parse::<u64>().map_err(|_| "The interval is not a number of minutes.")?.saturating_mul(60_000) },
+        When::Interval => Trigger::Interval { every_ms: routine.every().ok_or("The interval is not a number of minutes.")? },
         When::Once => Trigger::Once { run_at: routine.simulate(0, 1).first().copied().ok_or("The routine's time does not read.")? },
         When::Event => Trigger::Webhook { signature: None, replay_key: None, coalesce_key: None, coalesce_window_seconds: None, filters: Vec::new() },
         When::Unknown => return Err("The source does not say when it runs.".into()),
     };
     Ok(TaskDraft {
-        id: known,
+        id: known.map(|task| task.id.clone()),
         title: routine.name.clone(),
         prompt: routine.prompt(),
         trigger,
-        project: project.into(),
+        project: known.map_or(project, |task| &task.project).into(),
         time_zone: routine.time_zone.clone(),
         bot: bot.into(),
         source,
         enabled: Some(enabled),
-        command: Vec::new(),
-        thread: None,
-        thread_mode: Default::default(),
-        send_mode: Default::default(),
-        workflow: None,
-        concurrency: None,
-        skip_missed: false,
+        command: known.map(|task| task.command.clone()).unwrap_or_default(),
+        thread: known.and_then(|task| task.thread.clone()),
+        thread_mode: known.map(|task| task.thread_mode).unwrap_or_default(),
+        send_mode: known.map(|task| task.send_mode).unwrap_or_default(),
+        workflow: known.and_then(|task| task.workflow.clone()),
+        concurrency: known.and_then(|task| task.concurrency),
+        skip_missed: known.is_some_and(|task| task.skip_missed),
         secret: None,
     })
 }
@@ -350,19 +415,29 @@ pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bo
             return Err("The history is not read to its end yet. Go on with the reading first.".into());
         }
         let now = now_ms();
-        let routines = bots.change(app, |file| import.apply(file, &bot, chosen, now))?;
-        // Saved before the tasks are made: a failure below leaves an import that can be undone or applied again.
-        plan::save(&bots.root, import)?;
+        // What was there before is saved ahead of the change itself: wherever this stops, it can be undone or applied again.
+        let routines = bots.change(app, |file| {
+            let routines = import.apply(file, &bot, chosen, now)?;
+            plan::save(&bots.root, import)?;
+            Ok(routines)
+        })?;
         let project = bots.load()?.bot(&bot)?.project.clone();
         let automations = app.state::<Automations>();
         let mut failed = Vec::new();
         for routine in routines {
             let applied = import.applied.as_mut().expect("apply sets it");
-            let known = applied.tasks.get(&routine.id).map(|placed| placed.task.clone()).filter(|task| automations.task(task).is_some());
-            let saved = draft(&routine, &bot, &project, format!("{}/{}", import.id, routine.id), known, enable).and_then(|draft| automations.save(app, draft));
+            let source = format!("{}/{}", import.id, routine.id);
+            // Or the one an earlier try made and had no time to write down.
+            let known = applied.tasks.get(&routine.id).and_then(|placed| automations.task(&placed.task)).or_else(|| {
+                let same = |task: &Task| {
+                    draft(&routine, &bot, &project, source.clone(), None, enable).is_ok_and(|draft| (&draft.title, &draft.prompt, &draft.trigger) == (&task.title, &task.prompt, &task.trigger))
+                };
+                automations.task_from(&source, &bot).filter(same)
+            });
+            let saved = draft(&routine, &bot, &project, source, known.as_ref(), enable).and_then(|draft| automations.save(app, draft));
             match saved {
                 Ok(task) => {
-                    applied.tasks.insert(routine.id.clone(), Placed { wrote: text_of(&task), task: task.id, from: routine.text() });
+                    applied.tasks.insert(routine.id.clone(), Placed { wrote: settings_of(&task), task: task.id, from: routine.text() });
                     plan::save(&bots.root, import)?;
                 }
                 Err(error) => failed.push(format!("{}: {error}", routine.name)),
@@ -376,7 +451,7 @@ pub fn apply(app: &AppHandle, id: &str, bot: &str, chosen: &[String], enable: bo
     Ok(bot)
 }
 
-/// Takes the import back and deletes the tasks it made. History and what the user changed stay.
+/// Takes the import back and deletes the tasks it made. History and what the user changed stay, tasks included.
 pub fn undo(app: &AppHandle, id: &str) -> Result<(), String> {
     let bots = state(app);
     bots.load()?.writable()?;
@@ -384,7 +459,7 @@ pub fn undo(app: &AppHandle, id: &str) -> Result<(), String> {
         // The tasks first: a routine must not stay active when a later step fails.
         let automations = app.state::<Automations>();
         for placed in import.applied.iter().filter(|applied| !applied.undone).flat_map(|applied| applied.tasks.values()) {
-            if automations.task(&placed.task).is_some() {
+            if automations.task(&placed.task).is_some_and(|task| settings_of(&task) == placed.wrote) {
                 automations.delete(app, &placed.task)?;
             }
         }
@@ -417,6 +492,21 @@ mod tests {
         assert!(!folder.exists());
         std::fs::write(&archive, "PK not a zip").unwrap();
         assert!(packages(root.path(), &archive.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn an_archive_that_grows_past_its_room_is_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("big")).unwrap();
+        std::fs::write(root.path().join("big/zeros.txt"), vec![b'0'; 4 << 20]).unwrap();
+        let archive = root.path().join("big.zip");
+        let Ok(made) = std::process::Command::new("zip").args(["-q", "-r"]).arg(&archive).arg("big").current_dir(root.path()).status() else { return };
+        assert!(made.success() && archive.metadata().unwrap().len() < 1 << 20);
+        let error = unpack(root.path(), &archive, &Room { bytes: 1 << 20, ..ROOM }).err().unwrap();
+        assert!(error.contains("unpacks to more"), "{error}");
+        assert!(unpack(root.path(), &archive, &Room { files: 1, ..ROOM }).is_err());
+        assert_eq!(std::fs::read_dir(root.path().join("bots/unpacked")).unwrap().count(), 0, "nothing is left behind");
+        assert!(unpack(root.path(), &archive, &ROOM).is_ok());
     }
 
     #[test]

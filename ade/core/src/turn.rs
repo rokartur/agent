@@ -103,7 +103,7 @@ impl Turn {
                     self.tool = Some(title.clone());
                     self.said.clear();
                 }
-                Event::AgentText { text } if self.said.len() < SAID => self.said.push_str(&text[..text.floor_char_boundary(SAID)]),
+                Event::AgentText { text } if self.said.len() < SAID => self.said.push_str(&text[..text.floor_char_boundary(SAID - self.said.len())]),
                 Event::Error { text } => self.said = text[..text.floor_char_boundary(SAID)].into(),
                 Event::Gate { question } => self.gate = Some(question.clone()),
                 Event::Decided => self.gate = None,
@@ -237,6 +237,7 @@ mod tests {
         assert_eq!(said(vec![Event::TurnStart, text("I look."), tool("ls"), text("\nAll "), text("done. "), end("end_turn")]), ["All done."]);
         assert_eq!(said(vec![Event::TurnStart, Event::Question { request: json!(1), message: "Which one?".into(), schema: json!({}) }]), ["Which one?"]);
         assert_eq!(said(vec![Event::TurnStart, text("ż".repeat(900).as_str()), end("end_turn")]).concat().len(), SAID);
+        assert_eq!(said(vec![Event::TurnStart, text("a".repeat(399).as_str()), text("ż".repeat(200).as_str()), end("end_turn")]).concat().len(), 399, "a chunk fills only what is left");
         assert!(said(vec![Event::TurnStart, end("end_turn")]).is_empty(), "a silent turn keeps the line before it");
     }
 

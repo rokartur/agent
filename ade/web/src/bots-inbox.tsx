@@ -4,9 +4,10 @@ import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { Textarea } from "@rokartur/ui/textarea";
+import { listen } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { folderName, relativeTime } from "./automations-model";
 import {
   activeWork,
@@ -294,6 +295,13 @@ export function SessionQuestion({ session, fallback }: { session: string; fallba
     queryFn: async () => openRequest(storedThread((await sessionRecords(session)).records, null).rows) ?? null,
     staleTime: 0,
   });
+  // Answered elsewhere, or asked something else meanwhile: the open one must not be the old question.
+  useEffect(() => {
+    const stop = listen<string>("session-progress", ({ payload }) => {
+      if (payload === session) void client.invalidateQueries({ queryKey: ["bots-question", session] });
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [client, session]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const request = read.data;

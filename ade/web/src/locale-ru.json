@@ -76,7 +76,7 @@
   "Bots": "Боты",
   "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.": "Показывает ботов и их команды на боковой панели вместе с входящими, текущей работой и календарём. При отключении все боты, сеансы и закрепления сохраняются.",
   "Read-only bots": "Боты только для чтения",
-  "Bots start no work and change nothing until you turn this off.": "Боты не начинают работу и ничего не меняют, пока вы это не отключите.",
+  "Bots start nothing new until you turn this off. Work that already runs goes on.": "Боты не начинают ничего нового, пока вы это не отключите. Уже идущая работа продолжается.",
   "Import from Grok Bot": "Импорт из Grok Bot",
   "Bring a bot over with its conversations, memory and routines.": "Перенесите бота вместе с беседами, памятью и расписаниями.",
   "Import": "Импорт",

@@ -174,9 +174,11 @@ pub fn states(root: &Path) -> Vec<ForgeWatchState> {
         .collect()
 }
 
-/// Whether a watch of `session` is saved: its record goes once the watch ended and the session heard of it.
+/// Whether a watch of `session` is saved and may still wake it: its record goes once the watch ended and the session heard
+/// of it. The record of a stopped watch that could not be forgotten wakes nothing in this run.
 pub fn kept(root: &Path, session: &str) -> bool {
-    disk::load(root).unwrap_or_default().iter().any(|record| record.session == session)
+    let held = stopped();
+    disk::load(root).unwrap_or_default().iter().any(|record| record.session == session && !held.contains(&Key { root: root.to_path_buf(), session: session.to_string(), number: record.number }))
 }
 
 /// A watch's thread: ticks the state machine with the real clock and waits for its answers.

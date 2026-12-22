@@ -81,7 +81,7 @@ const cancelled = new Set();
 const answers = new Map();
 /** `%%later <line>` of a session: run when the pull request's watch wakes it. On disk, for a restart in between. */
 const later = (sessionId) => `${process.env.BOT_AGENT_LOG}-${sessionId}`;
-let asked = 0;
+let questions = 0;
 
 const say = (sessionId, text) =>
   send({
@@ -89,9 +89,10 @@ const say = (sessionId, text) =>
     params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
   });
 
-async function turn(sessionId, text) {
+/** `asked` is the prompt without the conversations attached to it, whose lines are somebody else's. */
+async function turn(sessionId, text, asked) {
   const servers = sessions.get(sessionId) ?? [];
-  const lines = text.split("\n").filter((line) => line.startsWith("%%"));
+  const lines = asked.split("\n").filter((line) => line.startsWith("%%"));
   log({ session: sessionId, prompt: text });
   if (!lines.length && text.includes("pull request watch") && existsSync(later(sessionId)))
     lines.push(...readFileSync(later(sessionId), "utf8").trim().split("\n"));
@@ -114,7 +115,7 @@ async function turn(sessionId, text) {
     else if (name === "say") say(sessionId, `${rest}\n\n`);
     else if (name === "fail") throw new Error(rest);
     else if (name === "ask") {
-      const id = `ask-${++asked}`;
+      const id = `ask-${++questions}`;
       const answer = await new Promise((resolve) => {
         answers.set(id, resolve);
         send({
@@ -231,7 +232,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const work =
         text.includes('"withdrawn"') || text.startsWith("These are the summaries")
           ? Promise.resolve(say(sessionId, JSON.stringify(analysis(text))))
-          : turn(sessionId, text);
+          : turn(
+              sessionId,
+              text,
+              prompt
+                .filter((part) => !part.text?.startsWith('The thread "'))
+                .map((part) => part.text ?? "")
+                .join("\n"),
+            );
       return void work.then(
         () => reply({ stopReason: cancelled.has(sessionId) ? "cancelled" : "end_turn" }),
         (error) => send({ id, error: { code: -32000, message: error.message } }),

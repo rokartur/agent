@@ -76,7 +76,7 @@
   "Bots": "Botar",
   "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.": "Visa botar och deras team i sidofältet, med inkorg, pågående arbete och kalender. Alla botar, sessioner och fästa objekt finns kvar när du stänger av det.",
   "Read-only bots": "Skrivskyddade botar",
-  "Bots start no work and change nothing until you turn this off.": "Botar påbörjar inget arbete och ändrar ingenting förrän du stänger av det här.",
+  "Bots start nothing new until you turn this off. Work that already runs goes on.": "Botar påbörjar inget nytt förrän du stänger av det här. Arbete som redan pågår fortsätter.",
   "Import from Grok Bot": "Importera från Grok Bot",
   "Bring a bot over with its conversations, memory and routines.": "Flytta över en bot med dess konversationer, minne och rutiner.",
   "Import": "Importera",

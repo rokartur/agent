@@ -350,7 +350,7 @@ export const linkSession = (id: string, kind: ForgeKind, number: number) =>
   invoke("link_session", { id, kind, number });
 
 /** Every project as the sidebar lists them, by name. */
-export const projects = () => invoke<{ name: string; path: string }[]>("projects");
+export const projects = () => invoke<{ name: string; path: string; hidden?: boolean }[]>("projects");
 
 export const projectForm = (path: string) => invoke<Form>("project_form", { path });
 

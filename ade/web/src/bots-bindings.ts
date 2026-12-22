@@ -44,8 +44,11 @@ export type Analysis = Analysis_Serialize | Analysis_Deserialize;
 
 export type Analysis_Deserialize = {
 	phase?: Phase,
-	/**  The messages read in this phase, by conversation. */
-	read?: { [key in string]: string[] },
+	/**
+	 *  How many bytes of each message were read, by conversation and message. The second pass counts under `check:` and
+	 *  the conversation's id. A message that grew since is read again from the part that grew.
+	 */
+	read?: { [key in string]: { [key in string]: number } },
 	findings?: Finding_Deserialize[],
 	routines?: Routine_Deserialize[],
 	/**  By conversation. */
@@ -62,8 +65,11 @@ export type Analysis_Deserialize = {
 
 export type Analysis_Serialize = {
 	phase: Phase,
-	/**  The messages read in this phase, by conversation. */
-	read: { [key in string]: string[] },
+	/**
+	 *  How many bytes of each message were read, by conversation and message. The second pass counts under `check:` and
+	 *  the conversation's id. A message that grew since is read again from the part that grew.
+	 */
+	read: { [key in string]: { [key in string]: number } },
 	findings: Finding_Serialize[],
 	routines: Routine_Serialize[],
 	/**  By conversation. */
@@ -207,7 +213,9 @@ export type BotChange_Deserialize = { type: "save"; bot: Bot_Deserialize } | { t
 /**  A job that follows a procedure, or a proposal for one, before it holds. */
 { type: "test"; memory: string } | 
 /**  The bot writes down how something was done in `session` and proposes it as a procedure. */
-{ type: "learn"; bot: string; session: string; what: string } | { type: "start"; job: Job_Deserialize } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
+{ type: "learn"; bot: string; session: string; what: string } | { type: "start"; job: Job_Deserialize; 
+/**  Files of the attachment store the prompt goes with. */
+attachments?: string[] } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
 /**  Writes the bot's profile into its project, for everyone who works there. */
 { type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
@@ -227,7 +235,9 @@ export type BotChange_Serialize = { type: "save"; bot: Bot_Serialize } | { type:
 /**  A job that follows a procedure, or a proposal for one, before it holds. */
 { type: "test"; memory: string } | 
 /**  The bot writes down how something was done in `session` and proposes it as a procedure. */
-{ type: "learn"; bot: string; session: string; what: string } | { type: "start"; job: Job_Serialize } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
+{ type: "learn"; bot: string; session: string; what: string } | { type: "start"; job: Job_Serialize; 
+/**  Files of the attachment store the prompt goes with. */
+attachments: string[] } | { type: "accept"; job: string; yes: boolean } | { type: "cancel"; job: string } | { type: "resume"; job: string; text: string } | { type: "hand_over"; job: string; bot: string } | { type: "read"; jobs: string[] } | { type: "room"; id: string; name: string; members: string[] } | { type: "post"; room: string; text: string; attachments: string[] } | 
 /**  Writes the bot's profile into its project, for everyone who works there. */
 { type: "share"; bot: string } | 
 /**  A conversation with the bot alone, in its own folder or `project`. */
@@ -676,6 +686,11 @@ export type Job_Deserialize = {
 	links?: Link[],
 	/**  The user's session the job is about: it works in that session's folder, may read it, and its report shows there. */
 	about?: string,
+	/**
+	 *  The sessions it may read whatever else its bot sees: those the user linked in its text, and the one another bot
+	 *  began it in.
+	 */
+	reads?: string[],
 	/**  The folder it works in; empty for the bot's own. */
 	project?: string,
 	/**  It gets a worktree of that folder's repository. */
@@ -722,6 +737,11 @@ export type Job_Serialize = {
 	links: Link[],
 	/**  The user's session the job is about: it works in that session's folder, may read it, and its report shows there. */
 	about: string,
+	/**
+	 *  The sessions it may read whatever else its bot sees: those the user linked in its text, and the one another bot
+	 *  began it in.
+	 */
+	reads: string[],
 	/**  The folder it works in; empty for the bot's own. */
 	project: string,
 	/**  It gets a worktree of that folder's repository. */
@@ -894,7 +914,7 @@ export type Placed = Placed_Serialize | Placed_Deserialize;
 /**  The scheduled task a routine became. */
 export type Placed_Deserialize = {
 	task?: string,
-	/**  The task's text as the import wrote it: another one now is the user's. */
+	/**  The task with all its settings as the import wrote it: another one now is the user's. */
 	wrote?: string,
 	/**  The routine's text it was made from. */
 	from?: string,
@@ -903,7 +923,7 @@ export type Placed_Deserialize = {
 /**  The scheduled task a routine became. */
 export type Placed_Serialize = {
 	task: string,
-	/**  The task's text as the import wrote it: another one now is the user's. */
+	/**  The task with all its settings as the import wrote it: another one now is the user's. */
 	wrote: string,
 	/**  The routine's text it was made from. */
 	from: string,
@@ -983,7 +1003,9 @@ export type Routine_Deserialize = {
 	on_error?: string,
 	/**  Whether it ran in the source. */
 	enabled?: boolean,
-	/**  The ids of the messages it was found in; empty for one from the source's setup. */
+	/**  The conversation it was found in; empty for one from the source's setup. */
+	conversation?: string,
+	/**  The ids of the messages it was found in. */
 	sources?: string[],
 	status?: Status,
 	/**  Why it has this status, and what the source does not state. */
@@ -1009,7 +1031,9 @@ export type Routine_Serialize = {
 	on_error: string,
 	/**  Whether it ran in the source. */
 	enabled: boolean,
-	/**  The ids of the messages it was found in; empty for one from the source's setup. */
+	/**  The conversation it was found in; empty for one from the source's setup. */
+	conversation: string,
+	/**  The ids of the messages it was found in. */
 	sources: string[],
 	status: Status,
 	/**  Why it has this status, and what the source does not state. */

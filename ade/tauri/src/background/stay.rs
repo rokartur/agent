@@ -111,8 +111,17 @@ pub fn at_login() -> bool {
     item().is_some_and(|item| item.is_file())
 }
 
-#[cfg(not(windows))]
+/// The start of the app and the settings page change the item one after the other: the first never puts back what the
+/// second took away.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn set_at_login(on: bool) -> Result<(), String> {
+    let _turn = CHANGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    write(on)
+}
+
+#[cfg(not(windows))]
+fn write(on: bool) -> Result<(), String> {
     let item = item().ok_or("There is no home folder.")?;
     let failed = |error: std::io::Error| format!("Cannot change {}: {error}", item.display());
     if on {
@@ -126,9 +135,10 @@ pub fn set_at_login(on: bool) -> Result<(), String> {
 /// An app that moved since is started from where it is now.
 #[cfg(not(windows))]
 pub fn refresh() {
+    let _turn = CHANGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let (Some(item), Ok(text)) = (item(), text())
         && std::fs::read_to_string(&item).is_ok_and(|kept| kept != text)
-        && let Err(error) = set_at_login(true)
+        && let Err(error) = write(true)
     {
         eprintln!("ade: {error}");
     }
@@ -147,7 +157,7 @@ pub fn at_login() -> bool {
 }
 
 #[cfg(windows)]
-pub fn set_at_login(on: bool) -> Result<(), String> {
+fn write(on: bool) -> Result<(), String> {
     let output = if on {
         reg(&["add", RUN, "/v", "Agent", "/t", "REG_SZ", "/d", &format!("\"{}\" {FLAG}", program()?.display()), "/f"])?
     } else if at_login() {
@@ -160,8 +170,9 @@ pub fn set_at_login(on: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 pub fn refresh() {
+    let _turn = CHANGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if at_login()
-        && let Err(error) = set_at_login(true)
+        && let Err(error) = write(true)
     {
         eprintln!("ade: {error}");
     }

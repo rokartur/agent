@@ -162,9 +162,16 @@ export const HEIGHT: Record<PanelItem["kind"], number> = { bot: 44, group: 30, n
 
 const NEWS: readonly BotStatus[] = ["asks", "failed", "unread"];
 /** The bots the panel's filter lets through; with `unread`, only those with something new for the user. */
-export function shownBots(view: BotsView, filter: PanelFilter, of = byBot(view), unread = false): Bot[] {
+export function shownBots(
+  view: BotsView,
+  filter: PanelFilter,
+  of = byBot(view),
+  unread = false,
+  hidden?: ReadonlySet<string>,
+): Bot[] {
   return view.bots.filter(
     (bot) =>
+      !hidden?.has(bot.project) &&
       (!unread || NEWS.includes(statusOf(bot, of.get(bot.id)))) &&
       (bot.state === "archived") === (filter.status === "archived") &&
       (!filter.role || bot.captain === (filter.role === "captains")) &&
@@ -188,7 +195,7 @@ export function projectBots(bots: readonly Bot[], query = ""): Map<string, Bot[]
   return projects;
 }
 
-function named(bots: readonly Bot[], query: string) {
+export function named(bots: readonly Bot[], query: string) {
   const words = query.trim().toLowerCase();
   return words ? bots.filter((bot) => `${bot.name} ${bot.role}`.toLowerCase().includes(words)) : bots;
 }
@@ -202,10 +209,12 @@ export type PanelInput = {
   query?: string;
   /** Only the bots with something new. */
   unread?: boolean;
+  /** Projects the user hid: their bots go with them. */
+  hidden?: ReadonlySet<string>;
 };
 
-export function panelItems({ view, filter, collapsed, projects, query = "", unread }: PanelInput): PanelItem[] {
-  const all = shownBots(view, filter, undefined, unread);
+export function panelItems({ view, filter, collapsed, projects, query = "", unread, hidden }: PanelInput): PanelItem[] {
+  const all = shownBots(view, filter, undefined, unread, hidden);
   const shown = captainsFirst(named(all, query));
   const items: PanelItem[] = [];
   const free = shown.filter((bot) => !bot.project);
@@ -397,6 +406,8 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
   const parts = new Map<string, Job[]>();
   for (const job of view.jobs) if (job.parent) parts.set(job.parent, [...(parts.get(job.parent) ?? []), job]);
   const bots = new Map(view.bots.map((bot) => [bot.id, bot]));
+  // Asked about a session, a bot works in that session's project, whatever its own is.
+  const places = new Map(view.sessions.map((session) => [session.id, session.project]));
   const whole = (job: Job, of: "tokens" | "cost"): number =>
     (job[of] ?? 0) + (parts.get(job.id) ?? []).reduce((sum, part) => sum + whole(part, of), 0);
   const entries: WorkEntry[] = [];
@@ -410,7 +421,7 @@ export function activeWork(view: BotsView, filter: WorkFilter = ALL_WORK, now = 
         state: job.state as WorkEntry["state"],
         job,
         session: job.session,
-        project: job.project || (bots.get(job.bot)?.project ?? ""),
+        project: places.get(job.session) || job.project || (bots.get(job.bot)?.project ?? ""),
         why: whyQueued(job, jobs, bots.get(job.bot), view.read_only, now),
         parts: { done: below.filter((part) => ended(part.state)).length, all: below.length },
         tokens: whole(job, "tokens"),
@@ -482,6 +493,19 @@ export function amount(count: number): string {
   return `${value < 10 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)}${unit}`;
 }
 
+// ---- Imports --------------------------------------------------------------------------------------------------------
+
+/** How many messages the running pass over an import has read. The second pass counts under `check:<conversation>`. */
+export function readInPass({ analysis, conversations }: Pick<Import, "analysis" | "conversations">) {
+  const all = conversations.reduce((sum, each) => sum + each.messages, 0);
+  const checking = analysis.phase === "checking";
+  if (!checking && analysis.phase !== "reading") return { read: all, all };
+  const read = Object.entries(analysis.read)
+    .filter(([id]) => id.startsWith("check:") === checking)
+    .reduce((sum, [, messages]) => sum + Object.keys(messages).length, 0);
+  return { read: Math.min(read, all), all };
+}
+
 // ---- Links, mentions, calendar --------------------------------------------------------------------------------------
 
 /** The jobs on an issue or pull request. Its repository is part of what names it: two repositories have a #12 each. */
@@ -528,10 +552,10 @@ export function dayIn(at: number, zone: string): string {
 export const timeIn = (at: number, zone: string) =>
   new Intl.DateTimeFormat(undefined, { timeZone: zone || undefined, hour: "2-digit", minute: "2-digit" }).format(at);
 
-/** The seven days from the day of `from`, each at its noon, so a clock change never repeats or loses one. */
-export function week(from: number, zone: string): string[] {
+/** The seven days of the week `ahead` weeks after the day of `from`, by the calendar: a clock change loses none. */
+export function week(from: number, zone: string, ahead = 0): string[] {
   const [year, month, day] = dayIn(from, zone).split("-").map(Number) as [number, number, number];
   return Array.from({ length: 7 }, (_, index) =>
-    new Date(Date.UTC(year, month - 1, day + index, 12)).toISOString().slice(0, 10),
+    new Date(Date.UTC(year, month - 1, day + 7 * ahead + index, 12)).toISOString().slice(0, 10),
   );
 }

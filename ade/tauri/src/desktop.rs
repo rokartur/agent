@@ -513,6 +513,8 @@ fn paste_text(desktop: &Desktop, page: &Webview) -> Result<(), String> {
 fn quit(app: &AppHandle) -> Result<(), String> {
     let working = !app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty();
     if working {
+        // Hidden in the background it would ask where nobody looks.
+        raise(app);
         return app.emit_to("main", "quit", ()).map_err(|error| format!("Agent did not quit: {error}. A turn is still running."));
     }
     crate::window::exiting();

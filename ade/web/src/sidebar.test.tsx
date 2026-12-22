@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Listing, Row, SidebarGroup } from "./ipc";
 import type { SidePanel } from "./navigation";
-import { INITIAL_VIEW, Sidebar, STATUS_LABELS, coreView } from "./sidebar";
+import { INITIAL_VIEW, Sidebar, STATUS_LABELS, coreView, unreadGroups } from "./sidebar";
 import type { ViewsState } from "./sidebar-ipc";
 import type { SessionView } from "./sidebar-model";
 import { VIEWS_KEY, rereadViews } from "./sidebar-prefs";
@@ -243,6 +243,15 @@ describe("the sidebar", () => {
     await done;
     expect(client.getQueryState(VIEWS_KEY)?.isInvalidated).toBe(true);
   });
+});
+
+it("an unread child whose parent is read stands by itself, never under another session", () => {
+  const rows = [row("a"), row("b"), row("c", { nested: true, status: "needs_you" })];
+  const group = { title: "/work/repo", kind: { kind: "section", section: "active" }, rows } as SidebarGroup;
+  expect(unreadGroups([group], [], "a")[0]!.rows.map((one) => [one.id, one.nested])).toEqual([
+    ["a", false],
+    ["c", false],
+  ]);
 });
 
 describe("the sidebar's dark tones", () => {

@@ -18,6 +18,8 @@ import {
   NO_FILTER,
   panelItems,
   projectBots,
+  readInPass,
+  shownBots,
   roomsOf,
   statusOf,
   timeIn,
@@ -255,6 +257,18 @@ describe("active work", () => {
     expect(shown({ bot: "nobody" })).toEqual([]);
   });
 
+  test("a job about a session belongs to that session's project", () => {
+    const asked = view({
+      bots: [bot("ada", { project: "/work/api" })],
+      jobs: [job("1", "ada", { state: "working", session: "s", about: "x" }), job("2", "ada", { state: "queued" })],
+      sessions: [session("s", "ada", { project: "/work/site" })],
+    });
+    expect(activeWork(asked).map((entry) => [entry.key, entry.project])).toEqual([
+      ["job:1", "/work/site"],
+      ["job:2", "/work/api"],
+    ]);
+  });
+
   test("a session that waits in a job is one entry", () => {
     const waiting = view({
       bots: [bot("ada")],
@@ -298,6 +312,9 @@ test("the week and its days follow the zone, over a clock change too", () => {
     "2026-10-30",
   ]);
   expect(week(from, "UTC")[0]).toBe("2026-10-23");
+  // Seven days of 24 hours from 23:30 on March 7 in New York are 00:30 on March 15.
+  const late = Date.UTC(2026, 2, 8, 4, 30);
+  expect([0, 1].map((ahead) => week(late, "America/New_York", ahead)[0])).toEqual(["2026-03-07", "2026-03-14"]);
   expect(dayIn(from, "America/New_York")).toBe("2026-10-23");
   // 09:00 in Warsaw before and after the change.
   for (const at of [Date.UTC(2026, 9, 24, 7), Date.UTC(2026, 9, 26, 8)])
@@ -327,6 +344,20 @@ test("damaged panel preferences fall back to the defaults", () => {
     collapsed: ["Site"],
     filter: { ...defaults.filter, group: "Site" },
   });
+});
+
+test("an import's progress counts the pass that runs", () => {
+  const one = (phase: string, read: Record<string, Record<string, number>>) =>
+    ({ analysis: { phase, read }, conversations: [{ messages: 3 }] }) as unknown as Parameters<typeof readInPass>[0];
+  const whole = { a: { 0: 5, 1: 5, 2: 5 } };
+  expect(readInPass(one("reading", { a: { 0: 5 } }))).toEqual({ read: 1, all: 3 });
+  expect(readInPass(one("checking", { ...whole, "check:a": { 0: 5, 1: 5 } }))).toEqual({ read: 2, all: 3 });
+  expect(readInPass(one("summing", whole))).toEqual({ read: 3, all: 3 });
+});
+
+test("a hidden project takes its bots with it", () => {
+  const all = view({ bots: [bot("a", { project: "/work/old" }), bot("b", { project: "/work/new" }), bot("c")] });
+  expect(shownBots(all, NO_FILTER, undefined, false, new Set(["/work/old"])).map((one) => one.id)).toEqual(["b", "c"]);
 });
 
 describe("the bots of a session", () => {

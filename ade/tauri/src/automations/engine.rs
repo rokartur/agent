@@ -81,7 +81,7 @@ pub trait Host: Send + Sync {
     /// Starts the turn and returns at once; how it ends arrives as `SessionEvent::TurnEnded`. It must not start the
     /// session in a looser permission mode than the user's settings give a session they start themselves.
     fn launch(&self, launch: &Launch) -> Result<Launched, String>;
-    fn stop(&self, session: &str) -> Result<(), String>;
+    fn stop(&self, run: &str, session: &str) -> Result<(), String>;
     /// Moves a session whose run ended without a reply to Settled, unless it is pinned, snoozed or working.
     fn settle(&self, session: &str) -> Result<(), String>;
     /// Answers `question` of `session` with one of its choices; None withdraws it.
@@ -148,6 +148,8 @@ struct State {
     broken: Option<String>,
     /// Runs left running by the last launch of the app have not been checked against their sessions yet.
     unchecked: bool,
+    /// How runs ended that were not written down as started yet.
+    early: HashMap<String, SessionEvent>,
 }
 
 pub struct Engine {
@@ -188,6 +190,17 @@ fn due(task: &Task) -> Option<u64> {
     task.postponed.or_else(|| schedule::next(&task.trigger, &task.time_zone, task.anchor, spent(task)))
 }
 
+/// What the schedule counts from once the next run took place, or was left out, at `at`. A run the user moved leaves the
+/// later ones where they were.
+fn counted(task: &Task, at: u64) -> u64 {
+    let own = task.postponed.and_then(|_| schedule::next(&task.trigger, &task.time_zone, task.anchor, spent(task)));
+    match (own, &task.trigger) {
+        (None, _) => at,
+        (Some(own), Trigger::Interval { every_ms }) if at > own => own + (at - own) / every_ms.max(&1) * every_ms.max(&1),
+        (Some(own), _) => own.max(at),
+    }
+}
+
 fn one_thread(task: &Task) -> bool {
     task.thread_mode != ThreadMode::NewThread
 }
@@ -226,7 +239,7 @@ impl Engine {
                 Memory::default()
             }),
         };
-        Engine { files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true }), flow: Mutex::new(()) }
+        Engine { files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
     }
 
     pub fn workflows_dir(&self) -> PathBuf {
@@ -307,10 +320,10 @@ impl Engine {
         let mut ahead = Vec::new();
         for task in state.data.tasks.iter().filter(|task| task.enabled && blocked(task, &state.data.settings).is_none()) {
             let mut next = due(task);
-            for _ in 0..MAX_AHEAD {
+            for turn in 0..MAX_AHEAD {
                 let Some(at) = next.filter(|at| *at <= until) else { break };
                 ahead.push(Upcoming { task: task.id.clone(), at });
-                next = schedule::next(&task.trigger, &task.time_zone, at, true);
+                next = schedule::next(&task.trigger, &task.time_zone, if turn == 0 { counted(task, at) } else { at }, true);
             }
         }
         ahead.sort_by_key(|run| run.at);
@@ -458,7 +471,7 @@ impl Engine {
             let mut run = self.new_run(&data.tasks[index], Cause::Schedule, "", now);
             (run.status, run.ended_at, run.error) = (RunStatus::Skipped, Some(now), Some("Skipped by you.".into()));
             let task = &mut data.tasks[index];
-            (task.anchor, task.postponed, task.updated_at) = (next.max(now), None, now);
+            (task.anchor, task.postponed, task.updated_at) = (counted(task, next.max(now)), None, now);
             if matches!(task.trigger, Trigger::Once { .. }) {
                 (task.enabled, task.last_run_at) = (false, Some(next.max(now)));
             }
@@ -471,7 +484,12 @@ impl Engine {
         self.state.lock().unwrap().data.tasks.iter().find(|task| task.id == id).cloned()
     }
 
-    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<String> {
+    pub fn task_from(&self, source: &str, bot: &str) -> Option<Task> {
+        self.state.lock().unwrap().data.tasks.iter().find(|task| task.source == source && task.bot == bot).cloned()
+    }
+
+    /// Returns the runs whose sessions must stop.
+    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<(String, String)> {
         data.tasks.retain(|saved| saved.id != task);
         data.secrets.remove(task);
         data.memory.seen.remove(task);
@@ -479,7 +497,7 @@ impl Engine {
         let mut sessions = Vec::new();
         for run in data.runs.iter_mut().filter(|run| run.task == task && !run.status.ended()) {
             if active(run) {
-                sessions.extend(run.session.clone());
+                sessions.extend(run.session.clone().map(|session| (run.id.clone(), session)));
             }
             (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some(why.to_string()));
         }
@@ -495,8 +513,8 @@ impl Engine {
             Ok(Self::drop_task(data, task, now, "The task was deleted."))
         })?;
         self.files.forget_deliveries(task);
-        for session in sessions {
-            let _ = host.stop(&session);
+        for (run, session) in sessions {
+            let _ = host.stop(&run, &session);
         }
         Ok(())
     }
@@ -607,6 +625,17 @@ impl Engine {
     /// The run was handed to a session and has not ended: its turn is still worth following.
     pub fn run_open(&self, run: &str) -> bool {
         self.state.lock().unwrap().data.runs.iter().any(|saved| saved.id == run && active(saved))
+    }
+
+    /// Whether `ended` may be told now. The end of a run that is just being started is kept until the start is written.
+    pub fn takes_end(&self, run: &str, ended: &SessionEvent) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let Some(saved) = state.data.runs.iter().find(|saved| saved.id == run && !saved.status.ended()) else { return false };
+        let open = active(saved);
+        if !open {
+            state.early.insert(run.into(), ended.clone());
+        }
+        open
     }
 
     pub fn set_settings(&self, patch: SettingsPatch) -> Result<Settings, String> {
@@ -804,7 +833,7 @@ impl Engine {
                 // Written with the run, before anything starts: a crash after this never runs the minute twice, and
                 // every run that was missed while the app was closed is this one run.
                 let saved = &mut data.tasks[index];
-                (saved.anchor, saved.postponed) = (now, None);
+                (saved.anchor, saved.postponed) = (counted(saved, now), None);
                 if matches!(saved.trigger, Trigger::Once { .. }) {
                     (saved.enabled, saved.last_run_at) = (false, Some(now));
                 }
@@ -1013,6 +1042,10 @@ impl Engine {
                 }
                 Ok(())
             })?;
+            let early = self.state.lock().unwrap().early.remove(&run.id);
+            if let Some(ended) = early {
+                self.session_event(host, ended, now)?;
+            }
         }
         Ok(())
     }
@@ -1154,6 +1187,7 @@ impl Engine {
 
     /// Cancels a run for good and stops its session's turn.
     pub fn cancel(&self, host: &dyn Host, run: &str, reason: Option<&str>, now: u64) -> Result<(), String> {
+        let id = run;
         let session = self.write(|data| {
             let run = data.runs.iter_mut().find(|saved| saved.id == run).ok_or("The run no longer exists.")?;
             if run.status.ended() {
@@ -1164,7 +1198,7 @@ impl Engine {
             Ok(session)
         })?;
         match session {
-            Some(session) => host.stop(&session).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
+            Some(session) => host.stop(id, &session).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
             None => Ok(()),
         }
     }

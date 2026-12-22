@@ -12,11 +12,14 @@ use tauri::State;
 pub struct ProjectEntry {
     pub name: String,
     pub path: String,
+    pub hidden: bool,
 }
 
 #[tauri::command]
 pub fn projects(store: State<Mutex<Store>>) -> Vec<ProjectEntry> {
-    ade_core::projects::named(&store.lock().unwrap()).into_iter().map(|(name, path)| ProjectEntry { name, path }).collect()
+    let store = store.lock().unwrap();
+    let hidden = store.settings(None).hidden_projects;
+    ade_core::projects::named(&store).into_iter().map(|(name, path)| ProjectEntry { hidden: hidden.contains(&path), name, path }).collect()
 }
 
 #[tauri::command]

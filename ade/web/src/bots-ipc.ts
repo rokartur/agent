@@ -101,7 +101,8 @@ export const saveRoomFile = async (file: File) =>
 export async function changeBots(client: QueryClient, change: BotChange): Promise<string> {
   try {
     const { view, made } = await invoke<Changed_Serialize>("bots_change", { change });
-    client.setQueryData(BOTS_KEY, view);
+    // Two changes at once can answer in the other order; what is left out here comes with the next `bots` event.
+    client.setQueryData<BotsView>(BOTS_KEY, (shown) => (shown && shown.revision > view.revision ? shown : view));
     return made;
   } catch (error) {
     void client.invalidateQueries({ queryKey: BOTS_KEY });
@@ -168,6 +169,7 @@ export const NEW_JOB: Job = {
   cost: 0,
   budget: 0,
   links: [],
+  reads: [],
   about: "",
   project: "",
   worktree: false,

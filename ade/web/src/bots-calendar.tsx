@@ -35,7 +35,7 @@ import {
   WEEK,
   type TaskForm,
 } from "./automations-model";
-import { Confirm } from "./automations-tasks";
+import { Confirm, useAutomationEvents } from "./automations-tasks";
 import type { Bot } from "./bots-ipc";
 import { dayIn, timeIn, week } from "./bots-model";
 import { BotName, botOptions, Choice, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
@@ -57,8 +57,9 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<Open | null>(null);
   const client = useQueryClient();
+  useAutomationEvents();
   const tasks = useQuery({ queryKey: [AUTOMATIONS_KEY, "view"], queryFn: automationsView });
-  const days = week(now + offset * 7 * DAY, zone);
+  const days = week(now, zone, offset);
   const until = Date.parse(`${days[6]}T12:00:00Z`) + 2 * DAY;
   const ahead = useQuery({
     queryKey: [AUTOMATIONS_KEY, "upcoming", until, tasks.data?.revision],

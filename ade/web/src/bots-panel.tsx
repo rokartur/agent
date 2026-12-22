@@ -32,6 +32,7 @@ import {
   lastActive,
   lineOf,
   NO_FILTER,
+  named,
   panelItems,
   roomAt,
   roomsOf,
@@ -64,6 +65,8 @@ export function useBotsInList({
   go,
   openSession,
   unread,
+  query,
+  hidden,
 }: {
   enabled: boolean;
   place: BotPlace | null;
@@ -71,6 +74,10 @@ export function useBotsInList({
   openSession: (id: string) => void;
   /** Lists only the bots with something new. */
   unread: boolean;
+  /** The sidebar's search. */
+  query: string;
+  /** The projects left out of the list. */
+  hidden: ReadonlySet<string>;
 }) {
   const bots = useBots(enabled);
   const view = enabled ? bots.data : undefined;
@@ -79,7 +86,10 @@ export function useBotsInList({
   const menu = useSidebarMenu();
   const [error, setError] = useState("");
   const of = useMemo(() => (view ? byBot(view) : new Map<string, Belongings>()), [view]);
-  const shown = useMemo(() => (view ? shownBots(view, filter, of, unread) : []), [view, filter, of, unread]);
+  const shown = useMemo(
+    () => (view ? shownBots(view, filter, of, unread, hidden) : []),
+    [view, filter, of, unread, hidden],
+  );
   const bySession = useMemo(() => {
     const byId = new Map(view?.bots.map((bot) => [bot.id, bot]));
     return new Map(view?.sessions.map((session) => [session.id, byId.get(session.bot)]));
@@ -230,7 +240,12 @@ export function useBotsInList({
     of,
     shown,
     unread,
-    news: useMemo(() => (view ? shownBots(view, filter, of, true).length : 0), [view, filter, of]),
+    hidden,
+    /** How many of the bots the search leaves have something new. */
+    news: useMemo(
+      () => (view ? named(shownBots(view, filter, of, true, hidden), query).length : 0),
+      [view, filter, of, hidden, query],
+    ),
     place,
     go,
     run,
@@ -331,14 +346,14 @@ export function Panel({ bots, view, width, scroll, projects, query, open, seen }
   const client = useQueryClient();
   const now = useNow();
   const inner = useRef<HTMLDivElement>(null);
-  const { of, place, go, run, botProps, target, unread } = bots;
+  const { of, place, go, run, botProps, target, unread, hidden } = bots;
   const waiting = useMemo(() => inbox(view).length, [view]);
   /** The row the arrow keys are on; the only one Tab stops at. */
   const [at, setAt] = useState("");
   const focus = useRef<string | null>(null);
   const items = useMemo(
-    () => panelItems({ view, filter: prefs.filter, collapsed: prefs.collapsed, projects, query, unread }),
-    [view, prefs.filter, prefs.collapsed, projects, query, unread],
+    () => panelItems({ view, filter: prefs.filter, collapsed: prefs.collapsed, projects, query, unread, hidden }),
+    [view, prefs.filter, prefs.collapsed, projects, query, unread, hidden],
   );
   const stops = useMemo(() => items.flatMap((item) => (item.kind === "note" ? [] : [item.key])), [items]);
   const stop = stops.includes(at) ? at : (stops[0] ?? "");

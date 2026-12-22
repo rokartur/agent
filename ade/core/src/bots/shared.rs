@@ -64,12 +64,17 @@ fn bot(path: &Path) -> Option<Bot> {
     Some(Bot { name, role, instructions, avatar, captain, group, skills, model, effort, worktree, ..Bot::default() })
 }
 
-/// Writes the bot's file, over the one of a bot with the same name, and returns its path.
+/// Writes the bot's file, over the one of a bot with the same name, and returns its path. Another bot whose name makes
+/// the same file name keeps its file.
 pub fn write(project: &Path, bot: &Bot) -> Result<PathBuf, String> {
     let folder = folder(project)?;
     let name = bot.name.to_lowercase();
     let stem = name.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
-    let path = folder.join(format!("{}.json", if stem.is_empty() { "bot" } else { &stem }));
+    let stem = if stem.is_empty() { "bot".to_string() } else { stem };
+    let path = (1..=MAX_FILES)
+        .map(|n| folder.join(if n == 1 { format!("{stem}.json") } else { format!("{stem}-{n}.json") }))
+        .find(|path| !path.exists() || self::bot(path).is_some_and(|kept| kept.name.to_lowercase() == name))
+        .ok_or_else(|| format!("{FOLDER} has too many bots with a name like this one."))?;
     let Bot { name, role, instructions, avatar, captain, group, skills, model, effort, worktree, .. } = bot.clone();
     let shared = Shared { name, role, instructions, avatar, captain, group, skills, model, effort, worktree };
     fs::create_dir_all(&folder).map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
@@ -140,5 +145,16 @@ mod tests {
         assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
         fs::remove_dir_all(&dir).unwrap();
         fs::remove_dir_all(&other).unwrap();
+    }
+
+    #[test]
+    fn two_names_that_make_one_file_name_keep_two_files() {
+        let dir = project("alike");
+        let named = |name: &str, role: &str| Bot { name: name.into(), role: role.into(), ..Bot::default() };
+        let first = write(&dir, &named("QA / Docs", "one")).unwrap();
+        let second = write(&dir, &named("QA Docs", "two")).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(write(&dir, &named("QA / Docs", "newer")).unwrap(), first);
+        assert_eq!(read(&dir).unwrap().iter().map(|bot| bot.role.as_str()).collect::<Vec<_>>(), ["newer", "two"]);
     }
 }

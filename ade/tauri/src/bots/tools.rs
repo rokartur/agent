@@ -332,6 +332,18 @@ pub fn listed() -> Vec<Value> {
         .collect()
 }
 
+/// Whether `bot`, at work in `session`, may see the one of `meta`: its own, one it handed on, one the user pointed it at,
+/// or one of the user's in the bot's project.
+pub fn sees(file: &core::Bots, bot: &Bot, session: &str, meta: &SessionMeta) -> bool {
+    if meta.private {
+        return false;
+    }
+    if file.asked_about(session, &meta.id) {
+        return true;
+    }
+    file.reads(&bot.id, &meta.id, &meta.bot) && (!meta.bot.is_empty() || bot.project.is_empty() || same_folder(meta.project(), &bot.project))
+}
+
 /// One call: who makes it and from where.
 struct Call<'a> {
     app: &'a AppHandle,
@@ -694,8 +706,7 @@ impl Call<'_> {
 
     fn job_cancel(&self, file: &core::Bots) -> Result<Done, String> {
         let job = self.part(file)?;
-        let sessions = state(self.app).change(self.app, |bots| bots.cancel(&job.id, now_ms()))?;
-        stop(self.app, &sessions);
+        engine::cancel(self.app, &job.id)?;
         Ok(done(json!({ "message": "Cancelled." }), job.title))
     }
 
@@ -806,15 +817,8 @@ impl Call<'_> {
         self.app.state::<Sessions>().records(&store, meta)
     }
 
-    /// Whether the bot may see the session: its own, one it handed on, or one of the user's in the bot's project.
     fn sees(&self, file: &core::Bots, meta: &SessionMeta) -> bool {
-        if !meta.private && file.asked_about(&self.meta.id, &meta.id) {
-            return true;
-        }
-        if meta.private || !file.reads(&self.bot.id, &meta.id, &meta.bot) {
-            return false;
-        }
-        !meta.bot.is_empty() || self.bot.project.is_empty() || same_folder(meta.project(), &self.bot.project)
+        sees(file, &self.bot, &self.meta.id, meta)
     }
 
     /// The session the call names. One that is changed is not the bot's own running one, nor one of a paused bot.
@@ -875,6 +879,7 @@ impl Call<'_> {
             [("issue", "issue"), ("pull_request", "pr")].into_iter().filter_map(|(field, kind)| Some(Link { repo: String::new(), kind: kind.into(), number: self.input[field].as_u64()? })).collect();
         let id = format!("b{}", ipc::new_id());
         engine::make_session(self.app, &self.bot, &id, engine::Place { project: &project, worktree: self.flag("worktree"), beside: None }, &title, &links)?;
+        block_on(engine::settle(self.app, &id, &self.bot)).map_err(|error| format!("The session \"{title}\" was made, but its message was not sent. {error}"))?;
         self.prompt(&id, prompt);
         Ok(Done { result: json!({ "session": id, "message": id }), what: title, key })
     }
@@ -889,8 +894,9 @@ impl Call<'_> {
     /// Sends on its own thread: the turn takes as long as it takes.
     fn prompt(&self, session: &str, text: String) {
         let (app, session) = (self.app.clone(), session.to_string());
+        let author = (!self.user).then(|| super::Author { bot: self.bot.clone(), session: self.meta.id.clone(), job: None });
         tauri::async_runtime::spawn(async move {
-            if let Err(error) = ipc::send_prompt(app, session, text, Vec::new()).await {
+            if let Err(error) = ipc::send_as(app, session, text, Vec::new(), author).await {
                 report(&error);
             }
         });

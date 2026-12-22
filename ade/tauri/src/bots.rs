@@ -150,6 +150,32 @@ pub fn brief(root: &Path, meta: &SessionMeta) -> Option<(String, String)> {
     (!told).then_some((text, mark))
 }
 
+/// The bot that wrote a prompt, and the session it wrote it in.
+pub struct Author {
+    pub bot: Bot,
+    pub session: String,
+    /// The job the prompt is of.
+    pub job: Option<String>,
+}
+
+impl Author {
+    pub fn known(&self, root: &Path) -> core::Bots {
+        core::load(root).unwrap_or_default()
+    }
+
+    /// Whether the bot may read `other`, so its text may bring it along.
+    pub fn reads(&self, bots: &core::Bots, other: &SessionMeta) -> bool {
+        tools::sees(bots, &self.bot, &self.session, other)
+    }
+
+    /// Why the prompt must not be sent any more: its job ended while its session got ready.
+    pub fn refused(&self, root: &Path) -> Option<String> {
+        let job = self.job.as_ref()?;
+        let ended = core::load(root).is_ok_and(|bots| bots.job(job).is_ok_and(|job| job.state.ended()));
+        ended.then(|| "The job ended before its message was sent.".into())
+    }
+}
+
 const BRIEFED: &str = "bot_brief";
 
 pub fn briefed(store: &mut Store, session: &str, mark: String) {
@@ -179,6 +205,16 @@ pub fn run_task(app: &AppHandle, run: &str, bot: &str, session: &str, project: &
         bots.change(app, |bots| bots.add_job(job, now_ms()))?;
     }
     engine::begin(app, run)
+}
+
+/// Cancels the job of run `run`, with what it handed on. False when the run is no bot's.
+pub fn stop_run(app: &AppHandle, run: &str) -> Result<bool, String> {
+    let bots = state(app);
+    if bots.load()?.job(run).is_err() {
+        return Ok(false);
+    }
+    engine::cancel(app, run)?;
+    Ok(true)
 }
 
 /// Which of a bot's sessions the panel shows.
@@ -284,6 +320,9 @@ pub enum BotChange {
     },
     Start {
         job: Job,
+        /// Files of the attachment store the prompt goes with.
+        #[serde(default)]
+        attachments: Vec<String>,
     },
     Accept {
         job: String,
@@ -420,11 +459,12 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             let prompt = format!(
                 "The user showed how something is done in ade://session/{session}. Read it with session_read. {what}\n\nWrite the steps down so you can do it alone: what starts it, the inputs, each step with its tool, the decisions, how to check the result, and when to ask. Propose it with memory_propose and kind \"procedure\", with a short title. Do not do the task."
             );
-            let job = Job { id: made.clone(), bot, title: "Learn a procedure".into(), prompt, ..Job::default() };
+            let job = Job { id: made.clone(), bot, title: "Learn a procedure".into(), prompt, reads: vec![session], ..Job::default() };
             bots.change(app, |bots| bots.writable().and_then(|()| bots.add_job(job, now)))?;
             return Ok(made);
         }
-        BotChange::Start { mut job } => {
+        BotChange::Start { mut job, attachments } => {
+            ipc::validate_attachments(&app.state::<Mutex<Store>>().lock().unwrap(), &attachments)?;
             if job.id.is_empty() {
                 job.id.clone_from(&made);
             }
@@ -434,7 +474,10 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             // What a page may say about a job; the rest is the engine's.
             let id = job.id.clone();
             let Job { id: _, bot, title, prompt, budget, links, about, project, worktree, no_merge, session, .. } = job;
-            let mut job = Job { id: id.clone(), bot, title, prompt, budget, links, about, project, worktree, no_merge, session, ..Job::default() };
+            let reads = core::linked(&prompt);
+            let files: String = attachments.iter().map(|file| format!("\n- {file}")).collect();
+            let prompt = if files.is_empty() { prompt } else { format!("{prompt}\n\nAttached:{files}") };
+            let mut job = Job { id: id.clone(), bot, title, prompt, budget, links, about, reads, project, worktree, no_merge, session, ..Job::default() };
             if !job.about.is_empty() {
                 let store = app.state::<Mutex<Store>>();
                 let store = store.lock().unwrap();
@@ -454,11 +497,12 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
         }
         BotChange::Accept { job, yes } => bots.change(app, |bots| bots.accept(&job, yes, now))?,
         BotChange::Cancel { job } => {
-            let sessions = bots.change(app, |bots| {
-                bots.note(user("job_cancel", bots.job(&job).map(|job| job.title.clone()).unwrap_or_default()));
-                bots.cancel(&job, now)
+            let title = bots.load()?.job(&job)?.title.clone();
+            engine::cancel(app, &job)?;
+            bots.change(app, |bots| {
+                bots.note(user("job_cancel", title));
+                Ok(())
             })?;
-            stop(app, &sessions);
         }
         BotChange::Resume { job, text } => {
             let text = if text.trim().is_empty() { "Go on where you stopped. Check what is already done before you repeat a step.".to_string() } else { text };
@@ -495,10 +539,8 @@ fn apply(app: &AppHandle, change: BotChange) -> Result<String, String> {
             let id = format!("b{made}");
             engine::make_session(app, &bot, &id, engine::Place { project: &project, ..Default::default() }, "", &[])?;
             bots.changed(app);
-            if ![&bot.model, &bot.effort, &bot.mode].iter().all(|value| value.is_empty()) {
-                let (app, id) = (app.clone(), id.clone());
-                tauri::async_runtime::spawn(async move { engine::settle(&app, &id, &bot).await.unwrap_or_else(|error| report(&error)) });
-            }
+            let (app, session) = (app.clone(), id.clone());
+            tauri::async_runtime::spawn(async move { engine::settle(&app, &session, &bot).await.unwrap_or_else(|error| report(&error)) });
             return Ok(id);
         }
         BotChange::Attach { session, bot } => {

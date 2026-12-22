@@ -3398,6 +3398,7 @@ export type ProfileRow = {
 export type ProjectEntry = {
 	name: string,
 	path: string,
+	hidden: boolean,
 };
 
 export type ProjectInfo = {

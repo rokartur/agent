@@ -439,10 +439,17 @@ pub fn transcript(text: &str, source: &str, bot: &str) -> Option<Conversation> {
 /// Gives each message an id, hides credentials, and says what the source leaves open.
 fn settle(conversation: &mut Conversation) {
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    conversation.title = redact(conversation.title.trim());
     for message in &mut conversation.messages {
         message.text = redact(message.text.trim());
+        message.author = redact(&message.author);
+        message.tool = redact(&message.tool);
+        for file in &mut message.attachments {
+            file.name = redact(&file.name);
+        }
         if message.id.is_empty() {
-            let key = format!("{:?}|{}|{}|{}", message.role, message.author, message.at.unwrap_or(0), message.text);
+            // Not by its role, which a fuller export may know better.
+            let key = format!("{}|{}|{}", message.author, message.at.unwrap_or(0), message.text);
             let count = seen.entry(key.clone()).or_default();
             *count += 1;
             message.id = fingerprint(&format!("{key}|{count}"));
@@ -458,6 +465,41 @@ fn settle(conversation: &mut Conversation) {
         conversation.title = first.map_or("Conversation", |message| message.text.lines().next().unwrap_or("Conversation")).chars().take(80).collect();
     }
     check(conversation);
+}
+
+/// Whether `settle` made this id, because the source gave the conversation none.
+fn guessed(id: &str) -> bool {
+    let hash = id.split('-').next().unwrap_or_default();
+    hash.len() == 17 && hash.starts_with('m') && hash[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Whether two conversations that begin alike are one: the messages they share say the same, but for a few that were
+/// edited or cut.
+fn agrees(old: &Conversation, new: &Conversation) -> bool {
+    let known: std::collections::HashMap<&str, &str> = old.messages.iter().map(|message| (message.id.as_str(), message.text.as_str())).collect();
+    let shared: Vec<bool> = new.messages.iter().filter_map(|message| known.get(message.id.as_str()).map(|text| text.starts_with(message.text.as_str()) || message.text.starts_with(text))).collect();
+    let apart = shared.iter().filter(|same| !**same).count();
+    apart == 0 || 2 * apart < shared.len() - 1
+}
+
+/// Puts `new` into `all`: into the conversation it is a part or a newer copy of, or as one of its own. Returns how many
+/// messages were added.
+pub fn join(all: &mut Vec<Conversation>, mut new: Conversation) -> usize {
+    let made = guessed(&new.id);
+    let base = if made { new.id.split('-').next().unwrap_or_default().to_string() } else { new.id.clone() };
+    let same = |known: &&mut Conversation| if made { known.id.split('-').next() == Some(&base) && agrees(known, &new) } else { known.id == new.id };
+    if let Some(known) = all.iter_mut().find(same) {
+        return merge(known, &new);
+    }
+    // Two histories that only start with the same message keep apart.
+    let mut n = 1;
+    while all.iter().any(|known| known.id == new.id) {
+        n += 1;
+        new.id = format!("{base}-{n}");
+    }
+    let added = new.messages.len();
+    all.push(new);
+    added
 }
 
 /// Works out the gaps from the messages that are here now, so a second export that fills one closes it.
@@ -529,6 +571,17 @@ pub fn merge(old: &mut Conversation, new: &Conversation) -> usize {
                 // A longer text of the same message is the finished one; its files may have come this time.
                 if message.text.len() > kept.text.len() {
                     kept.text.clone_from(&message.text);
+                }
+                // `User` is also what a message has whose author the source did not explain.
+                if kept.role == Role::User {
+                    kept.role = message.role;
+                }
+                kept.at = kept.at.or(message.at);
+                kept.seq = kept.seq.or(message.seq);
+                for (slot, new) in [(&mut kept.author, &message.author), (&mut kept.reply_to, &message.reply_to), (&mut kept.tool, &message.tool)] {
+                    if slot.is_empty() {
+                        slot.clone_from(new);
+                    }
                 }
                 for file in &message.attachments {
                     match kept.attachments.iter_mut().find(|known| known.name == file.name) {
@@ -666,7 +719,7 @@ fn configure(package: &mut Package, value: &Value) -> bool {
     }
     for skill in value["skills"].as_array().into_iter().flatten() {
         let name = if skill.is_string() { body(skill) } else { string(skill, &["name", "id"]) };
-        package.skills.push(Text { name, text: redact(&string(skill, &["text", "content", "body"])) });
+        package.skills.push(Text { name: redact(&name), text: redact(&string(skill, &["text", "content", "body"])) });
         found = true;
     }
     for automation in value["automations"].as_array().into_iter().flatten() {
@@ -822,16 +875,11 @@ pub fn read(path: &Path) -> Result<Vec<Package>, String> {
     // Two files of one conversation, such as its pages, are one conversation.
     let mut whole: Vec<Conversation> = Vec::new();
     for conversation in std::mem::take(&mut package.conversations) {
-        match whole.iter_mut().find(|known| known.id == conversation.id) {
-            Some(known) => {
-                merge(known, &conversation);
-            }
-            None => whole.push(conversation),
-        }
+        join(&mut whole, conversation);
     }
     package.conversations = whole;
     package.skipped = files.skipped;
-    if package.conversations.is_empty() && package.routines.is_empty() && package.instructions.is_empty() && package.memories.is_empty() {
+    if package.conversations.is_empty() && package.routines.is_empty() && package.instructions.is_empty() && package.memories.is_empty() && package.skills.is_empty() {
         let why = package.skipped.first().map(|why| format!(" {why}")).unwrap_or_default();
         return Err(format!("There is no conversation or setup of a bot here.{why}"));
     }
@@ -850,8 +898,9 @@ pub fn keep_attachments(conversation: &mut Conversation, folder: &Path) -> Resul
         if attachment.path.is_empty() || Path::new(&attachment.path).starts_with(folder) {
             continue;
         }
-        let name = Path::new(&attachment.name).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let to = folder.join(format!("{}-{index}-{name}", conversation.id));
+        // Both names come from the source: neither may lead out of the folder.
+        let name: String = attachment.name.rsplit(['/', '\\']).next().unwrap_or_default().chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
+        let to = folder.join(format!("{}-{index}-{name}", fingerprint(&conversation.id)));
         std::fs::create_dir_all(folder).map_err(|error| format!("Cannot create {}: {error}", folder.display()))?;
         std::fs::copy(&attachment.path, &to).map_err(|error| format!("Cannot copy {name}: {error}"))?;
         attachment.path = to.to_string_lossy().into_owned();
@@ -903,6 +952,60 @@ pub(super) mod tests {
         assert_eq!(merge(&mut merged, &whole), 0, "an import that was interrupted and starts again repeats nothing");
         assert_eq!((merged.messages.len(), merged.completeness), (160, Completeness::Complete));
         assert!(merged.messages.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+    }
+
+    #[test]
+    fn a_fuller_export_says_who_the_bot_is() {
+        let cut = one(&sample("cut")).conversations.remove(0);
+        let whole = one(&sample("export")).conversations.remove(0);
+        let role = |read: &Conversation| read.messages.iter().find(|message| message.id == "63").unwrap().role;
+        assert_eq!((role(&cut), role(&whole)), (Role::User, Role::Bot));
+        let mut all = vec![cut.clone()];
+        join(&mut all, whole.clone());
+        assert_eq!((all.len(), role(&all[0])), (1, Role::Bot));
+        let mut all = vec![whole];
+        join(&mut all, cut);
+        assert_eq!((all.len(), role(&all[0])), (1, Role::Bot), "in either order");
+    }
+
+    #[test]
+    fn two_histories_that_begin_alike_stay_apart_and_each_goes_on_as_itself() {
+        let folder = scratch("alike");
+        std::fs::write(folder.join("a.md"), "[1] User: Hi\n[2] Bot: Hello\n[3] User: Mondays\n").unwrap();
+        std::fs::write(folder.join("b.md"), "[1] User: Hi\n[2] Bot: Good day\n[3] User: Fridays\n").unwrap();
+        let mut all = one(&folder).conversations;
+        assert_eq!(all.iter().map(|read| read.messages.len()).collect::<Vec<_>>(), [3, 3]);
+        assert_ne!(all[0].id, all[1].id);
+        std::fs::remove_file(folder.join("a.md")).unwrap();
+        std::fs::write(folder.join("b.md"), "[1] User: Hi\n[2] Bot: Good day\n[3] User: Fridays\n[4] Bot: Noted\n").unwrap();
+        let again = one(&folder).conversations.remove(0);
+        assert_eq!(join(&mut all, again), 1);
+        assert_eq!((all.len(), all[1].messages.len(), all[0].messages.len()), (2, 4, 3));
+    }
+
+    #[test]
+    fn names_from_the_source_neither_leave_the_folder_nor_carry_a_credential() {
+        let folder = scratch("names");
+        let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+        std::fs::create_dir_all(folder.join("attachments")).unwrap();
+        std::fs::write(folder.join("attachments/plan.txt"), "x").unwrap();
+        let export = json!({"id": "../../outside", "title": format!("Use {key}"), "messages": [{"id": "1", "role": "user", "author": key, "content": "Hi", "attachments": [{"name": "plan.txt"}]}]});
+        std::fs::write(folder.join("all.json"), export.to_string()).unwrap();
+        let mut read = one(&folder).conversations.remove(0);
+        assert!(!serde_json::to_string(&read).unwrap().contains("abcdefghijklmnop"));
+        let kept = folder.join("kept/files");
+        keep_attachments(&mut read, &kept).unwrap();
+        let path = PathBuf::from(&read.messages[0].attachments[0].path);
+        assert_eq!(path.parent(), Some(kept.as_path()));
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_folder_with_only_a_skill_is_a_package() {
+        let folder = scratch("skill");
+        std::fs::create_dir_all(folder.join("skills/release")).unwrap();
+        std::fs::write(folder.join("skills/release/SKILL.md"), "Tag it.").unwrap();
+        assert_eq!(one(&folder).skills[0].name, "release");
     }
 
     #[test]

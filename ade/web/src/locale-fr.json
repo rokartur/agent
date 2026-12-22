@@ -76,7 +76,7 @@
   "Bots": "Bots",
   "Show bots and their teams in the sidebar, with an Inbox, active work and a calendar. Turning it off keeps every bot, session and pin.": "Affiche les bots et leurs équipes dans la barre latérale, avec une boîte de réception, le travail en cours et un calendrier. La désactivation conserve tous les bots, sessions et épingles.",
   "Read-only bots": "Bots en lecture seule",
-  "Bots start no work and change nothing until you turn this off.": "Les bots ne commencent aucun travail et ne modifient rien tant que cette option est activée.",
+  "Bots start nothing new until you turn this off. Work that already runs goes on.": "Les bots ne commencent rien de nouveau tant que cette option est activée. Le travail en cours continue.",
   "Import from Grok Bot": "Importer de Grok Bot",
   "Bring a bot over with its conversations, memory and routines.": "Transférez un bot avec ses conversations, sa mémoire et ses routines.",
   "Import": "Importer",

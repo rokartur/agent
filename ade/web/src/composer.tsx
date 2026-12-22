@@ -704,6 +704,13 @@ export function Composer({
     }
   };
 
+  /** Work for a bot leaves this session alone, busy or not; its answer shows over the composer. False for the rest. */
+  const leavesForBot = (message: string, attached: readonly PromptFile[]) =>
+    askBot(
+      message,
+      attached.map((file) => file.result as string),
+    );
+
   /** A side question leaves for a chat of its own, whatever this session does. Resolves with whether it was one. */
   const leavesAsSide = async (message: string, attached: readonly PromptFile[]) => {
     // While the project is cloned nothing is sent: `sendNow` says why.
@@ -738,11 +745,7 @@ export function Composer({
    * waits. Rejects with why it was not taken.
    */
   const route = async (message: string, attached: PromptFile[], intent: SendIntent | null) => {
-    // Work for a bot leaves this session alone, busy or not; its answer shows over the composer.
-    const asked = askBot(
-      message,
-      attached.map((file) => file.result as string),
-    );
+    const asked = leavesForBot(message, attached);
     if (asked) return void (await asked);
     // Before anything else has the message: a side question is never queued behind a turn or steered into it.
     if (await leavesAsSide(message, attached)) return;
@@ -905,8 +908,8 @@ export function Composer({
   // The queue goes one message at a time while the agent is idle and nothing holds it.
   const inFlight = useRef(false);
   const [tick, kick] = useState(0);
-  const pump = useRef({ sendNow, leavesAsSide, report });
-  pump.current = { sendNow, leavesAsSide, report };
+  const pump = useRef({ sendNow, leavesForBot, leavesAsSide, report });
+  pump.current = { sendNow, leavesForBot, leavesAsSide, report };
   useEffect(() => {
     if (inFlight.current) return;
     const entry = nextToSend(queue, !busy);
@@ -915,8 +918,10 @@ export function Composer({
     dispatchQueue<PromptFile>(id, { type: "take", id: entry.id });
     void (async () => {
       try {
-        // A queued message edited into a side question leaves as one.
-        if (!(await pump.current.leavesAsSide(entry.text, entry.files)))
+        // A queued message edited into work for a bot or a side question leaves as one.
+        const asked = pump.current.leavesForBot(entry.text, entry.files);
+        if (asked) await asked;
+        else if (!(await pump.current.leavesAsSide(entry.text, entry.files)))
           await pump.current.sendNow(entry.text, entry.files);
       } catch (error) {
         // Back to the front with the reason, and the queue holds: nothing is lost, nothing is retried by itself.
@@ -945,6 +950,15 @@ export function Composer({
   const sendEntryNow = (entry: Entry) => {
     setProblem("");
     if (queue.editing?.id === entry.id || steering.current.has(entry.id)) return;
+    const asked = leavesForBot(entry.text, entry.files);
+    if (asked) {
+      dispatchQueue<PromptFile>(id, { type: "take", id: entry.id });
+      void asked.catch((error: unknown) => {
+        dispatchQueue<PromptFile>(id, { type: "restore", entry, error: String(error) });
+        if (active.current) report(error);
+      });
+      return;
+    }
     if (busy && steerable(entry)) {
       steering.current.add(entry.id);
       void sessionAction(id, "steer", entry.text)

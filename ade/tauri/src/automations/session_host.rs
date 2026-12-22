@@ -155,7 +155,11 @@ impl Host for SessionHost {
         Ok(Launched { session, queued: via == Via::Queue })
     }
 
-    fn stop(&self, session: &str) -> Result<(), String> {
+    fn stop(&self, run: &str, session: &str) -> Result<(), String> {
+        // A bot's job outlives its turns: it ends as a whole, with what it handed on.
+        if crate::bots::stop_run(&self.app, run)? {
+            return Ok(());
+        }
         ipc::cancel_turn(self.app.state::<Sessions>(), session.to_string())
     }
 

@@ -30,7 +30,7 @@ import {
   type PlanView,
   type Routine,
 } from "./bots-ipc";
-import { dayIn, timeIn } from "./bots-model";
+import { dayIn, readInPass, timeIn } from "./bots-model";
 import { botOptions, Choice, Empty, Notices, PageHead, Text, type PageProps } from "./bots-parts";
 import { pickFolder } from "./project-sources-ipc";
 
@@ -311,8 +311,7 @@ function One(props: PageProps & { one: Import }) {
   const { analysis, applied } = one;
   const [reading, setReading] = useState("");
   const [adding, setAdding] = useState(false);
-  const all = one.conversations.reduce((sum, each) => sum + each.messages, 0);
-  const read = Object.values(analysis.read).reduce((sum, ids) => sum + ids.length, 0);
+  const { read, all } = readInPass(one);
   const done = analysis.phase === "done" || one.conversations.length === 0;
   const bot = view.bots.find((each) => each.id === one.bot);
   return (
@@ -548,11 +547,31 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
   const plan = useQuery({
     queryKey: ["bots-plan", one.id, bot, view.revision],
     queryFn: () => importPlan(one.id, bot),
-    // The choices stay while the plan of the same bot is worked out again.
-    placeholderData: (before) => before,
+    // The choices stay while the plan of the same bot is worked out again. Another bot's plan is not this one's.
+    placeholderData: (before, query) =>
+      query?.queryKey[1] === one.id && query.queryKey[2] === bot ? before : undefined,
   });
-  if (plan.isError) return <p role="alert">{String(plan.error)}</p>;
-  if (!plan.data) return <p role="status">Working out what changes…</p>;
+  const head = (
+    <div className="bots-subhead">
+      <h2>What changes</h2>
+      <Choice
+        label="Goes to"
+        value={bot}
+        options={botOptions(view, ["", "A new bot"])}
+        onChange={(next) => {
+          setBot(next);
+          setChanged({});
+        }}
+      />
+    </div>
+  );
+  if (!plan.data)
+    return (
+      <section aria-label="Preview">
+        {head}
+        {plan.isError ? <p role="alert">{String(plan.error)}</p> : <p role="status">Working out what changes…</p>}
+      </section>
+    );
   const { items, routines } = plan.data;
   const chosen = (item: Item) => changed[item.id] ?? item.chosen;
   const open = items.filter((item) => item.change !== "same");
@@ -562,18 +581,8 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
   const sections = [...new Set(items.map((item) => item.section))];
   return (
     <section aria-label="Preview">
-      <div className="bots-subhead">
-        <h2>What changes</h2>
-        <Choice
-          label="Goes to"
-          value={bot}
-          options={botOptions(view, ["", "A new bot"])}
-          onChange={(next) => {
-            setBot(next);
-            setChanged({});
-          }}
-        />
-      </div>
+      {head}
+      {plan.isError && <p role="alert">{String(plan.error)}</p>}
       {open.length === 0 && <Empty title="Everything is there already." />}
       {sections.map((section) => {
         const list = items.filter((item) => item.section === section);
@@ -626,7 +635,7 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
         />
         <footer>
           <Button
-            disabled={!taken.length || view.read_only || !!acts.busy}
+            disabled={!taken.length || view.read_only || !!acts.busy || plan.isError}
             onClick={() =>
               void acts
                 .run(

@@ -509,6 +509,7 @@ const FORGE: [string, unknown][] = [
   ["pr view 7", PR("a".repeat(40))],
   ["pr diff", "diff --git a/NOTES.md b/NOTES.md\n--- a/NOTES.md\n+++ b/NOTES.md\n@@ -1 +1,2 @@\n # Notes\n+2.4\n"],
   ["pr comment", "https://github.com/acme/lighthouse/pull/7#issuecomment-2"],
+  ["pr review", ""],
   ["pr merge", ""],
   ["api graphql", { data: { repository: { pullRequest: { reviewThreads: { nodes: [] }, files: { nodes: [] } } } } }],
   ["api user", "me"],
@@ -1063,6 +1064,9 @@ test("a bot from a Grok Bot export takes an issue through delegation and review 
   )!;
   expect(captain.prompt, "its first prompt carries the rule from the import").toContain("Never merge");
   expect(calls().filter((call) => call.startsWith("issue comment 12"))).toHaveLength(1);
+  expect(calls().filter((call) => call.startsWith("pr review 7"))).toEqual([
+    "pr review 7 --comment --body=Reads well.",
+  ]);
   expect(
     calls().filter((call) => call.startsWith("pr merge")),
     "nothing merged",
