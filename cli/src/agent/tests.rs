@@ -1685,6 +1685,7 @@ fn a_managed_session_reports_its_answers_and_waits_to_its_orchestrator_and_start
                 notices.push(text);
             }
         });
+        assert_eq!(notices.len(), 1, "told at the first report that is lost, not again: {report}");
     }
     let id = agent.session.id.clone();
     let title = agent.title.clone();

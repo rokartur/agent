@@ -584,12 +584,18 @@ impl Session {
         sessions
     }
 
-    /// The newest saved session that `to` names by its id, a prefix of it or its name and that no process has open.
-    pub fn closed(dir: &Path, to: &str) -> Option<SessionInfo> {
+    /// The saved sessions that `to` names by a prefix of their id or their name and that no process has open; a whole id names one.
+    pub fn closed(dir: &Path, to: &str) -> Vec<SessionInfo> {
         // A shorter prefix is as likely a word: "db" and "fe" are hex too.
         const MIN_PREFIX: usize = 4;
         let free = |id: &str| lock_file(&dir.join(format!("{id}.jsonl"))).is_ok_and(|file| file.try_lock().is_ok() && file.unlock().is_ok());
-        Session::list(dir).into_iter().find(|s| (to.len() >= MIN_PREFIX && s.id.starts_with(to) || s.name.as_deref() == Some(to)) && free(&s.id))
+        let mut named = Session::list(dir);
+        named.retain(|s| to.len() >= MIN_PREFIX && s.id.starts_with(to) || s.name.as_deref() == Some(to));
+        if named.iter().any(|s| s.id == to) {
+            named.retain(|s| s.id == to);
+        }
+        named.retain(|s| free(&s.id));
+        named
     }
 
     /// One saved session file; None when unreadable, a subagent's, or without a prompt yet.

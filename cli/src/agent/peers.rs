@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::{FollowUp, Session};
+use super::{FollowUp, Session, SessionInfo};
 use crate::local_socket::{self, Stream};
 
 /// About a million characters, the most one message carries.
@@ -224,13 +224,27 @@ pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
 /// Ends `not_running`: without it a model tells the user again in each answer.
 pub const NOT_NEWS: &str = " Tell the user only if they need that session now, and only once.";
 
-/// What answers a call for a session `find` does not know, when `to` names a saved one that no process has open.
+/// What answers a call for a session `find` does not know, when `to` names saved ones that no process has open.
 pub fn not_running(home: &Path, to: &str) -> Option<String> {
     const MAX_TITLE_CHARS: usize = 80;
-    let info = Session::closed(&home.join(".agents/sessions"), to.trim_start_matches('@').trim_matches('"'))?;
-    let title: String = info.name.unwrap_or(info.title).chars().filter(|c| !c.is_control()).take(MAX_TITLE_CHARS).collect();
+    const MAX_LISTED: usize = 10;
+    let to = to.trim_start_matches('@').trim_matches('"');
+    let closed = Session::closed(&home.join(".agents/sessions"), to);
+    let named = |info: &SessionInfo| {
+        let title: String = info.name.as_ref().unwrap_or(&info.title).chars().filter(|c| !c.is_control()).take(MAX_TITLE_CHARS).collect();
+        format!("{} \"{title}\"", info.id)
+    };
+    let info = match closed.as_slice() {
+        [] => return None,
+        [info] => info,
+        _ => {
+            let listed: Vec<String> = closed.iter().take(MAX_LISTED).map(|info| format!("- session {}", named(info))).collect();
+            return Some(format!("{to} matches {} saved sessions, none of them running, so nothing reached them; use a longer session id:\n{}", closed.len(), listed.join("\n")));
+        }
+    };
     Some(format!(
-        "Session {id} \"{title}\" is saved but not running, so nothing reached it. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
+        "Session {} is saved but not running, so nothing reached it. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
+        named(info),
         id = info.id
     ))
 }
@@ -317,8 +331,16 @@ mod tests {
         for to in [&id, &id[..4], "@api pagination"] {
             assert_eq!(not_running(&home, to).as_ref(), Some(&expected), "{to}");
         }
-        assert_eq!(crate::serve::find_managed(&home, &id, "orch1").err(), Some(expected));
+        assert_eq!(crate::serve::find_managed(&home, &id, "orch1").err().as_ref(), Some(&expected));
         assert_eq!([&id[..3], "web"].map(|to| not_running(&home, to)), [None, None]);
+        // A second session of the same name, whose id goes on from the first one's: neither is picked for the caller.
+        let dir = home.join(".agents/sessions");
+        std::fs::copy(dir.join(format!("{id}.jsonl")), dir.join(format!("{id}0.jsonl"))).unwrap();
+        for to in [&id[..4], "api pagination"] {
+            let answer = not_running(&home, to).unwrap();
+            assert!(answer.starts_with(&format!("{to} matches 2 saved sessions")) && answer.contains(&format!("- session {id}0 ")), "{answer}");
+        }
+        assert_eq!(not_running(&home, &id).as_ref(), Some(&expected), "the whole id names one");
         std::fs::remove_dir_all(&home).unwrap();
     }
 
