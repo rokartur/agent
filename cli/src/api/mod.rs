@@ -307,16 +307,26 @@ impl Client {
         {
             saved.push(Account { provider: "openrouter".into(), name: "env".into(), secret: Secret::ApiKey(key) });
         }
+        saved.extend(state.accounts.drain(..).filter(|a| a.provider == antigravity::PROVIDER));
         state.accounts = saved;
         self.load_antigravity(state);
+    }
+
+    /// All accounts, Antigravity's as the app has them now.
+    fn current_accounts(&self) -> Vec<Account> {
+        let mut state = self.state.lock().unwrap();
+        self.load_antigravity(&mut state);
+        state.accounts.clone()
     }
 
     /// Takes Antigravity's accounts and its switch from the app's file, as they are now.
     fn load_antigravity(&self, state: &mut State) {
         let agy = accounts::antigravity(&self.home);
+        let old = state.accounts.clone();
         state.agy_off = agy.is_none();
         state.accounts.retain(|a| a.provider != antigravity::PROVIDER);
         state.accounts.extend(agy.unwrap_or_default());
+        forget_changed(state, &old);
     }
 
     /// Moves requests off `account` for a while, unless its name holds another login by now.
@@ -535,9 +545,7 @@ impl Client {
         // An account removed or a switch turned off in the app counts from the next request, without a restart.
         if provider == antigravity::PROVIDER {
             let mut state = self.state.lock().unwrap();
-            let old = state.accounts.clone();
             self.load_antigravity(&mut state);
-            forget_changed(&mut state, &old);
             if state.agy_off {
                 return Err("Antigravity is turned off in ADE. Turn it on in Settings → Providers, or choose another model with /model.".into());
             }
@@ -1187,12 +1195,17 @@ impl Client {
         };
         let client = self.clone();
         std::thread::spawn(move || {
+            let started = Instant::now();
             let fetched = client.fresh(account.clone()).and_then(|fresh| accounts::fetch_usage(&fresh, client.usage_base("anthropic")));
             if let Ok(usage) = fetched {
                 let mut state = client.state.lock().unwrap();
                 if replaced(&state, &account) {
                     return;
                 }
+                let usage = match state.usage.get(&key(&account)) {
+                    Some((at, Some(newer))) if *at > started => newer.with_scoped_of(&usage, crate::process::now_ms()),
+                    _ => usage,
+                };
                 state.usage.insert(key(&account), (Instant::now(), Some(usage)));
                 state.usage_errors.remove(&key(&account));
                 drop(state);
@@ -1215,14 +1228,13 @@ impl Client {
 
     /// `agent doctor`: one line per account, `OK` with the ping time and usage or `FAIL` with the provider's error unchanged.
     pub fn doctor(&self, provider: Option<&str>) -> Vec<Result<String, String>> {
-        let accounts: Vec<Account> = self.state.lock().unwrap().accounts.iter().filter(|a| provider.is_none_or(|p| a.provider == p)).cloned().collect();
+        let accounts: Vec<Account> = self.current_accounts().into_iter().filter(|a| provider.is_none_or(|p| a.provider == p)).collect();
         accounts.iter().map(|a| self.check(a).map(|line| format!("OK   {} {line}", key(a))).map_err(|error| format!("FAIL {} {error}", key(a)))).collect()
     }
 
     /// Runs `doctor`'s check on every account, each on its own thread, as their /account status; `on_done` runs after each.
     pub fn check_accounts(&self, on_done: impl Fn() + Clone + Send + 'static) {
-        let accounts = self.state.lock().unwrap().accounts.clone();
-        for account in accounts {
+        for account in self.current_accounts() {
             self.state.lock().unwrap().checks.insert(key(&account), AccountStatus::Checking);
             let (client, on_done) = (self.clone(), on_done.clone());
             std::thread::spawn(move || {

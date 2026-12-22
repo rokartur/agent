@@ -38,7 +38,7 @@ Antigravity's models run through Google's `agy acp` (`api/antigravity.rs`), neve
 - `key` is a `keychain:<service>` or `op://…` reference, never a key. The CLI reads it when it starts `agy` and gives it to that process only.
 - `"enabled": false` hides Antigravity's models.
 
-The CLI reads the file again before each Antigravity request, so a removed account or a turned-off provider counts from the next one. Without any account left, requests use the sign-in of `agy` itself; only `"enabled": false` stops them.
+The CLI reads the file again before each Antigravity request, so a removed account or a turned-off provider counts from the next one. Without any account left, requests use the sign-in of `agy` itself; only `"enabled": false` stops them, as does a file that cannot be read.
 
 A turn that runs out of quota before it streamed or ran anything continues on the next account. Otherwise the account counts as limited for `AGY_LIMITED_FOR` and the next message goes to another one. With `accounts.switch_at_percent` at 0 requests stay on the pinned or first account.
 

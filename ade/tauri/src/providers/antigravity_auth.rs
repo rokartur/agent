@@ -204,7 +204,13 @@ fn shared(store: &Store) -> Vec<Value> {
     let mut names: Vec<&str> = own.accounts.iter().map(String::as_str).chain([""]).collect();
     names.sort_by_key(|name| *name != own.account);
     let mut entries: Vec<Value> = Vec::new();
-    let label = |wanted: &str| if own.accounts.iter().any(|name| name == wanted) { format!("{wanted} (built in)") } else { wanted.to_string() };
+    let label = |wanted: &str| {
+        let mut label = wanted.to_string();
+        while own.accounts.contains(&label) {
+            label.push_str(" (built in)");
+        }
+        label
+    };
     for name in names {
         let Ok(root) = directory(store, name) else { continue };
         if name.is_empty() && !root.join("antigravity-acp/settings.json").is_file() {
@@ -372,6 +378,9 @@ mod tests {
         store.set_key(None, &["providers", "disabled"], Some(json!([ID]))).unwrap();
         sync(&store);
         assert_eq!((names(&read()), read()["enabled"] == false), (["work", "home", "key", "bare", "Default", "agy"].iter().filter(|n| **n != "bare").map(|n| n.to_string()).collect(), true));
+        store.set_key(None, &["agents", NAME, "accounts"], Some(json!(["work", "agy", "agy (built in)"]))).unwrap();
+        sync(&store);
+        assert_eq!(names(&read()).last().unwrap(), "agy (built in) (built in)", "agy's own sign-in keeps a name of its own");
         store.set_key(None, &["agents", NAME], None).unwrap();
         store.set_key(None, &["providers"], None).unwrap();
         std::fs::remove_dir_all(directory(&store, "").unwrap()).unwrap();

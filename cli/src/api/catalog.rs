@@ -217,7 +217,9 @@ impl Client {
 fn listed_by_keys(provider: &CustomProvider, keys: &[Account]) -> (Result<Vec<Model>, String>, Vec<String>) {
     let mut keys = keys.iter().filter(|account| account.provider == provider.name).peekable();
     if keys.peek().is_none() {
-        return (custom_key(&provider.api_key_env).and_then(|key| custom_models(provider, &key)), Vec::new());
+        // Models named in settings need no key to be listed.
+        let key = if provider.models.is_empty() { custom_key(&provider.api_key_env) } else { Ok(String::new()) };
+        return (key.and_then(|key| custom_models(provider, &key)), Vec::new());
     }
     let mut models = Vec::new();
     let mut errors = Vec::new();

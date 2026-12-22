@@ -113,10 +113,14 @@ pub fn antigravity_path(home: &Path) -> PathBuf {
     home.join(".agents/antigravity.json")
 }
 
-/// Reads `antigravity_path`: the accounts, or None when the app turned Antigravity off. A missing or broken file is no
-/// accounts: turns then run on agy's own sign-in.
+/// Reads `antigravity_path`: the accounts, or None when the app turned Antigravity off. Without the file
+/// turns run on agy's own sign-in; one that cannot be read may say off, so it counts as that.
 pub fn antigravity(home: &Path) -> Option<Vec<Account>> {
-    let file = std::fs::read_to_string(antigravity_path(home)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or_default();
+    let file = match std::fs::read_to_string(antigravity_path(home)) {
+        Ok(text) => serde_json::from_str::<Value>(&text).ok()?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(_) => return None,
+    };
     let account = |entry: &Value| {
         let name = entry["name"].as_str().filter(|name| !name.is_empty())?;
         let text = |key: &str| entry[key].as_str().unwrap_or_default();
@@ -224,6 +228,14 @@ impl Usage {
             windows.insert(name.into(), json!({"utilization": window.used / 100.0, "resetsAt": window.resets_at.unwrap_or(0) / 1000}));
         }
         json!({"status": "allowed", "unifiedWindows": windows})
+    }
+
+    /// These windows with the ones of a single model from `fetched`, for a reply that came while that was fetched.
+    pub fn with_scoped_of(&self, fetched: &Usage, now_ms: u64) -> Usage {
+        let mut usage = self.clone();
+        usage.windows.retain(|w| scope_of(&w.title).is_none());
+        usage.keep_scoped(fetched, None, now_ms);
+        usage
     }
 
     /// Replies carry no window of a single model, so a reply's windows keep the ones `/api/oauth/usage` gave until they

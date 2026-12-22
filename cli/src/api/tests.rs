@@ -1583,6 +1583,18 @@ fn saved_keys_of_a_custom_provider_come_before_its_variable_and_take_over_at_a_l
 }
 
 #[test]
+fn models_named_in_settings_are_listed_without_the_key() {
+    let home = std::env::temp_dir().join(format!("agent-static-models-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let models = vec![crate::settings::CustomModel { id: "m".into(), context_window: 1000, max_tokens: 100 }];
+    client.state.lock().unwrap().custom_providers =
+        vec![CustomProvider { name: "gate".into(), base_url: "http://127.0.0.1:1".into(), api_key_env: "AGENT_TEST_UNSET_KEY".into(), api: CustomApi::OpenAi, models }];
+    let errors = client.load_catalog();
+    std::fs::remove_dir_all(&home).ok();
+    assert!(client.catalog().iter().any(|m| m.id == "gate/m"), "{errors:?}");
+}
+
+#[test]
 fn a_saved_key_alone_turns_a_preset_on() {
     let home = std::env::temp_dir().join(format!("agent-preset-key-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
@@ -1637,10 +1649,17 @@ fn an_antigravity_account_removed_in_the_app_gets_no_further_request() {
         _ => panic!("expected an account"),
     };
     let before = next();
+    client.state.lock().unwrap().limited.insert("antigravity/work".into(), Instant::now() + LIMITED_FOR);
     write(&["home"]);
     let after = next();
+    // Another profile under the name of the limited one starts without its limit, whichever path reads the file.
+    client.reload_saved().unwrap();
+    let limited = client.state.lock().unwrap().limited.len();
+    std::fs::write(accounts::antigravity_path(&home), "{").unwrap();
+    let broken = client.choose(&gem, false, &mut |_| {}).is_err();
     std::fs::remove_dir_all(&home).ok();
-    assert_eq!((before.as_str(), after.as_str()), ("work", "home"));
+    assert_eq!((before.as_str(), after.as_str(), limited), ("work", "home", 0));
+    assert!(broken, "a file that cannot be read may say Antigravity is off");
 }
 
 #[test]
