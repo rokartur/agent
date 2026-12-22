@@ -280,8 +280,11 @@ describe("sections", () => {
       expect(sectionOf(before, NOW, false)).toBe("snoozed");
       expect(sectionOf(after, NOW, false)).toBe("active");
     }
-    const legacy = thread("b", { section: "snoozed", status: "done" });
-    expect(sectionOf(legacy, NOW, false)).toBe("snoozed");
+    // No time of the snooze: a legacy one, or one Agent just made that the thread's info does not hold yet.
+    for (const status of ["needs_you", "failed", "done"] as const) {
+      const untimed = thread("b", { section: "snoozed", status }, { updated: NOW });
+      expect(sectionOf(untimed, NOW, false)).toBe("snoozed");
+    }
   });
 
   it("wakes a snooze at its time, or earlier when the thread asks for the user after it was snoozed", () => {

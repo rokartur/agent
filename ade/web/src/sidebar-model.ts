@@ -497,10 +497,12 @@ function snoozeState(row: ThreadRow, now: number): "snoozed" | "woke" | "none" {
   if (until === null || until <= now) return "woke";
   // T3's raised hand: a new request or failure since the snooze wakes it; one from before means "ask me later".
   const at = time(sidebar.snoozedAt);
-  const fresh = at === null || (row.info?.updated ?? 0) > at;
-  // Done means unread. A legacy snooze without a timestamp cannot tell a new reply from an old one.
-  const reply = row.status === "done" && at !== null;
-  return (reply || row.status === "needs_you" || row.status === "failed") && fresh ? "woke" : "snoozed";
+  // Without a timestamp nothing tells new from old: a legacy snooze, or a row that Agent just snoozed and whose
+  // `info`, read apart from it, is still from before.
+  const fresh = at !== null && (row.info?.updated ?? 0) > at;
+  // Done means unread.
+  const asks = row.status === "done" || row.status === "needs_you" || row.status === "failed";
+  return asks && fresh ? "woke" : "snoozed";
 }
 
 /** A turn sent after the settle reopens it, as T3's server does when a message reaches a settled thread. */
