@@ -242,7 +242,14 @@ fn quote(path: &Path) -> String {
 /// A folder open to the user alone, for one sign-in's helper and the link it records.
 fn login_dir() -> std::io::Result<PathBuf> {
     // Its random name keeps two sign-ins started at the same moment apart.
-    Ok(tempfile::Builder::new().prefix("ade-claude-login-").tempdir()?.keep())
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("ade-claude-login-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    Ok(builder.tempdir()?.keep())
 }
 
 /// `claude auth login --<method>`: the CLI prints a link and hands it to `$BROWSER`, which is a helper that only
@@ -679,6 +686,22 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn each_sign_in_has_a_folder_of_its_own_that_only_the_user_opens() {
+        let dirs: Vec<_> = std::thread::scope(|scope| {
+            let started: Vec<_> = (0..16).map(|_| scope.spawn(|| login_dir().unwrap())).collect();
+            started.into_iter().map(|one| one.join().unwrap()).collect()
+        });
+        #[cfg(unix)]
+        let modes: Vec<_> = dirs.iter().map(|dir| std::os::unix::fs::PermissionsExt::mode(&fs::metadata(dir).unwrap().permissions()) & 0o777).collect();
+        for dir in &dirs {
+            fs::remove_dir(dir).unwrap();
+        }
+        assert_eq!(dirs.iter().collect::<std::collections::HashSet<_>>().len(), dirs.len());
+        #[cfg(unix)]
+        assert!(modes.iter().all(|mode| *mode == 0o700), "{modes:?}");
     }
 
     const CODE_PAGE: &str = "https://claude.ai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&state=s";
