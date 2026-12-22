@@ -127,7 +127,7 @@ describe("WIN-31: agents", () => {
     expect(agentState(agent("codex", {}, status("missing")))).toBe("install");
   });
 
-  test("Claude Code, Codex and Antigravity lead in that order; the others sort by state, then name", () => {
+  test("Agent, Antigravity, Claude Code and Codex lead in that order; the others sort by state, then name", () => {
     const agents = [
       agent("zed", {}, status("ready")),
       agent("codex", { path: null }),
@@ -135,11 +135,12 @@ describe("WIN-31: agents", () => {
       agent("antigravity", { path: null, install: "" }),
       agent("aider", {}, status("ready")),
       agent("claudeAgent", {}, status("ready")),
+      agent("agent-serve", { path: null }),
       agent("gemini", { path: null }),
       agent("fx", {}),
     ];
     const groups = groupAgents(agents);
-    expect(groups.firstClass.map((a) => a.entry.id)).toEqual(["claudeAgent", "codex", "antigravity"]);
+    expect(groups.firstClass.map((a) => a.entry.id)).toEqual(["agent-serve", "antigravity", "claudeAgent", "codex"]);
     expect(groups.found.map((a) => a.entry.id)).toEqual(["aider", "zed", "kiro"]);
     // Not installed, and still being checked: with the ones to add, by name.
     expect(groups.available.map((a) => a.entry.id)).toEqual(["fx", "gemini"]);
@@ -165,9 +166,10 @@ describe("WIN-31..34: Set up", () => {
     expect(setupStep(agent("codex", {}, status("ready")))).toBe("done");
   });
 
-  test("an agent that checks credentials on first use still gets a sign-in, from a terminal", () => {
-    expect(setupStep(agent("antigravity", {}, status("warning", "unknown")))).toBe("terminalSignIn");
-    expect(setupStep(agent("antigravity", { can_login: false }, status("warning", "unknown")))).toBe("done");
+  test("an agent that checks credentials on first use still gets a sign-in, Antigravity’s on the page", () => {
+    expect(setupStep(agent("antigravity", {}, status("warning", "unknown")))).toBe("signIn");
+    expect(setupStep(agent("goose", {}, status("warning", "unknown")))).toBe("terminalSignIn");
+    expect(setupStep(agent("goose", { can_login: false }, status("warning", "unknown")))).toBe("done");
     // Claude Code and Codex say when they are signed out, so their failed check is not a missing sign-in.
     expect(setupStep(agent("codex", {}, status("error", "unknown")))).toBe("done");
     // A check that failed altogether offers no sign-in either.

@@ -208,6 +208,38 @@ fn remove(store: &Store) -> Result<(), String> {
     // Never recursively delete an existing directory, even with a receipt.
     fs::remove_file(dir.join(BIN)).and_then(|_| fs::remove_file(dir.join("version"))).and_then(|_| fs::remove_dir(dir)).map_err(|e| e.to_string())
 }
+
+fn busy() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    BUSY.try_lock().map_err(|_| "An Antigravity installation is already in progress.".into())
+}
+
+/// Installs the runtime for the welcome page, where Set up is the user's consent. `stopped` is read once more before
+/// the download becomes the runtime.
+pub(crate) fn install(app: &AppHandle, stopped: impl Fn() -> bool) -> Result<(), String> {
+    let _busy = busy()?;
+    download(app, stopped)
+}
+
+/// Downloads, verifies and places the runtime. The caller holds `BUSY`.
+fn download(app: &AppHandle, stopped: impl Fn() -> bool) -> Result<(), String> {
+    let state = app.state::<Mutex<Store>>();
+    let root = {
+        let store = state.lock().unwrap();
+        allowed(&store, false)?;
+        store.root.clone()
+    };
+    let staged = stage(&root)?;
+    let store = state.lock().unwrap();
+    allowed(&store, false)?;
+    if stopped() {
+        return Err("Installation stopped.".into());
+    }
+    fs::rename(staged.path().join("ready"), store.root.join(DIR)).map_err(|e| e.to_string())?;
+    drop(store);
+    app.state::<Probes>().statuses.lock().unwrap().retain(|(id, _), _| id != ID);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn provider_antigravity_runtime(app: AppHandle, action: String, confirmed: bool) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -216,21 +248,13 @@ pub async fn provider_antigravity_runtime(app: AppHandle, action: String, confir
             if !confirmed || !matches!(action.as_str(), "install" | "remove") {
                 return Err("Confirm the Antigravity runtime change.".into());
             }
-            let _busy = BUSY.try_lock().map_err(|_| "An Antigravity installation is already in progress.")?;
+            let _busy = busy()?;
             if action == "remove" {
-                remove(&state.lock().unwrap())?
+                remove(&state.lock().unwrap())?;
+                app.state::<Probes>().statuses.lock().unwrap().retain(|(id, _), _| id != ID);
             } else {
-                let root = {
-                    let store = state.lock().unwrap();
-                    allowed(&store, false)?;
-                    store.root.clone()
-                };
-                let staged = stage(&root)?;
-                let store = state.lock().unwrap();
-                allowed(&store, false)?;
-                fs::rename(staged.path().join("ready"), store.root.join(DIR)).map_err(|e| e.to_string())?;
+                download(&app, || false)?;
             }
-            app.state::<Probes>().statuses.lock().unwrap().retain(|(id, _), _| id != ID);
         }
         let store = state.lock().unwrap();
         Ok(json!({"version":installed(&store.root),"pathAvailable":catalog::locate("agy").is_some()}))

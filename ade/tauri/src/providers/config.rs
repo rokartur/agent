@@ -14,6 +14,8 @@ pub(super) struct Config {
     pub disabled: Vec<String>,
     pub custom: Vec<Custom>,
     pub failover: FailoverPolicy,
+    /// `showAll`: offer every agent the catalog knows, not only Agent and Antigravity.
+    pub all: bool,
 }
 
 /// A local ACP command: T3's "Local ACP command", a program and its literal arguments, run without a shell.
@@ -73,6 +75,8 @@ pub(super) fn read(store: &Store) -> Config {
     if layer["museEnabled"] != true && !config.disabled.iter().any(|id| id == "muse") {
         config.disabled.push("muse".into());
     }
+    // Most end-to-end suites reach the other agents through the window.
+    config.all |= crate::onboarding::harness_var("ADE_ALL_PROVIDERS").as_deref() == Some("on");
     config
 }
 
@@ -84,6 +88,7 @@ pub(super) fn of(layer: &Value) -> Config {
         disabled: disabled.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         custom: custom.into_iter().filter_map(|entry| serde_json::from_value::<Custom>(entry).ok()).filter(|custom| !custom.name.is_empty() && !custom.command.is_empty()).collect(),
         failover: serde_json::from_value(part("failover")).unwrap_or_default(),
+        all: part("showAll") == true,
     }
 }
 

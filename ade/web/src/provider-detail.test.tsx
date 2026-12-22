@@ -211,7 +211,7 @@ describe("a provider's detail", () => {
       models: "agent_cli",
     });
     const alone = detail({ entry: agent, status: status({ id: "agent-serve", models: [], limits: null }) });
-    expect(alone).toContain("Open a session on agent serve");
+    expect(alone).toContain("Open a thread to see its models");
     expect(button(alone, "Accounts")).toBeUndefined();
     const session = {
       id: "s1",

@@ -25,6 +25,8 @@ struct Profile {
     method: String,
     project: String,
     location: String,
+    /// This account's API key as a `keychain:` or `op://` reference; empty takes the one under Environment.
+    key: String,
     global_mcp: bool,
 }
 
@@ -63,12 +65,9 @@ impl Profile {
             _ => return Err("Choose a supported sign-in method. Supply both the GCP project and location for Enterprise or Vertex ADC.".into()),
         };
         let settings = store.settings(None);
-        let value = settings
-            .agents
-            .get(NAME)
-            .and_then(|own| own.env.get(key))
-            .filter(|value| config::reference(value).is_some())
-            .ok_or_else(|| format!("Set {key} as a Keychain or 1Password reference under Environment first."))?;
+        let shared = settings.agents.get(NAME).and_then(|own| own.env.get(key));
+        let value = Some(&self.key).filter(|value| !value.is_empty()).or(shared).filter(|value| config::reference(value).is_some());
+        let value = value.ok_or_else(|| format!("Give this account's key as keychain:<service> or op://<vault>/<item>/<field>, or set {key} that way under Environment."))?;
         Ok(Some((key.into(), value.clone())))
     }
     fn write_settings(&self, root: &std::path::Path) -> Result<(), String> {
@@ -97,6 +96,16 @@ impl Profile {
     }
 }
 
+/// Whether agy keeps a Google sign-in in the profile at `root`: the token files its versions write there.
+pub(super) fn signed_in(root: &std::path::Path) -> bool {
+    ["antigravity-oauth-token", "antigravity-oauth-token-unified", "acp_token.json"].iter().any(|name| root.join("antigravity-acp").join(name).is_file())
+}
+
+/// Whether an account of `method` signs in with a personal Google account, whose state only its profile tells.
+pub(super) fn personal(method: &str) -> bool {
+    method == PERSONAL
+}
+
 fn prepare(store: &Store, account: &str, command: &mut Vec<String>, launch: &mut agents::Launch) -> Result<String, String> {
     let root = directory(store, account)?;
     let selected = profile(store, account)?;
@@ -119,6 +128,71 @@ fn prepare(store: &Store, account: &str, command: &mut Vec<String>, launch: &mut
 }
 pub(crate) fn apply(store: &Store, account: &str, command: &mut Vec<String>, launch: &mut agents::Launch) {
     launch.antigravity_auth = Some(prepare(store, account, command, launch));
+}
+
+/// Tells Agent CLI, which runs Antigravity's models in Agent's threads, about these accounts: `~/.agents/antigravity.json`
+/// lists the profiles in failover order, the default first and agy's own sign-in last. It names where a key is, never a
+/// key. Without a profile the file goes, and the CLI uses agy's own sign-in.
+pub(crate) fn sync(store: &Store) {
+    // Only next to the store of a real home: a test's store has no `~/.agents` above it.
+    let Some(agents_dir) = store.root.parent().filter(|dir| dir.ends_with(".agents")) else { return };
+    let path = agents_dir.join("antigravity.json");
+    let enabled = !config::read(store).disabled.iter().any(|id| id == ID);
+    let accounts = shared(store);
+    let written = if enabled && accounts.is_empty() {
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+            _ => Ok(()),
+        }
+    } else {
+        let text = format!("{:#}\n", json!({"enabled": enabled, "accounts": accounts}));
+        if std::fs::read_to_string(&path).is_ok_and(|now| now == text) { Ok(()) } else { write_private(&path, &text) }
+    };
+    if let Err(error) = written {
+        eprintln!("Cannot update {}: {error}", path.display());
+    }
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("No folder.")?).map_err(|e| e.to_string())?;
+    temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The entries of `sync`'s file; none when no account was added and the default profile was never set up.
+fn shared(store: &Store) -> Vec<Value> {
+    let own = store.settings(None).agents.get(NAME).cloned().unwrap_or_default();
+    let mut names: Vec<&str> = own.accounts.iter().map(String::as_str).chain([""]).collect();
+    names.sort_by_key(|name| *name != own.account);
+    let mut entries: Vec<Value> = Vec::new();
+    let label = |wanted: &str| if own.accounts.iter().any(|name| name == wanted) { format!("{wanted} (built in)") } else { wanted.to_string() };
+    for name in names {
+        let Ok(root) = directory(store, name) else { continue };
+        if name.is_empty() && !root.join("antigravity-acp/settings.json").is_file() {
+            continue;
+        }
+        let Ok(selected) = profile(store, name) else { continue };
+        // A sign-in the user left halfway must not take the place of agy's own.
+        if name.is_empty() && personal(&selected.method) && !signed_in(&root) {
+            continue;
+        }
+        // A key account without its key cannot answer.
+        let Ok(key) = selected.key(store) else { continue };
+        let mut entry = json!({"name": if name.is_empty() { label("Default") } else { name.to_string() }, "home": root});
+        if selected.method == PERSONAL {
+            entry["personal"] = json!(true);
+        }
+        if let Some((variable, reference)) = key {
+            entry["vertex"] = json!(variable == "GOOGLE_API_KEY");
+            entry["key"] = json!(reference);
+        }
+        entries.push(entry);
+    }
+    if !entries.is_empty() {
+        entries.push(json!({"name": label("agy")}));
+    }
+    entries
 }
 
 pub(super) fn sign_in(store: &Store, account: &str, action: AuthAction) -> Result<TerminalCommand, String> {
@@ -171,6 +245,7 @@ pub fn provider_antigravity_auth(store: State<Mutex<Store>>, sessions: State<cra
         selected.write_settings(&dir)?;
         store.set_key(None, &["providers", ID, &format!("account:{account}")], Some(json!(selected)))?;
         probes.statuses.lock().unwrap().remove(&(ID.into(), account.clone()));
+        sync(&store);
     }
     Ok(json!(profile(&store, &account)?))
 }
@@ -204,6 +279,43 @@ mod tests {
         assert!(!launch.env.iter().any(|(name, _)| name.eq_ignore_ascii_case("GEMINI_API_KEY")));
         assert!(!cmd.join(" ").contains("keychain:"));
     }
+    #[test]
+    fn agent_cli_gets_the_accounts_the_default_first_and_never_a_key() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".agents/app");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = Store::open(&root).unwrap();
+        let path = home.path().join(".agents/antigravity.json");
+        let names = |file: &Value| file["accounts"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+        sync(&store);
+        assert!(!path.exists(), "agy's own sign-in needs no file");
+        store.set_key(None, &["agents", NAME, "accounts"], Some(json!(["home", "work", "key", "bare"]))).unwrap();
+        store.set_key(None, &["agents", NAME, "account"], Some(json!("work"))).unwrap();
+        store.set_key(None, &["providers", ID, "account:key"], Some(json!({"method": GEMINI, "key": "keychain:gemini-two"}))).unwrap();
+        store.set_key(None, &["providers", ID, "account:bare"], Some(json!({"method": GEMINI}))).unwrap();
+        sync(&store);
+        let file = read();
+        assert_eq!(names(&file), ["work", "home", "key", "agy"]);
+        assert_eq!((&file["accounts"][0]["personal"], &file["accounts"][2]["key"]), (&json!(true), &json!("keychain:gemini-two")));
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&path.metadata().unwrap().permissions()) & 0o777, 0o600);
+        // The default profile joins once something was signed in there.
+        let default = directory(&store, "").unwrap();
+        profile(&store, "").unwrap().write_settings(&default).unwrap();
+        sync(&store);
+        assert_eq!(names(&read()), ["work", "home", "key", "agy"], "a sign-in left halfway does not count");
+        std::fs::write(default.join("antigravity-acp/antigravity-oauth-token"), "fixture").unwrap();
+        store.set_key(None, &["providers", "disabled"], Some(json!([ID]))).unwrap();
+        sync(&store);
+        assert_eq!((names(&read()), read()["enabled"] == false), (["work", "home", "key", "bare", "Default", "agy"].iter().filter(|n| **n != "bare").map(|n| n.to_string()).collect(), true));
+        store.set_key(None, &["agents", NAME], None).unwrap();
+        store.set_key(None, &["providers"], None).unwrap();
+        std::fs::remove_dir_all(directory(&store, "").unwrap()).unwrap();
+        sync(&store);
+        assert!(!path.exists());
+    }
+
     #[test]
     fn google_profiles_have_distinct_settings_and_remote_login_stays_local() {
         let tmp = tempfile::tempdir().unwrap();

@@ -2252,6 +2252,7 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
     }
     if agents::attaches(&original) && agents::attach::host(&original).is_none() {
         crate::providers::antigravity::offer(store, &mut launch.env);
+        crate::providers::antigravity_auth::sync(store);
     }
     if let Some(known) = agents::known(&original) {
         crate::providers::profile::apply(store, known.name, &meta.account, &mut command, &mut launch.env);

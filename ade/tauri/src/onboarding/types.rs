@@ -158,7 +158,7 @@ pub enum AuthInteraction {
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct AuthFlow {
     pub id: String,
-    /// The provider's id: `claudeAgent` or `codex`.
+    /// The provider's id: `claudeAgent`, `codex` or `antigravity`.
     pub provider: String,
     pub method: String,
     /// Every way this provider signs in here.

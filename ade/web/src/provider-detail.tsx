@@ -127,7 +127,7 @@ export function ProviderDetail(props: ProviderDetailProps) {
           disabled={props.agentsLocked || props.providersLocked || !entry.enabled || props.setupBusy}
         />
       )}
-      {entry.id !== "antigravity" && (entry.can_login || entry.can_logout) && (
+      {entry.id !== "antigravity" && entry.id !== "agent-serve" && (entry.can_login || entry.can_logout) && (
         <SignIn
           entry={entry}
           account={props.account}
@@ -401,7 +401,11 @@ function Accounts({
   return (
     <Section
       title="Accounts"
-      description="Each account keeps its own login in a folder of its own. New sessions start on the default; when a limit is reached, a session moves down this list."
+      description={
+        entry.id === "antigravity"
+          ? "Each account keeps its own login in a folder of its own. Threads use the default first and move down this list when a plan runs out."
+          : "Each account keeps its own login in a folder of its own. New sessions start on the default; when a limit is reached, a session moves down this list."
+      }
     >
       <Group>
         {names.map((listed) => {
@@ -747,12 +751,7 @@ function AgentCli({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (!session?.slashCommands) {
-    return (
-      <Section
-        title="Agent CLI"
-        description="Agent CLI keeps its providers, accounts, models and limits itself, and moves to another account when a limit is reached. Open a session on agent serve to read and pick them here; Sign in opens its /login panel."
-      />
-    );
+    return <Section title="Agent CLI" description="Open a thread to see its models, limits and plugins here." />;
   }
   const ask = async (kind: CliPanel["kind"], text: string) => {
     setBusy(true);

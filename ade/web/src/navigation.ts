@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { SessionInfo } from "./ipc";
+import { useQuery } from "@tanstack/react-query";
+import { archivedSession, type SessionInfo } from "./ipc";
 
 const compactQuery = "(max-width: 767.98px)";
 const sidebarSize = "agent:sidebar-width";
@@ -105,13 +106,40 @@ export function useVisits(list: SessionInfo[] | undefined) {
     setState((current) => (current.at < 0 ? visit(current, initialSession(list)) : current));
   }, [list]);
   const current = state.path[state.at];
+  // An archived session opens only when the user picks it: archiving the open one still leaves it.
+  const [picked, pick] = useState<string>();
   const known = new Set(list?.map((s) => s.id));
   const selected = list?.find((item) => item.id === current);
-  const session = current === null ? undefined : (selected ?? list?.find(restorable));
+  const fromArchive = !!current && current === picked && !!list && !selected;
+  const archived = useQuery({
+    // Under "sessions", so whatever changes the list reads this one again too.
+    queryKey: ["sessions", "archived", current],
+    queryFn: () => archivedSession(current!),
+    enabled: fromArchive,
+    retry: false,
+  });
+  if (fromArchive && archived.data) known.add(archived.data.id);
+  const last = useRef<string>(undefined);
+  const found = selected ?? (fromArchive ? archived.data : undefined);
+  // Until the archive answers, the session on screen stays there.
+  const waiting = fromArchive && archived.isPending ? list?.find((item) => item.id === last.current) : undefined;
+  const session = current === null ? undefined : (found ?? waiting ?? list?.find(restorable));
+  useEffect(() => {
+    last.current = session?.id;
+  }, [session?.id]);
+  const listed = useRef(known);
+  useEffect(() => {
+    listed.current = known;
+  });
   useLayoutEffect(() => {
-    if (selected) rememberSession(selected);
+    if (!selected) return;
+    rememberSession(selected);
+    pick(undefined);
   }, [selected]);
-  const open = useCallback((id: string) => setState((old) => visit(old, id)), []);
+  const open = useCallback((id: string) => {
+    if (!listed.current.has(id)) pick(id);
+    setState((old) => visit(old, id));
+  }, []);
   const back = destination(state, -1, known);
   const forward = destination(state, 1, known);
   const step = (at: number, by: -1 | 1) =>

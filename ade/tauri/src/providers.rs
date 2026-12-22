@@ -84,6 +84,9 @@ pub struct ProviderEntry {
     pub t3: Option<String>,
     /// Added on this page as a local ACP command.
     pub custom: bool,
+    /// The window offers it: Agent and Antigravity. The others stay listed for the threads they began and for
+    /// `providers.showAll`, which offers every one.
+    pub offered: bool,
     pub run: RunPath,
     /// The command line a session of the provider starts with, as `start_session` and `switch_agent` take it: the
     /// agent's settings and account apply when it starts.
@@ -518,6 +521,10 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
             status.health = Health::Warning
         }
     }
+    if id == "antigravity" {
+        // A sign-in that finished since the last check joins Agent CLI's accounts.
+        antigravity_auth::sync(&app.state::<Mutex<Store>>().lock().unwrap());
+    }
     if let Ok(status) = &status {
         probes.statuses.lock().unwrap().insert(key.clone(), status.clone());
         if let (Some(limits), Some(agent)) = (&status.limits, catalog::agent_name(&id)) {
@@ -537,6 +544,7 @@ pub fn provider_change(store: State<Mutex<Store>>, probes: State<Probes>, change
     if let Some(id) = forgotten {
         probes.statuses.lock().unwrap().retain(|(probed, _), _| *probed != id);
     }
+    antigravity_auth::sync(&store);
     Ok(catalog::view(&store))
 }
 
@@ -556,6 +564,10 @@ pub fn provider_auth_command(
     let command = accounts::auth_command(&store, &id, &account, action, method.as_deref())?;
     if id == "cursor" {
         sessions.stop_grok(&store, &account)?;
+    }
+    if id == "antigravity" {
+        // The first sign-in makes the profile: Agent's threads run on it from now on too.
+        antigravity_auth::sync(&store);
     }
     // The login changes under the probe: the next status asks again.
     probes.statuses.lock().unwrap().remove(&(id, account));

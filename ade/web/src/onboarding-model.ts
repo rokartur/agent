@@ -4,11 +4,11 @@
 import type { AuthFlow, CredentialField, ImportSelection, InstallState, ProjectCandidate } from "./onboarding-ipc";
 import type { ProviderEntry, ProviderStatus } from "./providers";
 
-/** Claude Code, Codex and Antigravity head the page in this order, whatever their state. */
-export const FIRST_CLASS = ["claudeAgent", "codex", "antigravity"] as const;
+/** Agent and Antigravity head the page whatever their state; Claude Code and Codex follow with `providers.showAll`. */
+export const FIRST_CLASS = ["agent-serve", "antigravity", "claudeAgent", "codex"] as const;
 
 /** The agents whose sign-in runs on the page: their CLIs print a sign-in page and take its code. */
-export const SIGNS_IN_HERE: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);
+export const SIGNS_IN_HERE: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity"]);
 
 /** Claude Code and Codex report a missing sign-in, so a failed check there is not one. */
 const REPORTS_SIGNED_OUT: ReadonlySet<string> = new Set(["claudeAgent", "codex"]);

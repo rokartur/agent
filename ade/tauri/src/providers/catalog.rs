@@ -22,6 +22,8 @@ pub(super) enum SignIn {
     Kiro,
     /// `fx status --json`.
     Fx,
+    /// The accounts saved in `~/.agents`, which Agent CLI keeps itself.
+    Saved,
     /// Nothing tells without a session.
     Unknown,
 }
@@ -172,7 +174,7 @@ const ENTRIES: [Entry; 21] = [
     },
     // `agent acp --login` opens the TUI on its /login panel, as an editor's terminal login does.
     Entry { known: Some("agent"), id: "agent", login: &["agent", "acp", "--login"], hint: LOGIN_PANEL, models: ModelSource::AgentCli, note: AGENT_CLI, ..BASE },
-    Entry { known: Some("agent serve"), id: "agent-serve", login: &["agent", "acp", "--login"], hint: LOGIN_PANEL, models: ModelSource::AgentCli, note: AGENT_CLI, ..BASE },
+    Entry { known: Some("agent serve"), id: "agent-serve", login: &["agent", "acp", "--login"], hint: LOGIN_PANEL, sign_in: SignIn::Saved, models: ModelSource::AgentCli, note: AGENT_CLI, ..BASE },
     Entry { known: Some("Gemini CLI"), id: "gemini", ..BASE },
     Entry { known: Some("GitHub Copilot"), id: "copilot", hint: SLASH_LOGIN, ..BASE },
     Entry { known: Some("Qwen Code"), id: "qwen", ..BASE },
@@ -267,6 +269,10 @@ fn resolve(entry: &Entry) -> Provider {
     }
 }
 
+/// The providers the window offers. Every thread runs on Agent; Antigravity's models run on Google's own CLI, whose
+/// accounts are its own.
+const OFFERED: [&str; 2] = ["agent-serve", "antigravity"];
+
 /// The page: each provider with what the device's settings and `PATH` say of it.
 pub(super) fn view(store: &Store) -> ProvidersView {
     let settings = store.settings(None);
@@ -294,7 +300,8 @@ fn entry(store: &Store, settings: &Settings, config: &Config, provider: Provider
         project_enabled,
         accent: if super::defaults::valid_accent(accent) { accent.into() } else { String::new() },
         id: provider.id.clone(),
-        name: provider.name.clone(),
+        name: if provider.id == "agent-serve" && !config.all { "Agent".into() } else { provider.name.clone() },
+        offered: config.all || OFFERED.contains(&provider.id.as_str()),
         t3: provider.t3.map(str::to_string),
         custom: provider.custom,
         run: run_path(&runs),
@@ -420,6 +427,20 @@ mod tests {
         assert_eq!((claude.home(), claude.login.join(" ")), ("CLAUDE_CONFIG_DIR", "claude auth login".to_string()));
         assert_eq!(agent_name("codex"), Some("Codex"));
         assert_eq!(agent_name("kiro"), Some("Kiro"));
+    }
+
+    #[test]
+    fn the_window_offers_agent_and_antigravity_unless_the_settings_ask_for_all() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        let offered = |store: &Store| view(store).providers.into_iter().filter(|entry| entry.offered).map(|entry| entry.name).collect::<Vec<_>>();
+        let mut names = offered(&store);
+        names.sort();
+        assert_eq!(names, ["Agent", "Antigravity"]);
+        // A Codex thread from before still finds its agent.
+        assert!(view(&store).providers.iter().any(|entry| entry.id == "codex" && !entry.offered));
+        store.set_key(None, &["providers", "showAll"], Some(serde_json::json!(true))).unwrap();
+        assert_eq!(offered(&store).len(), ENTRIES.len());
     }
 
     #[test]

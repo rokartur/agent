@@ -198,6 +198,8 @@ function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchO
     // These profiles begin after setup. The first-run suite opts into
     // onboarding explicitly. Agent reads this override only in a CDP run.
     ADE_ONBOARDING: "off",
+    // Most suites drive other agents through the same pages. agent-accounts.e2e.ts reads what a release offers.
+    ADE_ALL_PROVIDERS: "on",
     ...env,
     ...(env.PATH ? { PATH: systemPath(env.PATH) } : {}),
   };

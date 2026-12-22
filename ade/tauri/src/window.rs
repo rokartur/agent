@@ -112,43 +112,51 @@ fn update_shortcut(path: &Path, id: String, key: Option<String>, default: bool) 
 #[tauri::command]
 pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
     let metas = app.state::<Mutex<Store>>().lock().unwrap().sessions();
-    // One `git` per folder: many sessions share one.
     let mut branches: HashMap<String, Option<String>> = HashMap::new();
     let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut sessions = Vec::new();
-    for meta in metas.into_iter().filter(|meta| !meta.archived) {
-        let remote_cwd = meta.remote_cwd().map(str::to_owned);
-        let remote_host = meta.remote_host().map(str::to_owned);
-        let (branch, folder) = if let Some(host) = &remote_host {
-            (None, remote_cwd.as_ref().map(|remote| format!("{host}:{remote}")).unwrap_or_else(|| host.clone()))
-        } else {
-            let branch = branches.entry(meta.cwd.clone()).or_insert_with(|| ade_core::workspace::branch(Path::new(&meta.cwd))).clone();
-            let folder = match meta.cwd.strip_prefix(&home) {
-                Some(rest) if !home.is_empty() => format!("~{rest}"),
-                _ => meta.cwd.clone(),
-            };
-            (branch, folder)
+    metas.into_iter().filter(|meta| !meta.archived).map(|meta| info(meta, &home, &mut branches)).collect()
+}
+
+/// Session `id` when it is archived, which `sessions` leaves out: the user opened it from the archive to read it.
+#[tauri::command]
+pub async fn archived_session(app: AppHandle, id: String) -> Option<SessionInfo> {
+    let meta = app.state::<Mutex<Store>>().lock().unwrap().session(&id).filter(|meta| meta.archived)?;
+    let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(info(meta, &home, &mut HashMap::new()))
+}
+
+/// `meta` as the window lists it; `branches` keeps each folder's branch, so sessions that share one ask `git` once.
+fn info(meta: ade_core::store::SessionMeta, home: &str, branches: &mut HashMap<String, Option<String>>) -> SessionInfo {
+    let remote_cwd = meta.remote_cwd().map(str::to_owned);
+    let remote_host = meta.remote_host().map(str::to_owned);
+    let (branch, folder) = if let Some(host) = &remote_host {
+        (None, remote_cwd.as_ref().map(|remote| format!("{host}:{remote}")).unwrap_or_else(|| host.clone()))
+    } else {
+        let branch = branches.entry(meta.cwd.clone()).or_insert_with(|| ade_core::workspace::branch(Path::new(&meta.cwd))).clone();
+        let folder = match meta.cwd.strip_prefix(home) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => meta.cwd.clone(),
         };
-        let pristine = meta.title.is_empty() && meta.draft.is_empty() && meta.draft_attachments.is_empty() && meta.stash.is_empty() && !meta.working && !meta.failed && !meta.unread;
-        let pull_requests: Vec<_> = meta.links.iter().filter(|(kind, _)| kind == "pr").map(|(_, number)| number.to_string()).collect();
-        sessions.push(SessionInfo {
-            pull_requests: (!pull_requests.is_empty()).then_some(pull_requests),
-            side_parent: (meta.side && !meta.forked_from.is_empty()).then(|| meta.forked_from.clone()),
-            private: meta.private.then_some(true),
-            transfer: crate::ipc::transfer::stored(&meta),
-            pristine,
-            id: meta.id.clone(),
-            title: meta.title.clone(),
-            project: meta.project().to_string(),
-            cwd: meta.cwd,
-            remote_cwd,
-            remote_host,
-            folder,
-            branch,
-            command: meta.command.clone(),
-        });
+        (branch, folder)
+    };
+    let pristine = meta.title.is_empty() && meta.draft.is_empty() && meta.draft_attachments.is_empty() && meta.stash.is_empty() && !meta.working && !meta.failed && !meta.unread;
+    let pull_requests: Vec<_> = meta.links.iter().filter(|(kind, _)| kind == "pr").map(|(_, number)| number.to_string()).collect();
+    SessionInfo {
+        pull_requests: (!pull_requests.is_empty()).then_some(pull_requests),
+        side_parent: (meta.side && !meta.forked_from.is_empty()).then(|| meta.forked_from.clone()),
+        private: meta.private.then_some(true),
+        transfer: crate::ipc::transfer::stored(&meta),
+        pristine,
+        id: meta.id.clone(),
+        title: meta.title.clone(),
+        project: meta.project().to_string(),
+        cwd: meta.cwd,
+        remote_cwd,
+        remote_host,
+        folder,
+        branch,
+        command: meta.command.clone(),
     }
-    sessions
 }
 
 /// Whether a turn runs: quitting then waits for a held key.

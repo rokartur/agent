@@ -95,7 +95,7 @@ pub fn launch(command: &[String], home: &Path) -> Option<Launch> {
     if file.starts_with("powershell") || file.starts_with("pwsh") {
         return None;
     }
-    Some(Launch { program: program.clone(), env, home: home.to_path_buf() })
+    Some(Launch { program: program.clone(), args: rest[1..].to_vec(), env, home: home.to_path_buf() })
 }
 
 fn variable_name(name: &str) -> bool {
