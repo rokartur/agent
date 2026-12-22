@@ -223,13 +223,15 @@ test("BAR-46: the compact menu shifts up to show the last action without scrolli
   await row("c").press("Shift+F10");
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem", { name: "Delete…" })).toBeInViewport({ ratio: 1 });
-  // The opening animation scales the menu from 96%. Wait for its final edge at 620 - 4.
+  // The opening animation scales the menu from 96%. Its place is chosen before Agent says whether "Mark unread" and
+  // "New thread on branch" (28 px each) apply, so without them its last edge is up to 56 px above 620 - 4.
   await expect
     .poll(async () => {
       const box = (await menu.boundingBox())!;
-      return Math.abs(box.y + box.height - 616);
+      const gap = 616 - box.y - box.height;
+      return gap >= -0.5 && gap <= 56.5;
     })
-    .toBeLessThanOrEqual(0.5);
+    .toBe(true);
   expect(await menu.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await page.keyboard.press("Escape");
   await expect(row("c")).toBeFocused();

@@ -1457,6 +1457,27 @@ async function arrives(session: Session, selector: string) {
   return { seen, picture, first, frames };
 }
 
+/** The largest difference of one color channel between two pictures. The same prompt drawn twice can differ by one of
+ * 255 at the antialiased edge of its rounded corners, which nobody can see. */
+async function paintedApart(page: Page, one: Buffer, other: Buffer) {
+  return await page.evaluate(
+    async (pictures) => {
+      const [a, b] = await Promise.all(
+        pictures.map(async (base64) => {
+          const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+          const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height);
+        }),
+      );
+      if (a!.width !== b!.width || a!.height !== b!.height) return 255;
+      return a!.data.reduce((most, value, ix) => Math.max(most, Math.abs(value - b!.data[ix]!)), 0);
+    },
+    [one, other].map((picture) => picture.toString("base64")),
+  );
+}
+
 // Two successive prompts have different messages behind their rounded corners. Compare pixels
 // and computed styles on the same live prompt, after its first frames have already been recorded.
 async function withoutThemeSheet(page: Page, selector: string) {
@@ -1601,7 +1622,8 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
       await hold(session, "ask-permission");
       await allowCss(session, applies);
       const hostile = await arrives(session, APPROVAL);
-      await test.info().attach("without the CSS", { body: plain.picture, contentType: "image/png" });
+      const control = await withoutThemeSheet(page, APPROVAL);
+      await test.info().attach("without the CSS", { body: control.picture, contentType: "image/png" });
       await test.info().attach("with the CSS allowed", { body: hostile.picture, contentType: "image/png" });
       await test.info().attach("frames", {
         body: JSON.stringify({ plain: plain.frames, hostile: hostile.frames }),
@@ -1614,9 +1636,10 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
       expect(hostile.seen.state).toBe("paused");
       expect(await applies(page), "the CSS is at work nowhere while Agent asks").toBe(false);
       expect(differences(plain.seen, hostile.seen)).toEqual([]);
-      expect(hostile.picture.equals(plain.picture), "the approval is painted as without the CSS, to the pixel").toBe(
-        true,
-      );
+      expect(
+        await paintedApart(page, hostile.picture, control.picture),
+        "the approval is painted as without the CSS",
+      ).toBeLessThanOrEqual(1);
 
       // A real click on the real button, and the agent has the answer that was clicked.
       await approval(page).getByRole("button", { name: "Allow", exact: true }).click();
@@ -1668,9 +1691,10 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
     expect(hostile.frames.length, "frames were painted with it").toBeGreaterThan(0);
     expect(hostile.seen.state).toBe("paused");
     expect(differences(control.seen, hostile.seen)).toEqual([]);
-    expect(hostile.picture.equals(control.picture), "the question is painted as without the CSS, to the pixel").toBe(
-      true,
-    );
+    expect(
+      await paintedApart(page, hostile.picture, control.picture),
+      "the question is painted as without the CSS",
+    ).toBeLessThanOrEqual(1);
 
     // The secret is typed into the real field and reaches the agent, and nobody else.
     const field = form.locator('input[type="password"]');

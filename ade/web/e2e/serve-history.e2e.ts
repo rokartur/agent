@@ -253,15 +253,22 @@ test("PKEY-19: the terminal rewinds to the chosen prompt without sending another
     terminal.prompt(prompt);
     await expect.poll(() => server.observer.lines.filter((line) => line.turn === "end")).toHaveLength(index + 2);
   }
+  // The first Esc dismisses the suggested next prompt, which the fixture answers with its title.
+  await expect.poll(() => terminal.screen().split("⏺ Third answer.").at(-1)).toContain("❯ Shared window");
   terminal.key("Esc");
+  await expect.poll(() => terminal.screen().split("❯ Shared window").at(-1)).toContain("❯ Ask, /command");
   terminal.key("Esc");
-  await expect.poll(terminal.screen).toContain("rewind here");
+  await expect.poll(terminal.screen).toContain("Press Esc again to rewind");
+  terminal.key("Esc");
+  await expect.poll(terminal.screen).toContain("pick this prompt");
   const start = terminal.screen().length;
   terminal.key("Up");
   terminal.key("Up");
   terminal.key("Down");
   terminal.key("Enter");
   const output = () => terminal.screen().slice(start);
+  await expect.poll(output).toContain("Restore code and conversation");
+  terminal.key("Enter");
   await expect.poll(output).toContain("Rewound the conversation.");
   expect(output()).toContain("❯ Second question.");
   expect(shared.model.requests).toHaveLength(3);

@@ -48,9 +48,9 @@ test("/voice settings opens the Voice page, and a choice there lands in the CLI'
   await expect(tiny.locator("[data-model-state]")).toHaveText("Installed");
   await tiny.getByRole("button", { name: "Use tiny", exact: true }).click();
   await expect(inUse).toHaveText("Model in use: tiny");
-  await whisper.getByRole("combobox", { name: "Language" }).click();
+  await whisper.getByRole("combobox", { name: "Language", exact: true }).click();
   await page.getByRole("option", { name: "Polish", exact: true }).click();
-  await expect(whisper.getByRole("combobox", { name: "Language" })).toContainText("Polish");
+  await expect(whisper.getByRole("combobox", { name: "Language", exact: true })).toContainText("Polish");
   await expect
     .poll(() => settingsOf(shared.home))
     .toMatchObject({ ...before, voice_model: "tiny", voice_language: "pl" });

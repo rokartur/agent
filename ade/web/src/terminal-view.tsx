@@ -221,7 +221,10 @@ function OpenedTerminal({
   // A new dock has no measured slot on its first render. Focusing a hidden textarea does nothing.
   // Wait for the slot and repeat on drawer reopen, never for a resize or output from another PTY.
   useEffect(() => {
-    if (visible && ready && !shown.host?.active()) shown.term.focus();
+    if (!visible || !ready || shown.host?.active()) return;
+    // The shell can be ready after the user opened a dialog, such as the command palette: what is typed there stays there.
+    const dialog = document.activeElement?.closest('[role="dialog"]');
+    if (!dialog || dialog.contains(host.current)) shown.term.focus();
   }, [shown, visible, ready]);
   useEffect(() => {
     if (ready) onReady?.();

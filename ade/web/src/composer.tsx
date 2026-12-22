@@ -1697,13 +1697,16 @@ export function Composer({
     field.setSelectionRange(field.value.length, field.value.length);
   };
 
+  // A question stays on screen while the session is offline: the answer being written is only here, and sending it says
+  // why it did not go out.
+  const hidden = offline && request?.kind !== "question";
   const shortcut = sendShortcutOf(sendShortcut, enterSends);
   const over = lengthProblem(text);
 
   return (
     <div
       ref={root}
-      inert={offline}
+      inert={hidden}
       onFocusCapture={(event) => {
         if ((event.target as Element).matches("textarea[name=message]")) usedField.current = true;
         if (leaving.current !== null) cancelAnimationFrame(leaving.current);
@@ -1735,7 +1738,7 @@ export function Composer({
       className="composer-wrap mx-auto flex w-full flex-none flex-col gap-2"
       style={
         {
-          display: offline ? "none" : undefined,
+          display: hidden ? "none" : undefined,
           "--attach-icon": 'url("' + toolbar.paperclip + '")',
           ...(request ? { maxHeight: "85%", overflowY: "auto", overscrollBehavior: "contain" } : {}),
         } as React.CSSProperties

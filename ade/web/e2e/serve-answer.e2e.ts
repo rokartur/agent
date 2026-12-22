@@ -161,7 +161,7 @@ test("TOOL-08: setting a continuing goal needs a choice and completion records e
   await form.getByRole("button", { name: "Set goal", exact: true }).click();
   await expect(replies(page).last()).toContainText("All checked.");
   const history = JSON.stringify(shared.model.requests.at(-1)?.messages);
-  expect(history).toContain("Completion evidence required.");
+  expect(history).toContain("Completion requires non-empty `evidence`");
   expect(history).toContain("Goal (complete): Check twelve invoices");
   expect(history).toContain("Evidence: Twelve matching receipts.");
 });

@@ -1403,6 +1403,7 @@ export function WorkspacePage() {
             else setStartError("The conversation is no longer available. Open a different thread and try again.");
           }}
           openInLane={(id) => showLane(id)}
+          openArchive={() => settings("Archive")}
           openPage={(next) => {
             panel.closeMobile();
             if (next === "settings") settings();

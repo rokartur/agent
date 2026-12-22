@@ -26,11 +26,13 @@ function plugin(home: string) {
 
 // Keep a fixed expectation, independent of the registry implementation used by the server.
 const commands = [
-  "help clear resume rename-title rename-title-ai clone import export workspace model settings config theme",
-  "permissions thinking effort memory code-mode fast ponytail caveman voice context context-window copy",
-  "copy-session-path session hotkeys compact handoff plan code-review eval-builder todos plugins skills trust",
-  "untrust reload reload-skills mcp usage history changes git skill-usage rtk tasks workflows goal btw worktree",
-  "login logout account detach attach back move env quit",
+  "help clear new resume rename-title rename rewind rename-title-ai clone branch import export workspace",
+  "add-dir cd pwd model settings config theme permissions approvals auto-review thinking effort init memory",
+  "code-mode fast ponytail caveman voice context context-window copy copy-session-path session status hotkeys",
+  "raw vim statusline hooks sandbox keybindings terminal-setup compact handoff plan code-review eval-builder",
+  "todos plugins skills trust untrust reload reload-skills mcp usage cost stats release-notes history changes",
+  "git diff skill-usage rtk tasks agents ps workflows goal btw worktree login logout account detach attach back",
+  "move env quit",
 ]
   .join(" ")
   .split(" ");
@@ -38,7 +40,7 @@ const commands = [
 function checkHelp(text: string, extra: string[] = []) {
   const [header, ...lines] = text.split("\n");
   const expected = [...commands, ...extra, "skill:<name>", "prompt:<name>", "profile:<name>"];
-  expect(header).toBe(64 + extra.length + " commands");
+  expect(header).toBe(expected.length + " commands");
   expect(lines.map((line) => line.split("\t")[0]!.trimEnd())).toEqual(expected.map((name) => "/" + name));
   for (const line of lines) expect(line).toMatch(/^\/[^\s]+ *\t\S.+/);
   const count = extra.length ? 1 : 0;

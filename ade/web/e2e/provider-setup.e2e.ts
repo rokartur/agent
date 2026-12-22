@@ -16,7 +16,7 @@ async function setup(launch: Launch, id: "codex" | "claudeAgent") {
   );
   writeFileSync(log, "");
   const script = (name: string, body: string) => writeFileSync(join(bin, name), "#!/bin/sh\n" + body, { mode: 0o755 });
-  script("op", `[ "$1" = read ] && [ "$3" = op://fixture.invalid/test/password ] && printf fixture-stdin`);
+  script("op", `[ "$1" = read ] && [ "$4" = op://fixture.invalid/test/password ] && printf fixture-stdin`);
   script(
     "npm",
     `printf 'npm %s\\n' "$*" >>"$HOME/calls"

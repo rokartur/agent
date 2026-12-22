@@ -362,6 +362,7 @@ test("the engine, the read-aloud speed and code skipping are this device's own c
       speechTranslateToEnglish: false,
       voiceShortcutMode: "hold",
       voiceEngine: "fake",
+      voiceMicrophones: [],
       readAloudRate: 1.5,
       skipCodeBlocks: false,
     });

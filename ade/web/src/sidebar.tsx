@@ -167,6 +167,7 @@ type Props = {
   open: (id: string) => void;
   openInLane: (id: string) => void;
   openPage: (page: Page) => void;
+  openArchive?: () => void;
   /** A project's settings; the Projects page without it. */
   openProjectSettings?: (project: string, session?: string) => void;
   /** The thread in a window of its own (T3's `popout`); the menu leaves it out without it. */
@@ -606,6 +607,8 @@ export function Sidebar(props: Props) {
     void navigator.clipboard.writeText(text).catch((error: unknown) => setMessage(String(error)));
   const selection = (id: string) => (picked.includes(id) && picked.length > 1 ? picked : [id]);
   const openRow = (id: string) => {
+    // An archived thread is read in Settings, never in the workspace.
+    if (rowById.get(id)?.archived) return props.openArchive?.();
     // A key can open a thread a search leaves out of the list (`thread.next`).
     const info = rowById.get(id)?.info ?? infos.find((each) => each.id === id);
     if (info?.sidebar.wokeAt) void updateViews([id], { wokeAt: null }).then(refresh, () => {});

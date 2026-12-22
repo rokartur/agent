@@ -1012,11 +1012,15 @@ fn verify_setup_folder(root: &Path, meta: &SessionMeta) -> Result<(), String> {
 pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or("This session is closed.")?;
-    if !matches!(meta.extra.get("setup_status").and_then(Value::as_str), Some("failed" | "preparing" | "interrupted")) {
+    let status = meta.extra.get("setup_status").and_then(Value::as_str);
+    if !matches!(status, Some("failed" | "preparing" | "interrupted")) {
         return Err("There is no interrupted setup for this worktree.".into());
     }
+    let failed = status == Some("failed");
     let live = sessions.live.lock().unwrap().get(&id).cloned();
-    if live.as_ref().is_some_and(|live| live.starting.lock().unwrap().is_some()) {
+    // Once a failed setup has left its refusal, whatever is starting is the agent being warmed for its pickers.
+    let warming = |live: &Live| failed && live.refused.lock().unwrap().as_deref() == Some(SETUP_FAILED);
+    if live.as_ref().is_some_and(|live| live.starting.lock().unwrap().is_some() && !warming(live)) {
         return Err("Wait for setup to finish before continuing.".into());
     }
     verify_setup_folder(&store.root, &meta)?;

@@ -1018,7 +1018,7 @@ test("the side chat shortcut opens an empty side chat beside the thread", async 
   await app.quit();
 });
 
-test("an archived session offers no fork and no side chat, and offers both again once it leaves the archive", async ({
+test("an archived session opens read-only in Settings without a fork or side chat, and offers both again once restored", async ({
   launch,
 }) => {
   const home = newHome();
@@ -1034,20 +1034,25 @@ test("an archived session offers no fork and no side chat, and offers both again
   await expect(forkFrom(first)).toBeVisible();
   await menu("Archive");
   await expect.poll(() => latest(home, "s")?.archived ?? false).toBe(true);
-  // Opened from the archive: it is read there, and nothing is made from it.
+  // Its row opens the archive in Settings: it is read there, and nothing is made from it.
   await page.locator("footer.sidebar-tools button").first().focus();
   await page.getByRole("button", { name: "Show archived", exact: true }).click();
   await row(page, "s").click();
-  await expect(main).toHaveAttribute("data-thread", "s");
-  await expect(lastReply(main)).toContainText("second answer");
-  await first.hover();
-  await expect(first.getByRole("button", { name: "Copy message", exact: true })).toBeVisible();
-  await expect(forkFrom(first)).toHaveCount(0);
-  await expect(act(await selectReply(page), "Ask in side chat")).toHaveCount(0);
+  const archive = page.getByRole("list", { name: "Archived sessions" });
+  await archive.getByRole("button", { name: "Preview", exact: true }).click();
+  const preview = archive.getByRole("region", { name: "Archived conversation" });
+  await expect(lastReply(preview)).toContainText("second answer");
+  const kept = preview.locator('[data-row="text"]').first();
+  await kept.hover();
+  await expect(kept.getByRole("button", { name: "Copy message", exact: true })).toBeVisible();
+  await expect(forkFrom(kept)).toHaveCount(0);
+  await expect(preview.getByRole("button", { name: "Ask in side chat", exact: true })).toHaveCount(0);
 
-  // Out of the archive while it is open: both are offered, without a turn in between.
-  await menu("Unarchive");
+  // Out of the archive: both are offered, without a turn in between.
+  await archive.getByRole("button", { name: "Unarchive", exact: true }).click();
   await expect.poll(() => latest(home, "s")?.archived ?? false).toBe(false);
+  await page.keyboard.press("Escape");
+  await row(page, "s").click();
   await expect(main).toHaveAttribute("data-thread", "s");
   await first.hover();
   await expect(forkFrom(first)).toBeVisible();

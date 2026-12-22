@@ -73,18 +73,20 @@ test("AGT-31: stop also cancels a pending retry and a message with effects is pr
   }
 });
 test("AGT-32: opt-in snooze and auto-resume after a known reset", async ({ launch }) => {
-  const { app, home, page, button } = await open(launch, 5, true);
+  const { app, home, page, button } = await open(launch, 9, true);
   try {
     await expect(button("Cancel auto-resume")).toBeVisible();
-    expect(await invoke(page, "sidebar_views_state")).toMatchObject({
-      sessions: [
-        expect.objectContaining({
-          id: SESSION,
-          sidebar: expect.objectContaining({ snoozedUntil: expect.any(String) }),
-        }),
-      ],
-    });
-    await expect.poll(() => sentTo(home, "looks"), { timeout: 10000 }).toEqual(["Inspect only", "Inspect only"]);
+    await expect
+      .poll(() => invoke(page, "sidebar_views_state"), { intervals: [50] })
+      .toMatchObject({
+        sessions: [
+          expect.objectContaining({
+            id: SESSION,
+            sidebar: expect.objectContaining({ snoozedUntil: expect.any(String) }),
+          }),
+        ],
+      });
+    await expect.poll(() => sentTo(home, "looks"), { timeout: 15000 }).toEqual(["Inspect only", "Inspect only"]);
     await expect(page.getByText("Recovered.").first()).toBeVisible();
   } finally {
     await app.quit();

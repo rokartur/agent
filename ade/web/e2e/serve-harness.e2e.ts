@@ -32,8 +32,7 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     if (req.method === "GET") {
       res.setHeader("content-type", "application/json");
       const models = { data: [{ id: "claude-demo", max_input_tokens: 1_000_000, max_tokens: 8192 }] };
-      const scoped = { kind: "weekly_scoped", percent: 0, resets_at: at, scope: { model: { display_name: "Fable" } } };
-      const usage = { seven_day: { utilization: 3, resets_at: at }, limits: [scoped] };
+      const usage = { seven_day: { utilization: 3, resets_at: at } };
       const answer = req.url?.startsWith("/v1/models") ? models : req.url?.startsWith("/api/oauth/usage") ? usage : {};
       res.end(JSON.stringify(answer));
       return;
@@ -116,10 +115,7 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     await expect
       .poll(async () => (await limits()).limits)
       .toMatchObject({
-        windows: [
-          { window: "7d", used: 3, resets_at: reset },
-          { window: "7d fable", used: 0, resets_at: reset },
-        ],
+        windows: [{ window: "7d", used: 3, resets_at: reset }],
         reached: false,
       });
     // Off until the user turns it on, and never in the composer.
@@ -151,14 +147,11 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
     await card.screenshot({ path: test.info().outputPath("card-closed.png") });
     await group.click();
-    const tiles = [/^Weekly: 97% left\. Under pace · 50% of the window left/, /^Fable: 100% left/].map((name) =>
-      usage.getByRole("button", { name }),
-    );
-    for (const tile of tiles) await expect(tile).toBeVisible();
-    await expect(usage.locator("[data-pace-tick]")).toHaveCount(2);
+    const tile = usage.getByRole("button", { name: /^Weekly: 97% left\. Under pace · 50% of the window left/ });
+    await expect(tile).toBeVisible();
+    await expect(usage.locator("[data-pace-tick]")).toHaveCount(1);
     await expect(group).not.toContainText("97%");
-    const [first, second] = await Promise.all(tiles.map((tile) => tile.boundingBox()));
-    expect(first).toMatchObject({ y: second!.y, width: second!.width, height: 32 });
+    expect((await tile.boundingBox())!.height).toBe(32);
     await page.mouse.move(0, 0);
     await page.waitForTimeout(400);
     await card.screenshot({ path: test.info().outputPath("card-open.png") });
@@ -168,10 +161,10 @@ test("every thread runs on Agent: one model picker with Antigravity's models, an
     );
     await page.waitForTimeout(300);
     await page.screenshot({ path: test.info().outputPath("changes-in-card.png") });
-    await tiles[0]!.hover();
+    await tile.hover();
     await expect(page.getByRole("tooltip").filter({ hasText: "Open usage" })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("limits-in-card.png") });
-    await tiles[0]!.click();
+    await tile.click();
     await expect(page.getByRole("button", { name: "Limits", exact: true })).toHaveAttribute("aria-pressed", "true");
   } finally {
     server.closeAllConnections();

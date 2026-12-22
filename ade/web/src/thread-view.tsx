@@ -1820,11 +1820,13 @@ function followUpSender(row: Row) {
 
 function ToolProgress({ call, now }: { call: Call; now: number }) {
   const block = call.content.at(-1) as { content?: { text?: unknown } } | null;
-  const progress = block?.content?.text;
+  const text = block?.content?.text;
+  // One line: the newest thing the call said. All of its output is under the open call.
+  const progress = typeof text === "string" ? text.trimEnd().split("\n").at(-1) : "";
   return (
     <p data-tool-progress={call.id} className="truncate ps-5 text-xs text-secondary tabular-nums">
       {call.started !== undefined && Math.max(0, Math.floor((now - call.started) / 1000)) + "s"}
-      {typeof progress === "string" && progress && (call.started === undefined ? progress : " · " + progress)}
+      {progress && (call.started === undefined ? progress : " · " + progress)}
     </p>
   );
 }
@@ -1960,7 +1962,9 @@ function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: stri
           onOpen={onOpenDiff && diff.path ? () => onOpenDiff(diff.path!, diff) : undefined}
         />
       ))}
-      {tail && !isRunning(call) && <Code>{lines.length > OUTPUT_TAIL ? `…\n${tail}` : tail}</Code>}
+      {tail && !(isRunning(call) && lines.length === 1) && (
+        <Code>{lines.length > OUTPUT_TAIL ? `…\n${tail}` : tail}</Code>
+      )}
       {typeof exit === "number" && <p className="text-xs text-secondary">exit code {exit}</p>}
       {cut && (
         <p className="flex items-center gap-1 text-xs text-warning">

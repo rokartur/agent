@@ -54,7 +54,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
  if(method==="initialize")return send({id,result:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}}}});
  if(method==="session/resume")return send({id,result:{sessionId:params.sessionId}});
  if(method==="session/new"){
-    const ready=()=>send({id,result:{sessionId,...(name==="opencode"?{modes:{currentModeId:"ask",availableModes:[{id:"ask",name:"Ask"},{id:"plan",name:"Plan"}]}}:{})}});
+    const ready=()=>send({id,result:{sessionId,...(["opencode","cursor-agent","claude-agent-acp"].includes(name)?{modes:{currentModeId:"ask",availableModes:[{id:"ask",name:"Ask"},{id:"plan",name:"Plan"}]}}:{})}});
     return name==="gemini"?waitFor(".ready",ready):ready();
  }
  if(method==="session/prompt"){
