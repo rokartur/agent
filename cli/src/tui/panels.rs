@@ -170,6 +170,11 @@ pub(super) enum Panel {
         /// Keys wait out `PERMISSION_SETTLE` from here.
         opened: Instant,
     },
+    /// The start-up question for instruction files that import `files` from outside the project.
+    ExternalImports {
+        files: Vec<PathBuf>,
+        opened: Instant,
+    },
     Worktrees(WorktreesPanel),
     Login(login::Login),
     /// /account pins the chosen account, /logout removes it. Typing filters by name or provider.
@@ -260,6 +265,7 @@ impl App {
             Panel::Ask(_) => self.ask_key(key),
             Panel::Login(_) => self.login_key(key),
             Panel::Trust { .. } => self.trust_key(key.code),
+            Panel::ExternalImports { .. } => self.external_imports_key(key.code),
             Panel::Btw => self.btw_key(key, ctrl_c),
             Panel::Effort { .. } => self.effort_key(key),
             Panel::Models { .. } => self.models_key(key),
@@ -436,6 +442,20 @@ impl App {
             KeyCode::Char('y') | KeyCode::Enter => self.set_trust(true),
             _ => self.warn("trust", "Project files stay unloaded for now. /trust loads them."),
         }
+        self.offer_external_imports();
+    }
+
+    fn external_imports_key(&mut self, code: KeyCode) {
+        let Some(Panel::ExternalImports { opened, .. }) = self.panel else { return };
+        if opened.elapsed() < PERMISSION_SETTLE {
+            return;
+        }
+        match code {
+            KeyCode::Char('y') | KeyCode::Enter => self.set_external_imports(true),
+            KeyCode::Char('n') | KeyCode::Esc => self.set_external_imports(false),
+            _ => return,
+        }
+        self.panel = None;
     }
 
     pub(super) fn render_panel(&self, panel: &Panel, width: usize, height: usize) -> Vec<Line> {
@@ -480,6 +500,7 @@ impl App {
             Panel::Terminal { .. } | Panel::Diff { .. } => unreachable!("frame draws the full-screen view instead of a panel"),
             Panel::Btw => self.btw.as_ref().expect("the btw panel opens with a thread").render(width),
             Panel::Trust { root, files, .. } => self.trust_panel(root, files, width),
+            Panel::ExternalImports { files, .. } => self.external_imports_panel(files, width),
             Panel::Worktrees(worktrees) => self.worktrees_panel(worktrees, width),
             Panel::Login(login) => login.render(width, PANEL_ROWS),
             Panel::Accounts { logout, query, index } => self.accounts_panel(logout, query, index, width),
@@ -536,6 +557,21 @@ impl App {
             selected: 0,
             empty: "",
             hint: "y or enter trust     any other key not now",
+        };
+        view.render(width, PANEL_ROWS)
+    }
+
+    fn external_imports_panel(&self, files: &[PathBuf], width: usize) -> Vec<Line> {
+        let rows: Vec<list::Row> = files.iter().map(|file| list::Row { left: file.display().to_string(), right: Vec::new() }).collect();
+        let view = list::List {
+            title: format!("Import files from outside the project ({})? The model reads them.", files.len()),
+            tabs: &[],
+            tab: 0,
+            search: None,
+            rows: &rows,
+            selected: 0,
+            empty: "",
+            hint: "y or enter import     n or esc never for this project",
         };
         view.render(width, PANEL_ROWS)
     }

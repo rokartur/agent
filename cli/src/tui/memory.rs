@@ -20,12 +20,12 @@ struct Page {
 }
 
 impl Page {
-    fn root(home: &Path, project: &Path, source: ContextSource) -> Self {
+    fn root(home: &Path, project: &Path, source: ContextSource, external_imports: bool) -> Self {
         let mut entries = vec![("Auto-memory".into(), Target::Toggle)];
         for (label, dir, global) in [("User instructions", home.join(".agents"), true), ("Project instructions", project.to_owned(), false)] {
             if source.agents() {
                 let path = prompt::CONTEXT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file()).unwrap_or_else(|| dir.join("AGENTS.md"));
-                push_instructions(&mut entries, label, path, if global { home } else { project });
+                push_instructions(&mut entries, label, path, if global { home } else { project }, global || external_imports);
                 if global {
                     let append = dir.join("APPEND_SYSTEM.md");
                     if append.is_file() {
@@ -34,21 +34,21 @@ impl Page {
                 } else {
                     let override_file = dir.join("AGENTS.override.md");
                     if override_file.is_file() && !entries.iter().any(|(_, t)| matches!(t, Target::File(p) if p == &override_file)) {
-                        push_instructions(&mut entries, "Project override", override_file, project);
+                        push_instructions(&mut entries, "Project override", override_file, project, external_imports);
                     }
                 }
             }
             if source.claude() {
                 if global {
-                    push_instructions(&mut entries, label, home.join(".claude/CLAUDE.md"), home);
+                    push_instructions(&mut entries, label, home.join(".claude/CLAUDE.md"), home, true);
                 } else {
                     let root = project.join("CLAUDE.md");
                     let nested = project.join(".claude/CLAUDE.md");
                     if root.is_file() || !nested.is_file() {
-                        push_instructions(&mut entries, label, root, project);
+                        push_instructions(&mut entries, label, root, project, external_imports);
                     }
                     if nested.is_file() {
-                        push_instructions(&mut entries, label, nested, project);
+                        push_instructions(&mut entries, label, nested, project, external_imports);
                     }
                 }
             }
@@ -91,8 +91,8 @@ impl Page {
     }
 }
 
-fn push_instructions(entries: &mut Vec<(String, Target)>, label: &str, path: PathBuf, scope: &Path) {
-    let imported = prompt::imported(&path, scope);
+fn push_instructions(entries: &mut Vec<(String, Target)>, label: &str, path: PathBuf, scope: &Path, any_file: bool) {
+    let imported = prompt::imported(&path, scope, any_file);
     entries.push((label.into(), Target::File(path)));
     for (i, (path, depth, token)) in imported.iter().enumerate() {
         let mut branch = String::new();
@@ -250,7 +250,7 @@ fn format_bytes(bytes: u64) -> String {
 
 impl App {
     pub(super) fn open_memory(&mut self) {
-        let page = Page::root(&self.home, &prompt::project_root(&self.cwd), self.settings.context_source);
+        let page = Page::root(&self.home, &prompt::project_root(&self.cwd), self.settings.context_source, self.settings.imports_external(&self.cwd));
         self.panel = Some(Panel::Memory(Box::new(MemoryPanel { pages: vec![page], document: None, error: None })));
     }
 

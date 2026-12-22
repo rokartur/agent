@@ -808,6 +808,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, res
         app.open_resume();
     }
     app.offer_trust();
+    app.offer_external_imports();
     let result = event_loop(&mut app, &inbox);
     app.show_progress(false);
     if let Some(cmux) = app.cmux.take() {

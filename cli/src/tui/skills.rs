@@ -86,6 +86,32 @@ impl App {
         self.panel = Some(Panel::Trust { root, files, opened: Instant::now() });
     }
 
+    /// Asks once per project whether its instruction files may import files outside it; the trust question goes first.
+    pub(super) fn offer_external_imports(&mut self) {
+        let root = crate::agent::prompt::trust_root(&self.cwd).display().to_string();
+        if self.settings.external_imports.contains_key(&root) || matches!(self.panel, Some(Panel::Trust { .. })) {
+            return;
+        }
+        let files = crate::agent::prompt::external_imports(&self.home.join(".agents"), &self.cwd, &self.settings);
+        if files.is_empty() {
+            return;
+        }
+        if self.panel.is_some() {
+            self.warn("imports", format!("The instruction files of {root} import files outside the project, which stay unloaded. The next start asks about them."));
+            return;
+        }
+        self.panel = Some(Panel::ExternalImports { files, opened: Instant::now() });
+    }
+
+    pub(super) fn set_external_imports(&mut self, allowed: bool) {
+        let root = crate::agent::prompt::trust_root(&self.cwd).display().to_string();
+        self.update_settings(|s| {
+            s.external_imports.insert(root.clone(), allowed);
+        });
+        let text = if allowed { "imports files outside the project" } else { "does not import files outside the project" };
+        self.system("imports", format!("{root} {text}. Change it under external_imports in ~/.agents/settings.json."));
+    }
+
     /// /trust and /untrust; the agent rebuilds its system prompt once, before the next turn.
     pub(super) fn set_trust(&mut self, trusted: bool) {
         let root = crate::agent::prompt::trust_root(&self.cwd);

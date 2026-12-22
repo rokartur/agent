@@ -4,7 +4,9 @@
 
 One WebSearch call may make eight paid Anthropic searches. To change that, set `web_search_max_uses` in `~/.agents/settings.json`, for example `"web_search_max_uses": 5`. WebFetch runs locally and can open a URL the model constructs.
 
-Agent now reports imports outside the project in **/memory → Instruction sources**. Select the import, check both paths, then press **a** to allow that source file to import that target in this workspace until exit. Ignore the row to leave the import out. Approval does not grant access to the rest of the folder.
+When project instructions import files outside the project, Agent lists them at start and asks once per project, like Claude Code. The answer is saved under `external_imports` in `~/.agents/settings.json` and also covers imports added later. Global instructions import any file without asking.
+
+After a no, **/memory → Instruction sources** can still allow a single import. Select the import, check both paths, then press **a** to allow that source file to import that target in this workspace until exit. Ignore the row to leave the import out. Approval does not grant access to the rest of the folder.
 
 ## Check the active instructions
 
@@ -16,7 +18,7 @@ For example, start in `3D/tablet` with `3D/CLAUDE.md` containing this line.
 @.claude/skills/project-3d/SKILL.md
 ```
 
-With a Git root in `3D`, the import loads automatically. Without Git, the project starts in `tablet`. Open **/memory → Instruction sources** and approve the import before sending the first prompt. After reloading, look for **imported** below the parent. Each further import is checked independently. Non-interactive runs skip external imports and report skipped imports on stderr at startup and when tools discover them later.
+With a Git root in `3D`, the import loads automatically. Without Git, the project starts in `tablet`. Answer **y** to the question at start, then look for **imported** below the parent in **/memory → Instruction sources**. Non-interactive runs use the saved answer; without one they skip external imports and report skipped imports on stderr at startup and when tools discover them later.
 
 The source list shows the last prompt build and instructions delivered during the session. **Available** means a skill is listed for the model. **Manual read** means Read succeeded for that skill file. If a batch includes a missing file, only the successful reads appear here.
 

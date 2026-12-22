@@ -63,6 +63,8 @@ pub struct Instructions {
     batch_start: Option<usize>,
     pub excludes: Vec<String>,
     pub claude_excludes: Vec<String>,
+    /// The `external_imports` answer for the project at cwd.
+    pub external_imports: bool,
 }
 
 impl Source {
@@ -190,6 +192,7 @@ impl Instructions {
         self.sources.clear();
         self.excludes.clone_from(&settings.instruction_excludes);
         self.claude_excludes.clone_from(&settings.claude_md_excludes);
+        self.external_imports = settings.imports_external(cwd);
         build_prompt(agent_dir, cwd, settings.trusts(cwd), |s| settings.skill_enabled(s), settings.prefer_global(), settings.context_source, self)
     }
 
@@ -210,7 +213,7 @@ impl Instructions {
         })
     }
 
-    fn block(&mut self, path: &Path, root: &Path, nested: bool) -> Option<String> {
+    fn block(&mut self, path: &Path, root: &Path, any_file: bool, nested: bool) -> Option<String> {
         let claude = path.ends_with("CLAUDE.md");
         let excluded = self.excluded(path, root, claude) || self.excluded(&instruction_key(path), &instruction_key(root), claude);
         let content = if excluded { None } else { read_text(path) };
@@ -222,7 +225,7 @@ impl Instructions {
         };
         let mut rows = vec![Source { path: path.into(), parent: None, depth: 0, status }];
         let block = content.map(|content| {
-            let content = imports::expand(path, content, root, self, claude, &mut rows);
+            let content = imports::expand(path, content, root, any_file, self, claude, &mut rows);
             format!("<project_instructions path=\"{}\">\n{content}\n</project_instructions>", path.display())
         });
         if nested {
@@ -235,7 +238,7 @@ impl Instructions {
             && let Some(index) = CONTEXT_FILES.iter().position(|name| path.ends_with(name))
             && let Some(next) = CONTEXT_FILES[index + 1..].iter().map(|name| path.with_file_name(name)).find(|p| p.is_file())
         {
-            return self.block(&next, root, nested);
+            return self.block(&next, root, any_file, nested);
         }
         block
     }
@@ -444,8 +447,10 @@ pub fn nested_with_sources(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, load
     let mut blocks = Vec::new();
     for path in dirs.iter().flat_map(|dir| context_files(dir, source, cwd)) {
         if loaded.insert(instruction_key(&path)) {
-            let root = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned().unwrap_or_else(|| project_root(cwd));
-            blocks.extend(trace.block(&path, &root, true));
+            // The approval covers the project at cwd, not an extra dir.
+            let extra = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned();
+            let any_file = trace.external_imports && extra.is_none();
+            blocks.extend(trace.block(&path, &extra.unwrap_or_else(|| project_root(cwd)), any_file, true));
         }
     }
     blocks.join("\n\n")
@@ -454,6 +459,28 @@ pub fn nested_with_sources(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, load
 // AGENTS.md and CLAUDE.md often point to the same file.
 fn instruction_key(path: &Path) -> PathBuf {
     crate::process::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn is_global(agent_dir: &Path, path: &Path) -> bool {
+    path.parent() == Some(agent_dir) || path.parent() == Some(&claude_dir(agent_dir))
+}
+
+/// Files outside the project that its instruction files import, listed in the start-up question.
+/// The user wrote the global files, so their imports need no approval.
+pub fn external_imports(agent_dir: &Path, cwd: &Path, settings: &crate::settings::Settings) -> Vec<PathBuf> {
+    let mut trace = Instructions { excludes: settings.instruction_excludes.clone(), claude_excludes: settings.claude_md_excludes.clone(), external_imports: true, ..Instructions::default() };
+    project_context(agent_dir, cwd, settings.context_source, &mut trace);
+    let root = project_root(cwd);
+    let mut files = Vec::new();
+    let mut global = false;
+    for row in trace.sources {
+        if row.depth == 0 {
+            global = is_global(agent_dir, &row.path);
+        } else if !global && row.status == SourceStatus::Imported && !row.path.starts_with(&root) && !files.contains(&row.path) {
+            files.push(row.path);
+        }
+    }
+    files
 }
 
 fn project_context(agent_dir: &Path, cwd: &Path, source: ContextSource, trace: &mut Instructions) -> String {
@@ -475,11 +502,10 @@ fn project_context(agent_dir: &Path, cwd: &Path, source: ContextSource, trace: &
     }
     let mut parts = Vec::new();
     let root = project_root(cwd);
-    let claude = claude_dir(agent_dir);
     for path in files {
-        let global = path.parent() == Some(agent_dir) || path.parent() == Some(&claude);
+        let global = is_global(agent_dir, &path);
         let scope = if global { agent_dir.parent().unwrap_or(agent_dir) } else { &root };
-        parts.extend(trace.block(&path, scope, false));
+        parts.extend(trace.block(&path, scope, global || trace.external_imports, false));
     }
     if parts.is_empty() {
         return String::new();
@@ -1044,7 +1070,49 @@ mod tests {
         std::fs::write(repo.join("sub/CLAUDE.md"), format!("{literal}\nSee @../rules.md.")).unwrap();
         let context = nested_context(&repo, &[], &repo.join("sub/file.rs"), &mut HashSet::new(), ContextSource::Both);
         assert!(context.contains(&format!("{}\nSee rules.", literal.replace("@../../private", ""))), "{context}");
+        let approved_in = |cwd: &Path, extra_dirs: &[PathBuf], dir: &Path| {
+            let mut trace = Instructions { external_imports: true, ..Instructions::default() };
+            nested_with_sources(cwd, extra_dirs, &dir.join("file.rs"), &mut HashSet::new(), ContextSource::Both, &mut trace)
+        };
+        let approved = approved_in(&repo, &[], &repo.join("sub"));
+        assert!(approved.contains("@missing private data user@example.org"), "{approved}");
+        let extra = crate::process::canonicalize(repo.join("sub")).unwrap();
+        let attached = approved_in(&home.join("other"), std::slice::from_ref(&extra), &extra);
+        assert!(attached.contains("user@example.org") && !attached.contains("private data"), "{attached}");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_saved_answer_imports_files_outside_the_project() {
+        let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-parent-imports-{}", std::process::id()));
+        let project = home.join("JJ/Projekty AI/3D");
+        let cwd = project.join("tablet");
+        let skill = project.join(".claude/skills/projekt-3d/SKILL.md");
+        for dir in [&cwd, &home.join(".claude"), &home.join("dotfiles"), &skill.parent().unwrap().to_path_buf()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let absolute = home.join("dotfiles/absolute.md");
+        std::fs::write(home.join(".claude/CLAUDE.md"), "@../dotfiles/personal.md").unwrap();
+        std::fs::write(home.join("dotfiles/personal.md"), "personal marker").unwrap();
+        std::fs::write(&absolute, "absolute marker").unwrap();
+        std::fs::write(home.join("JJ/CLAUDE.md"), format!("@Projekty\\ AI/spaced.md\n@{}", absolute.display())).unwrap();
+        std::fs::write(home.join("JJ/Projekty AI/spaced.md"), "spaced marker").unwrap();
+        std::fs::write(project.join("CLAUDE.md"), "@.claude/skills/projekt-3d/SKILL.md").unwrap();
+        std::fs::write(&skill, "skill marker\n@other.md").unwrap();
+        std::fs::write(skill.with_file_name("other.md"), "other marker").unwrap();
+        let agent_dir = home.join(".agents");
+        let mut settings = crate::settings::load(&home).unwrap();
+        settings.context_source = ContextSource::Both;
+        let files = external_imports(&agent_dir, &cwd, &settings);
+        let unanswered = Instructions::default().build(&agent_dir, &cwd, &settings);
+        settings.external_imports.insert(trust_root(&cwd).display().to_string(), true);
+        let approved = Instructions::default().build(&agent_dir, &cwd, &settings);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(unanswered.contains("personal marker"), "{unanswered}");
+        for marker in ["skill marker", "other marker", "spaced marker", "absolute marker"] {
+            assert!(!unanswered.contains(marker) && approved.matches(marker).count() == 1, "{marker}: {approved}");
+        }
+        assert_eq!(files, [home.join("JJ/Projekty AI/spaced.md"), absolute, skill.clone(), skill.with_file_name("other.md")]);
     }
 
     #[test]
