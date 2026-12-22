@@ -154,11 +154,47 @@ export const filtering = (filter: PanelFilter) => Object.values(filter).some(Boo
 
 export type PanelItem =
   | { kind: "bot"; key: string; bot: Bot }
+  /** Bots side by side, as many as the panel's width holds. */
+  | { kind: "faces"; key: string; bots: Bot[] }
+  /** Under the faces, what belongs to the one that is unfolded: a field for an order and its conversations. */
+  | { kind: "order"; key: string; bot: Bot }
+  | { kind: "talk"; key: string; bot: Bot; session: BotSession }
+  | { kind: "talks"; key: string; bot: Bot; count: number }
   | { kind: "group"; key: string; name: string; project: string; collapsed: boolean; bots: Bot[] }
   | { kind: "note"; key: string; text: string };
 
 /** The rows' heights; a bot's fits a 22 px figure beside its name and what it said. */
-export const HEIGHT: Record<PanelItem["kind"], number> = { bot: 44, group: 30, note: 40 };
+export const HEIGHT: Record<PanelItem["kind"], number> = {
+  bot: 44,
+  faces: 82,
+  order: 42,
+  talk: 30,
+  talks: 28,
+  group: 30,
+  note: 40,
+};
+
+/** How many faces stand side by side in a panel this wide. */
+export const columnsIn = (width: number) => Math.min(8, Math.max(2, Math.floor((width - 16) / 80)));
+
+export const talkStatus = (session: BotSession): BotStatus =>
+  session.asks
+    ? "asks"
+    : session.failed && session.unread
+      ? "failed"
+      : session.running
+        ? "working"
+        : session.unread
+          ? "unread"
+          : "idle";
+const URGENT: readonly BotStatus[] = ["asks", "failed", "working", "unread", "idle"];
+/** A bot's conversations that are not archived, those that need a look first. */
+export const talksOf = (of: Belongings | undefined): BotSession[] =>
+  (of?.sessions ?? [])
+    .filter((session) => !session.archived)
+    .sort((a, b) => URGENT.indexOf(talkStatus(a)) - URGENT.indexOf(talkStatus(b)) || b.updated - a.updated);
+/** How many of them unfold under a face. */
+const TALKS = 5;
 
 const NEWS: readonly BotStatus[] = ["asks", "failed", "unread"];
 /** The bots the panel's filter lets through; with `unread`, only those with something new for the user. */
@@ -211,18 +247,48 @@ export type PanelInput = {
   unread?: boolean;
   /** Projects the user hid: their bots go with them. */
   hidden?: ReadonlySet<string>;
+  /** How many faces stand side by side; none lists the bots as rows. */
+  columns?: number;
+  /** The bot whose conversations are unfolded under its face. */
+  unfolded?: string;
+  of?: Map<string, Belongings>;
 };
 
-export function panelItems({ view, filter, collapsed, projects, query = "", unread, hidden }: PanelInput): PanelItem[] {
-  const all = shownBots(view, filter, undefined, unread, hidden);
+export function panelItems({
+  view,
+  filter,
+  collapsed,
+  projects,
+  query = "",
+  unread,
+  hidden,
+  columns = 0,
+  unfolded,
+  of = byBot(view),
+}: PanelInput): PanelItem[] {
+  const all = shownBots(view, filter, of, unread, hidden);
   const shown = captainsFirst(named(all, query));
   const items: PanelItem[] = [];
   const free = shown.filter((bot) => !bot.project);
-  for (const bot of free) if (!bot.group) items.push({ kind: "bot", key: bot.id, bot });
+  const stand = (bots: Bot[]) => {
+    if (!columns) return items.push(...bots.map((bot): PanelItem => ({ kind: "bot", key: bot.id, bot })));
+    for (let at = 0; at < bots.length; at += columns) {
+      const line = bots.slice(at, at + columns);
+      items.push({ kind: "faces", key: `faces:${line[0]!.id}`, bots: line });
+      const bot = line.find((one) => one.id === unfolded);
+      if (!bot) continue;
+      const talks = talksOf(of.get(bot.id));
+      items.push({ kind: "order", key: `order:${bot.id}`, bot });
+      for (const session of talks.slice(0, TALKS))
+        items.push({ kind: "talk", key: `talk:${session.id}`, bot, session });
+      if (talks.length > TALKS) items.push({ kind: "talks", key: `talks:${bot.id}`, bot, count: talks.length });
+    }
+  };
+  stand(free.filter((bot) => !bot.group));
   const heading = (key: string, name: string, project: string, bots: Bot[]) => {
     const folded = collapsed.includes(key);
     items.push({ kind: "group", key, name, project, collapsed: folded, bots });
-    if (!folded) for (const bot of bots) items.push({ kind: "bot", key: bot.id, bot });
+    if (!folded) stand(bots);
   };
   for (const name of groupNames(free))
     heading(
@@ -241,6 +307,23 @@ export function panelItems({ view, filter, collapsed, projects, query = "", unre
       text: unread ? "No bot has anything new" : filtering(filter) ? "No bots match the filter" : "No bots yet",
     });
   return items;
+}
+
+/** What the arrow keys stop at in a row of the panel, from left to right. */
+export const stopsIn = (item: PanelItem): string[] =>
+  item.kind === "note" ? [] : item.kind === "faces" ? item.bots.map((bot) => bot.id) : [item.key];
+
+/** Where an arrow key goes from `key`: up and down by rows, left and right along the faces. */
+export function stepFrom(items: readonly PanelItem[], key: string, to: "up" | "down" | "left" | "right") {
+  const rows = items.map(stopsIn).filter((row) => row.length);
+  const row = rows.findIndex((stops) => stops.includes(key));
+  if (row < 0) return undefined;
+  if (to === "left" || to === "right") {
+    const flat = rows.flat();
+    return flat[flat.indexOf(key) + (to === "left" ? -1 : 1)];
+  }
+  const next = rows[row + (to === "up" ? -1 : 1)];
+  return next?.[Math.min(rows[row]!.indexOf(key), next.length - 1)];
 }
 
 export const groupNames = (bots: readonly Bot[]) =>

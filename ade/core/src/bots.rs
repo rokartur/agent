@@ -1175,7 +1175,7 @@ impl Bots {
 
     /// The same for a bot and for the user's own buttons on a bot's page.
     pub fn writable(&self) -> Result<(), String> {
-        if self.read_only { Err("Bots are read only. Turn that off in Settings → Labs → Bots to change anything.".into()) } else { Ok(()) }
+        if self.read_only { Err("Bots are read only. Turn that off in Settings → Bots to change anything.".into()) } else { Ok(()) }
     }
 
     /// The action that `key` names, when this job already did it.

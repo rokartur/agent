@@ -232,9 +232,9 @@ export function WorkspacePage() {
   const [page, setPage] = useState<"settings" | "projects" | "activity" | "usage" | "workflows" | ForgeKind | null>(
     null,
   );
-  /** The bots' page over the panes, beside the panel (Labs → Bots). */
+  /** The bots' page over the panes, beside the panel (Settings → Bots). */
   const [botPlace, setBotPlace] = useState<BotPlace | null>(null);
-  const botsOn = useDevicePreferences().bots;
+  const botsOn = useDevicePreferences().showBots;
   useBotEvents(botsOn);
   const openBots = (place: BotPlace) => {
     panel.closeMobile();

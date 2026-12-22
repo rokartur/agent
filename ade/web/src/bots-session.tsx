@@ -20,7 +20,7 @@ import "./bots.css";
 
 /** The bot of the open session, with what the user can do about it. */
 export function SessionBot({ session, project }: { session: string; project: string }) {
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
   const [open, setOpen] = useState(false);
@@ -124,7 +124,7 @@ const askAbout = (session: string, bot: string, prompt: string): Job => ({
  * that leaves no trace. A bot's own session names none: what is written there is for that bot.
  */
 export function useBotsToAsk(session: string, off: boolean) {
-  const on = useDevicePreferences().bots && !off;
+  const on = useDevicePreferences().showBots && !off;
   const { data: view } = useBots(on);
   const client = useQueryClient();
   const bots = useMemo(
@@ -148,7 +148,7 @@ export function useBotsToAsk(session: string, off: boolean) {
 
 /** What bots were asked about this session, over its composer, until the user puts the answer away. */
 export function BotAnswers({ session, onUse }: { session: string; onUse?: (text: string) => void }) {
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
   const jobs = on ? askedAbout(view, session) : [];
@@ -306,7 +306,7 @@ export function ForgeBots({
   number: number;
   title: string;
 }) {
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const repo = useQuery({
     queryKey: ["forge-repo", session, ""],

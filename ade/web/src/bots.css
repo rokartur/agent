@@ -1,5 +1,6 @@
-/* The bots of the sidebar, in the sessions' own geometry: rows inside the list's 8 px inset, rounded as a session's.
-   A bot's row is 44 px, its figure 22 px beside a name and one line of what it said. */
+/* The bots of the sidebar, in the sessions' own geometry: inside the list's 8 px inset, rounded as a session's.
+   A face is a 38 px figure over a name, in columns of 80 px and more; what unfolds under it stands on a line in the
+   bot's own color, `--bot`. As a row a bot is 44 px, its figure 22 px beside a name and one line of what it said. */
 .session-list {
   --bots-blue: #2f6fe0;
   --bots-green: #23744d;
@@ -33,6 +34,302 @@
 [data-bot][data-drop] {
   box-shadow: inset 0 0 0 1px var(--bots-blue);
   border-radius: 8px;
+}
+.bots-hover {
+  height: 100%;
+}
+
+.bots-faces {
+  display: grid;
+  height: 100%;
+}
+.bots-face {
+  position: relative;
+  height: 80px;
+}
+.bots-face-tile {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 4px 0;
+  border-radius: 12px;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 120ms;
+}
+/* A bot at work glows in its color. */
+.bots-face-tile::before {
+  position: absolute;
+  inset: -6px 0 8px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--bot) 42%, transparent), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 400ms;
+  content: "";
+}
+.bots-face[data-status="working"] > .bots-face-tile::before {
+  opacity: 0.8;
+}
+.bots-face-tile:hover {
+  background: var(--sb-hover);
+}
+.bots-face-tile[aria-current],
+.bots-face[data-unfolded] > .bots-face-tile {
+  background: color-mix(in srgb, var(--bot) 15%, transparent);
+}
+.bots-face-tile[aria-current] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bot) 45%, transparent);
+}
+.bots-face-tile:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sb-ring);
+}
+.bots-face-tile .bots-marked {
+  transition: transform 180ms cubic-bezier(0.3, 1.6, 0.6, 1);
+}
+.bots-face-tile[data-drop] {
+  background: color-mix(in srgb, var(--bot) 24%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--bot);
+  border-radius: 12px;
+}
+.bots-face-tile[data-drop] .bots-marked {
+  transform: scale(1.14);
+}
+.bots-face-name {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 2px;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-face-name[data-new] {
+  font-weight: 650;
+}
+.bots-face-count {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  height: 18px;
+  min-width: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px 0 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--foreground) 9%, var(--surface));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  outline: none;
+}
+.bots-face-count:hover {
+  color: var(--foreground);
+}
+.bots-face-count:focus-visible {
+  box-shadow: 0 0 0 2px var(--sb-ring);
+}
+/* Without conversations it only leads to the field for an order, so it waits for the pointer or the keys. */
+.bots-face-count[data-none] {
+  padding: 0 3px;
+}
+.bots-face:not(:hover, :focus-within) > .bots-face-count[data-none][aria-expanded="false"] {
+  opacity: 0;
+}
+
+.bots-order,
+.bots-talk {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 22px;
+  font: 400 13px/18px var(--window-font);
+}
+:is(.bots-order, .bots-talk)::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 11px;
+  width: 2px;
+  background: color-mix(in srgb, var(--bot, var(--border)) 60%, transparent);
+  content: "";
+}
+.bots-talk {
+  height: 30px;
+  outline: none;
+  text-align: start;
+}
+.bots-talk:hover {
+  background: linear-gradient(to right, transparent 16px, var(--sb-hover) 16px);
+  border-radius: 8px;
+}
+.bots-talk:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sb-ring);
+  border-radius: 8px;
+}
+.bots-talk > .bots-time {
+  margin-inline-start: 0;
+}
+.bots-order {
+  height: 42px;
+  padding-inline-end: 2px;
+}
+.bots-order > input {
+  min-width: 0;
+  height: 30px;
+  flex: 1;
+  padding: 0 34px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--foreground);
+  outline: none;
+}
+.bots-order > input::placeholder {
+  color: var(--text-secondary);
+}
+.bots-order > input:focus {
+  border-color: var(--bot);
+}
+.bots-order > button {
+  position: absolute;
+  right: 7px;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: var(--bot);
+  color: #fff;
+}
+.bots-order > button:disabled {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+/* The card beside a bot, and the session on its way to one: both stand outside of the sidebar. */
+.bots-peek {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font: 400 13px/18px var(--window-font);
+}
+.bots-peek > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bots-peek-who {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.bots-peek-who > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-peek-who > strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.bots-peek-who > span,
+.bots-peek-talks > p {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.bots-peek .bots-time {
+  align-self: flex-start;
+  color: var(--text-secondary);
+}
+.bots-peek-line {
+  display: flex;
+  gap: 8px;
+}
+.bots-peek-line > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+.bots-peek-line > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+.bots-peek-talks {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -6px -4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.bots-peek-talks > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  text-align: start;
+}
+.bots-peek-talks > button:hover {
+  background: var(--surface-muted);
+}
+.bots-peek-talks > button > span:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-peek-talks > p {
+  padding: 2px 6px;
+}
+.bots-carried {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  left: 0;
+  display: flex;
+  max-width: 260px;
+  flex-direction: column;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.28);
+  color: var(--foreground);
+  font: 400 13px/18px var(--window-font);
+  pointer-events: none;
+  visibility: hidden;
+}
+.bots-carried[data-to] {
+  border-color: var(--bot);
+}
+.bots-carried > strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bots-carried > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 :is(.bots-row, .bots-group, .bots-chat) {
   display: flex;
@@ -88,14 +385,19 @@
 .bots-tool[data-on] {
   color: var(--bots-blue);
 }
-.bots-tool > .bots-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 7px;
-  height: 7px;
-  background: #d9961f;
-  box-shadow: 0 0 0 1.5px var(--surface);
+/* With a count beside its sign. */
+.bots-tool[data-count] {
+  width: auto;
+  gap: 4px;
+  padding: 0 6px;
+  font: 600 11px/16px var(--window-font);
+  font-variant-numeric: tabular-nums;
+}
+.bots-tool[data-count="asks"] {
+  color: var(--bots-amber);
+}
+.bots-tool[data-count="working"] {
+  color: var(--bots-green);
 }
 .bots-seen {
   display: flex;
@@ -184,7 +486,7 @@
   margin-inline: 0 auto;
 }
 /* Beside a heading the mark stands in the row, not at a figure's corner. */
-:is(.bots-group, .bots-stack) > .bots-mark {
+:is(.bots-group, .bots-stack, .bots-talk, .bots-peek-talks > button, .bots-tool) > .bots-mark {
   position: static;
   box-shadow: none;
 }
@@ -274,6 +576,56 @@
 }
 .bots-mark[data-status="working"] {
   background: #2f9e6a;
+}
+/* Work types. Beside a small figure there is room for a dot only. */
+.bots-mark > i {
+  display: none;
+}
+:is(.bots-face, .bots-talk, .bots-peek, .bots-tool) .bots-mark[data-status="working"] {
+  display: inline-flex;
+  width: 20px;
+  height: 12px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 6px;
+}
+.bots-face .bots-mark {
+  right: -5px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.bots-face .bots-mark[data-status="working"] {
+  right: -9px;
+}
+:is(.bots-face, .bots-talk, .bots-peek, .bots-tool) .bots-mark > i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  animation: bots-type 1.2s infinite;
+  background: #fff;
+}
+.bots-mark > i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.bots-mark > i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes bots-type {
+  0%,
+  60%,
+  100% {
+    opacity: 0.45;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-1.5px);
+  }
 }
 .bots-mark[data-status="asks"] {
   background: #d9961f;
@@ -563,6 +915,50 @@ div.bots-subhead {
 .bots-starts span {
   color: var(--text-secondary);
 }
+.bots-roles > button {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.bots-roles > button > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  line-height: 17px;
+}
+.bots-roles strong {
+  color: var(--foreground);
+}
+.bots-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+.bots-look {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.bots-look-now {
+  position: relative;
+  display: inline-flex;
+  width: 124px;
+  height: 124px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 28px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--bot) 26%, transparent), transparent);
+}
+.bots-look-now:hover {
+  background-color: var(--surface-muted);
+}
+.bots-look-choice {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
 
 /* Over a session's composer. */
 .bots-answers {
@@ -587,25 +983,32 @@ div.bots-subhead {
 .bots-figures {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
 }
 .bots-figures button {
   display: inline-flex;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   align-items: center;
   justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 9px;
 }
-.bots-figures button[aria-checked="true"] {
-  border-color: var(--accent);
+.bots-figures button:hover {
   background: var(--surface-muted);
 }
+.bots-figures button[aria-checked="true"] {
+  background: color-mix(in srgb, var(--bot) 20%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--bot);
+}
+.bots-colors button {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+}
 .bots-swatch {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
 }
 
 .bots-week {

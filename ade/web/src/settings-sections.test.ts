@@ -48,8 +48,8 @@ describe("the sections of Settings", () => {
     expect(groups.map((group) => titles(group.sections))).toEqual([
       // T3 Code's order: General, Appearance, Chat. Notifications and Voice are pages ADE had.
       ["General", "Appearance", "Chat", "Notifications", "Voice"],
-      // T3 Code's order: Providers, Tools, Threads, Devices, then the scheduled work.
-      ["Providers", "Tools", "MCP servers", "Threads", "Devices", "Scheduled tasks", "Wake"],
+      // T3 Code's order, with the bots after the agents they run on: Providers, Tools, Threads, Devices, then the scheduled work.
+      ["Providers", "Bots", "Tools", "MCP servers", "Threads", "Devices", "Scheduled tasks", "Wake"],
       ["Projects", "Scripts", "Source control", "Worktree"],
       // T3 Code's order: Environments, Sharing & access, then the secrets, which is Environment here.
       ["Environments", "Sharing & access", "Environment"],
@@ -111,6 +111,7 @@ describe("the sections of Settings", () => {
       "appearance",
       "voice",
       "providers",
+      "bots",
       "threads",
       "devices",
       "projects",
@@ -177,6 +178,7 @@ describe("the sections of Settings", () => {
     const groups = settingsNavGroups(merged);
     expect(titles(groups[1]!.sections)).toEqual([
       "Providers",
+      "Bots",
       "Tools",
       "MCP servers",
       "Threads",

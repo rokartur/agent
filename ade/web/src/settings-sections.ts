@@ -271,6 +271,20 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     ],
   },
   {
+    id: "bots",
+    title: msg("Bots"),
+    group: "agents",
+    icon: "users",
+    scope: "device",
+    search: [
+      {
+        id: "bots",
+        title: msg("Bots"),
+        searchTerms: [msg("captains team inbox calendar active work grok import read-only")],
+      },
+    ],
+  },
+  {
     id: "tools",
     title: msg("Tools"),
     group: "agents",
@@ -578,11 +592,6 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         targetId: "sidebar-labs",
         title: msg("Group color background"),
         searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
-      },
-      {
-        id: "bots",
-        title: msg("Bots"),
-        searchTerms: [msg("captains team inbox calendar active work grok import read-only")],
       },
       {
         id: "broadcast-mode",

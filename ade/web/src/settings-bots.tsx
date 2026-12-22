@@ -1,4 +1,4 @@
-// Settings → Labs → Bots: the panel's switch, the read-only mode of every bot, and the way to the
+// Settings → Bots: the panel's switch, the read-only mode of every bot, and the way to the
 // import. The switch only changes what this device shows: the bots, their sessions and pins stay.
 import { Button } from "@rokartur/ui/button";
 import { Switch } from "@rokartur/ui/switch";
@@ -10,9 +10,9 @@ import { useTranslation } from "./internationalization";
 import { SettingsRow } from "./settings-layout";
 import { devicePreferences, useDevicePreferences } from "./settings-store";
 
-export function BotsLabs() {
+export function BotsSettings() {
   const t = useTranslation();
-  const on = useDevicePreferences().bots;
+  const on = useDevicePreferences().showBots;
   const client = useQueryClient();
   const bots = useBots(on);
   const [error, setError] = useState("");
@@ -28,7 +28,7 @@ export function BotsLabs() {
           <Switch
             aria-label={t("Bots")}
             checked={on}
-            onCheckedChange={(next) => devicePreferences.set({ bots: !!next })}
+            onCheckedChange={(next) => devicePreferences.set({ showBots: !!next })}
           />
         }
       />

@@ -216,7 +216,8 @@ test("with a draft, an open thread and a fresh one the list keeps its height and
       const top = list.getBoundingClientRect().top;
       return {
         viewport: list.clientHeight,
-        height: inner.offsetHeight,
+        // The bots' heading scrolls with the list, over it.
+        height: Math.round(inner.getBoundingClientRect().bottom - top),
         shelf: Math.round(shelf.getBoundingClientRect().bottom - top),
       };
     });

@@ -95,6 +95,14 @@ export const MOVES = {
   ],
   /** The work is done: a jump, and the eyes go once around. */
   cheer: hop(5, 1),
+  /** A session was dropped on it: it opens up and swallows. */
+  catch: [
+    { at: 0, by: { tall: 0.2, wide: 0.08, y: -2, big: 0.3 } },
+    { at: 150, by: { tall: -0.26, wide: 0.24, y: 1, lid: -0.8 } },
+    { at: 300, by: { tall: 0.12, wide: -0.08, y: -2 } },
+    { at: 440, by: { tall: -0.08, wide: 0.08 } },
+    { at: 560 },
+  ],
   shake: [
     { at: 0, by: { roll: 12, wide: -0.1 } },
     { at: 90, by: { roll: -12, wide: -0.1 } },
@@ -432,7 +440,7 @@ let under: Element | null = null;
 const leave = () => {
   for (const actor of actors.values()) actor.follow(null);
 };
-function onPointer(event: PointerEvent) {
+function onPointer(event: MouseEvent) {
   if (still() || event.timeStamp - moved < 30) return;
   moved = event.timeStamp;
   clearTimeout(idle);
@@ -447,12 +455,20 @@ function onPointer(event: PointerEvent) {
   under = over;
 }
 
+/** Has the living figures inside `where` make a move, as an answer to something the user did. */
+export function react(where: Element | null | undefined, move: Move) {
+  if (!where || still()) return;
+  for (const actor of actors.values()) if (where.contains(actor.svg)) actor.play(move);
+}
+
 /** Has the figure live as its bot does, until `drop`. */
 export function enliven(svg: SVGSVGElement, avatar: number, status: BotStatus, asleep: boolean) {
   const actor = new Actor(svg, avatar, status, asleep);
   if (!actors.size) {
     wait();
     document.addEventListener("pointermove", onPointer, { passive: true });
+    // A drag sends no pointer events: the figures watch what is carried past them all the same.
+    document.addEventListener("dragover", onPointer, { passive: true });
   }
   actors.set(svg, actor);
   if (status === "working") wake(actor);
@@ -465,6 +481,7 @@ export function enliven(svg: SVGSVGElement, avatar: number, status: BotStatus, a
       clearTimeout(timer);
       clearTimeout(idle);
       document.removeEventListener("pointermove", onPointer);
+      document.removeEventListener("dragover", onPointer);
     },
   };
 }

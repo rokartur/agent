@@ -38,7 +38,7 @@ describe("device preferences", () => {
       wordWrap: true,
       math: false,
       openAtLastPrompt: false,
-      bots: false,
+      showBots: true,
     });
   });
 
@@ -50,6 +50,13 @@ describe("device preferences", () => {
     for (const mode of RESPONSE_STREAMING_MODES) expect(read(mode)).toBe(mode);
     for (const value of ["token", "Turn", "", 1, null, true, ["turn"]])
       expect(read(value), JSON.stringify(value)).toBe("live");
+  });
+
+  test("bots show unless this device hid them; the switch they had in Labs, off by default, hides nothing", () => {
+    const read = (stored: Record<string, unknown>) => parseDevicePreferences(JSON.stringify(stored)).preferences;
+    expect(read({ bots: false }).showBots).toBe(true);
+    expect(read({ bots: true }).showBots).toBe(true);
+    expect(read({ showBots: false }).showBots).toBe(false);
   });
 
   test("code wraps unless this device turned that off; math and opening at the last message are on once chosen", () => {
@@ -244,7 +251,7 @@ describe("device preferences", () => {
         wordWrap: false,
         math: true,
         openAtLastPrompt: true,
-        bots: true,
+        showBots: false,
       }),
       // The four of the transcript under the names T3 Code restores them by, in its order.
     ).toEqual([

@@ -5,12 +5,14 @@ import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, folderName } from "./automations-model";
+import { tint } from "./bots-faces";
 import { Figure } from "./bots-figure";
 import { avatarOf, COLOR_NAMES, DRAWING_NAMES, FIGURE_COLORS, figureOf } from "./bots-figures";
 import { botsDraft, botsOptions, botsShared, NEW_BOT, type Bot } from "./bots-ipc";
 import { groupNames } from "./bots-model";
+import { react } from "./bots-motion";
 import { Choice, Notices, PageHead, type PageProps } from "./bots-parts";
 import { TEMPLATES } from "./bots-templates";
 import { useDeviceState } from "./device-ipc";
@@ -47,8 +49,18 @@ function StartFrom({ bot, fill, acts }: { bot: Bot; fill: (from: Partial<Bot>) =
     if (made) fill({ name: made.name, role: made.role, instructions: made.instructions });
   };
   return (
-    <fieldset>
-      <legend>Start from</legend>
+    <>
+      <div role="group" aria-label="Templates" className="bots-starts bots-roles">
+        {TEMPLATES.map((one) => (
+          <button key={one.name} type="button" onClick={() => fill(one)}>
+            <Figure avatar={one.avatar} size={26} status="idle" />
+            <span>
+              <strong>{one.name}</strong>
+              <span>{one.role}</span>
+            </span>
+          </button>
+        ))}
+      </div>
       <Textarea
         label="What should it do?"
         rows={2}
@@ -67,14 +79,6 @@ function StartFrom({ bot, fill, acts }: { bot: Bot; fill: (from: Partial<Bot>) =
         >
           Write the profile for me
         </Button>
-      </div>
-      <div role="group" aria-label="Templates" className="bots-starts">
-        {TEMPLATES.map((one) => (
-          <button key={one.name} type="button" onClick={() => fill(one)}>
-            <strong>{one.name}</strong>
-            <span>{one.role}</span>
-          </button>
-        ))}
       </div>
       {!!shared.data?.length && (
         <div role="group" aria-label={`Bots kept in ${folderName(bot.project)}`} className="bots-starts">
@@ -101,7 +105,62 @@ function StartFrom({ bot, fill, acts }: { bot: Bot; fill: (from: Partial<Bot>) =
           {errorText(shared.error)}
         </p>
       )}
-    </fieldset>
+    </>
+  );
+}
+
+/** Any figure, for a new bot; never 0, which lets Rust pick one. */
+const anyAvatar = () => 1 + Math.floor(Math.random() * DRAWING_NAMES.length * COLOR_NAMES.length);
+
+/** The bot's figure, large and alive, beside every other shape and color. The pointer tries one on; a click keeps it. */
+function Look({ avatar, onPick }: { avatar: number; onPick: (avatar: number) => void }) {
+  const [tried, setTried] = useState<number | null>(null);
+  const shown = useRef<HTMLButtonElement>(null);
+  const { drawing, color } = figureOf(avatar);
+  const pick = (next: number) => {
+    setTried(null);
+    onPick(next);
+    react(shown.current, "cheer");
+  };
+  const option = (next: number, name: string, on: boolean) => ({
+    type: "button" as const,
+    role: "radio",
+    "aria-label": name,
+    "aria-checked": on,
+    title: name,
+    onPointerEnter: () => setTried(next),
+    onPointerLeave: () => setTried(null),
+    onClick: () => pick(next),
+  });
+  return (
+    <div className="bots-look">
+      <button
+        ref={shown}
+        type="button"
+        className="bots-look-now"
+        aria-label="Another figure"
+        title="Another figure"
+        onClick={() => pick(anyAvatar())}
+      >
+        <Figure avatar={tried ?? avatar} size={84} status="idle" />
+      </button>
+      <div className="bots-look-choice">
+        <div role="radiogroup" aria-label="Figure" className="bots-figures">
+          {DRAWING_NAMES.map((name) => (
+            <button key={name} {...option(avatarOf(name, color), name, name === drawing)}>
+              <Figure avatar={avatarOf(name, color)} size={24} />
+            </button>
+          ))}
+        </div>
+        <div role="radiogroup" aria-label="Color" className="bots-figures bots-colors">
+          {COLOR_NAMES.map((name) => (
+            <button key={name} {...option(avatarOf(drawing, name), name, name === color)}>
+              <span className="bots-swatch" style={{ background: FIGURE_COLORS[name] }} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -221,15 +280,16 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
       saved ?? {
         ...NEW_BOT,
         project,
-        avatar: 1 + Math.floor(Math.random() * DRAWING_NAMES.length * COLOR_NAMES.length),
+        avatar: anyAvatar(),
       },
   );
+  /** The user chose the figure, so no template changes it. */
+  const [picked, setPicked] = useState(!!saved);
   const [skills, setSkills] = useState(bot.skills.join(", "));
   const set = (patch: Partial<Bot>) => setBot((old) => ({ ...old, ...patch }));
   const found = useQuery({ queryKey: ["agents-on-path"], queryFn: agentsOnPath });
   const folders = useQuery({ queryKey: ["projects"], queryFn: listProjects });
   const devices = useDeviceState();
-  const { drawing, color } = figureOf(bot.avatar);
   const groups = groupNames(view.bots);
   const command = JSON.stringify(bot.command);
   const save = async () => {
@@ -240,7 +300,7 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
     if (made) go({ page: "bot", id: made });
   };
   return (
-    <section aria-label={saved ? `Edit ${saved.name}` : "New bot"} className="bots-page">
+    <section aria-label={saved ? `Edit ${saved.name}` : "New bot"} className="bots-page" style={tint(bot)}>
       <PageHead
         title={saved ? `Edit ${saved.name}` : "New bot"}
         note="Its conversations keep their history whatever you change here."
@@ -259,25 +319,42 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
           void save();
         }}
       >
-        {!saved && (
-          <StartFrom
-            bot={bot}
-            acts={acts}
-            fill={(from) => {
-              set({ ...from, avatar: from.avatar || bot.avatar });
-              setSkills((from.skills ?? []).join(", "));
-            }}
-          />
-        )}
         <fieldset>
           <legend>Profile</legend>
-          <Input label="Name" value={bot.name} maxLength={60} onChange={(event) => set({ name: event.target.value })} />
-          <Input
-            label="Role"
-            description="One line, shown under the name until the bot says something."
-            value={bot.role}
-            onChange={(event) => set({ role: event.target.value })}
+          <Look
+            avatar={bot.avatar}
+            onPick={(avatar) => {
+              setPicked(true);
+              set({ avatar });
+            }}
           />
+          <div className="bots-pair">
+            <Input
+              label="Name"
+              value={bot.name}
+              maxLength={60}
+              onChange={(event) => set({ name: event.target.value })}
+            />
+            <Input
+              label="Role"
+              placeholder="Fixes what breaks"
+              value={bot.role}
+              onChange={(event) => set({ role: event.target.value })}
+            />
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Job</legend>
+          {!saved && (
+            <StartFrom
+              bot={bot}
+              acts={acts}
+              fill={(from) => {
+                set({ ...from, avatar: (!picked && from.avatar) || bot.avatar });
+                setSkills((from.skills ?? []).join(", "));
+              }}
+            />
+          )}
           <Textarea
             label="Instructions"
             description="Sent with the first prompt of every session, with its memory."
@@ -285,34 +362,6 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
             value={bot.instructions}
             onChange={(event) => set({ instructions: event.target.value })}
           />
-          <div role="radiogroup" aria-label="Figure" className="bots-figures">
-            {DRAWING_NAMES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-label={name}
-                aria-checked={name === drawing}
-                onClick={() => set({ avatar: avatarOf(name, color) })}
-              >
-                <Figure avatar={avatarOf(name, color)} size={28} status="idle" />
-              </button>
-            ))}
-          </div>
-          <div role="radiogroup" aria-label="Color" className="bots-figures">
-            {COLOR_NAMES.map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="radio"
-                aria-label={name}
-                aria-checked={name === color}
-                onClick={() => set({ avatar: avatarOf(drawing, name) })}
-              >
-                <span className="bots-swatch" style={{ background: FIGURE_COLORS[name] }} />
-              </button>
-            ))}
-          </div>
         </fieldset>
         <fieldset>
           <legend>Place</legend>

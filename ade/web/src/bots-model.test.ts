@@ -8,6 +8,7 @@ import {
   askedAbout,
   askedBot,
   byBot,
+  columnsIn,
   dayIn,
   dropPatch,
   headline,
@@ -22,6 +23,7 @@ import {
   shownBots,
   roomsOf,
   statusOf,
+  stepFrom,
   timeIn,
   week,
   type PanelInput,
@@ -171,6 +173,45 @@ describe("the panel", () => {
       jobs: [job("a", "web", { state: "done", unread: true }), job("b", "lone", { state: "working" })],
     };
     expect(keys({ view: busy, unread: true })).toEqual(["group:Site", "web"]);
+  });
+
+  test("as faces the bots stand side by side in their groups, and one unfolds under its own line", () => {
+    const talks = Array.from({ length: 7 }, (_, at) => session(`s${at}`, "cap", { updated: NOW + at }));
+    talks.push(session("asks", "cap", { asks: true, updated: 1 }), session("gone", "cap", { archived: true }));
+    const all = view({
+      bots: [bot("one"), bot("two"), bot("cap", { captain: true }), bot("web", { group: "Site" })],
+      sessions: talks,
+    });
+    const shown = (patch: Partial<PanelInput>) => panelItems(input({ view: all, columns: 2, ...patch }));
+    const lines = (patch: Partial<PanelInput>) =>
+      shown(patch).map((item) => (item.kind === "faces" ? item.bots.map((one) => one.id).join() : item.key));
+    expect(lines({})).toEqual(["cap,one", "two", "group:Site", "web"]);
+    expect(lines({ unfolded: "cap" }), "what asks first, then the newest, up to five").toEqual([
+      "cap,one",
+      "order:cap",
+      "talk:asks",
+      "talk:s6",
+      "talk:s5",
+      "talk:s4",
+      "talk:s3",
+      "talks:cap",
+      "two",
+      "group:Site",
+      "web",
+    ]);
+    expect(shown({ unfolded: "cap" }).find((item) => item.kind === "talks")).toMatchObject({ count: 8 });
+    expect(columnsIn(256)).toBe(3);
+    expect(columnsIn(120)).toBe(2);
+
+    const items = shown({ columns: 3, unfolded: "two" });
+    const go = (key: string, to: "up" | "down" | "left" | "right") => stepFrom(items, key, to);
+    expect(go("cap", "right")).toBe("one");
+    expect(go("cap", "left")).toBeUndefined();
+    expect(go("two", "down")).toBe("order:two");
+    expect(go("order:two", "down")).toBe("group:Site");
+    expect(go("web", "down")).toBeUndefined();
+    expect(go("web", "up")).toBe("group:Site");
+    expect(go("nobody", "up")).toBeUndefined();
   });
 
   test("a long list of teams makes one row for each bot and group", () => {

@@ -44,6 +44,7 @@ export type SettingsIconName =
   | "square-terminal"
   | "stethoscope"
   | "undo-2"
+  | "users"
   | "variable"
   | "wrench"
   | "x";
