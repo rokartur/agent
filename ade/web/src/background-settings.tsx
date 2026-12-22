@@ -11,9 +11,11 @@ import {
   errorText,
   resetBackgroundActivity,
   setBackgroundCustom,
+  setAtLogin,
   setBackgroundProfile,
   setKeepAwake,
   setResumeOnStart,
+  setStay,
   useBackgroundSchedule,
   useBackgroundState,
   type BackgroundState,
@@ -54,10 +56,12 @@ export const BACKGROUND_SECTION = "background";
 export const BACKGROUND_ACTIVITY_ROW = "background-activity";
 export const KEEP_AWAKE_ROW = "keep-awake-while-agents-work";
 export const CONTINUE_THREADS_ROW = "continue-threads-after-server-update";
+export const STAY_ROW = "keep-working-without-the-window";
+export const LOGIN_ROW = "start-agent-at-login";
 const GIT_FETCH_SEARCH = "git-fetch-interval";
 
 /** The row a failed change is shown on. */
-export type BackgroundRow = "activity" | "awake" | "resume";
+export type BackgroundRow = "activity" | "awake" | "resume" | "stay" | "login";
 export interface BackgroundFailure {
   readonly row: BackgroundRow;
   readonly text: string;
@@ -100,6 +104,16 @@ export const backgroundSection: SettingsSectionDefinition = {
       searchTerms: [
         msg("resume running active interrupted work restart reboot machine crash desktop update automatically"),
       ],
+    },
+    {
+      id: STAY_ROW,
+      title: msg("Keep working after the window closes"),
+      searchTerms: [msg("background hide close window bots routines scheduled tasks tray")],
+    },
+    {
+      id: LOGIN_ROW,
+      title: msg("Start Agent at login"),
+      searchTerms: [msg("autostart launch startup boot login item background")],
     },
   ],
   render: () => <BackgroundSettings />,
@@ -168,6 +182,8 @@ export function BackgroundSettings() {
       onReset={() => run("activity", resetBackgroundActivity)}
       onKeepAwake={(enabled) => run("awake", () => setKeepAwake(enabled))}
       onResume={(enabled) => run("resume", () => setResumeOnStart(enabled))}
+      onStay={(enabled) => run("stay", () => setStay(enabled))}
+      onLogin={(enabled) => run("login", () => setAtLogin(enabled))}
     />
   );
 }
@@ -184,6 +200,8 @@ export function BackgroundSettingsFace({
   onReset,
   onKeepAwake,
   onResume,
+  onStay,
+  onLogin,
 }: {
   state: BackgroundState | null;
   schedule: Schedule | null;
@@ -195,11 +213,14 @@ export function BackgroundSettingsFace({
   onReset: () => void;
   onKeepAwake: (enabled: boolean) => void;
   onResume: (enabled: boolean) => void;
+  onStay: (enabled: boolean) => void;
+  onLogin: (enabled: boolean) => void;
 }) {
   const t = useTranslation();
   const activityTitle = useId();
   const awakeTitle = useId();
   const resumeTitle = useId();
+  const stayTitle = useId();
   const title = t("Background activity");
   if (!state) {
     // Nothing to show before the first answer; a read that failed says so and is tried again.
@@ -222,7 +243,7 @@ export function BackgroundSettingsFace({
       </SettingsSection>
     );
   }
-  const { activity, awake, resume } = state;
+  const { activity, awake, resume, stay } = state;
   const locked = t("The machine's policy sets this, so it cannot be changed here.");
   const failed = (row: BackgroundRow) =>
     failure?.row === row ? (
@@ -383,6 +404,39 @@ export function BackgroundSettingsFace({
               </ul>
             )}
           </SettingsRow>
+          <SettingsRow
+            id={STAY_ROW}
+            title={t("Keep working after the window closes")}
+            titleId={stayTitle}
+            description={t(
+              "Closing the window hides it. Bots and scheduled tasks go on until you quit Agent. Open Agent again to bring the window back. Nothing runs while the computer sleeps.",
+            )}
+            status={failed("stay")}
+            control={guarded(
+              stay.locked,
+              stayTitle,
+              <Switch
+                aria-label={t("Keep working after the window closes")}
+                checked={stay.enabled}
+                onCheckedChange={(on) => onStay(!!on)}
+              />,
+            )}
+          />
+          <SettingsRow
+            id={LOGIN_ROW}
+            title={t("Start Agent at login")}
+            description={t(
+              "Agent starts without its window when you log in to this computer, so scheduled work is not missed after a restart.",
+            )}
+            status={failed("login")}
+            control={
+              <Switch
+                aria-label={t("Start Agent at login")}
+                checked={stay.at_login}
+                onCheckedChange={(on) => onLogin(!!on)}
+              />
+            }
+          />
         </SettingsGroup>
       </SettingsSection>
     </>

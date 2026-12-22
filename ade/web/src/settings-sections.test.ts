@@ -230,8 +230,8 @@ describe("the sections of Settings", () => {
     }
   });
 
-  test("a key with a row of its own elsewhere leaves its generated row out: the language, Background activity's two", () => {
-    expect(REPLACED_FIELDS).toEqual(["language", "keep_awake", "resume_on_start"]);
+  test("a key with a row of its own elsewhere leaves its generated row out: the language, Background activity's three", () => {
+    expect(REPLACED_FIELDS).toEqual(["language", "keep_awake", "resume_on_start", "run_in_background"]);
     for (const key of REPLACED_FIELDS) expect(isReplacedField(field([key], false)), key).toBe(true);
     expect(isReplacedField(field(["hibernate_minutes"], 120))).toBe(false);
     // The key itself only: one of the same name inside a group is another key.

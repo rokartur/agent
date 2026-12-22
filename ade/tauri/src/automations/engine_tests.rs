@@ -1,7 +1,7 @@
 //! The engine against a host that only records what it is asked, with the clock moved by hand and the files in a
 //! scratch folder. No listener, no timer and no agent runs here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -20,6 +20,8 @@ struct FakeHost {
     fail: Mutex<Option<String>>,
     stopped: Mutex<Vec<String>>,
     settled: Mutex<Vec<String>>,
+    full: Mutex<HashSet<String>>,
+    queues: Mutex<HashSet<String>>,
     answers: Mutex<Vec<RecordedAnswer>>,
 }
 
@@ -52,9 +54,17 @@ impl Host for FakeHost {
         Ok(Launched { session, queued })
     }
 
-    fn stop(&self, session: &str) -> Result<(), String> {
-        self.stopped.lock().unwrap().push(session.into());
+    fn stop(&self, _run: &str, session: &str, queued: bool) -> Result<(), String> {
+        self.stopped.lock().unwrap().push(if queued { format!("{session}, queued") } else { session.into() });
         Ok(())
+    }
+
+    fn queues(&self, session: &str) -> bool {
+        self.queues.lock().unwrap().contains(session)
+    }
+
+    fn full(&self, bot: &str) -> bool {
+        self.full.lock().unwrap().contains(bot)
     }
 
     fn settle(&self, session: &str) -> Result<(), String> {
@@ -130,6 +140,11 @@ fn draft(title: &str, trigger: Trigger) -> TaskDraft {
         send_mode: SendMode::Queue,
         workflow: None,
         concurrency: None,
+        time_zone: String::new(),
+        bot: String::new(),
+        source: String::new(),
+        skip_missed: false,
+        enabled: None,
         secret: None,
     }
 }
@@ -185,7 +200,7 @@ fn a_due_task_runs_once_for_every_time_it_missed_and_is_marked_before_it_starts(
     assert_eq!((runs.len(), runs[0].status, runs[0].cause, runs[0].session.as_deref()), (1, RunStatus::Running, Cause::Schedule, Some("s1")));
     assert_eq!(
         lab.host.launches(),
-        [Launch { run: runs[0].id.clone(), target: Target::New { project: String::new(), command: Vec::new(), title: "Build watch".into() }, prompt: "Check the build".into() }]
+        [Launch { run: runs[0].id.clone(), target: Target::New { project: String::new(), command: Vec::new(), title: "Build watch".into() }, prompt: "Check the build".into(), bot: String::new() }]
     );
     let view = lab.task(&task.id).unwrap();
     assert_eq!((view.task.last_status, view.task.run_count, view.next_run_at, view.active_runs), (TaskStatus::Running, 1, Some(T0 + 190 * MINUTE), 1));
@@ -612,6 +627,91 @@ fn a_workflow_start_that_fails_is_retried_then_pauses_and_a_failed_turn_pauses_a
     assert_eq!((failed.status, failed.retry_at, failed.error.as_deref()), (RunStatus::Failed, None, Some("No agent on PATH.")));
 }
 
+/// A host whose sessions start slowly: the task is gone by the time one runs.
+struct SlowHost<'a>(&'a Lab, String);
+
+impl Host for SlowHost<'_> {
+    fn session(&self, id: &str) -> SessionState {
+        self.0.host.session(id)
+    }
+
+    fn launch(&self, launch: &Launch) -> Result<Launched, String> {
+        self.0.engine.delete_task(&self.0.host, &self.1, T0)?;
+        self.0.host.launch(launch)
+    }
+
+    fn stop(&self, run: &str, session: &str, queued: bool) -> Result<(), String> {
+        self.0.host.stop(run, session, queued)
+    }
+
+    fn queues(&self, session: &str) -> bool {
+        self.0.host.queues(session)
+    }
+
+    fn full(&self, bot: &str) -> bool {
+        self.0.host.full(bot)
+    }
+
+    fn settle(&self, session: &str) -> Result<(), String> {
+        self.0.host.settle(session)
+    }
+
+    fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String> {
+        self.0.host.answer(session, question, choice, reason)
+    }
+}
+
+#[test]
+fn a_task_deleted_while_its_run_starts_leaves_nothing_at_work() {
+    let lab = Lab::new("late");
+    let task = lab.save(draft("Check", Trigger::Interval { every_ms: MINUTE }), T0);
+    lab.engine.tick(&SlowHost(&lab, task.id), T0 + MINUTE).unwrap();
+    assert_eq!(*lab.host.stopped.lock().unwrap(), ["s1"]);
+    assert_eq!(lab.runs()[0].status, RunStatus::Cancelled);
+}
+
+#[test]
+fn a_run_that_waits_behind_another_turn_is_cancelled_without_stopping_that_turn() {
+    let lab = Lab::new("behind");
+    let task = lab.save(TaskDraft { thread_mode: ThreadMode::Continue, thread: Some("served".into()), ..draft("Serve", every(10)) }, T0);
+    lab.host.set("served", SessionState::Busy { serve: true });
+    lab.tick(T0 + 10 * MINUTE);
+    let run = lab.runs()[0].id.clone();
+    lab.engine.cancel(&lab.host, &run, None, T0 + 11 * MINUTE).unwrap();
+    assert!(lab.engine.run_ended(&run));
+    lab.engine.tick(&SlowHost(&lab, task.id), T0 + 20 * MINUTE).unwrap();
+    assert_eq!(*lab.host.stopped.lock().unwrap(), ["served, queued", "served, queued"]);
+}
+
+#[test]
+fn a_session_queues_one_scheduled_prompt_at_a_time() {
+    let lab = Lab::new("one");
+    lab.save(TaskDraft { thread_mode: ThreadMode::Continue, thread: Some("served".into()), ..draft("Serve", every(10)) }, T0);
+    lab.save(TaskDraft { thread_mode: ThreadMode::Continue, thread: Some("served".into()), send_mode: SendMode::Auto, ..draft("Steer", every(10)) }, T0);
+    lab.host.set("served", SessionState::Busy { serve: true });
+    lab.host.queues.lock().unwrap().insert("served".into());
+    lab.tick(T0 + 10 * MINUTE);
+    let via = || lab.host.launches().iter().map(|launch| if let Target::Session { via, .. } = &launch.target { *via } else { Via::Start }).collect::<Vec<_>>();
+    assert_eq!(via(), [Via::Steer], "only the queue is taken");
+    lab.host.queues.lock().unwrap().clear();
+    lab.tick(T0 + 11 * MINUTE);
+    assert_eq!(via(), [Via::Steer, Via::Queue]);
+}
+
+#[test]
+fn a_bots_run_waits_for_a_place_among_its_jobs() {
+    let lab = Lab::new("full");
+    lab.host.full.lock().unwrap().insert("b1".into());
+    let full = lab.save(TaskDraft { bot: "b1".into(), ..draft("Digest", every(10)) }, T0);
+    lab.save(TaskDraft { bot: "b2".into(), ..draft("Other", every(10)) }, T0);
+    lab.tick(T0 + 10 * MINUTE);
+    assert_eq!(lab.host.launches().iter().map(|launch| launch.bot.clone()).collect::<Vec<_>>(), ["b2"]);
+    assert_eq!(lab.task(&full.id).unwrap().task.last_status, TaskStatus::Queued);
+    lab.host.full.lock().unwrap().clear();
+    lab.tick(T0 + 11 * MINUTE);
+    assert_eq!(lab.host.launches().len(), 2);
+}
+
 #[test]
 fn a_task_limit_starts_runs_in_order_and_cancel_stops_one() {
     let lab = Lab::new("limit");
@@ -738,4 +838,102 @@ fn old_runs_are_dropped_past_a_hundred_per_task() {
     assert_eq!(runs.iter().filter(|run| run.status.ended()).count(), 100);
     assert_eq!(runs[0].status, RunStatus::Running, "newest first");
     assert_eq!(lab.task(&task.id).unwrap().task.run_count, 106);
+}
+
+#[test]
+fn a_moved_run_happens_once_and_the_schedule_goes_on() {
+    let lab = Lab::new("postpone");
+    let daily = Trigger::FixedTime { time_of_day: "09:00".into(), weekdays: Vec::new() };
+    let task = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", daily) }, T0);
+    let nine = T0 + 9 * 60 * MINUTE;
+    assert_eq!(lab.task(&task.id).unwrap().next_run_at, Some(nine));
+    assert!(lab.engine.postpone(&task.id, T0, T0).is_err(), "not into the past");
+    lab.engine.postpone(&task.id, nine + 90 * MINUTE, T0).unwrap();
+    lab.tick(nine + MINUTE);
+    assert!(lab.runs().is_empty(), "it does not run at its old time");
+    lab.tick(nine + 90 * MINUTE);
+    lab.tick(nine + 91 * MINUTE);
+    assert_eq!(lab.runs().len(), 1);
+    assert_eq!(lab.task(&task.id).unwrap().next_run_at, Some(nine + 24 * 60 * MINUTE), "tomorrow at its own time");
+}
+
+#[test]
+fn a_run_moved_forward_does_not_happen_again_at_its_old_time_and_an_interval_keeps_its_beat() {
+    let lab = Lab::new("postpone-early");
+    let hour = 60 * MINUTE;
+    let daily = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", Trigger::Cron { cron: "0 9 * * *".into() }) }, T0);
+    let often = lab.save(draft("Watch", Trigger::Interval { every_ms: 2 * hour }), T0);
+    lab.engine.postpone(&daily.id, T0 + 8 * hour, T0).unwrap();
+    lab.engine.postpone(&often.id, T0 + 3 * hour, T0).unwrap();
+    let of = |id: &str| lab.engine.upcoming(T0 + 34 * hour).into_iter().filter(|run| run.task == id).map(|run| (run.at - T0) / hour).take(3).collect::<Vec<_>>();
+    assert_eq!((of(&daily.id), of(&often.id)), (vec![8, 33], vec![3, 4, 6]));
+    lab.tick(T0 + 3 * hour);
+    assert_eq!(lab.task(&often.id).unwrap().next_run_at, Some(T0 + 4 * hour));
+    lab.tick(T0 + 8 * hour);
+    assert_eq!(lab.task(&daily.id).unwrap().next_run_at, Some(T0 + 33 * hour), "tomorrow, not an hour later");
+}
+
+#[test]
+fn a_run_that_ends_while_it_is_being_started_is_not_left_running() {
+    let lab = Lab::new("early-end");
+    lab.save(draft("Report", every(10)), T0);
+    lab.engine.collect(T0 + 10 * MINUTE).unwrap();
+    let run = lab.runs()[0].id.clone();
+    assert!(!lab.engine.takes_end(&run, &ended(&run, false, Some("refused"))), "kept until the start is written");
+    lab.tick(T0 + 10 * MINUTE);
+    assert_eq!((lab.runs()[0].status, lab.runs()[0].error.as_deref()), (RunStatus::Failed, Some("refused")));
+    assert!(!lab.engine.takes_end("no-run", &ended("no-run", true, None)));
+}
+
+#[test]
+fn a_skipped_run_leaves_a_note_and_does_not_start() {
+    let mut lab = Lab::new("skip-next");
+    let daily = Trigger::Cron { cron: "0 9 * * *".into() };
+    let task = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", daily) }, T0);
+    let once = lab.save(draft("Once", Trigger::Once { run_at: T0 + 5 * MINUTE }), T0);
+    let nine = T0 + 9 * 60 * MINUTE;
+    lab.engine.skip_next(&task.id, T0).unwrap();
+    lab.engine.skip_next(&once.id, T0).unwrap();
+    lab.reopen();
+    lab.tick(nine + MINUTE);
+    assert!(lab.host.launches().is_empty());
+    let noted: Vec<_> = lab.runs().iter().map(|run| (run.task.clone(), run.status, run.error.clone())).collect();
+    assert_eq!(noted, [&task.id, &once.id].map(|id| (id.clone(), RunStatus::Skipped, Some("Skipped by you.".to_string()))));
+    assert_eq!((lab.task(&task.id).unwrap().next_run_at, lab.task(&once.id).unwrap().task.enabled), (Some(nine + 24 * 60 * MINUTE), false));
+}
+
+#[test]
+fn the_calendar_lists_the_runs_ahead_with_a_moved_one_at_its_new_time() {
+    let lab = Lab::new("upcoming");
+    let daily = Trigger::Cron { cron: "0 9 * * *".into() };
+    let task = lab.save(TaskDraft { time_zone: "UTC".into(), ..draft("Report", daily.clone()) }, T0);
+    let off = lab.save(draft("Off", daily), T0);
+    lab.engine.set_enabled(&off.id, false, T0).unwrap();
+    lab.save(draft("Often", Trigger::Interval { every_ms: MINUTE }), T0);
+    let (day, nine) = (24 * 60 * MINUTE, T0 + 9 * 60 * MINUTE);
+    lab.engine.postpone(&task.id, nine + 60 * MINUTE, T0).unwrap();
+    let ahead = lab.engine.upcoming(T0 + 3 * day);
+    let of = |id: &str| ahead.iter().filter(|run| run.task == id).map(|run| run.at).collect::<Vec<_>>();
+    assert_eq!(of(&task.id), [nine + 60 * MINUTE, nine + day, nine + 2 * day]);
+    assert!(of(&off.id).is_empty());
+    assert_eq!(ahead.len(), 63, "a task that runs every minute shows its first 60");
+    assert!(ahead.is_sorted_by_key(|run| run.at));
+}
+
+#[test]
+fn a_run_missed_while_the_app_was_closed_is_caught_up_once_or_left_out() {
+    let mut lab = Lab::new("missed");
+    let daily = Trigger::Cron { cron: "0 9 * * *".into() };
+    let zoned = |title: &str, skip_missed| TaskDraft { time_zone: "UTC".into(), bot: "b1".into(), skip_missed, ..draft(title, daily.clone()) };
+    lab.save(zoned("Catch up", false), T0);
+    lab.save(zoned("Leave out", true), T0);
+    lab.reopen();
+    let late = T0 + 3 * 24 * 60 * MINUTE + 12 * 60 * MINUTE;
+    lab.tick(late);
+    lab.reopen();
+    lab.tick(late + MINUTE);
+    let launches = lab.host.launches();
+    assert_eq!(launches.iter().map(|launch| launch.bot.as_str()).collect::<Vec<_>>(), ["b1"], "three missed days are one run, for the task's bot");
+    let states: Vec<_> = lab.runs().iter().map(|run| (run.title.clone(), run.status == RunStatus::Skipped)).collect();
+    assert_eq!(states, [("Catch up".to_string(), false), ("Leave out".to_string(), true)]);
 }

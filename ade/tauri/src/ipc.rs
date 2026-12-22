@@ -52,13 +52,20 @@ pub struct Sessions {
     shown: Mutex<HashMap<(String, String), String>>,
 }
 
+/// The prompt this app sends to a session, until its turn ends.
+struct Sending {
+    cancel: async_channel::Sender<()>,
+    /// The bot's job or the scheduled run it is of; empty for the user's own.
+    work: String,
+}
+
 /// A session's agent and its intake: everything the agent and the app say goes through `events`, and one thread
 /// stores it as records, so each record's seq follows the last.
 struct Live {
     root: std::path::PathBuf,
     events: async_channel::Sender<Event>,
     agent: Mutex<Option<Arc<Agent>>>,
-    cancel: Mutex<Option<async_channel::Sender<()>>>,
+    sending: Mutex<Option<Sending>>,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
     /// The CLI permits a single background job per client. Opening a linked
@@ -86,7 +93,7 @@ pub struct SetupAsk {
 
 impl Sessions {
     pub(crate) fn save_private_draft(&self, id: &str, paths: &[String]) -> Result<(), String> {
-        let sending = self.live.lock().unwrap().get(id).is_some_and(|session| session.cancel.lock().unwrap().is_some());
+        let sending = self.live.lock().unwrap().get(id).is_some_and(|session| session.sending.lock().unwrap().is_some());
         self.uploads.retain(id, paths, sending)
     }
 
@@ -221,12 +228,15 @@ pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, di
     if name.contains(':') || name.chars().any(char::is_control) {
         return Err("The file name contains unsupported characters. Rename the file and attach it again.".into());
     }
-    let id = headers.get("agent-session").and_then(|value| value.to_str().ok()).ok_or("Choose a conversation before attaching a file.")?;
     let dir = {
         let store = store.lock().unwrap();
-        let meta = store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?;
-        if meta.private {
-            return sessions.uploads.add(id, name, bytes);
+        // A message of the bots' group conversation belongs to no session yet; it is never private.
+        if !headers.contains_key("agent-room") {
+            let id = headers.get("agent-session").and_then(|value| value.to_str().ok()).ok_or("Choose a conversation before attaching a file.")?;
+            let meta = store.session(id).ok_or("The session is closed. Reopen it and attach the file again.")?;
+            if meta.private {
+                return sessions.uploads.add(id, name, bytes);
+            }
         }
         store.blobs().join(new_id())
     };
@@ -336,6 +346,12 @@ pub async fn workspace_session(app: AppHandle, source: String, id: String, pick:
         meta.project().to_owned()
     };
     new_workspace(&app, Some(source), project, id, pick, consent).await
+}
+
+/// A new session for `project` in a worktree of its own, under an id the caller chose.
+pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String) -> Result<String, String> {
+    let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
+    new_workspace(app, None, project, id, pick, None).await
 }
 
 async fn new_workspace(app: &AppHandle, source: Option<String>, project: String, id: String, pick: Pick, consent: Option<String>) -> Result<String, String> {
@@ -516,9 +532,24 @@ pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
 /// ends. Refused while a turn runs.
 #[tauri::command]
-pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachments: Vec<String>) -> Result<String, String> {
+pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
+    send_as(app, id, text, attachments, None).await
+}
+
+/// `send_prompt` for the scheduled run `run`: not sent once the run ended.
+pub(crate) async fn send_run(app: AppHandle, id: String, text: String, run: String) -> Result<String, String> {
+    send(app, id, text, Vec::new(), None, run).await
+}
+
+/// `send_prompt` for the user, or for the bot `author`: what a bot writes brings along only the sessions that bot may
+/// read, and the prompt of a job is not sent once the job ended.
+pub(crate) async fn send_as(app: AppHandle, id: String, text: String, attachments: Vec<String>, author: Option<crate::bots::Author>) -> Result<String, String> {
+    send(app, id, text, attachments, author, String::new()).await
+}
+
+async fn send(app: AppHandle, id: String, text: String, mut attachments: Vec<String>, author: Option<crate::bots::Author>, run: String) -> Result<String, String> {
     let (cancel, stopped) = async_channel::bounded(1);
-    let (meta, launch, live, history, mentions, local) = {
+    let (meta, launch, live, history, mentions, brief, local) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
         require_cloned(&store.root, meta.project())?;
@@ -537,11 +568,18 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
             String::new()
         };
         {
-            let mut active = live.cancel.lock().unwrap();
+            let mut active = live.sending.lock().unwrap();
             if active.is_some() {
                 return Err("The previous message is still being sent. Your draft is unchanged.".into());
             }
-            *active = Some(cancel);
+            let work = author.as_ref().and_then(|author| author.job.clone()).unwrap_or_else(|| run.clone());
+            *active = Some(Sending { cancel, work });
+        }
+        // A cancel either ended the job or the run before this look, or comes after it and finds the channel above.
+        let ended = || (!run.is_empty() && app.state::<crate::automations::Automations>().run_ended(&run)).then(|| "The run ended before its message was sent.".to_string());
+        if let Some(error) = author.as_ref().and_then(|author| author.refused(&store.root, &meta.bot)).or_else(ended) {
+            live.sending.lock().unwrap().take();
+            return Err(error);
         }
         // Waiting for a cold ACP handshake counts as work, even before we know it is safe to
         // send the prompt. A session server alone decides when a shared turn starts and ends.
@@ -549,8 +587,15 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         if local {
             store.set_running(&id, true);
         }
-        let mentions = if meta.private || !text.contains("ade://session/") { Vec::new() } else { crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text) };
-        (SessionMeta { command, ..meta }, launch, live, history, mentions, local)
+        let mentions = if meta.private || !text.contains("ade://session/") {
+            Vec::new()
+        } else {
+            let known = author.as_ref().map(|author| author.known(&store.root));
+            let may = |other: &SessionMeta| author.as_ref().zip(known.as_ref()).is_none_or(|(author, bots)| author.reads(bots, other));
+            crate::branches::mention_blocks(&store, &app.state::<Sessions>(), &id, &text, may)
+        };
+        let brief = crate::bots::brief(&store.root, &meta);
+        (SessionMeta { command, ..meta }, launch, live, history, mentions, brief, local)
     };
     if local {
         let _ = app.emit("session-progress", &id);
@@ -572,6 +617,9 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         blocks.splice(..0, mentions);
         if !history.is_empty() {
             blocks.insert(0, json!({"type": "text", "text": history,"_meta":{"adeContext":true}}));
+        }
+        if let Some((text, _)) = &brief {
+            blocks.insert(0, json!({"type": "text", "text": text,"_meta":{"adeContext":true}}));
         }
         let agent = {
             let mut opening = trace.as_ref().map(|span| span.child("session.agent"));
@@ -601,7 +649,13 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         let _ = events.send(Event::TurnStart).await;
         let outcome = if cancelled { Ok(("cancelled".to_string(), None)) } else { prompt_until_stopped(&agent, blocks, stopped).await };
         let (stop_reason, tokens) = match outcome {
-            Ok(ended) => ended,
+            Ok(ended) => {
+                // A prompt that was cancelled before it was sent told the agent nothing.
+                if let Some((_, mark)) = brief.filter(|_| !cancelled) {
+                    crate::bots::briefed(&mut app.state::<Mutex<Store>>().lock().unwrap(), &id, mark);
+                }
+                ended
+            }
             Err(error) => {
                 live.agent.lock().unwrap().take();
                 let _ = events.send(Event::Error { text: error }).await;
@@ -631,7 +685,7 @@ pub async fn send_prompt(app: AppHandle, id: String, text: String, mut attachmen
         let draft = saved.as_ref().map_or(&[][..], |session| session.draft_attachments.as_slice());
         app.state::<Sessions>().uploads.sent(&id, &attachments, draft);
     }
-    live.cancel.lock().unwrap().take();
+    live.sending.lock().unwrap().take();
     result
 }
 
@@ -693,6 +747,32 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
         let _ = live.events.send(Event::Config { options }).await;
     }
     Ok(())
+}
+
+/// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
+/// already. The caller has the user's yes for a permission mode.
+pub(crate) async fn choose(app: AppHandle, id: String, category: &str, value: String) -> Result<(), String> {
+    let (meta, launch, live) = prepare(&app, &id)?;
+    agent(&live, &meta, &launch).await?;
+    let word = match category {
+        "thought_level" => "thinking level",
+        "mode" => "permission mode",
+        other => other,
+    };
+    let mut shown = None;
+    // A new model brings its own levels a moment after it was chosen.
+    for _ in 0..20 {
+        shown = live.state.lock().unwrap().options.iter().find(|option| option.category == category).cloned();
+        if shown.as_ref().is_some_and(|option| option.choices.iter().any(|choice| choice.value == value)) {
+            break;
+        }
+        tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(100))).await.map_err(|error| error.to_string())?;
+    }
+    let shown = shown.ok_or_else(|| format!("The agent offers no choice of {word}. Clear the bot's {word}."))?;
+    if shown.current == value {
+        return Ok(());
+    }
+    set_option(app, id, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
@@ -1085,7 +1165,12 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta) -> (Ve
     // Only the ACP adapter on this machine consumes local stdio MCP servers.
     // Never pass a device capability to a remote relay or persist it in settings.
     if !agents::attaches(&command) && !agents::speaks_codex(&command) && !meta.private {
-        launch.mcp_servers.extend(crate::devices::agent_mcp_server(app, &store.root, &meta.id));
+        // A bot reaches the one device it was given through its own tools, and no other bot's.
+        if meta.bot.is_empty() {
+            launch.mcp_servers.extend(crate::devices::agent_mcp_server(app, &store.root, &meta.id));
+        } else {
+            launch.mcp_servers.extend(crate::bots::agent_mcp_server(app, store, meta));
+        }
         launch.mcp_servers.extend(crate::linked_hosts::agent_mcp_server(app, store, meta));
     }
     (command, launch)
@@ -1117,10 +1202,17 @@ pub fn cancel_turn(sessions: State<Sessions>, id: String) -> Result<(), String> 
         };
         answer_with(&live, request, answer)?;
     }
-    if let Some(cancel) = live.cancel.lock().unwrap().as_ref() {
-        let _ = cancel.try_send(());
+    if let Some(sending) = live.sending.lock().unwrap().as_ref() {
+        let _ = sending.cancel.try_send(());
     }
     Ok(())
+}
+
+/// Cancels session `id`'s turn for the end of some work, unless this app sent the turn for something else: the user may
+/// have started their own there. `mine`: whether a job or a run, or the user by an empty id, is that work.
+pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&str) -> bool) -> Result<(), String> {
+    let other = sessions.live.lock().unwrap().get(id).is_some_and(|live| live.sending.lock().unwrap().as_ref().is_some_and(|sending| !mine(&sending.work)));
+    if other { Ok(()) } else { cancel_turn(sessions, id.to_string()) }
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
@@ -1261,7 +1353,7 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
         root: store.root.clone(),
         events,
         agent: Mutex::new(None),
-        cancel: Mutex::new(None),
+        sending: Mutex::new(None),
         starting: Mutex::new(None),
         file_requests: tauri::async_runtime::Mutex::new(()),
         refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
@@ -1450,6 +1542,8 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
             Effect::Failed(failed) => meta.failed = *failed,
             Effect::Unread => meta.unread = true,
             Effect::Seen(seq) => meta.seen = Some(*seq),
+            Effect::Said(text) if !meta.bot.is_empty() && !meta.private => meta.said.clone_from(text),
+            Effect::Said(_) => {}
         }
     }
     // A handoff prefix is prior context, never a new message or a new session identity.

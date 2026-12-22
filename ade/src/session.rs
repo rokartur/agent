@@ -772,6 +772,7 @@ impl Session {
                 Effect::Failed(failed) => self.meta.failed = failed,
                 Effect::Unread => self.meta.unread = true,
                 Effect::Seen(seq) => self.meta.seen = Some(seq),
+                Effect::Said(_) => {}
             }
         }
         for record in &records {

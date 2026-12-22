@@ -37,6 +37,8 @@ macro_rules! all {
             background::background_reset_activity,
             background::background_set_keep_awake,
             background::background_set_resume,
+            background::background_set_stay,
+            background::background_set_login,
             background::background_schedule,
             linked_hosts::linked_hosts_view,
             linked_hosts::linked_hosts_enable,
@@ -143,6 +145,7 @@ macro_rules! all {
             forge::forge_guide,
             forge::link_session,
             projects::projects,
+            projects::hidden_projects,
             projects::project_form,
             projects::add_project,
             projects::save_project_field,
@@ -302,6 +305,9 @@ macro_rules! all {
             automations::automation_task_enable,
             automations::automation_task_delete,
             automations::automation_task_run,
+            automations::automation_task_postpone,
+            automations::automation_task_skip,
+            automations::automations_upcoming,
             automations::automation_runs,
             automations::automation_webhook_address,
             automations::automation_webhook_rotate,
@@ -315,6 +321,24 @@ macro_rules! all {
             automations::workflow_run_answer,
             automations::workflow_run_resume,
             automations::workflow_run_cancel,
+            bots::bots_view,
+            bots::bots_change,
+            bots::bots_log,
+            bots::bots_act,
+            bots::bots_options,
+            bots::bots_shared,
+            bots::bots_draft,
+            bots::bots_import_local,
+            bots::bots_import_read,
+            bots::bots_import_take,
+            bots::bots_import_run,
+            bots::bots_import_routine,
+            bots::bots_import_plan,
+            bots::bots_import_apply,
+            bots::bots_import_undo,
+            bots::bots_import_history,
+            bots::bots_import_prompt,
+            bots::bots_browser,
             forge::forge_query,
             forge::unlink_session,
             forge::forge_links,
@@ -435,3 +459,20 @@ macro_rules! all {
     };
 }
 pub(crate) use all;
+
+#[cfg(test)]
+mod tests {
+    /// A command left out of the capability fails only when the page calls it.
+    #[test]
+    fn the_window_may_call_every_command() {
+        let source = include_str!("commands.rs");
+        let list = source.split("$($receiver)::+![").nth(1).unwrap().split(']').next().unwrap();
+        let allowed = include_str!("../capabilities/default.json");
+        let missing: Vec<&str> = list
+            .split(',')
+            .map(|path| path.trim().rsplit("::").next().unwrap_or_default())
+            .filter(|name| !name.is_empty() && !allowed.contains(&format!("\"allow-{}\"", name.replace('_', "-"))))
+            .collect();
+        assert!(missing.is_empty(), "add these to capabilities/default.json: {missing:?}");
+    }
+}

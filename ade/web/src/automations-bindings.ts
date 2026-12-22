@@ -232,6 +232,8 @@ export type Run_Deserialize = {
 	/**  The folder and agent a new session starts with, as the task had them when the run was made. */
 	project?: string,
 	command?: string[],
+	/**  The bot whose job the run is; the job has the run's id. */
+	bot?: string,
 	session?: string | null,
 	/**  The prompt the session gets. For a webhook the request's values are already framed as untrusted. */
 	prompt: string,
@@ -265,6 +267,8 @@ export type Run_Serialize = {
 	/**  The folder and agent a new session starts with, as the task had them when the run was made. */
 	project: string,
 	command: string[],
+	/**  The bot whose job the run is; the job has the run's id. */
+	bot: string,
 	session: string | null,
 	/**  The prompt the session gets. For a webhook the request's values are already framed as untrusted. */
 	prompt: string,
@@ -373,6 +377,16 @@ export type TaskDraft_Deserialize = {
 	send_mode?: SendMode,
 	workflow?: string | null,
 	concurrency?: number | null,
+	/**  The IANA zone a fixed time or cron is read in; empty for this computer's. */
+	time_zone?: string,
+	/**  The bot whose job a run becomes; empty for an ordinary session. */
+	bot?: string,
+	/**  The import and the routine it was made from, as `import/routine`. */
+	source?: string,
+	/**  Leave out a run that is more than 10 minutes late instead of starting it when the app opens. */
+	skip_missed?: boolean,
+	/**  Whether a new task starts on; None for on. A saved one keeps its switch. */
+	enabled?: boolean | null,
 	/**  The signature's secret, when the user typed one; None keeps the stored one. */
 	secret?: string | null,
 };
@@ -391,6 +405,16 @@ export type TaskDraft_Serialize = {
 	send_mode: SendMode,
 	workflow: string | null,
 	concurrency: number | null,
+	/**  The IANA zone a fixed time or cron is read in; empty for this computer's. */
+	time_zone: string,
+	/**  The bot whose job a run becomes; empty for an ordinary session. */
+	bot: string,
+	/**  The import and the routine it was made from, as `import/routine`. */
+	source: string,
+	/**  Leave out a run that is more than 10 minutes late instead of starting it when the app opens. */
+	skip_missed: boolean,
+	/**  Whether a new task starts on; None for on. A saved one keeps its switch. */
+	enabled: boolean | null,
 	/**  The signature's secret, when the user typed one; None keeps the stored one. */
 	secret: string | null,
 };
@@ -441,6 +465,16 @@ export type Task_Deserialize = {
 	workflow?: string | null,
 	/**  The most runs of this task at once; the rest wait in order. None for no limit. */
 	concurrency?: number | null,
+	/**  The IANA zone a fixed time or cron is read in; empty for this computer's. */
+	time_zone?: string,
+	/**  The bot whose job a run becomes; empty for an ordinary session. */
+	bot?: string,
+	/**  The import and the routine it was made from, as `import/routine`. */
+	source?: string,
+	/**  Leave out a run that is more than 10 minutes late instead of starting it when the app opens. */
+	skip_missed?: boolean,
+	/**  The user moved the next run here, once. */
+	postponed?: number | null,
 	created_at: number,
 	updated_at: number,
 	/**
@@ -473,6 +507,16 @@ export type Task_Serialize = {
 	workflow: string | null,
 	/**  The most runs of this task at once; the rest wait in order. None for no limit. */
 	concurrency: number | null,
+	/**  The IANA zone a fixed time or cron is read in; empty for this computer's. */
+	time_zone: string,
+	/**  The bot whose job a run becomes; empty for an ordinary session. */
+	bot: string,
+	/**  The import and the routine it was made from, as `import/routine`. */
+	source: string,
+	/**  Leave out a run that is more than 10 minutes late instead of starting it when the app opens. */
+	skip_missed: boolean,
+	/**  The user moved the next run here, once. */
+	postponed: number | null,
 	created_at: number,
 	updated_at: number,
 	/**
@@ -502,9 +546,9 @@ export type Trigger = Trigger_Serialize | Trigger_Deserialize;
 export type Trigger_Deserialize = 
 /**  Every `every_ms`, counted from the last run. */
 { type: "interval"; every_ms: number } | 
-/**  At `time_of_day` (`HH:MM`) in this computer's time zone, on `weekdays` (0 is Sunday); none means every day. */
+/**  At `time_of_day` (`HH:MM`) in the task's time zone, on `weekdays` (0 is Sunday); none means every day. */
 { type: "fixed_time"; time_of_day: string; weekdays?: number[] } | 
-/**  Five cron fields in this computer's time zone, as the Agent CLI's CronCreate takes them. */
+/**  Five cron fields in the task's time zone, as the Agent CLI's CronCreate takes them. */
 { type: "cron"; cron: string } | 
 /**  Once at `run_at`, in epoch milliseconds; a time that passed while the app was closed runs when it opens. */
 { type: "once"; run_at: number } | 
@@ -519,9 +563,9 @@ coalesce_key?: string | null; coalesce_window_seconds?: number | null; filters?:
 export type Trigger_Serialize = 
 /**  Every `every_ms`, counted from the last run. */
 { type: "interval"; every_ms: number } | 
-/**  At `time_of_day` (`HH:MM`) in this computer's time zone, on `weekdays` (0 is Sunday); none means every day. */
+/**  At `time_of_day` (`HH:MM`) in the task's time zone, on `weekdays` (0 is Sunday); none means every day. */
 { type: "fixed_time"; time_of_day: string; weekdays: number[] } | 
-/**  Five cron fields in this computer's time zone, as the Agent CLI's CronCreate takes them. */
+/**  Five cron fields in the task's time zone, as the Agent CLI's CronCreate takes them. */
 { type: "cron"; cron: string } | 
 /**  Once at `run_at`, in epoch milliseconds; a time that passed while the app was closed runs when it opens. */
 { type: "once"; run_at: number } | 
@@ -531,6 +575,12 @@ export type Trigger_Serialize =
 replay_key: string | null; 
 /**  Requests with the same key inside the window become one run with the latest request. */
 coalesce_key: string | null; coalesce_window_seconds: number | null; filters: Filter_Serialize[] };
+
+/**  A run the calendar shows before it starts. */
+export type Upcoming = {
+	task: string,
+	at: number,
+};
 
 export type View = View_Serialize | View_Deserialize;
 

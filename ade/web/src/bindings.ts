@@ -2931,7 +2931,9 @@ export type Opened =
 /**  A directory a launch named, as an absolute path. */
 { kind: "project"; dir: string } | 
 /**  A click on the notification of this session; the page finds where it shows at click time. */
-{ kind: "session"; session: number };
+{ kind: "session"; session: number } | 
+/**  A click on a bot's notification. */
+{ kind: "thread"; id: string };
 
 /**  Everything the new-session controls show for a project folder. */
 export type Options = Options_Serialize | Options_Deserialize;
@@ -5087,6 +5089,8 @@ export type View_Deserialize = {
 	folded?: string[],
 	/**  Coordinators whose whole crew is listed; the others list only the crew rows that need the user. */
 	crew_shown?: string[],
+	/**  The bots whose name the search matches: their sessions are found too, whatever their title. */
+	bots?: string[],
 };
 
 /**  How the page asks for the list: its toggles, chips, search and folds. */
@@ -5105,6 +5109,8 @@ export type View_Serialize = {
 	folded: string[],
 	/**  Coordinators whose whole crew is listed; the others list only the crew rows that need the user. */
 	crew_shown: string[],
+	/**  The bots whose name the search matches: their sessions are found too, whatever their title. */
+	bots: string[],
 };
 
 export type VoiceEngine = VoiceEngine_Serialize | VoiceEngine_Deserialize;

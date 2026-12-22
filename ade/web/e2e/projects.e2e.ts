@@ -33,7 +33,7 @@ test("an added project is listed without a session, and its override wins over a
   await page.getByRole("button", { name: "Done" }).click();
   await app.page.locator(".sidebar-tools").hover();
   await app.page.getByRole("button", { name: "Group by project" }).click();
-  await expect(app.page.getByLabel("repo project")).toBeVisible();
+  await expect(app.page.getByRole("button", { name: "repo project" })).toBeVisible();
   await app.quit();
 });
 

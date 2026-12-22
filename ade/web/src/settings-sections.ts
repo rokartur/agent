@@ -580,6 +580,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
       },
       {
+        id: "bots",
+        title: msg("Bots"),
+        searchTerms: [msg("captains team inbox calendar active work grok import read-only")],
+      },
+      {
         id: "broadcast-mode",
         title: msg("Broadcast mode"),
         searchTerms: [msg("streaming screen sharing privacy secrets")],
@@ -756,7 +761,7 @@ export function isAdvancedField(field: SettingField): boolean {
  * Keys drawn as rows of their own, so their generated rows are left out: the language by General, and the two
  * Background activity keeps, which are saved for this computer and not for a project.
  */
-export const REPLACED_FIELDS: readonly string[] = ["language", "keep_awake", "resume_on_start"];
+export const REPLACED_FIELDS: readonly string[] = ["language", "keep_awake", "resume_on_start", "run_in_background"];
 
 export function isReplacedField(field: SettingField): boolean {
   return field.path.length === 1 && REPLACED_FIELDS.includes(field.path[0]!);

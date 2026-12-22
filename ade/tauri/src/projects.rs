@@ -19,6 +19,12 @@ pub fn projects(store: State<Mutex<Store>>) -> Vec<ProjectEntry> {
     ade_core::projects::named(&store.lock().unwrap()).into_iter().map(|(name, path)| ProjectEntry { name, path }).collect()
 }
 
+/// The folders the user hid, also those only bots have.
+#[tauri::command]
+pub fn hidden_projects(store: State<Mutex<Store>>) -> Vec<String> {
+    store.lock().unwrap().settings(None).hidden_projects
+}
+
 #[tauri::command]
 pub fn project_form(store: State<Mutex<Store>>, path: String) -> Form {
     ade_core::projects::form(&store.lock().unwrap(), &path)

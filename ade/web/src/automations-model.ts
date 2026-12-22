@@ -92,6 +92,11 @@ export type TaskForm = {
   coalesceKey: string;
   coalesceWindow: string;
   filters: FilterForm[];
+  /** What the Scheduled tasks page keeps as it is: the bots' calendar sets these. */
+  timeZone: string;
+  bot: string;
+  source: string;
+  skipMissed: boolean;
 };
 
 export type FormProblem = { field: keyof TaskForm | "filters"; message: string };
@@ -134,6 +139,10 @@ export function emptyForm(project: string | undefined, command: string[] = []): 
     coalesceKey: "",
     coalesceWindow: String(DEFAULT_COALESCE_SECONDS),
     filters: [],
+    timeZone: "",
+    bot: "",
+    source: "",
+    skipMissed: false,
   };
 }
 
@@ -166,6 +175,10 @@ export function formOf(task: Task, hasSecret: boolean): TaskForm {
     workflow: task.workflow ?? "",
     concurrency: task.concurrency ? String(task.concurrency) : "",
     hasSecret,
+    timeZone: task.time_zone,
+    bot: task.bot,
+    source: task.source,
+    skipMissed: task.skip_missed,
   };
   const trigger = task.trigger;
   switch (trigger.type) {
@@ -329,6 +342,11 @@ export function draftOf(form: TaskForm): TaskDraft {
     send_mode: form.threadMode === "continue" ? form.sendMode : "queue",
     workflow: form.workflow || null,
     concurrency: form.concurrency.trim() ? whole(form.concurrency) : null,
+    time_zone: form.timeZone,
+    bot: form.bot,
+    source: form.source,
+    skip_missed: form.skipMissed,
+    enabled: null,
     secret: form.kind === "webhook" && form.signed && form.secret.trim() ? form.secret.trim() : null,
   };
 }

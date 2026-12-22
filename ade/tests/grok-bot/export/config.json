@@ -1,0 +1,55 @@
+{
+  "name": "Scribe",
+  "description": "Writes the release notes",
+  "instructions": "You write the release notes of the Lighthouse app. Use short sentences.",
+  "memory": [
+    "The app is called Lighthouse."
+  ],
+  "skills": [
+    {
+      "name": "Release notes",
+      "text": "1. List what closed since the last tag.\n2. Group it by what a user notices.\n3. Write one sentence for each."
+    }
+  ],
+  "automations": [
+    {
+      "id": "a1",
+      "name": "Friday report",
+      "prompt": "Write the weekly report.",
+      "isEnabled": true,
+      "trigger": {
+        "type": "cron",
+        "schedule": "CRON_TZ=Europe/Warsaw 0 15 * * 5"
+      },
+      "delivery": {
+        "targets": [
+          "chat"
+        ]
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Morning digest",
+      "prompt": "Sum up what is new.",
+      "isEnabled": true,
+      "trigger": {
+        "type": "cron",
+        "schedule": "0 8 * * 1-5"
+      },
+      "delivery": {
+        "targets": [
+          "chat"
+        ]
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Doorbell",
+      "prompt": "Say who came.",
+      "isEnabled": false,
+      "trigger": {
+        "type": "doorbell"
+      }
+    }
+  ]
+}

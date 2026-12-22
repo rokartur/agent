@@ -83,6 +83,8 @@ pub struct View {
     pub folded: Vec<String>,
     /// Coordinators whose whole crew is listed; the others list only the crew rows that need the user.
     pub crew_shown: Vec<String>,
+    /// The bots whose name the search matches: their sessions are found too, whatever their title.
+    pub bots: Vec<String>,
 }
 
 impl View {
@@ -166,7 +168,7 @@ pub fn groups(store: &Store, live: &HashMap<String, Status>, view: &View) -> Vec
             continue;
         }
         let status = live.get(&meta.id).copied().unwrap_or_else(|| Status::of(&meta));
-        if !passes(&filter, &meta, status) || !title(&meta).to_lowercase().contains(&query) {
+        if !passes(&filter, &meta, status) || !(title(&meta).to_lowercase().contains(&query) || view.bots.contains(&meta.bot)) {
             continue;
         }
         if meta.archived {

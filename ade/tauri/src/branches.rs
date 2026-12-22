@@ -702,8 +702,9 @@ pub fn branch_mention(store: State<Mutex<Store>>, sessions: State<Sessions>, id:
 /// The sessions a prompt of session `id` mentions with `ade://session/<id>`, each once, as their conversation for
 /// the agent: what "Add to chat" and an `@` mention of a side chat add to a message, as `@thread:<id>` does in the
 /// GPUI window. Never a private session's, never its own. `send_prompt` puts them after the handoff's history.
-pub(crate) fn mention_blocks(store: &Store, sessions: &Sessions, id: &str, text: &str) -> Vec<Value> {
-    mentioned(store, id, text, |meta| sessions.records(store, meta).unwrap_or_default())
+/// `may` says which of them whoever wrote the text may read.
+pub(crate) fn mention_blocks(store: &Store, sessions: &Sessions, id: &str, text: &str, may: impl Fn(&SessionMeta) -> bool) -> Vec<Value> {
+    mentioned(store, id, text, |meta| if may(meta) { sessions.records(store, meta).unwrap_or_default() } else { Vec::new() })
 }
 
 /// `records` reads a session's conversation. A private session's is in this window's memory, so it is never asked.
@@ -894,7 +895,7 @@ mod tests {
         let in_memory = |_: &SessionMeta| two_turns();
         assert!(mentioned(&store, "s", "see ade://session/p", in_memory).is_empty());
         assert_eq!(mentioned(&store, "s", "see ade://session/open", in_memory).len(), 1);
-        assert!(mention_blocks(&store, &sessions, "s", "see ade://session/p").is_empty());
+        assert!(mention_blocks(&store, &sessions, "s", "see ade://session/p", |_| true).is_empty());
     }
 
     #[test]
@@ -1045,12 +1046,12 @@ mod tests {
         assert_eq!(mention(&store, &sessions, "side"), Ok(Mention { parent: "s".into(), link: "ade://session/side".into(), title: "Side chat".into() }));
 
         // The source's next message carries the side chat's conversation once, however often it is named.
-        let blocks = mention_blocks(&store, &sessions, "s", "Use ade://session/side. Again: ade://session/side, and ade://session/s ade://session/nobody ade://session/");
+        let blocks = mention_blocks(&store, &sessions, "s", "Use ade://session/side. Again: ade://session/side, and ade://session/s ade://session/nobody ade://session/", |_| true);
         assert_eq!(blocks.len(), 1);
         let text = blocks[0]["text"].as_str().unwrap();
         assert!(text.contains("The thread \"Side chat\" (session side)") && text.contains("User: why two slices?") && text.contains("Agent: one per axis"));
         assert_eq!(blocks[0]["_meta"]["adeContext"], true);
-        assert!(mention_blocks(&store, &sessions, "s", "no mention here").is_empty());
+        assert!(mention_blocks(&store, &sessions, "s", "no mention here", |_| true).is_empty());
     }
 
     #[test]

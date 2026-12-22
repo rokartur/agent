@@ -460,6 +460,28 @@ export function threadRows(groups: SidebarGroup[], infos: SessionView[]): Thread
   return out;
 }
 
+/**
+ * Core's groups without the bots' sessions under No project: the bot's own row leads to them. A pinned one stays, as
+ * the user put it there. What such a session started and is no bot's own stays too, as a row of its own.
+ */
+export function withoutBotSessions(groups: SidebarGroup[], ofBots: ReadonlySet<string>): SidebarGroup[] {
+  if (!ofBots.size) return groups;
+  return groups.flatMap((group) => {
+    // Core gives No project alone no letter.
+    if (group.kind.kind !== "project" || group.kind.monogram) return [group];
+    let hidden = false;
+    const rows = group.rows.flatMap((row) => {
+      if (ofBots.has(row.id) && row.section !== "pinned") {
+        if (!row.nested) hidden = true;
+        return [];
+      }
+      if (!row.nested) hidden = false;
+      return [hidden ? { ...row, nested: false } : row];
+    });
+    return rows.length ? [{ ...group, rows }] : [];
+  });
+}
+
 /** The machine an attached session's command names with `--on`, or null for this one. */
 export function environmentOf(command: string[]): string | null {
   const machine = (name: string | undefined) => (name && name !== LOCAL_ENVIRONMENT ? name : null);
@@ -684,6 +706,8 @@ export type Item =
       count: number;
       urgency: Status | null;
     }
+  /** A bot that works in the folder's project (`bots-model.ts`); the window draws it. */
+  | { kind: "bot"; key: string; bot: string; project: string }
   | { kind: "more"; key: string; target: string; label: string; count: number; less?: boolean }
   | { kind: "spacer"; key: string }
   | { kind: "shelf"; key: string; shelf: ShelfKey; label: string; count: number; expanded: boolean };
@@ -925,14 +949,45 @@ function foldersOf(active: ThreadRow[], options: BuildOptions) {
 /**
  * ADE's Group by project: core's project groups as folders, each with every row of its project whatever its section,
  * in core's order (pinned first, then the order a drag gave); drafts on top and the archive last, as core lists them.
+ * A project's bots come first in its folder; one that has bots and no session has a folder too.
  */
 export function buildProjectItems(
   groups: SidebarGroup[],
   infos: SessionView[],
-  options: { prefs: SidebarPrefs; current: string | undefined; now: number },
+  options: {
+    prefs: SidebarPrefs;
+    current: string | undefined;
+    now: number;
+    bots?: ReadonlyMap<string, readonly { id: string }[]>;
+  },
 ): Item[] {
-  const { prefs, current, now } = options;
+  const { prefs, current, now, bots } = options;
   const items: Item[] = [];
+  const pushBots = (project: string) => {
+    for (const { id } of bots?.get(project) ?? []) items.push({ kind: "bot", key: `bot:${id}`, bot: id, project });
+  };
+  const botsIn = (project: string) => bots?.get(project)?.length ?? 0;
+  const listed = new Set(groups.map((group) => group.title));
+  const pushOthers = () => {
+    for (const project of bots?.keys() ?? []) {
+      if (listed.has(project) || (prefs.projectScope.length > 0 && !prefs.projectScope.includes(project))) continue;
+      listed.add(project);
+      const label = project.split(/[\\/]/).findLast(Boolean) ?? project;
+      const collapsed = prefs.collapsedFolders.includes(project);
+      items.push({
+        kind: "folder",
+        key: `folder:${project}`,
+        project,
+        label,
+        monogram: label.slice(0, 1).toUpperCase(),
+        pinned: false,
+        collapsed,
+        count: botsIn(project),
+        urgency: null,
+      });
+      if (!collapsed) pushBots(project);
+    }
+  };
   const pushRow = (row: ThreadRow, section: ListSection, depth: number, folder?: string) => {
     items.push({ kind: "row", key: `row:${row.id}`, row, section, depth, ...(folder ? { folder } : {}) });
     for (const child of row.children) pushRow(child, section, depth + 1, folder);
@@ -959,9 +1014,10 @@ export function buildProjectItems(
         pinned: kind.pinned,
         hidden: kind.hidden,
         collapsed,
-        count: group.rows.length,
+        count: group.rows.length + botsIn(group.title),
         urgency: groupUrgency(all),
       });
+      if (!collapsed) pushBots(group.title);
       for (const row of rows) {
         if (!collapsed) pushRow(row, sectionFor(row), 0, group.title);
         // A folded folder keeps the open thread's row, so the user can see where they are.
@@ -988,6 +1044,7 @@ export function buildProjectItems(
         }
       }
     } else if (kind.kind === "archived") {
+      pushOthers();
       if (!items.some((item) => item.kind === "spacer")) items.push({ kind: "spacer", key: "spacer" });
       items.push({
         kind: "shelf",
@@ -1002,6 +1059,7 @@ export function buildProjectItems(
       for (const row of rows) pushRow(row, sectionFor(row), 0);
     }
   }
+  pushOthers();
   return items;
 }
 
@@ -1229,6 +1287,8 @@ export type ThreadMenuState = {
   canMoveWorkspace: boolean;
   canTurnIntoProject: boolean;
   canContinueElsewhere: boolean;
+  /** A bot of the window can take the session. */
+  canGiveToBot?: boolean;
   canPopout: boolean;
   isPoppedOut?: boolean;
   canOpenInLane: boolean;
@@ -1375,6 +1435,7 @@ export function threadMenu(state: ThreadMenuState): MenuNode[] {
       ...(state.canPopout
         ? [{ id: "popout", label: state.isPoppedOut ? "Return to main window" : "Pop out into window" }]
         : []),
+      ...(state.canGiveToBot ? [{ id: "give-to-bot", label: "Give to a bot…" }] : []),
       ...submenuOrSingle({ id: "hand-off", label: "Hand off" }, handOff),
       ...(state.canOpenInLane ? [{ id: "open-in-lane", label: "Open in new lane" }] : []),
       ...copy,
@@ -1423,6 +1484,7 @@ export type HeaderMenuState = {
   isRegeneratingTitle: boolean;
   canMoveWorkspace: boolean;
   canContinueElsewhere: boolean;
+  canGiveToBot?: boolean;
   canTurnIntoProject: boolean;
   hasProject: boolean;
   presets: ResolvedSnoozePreset[];
@@ -1486,6 +1548,7 @@ export function headerMenu(state: HeaderMenuState): MenuNode[] {
     ...(state.canContinueElsewhere
       ? [{ id: "continue-elsewhere", label: "Continue on another machine…", disabled: state.isRunning }]
       : []),
+    ...(state.canGiveToBot ? [{ id: "give-to-bot", label: "Give to a bot…" }] : []),
     ...(state.canTurnIntoProject
       ? [{ id: "turn-into-project", label: "Turn into project", disabled: state.isRunning }]
       : []),
@@ -1535,6 +1598,7 @@ export type ThreadActions = {
   moveWorkspace: (row: ThreadRow) => void;
   turnIntoProject: (row: ThreadRow) => void;
   handOff: (row: ThreadRow) => void;
+  giveToBot?: (row: ThreadRow) => void;
   popOut: (row: ThreadRow) => void;
   openInLane: (row: ThreadRow) => void;
   copy: (text: string) => void;
@@ -1589,6 +1653,8 @@ export function runThreadAction(choice: string, ids: string[], row: ThreadRow, o
       return on.turnIntoProject(row);
     case "continue-elsewhere":
       return on.handOff(row);
+    case "give-to-bot":
+      return on.giveToBot?.(row);
     case "popout":
       return on.popOut(row);
     case "open-in-lane":
@@ -1636,10 +1702,16 @@ export function draftMenu(options: { hasPath: boolean; hasBranch: boolean; hasPr
 }
 
 /** A project heading's menu: ADE's new session, worktree and hiding beside T3's copy, pin and settings. */
-export function projectMenu(options: { pinned: boolean; hidden: boolean; hasSettings: boolean }): MenuNode[] {
+export function projectMenu(options: {
+  pinned: boolean;
+  hidden: boolean;
+  hasSettings: boolean;
+  bots?: boolean;
+}): MenuNode[] {
   return [
     { id: "new-session", label: "New session" },
     { id: "new-worktree-session", label: "New session in a worktree" },
+    ...(options.bots ? [{ id: "new-bot", label: "New bot…" }] : []),
     { id: "copy-path", label: "Copy path" },
     options.pinned ? { id: "unpin-project", label: "Unpin project" } : { id: "pin-project", label: "Pin project" },
     ...(options.hasSettings ? [{ id: "project-settings", label: "Project settings" }] : []),

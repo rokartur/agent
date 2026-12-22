@@ -495,8 +495,8 @@ export function Desktop(props: DesktopProps) {
               description: `${errorText(error)} Nothing was changed.`,
             }),
           );
-        } else if (item.kind === "session") {
-          const id = String(item.session);
+        } else {
+          const id = item.kind === "thread" ? item.id : String(item.session);
           if (props.sessions?.some((session) => session.id === id)) props.openSession(id);
         }
       }

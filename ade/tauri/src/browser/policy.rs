@@ -61,6 +61,11 @@ pub struct BrowserBounds {
 }
 
 impl BrowserBounds {
+    /// A page of a common size out of the window's sight.
+    pub fn beside() -> BrowserBounds {
+        BrowserBounds { x: -10_000., y: 0., width: 1280., height: 800. }
+    }
+
     pub fn rect(self) -> Result<Rect, String> {
         let finite = [self.x, self.y, self.width, self.height].iter().all(|value| value.is_finite());
         if !finite || self.width < 1. || self.height < 1. {

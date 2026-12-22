@@ -4,6 +4,7 @@
 // `sidebar-list.tsx` draws the list and `sidebar-row.tsx` a row; this file holds the state and runs the actions.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
@@ -18,6 +19,7 @@ import {
   deviceName,
   dropSession,
   fileSessions,
+  hiddenProjects,
   projects,
   regenerateTitle,
   regeneratingTitle,
@@ -43,6 +45,10 @@ import type { SidePanel } from "./navigation";
 import { NewSessionProjectMenu } from "./onboarding-new-session";
 import { selectRows } from "./selection";
 import { OPTIONS_KEY } from "./side-chat-actions";
+import { BotRooms, BotsPanel, Miniatures, ProjectBot, useBotsInList } from "./bots-panel";
+import { projectBots, type BotPlace } from "./bots-model";
+import { GiveSession } from "./bots-session";
+import { useDevicePreferences } from "./settings-store";
 import { registerSidebarCommand } from "./sidebar-commands";
 import {
   ConfirmDialog,
@@ -101,6 +107,7 @@ import {
   snoozeChildren,
   threadMenu,
   threadRows,
+  withoutBotSessions,
   traversalOrder,
   undoSummary,
   type FolderInfo,
@@ -126,6 +133,12 @@ const mac = typeof navigator !== "undefined" && navigator.userAgent.includes("Ma
 
 /** The list core gives first: sorted by attention, nothing folded, no search. */
 export const INITIAL_VIEW: View = { by_project: false, folded: [], crew_shown: [], query: "" };
+
+/** The bots a search names, so their sessions are found by it; none without a search. */
+const botsNamed = (bots: readonly { id: string; name: string }[] | undefined, query = "") => {
+  const words = query.trim().toLowerCase();
+  return words && bots ? bots.filter((bot) => bot.name.toLowerCase().includes(words)).map((bot) => bot.id) : [];
+};
 
 /** What core lists: by project for Group by project and the boring sidebar, else by attention. */
 export function coreView(view: View, boring: boolean): View {
@@ -158,6 +171,9 @@ type Props = {
   shortcutLabel?: (command: string) => string | null;
   /** A client without the operate scope: what changes threads is disabled (BAR-52). */
   readOnly?: boolean;
+  /** The bots' page beside the panel, and the way to one. Without it the panel does not show (Labs → Bots). */
+  botPlace?: BotPlace | null;
+  openBots?: (place: BotPlace) => void;
   /** Filled with the open thread's title menu, for the header to open (T3's `ChatHeader`). */
   headerActions?: RefObject<HeaderActions | null>;
 };
@@ -228,10 +244,18 @@ type Kept = {
   projectScope: string[];
   hiddenEnvironments: string[];
   infos: SessionView[];
+  /** The sessions that a bot's row leads to. */
+  ofBots: ReadonlySet<string>;
 };
 
-/** What the list keeps of core's groups: the blank scratch thread left out, then the project scope and the machines. */
-function keptGroups(all: SidebarGroup[], keep: Kept): SidebarGroup[] {
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * What the list keeps of core's groups: the bots' sessions without a project and the blank scratch thread left out,
+ * then the project scope and the machines.
+ */
+function keptGroups(listed: SidebarGroup[], keep: Kept): SidebarGroup[] {
+  const all = withoutBotSessions(listed, keep.ofBots);
   const { current, picked, projectScope, hiddenEnvironments, infos } = keep;
   // The blank editor itself is the current scratch thread. A selection, pin, draft, error, running turn or any
   // previous conversation stays reachable.
@@ -269,6 +293,30 @@ function folderInfosOf(groups: SidebarGroup[]): FolderInfo[] {
   );
 }
 
+const isUnread = (row: Row, infos: ReadonlyMap<string, SessionView>) =>
+  row.status === "needs_you" || (infos.get(row.id)?.unread ?? row.status === "done");
+
+/** The sessions with something new. The open one stays: reading it must not take it from under the pointer. */
+export function unreadGroups(
+  groups: SidebarGroup[],
+  infos: SessionView[],
+  current: string | undefined,
+): SidebarGroup[] {
+  const byId = new Map(infos.map((info) => [info.id, info]));
+  return groups
+    .map((group) => {
+      // A nested row belongs to the last row before it that is not. Without that one it stands by itself.
+      let parent = false;
+      const rows = group.rows.flatMap((row) => {
+        const kept = row.id === current || isUnread(row, byId);
+        if (!row.nested) parent = kept;
+        return kept ? [row.nested && !parent ? { ...row, nested: false } : row] : [];
+      });
+      return { ...group, rows };
+    })
+    .filter((group) => group.rows.length > 0);
+}
+
 function useNow(interval: number) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -282,9 +330,37 @@ export function Sidebar(props: Props) {
   const { panel, back, forward, create, addProject, current, pristineScratch, open, openInLane, openPage } = props;
   const client = useQueryClient();
   const [prefs, setPref, views] = useSidebarPrefs();
-  const [view, setView] = useState<View>(INITIAL_VIEW);
+  const botsOn = useDevicePreferences().bots && !!props.openBots;
+  // With bots on, the projects lead: each lists its bots, then its sessions. The user can still sort by attention.
+  const [view, setView] = useState<View>({ ...INITIAL_VIEW, by_project: botsOn });
+  const [ledByBots, setLedByBots] = useState(botsOn);
+  if (ledByBots !== botsOn) {
+    setLedByBots(botsOn);
+    setView({ ...view, by_project: botsOn });
+  }
   const byProject = !!view.by_project;
-  const asked = coreView(view, prefs.boring);
+  const [onlyNew, setOnlyNew] = useState(false);
+  const unread = botsOn && onlyNew;
+  // Core lists the folders with sessions; one that only bots have is hidden here.
+  const hidden = useQuery({ queryKey: ["projects", "hidden"], queryFn: hiddenProjects });
+  const leftOut = useMemo(() => new Set(view.show_hidden ? [] : hidden.data), [hidden.data, view.show_hidden]);
+  const bots = useBotsInList({
+    enabled: botsOn,
+    place: props.botPlace ?? null,
+    go: (place) => props.openBots?.(place),
+    openSession: (id) => openRow(id),
+    unread,
+    query: view.query ?? "",
+    hidden: leftOut,
+  });
+  const inProjects = useMemo(() => projectBots(bots.shown, view.query), [bots.shown, view.query]);
+  // An archived bot has no row, so its sessions keep theirs.
+  const ofBots = useMemo(() => {
+    const listed = new Set(bots.view?.bots.flatMap((bot) => (bot.state === "archived" ? [] : [bot.id])));
+    return new Set(bots.view?.sessions.flatMap((session) => (listed.has(session.bot) ? [session.id] : [])));
+  }, [bots.view]);
+  const named = botsNamed(bots.view?.bots, view.query);
+  const asked = coreView(named.length ? { ...view, bots: named } : view, prefs.boring);
   const listing = useQuery({ queryKey: ["sidebar", asked], queryFn: () => sidebar(asked), refetchInterval: 60_000 });
   const folders = useQuery({ queryKey: ["projects"], queryFn: projects });
   // T3 Code's environment label: a local thread names this machine.
@@ -301,6 +377,7 @@ export function Sidebar(props: Props) {
   const [message, setMessage] = useState("");
   const [snoozeFor, setSnoozeFor] = useState<string[] | null>(null);
   const [groupRequest, setGroupRequest] = useState<GroupRequest | null>(null);
+  const [giving, setGiving] = useState<ThreadRow | null>(null);
   const [moving, setMoving] = useState<{ id: string; from: string; to: string | null } | null>(null);
   const [confirming, setConfirming] = useState<{ request: Confirmation; run: () => unknown } | null>(null);
   const [setup, setSetup] = useState<{ project: string; script: string; file: string } | null>(null);
@@ -346,9 +423,11 @@ export function Sidebar(props: Props) {
     () => allGroups.reduce((count, group) => count + group.rows.filter((row) => isRunning(row.status)).length, 0),
     [allGroups],
   );
-  const filtering = !!view.query || hasFilter(view);
+  const filtering = !!view.query || hasFilter(view) || unread;
   const searching = !!view.query?.trim();
-  const groups = useMemo(
+  // A search and a filter look for sessions, so they find a bot's too.
+  const looking = searching || hasFilter(view);
+  const everyGroup = useMemo(
     () =>
       keptGroups(allGroups, {
         pristineScratch: !!pristineScratch && !filtering,
@@ -357,12 +436,34 @@ export function Sidebar(props: Props) {
         projectScope: prefs.projectScope,
         hiddenEnvironments: prefs.hiddenEnvironments,
         infos,
+        ofBots: looking ? NONE : ofBots,
       }),
-    [allGroups, pristineScratch, filtering, current, picked, prefs.projectScope, prefs.hiddenEnvironments, infos],
+    [
+      allGroups,
+      pristineScratch,
+      filtering,
+      current,
+      picked,
+      prefs.projectScope,
+      prefs.hiddenEnvironments,
+      infos,
+      looking,
+      ofBots,
+    ],
+  );
+  const groups = useMemo(
+    () => (unread ? unreadGroups(everyGroup, infos, current) : everyGroup),
+    [unread, everyGroup, infos, current],
+  );
+  /** How many rows Unread lists: sessions, and bots with something new. */
+  const news = useMemo(
+    () => unreadGroups(everyGroup, infos, undefined).reduce((sum, group) => sum + group.rows.length, bots.news),
+    [everyGroup, infos, bots.news],
   );
 
   const rows = useMemo(() => threadRows(groups, infos), [groups, infos]);
   const rowById = useMemo(() => indexRows(rows), [rows]);
+  const openBot = current && !rowById.has(current) ? bots.ofSession(current)?.id : undefined;
   // The title menu finds the open thread where the list leaves it out: out of scope, as the blank scratch thread, or
   // behind a search, a filter or a folded folder, which core's listing itself drops.
   const listedById = useMemo(() => indexRows(threadRows(allGroups, infos)), [allGroups, infos]);
@@ -404,9 +505,9 @@ export function Sidebar(props: Props) {
   const items = useMemo(
     () =>
       byProject
-        ? buildProjectItems(groups, infos, { prefs, current, now })
+        ? buildProjectItems(groups, infos, { prefs, current, now, bots: inProjects })
         : buildItems(parts, { ...itemOptions, query: view.query, folders: folderInfos }),
-    [byProject, groups, infos, prefs, current, now, parts, itemOptions, view.query, folderInfos],
+    [byProject, groups, infos, prefs, current, now, parts, itemOptions, view.query, folderInfos, inProjects],
   );
   const order = useMemo(() => items.flatMap((item) => (item.kind === "row" ? [item.row.id] : [])), [items]);
   // T3's `thread.next` walks the thread list a search hides, so the list without the query stays at hand meanwhile.
@@ -427,6 +528,7 @@ export function Sidebar(props: Props) {
       projectScope: prefs.projectScope,
       hiddenEnvironments: prefs.hiddenEnvironments,
       infos,
+      ofBots: hasFilter(view) ? NONE : ofBots,
     });
     const listed = byProject
       ? buildProjectItems(kept, infos, { prefs, current, now })
@@ -797,6 +899,7 @@ export function Sidebar(props: Props) {
     moveWorkspace: (row) => setMoving({ id: row.id, from: row.project, to: null }),
     turnIntoProject: (row) => void promote(row.id),
     handOff: (row) => props.handOff?.(row.id),
+    giveToBot: (row) => setGiving(row),
     popOut: (row) => props.popOut?.(row.id),
     openInLane: (row) => openInLane(row.id),
     copy,
@@ -809,6 +912,8 @@ export function Sidebar(props: Props) {
     projectSettings: (row) => openProjectSettings(row.project),
   };
   const runRowAction = (choice: string, ids: string[], row: ThreadRow) => runThreadAction(choice, ids, row, actions);
+  const canGiveToBot = (row: ThreadRow) =>
+    !!bots.view?.bots.some((bot) => bot.state === "active") && !row.archived && !row.draft;
   const rowMenu = (id: string, anchor: MenuAnchor, kind: MenuKind = "row") => {
     const row = rowById.get(id);
     if (!row) return;
@@ -844,6 +949,7 @@ export function Sidebar(props: Props) {
         canMoveWorkspace: !row.archived && !local,
         canTurnIntoProject: row.monogram === null && !local,
         canContinueElsewhere: !!props.handOff,
+        canGiveToBot: canGiveToBot(row),
         canPopout: (!!props.popOut && props.canPopOut !== false) || !!props.poppedOut?.has(id),
         isPoppedOut: props.poppedOut?.has(id),
         canOpenInLane: true,
@@ -900,6 +1006,7 @@ export function Sidebar(props: Props) {
         isRegeneratingTitle: regeneratingTitle(id),
         canMoveWorkspace: !row.archived && !local,
         canContinueElsewhere: !!props.handOff,
+        canGiveToBot: canGiveToBot(row),
         canTurnIntoProject: row.monogram === null && !local,
         hasProject: row.monogram !== null,
         presets,
@@ -943,13 +1050,20 @@ export function Sidebar(props: Props) {
     menu.open(
       {
         label: `${label} project`,
-        items: projectMenu({ pinned: !!kind?.pinned, hidden: !!kind?.hidden, hasSettings: true }),
+        items: projectMenu({
+          pinned: !!kind?.pinned,
+          hidden: kind ? kind.hidden : !!hidden.data?.includes(project),
+          hasSettings: true,
+          bots: botsOn,
+        }),
         run: (choice) => {
           switch (choice) {
             case "new-session":
               return void newSession(project);
             case "new-worktree-session":
               return void newWorktreeSession(project);
+            case "new-bot":
+              return props.openBots?.({ page: "edit", id: "", project });
             case "copy-path":
               return copy(project);
             case "pin-project":
@@ -960,7 +1074,10 @@ export function Sidebar(props: Props) {
               });
             case "hide-project":
             case "show-project":
-              return void run(() => setProject(project, { hidden: choice === "hide-project" }));
+              return void run(async () => {
+                await setProject(project, { hidden: choice === "hide-project" });
+                await client.invalidateQueries({ queryKey: ["projects"] });
+              });
             case "project-settings":
               return openProjectSettings(project);
           }
@@ -1303,19 +1420,20 @@ export function Sidebar(props: Props) {
   // T3 Code's words for a search that finds nothing; ADE's chips say what they narrowed.
   const emptyText = view.query?.trim()
     ? "No threads found"
-    : filtering
-      ? "No matching sessions"
-      : empty
-        ? "No projects yet"
-        : prefs.hiddenEnvironments.length && !anyRows
-          ? "No threads in the selected environments"
-          : scopedLabels.length
-            ? `No threads in ${scopedLabels.join(", ")} yet`
-            : "No threads yet";
+    : unread
+      ? "Nothing unread"
+      : filtering
+        ? "No matching sessions"
+        : empty
+          ? "No projects yet"
+          : prefs.hiddenEnvironments.length && !anyRows
+            ? "No threads in the selected environments"
+            : scopedLabels.length
+              ? `No threads in ${scopedLabels.join(", ")} yet`
+              : "No threads yet";
 
-  return (
-    <aside ref={aside} aria-label="Sessions" className="session-list">
-      <HeaderControls panel={panel} back={back} forward={forward} />
+  const search = (
+    <>
       <div className="session-search">
         <label>
           <ToolbarGlyph name="search" className="size-4 shrink-0" />
@@ -1407,6 +1525,11 @@ export function Sidebar(props: Props) {
           onClear={() => setPicked([])}
         />
       )}
+    </>
+  );
+  // Over the list, or scrolling with it between the bots and the projects.
+  const notes = (
+    <>
       {(listing.data?.notices.length ?? 0) > 0 && (
         <div role="status" className="sb-notices">
           {listing.data!.notices.map((notice) => (
@@ -1453,19 +1576,28 @@ export function Sidebar(props: Props) {
           )}
         </div>
       )}
+    </>
+  );
+
+  return (
+    <aside ref={aside} aria-label="Sessions" className="session-list" data-bots={botsOn || undefined}>
+      <HeaderControls panel={panel} back={back} forward={forward} />
+      {search}
+      {!botsOn && notes}
       <SidebarList
         items={items}
         machine={machine}
         mode={byProject ? "folders" : "inbox"}
         prefs={prefs}
-        current={current}
+        // A bots' page covers the thread that is open under it.
+        current={botsOn && props.botPlace ? undefined : current}
         picked={picked}
         now={now}
         presets={presets}
         renaming={renaming}
         woke={woke}
         sweeping={sweep.sweeping}
-        dropTarget={dropTarget}
+        dropTarget={dropTarget ?? (bots.target?.startsWith("project:") ? `folder:${bots.target.slice(8)}` : null)}
         projectIcon={(project) => prefs.projectIcons[project] ?? null}
         childToggle={childToggle}
         handlers={handlers}
@@ -1491,12 +1623,54 @@ export function Sidebar(props: Props) {
         onDropRow={dropRow}
         onDropTarget={setDropTarget}
         hoverCard={(row) => <SessionCard row={row} />}
+        head={
+          botsOn
+            ? (scroll) => (
+                <>
+                  <BotsPanel
+                    bots={bots}
+                    width={panel.width}
+                    scroll={scroll}
+                    projects={byProject}
+                    query={view.query ?? ""}
+                    open={openBot}
+                    seen={
+                      <SegmentedControlRoot
+                        label="Which sessions and bots"
+                        options={[
+                          { value: "all", label: "All" },
+                          { value: "unread", label: news ? `Unread (${news})` : "Unread" },
+                        ]}
+                        value={unread ? "unread" : "all"}
+                        onValueChange={(next) => setOnlyNew(next === "unread")}
+                      >
+                        <SegmentedControlList />
+                      </SegmentedControlRoot>
+                    }
+                  />
+                  {!unread && <BotRooms bots={bots} query={view.query ?? ""} now={now} />}
+                  <hr className="bots-rule" />
+                  {notes}
+                </>
+              )
+            : undefined
+        }
+        bots={
+          botsOn
+            ? {
+                row: (id) => <ProjectBot id={id} bots={bots} now={now} open={openBot} />,
+                folded: (project) => <Miniatures list={inProjects.get(project) ?? []} of={bots.of} />,
+                ofSession: bots.ofSession,
+                drag: bots.drag,
+              }
+            : undefined
+        }
         // Rows paint on the first frame, before the list has measured itself.
         initialRect={{ width: panel.width, height: typeof window === "undefined" ? 800 : window.innerHeight }}
       />
       <div
         className="sidebar-extra"
-        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject}
+        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || byProject !== botsOn}
       >
         <IconButton
           label={byProject ? "Sort by attention" : "Group by project"}
@@ -1579,6 +1753,14 @@ export function Sidebar(props: Props) {
           groups={prefs.groups}
           onSubmit={submitGroup}
           onClose={() => setGroupRequest(null)}
+        />
+      )}
+      {giving && (
+        <GiveSession
+          session={giving.id}
+          title={giving.title}
+          project={giving.project}
+          onClose={() => setGiving(null)}
         />
       )}
       {moving && (

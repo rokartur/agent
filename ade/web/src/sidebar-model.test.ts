@@ -46,6 +46,7 @@ import {
   snoozePresetPreviews,
   threadMenu,
   threadRows,
+  withoutBotSessions,
   toggleEnvironment,
   traversalOrder,
   undoSummary,
@@ -1513,6 +1514,33 @@ describe("Group by project (ADE)", () => {
   );
   const keys = (items: Item[]) => items.map((item) => item.key);
 
+  it("leaves a bot's sessions out of No project alone, and keeps a pinned one and what is no bot's own", () => {
+    const loose: SidebarGroup = {
+      title: "/home/me/.agents/app/scratch",
+      kind: { kind: "project", label: "No project", monogram: null, pinned: false, hidden: false },
+      rows: [
+        row("mine"),
+        row("kept", { section: "pinned" }),
+        row("bots", { children: 2 }),
+        row("bots-1", { nested: true }),
+        row("started", { nested: true }),
+        row("last", { children: 1 }),
+        row("under", { nested: true }),
+      ],
+    };
+    const ofBots = new Set(["a", "kept", "bots", "bots-1"]);
+    const [repo, left] = withoutBotSessions([groups[1]!, loose], ofBots);
+    expect(repo, "a project lists its bots' sessions").toBe(groups[1]);
+    expect(ids(left!.rows)).toEqual(["mine", "kept", "started", "last", "under"]);
+    expect(ids(threadRows([left!], [])), "what a bot's session started is not put under the row before it").toEqual([
+      "mine",
+      "kept",
+      "started",
+      "last",
+    ]);
+    expect(withoutBotSessions([{ ...loose, rows: [row("bots")] }], ofBots), "no folder without a row").toEqual([]);
+  });
+
   it("lists core's folders in core's order with every row of every section, drafts first and the archive last", () => {
     const items = buildProjectItems(groups, infos, { prefs: DEFAULT_PREFS, current: undefined, now: NOW });
     expect(keys(items)).toEqual([
@@ -1557,6 +1585,34 @@ describe("Group by project (ADE)", () => {
     expect(items[2]).toMatchObject({ collapsed: true, count: 5, urgency: null });
   });
 
+  it("a project's bots stand before its sessions, a folded one hides them, and one with bots alone has its folder", () => {
+    const bots = new Map([
+      ["/work/repo", [{ id: "docs" }, { id: "tests" }]],
+      ["/work/beacon", [{ id: "lone" }]],
+    ]);
+    const listed = (prefs: Partial<typeof DEFAULT_PREFS>) =>
+      keys(
+        buildProjectItems([groups[1]!], infos, {
+          prefs: { ...DEFAULT_PREFS, ...prefs },
+          current: undefined,
+          now: NOW,
+          bots,
+        }),
+      );
+    const open = listed({});
+    expect(open.slice(0, 4)).toEqual(["folder:/work/repo", "bot:docs", "bot:tests", "row:a"]);
+    expect(open.slice(-2)).toEqual(["folder:/work/beacon", "bot:lone"]);
+    expect(listed({ collapsedFolders: ["/work/repo", "/work/beacon"] })).toEqual([
+      "folder:/work/repo",
+      "folder:/work/beacon",
+    ]);
+    const folder = buildProjectItems([], infos, { prefs: DEFAULT_PREFS, current: undefined, now: NOW, bots })[0];
+    expect(folder, "the count holds the bots too").toMatchObject({ project: "/work/repo", count: 2 });
+    expect(listed({ projectScope: ["/work/repo"] }), "a list of one project shows no other's bots").not.toContain(
+      "folder:/work/beacon",
+    );
+  });
+
   it("a drop on a row of another folder asks to move the thread there", () => {
     const items = buildProjectItems(
       [
@@ -1573,5 +1629,13 @@ describe("Group by project (ADE)", () => {
     expect(dropIntent(items, "a", "x")).toEqual({ kind: "move", project: "/work/site" });
     expect(dropIntent(items, "a", "folder:/work/site")).toEqual({ kind: "move", project: "/work/site" });
     expect(dropIntent(items, "c", "a")).toEqual({ kind: "reorder", target: "a", section: "pinned" });
+  });
+});
+
+describe("bots in the menus", () => {
+  it("a project makes a bot of its own only while bots are on", () => {
+    const project = { pinned: false, hidden: false, hasSettings: true };
+    expect(projectMenu(project).some((item) => item.id === "new-bot")).toBe(false);
+    expect(projectMenu({ ...project, bots: true })[2]).toEqual({ id: "new-bot", label: "New bot…" });
   });
 });

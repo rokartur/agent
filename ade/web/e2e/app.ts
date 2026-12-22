@@ -113,7 +113,7 @@ export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-")
   return home;
 }
 
-type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number };
+type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number; args?: string[] };
 
 function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchOptions) {
   // A test that wants the CLI supplies a PATH with its own executable and provider configuration.
@@ -199,7 +199,7 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     mkdirSync(profile, { recursive: true });
     if (!existsSync(alias)) symlinkSync(profile, alias, process.platform === "win32" ? "junction" : "dir");
   }
-  const child = spawn(exe, [`--remote-debugging-port=${port}`], {
+  const child = spawn(exe, [`--remote-debugging-port=${port}`, ...(options?.args ?? [])], {
     stdio: ["inherit", "inherit", "pipe"],
     env: isolated,
   });

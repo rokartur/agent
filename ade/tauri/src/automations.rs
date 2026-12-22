@@ -3,14 +3,15 @@
 //! else. A run is a turn of an ordinary session, started through `automations/session_host.rs`, so the session's own
 //! settings, permission mode and policy govern it.
 //!
-//! Nothing here reaches outside the app: there is no job in launchd, cron or any other scheduler, so tasks run only
-//! while Agent is open, and a time that passed while it was closed is caught up or skipped when it opens. The
-//! webhook listener is off until the user turns it on, and then listens on 127.0.0.1 only (ADR 0002).
+//! Nothing here reaches outside the app: no task is in launchd, cron or any other scheduler, so tasks run only
+//! while Agent runs, with its window or without (`background::stay`), and a time that passed while it did not is caught
+//! up or skipped when it starts. The webhook listener is off until the user turns it on, and then listens on 127.0.0.1
+//! only (ADR 0002).
 
 mod crypto;
-mod engine;
+pub(crate) mod engine;
 mod listener;
-mod model;
+pub(crate) mod model;
 mod schedule;
 mod session_host;
 mod store;
@@ -26,7 +27,7 @@ use tauri::{AppHandle, Emitter as _, Manager as _};
 
 use engine::{Engine, Host, SessionEvent};
 use listener::Listener;
-use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, View, WebhookAddress};
+use model::{Definition, DefinitionText, Delivery, ListenerView, Run, SettingsPatch, TaskDraft, Upcoming, View, WebhookAddress};
 
 /// Sent to every window when a task, a run or a setting changed; its payload is the engine's revision.
 pub const EVENT: &str = "automations";
@@ -119,6 +120,52 @@ impl Automations {
         self.changed(app);
     }
 
+    /// The run `run` ended, maybe before its start was written: a bot's job, or a prompt that was refused. The id of a
+    /// job that is no run changes nothing.
+    pub(crate) fn job_ended(&self, app: &AppHandle, run: &str, replied: bool, error: Option<String>) {
+        let ended = SessionEvent::TurnEnded { run: run.into(), replied, error };
+        if self.inner.engine.takes_end(run, &ended) {
+            self.report(app, ended);
+        }
+    }
+
+    /// Whether the run is over, or gone with its task.
+    pub(crate) fn run_ended(&self, run: &str) -> bool {
+        self.inner.engine.run_ended(run)
+    }
+
+    /// The task as it is now.
+    pub(crate) fn task(&self, id: &str) -> Option<model::Task> {
+        self.inner.engine.task(id)
+    }
+
+    /// The task of `bot` that was made from `source`.
+    pub(crate) fn task_from(&self, source: &str, bot: &str) -> Option<model::Task> {
+        self.inner.engine.task_from(source, bot)
+    }
+
+    pub(crate) fn tasks_of(&self, import: &str, bot: &str) -> Vec<model::Task> {
+        self.inner.engine.tasks_of(import, bot)
+    }
+
+    /// Where the task's webhook listens; empty for a task without one.
+    pub(crate) fn address(&self, task: &str) -> String {
+        self.inner.engine.webhook_address(task, None).map(|address| address.path).unwrap_or_default()
+    }
+
+    /// Makes or changes a task for a bot's routine.
+    pub(crate) fn save(&self, app: &AppHandle, draft: TaskDraft) -> Result<model::Task, String> {
+        let saved = self.inner.engine.save_task(draft, now_ms());
+        self.changed(app);
+        saved
+    }
+
+    pub(crate) fn delete(&self, app: &AppHandle, task: &str) -> Result<(), String> {
+        let deleted = self.inner.engine.delete_task(self.inner.host()?, task, now_ms());
+        self.changed(app);
+        deleted
+    }
+
     /// After a change: the timer looks again and the windows read again.
     fn changed(&self, app: &AppHandle) {
         self.inner.poke();
@@ -190,6 +237,12 @@ pub async fn automations_view(app: AppHandle) -> Result<View, String> {
     work(app, |automations, _| view(&automations.inner)).await
 }
 
+/// The runs ahead of now until `until`, in epoch milliseconds.
+#[tauri::command]
+pub async fn automations_upcoming(app: AppHandle, until: u64) -> Result<Vec<Upcoming>, String> {
+    work(app, move |automations, _| Ok(automations.inner.engine.upcoming(until))).await
+}
+
 /// Makes a task, or changes the one `draft.id` names. A webhook task gets its address here.
 #[tauri::command]
 pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<View, String> {
@@ -199,6 +252,18 @@ pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<Vi
 #[tauri::command]
 pub async fn automation_task_enable(app: AppHandle, task: String, enabled: bool) -> Result<View, String> {
     change(app, move |inner| inner.engine.set_enabled(&task, enabled, now_ms()).and_then(|()| view(inner))).await
+}
+
+/// Moves the task's next run to `at`, in epoch milliseconds, once.
+#[tauri::command]
+pub async fn automation_task_postpone(app: AppHandle, task: String, at: u64) -> Result<View, String> {
+    change(app, move |inner| inner.engine.postpone(&task, at, now_ms()).and_then(|()| view(inner))).await
+}
+
+/// Leaves out the task's next run.
+#[tauri::command]
+pub async fn automation_task_skip(app: AppHandle, task: String) -> Result<View, String> {
+    change(app, move |inner| inner.engine.skip_next(&task, now_ms()).and_then(|()| view(inner))).await
 }
 
 /// Removes the task, its webhook address and its deliveries, and stops its runs. Their sessions stay.
@@ -310,6 +375,7 @@ mod tests {
                 .register::<View>()
                 .register::<TaskDraft>()
                 .register::<Run>()
+                .register::<Upcoming>()
                 .register::<Delivery>()
                 .register::<SettingsPatch>()
                 .register::<WebhookAddress>()

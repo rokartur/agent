@@ -950,6 +950,16 @@ pub fn listen_agents(app: &AppHandle) -> std::io::Result<()> {
     })
 }
 
+/// A device tool for a bot, on the one device the user gave it. `thread` is the bot's own.
+pub(crate) fn call_for_bot(app: &AppHandle, thread: &str, tool: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let (devices, env) = devices(app);
+    let config = devices.config(&env)?;
+    if !config.enabled || !config.agent_access {
+        return Err(agent::ACCESS_OFF.into());
+    }
+    agent::call(&devices, &env, thread, tool, input)
+}
+
 /// The MCP server an agent session of `thread` gets as it starts, while devices and agent access are both on; `root`
 /// is the store's, so a caller that holds the store's lock may call it. A session started before agent access was
 /// turned on has none, as in T3 Code.

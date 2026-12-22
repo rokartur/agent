@@ -13,11 +13,12 @@ import type {
   Resume,
   Schedule,
   Skip,
+  Stay,
   Values,
   View,
 } from "./background-bindings";
 
-export type { Awake, BackgroundState, Pause, Profile, Report, Resume, Schedule, Skip, Values, View };
+export type { Awake, BackgroundState, Pause, Profile, Report, Resume, Schedule, Skip, Stay, Values, View };
 
 export const STATE_EVENT = "background-state";
 
@@ -31,6 +32,10 @@ export const setBackgroundCustom = (values: Values) => invoke<BackgroundState>("
 export const resetBackgroundActivity = () => invoke<BackgroundState>("background_reset_activity");
 export const setKeepAwake = (enabled: boolean) => invoke<BackgroundState>("background_set_keep_awake", { enabled });
 export const setResumeOnStart = (enabled: boolean) => invoke<BackgroundState>("background_set_resume", { enabled });
+/** Closing the window hides it, and the work goes on. */
+export const setStay = (enabled: boolean) => invoke<BackgroundState>("background_set_stay", { enabled });
+/** Starts Agent at login, without its window. */
+export const setAtLogin = (enabled: boolean) => invoke<BackgroundState>("background_set_login", { enabled });
 /** How the probes run now. On macOS this may run `pmset` and `ioreg`, at most once per `power_check_seconds`. */
 export const backgroundSchedule = () => invoke<Schedule>("background_schedule");
 

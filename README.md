@@ -87,6 +87,7 @@ Claude Code and Codex names work too: `/new`, `/rename`, `/branch`, `/approvals`
 ## Documentation
 
 - [Features](docs/features.md): every feature, scripts and CI, editors, other providers, Windows
+- [Bots](docs/bots.md): bots, captains and routines in the Agent window, and the import from Grok Bot ([comparison](docs/bots-grok-comparison.md))
 - [Remote sessions](docs/remote-sessions.md) · [Plugins](plugins/README.md) · [Glossary](GLOSSARY.md) · [Decisions](docs/adr/)
 
 ## Compared with Claude Code, jcode and pi

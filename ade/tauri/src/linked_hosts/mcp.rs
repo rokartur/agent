@@ -26,11 +26,30 @@ const UNREACHABLE: &str = "Agent is not running, or it restarted after this sess
 /// A request is one line of JSON; a prompt for another computer is the longest thing in one.
 const MAX_REQUEST: u64 = 256 << 10;
 
+/// What a bridge says of itself and its tools; the bots' bridge (`bots/mcp.rs`) is another one of this kind.
+pub struct Server {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub instructions: &'static str,
+    /// Said when the app is gone.
+    pub unreachable: &'static str,
+    /// With their titles and hints.
+    pub tools: Vec<Value>,
+}
+
+fn links() -> Server {
+    Server { name: SERVER_NAME, title: "Linked environments", instructions: INSTRUCTIONS, unreachable: UNREACHABLE, tools: listed() }
+}
+
 /// Serves stdin until it closes.
 pub fn run() {
-    let socket = std::env::var_os(SOCKET_ENV).filter(|socket| !socket.is_empty()).map(PathBuf::from);
-    let token = std::env::var(TOKEN_ENV).unwrap_or_default();
-    let call = |tool: &str, input: &Value| forward(socket.as_deref(), &token, tool, input);
+    serve_stdin(&links(), SOCKET_ENV, TOKEN_ENV);
+}
+
+pub fn serve_stdin(server: &Server, socket_env: &str, token_env: &str) {
+    let socket = std::env::var_os(socket_env).filter(|socket| !socket.is_empty()).map(PathBuf::from);
+    let token = std::env::var(token_env).unwrap_or_default();
+    let call = |tool: &str, input: &Value| ask(socket.as_deref(), &token, tool, input, server.unreachable);
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -39,10 +58,10 @@ pub fn run() {
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(Value::Array(batch)) => {
-                let replies: Vec<Value> = batch.iter().filter_map(|message| handle(message, &call)).collect();
+                let replies: Vec<Value> = batch.iter().filter_map(|message| handle(server, message, &call)).collect();
                 (!replies.is_empty()).then_some(Value::Array(replies))
             }
-            Ok(message) => handle(&message, &call),
+            Ok(message) => handle(server, &message, &call),
             Err(_) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } })),
         };
         if let Some(reply) = reply
@@ -54,14 +73,14 @@ pub fn run() {
 }
 
 /// One message's reply; a notification or a response gets none.
-fn handle(message: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>) -> Option<Value> {
+pub fn handle(server: &Server, message: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>) -> Option<Value> {
     let id = message.get("id").filter(|id| !id.is_null())?.clone();
     let method = message.get("method").and_then(Value::as_str)?;
     let result = match method {
-        "initialize" => Ok(initialize(&message["params"])),
+        "initialize" => Ok(initialize(server, &message["params"])),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": listed() })),
-        "tools/call" => Ok(call_tool(&message["params"], call)),
+        "tools/list" => Ok(json!({ "tools": server.tools })),
+        "tools/call" => Ok(call_tool(server, &message["params"], call)),
         other => Err(format!("Method not found: {}", other.chars().take(64).collect::<String>())),
     };
     Some(match result {
@@ -70,14 +89,14 @@ fn handle(message: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>)
     })
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(server: &Server, params: &Value) -> Value {
     let asked = params["protocolVersion"].as_str().unwrap_or_default();
     let version = VERSIONS.iter().copied().find(|version| *version == asked).unwrap_or(VERSIONS[0]);
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": SERVER_NAME, "title": "Linked environments", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": INSTRUCTIONS,
+        "serverInfo": { "name": server.name, "title": server.title, "version": env!("CARGO_PKG_VERSION") },
+        "instructions": server.instructions,
     })
 }
 
@@ -108,14 +127,20 @@ fn listed() -> Vec<Value> {
         .collect()
 }
 
-fn call_tool(params: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>) -> Value {
+fn call_tool(server: &Server, params: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>) -> Value {
     let name = params["name"].as_str().unwrap_or_default();
-    if !tools::tools().iter().any(|tool| tool["name"] == name) {
-        return failure(format!("No linked environment tool {}.", name.chars().take(64).collect::<String>()));
+    if !server.tools.iter().any(|tool| tool["name"] == name) {
+        return failure(format!("{} has no tool {}.", server.title, name.chars().take(64).collect::<String>()));
     }
     let arguments = params.get("arguments").filter(|arguments| arguments.is_object()).cloned().unwrap_or_else(|| json!({}));
     match call(name, &arguments) {
-        Ok(result) => json!({ "content": [{ "type": "text", "text": result.to_string() }], "structuredContent": result, "isError": false }),
+        Ok(mut result) => {
+            // A picture is content of its own: as text the model would read its base64.
+            let image = result.get_mut("image").map(Value::take).filter(|image| image["data"].is_string());
+            let mut content = vec![json!({ "type": "text", "text": result.to_string() })];
+            content.extend(image.map(|image| json!({ "type": "image", "data": image["data"], "mimeType": image["mimeType"] })));
+            json!({ "content": content, "structuredContent": result, "isError": false })
+        }
         Err(error) => failure(error),
     }
 }
@@ -125,16 +150,16 @@ fn failure(message: String) -> Value {
 }
 
 /// One request to the app and its reply. It waits as long as the tool does: `environment_wait` waits minutes.
-pub fn forward(socket: Option<&Path>, token: &str, tool: &str, input: &Value) -> Result<Value, String> {
-    let socket = socket.ok_or(UNREACHABLE)?;
-    let mut stream = ade_core::local_socket::connect(socket).map_err(|_| UNREACHABLE.to_string())?;
-    writeln!(stream, "{}", json!({ "token": token, "tool": tool, "input": input })).map_err(|_| UNREACHABLE.to_string())?;
+pub fn ask(socket: Option<&Path>, token: &str, tool: &str, input: &Value, unreachable: &str) -> Result<Value, String> {
+    let socket = socket.ok_or(unreachable)?;
+    let mut stream = ade_core::local_socket::connect(socket).map_err(|_| unreachable.to_string())?;
+    writeln!(stream, "{}", json!({ "token": token, "tool": tool, "input": input })).map_err(|_| unreachable.to_string())?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).map_err(|error| format!("Agent did not answer: {error}."))?;
     let reply: Value = serde_json::from_str(&line).map_err(|_| "Agent closed the connection before it answered.".to_string())?;
     match reply.get("ok") {
         Some(result) => Ok(result.clone()),
-        None => Err(reply["error"].as_str().unwrap_or("The linked environment tool failed.").to_string()),
+        None => Err(reply["error"].as_str().unwrap_or("The tool failed.").to_string()),
     }
 }
 
@@ -199,6 +224,14 @@ fn serve(stream: ade_core::local_socket::Stream, handler: &Handler) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn handle(message: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>) -> Option<Value> {
+        super::handle(&links(), message, call)
+    }
+
+    fn forward(socket: Option<&Path>, token: &str, tool: &str, input: &Value) -> Result<Value, String> {
+        ask(socket, token, tool, input, UNREACHABLE)
+    }
 
     fn never(_: &str, _: &Value) -> Result<Value, String> {
         unreachable!("no tool runs")

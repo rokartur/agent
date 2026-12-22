@@ -64,6 +64,8 @@ pub struct Launch {
     pub run: String,
     pub target: Target,
     pub prompt: String,
+    /// The bot whose job the run becomes; empty for a plain session.
+    pub bot: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +81,12 @@ pub trait Host: Send + Sync {
     /// Starts the turn and returns at once; how it ends arrives as `SessionEvent::TurnEnded`. It must not start the
     /// session in a looser permission mode than the user's settings give a session they start themselves.
     fn launch(&self, launch: &Launch) -> Result<Launched, String>;
-    fn stop(&self, session: &str) -> Result<(), String>;
+    /// Stops what the run does in the session. `queued`: its prompt still waits there behind another turn, which goes on.
+    fn stop(&self, run: &str, session: &str, queued: bool) -> Result<(), String>;
+    /// Whether a run's prompt already waits in the session's queue. A second one waits here: the two may read the same.
+    fn queues(&self, session: &str) -> bool;
+    /// Whether `bot` has as many jobs at work as it may, so that its run waits.
+    fn full(&self, bot: &str) -> bool;
     /// Moves a session whose run ended without a reply to Settled, unless it is pinned, snoozed or working.
     fn settle(&self, session: &str) -> Result<(), String>;
     /// Answers `question` of `session` with one of its choices; None withdraws it.
@@ -146,6 +153,8 @@ struct State {
     broken: Option<String>,
     /// Runs left running by the last launch of the app have not been checked against their sessions yet.
     unchecked: bool,
+    /// How runs ended that were not written down as started yet.
+    early: HashMap<String, SessionEvent>,
 }
 
 pub struct Engine {
@@ -179,6 +188,22 @@ fn blocked(task: &Task, settings: &Settings) -> Option<String> {
 
 fn spent(task: &Task) -> bool {
     task.last_run_at.is_some_and(|at| at >= task.anchor)
+}
+
+/// When the task next runs: where the user moved it, or by its schedule.
+fn due(task: &Task) -> Option<u64> {
+    task.postponed.or_else(|| schedule::next(&task.trigger, &task.time_zone, task.anchor, spent(task)))
+}
+
+/// What the schedule counts from once the next run took place, or was left out, at `at`. A run the user moved leaves the
+/// later ones where they were.
+fn counted(task: &Task, at: u64) -> u64 {
+    let own = task.postponed.and_then(|_| schedule::next(&task.trigger, &task.time_zone, task.anchor, spent(task)));
+    match (own, &task.trigger) {
+        (None, _) => at,
+        (Some(own), Trigger::Interval { every_ms }) if at > own => own + (at - own) / every_ms.max(&1) * every_ms.max(&1),
+        (Some(own), _) => own.max(at),
+    }
 }
 
 fn one_thread(task: &Task) -> bool {
@@ -219,7 +244,7 @@ impl Engine {
                 Memory::default()
             }),
         };
-        Engine { files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true }), flow: Mutex::new(()) }
+        Engine { files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
     }
 
     pub fn workflows_dir(&self) -> PathBuf {
@@ -278,7 +303,7 @@ impl Engine {
 
     fn task_view(data: &Data, task: &Task) -> TaskView {
         let blocked = blocked(task, &data.settings);
-        let next_run_at = (task.enabled && blocked.is_none()).then(|| schedule::next(&task.trigger, task.anchor, spent(task))).flatten();
+        let next_run_at = (task.enabled && blocked.is_none()).then(|| due(task)).flatten();
         let has_secret = data.secrets.get(&task.id).is_some_and(|secret| secret.secret.is_some());
         let active_runs = data.runs.iter().filter(|run| run.task == task.id && !run.status.ended()).count() as u32;
         TaskView { task: task.clone(), next_run_at, blocked, has_secret, active_runs }
@@ -291,6 +316,23 @@ impl Engine {
         }
         let tasks = state.data.tasks.iter().map(|task| Self::task_view(&state.data, task)).collect();
         Ok(View { tasks, settings: state.data.settings.clone(), listener, utc_offset_minutes: schedule::utc_offset_minutes(now), revision: state.revision })
+    }
+
+    /// The runs the calendar shows ahead, by time: at most `MAX_AHEAD` of one task, for one that runs every minute.
+    pub fn upcoming(&self, until: u64) -> Vec<Upcoming> {
+        const MAX_AHEAD: usize = 60;
+        let state = self.state.lock().unwrap();
+        let mut ahead = Vec::new();
+        for task in state.data.tasks.iter().filter(|task| task.enabled && blocked(task, &state.data.settings).is_none()) {
+            let mut next = due(task);
+            for turn in 0..MAX_AHEAD {
+                let Some(at) = next.filter(|at| *at <= until) else { break };
+                ahead.push(Upcoming { task: task.id.clone(), at });
+                next = schedule::next(&task.trigger, &task.time_zone, if turn == 0 { counted(task, at) } else { at }, true);
+            }
+        }
+        ahead.sort_by_key(|run| run.at);
+        ahead
     }
 
     /// Makes or changes a task. A change of the schedule counts from now; a change of anything else keeps the time of
@@ -308,6 +350,7 @@ impl Engine {
             return Err(format!("The prompt is longer than {MAX_PROMPT_CHARS} characters. Nothing was saved."));
         }
         schedule::validate(&draft.trigger)?;
+        schedule::validate_zone(&draft.time_zone)?;
         if let Trigger::Once { run_at } = draft.trigger
             && run_at <= now
         {
@@ -342,7 +385,7 @@ impl Engine {
                     id: id("task"),
                     title: String::new(),
                     prompt: String::new(),
-                    enabled: true,
+                    enabled: draft.enabled.unwrap_or(true),
                     trigger: draft.trigger.clone(),
                     project: String::new(),
                     command: Vec::new(),
@@ -351,6 +394,11 @@ impl Engine {
                     send_mode: SendMode::Queue,
                     workflow: None,
                     concurrency: None,
+                    time_zone: draft.time_zone.clone(),
+                    bot: String::new(),
+                    source: draft.source.clone(),
+                    skip_missed: false,
+                    postponed: None,
                     created_at: now,
                     updated_at: now,
                     anchor: now,
@@ -360,9 +408,10 @@ impl Engine {
                     run_count: 0,
                 },
             };
-            if task.trigger != draft.trigger {
-                task.anchor = now;
+            if task.trigger != draft.trigger || task.time_zone != draft.time_zone {
+                (task.anchor, task.postponed) = (now, None);
             }
+            (task.time_zone, task.bot, task.skip_missed) = (draft.time_zone.clone(), draft.bot.clone(), draft.skip_missed);
             let was_webhook = task.trigger.is_webhook() && existing.is_some();
             (task.title, task.prompt, task.trigger, task.project, task.command) = (title, prompt, draft.trigger.clone(), draft.project.clone(), draft.command.clone());
             (task.thread, task.thread_mode, task.send_mode, task.workflow, task.concurrency, task.updated_at) =
@@ -397,14 +446,61 @@ impl Engine {
         self.write(|data| {
             let task = data.tasks.iter_mut().find(|saved| saved.id == task).ok_or("The task no longer exists.")?;
             if enabled && !task.enabled && !matches!(task.trigger, Trigger::Once { .. }) {
-                task.anchor = now;
+                (task.anchor, task.postponed) = (now, None);
             }
             (task.enabled, task.updated_at) = (enabled, now);
             Ok(())
         })
     }
 
-    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<String> {
+    /// Moves the next run to `at`, once; the schedule goes on after it.
+    pub fn postpone(&self, task: &str, at: u64, now: u64) -> Result<(), String> {
+        self.write(|data| {
+            let task = data.tasks.iter_mut().find(|saved| saved.id == task).ok_or("The task no longer exists.")?;
+            if at <= now {
+                return Err("Pick a time in the future.".to_string());
+            }
+            if !task.enabled || due(task).is_none() {
+                return Err("The task has no next run to move.".to_string());
+            }
+            (task.postponed, task.updated_at) = (Some(at), now);
+            Ok(())
+        })
+    }
+
+    /// Leaves out the next run and keeps a note of it. A one-time task is then done.
+    pub fn skip_next(&self, task: &str, now: u64) -> Result<(), String> {
+        self.write(|data| {
+            let index = data.tasks.iter().position(|saved| saved.id == task).ok_or("The task no longer exists.")?;
+            let next = due(&data.tasks[index]).filter(|_| data.tasks[index].enabled).ok_or("The task has no next run to skip.")?;
+            let mut run = self.new_run(&data.tasks[index], Cause::Schedule, "", now);
+            (run.status, run.ended_at, run.error) = (RunStatus::Skipped, Some(now), Some("Skipped by you.".into()));
+            let task = &mut data.tasks[index];
+            (task.anchor, task.postponed, task.updated_at) = (counted(task, next.max(now)), None, now);
+            if matches!(task.trigger, Trigger::Once { .. }) {
+                (task.enabled, task.last_run_at) = (false, Some(next.max(now)));
+            }
+            data.runs.push(run);
+            Ok(())
+        })
+    }
+
+    pub fn task(&self, id: &str) -> Option<Task> {
+        self.state.lock().unwrap().data.tasks.iter().find(|task| task.id == id).cloned()
+    }
+
+    pub fn task_from(&self, source: &str, bot: &str) -> Option<Task> {
+        self.state.lock().unwrap().data.tasks.iter().find(|task| task.source == source && task.bot == bot).cloned()
+    }
+
+    /// The tasks an import made for `bot`.
+    pub fn tasks_of(&self, import: &str, bot: &str) -> Vec<Task> {
+        let of = |task: &&Task| task.bot == bot && task.source.split_once('/').is_some_and(|(from, _)| from == import);
+        self.state.lock().unwrap().data.tasks.iter().filter(of).cloned().collect()
+    }
+
+    /// Returns the runs whose sessions must stop, with whether they still wait in them.
+    fn drop_task(data: &mut Data, task: &str, now: u64, why: &str) -> Vec<(String, String, bool)> {
         data.tasks.retain(|saved| saved.id != task);
         data.secrets.remove(task);
         data.memory.seen.remove(task);
@@ -412,7 +508,7 @@ impl Engine {
         let mut sessions = Vec::new();
         for run in data.runs.iter_mut().filter(|run| run.task == task && !run.status.ended()) {
             if active(run) {
-                sessions.extend(run.session.clone());
+                sessions.extend(run.session.clone().map(|session| (run.id.clone(), session, run.status == RunStatus::Queued)));
             }
             (run.status, run.ended_at, run.error) = (RunStatus::Cancelled, Some(now), Some(why.to_string()));
         }
@@ -428,8 +524,8 @@ impl Engine {
             Ok(Self::drop_task(data, task, now, "The task was deleted."))
         })?;
         self.files.forget_deliveries(task);
-        for session in sessions {
-            let _ = host.stop(&session);
+        for (run, session, queued) in sessions {
+            let _ = host.stop(&run, &session, queued);
         }
         Ok(())
     }
@@ -448,6 +544,7 @@ impl Engine {
             status: RunStatus::Queued,
             project: task.project.clone(),
             command: task.command.clone(),
+            bot: task.bot.clone(),
             session: None,
             prompt,
             created_at: now,
@@ -508,6 +605,11 @@ impl Engine {
                 send_mode: SendMode::Queue,
                 workflow: Some(file.to_string()),
                 concurrency: None,
+                time_zone: String::new(),
+                bot: String::new(),
+                source: String::new(),
+                skip_missed: false,
+                postponed: None,
                 created_at: now,
                 updated_at: now,
                 anchor: now,
@@ -531,9 +633,25 @@ impl Engine {
         runs
     }
 
+    /// Whether the run is over, or gone with its task.
+    pub fn run_ended(&self, run: &str) -> bool {
+        !self.state.lock().unwrap().data.runs.iter().any(|saved| saved.id == run && !saved.status.ended())
+    }
+
     /// The run was handed to a session and has not ended: its turn is still worth following.
     pub fn run_open(&self, run: &str) -> bool {
         self.state.lock().unwrap().data.runs.iter().any(|saved| saved.id == run && active(saved))
+    }
+
+    /// Whether `ended` may be told now. The end of a run that is just being started is kept until the start is written.
+    pub fn takes_end(&self, run: &str, ended: &SessionEvent) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let Some(saved) = state.data.runs.iter().find(|saved| saved.id == run && !saved.status.ended()) else { return false };
+        let open = active(saved);
+        if !open {
+            state.early.insert(run.into(), ended.clone());
+        }
+        open
     }
 
     pub fn set_settings(&self, patch: SettingsPatch) -> Result<Settings, String> {
@@ -722,15 +840,16 @@ impl Engine {
                 if !task.enabled || blocked(&task, &data.settings).is_some() {
                     continue;
                 }
-                let Some(due) = schedule::next(&task.trigger, task.anchor, spent(&task)).filter(|due| *due <= now) else { continue };
+                let Some(due) = due(&task).filter(|due| *due <= now) else { continue };
                 let mut run = self.new_run(&task, Cause::Schedule, &task.prompt, now);
-                if task.workflow.is_some() && matches!(task.trigger, Trigger::FixedTime { .. }) && now - due > schedule::DAILY_GRACE_MS {
+                let once_late = task.skip_missed || task.workflow.is_some() && matches!(task.trigger, Trigger::FixedTime { .. });
+                if once_late && now - due > schedule::DAILY_GRACE_MS {
                     (run.status, run.ended_at, run.error) = (RunStatus::Skipped, Some(now), Some("Missed its time by more than 10 minutes while Agent was not running.".into()));
                 }
                 // Written with the run, before anything starts: a crash after this never runs the minute twice, and
                 // every run that was missed while the app was closed is this one run.
                 let saved = &mut data.tasks[index];
-                saved.anchor = now;
+                (saved.anchor, saved.postponed) = (counted(saved, now), None);
                 if matches!(saved.trigger, Trigger::Once { .. }) {
                     (saved.enabled, saved.last_run_at) = (false, Some(now));
                 }
@@ -807,11 +926,12 @@ impl Engine {
                     run: run.id.clone(),
                     target: Target::New { project: run.project.clone(), command: run.command.clone(), title: run.title.clone() },
                     prompt: run.prompt.clone(),
+                    bot: run.bot.clone(),
                 });
             }
         };
         let fresh = fresh && bound;
-        let launch = |via: Via| Decision::Launch(Launch { run: run.id.clone(), target: Target::Session { id: session.clone(), fresh, via }, prompt: run.prompt.clone() });
+        let launch = |via: Via| Decision::Launch(Launch { run: run.id.clone(), target: Target::Session { id: session.clone(), fresh, via }, prompt: run.prompt.clone(), bot: run.bot.clone() });
         match host.session(&session) {
             SessionState::Missing if bound => Decision::DropTask(GONE.into()),
             SessionState::Missing => Decision::Fail("The run's session was deleted.".into()),
@@ -819,7 +939,7 @@ impl Engine {
                 Decision::Fail("The task's session is archived, so the run did not start. Unarchive it, or settle a session instead of archiving it to keep its task running.".into())
             }
             // Only a conversation that goes on has a turn to join; a fresh session waits for the turn to end.
-            SessionState::Busy { serve: true } if bound && !fresh => launch(if auto { Via::Steer } else { Via::Queue }),
+            SessionState::Busy { serve: true } if bound && !fresh && (auto || !host.queues(&session)) => launch(if auto { Via::Steer } else { Via::Queue }),
             SessionState::Busy { .. } => Decision::Wait,
             SessionState::Idle => launch(Via::Start),
         }
@@ -880,6 +1000,10 @@ impl Engine {
             }
             let limit = task.and_then(|task| task.concurrency).unwrap_or(u32::MAX);
             let decision = if busy.get(&run.task).copied().unwrap_or(0) >= limit { Decision::Wait } else { Self::decide(host, &run, task, &settings) };
+            let decision = match decision {
+                Decision::Launch(launch) if !launch.bot.is_empty() && host.full(&launch.bot) => Decision::Wait,
+                decision => decision,
+            };
             let outcome = match &decision {
                 Decision::Launch(launch) => Some(host.launch(launch)),
                 _ => None,
@@ -891,12 +1015,18 @@ impl Engine {
                 dropped.push(run.task.clone());
                 self.files.forget_deliveries(&run.task);
             }
+            let mut late = None;
             self.write(|data| {
                 if let Decision::DropTask(why) = &decision {
                     Self::drop_task(data, &run.task, now, why);
                     return Ok(());
                 }
-                let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run.id) else { return Ok(()) };
+                let saved = data.runs.iter_mut().find(|saved| saved.id == run.id);
+                // Cancelled, or its task deleted, while it started: nobody could stop what was not there yet.
+                let Some(saved) = saved.filter(|saved| !saved.status.ended()) else {
+                    late = outcome.and_then(Result::ok);
+                    return Ok(());
+                };
                 let task = data.tasks.iter_mut().find(|task| task.id == run.task && !run.task.is_empty());
                 let mut status = None;
                 match (&decision, outcome) {
@@ -938,6 +1068,13 @@ impl Engine {
                 }
                 Ok(())
             })?;
+            if let Some(launched) = late {
+                host.stop(&run.id, &launched.session, launched.queued)?;
+            }
+            let early = self.state.lock().unwrap().early.remove(&run.id);
+            if let Some(ended) = early {
+                self.session_event(host, ended, now)?;
+            }
         }
         Ok(())
     }
@@ -946,7 +1083,7 @@ impl Engine {
     pub fn next_wake(&self, now: u64) -> Option<u64> {
         let state = self.state.lock().unwrap();
         let data = &state.data;
-        let due = data.tasks.iter().filter(|task| task.enabled && blocked(task, &data.settings).is_none()).filter_map(|task| schedule::next(&task.trigger, task.anchor, spent(task)));
+        let due = data.tasks.iter().filter(|task| task.enabled && blocked(task, &data.settings).is_none()).filter_map(due);
         let held = data.memory.held.iter().map(|held| held.fire_at);
         let retries = data.runs.iter().filter(|run| run.status == RunStatus::Queued).filter_map(|run| run.retry_at);
         due.chain(held).chain(retries).min().map(|at| at.max(now))
@@ -1079,17 +1216,18 @@ impl Engine {
 
     /// Cancels a run for good and stops its session's turn.
     pub fn cancel(&self, host: &dyn Host, run: &str, reason: Option<&str>, now: u64) -> Result<(), String> {
+        let id = run;
         let session = self.write(|data| {
             let run = data.runs.iter_mut().find(|saved| saved.id == run).ok_or("The run no longer exists.")?;
             if run.status.ended() {
                 return Err("The run already ended.".to_string());
             }
-            let session = run.session.clone().filter(|_| active(run));
+            let session = run.session.clone().filter(|_| active(run)).map(|session| (session, run.status == RunStatus::Queued));
             (run.status, run.ended_at, run.reason) = (RunStatus::Cancelled, Some(now), reason.map(str::trim).filter(|reason| !reason.is_empty()).map(String::from));
             Ok(session)
         })?;
         match session {
-            Some(session) => host.stop(&session).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
+            Some((session, queued)) => host.stop(id, &session, queued).map_err(|error| format!("The run is cancelled, but its session did not stop: {error}")),
             None => Ok(()),
         }
     }
