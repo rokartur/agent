@@ -14,7 +14,7 @@ const CBC = { disablePadding: true };
 const ENCRYPTION_NS = "http://schemas.microsoft.com/office/2006/encryption";
 const PASSWORD_NS = "http://schemas.microsoft.com/office/2006/keyEncryptor/password";
 const AGILE_HASHES = { SHA1: sha1, SHA256: sha256, SHA384: sha384, SHA512: sha512 };
-type Hash = typeof sha256;
+type Hash = (typeof AGILE_HASHES)[keyof typeof AGILE_HASHES];
 
 function invalid(): never {
   throw new PreviewError({ code: "office-invalid" });

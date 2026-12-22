@@ -54,7 +54,7 @@ pub fn hold() -> Result<Hold, String> {
     std::thread::spawn(move || {
         let held = async_io::block_on(async {
             let proxy = InhibitProxy::new().await?;
-            let request = proxy.inhibit(None, InhibitFlags::Suspend.into(), InhibitOptions::default().set_reason("An agent is working")).await?;
+            let request = proxy.inhibit(None, InhibitFlags::SUSPEND, InhibitOptions::default().set_reason("An agent is working")).await?;
             let _ = released.recv().await;
             request.close().await
         });

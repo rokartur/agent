@@ -23,7 +23,7 @@ function asImage(source: string) {
     ],
     FORBID_ATTR: ["href", "xlink:href", "src", "srcset"],
   });
-  const diagram = clean.querySelector("svg");
+  const diagram = clean?.querySelector("svg");
   if (!diagram) throw new Error("Invalid diagram");
   const colors = getComputedStyle(document.documentElement);
   for (const [key, token] of Object.entries({

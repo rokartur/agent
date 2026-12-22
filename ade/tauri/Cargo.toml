@@ -43,7 +43,7 @@ objc2-speech = { version = "0.3", default-features = false, features = ["std", "
 glib-sys = "0.22"
 libc = "0.2"
 raw-window-handle = "0.6"
-dirs = "6"
+dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }
 
 # The bindings test writes the TypeScript side of the IPC contract. Tauri Specta would type the commands too, but
