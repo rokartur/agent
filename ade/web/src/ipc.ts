@@ -447,8 +447,6 @@ export const setKeybinding = (id: string, key: string | null, isDefault: boolean
 
 /** The sessions not archived, the most recently updated first. */
 export const sessions = () => invoke<SessionInfo[]>("sessions");
-/** An archived session, which `sessions` leaves out; null when it is not archived or gone. */
-export const archivedSession = (id: string) => invoke<SessionInfo | null>("archived_session", { id });
 
 /** Shows `tab` in a window of its own; it comes back as a `popped_in` event when that window closes. */
 export const popOut = (tab: Tab, title: string, session: string | null) =>

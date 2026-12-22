@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { archivedSession, type SessionInfo } from "./ipc";
+import type { SessionInfo } from "./ipc";
 
 const compactQuery = "(max-width: 767.98px)";
 const sidebarSize = "agent:sidebar-width";
@@ -106,52 +105,13 @@ export function useVisits(list: SessionInfo[] | undefined) {
     setState((current) => (current.at < 0 ? visit(current, initialSession(list)) : current));
   }, [list]);
   const current = state.path[state.at];
-  // An archived session opens only when the user picks it: archiving the open one still leaves it.
-  const [picked, pick] = useState<ReadonlySet<string>>(() => new Set());
-  const known = new Set([...(list?.map((s) => s.id) ?? []), ...picked]);
+  const known = new Set(list?.map((s) => s.id));
   const selected = list?.find((item) => item.id === current);
-  const fromArchive = !!current && picked.has(current) && !!list && !selected;
-  const archived = useQuery({
-    // Under "sessions", so whatever changes the list reads this one again too.
-    queryKey: ["sessions", "archived", current],
-    queryFn: () => archivedSession(current!),
-    enabled: fromArchive,
-    retry: false,
-    // Rust answers it, so it runs offline too.
-    networkMode: "always",
-  });
-  const last = useRef<SessionInfo>(undefined);
-  const found = selected ?? (fromArchive ? archived.data : undefined);
-  // Until the archive answers, the session on screen stays there.
-  // An empty answer kept from an earlier look does not count while a new one runs.
-  const missing = archived.data === null && !archived.isFetching;
-  const waiting = fromArchive && !archived.data && !missing && !archived.isError ? last.current : undefined;
-  const session = current === null ? undefined : (found ?? waiting ?? list?.find(restorable));
-  useEffect(() => {
-    last.current = session;
-  }, [session]);
-  const drop = useCallback(
-    (id: string) => pick((old) => (old.has(id) ? new Set([...old].filter((other) => other !== id)) : old)),
-    [],
-  );
-  const listed = useRef(known);
-  useEffect(() => {
-    listed.current = known;
-  });
+  const session = current === null ? undefined : (selected ?? list?.find(restorable));
   useLayoutEffect(() => {
-    if (!selected) return;
-    rememberSession(selected);
-    drop(selected.id);
-  }, [selected, drop]);
-  // Deleted, or no longer archived: Back passes over it.
-  const gone = fromArchive && missing ? current : undefined;
-  useEffect(() => {
-    if (gone) drop(gone);
-  }, [gone, drop]);
-  const open = useCallback((id: string) => {
-    if (!listed.current.has(id)) pick((old) => new Set(old).add(id));
-    setState((old) => visit(old, id));
-  }, []);
+    if (selected) rememberSession(selected);
+  }, [selected]);
+  const open = useCallback((id: string) => setState((old) => visit(old, id)), []);
   const back = destination(state, -1, known);
   const forward = destination(state, 1, known);
   const step = (at: number, by: -1 | 1) =>

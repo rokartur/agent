@@ -180,7 +180,6 @@
     "allow-save-project-field",
     "allow-set-keybinding",
     "allow-sessions",
-    "allow-archived-session",
     "allow-pop-out",
     "allow-request-pop-in",
     "allow-reveal-pop-out",

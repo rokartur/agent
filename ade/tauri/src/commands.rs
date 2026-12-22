@@ -178,7 +178,6 @@ macro_rules! all {
             projects::save_project_field,
             window::set_keybinding,
             window::sessions,
-            window::archived_session,
             window::pop_out,
             window::request_pop_in,
             window::reveal_pop_out,

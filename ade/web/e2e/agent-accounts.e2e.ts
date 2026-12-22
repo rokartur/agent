@@ -234,29 +234,3 @@ test("An account Google accepts and Antigravity refuses is not ready, also after
   await expect(list(second.page).getByText("Ready", { exact: true })).toHaveCount(0);
   await second.quit();
 });
-
-test("Back returns to an archived thread that was opened, though the list leaves it out", async ({ launch }) => {
-  const { home, env } = setUp();
-  const thread = (id: string, title: string, more = {}) => ({
-    id,
-    title,
-    cwd: home,
-    command: ["codex", "app-server"],
-    updated: 1,
-    ...more,
-  });
-  seedIndex(home, [thread("open", "Listed thread"), thread("kept", "Kept thread", { archived: true })]);
-  const { page, quit } = await launch(home, env);
-  const chat = page.getByTestId("chat");
-  const open = (id: string) => page.locator(`[data-session="${id}"]`).click();
-  await expect(chat).toHaveAttribute("data-thread", "open", { timeout: 20_000 });
-  await page.locator(".sidebar-tools").hover();
-  await page.getByRole("button", { name: "Show archived", exact: true }).click();
-  await open("kept");
-  await expect(chat).toHaveAttribute("data-thread", "kept");
-  await open("open");
-  await expect(chat).toHaveAttribute("data-thread", "open");
-  await page.getByRole("button", { name: "Go back", exact: true }).click();
-  await expect(chat).toHaveAttribute("data-thread", "kept");
-  await quit();
-});

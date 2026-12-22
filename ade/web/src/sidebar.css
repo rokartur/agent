@@ -680,9 +680,9 @@ button.sb-pin:focus-visible {
 .sb-rule-hidden {
   opacity: 0;
 }
-/* A folder's count is drawn, not written: its button is named after the project alone. */
+/* A folder's count is drawn, not written: its button is named after the project alone, so the count has an empty name. */
 .sb-count[data-count]::after {
-  content: attr(data-count);
+  content: attr(data-count) / "";
 }
 .sb-count {
   flex: none;
