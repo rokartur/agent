@@ -1,5 +1,6 @@
 import { Dialog, DialogHeader, DialogBody, DialogPopup } from "@rokartur/ui/dialog";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 import { cliAccounts } from "./providers";
@@ -54,14 +55,19 @@ export function SessionAccounts({
         "command",
         refresh ? "/account" : "/account " + action + " " + JSON.stringify([row.provider, row.name]),
       );
-      update(result);
       const next = Math.max(
         0,
         rows(result).findIndex((item) => item.command === row.command),
       );
-      select(next);
-      requestAnimationFrame(() => focus(next));
-      announce(refresh ? "Account usage refreshed." : "Account priority saved.");
+      // The rows must have moved before one is focused: a moved button loses the focus. And by the time the reply is
+      // read out, the panel takes keys again.
+      flushSync(() => {
+        update(result);
+        select(next);
+        working(false);
+        announce(refresh ? "Account usage refreshed." : "Account priority saved.");
+      });
+      focus(next);
     } catch (cause) {
       fail(String(cause));
     } finally {

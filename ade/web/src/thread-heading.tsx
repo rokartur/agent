@@ -110,7 +110,7 @@ export function ThreadHeading({ session, menu, inline, create, actions, children
         ))}
         <span aria-hidden>/</span>
       </nav>
-      <div className={editing ? "min-w-0 flex-1" : "flex min-w-0 items-center"} data-tab={inline ? "chat" : undefined}>
+      <div className={editing ? "min-w-28 flex-1" : "flex min-w-0 items-center"} data-tab={inline ? "chat" : undefined}>
         {editing ? (
           <input
             autoFocus
