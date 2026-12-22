@@ -270,6 +270,11 @@ impl App {
             rows[row].push(span(format!("{} {glyph}", " ".repeat(pad)), DIM));
         }
         let (panel_top, panel_lines) = panel_view;
+        // Everything above an open dialog fades, so the eye lands on the dialog.
+        if !show_composer && self.settings.dim_behind_dialogs {
+            render::dim(&mut rows);
+            render::dim(&mut bottom[..panel_top]);
+        }
         self.layout = Layout {
             width,
             content_width,
