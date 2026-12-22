@@ -64,7 +64,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 |---|---|---|---|---|---|
 | Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją) | 15 | 0 | 15 | 0 | 0 |
 | Komendy kompozytora (`/`) | 87 | 26 | 61 | 0 | 0 |
-| Dynamiczne wejścia kompozytora | 14 | 3 | 11 | 0 | 0 |
+| Dynamiczne wejścia kompozytora | 15 | 4 | 11 | 0 | 0 |
 | Klawisze | 42 | 12 | 30 | 0 | 0 |
 | Klawisze w panelach | 33 | 7 | 26 | 0 | 0 |
 | Mysz | 3 | 0 | 3 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 |
-| razem | 999 | 129 | 845 | 13 | 12 |
+| razem | 1000 | 130 | 845 | 13 | 12 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -175,8 +175,8 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `uiblock` | elementy bloku ```ui | 16 |
 | `harness` | API skryptów Workflow i Code | 19 |
 | `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 105 |
-| `doc` | sekcje dokumentacji CLI | 130 |
-| razem | wszystkie klucze | 2203 |
+| `doc` | sekcje dokumentacji CLI | 131 |
+| razem | wszystkie klucze | 2204 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -311,6 +311,7 @@ Komendy z `MidTurn::Waits` (`cmd-waits:`) wpisane w trakcie tury czekają w kole
 | DYN-12 | CLI: `complete:file`, `hotkey:@` | `@` podpowiada ścieżki plików z katalogu sesji (i dodatkowych katalogów); Tab lub Enter wstawia ścieżkę. Brzegowe: wielkość liter bez znaczenia, pliki ukryte pasują także bez kropki, `.git` tylko po wpisaniu kropki; głębsze ścieżki pochodzą z `fd` (z pominięciem ignorowanych drzew, maks. 50); wybrany katalog zostawia menu otwarte. | Kompozytor, wzmianki plików | zweryfikowane | `plans/ade-t3-evidence/dynamic-extra622.md` |
 | DYN-13 | CLI: `complete:pr` | Podpowiedzi pull requestów przy wpisywaniu `@` albo `#`. | Kompozytor, wzmianki | do sprawdzenia | do uzupełnienia |
 | DYN-14 | CLI: `complete:snippet` | Podpowiedzi zapisanych fragmentów tekstu. | Kompozytor | do sprawdzenia | do uzupełnienia |
+| DYN-15 | CLI: `doc:docs/features.md@long-pastes-stay-out-of-the-way` | Wklejenie ponad 3 linii tekstu jest w kompozytorze jednym znacznikiem `[Pasted text #n +k lines]`, a ramka nad polem pokazuje jego pierwsze 6 linii i „… k more lines”, dopóki kursor jest przy znaczniku. Ponowne wklejenie tego samego tekstu przy znaczniku albo dwuklik wstawia całość, jednym krokiem cofania. Brzegowe: na niskim ekranie ramki nie ma. | Kompozytor, wklejanie | do sprawdzenia | do uzupełnienia |
 
 ## Klawisze
 

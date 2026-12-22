@@ -1,9 +1,9 @@
 # Dowód: /help i /hotkeys w prawdziwym TUI na testowym HOME
 
-- Data: 2026-12-22 12:00 UTC
-- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `2ad6399e82796fd9…`)
-- Rewizja niedostępna w kopii bez metadanych Git.
-- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-lfvy4tay/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-22 15:16 UTC
+- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `a8fd78a2bf0230f0…`)
+- Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
+- HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Terminal: tmux 200×150, `TERM=xterm-256color`, macOS (etykiety skrótów w wariancie macOS)
 - Kroki: start `agent` → `/help` → `/clear` → `/hotkeys` → `/quit`
 - Procesy z tym HOME po `/quit`: 0
@@ -11,9 +11,9 @@
 ## Ekran startowy
 
 ```text
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.158                                                                                                                                       ╭────────────────────────────────╮
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/mn/xzb/T/par/work │
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/mn/xzb/T/par/work                                                                                                                       │ loading models                 │
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.159                                                                                                                                       ╭────────────────────────────────╮
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/v9/cn3/T/par/work │
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/v9/cn3/T/par/work                                                                                                                       │ loading models                 │
                                                                                                                                                                     │ ● high                         │
 ℹ skills: 0 loaded                                                                                                                                                  │ ctx 0%                         │
 ℹ ponytail: loaded, level full                                                                                                                                      │ permission: ask                │
@@ -183,10 +183,10 @@
 .agents/modes
 .agents/modes/ponytail.md
 .agents/peers
-.agents/peers/58327.json
-.agents/peers/58327.sock
+.agents/peers/65997.json
+.agents/peers/65997.sock
 .agents/serve
 .agents/sessions
-.agents/sessions/155af3b1.jsonl
-.agents/sessions/4b9f886c.jsonl
+.agents/sessions/882af544.jsonl
+.agents/sessions/be425e00.jsonl
 ```

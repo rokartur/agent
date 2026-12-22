@@ -1,9 +1,9 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
-- Data: 2026-12-22 11:59 UTC
-- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `2ad6399e82796fd9…`)
-- Rewizja niedostępna w kopii bez metadanych Git.
-- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-lfvy4tay/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-22 15:16 UTC
+- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `a8fd78a2bf0230f0…`)
+- Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
+- HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
 
 ## agent --help
@@ -11,7 +11,7 @@
 Kod wyjścia: 0
 
 ```text
-agent v0.1.158
+agent v0.1.159
 Fast, native coding agent for the terminal.
 
 agent starts an interactive session by default. Use `agent -p <message>` to run one noninteractive request.
@@ -101,7 +101,7 @@ Kod wyjścia: 0
 stdout:
 
 ```text
-agent 0.1.158
+agent 0.1.159
 ```
 
 ## agent --bogus
@@ -561,8 +561,8 @@ error: Usage: agent service install [--on <host>]|status|restart|uninstall|prote
 .agents/modes
 .agents/modes/ponytail.md
 .agents/sessions
-.agents/sessions/2d6af643.jsonl
-.agents/sessions/57a5b07b.jsonl
-.agents/sessions/ad8b51e1.jsonl
-.agents/sessions/bbb1fbb7.jsonl
+.agents/sessions/3500e1e5.jsonl
+.agents/sessions/3959eabf.jsonl
+.agents/sessions/b42db3f2.jsonl
+.agents/sessions/b4f8a1fd.jsonl
 ```
