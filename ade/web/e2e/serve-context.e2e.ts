@@ -37,10 +37,11 @@ test("/compact waits for the current turn, summarizes the older messages with a 
   const recent = "Continue with lot 940.";
   const latest = "Lot 940 is ready.";
   const summary = "The orchard contains six pear trees.\nThe next step is picking.";
-  model.replies.push({ text: retained });
+  model.replies.push({ text: retained, inputTokens: 20000 });
   await submit(page, "Transcribe the ledger.");
   await expect(replies(page).last()).toContainText("Keep the orchard ledger verbatim.");
-  const release = model.pause({ text: latest });
+  await expect(chat(page).getByRole("button", { name: "10% of context used", exact: true })).toBeVisible();
+  const release = model.pause({ text: latest, inputTokens: 20000 });
   let finish!: () => void;
   const wait = new Promise<void>((ready) => {
     finish = ready;
@@ -74,6 +75,10 @@ test("/compact waits for the current turn, summarizes the older messages with a 
   ).toHaveCount(1);
   await expect.poll(server.terminal.screen).toContain("Compacted context into a 2-line summary");
   await expect(chat(page)).not.toContainText("Compacting context...");
+  await expect(chat(page).locator('[data-row="note"]').filter({ hasText: "six pear trees" })).toHaveText(
+    "* agent: " + summary,
+  );
+  await expect(chat(page).getByRole("button", { name: "0% of context used", exact: true })).toBeVisible();
   const path = join(home, ".agents", "sessions", server.session + ".jsonl");
   const records = () =>
     readFileSync(path, "utf8")

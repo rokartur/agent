@@ -152,6 +152,7 @@ function widgetSet(id: string, title: string): Event_Serialize {
 }
 
 export type FakeSession = {
+  command?: string[];
   id: string;
   title: string;
   project: string;
@@ -681,12 +682,16 @@ export class FakeHost {
       seen: session.records.at(-1)?.seq ?? null,
       draft: session.draft,
       draft_attachments: session.draftAttachments,
+      draft_fresh: false,
+      previous_session: null,
+      hidden_skills: [],
+      tool_calls: "all",
       worktree_setup: [],
       setup_status: null,
-      served: true,
+      served: session.command === undefined,
       working: session.working,
       enter_sends: true,
-      command: session.private ? ["agent", "serve", "--no-session"] : ["agent", "serve"],
+      command: session.command ?? (session.private ? ["agent", "serve", "--no-session"] : ["agent", "serve"]),
     };
   }
 
@@ -725,7 +730,7 @@ export class FakeHost {
             folder: "~/projects/demo",
             branch: "main",
             pristine: false,
-            command: each.private ? ["agent", "serve", "--no-session"] : ["agent", "serve"],
+            command: each.command ?? (each.private ? ["agent", "serve", "--no-session"] : ["agent", "serve"]),
           }));
       case "sidebar": {
         const view = (args.view ?? {}) as { show_archived?: boolean; query?: string };
@@ -909,6 +914,29 @@ export class FakeHost {
         this.widgets = this.widgets.filter((each) => each.id !== args.id);
         this.broadcast("widgets", {});
         return { id: args.id };
+      case "forge_item":
+        return {
+          item: { ...this.pullRequests[0], body: "Cache the last successful read." },
+          patch:
+            "diff --git a/cache.ts b/cache.ts\n--- a/cache.ts\n+++ b/cache.ts\n@@ -1 +1 @@\n-oldCache\n+savedResult\n",
+          blocked: null,
+          checks: [],
+          breakdown: [],
+          linked: false,
+          head: "abc123",
+          state: "OPEN",
+          provider: "github",
+          term: "pull request",
+          can: [],
+          timeline: [],
+          viewed: [],
+          artifacts: [],
+          method: "merge",
+          auto_merge: false,
+          watching: false,
+        };
+      case "forge_guide":
+        return [{ path: "cache.ts", line: 1, note: "Keep the latest result." }];
       case "forge_query":
       case "forge_list":
         return this.pullRequests;

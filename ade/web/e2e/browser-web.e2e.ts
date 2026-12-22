@@ -82,11 +82,12 @@ test("the ⋮ menu has T3 Code's entries in its order, and each does what it say
 
       const menu = await more(app.page);
       const entries = (await menu.getByRole("menuitem").allTextContents()).map((text) => text.trim());
-      // A build without DevTools leaves its entry out, as T3 Code does.
+      // A build without DevTools leaves its entry out, as T3 Code does. Recording is Agent's own entry (WEB-10).
       const named = entries.filter((entry) => entry !== "Open DevTools");
       expect(named.map((entry) => entry.replace(/(⌘F|Ctrl\+F|\d+%)$/, ""))).toEqual([
         "Find on page",
         "Hard reload",
+        "Record tab…",
         "Show device toolbar",
         "Appearance",
         "Zoom",
@@ -194,6 +195,7 @@ test("under the device toolbar the page lays out at the size asked, whatever roo
       await preset.click();
       const phone = app.page.getByRole("option", { name: /^iPhone SE/ });
       await expect(phone).toContainText("375 × 667");
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
       await phone.click();
       await expect(tab).toHaveAttribute("data-browser-device", "375x667");
       await expect.poll(inner).toEqual([375, 667]);
@@ -237,6 +239,9 @@ test("under the device toolbar the page lays out at the size asked, whatever roo
 
       // A page larger than its room is drawn smaller and still laid out at its size; its place stays in the tab's.
       await preset.click();
+      // CEF paints the native guest above the DOM. An option can be in the accessibility tree
+      // before the guest has yielded the area below the toolbar to the popup.
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
       await app.page.getByRole("option", { name: /^iPad Pro/ }).click();
       await expect(tab).toHaveAttribute("data-browser-device", "1024x1366");
       await expect.poll(inner).toEqual([1024, 1366]);
@@ -293,7 +298,9 @@ test("a page whose process ends starts again by itself, and after the third time
       await toolbar.getByRole("combobox", { name: "Browser device preset" }).click();
       const phone = app.page.getByRole("option", { name: /^iPhone SE/ });
       await expect(phone).toContainText("375 × 667");
+      await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
       await phone.click();
+      await expect(phone).toHaveCount(0);
       const inner = () => (pages.evaluate(url, "[innerWidth, innerHeight]") as Promise<number[]>).catch(() => []);
       await expect.poll(inner).toEqual([375, 667]);
 
@@ -309,11 +316,15 @@ test("a page whose process ends starts again by itself, and after the third time
       const started = Date.now();
       let returned = 0;
       for (let time = 1; time <= 8; time += 1) {
+        await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("visible");
         await pages.crash(url);
         const outcome = async () =>
           (await problem.count()) > 0 ? "asked" : (await loaded(document)) !== document ? "back" : "waiting";
         await expect.poll(outcome, { timeout: 30_000 }).not.toBe("waiting");
-        if ((await outcome()) === "asked") break;
+        if ((await outcome()) === "asked") {
+          expect(await problem.textContent()).toContain("This page stopped working");
+          break;
+        }
         returned += 1;
         await expect.poll(() => pages.title(url)).toBe("Sturdy");
         await expect(problem).toHaveCount(0);

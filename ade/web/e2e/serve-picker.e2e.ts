@@ -361,6 +361,10 @@ test("/resume lists saved conversations by workspace, age and turns and Enter re
   await expect(local).toContainText(/now|\d+m/);
   await expect(remote).toHaveCount(0);
   await expect(row(server.session)).toHaveCount(0);
+  await search.press("Tab");
+  await expect(remote).toBeVisible();
+  await search.press("Shift+Tab");
+  await expect(remote).toHaveCount(0);
   await panel.getByText("All workspaces", { exact: true }).click();
   await expect(remote).toContainText("Other orchid notes");
   await expect(remote).toContainText(other);
@@ -389,4 +393,65 @@ test("/resume lists saved conversations by workspace, age and turns and Enter re
   await expect(active.panel).toHaveCount(0);
   await expect(chat(page)).toHaveAttribute("data-thread", id);
   await expect(prompts(page)).toHaveText([/Keep the original conversation/]);
+});
+
+test("PKEY-17: /env edits the typing terminal's saved names and returns its selected destination", async ({
+  shared,
+}) => {
+  test.skip(process.platform === "win32", "The fake Tailscale executable uses sh");
+  writeFileSync(join(shared.home, "bin", "tailscale"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const { server } = await openSource(shared);
+  const local = server.terminal;
+  const settings = () =>
+    JSON.parse(readFileSync(join(shared.home, ".agents", "settings.json"), "utf8")).environments ?? [];
+  const type = (terminal: typeof local, text: string) => {
+    for (const char of text) terminal.send({ input: { type: "key", char, mods: 0, state: 0, kind: "press" } });
+  };
+  local.prompt("/env ");
+  await expect.poll(local.screen).toContain("Add environment");
+  local.key("Enter");
+  local.key("Down");
+  local.key("Enter");
+  await expect.poll(local.screen).toContain("New environment");
+  type(local, "orchard");
+  local.key("Enter");
+  await expect.poll(settings).toEqual(["orchard"]);
+  type(local, "d");
+  await expect.poll(local.screen).toContain("d again removes orchard");
+  local.key("Up");
+  await expect
+    .poll(() => local.screen().slice(local.screen().lastIndexOf("d again removes orchard")))
+    .toContain("esc close");
+  local.key("Down");
+  type(local, "d");
+  await expect.poll(() => local.screen().split("d again removes orchard").length).toBe(3);
+  expect(settings()).toEqual(["orchard"]);
+  type(local, "d");
+  await expect.poll(settings).toEqual([]);
+  local.key("Esc");
+
+  // A second terminal is attached to the same server, but has its own saved names.
+  const remote = server.handshake({
+    size: [120, 40],
+    environment: "apples",
+    environments: ["local", "apples", "pears"],
+    saved: ["pears"],
+  });
+  await expect.poll(remote.screen).not.toBe("");
+  remote.prompt("/env ");
+  await expect.poll(remote.screen).toContain("pears");
+  remote.key("Down");
+  remote.key("Enter");
+  remote.key("Down");
+  type(remote, "d");
+  await expect.poll(remote.screen).toContain("d again removes pears");
+  type(remote, "d");
+  await expect.poll(() => remote.lines.some((line) => "forget" in line && line.forget === "pears")).toBe(true);
+  expect(local.lines.some((line) => "forget" in line)).toBe(false);
+  expect(settings()).toEqual([]);
+  remote.send({ place: { environment: "apples", environments: ["local", "apples"], saved: [] } });
+  remote.key("Up");
+  remote.key("Enter");
+  await expect.poll(() => remote.lines.some((line) => "switch" in line && line.switch === "local")).toBe(true);
+  expect(server.history()).toHaveLength(2);
 });

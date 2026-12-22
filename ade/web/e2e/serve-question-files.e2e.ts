@@ -161,7 +161,7 @@ test("CHAT-37: uploads are private until submission and belong to the correct qu
   await row.getByRole("button", { name: "Rewind to here" }).click();
   await page
     .getByRole("dialog", { name: "Rewind session" })
-    .getByRole("button", { name: "Rewind conversation", exact: true })
+    .getByRole("button", { name: "Revert and keep changes", exact: true })
     .click();
   await expect(input(page)).toHaveValue(prompt);
   await expect.poll(() => answerFiles(shared, server.session)).toHaveLength(0);
@@ -366,4 +366,50 @@ test("CHAT-37: one hundred files span two questions and revisiting the thread pr
   expect(shared.model.received("[File: crate-100.txt]")).toBe(true);
   expect(shared.model.received("crate-101.txt")).toBe(false);
   expect(answerFiles(shared, server.session)).toHaveLength(100);
+});
+
+test("PKEY-05: cursor keys edit the custom answer, multi-select and revisit the first unanswered question", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const form = await ask(shared, page, true);
+  const pears = form.getByRole("button", { name: "Pears" });
+  await pears.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(form).toContainText("How should we ship them?");
+  await own(form).fill("Sack");
+  await own(form).press("ArrowLeft");
+  await expect(form).toContainText("How should we ship them?");
+  await own(form).press("Enter");
+  await expect(form).toContainText("Which varieties?");
+  await pears.focus();
+  await page.keyboard.press("ArrowDown");
+  const apples = form.getByRole("button", { name: "Apples" });
+  await expect(apples).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(apples).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowUp");
+  await expect(pears).toBeFocused();
+  if (process.platform === "darwin") {
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 2;
+      Object.defineProperty(navigator.clipboard, "read", {
+        value: async () => [
+          new ClipboardItem({
+            "image/png": new Promise<Blob>((resolve, reject) =>
+              canvas.toBlob((image) => (image ? resolve(image) : reject())),
+            ),
+          }),
+        ],
+      });
+    });
+    await page.keyboard.press("Control+v");
+    await expect(card(form, "clipboard.png")).toHaveAttribute("data-state", "done");
+  }
+  await page.keyboard.press("Enter");
+  await expect(replies(page).last()).toContainText("Answer confirmed.");
+  const answer = JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1));
+  expect(answer).toContain("Apples");
+  expect(answer).toContain("Sack");
 });

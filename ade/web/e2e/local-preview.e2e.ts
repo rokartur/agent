@@ -93,6 +93,7 @@ test("local HTML is an opaque document without active controls, navigation, exte
     writeFileSync(
       join(cwd, "page.html"),
       '<!doctype html><html><head><title>Fixture</title></head><body><h1>Document</h1><a href="https://example.invalid/path">A link</a>' +
+        '<script src="./page.js"></script><link rel="stylesheet" href="./page.css"><img src="./page.png">' +
         '<script>document.body.innerText="Changed";</script><form action="https://example.invalid/post"><input></form>' +
         '<img src="https://example.invalid/image"><iframe src="https://example.invalid/frame"></iframe></body></html>',
     ),
@@ -532,5 +533,65 @@ test("file search, refresh, folder controls and the resizable explorer work with
   await expect(editor).toHaveClass(/cm-lineWrapping/);
   await files.getByRole("button", { name: "Show file explorer" }).click();
   await expect(splitter).toBeVisible();
+  expect(await app.quit()).toBe(0);
+});
+
+test("the tree shows Git status and breadcrumbs, Markdown search and source, and TSV columns", async ({ launch }) => {
+  const { app, files, item } = await open(launch, (cwd) => {
+    mkdirSync(join(cwd, "guide"));
+    writeFileSync(join(cwd, "guide", "notes.md"), "# Needle\n\nAnother **needle**.\n");
+    writeFileSync(join(cwd, "table.tsv"), "word\tcount\nNeedle\t2\n");
+  });
+  await item("guide").click();
+  await expect(item("notes.md").getByTitle("Untracked")).toBeVisible();
+  await item("notes.md").click();
+  const path = files.getByRole("navigation");
+  await expect(path).toContainText("guide");
+  await expect(path).toContainText("notes.md");
+  await files.getByRole("button", { name: "Show rendered Markdown" }).click();
+  await files.getByRole("heading", { name: "Needle" }).click();
+  await app.page.keyboard.press("ControlOrMeta+f");
+  const field = files.getByRole("textbox", { name: "Find in preview" });
+  await expect(field).toBeFocused();
+  await field.fill("needle");
+  await expect(files).toContainText("1 of 2");
+  await field.press("Enter");
+  await expect(files).toContainText("2 of 2");
+  await field.press("Escape");
+  await files.getByRole("button", { name: "Show markdown source" }).click();
+  const source = files.locator(".cm-content");
+  await expect(source).toContainText("Another **needle**.");
+  await source.press("ControlOrMeta+f");
+  const search = files.locator('.cm-search input[name="search"]');
+  // CodeMirror commits its query on keyup or change.
+  await search.pressSequentially("needle");
+  await expect(source.locator(".cm-searchMatch")).toHaveCount(2);
+  await search.press("Enter");
+  await expect(source.locator(".cm-searchMatch-selected")).toHaveText("Needle");
+  await search.press("Enter");
+  await expect(source.locator(".cm-searchMatch-selected")).toHaveText("needle");
+  await search.press("Escape");
+  await files.getByRole("button", { name: "Back to the files" }).click();
+  await item("table.tsv").click();
+  await expect(files.getByRole("columnheader", { name: "count" })).toBeVisible();
+  await expect(files.getByRole("gridcell", { name: "Needle" })).toBeVisible();
+  expect(await app.quit()).toBe(0);
+});
+
+test("OTF and WOFF previews use the selected font and release it on return", async ({ launch }) => {
+  const { app, files, item, back } = await open(launch, (cwd) => {
+    const katex = join(import.meta.dirname, "../node_modules/katex");
+    copyFileSync(join(katex, "src/fonts/lib/Extra.otf"), join(cwd, "sample.otf"));
+    copyFileSync(join(katex, "dist/fonts/KaTeX_Main-Regular.woff"), join(cwd, "sample.woff"));
+  });
+  const count = () =>
+    app.page.evaluate(() => Array.from(document.fonts).filter((face) => face.family.startsWith("ade-preview-")).length);
+  for (const name of ["sample.otf", "sample.woff"]) {
+    await item(name).click();
+    await expect(files.getByRole("heading", { name: "Font preview" })).toBeVisible();
+    await expect.poll(count).toBe(1);
+    await back();
+    await expect.poll(count).toBe(0);
+  }
   expect(await app.quit()).toBe(0);
 });

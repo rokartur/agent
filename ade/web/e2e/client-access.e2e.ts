@@ -3,7 +3,8 @@
 // "device" is this test: plain HTTP from Node to that port, with no browser profile, no route and no address of the
 // computer's own. Sessions are seeded records, the only agent that runs is the app's own stand-in (`--fake-agent`),
 // and nothing outside the test's home is read or written.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -353,6 +354,44 @@ test("terminal access requires two owner decisions and turning it off cancels th
   await app.quit();
 });
 
+test("HOST-02: MagicDNS suggests only this computer’s address, with no change until Add address", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "The fake Tailscale CLI is a shell script.");
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
+  const status = join(home, "status.json");
+  writeFileSync(status, JSON.stringify({ BackendState: "Stopped" }));
+  writeFileSync(
+    join(home, "tailscale"),
+    `#!/bin/sh
+echo "$*" >> "$HOME/requests"
+[ "$*" = "status --json --peers=false" ] || exit 1
+cat "$HOME/status.json"
+`,
+    { mode: 0o755 },
+  );
+  const app = await launch(home, { PATH: home + ":/usr/bin:/bin" }, { inheritEnv: false });
+  const page = await openSettings(app.page);
+  const suggest = page.getByRole("button", { name: "Find Tailscale HTTPS address" });
+  await suggest.click();
+  await expect(page.getByRole("alert")).toContainText("Start Tailscale and sign in");
+  writeFileSync(status, JSON.stringify({ BackendState: "Running", Self: { DNSName: "agent-e2e.example.ts.net." } }));
+  await suggest.click();
+  const address = "https://agent-e2e.example.ts.net";
+  await expect(page.getByLabel("Address", { exact: true })).toHaveValue(address);
+  await expect(suggest).toBeDisabled();
+  expect(await view(app.page)).toMatchObject({ enabled: false, addresses: [], clients: [], pairings: [] });
+  expect(readFileSync(join(home, "requests"), "utf8").trim().split("\n")).toEqual([
+    "status --json --peers=false",
+    "status --json --peers=false",
+  ]);
+  await page.getByRole("button", { name: "Add address" }).click();
+  await expect(page.getByRole("list", { name: "Addresses" })).toContainText(address);
+  expect(await view(app.page)).toMatchObject({ enabled: false, running: false, clients: [], pairings: [] });
+  await app.quit();
+});
+
 test("a new port and a removed address are asked about first, and what the owner declares is what answers", async ({
   launch,
 }) => {
@@ -499,5 +538,110 @@ test("a device that may operate sends a prompt and follows its turn, and runs no
   expect(await promptsKept(), "one key, one turn").toBe(kept);
   expect((await call("prompt_status", { key })).result).toMatchObject({ key, session: "work", state: "done" });
   stream.stop();
+  await app.quit();
+});
+
+test("HOST-04: the desktop CLI lists only metadata and revokes a waiting link and a live session", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "Client access management over a user-owned Unix socket");
+  const home = newHome();
+  seedIndex(home, [{ id: "local", title: "Test", cwd: home, updated: 1, command: [] }]);
+  const app = await launch(home);
+  const on = (await invoke(app.page, "client_access_enable", { enabled: true })) as ClientAccessView;
+  const pair = () =>
+    invoke(app.page, "client_access_pair", {
+      label: "Phone",
+      scopes: ["orchestration:read"],
+      address: null,
+    }) as Promise<PairingTicket_Serialize>;
+  const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, "tmp"), PATH: process.env.PATH };
+  const cli = (...args: string[]) => {
+    const result = spawnSync(process.env.ADE_APP!, ["auth", ...args], { env, encoding: "utf8", timeout: 10_000 });
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stdout);
+  };
+  const waiting = await pair();
+  const links = cli("pairing", "list");
+  expect(links).toEqual([expect.objectContaining({ label: "Phone", scopes: ["orchestration:read"] })]);
+  expect(JSON.stringify(links)).not.toContain(waiting.code);
+  expect(JSON.stringify(links)).not.toContain("token=");
+  expect(cli("pairing", "revoke", links[0].id)).toEqual({ revoked: links[0].id });
+  expect((await view(app.page)).pairings).toEqual([]);
+  const cancelled = await send(on.port, "POST", "/client/v1/pair", { body: { code: waiting.code, bearer: true } });
+  expect(cancelled.status).toBe(403);
+  const next = await pair();
+  const paired = await send(on.port, "POST", "/client/v1/pair", {
+    body: { code: next.code, label: "Test phone", bearer: true },
+  });
+  expect(paired.status).toBe(200);
+  const token = (paired.result as { token: string }).token;
+  const sessions = cli("session", "list");
+  expect(sessions).toEqual([expect.objectContaining({ label: "Phone", scopes: ["orchestration:read"] })]);
+  expect(JSON.stringify(sessions)).not.toContain(token);
+  const id = sessions[0].id;
+  const remote = spawnSync(process.env.ADE_APP!, ["auth", "session", "revoke", id], {
+    env: { ...env, SSH_TTY: "/dev/ttys001" },
+    timeout: 10_000,
+  });
+  expect(remote.status).toBe(1);
+  const stream = events(on.port, token);
+  await expect.poll(() => stream.text()).toContain("event: hello");
+  expect(cli("session", "revoke", id)).toEqual({ revoked: id });
+  await expect.poll(() => stream.closed()).toBe(true);
+  expect(stream.text()).toContain("event: revoked");
+  expect((await send(on.port, "GET", "/client/v1/me", { token })).status).toBe(401);
+  expect(cli("session", "list")).toEqual([]);
+  stream.stop();
+  await app.quit();
+});
+
+test("HOST-03: local pair requests owner review, refuses SSH and never prints a code", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The owner command uses a user-owned Unix socket.");
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
+  const app = await launch(home);
+  const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: join(home, "tmp"), PATH: process.env.PATH };
+  const run = (args: string[], extra: Record<string, string> = {}) =>
+    spawnSync(process.env.ADE_APP!, ["pair", ...args], { env: { ...env, ...extra }, encoding: "utf8", timeout: 10000 });
+  expect(run([]).status).toBe(1);
+  const on = (await invoke(app.page, "client_access_enable", { enabled: true })) as ClientAccessView;
+  expect(on.running).toBe(true);
+  for (const ssh of ["SSH_TTY", "SSH_CONNECTION"]) {
+    const denied = run([], { [ssh]: "test" });
+    expect(denied.status).toBe(1);
+    expect(denied.stderr).toContain("Run this command on the computer running Agent.");
+  }
+  expect(run(["--scope", "terminal:operate"]).status).toBe(1);
+  expect(run(["--address", "https://unlisted.example"]).status).toBe(1);
+  const form = app.page.getByRole("dialog", { name: "Review pairing request" });
+  await expect(form).toHaveCount(0);
+  const requested = run(["--label", "Only this tablet", "--scope", "filesystem:read"]);
+  expect(requested.status, requested.stderr).toBe(0);
+  expect(JSON.parse(requested.stdout)).toMatchObject({ requested: true });
+  await expect(form.getByLabel("Client label (optional)")).toHaveValue("Only this tablet");
+  await expect(form.getByRole("checkbox", { name: "Read files" })).toBeChecked();
+  await expect(form.getByRole("checkbox", { name: "Operate tasks" })).not.toBeChecked();
+  const confirm = form.getByRole("checkbox", { name: /I requested this pairing/ });
+  const create = form.getByRole("button", { name: "Create link" });
+  await expect(create).toBeDisabled();
+  expect((await view(app.page)).pairings).toHaveLength(0);
+  await confirm.click();
+  await expect(create).toBeEnabled();
+  await form.getByRole("checkbox", { name: "Read files" }).click();
+  await expect(create).toBeDisabled();
+  await confirm.click();
+  await create.click();
+  const ticket = app.page.getByRole("dialog", { name: "Pair a device" });
+  await expect(ticket.getByRole("img", { name: "Pairing link. Scan to open on another device" })).toBeVisible();
+  const waiting = (await view(app.page)).pairings;
+  expect(waiting).toEqual([expect.objectContaining({ label: "Only this tablet", scopes: ["orchestration:read"] })]);
+  const made = (await invoke(app.page, "client_access_ticket", { id: waiting[0]!.id })) as PairingTicket_Serialize;
+  for (const privateText of [made.link, made.code, made.code.replaceAll("-", ""), "token="])
+    expect((requested.stdout + requested.stderr).includes(privateText)).toBe(false);
+  await ticket.getByRole("button", { name: "Done" }).click();
+  expect(run([]).status).toBe(0);
+  await form.getByRole("button", { name: "Cancel" }).click();
+  expect((await view(app.page)).pairings).toHaveLength(1);
   await app.quit();
 });

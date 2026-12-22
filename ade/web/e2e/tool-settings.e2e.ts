@@ -70,31 +70,39 @@ test("the page gets every server and skill, and no secret", async ({ launch, hom
   await app.quit();
 });
 
-test("edits keep hidden values and other keys, and settings.json stays private", async ({ launch, home }) => {
+test("renaming requires re-entry and seals headers, and settings.json stays private", async ({ launch, home }) => {
   seed(home);
   const app = await start(launch, home);
-  await invoke(app.page, "tool_settings_mcp_save", {
-    input: {
-      project: null,
-      scope: "global",
-      original: { scope: "global", name: "docs" },
-      name: "docs-renamed",
-      transport: "http",
-      command: "",
-      args: [],
-      cwd: "",
-      env: [],
-      url: null,
-      headers: [{ name: "Authorization", value: null }],
-      enabled: true,
-    },
-  });
+  const save = (value: string | null) =>
+    invoke(app.page, "tool_settings_mcp_save", {
+      input: {
+        project: null,
+        scope: "global",
+        original: { scope: "global", name: "docs" },
+        name: "docs-renamed",
+        transport: "http",
+        command: "",
+        args: [],
+        cwd: "",
+        env: [],
+        url: null,
+        headers: [{ name: "Authorization", value }],
+        enabled: true,
+      },
+    });
+  await expect(save(null)).rejects.toThrow(/Re-enter/);
+  expect(mcp(home).mcpServers.docs).toBeDefined();
+  await save(`Bearer ${SECRET}`);
   const saved = mcp(home).mcpServers;
   expect(saved.docs).toBeUndefined();
   expect(saved["docs-renamed"]).toEqual({
     url: "https://mcp.invalid/mcp",
-    headers: { Authorization: `Bearer ${SECRET}` },
+    headers: { Authorization: expect.stringMatching(/^ade-secret:v1:[0-9a-f]{32}$/) },
   });
+  const path = join(home, ".agents", "mcp-secrets.json");
+  const vault = JSON.parse(readFileSync(path, "utf8"));
+  expect(vault[saved["docs-renamed"].headers.Authorization].value).toBe(`Bearer ${SECRET}`);
+  if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
 
   await invoke(app.page, "tool_settings_mcp_set_enabled", {
     project: null,
@@ -139,26 +147,31 @@ test("a refused change writes nothing", async ({ launch, home }) => {
     (error: unknown) => String(error),
   );
   expect(refusal).toContain("Nothing was saved");
-  const clash = await invoke(app.page, "tool_settings_mcp_save", {
-    input: {
-      project: null,
-      scope: "global",
-      original: null,
-      name: "local",
-      transport: "stdio",
-      command: "node",
-      args: [],
-      cwd: "",
-      env: [],
-      url: null,
-      headers: [],
-      enabled: true,
-    },
-  }).then(
-    () => null,
-    (error: unknown) => String(error),
-  );
-  expect(clash).not.toBeNull();
+  const originalMcp = mcp(home);
+  for (const name of ["local", "t3-code", "t3-code-direct"]) {
+    const clash = await invoke(app.page, "tool_settings_mcp_save", {
+      input: {
+        project: null,
+        scope: "global",
+        original: null,
+        name,
+        transport: "stdio",
+        command: "node",
+        args: [],
+        cwd: "",
+        env: [],
+        url: null,
+        headers: [],
+        enabled: true,
+      },
+    }).then(
+      () => null,
+      (error: unknown) => String(error),
+    );
+    expect(clash).not.toBeNull();
+    if (name !== "local") expect(clash).toContain("reserved");
+    expect(mcp(home)).toEqual(originalMcp);
+  }
   expect(readFileSync(join(home, ".agents", "settings.json"), "utf8")).toBe(before);
   expect(mcp(home).mcpServers.local.args).toEqual(["server.js", "--token", SECRET]);
 
@@ -172,5 +185,51 @@ test("a refused change writes nothing", async ({ launch, home }) => {
   );
   expect(blocked).not.toBeNull();
   expect(readFileSync(join(home, ".agents", "settings.json"), "utf8")).toBe("{ broken");
+  await app.quit();
+});
+
+test("INT-01: manage both MCP transports independently in global and project files", async ({ launch, home }) => {
+  seed(home);
+  const project = join(home, "repo");
+  mkdirSync(project);
+  const app = await start(launch, home);
+  for (const scope of ["global", "project"]) {
+    const here = scope === "project";
+    const path = here ? join(project, ".mcp.json") : join(home, ".agents", "mcp.json");
+    for (const transport of ["stdio", "http"]) {
+      const name = scope + "-" + transport;
+      const input = {
+        project,
+        scope,
+        name,
+        transport,
+        command: transport === "stdio" ? "node" : "",
+        args: [],
+        env: [],
+        cwd: "",
+        url: transport === "http" ? "https://example.invalid/a" : null,
+        headers: [],
+        enabled: true,
+      };
+      const read = () => JSON.parse(readFileSync(path, "utf8")).mcpServers[name];
+      await invoke(app.page, "tool_settings_mcp_save", { input: { ...input, original: null } });
+      expect(read()).toMatchObject(transport === "http" ? { url: input.url } : { command: "node" });
+      const change = transport === "http" ? { url: "https://example.invalid/b" } : { command: "bun" };
+      await invoke(app.page, "tool_settings_mcp_save", { input: { ...input, original: { scope, name }, ...change } });
+      expect(read()).toMatchObject(change);
+      for (const enabled of [false, true]) {
+        await invoke(app.page, "tool_settings_mcp_set_enabled", { project, name, enabled, here });
+        const data = (await invoke(app.page, "tool_settings_view", { project })) as {
+          mcp: { servers: { name: string; project_off: boolean; disabled: boolean }[] };
+        };
+        expect(data.mcp.servers.find((s) => s.name === name)).toMatchObject(
+          here ? { project_off: !enabled } : { disabled: !enabled },
+        );
+      }
+      await invoke(app.page, "tool_settings_mcp_remove", { project, scope, name });
+      expect(read()).toBeUndefined();
+    }
+  }
+  expect(Object.keys(mcp(home).mcpServers).sort()).toEqual(["docs", "local"]);
   await app.quit();
 });

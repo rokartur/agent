@@ -1,0 +1,369 @@
+import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { browserSettings, nativePages } from "./browser-helpers";
+import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
+import { test, expect } from "./serve-fixture";
+
+test("EVT-01 EVT-03 streaming Markdown, a thinking preview, refusal and activity errors", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  writeFileSync(join(shared.cwd, "orchard.ts"), "const fruit = 42;");
+  const release = shared.model.pause({
+    thought: "Plan first\nCheck second\nPrivate third",
+    text: "[Orchard](./orchard.ts)\n\n| Fruit | Count |\n| --- | --- |\n| Pear | 42 |\n\n\x60\x60\x60ts\nconst fruit = 42;\n\x60\x60\x60\n\n",
+    afterWait: "Final fruit count.",
+  });
+  const reply = replies(page).last();
+  try {
+    await submit(page, "Count fruit.");
+    await expect(reply.getByRole("table")).toContainText("Pear");
+    await expect(reply.getByText("Orchard", { exact: true })).toBeVisible();
+    await expect(reply.locator("pre span").first()).toBeVisible();
+    await expect(reply).not.toContainText("Final fruit count");
+    const thought = chat(page).locator('[data-row="thought"]');
+    await expect(thought).toContainText("Check second");
+    await expect(thought).not.toContainText("Private third");
+    await thought.getByRole("button", { name: "Thinking" }).click();
+    await expect(thought).toContainText("Private third");
+  } finally {
+    release();
+  }
+  await expect(reply).toContainText("Final fruit count.");
+  shared.model.replies.push({ text: "Refused.", refusal: true });
+  await submit(page, "Decline this turn.");
+  await expect(chat(page).locator('[data-row="note"]').last()).toContainText("* agent: Stopped: the model refused");
+  await expect(chat(page)).toContainText("Rewind (Esc Esc)");
+  shared.model.replies.push({ error: "Fixture provider error 218." });
+  await submit(page, "Check errors.");
+  await expect(chat(page).getByRole("alert", { name: "Activity" })).toContainText("Fixture provider error 218");
+});
+
+for (const floating of [true, false])
+  test(`EVT-02 EVT-09 WEB-12 Page opens in the typing window (${floating ? "floating" : "panel"}) and shows progress until submit`, async ({
+    shared,
+  }) => {
+    // Use loopback even on a developer Mac with the Tailscale app installed.
+    writeFileSync(join(shared.home, "bin", "tailscale"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const { app, page } = await openSource(shared, { trustProject: true });
+    const pages = await nativePages(app.browser);
+    try {
+      if (!floating) {
+        const settings = await browserSettings(page);
+        const toggle = settings.section.getByRole("switch", { name: "Floating browser preview" });
+        await expect(toggle).toBeChecked();
+        await toggle.click();
+        await expect(toggle).not.toBeChecked();
+        await settings.close();
+      }
+      shared.model.replies.push(
+        {
+          tool: {
+            id: "form",
+            name: "Page",
+            input: { title: "Orchard feedback", html: "<p>Ready to pick?</p>", wait: true },
+          },
+        },
+        { text: "Feedback received." },
+      );
+      await submit(page, "Show a feedback form.");
+      const progress = chat(page).locator('[data-tool-progress="form"]');
+      await expect(progress).toContainText(/[1-9]\d*s · waiting for http.*Esc cancels/);
+      const url = (await progress.innerText()).match(/http[^, ]+/)![0];
+      expect(new URL(url).hostname).toBe("127.0.0.1");
+      const served = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      expect(served.status).toBe(200);
+      expect(await served.text()).toContain("<title>Orchard feedback</title>");
+      await expect.poll(() => pages.title(url), { timeout: 10000 }).toBe("Orchard feedback");
+      const preview = page.getByRole("region", { name: "Floating browser preview" });
+      await pages.evaluate(url, 'document.querySelector("textarea").value="Ripe pears"');
+      if (floating) {
+        await expect(preview).toBeVisible();
+        const before = (await preview.boundingBox())!;
+        await preview.getByRole("button", { name: "Move preview left" }).click();
+        await expect.poll(async () => (await preview.boundingBox())?.x).toBeLessThan(before.x);
+        await preview.getByRole("button", { name: "Expand preview" }).click();
+        await expect.poll(async () => (await preview.boundingBox())?.width).toBeGreaterThan(before.width);
+        await preview.getByRole("button", { name: "Reduce preview" }).click();
+        await expect.poll(() => pages.evaluate(url, 'document.querySelector("textarea").value')).toBe("Ripe pears");
+      } else {
+        await expect(preview).toHaveCount(0);
+        await expect(page.getByTestId("browser")).toBeVisible();
+      }
+      await pages.evaluate(url, 'document.querySelector("form").requestSubmit()');
+      await expect(replies(page).last()).toContainText("Feedback received.");
+      expect(JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Ripe pears");
+      await expect(progress).toHaveCount(0);
+      if (floating) {
+        await preview.getByRole("button", { name: "Close floating preview" }).click();
+        await expect(preview).toHaveCount(0);
+      }
+    } finally {
+      await pages.close();
+    }
+  });
+
+test("EVT-02 Code nests its tools and keeps success and failure details", async ({ shared }) => {
+  const settings = join(shared.home, ".agents", "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), code_mode: true, expand_tools: true }),
+  );
+  writeFileSync(join(shared.cwd, "pear.txt"), "Ripe pear 654");
+  const { app, page, id } = await openSource(shared, { trustProject: true });
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "batch",
+        name: "Code",
+        input: {
+          code: 'await tool("Read",{file_path:"pear.txt"});return await tool("Read",{file_path:"missing.txt"});',
+        },
+      },
+    },
+    { text: "Read complete." },
+  );
+  await submit(page, "Read two files.");
+  await expect(replies(page).last()).toContainText("Read complete.");
+  const children = chat(page).locator('[data-script="batch"]');
+  await expect(children).toHaveCount(2);
+  await expect(children.first()).toContainText("Ripe pear 654");
+  await expect(children.last().getByRole("button").first()).toHaveClass(/text-danger/);
+  await expect(children.last()).toContainText("missing.txt");
+  await app.quit();
+  await shared.stopServer();
+  const reopened = await shared.open();
+  await expect(chat(reopened.page)).toHaveAttribute("data-thread", id);
+  shared.model.replies.push({ text: "Checked the transcript." });
+  await submit(reopened.page, "Check the transcript.");
+  await expect(replies(reopened.page).last()).toContainText("Checked the transcript.");
+  await expect(chat(reopened.page).getByRole("button", { name: /^Code / })).toHaveCount(1);
+  await expect(chat(reopened.page).locator("[data-tool-progress], [data-script]")).toHaveCount(0);
+});
+
+test("EVT-07 a Bash result is folded by sender and returns to the model", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const runner = process.execPath.replaceAll("\\", "/").replaceAll("'", "'\\''");
+  const command = `'${runner}' -e 'setTimeout(()=>console.log("Late blossom 719"),1200)'`;
+  shared.model.replies.push(
+    { tool: { id: "bg", name: "Bash", input: { command, run_in_background: true } } },
+    { text: "Job started." },
+    { text: "Job completed." },
+  );
+  await submit(page, "Run the harvest.");
+  await chat(page).getByRole("button", { name: "Allow once" }).click();
+  await expect(replies(page).last()).toContainText("Job completed.", { timeout: 15000 });
+  const sender = chat(page).locator('[data-row="trigger"]').last();
+  await expect(sender.getByRole("button", { name: /^bt-/ })).toHaveAttribute("aria-expanded", "false");
+  await input(page).press("Control+o");
+  await expect(sender).toContainText("Late blossom 719");
+  expect(JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1))).toContain("Late blossom 719");
+});
+
+test("EVT-07 TOOL-18 a one-shot cron wakes the model and shows the job id", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  shared.model.replies.push(
+    { tool: { id: "wake", name: "ScheduleWakeup", input: { delay_seconds: 2, prompt: "Inspect pear tree 243" } } },
+    { text: "Cron received." },
+  );
+  const before = shared.model.requests.length;
+  await submit(page, "Schedule a reminder.");
+  await expect(replies(page).last()).toContainText("Cron received.", { timeout: 15000 });
+  const sender = chat(page).locator('[data-row="trigger"]').last();
+  await expect(sender.getByRole("button", { name: "cr-1" })).toHaveAttribute("aria-expanded", "false");
+  await input(page).press("Control+o");
+  await expect(sender).toContainText("Scheduled task cr-1 is due: Inspect pear tree 243");
+  expect(JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1))).toContain("Inspect pear tree 243");
+  expect(shared.model.requests.length - before).toBe(2);
+});
+
+test("EVT-07 a background agent sends a message and a final result under separate labels", async ({ shared }) => {
+  const { page } = await openSource(shared);
+  const task = "Search orchard 332";
+  let release!: () => void;
+  const wait = new Promise<void>((ready) => {
+    release = ready;
+  });
+  shared.model.scriptChild(
+    task,
+    { wait, tool: { id: "partial", name: "SendMessage", input: { to: "main", message: "Green fruit 837" } } },
+    { text: "Four trees 975." },
+  );
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "agent",
+        name: "Agent",
+        input: { prompt: task, description: "Harvest report", run_in_background: true },
+      },
+    },
+    { text: "Sent scout." },
+    { text: "Scout report." },
+    { text: "Final report." },
+  );
+  try {
+    await submit(page, "Call a scout.");
+    await chat(page).getByRole("button", { name: "Allow once" }).click();
+    await expect(replies(page).last()).toContainText("Sent scout.");
+  } finally {
+    release();
+  }
+  const sender = chat(page).locator('[data-row="trigger"]');
+  await expect(sender.getByRole("button", { name: "sa-1", exact: true })).toHaveAttribute("aria-expanded", "false", {
+    timeout: 15000,
+  });
+  await expect(sender.getByRole("button", { name: "sa-1:message" })).toHaveAttribute("aria-expanded", "false");
+  await input(page).press("Control+o");
+  await expect(sender.first()).toContainText("Green fruit 837");
+  await expect(sender.last()).toContainText("Four trees 975.");
+  await expect.poll(() => JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Four trees 975.");
+  expect(JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Green fruit 837");
+});
+
+test("TOOL-30: a background Code script returns its value once as a message", async ({ shared }) => {
+  const settings = join(shared.home, ".agents", "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(settings, "utf8")),
+      code_mode: true,
+      permission_mode: "ask",
+    }),
+  );
+  const { page } = await openSource(shared, { trustProject: true });
+  await submit(page, "/permissions full-access ");
+  const panel = dialog(page, "/permissions");
+  await panel.getByRole("button", { name: "Allow full access", exact: true }).click();
+  await expect(panel.locator("pre")).toHaveText("Mode set to full access.");
+  await panel.getByRole("button", { name: "Done" }).click();
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "batch",
+        name: "Code",
+        input: {
+          code: 'console.log("counted pears"); return "harvest " + (30 + 7);',
+          run_in_background: true,
+        },
+      },
+    },
+    { text: "Script queued." },
+    { text: "Report received." },
+  );
+  await submit(page, "Run the harvest script in the background.");
+  await expect
+    .poll(() => JSON.stringify(shared.model.requests.at(2)?.messages))
+    .toContain("Started the script in the background");
+  await expect(replies(page).last()).toContainText("Report received.", { timeout: 15000 });
+  const result = chat(page).locator('[data-row="trigger"]');
+  await expect(result).toHaveCount(1);
+  await input(page).press("Control+o");
+  await expect(result).toContainText("counted pears");
+  await expect(result).toContainText("harvest 37");
+});
+
+test("TOOL-28: Video downloads one subtitled clip from loopback and rejects an empty range", async ({ shared }) => {
+  test.skip(process.env.ADE_VIDEO_E2E !== "1" || process.platform === "win32", "Needs ffmpeg, ffprobe and yt-dlp");
+  test.setTimeout(60000);
+  const settings = join(shared.home, ".agents", "settings.json");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), expand_tools: true }));
+  const clip = join(shared.cwd, "fruit.mp4");
+  writeFileSync(join(shared.cwd, "fruit.srt"), "1\n00:00:00,000 --> 00:00:01,900\nOrchard harvest 485.\n");
+  execFileSync(
+    "ffmpeg",
+    [
+      "-loglevel",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=size=320x180:rate=5:duration=2",
+      "-i",
+      "fruit.srt",
+      "-c:s",
+      "mov_text",
+      "-metadata:s:s:0",
+      "language=eng",
+      "-pix_fmt",
+      "yuv420p",
+      clip,
+    ],
+    { cwd: shared.cwd },
+  );
+  const data = readFileSync(clip);
+  const server = createServer((request, response) => {
+    if (request.url !== "/fruit.mp4") {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "video/mp4", "content-length": data.length });
+    response.end(data);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test video port");
+    const { page } = await openSource(shared, { trustProject: true });
+    const add = (name: string) =>
+      symlinkSync(execFileSync("which", [name], { encoding: "utf8" }).trim(), join(shared.home, "bin", name));
+    const read = async (id: string, input: object, approve = false) => {
+      shared.model.replies.push({ tool: { id, name: "Video", input } }, { text: "Finished " + id });
+      await submit(page, "Watch clip " + id);
+      if (approve) await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+      await expect(replies(page).last()).toContainText("Finished " + id, { timeout: 20000 });
+      return JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1));
+    };
+    expect(await read("missing-probe", { source: "fruit.mp4" })).toContain("brew install ffmpeg");
+    add("ffprobe");
+    expect(await read("empty", { source: "fruit.mp4", start: 3 })).toContain("is empty");
+    expect(await read("missing-decoder", { source: "fruit.mp4", frames: 1 })).toContain("brew install ffmpeg");
+    add("ffmpeg");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", "tone.wav"], {
+      cwd: shared.cwd,
+    });
+    const audio = { source: "tone.wav", frames: 0 };
+    expect(await read("missing-model", audio)).toContain("Download it: curl");
+    const models = join(shared.home, ".agents", "models");
+    mkdirSync(models, { recursive: true });
+    for (const name of ["large-v3-turbo-q5_0", "silero-v5.1.2"])
+      writeFileSync(join(models, "ggml-" + name + ".bin"), "fixture");
+    expect(await read("missing-whisper", audio)).toContain("brew install whisper-cpp");
+    add("yt-dlp");
+    const message = await read(
+      "download",
+      { source: "http://127.0.0.1:" + address.port + "/fruit.mp4", frames: 1 },
+      true,
+    );
+    expect(message).toContain("Kept in the video cache");
+    expect(message).toContain("Orchard harvest 485");
+    expect(message).toContain("image/jpeg");
+    await expect(
+      chat(page)
+        .getByRole("button", { name: /^Video / })
+        .last(),
+    ).toBeVisible();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test("TOOL-21: only the listed scoped and plugin skills supply instructions", async ({ shared }) => {
+  for (const dir of ["plugins/ledger/skills/check", "skills/billing/check"]) {
+    const folder = join(shared.home, ".agents", dir);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), `---\ndescription: Check receipts\n---\nRead ${dir} for $ARGUMENTS`);
+  }
+  const { page } = await openSource(shared);
+  for (const skill of ["ledger:check", "billing:check", "help", "missing"]) {
+    shared.model.replies.push({ tool: { id: skill.replace(":", "-"), name: "Skill", input: { skill, args: "June" } } });
+  }
+  shared.model.replies.push({ text: "Receipts reviewed." });
+  await submit(page, "Use both check skills.");
+  await expect(replies(page).last()).toContainText("Receipts reviewed.");
+  const history = JSON.stringify(shared.model.requests.at(-1)?.messages);
+  expect(history).toContain("Read plugins/ledger/skills/check for June");
+  expect(history).toContain("Read skills/billing/check for June");
+  expect(history).toContain("Unknown skill: help");
+  expect(history).toContain("Unknown skill: missing");
+});

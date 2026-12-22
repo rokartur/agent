@@ -3,7 +3,7 @@
 // saved from its menu. The files are made here (a one-colour PNG, a silent WAV, a few bytes for the rest) and stored
 // the way the app stores a prompt's attachments. "Opening" and "saving" go to the folder of ADE_MEDIA_TOOLS, so no
 // other app starts and nothing lands in the real Downloads folder; the sound that plays is silence.
-import { readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
 import { FAKE_VIDEO, blobsOf, fakeTools, png, removeFakeTools, silentWav, storeBlob } from "./media-fixtures";
@@ -157,12 +157,18 @@ test("any attachment is opened or saved from its menu, and a file that could run
 
   // A file with no preview is its name; its menu has no picture to copy. A picture's menu has.
   await attachment("notes.txt").click({ button: "right" });
-  expect(await items("notes.txt")).toEqual(["Copy path", "Open", "Save to Downloads"]);
+  expect(await items("notes.txt")).toEqual(["Copy full path", "Copy relative path", "Open", "Save to Downloads"]);
   await page.keyboard.press("Escape");
   await expect(menu("notes.txt")).toHaveCount(0);
   await expect(prompt.getByRole("button", { name: "Open pixel.png" })).toBeVisible();
   await prompt.getByRole("button", { name: "Open pixel.png" }).click({ button: "right" });
-  expect(await items("pixel.png")).toEqual(["Copy image", "Copy path", "Open", "Save to Downloads"]);
+  expect(await items("pixel.png")).toEqual([
+    "Copy image",
+    "Copy full path",
+    "Copy relative path",
+    "Open",
+    "Save to Downloads",
+  ]);
   await page.keyboard.press("Escape");
   await expect(menu("pixel.png")).toHaveCount(0);
 
@@ -221,6 +227,12 @@ test("the attachment commands serve the store's own files and nothing else", asy
   expect(tools.opened()).toEqual([]);
   expect(tools.downloads()).toEqual([]);
 
+  const large = storeBlob(home, "long.wav", silentWav(1));
+  truncateSync(large, 64 * 1024 * 1024 + 1);
+  await expect(invoke(page, "media_attachment", { path: large })).rejects.toThrow(
+    "This file is too large to play here. Open it in its app instead.",
+  );
+
   // One of its own it reads, opens and copies.
   const text = await page.evaluate(async (path) => {
     type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<ArrayBuffer> } };
@@ -234,4 +246,136 @@ test("the attachment commands serve the store's own files and nothing else", asy
   expect(readFileSync(join(tools.dir, "Downloads", "notes.txt"), "utf8")).toBe("made-up notes\n");
   expect(readFileSync(outside, "utf8")).toBe("not an attachment");
   await quit();
+});
+
+test("CHAT-34: zoom around the pointer, pan with a drag and reset by key", async ({ launch }) => {
+  const home = newHome();
+  const stored = storeBlob(home, "wide.png", png(840, 620, [32, 96, 160]));
+  seedIndex(home, [session(home)]);
+  seedSession(home, "media", records([{ type: "user", text: "Inspect", attachments: [stored] }]));
+  const { page, quit } = await launch(home);
+  await page.getByRole("button", { name: "Open wide.png" }).click();
+  const dialog = page.getByRole("dialog", { name: "wide.png", exact: true });
+  const zoom = dialog.getByRole("toolbar").getByRole("status");
+  const viewport = dialog.getByRole("region", { name: "wide.png, zoomable image" });
+  await expect(viewport).toBeVisible();
+  await viewport.click();
+  await expect(zoom).toHaveText("200%");
+  await viewport.press("Enter");
+  await expect(zoom).toHaveText("100%");
+  await viewport.press("Space");
+  await expect(zoom).toHaveText("200%");
+  await viewport.evaluate((view) => {
+    const rect = view.getBoundingClientRect();
+    view.dispatchEvent(
+      new WheelEvent("wheel", {
+        ctrlKey: true,
+        deltaY: -300,
+        clientX: rect.left + 100,
+        clientY: rect.top + 100,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(zoom).toHaveText("800%");
+  const box = (await viewport.boundingBox())!;
+  const left = () => viewport.evaluate((view) => view.scrollLeft);
+  const old = await left();
+  await page.mouse.move(box.x + 180, box.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 110, box.y + 135, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(left).toBeGreaterThan(old + 50);
+  await expect(zoom).toHaveText("800%");
+  await viewport.press("0");
+  await expect(zoom).toHaveText("100%");
+  await expect.poll(left).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(await quit()).toBe(0);
+});
+
+test("CHAT-34: a stored picture copies pixels and both paths, while a web image copies its URL", async ({ launch }) => {
+  const home = newHome();
+  const stored = storeBlob(home, "pixel.png", png(16, 8, [32, 96, 160]));
+  const url = "https://example.invalid/test.png?x=1&b=2";
+  seedIndex(home, [session(home)]);
+  seedSession(
+    home,
+    "media",
+    records([
+      { type: "user", text: "Look", attachments: [stored] },
+      { type: "turn_start" },
+      { type: "agent_text", text: `![Remote photo](${url})` },
+      { type: "turn_end", stop_reason: "end_turn" },
+    ]),
+  );
+  const { page, quit } = await launch(home);
+  // Keep the machine clipboard intact while checking what the browser would receive.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        async writeText(text: string) {
+          document.body.dataset.textCopy = text;
+        },
+        async write(items: ClipboardItem[]) {
+          const bitmap = await createImageBitmap(await items[0]!.getType("image/png"));
+          document.body.dataset.pixelCopy = bitmap.width + "x" + bitmap.height;
+          bitmap.close();
+        },
+      },
+    });
+  });
+  const image = page.getByRole("button", { name: "Open pixel.png" });
+  const choose = async (label: string) => {
+    await image.click({ button: "right" });
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+    await expect(page.getByRole("menu", { name: "pixel.png attachment", exact: true })).toHaveCount(0);
+  };
+  await choose("Copy full path");
+  await expect(page.locator("body")).toHaveAttribute("data-text-copy", stored);
+  await choose("Copy relative path");
+  await expect(page.locator("body")).toHaveAttribute("data-text-copy", ".agents/app/blobs/fixture/pixel.png");
+  await choose("Copy image");
+  await expect(page.locator("body")).toHaveAttribute("data-pixel-copy", "16x8");
+  await page.locator('[data-slot="markdown-image"] a').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy URL", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-text-copy", url);
+  expect(await quit()).toBe(0);
+});
+
+test("CHAT-34: deleting the final file chip removes only its attachment and keeps the image strip", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home);
+  const chat = page.getByTestId("chat");
+  const field = chat.getByRole("textbox", { name: "Message", exact: true });
+  await field.fill("@notes.md ");
+  await chat.locator('input[type="file"]').setInputFiles([
+    { name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("one") },
+    { name: "keep.png", mimeType: "image/png", buffer: png(8, 8, [1, 2, 3]) },
+  ]);
+  const strip = chat.locator('[data-slot="attachment"][data-state="done"]');
+  await expect(strip).toHaveCount(2);
+  await field.fill("");
+  await expect(strip).toHaveCount(2);
+  await chat.getByRole("button", { name: "Add files and more" }).click();
+  await expect(page.getByRole("menuitem", { name: "Mention keep.png" })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Mention notes.md" }).click();
+  const remove = chat.getByRole("button", { name: "Remove file notes.md", exact: true });
+  await expect(remove).toBeVisible();
+  const mention = await field.inputValue();
+  await field.fill(mention + mention);
+  await field.fill(mention);
+  await expect(strip).toHaveCount(2);
+  await remove.click();
+  await expect(strip).toHaveCount(1);
+  await expect(strip).toContainText("keep.png");
+  await expect(strip.locator("img")).toBeVisible();
+  await expect(field).toHaveValue("");
+  expect(await quit()).toBe(0);
 });

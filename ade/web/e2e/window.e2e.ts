@@ -12,9 +12,11 @@ import {
   readIndex,
   readSession,
   seedIndex,
+  seedSession,
   test,
   withPopup,
 } from "./app";
+import { memoryClipboard } from "./desktop-fixtures";
 import type { Page } from "@playwright/test";
 
 function windowRepo(home: string) {
@@ -178,6 +180,16 @@ test("WIN-58: the thread.popout binding and sidebar return a thread even after d
   );
   const app = await launch(home);
   const page = app.page;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await page.keyboard.press("ControlOrMeta+Shift+KeyU");
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette).toBeVisible();
+  await page.keyboard.type("Pop out into window");
+  await expect(palette.getByText("Pop out into window", { exact: true })).toHaveCount(0);
+  await palette.getByRole("button", { name: "Close command palette" }).click();
+  await expect(palette).toBeHidden();
+  expect(await pageTargets(app.port)).toHaveLength(1);
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
   await enableThreadWindows(page);
   await page.keyboard.press("ControlOrMeta+Shift+KeyU");
@@ -438,7 +450,7 @@ ask();
   };
   const find = async (target: Page, needle: string) => {
     await target.locator("[data-terminal]").click();
-    await target.keyboard.press("ControlOrMeta+f");
+    await target.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+Shift+f");
     const field = target.getByRole("textbox", { name: "Find in terminal" });
     await field.fill(needle);
     await expect(target.getByRole("search")).toContainText("1 of 1");
@@ -515,7 +527,7 @@ test("closing the terminal never submits an unfinished shell command", async ({ 
   const terminal = app.page.locator("[data-terminal]");
   await terminal.click();
   await app.page.keyboard.type("echo $$ > child.pid\necho unfinished > unintended.txt");
-  await app.page.keyboard.press("ControlOrMeta+f");
+  await app.page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+Shift+f");
   const field = app.page.getByRole("textbox", { name: "Find in terminal" });
   await field.fill("unintended.txt");
   await expect(app.page.getByRole("search")).toContainText("1 of 1");
@@ -668,7 +680,7 @@ test("mod+f in a terminal finds in its output and Escape gives the keys back", a
   await app.page.locator("[data-terminal]").click();
   // The typed command holds no "needle", so only the output matches.
   await app.page.keyboard.type("printf 'n%sle\\nn%sle\\n' eed eed\n");
-  await app.page.keyboard.press("ControlOrMeta+f");
+  await app.page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+Shift+f");
   const field = app.page.getByRole("textbox", { name: "Find in terminal" });
   await field.fill("needle");
   await expect(app.page.getByRole("search")).toContainText(/\d of 2/);
@@ -956,5 +968,396 @@ test("WIN-46, WIN-52: mod+w stays in a terminal and disabling confirmation lets 
   await page.getByRole("menuitem", { name: "Close", exact: true }).click();
   await expect(tab).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Close this terminal?" })).toHaveCount(0);
+  await app.quit();
+});
+
+test("WIN-59 returning a chat keeps its terminal process and working directory", async ({ launch }) => {
+  test.skip(process.platform === "win32", "The terminal prints its POSIX process ID.");
+  const home = newHome();
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "first", "First", 1)]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const { page } = app;
+  await enableThreadWindows(page);
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await page.getByRole("button", { name: "New terminal" }).click();
+  const record = async (name: string) => {
+    const file = join(cwd, name);
+    await page.locator("[data-terminal]").click();
+    await page.keyboard.type(`echo $$ > ${name}\n`);
+    const value = () => (existsSync(file) ? readFileSync(file, "utf8").trim() : "");
+    await expect.poll(value).toMatch(/^\d+$/);
+    return value();
+  };
+  const pid = await record("before.pid");
+  await page.locator('[data-tab="chat"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pop out" }).click();
+  const id = await poppedTab(app.port, "chat", 2);
+  await withPopup(
+    app.port,
+    id,
+    async (popup) => {
+      await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+      expect(await record("during.pid")).toBe(pid);
+      await popup.getByRole("button", { name: "Return to main window", exact: true }).click();
+    },
+    false,
+  );
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  expect(await record("after.pid")).toBe(pid);
+  await app.quit();
+});
+
+test("WIN-56: GPUI center and all three docks survive a change of active tab and a restart", async ({ launch }) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  const dock = {
+    ...gpuiLayout.dock,
+    left_dock: { panel: tabs(0, [panel("Files")]), placement: "Left", size: 180, open: true },
+    right_dock: { panel: tabs(0, [panel("Diff")]), placement: "Right", size: 300, open: true },
+    bottom_dock: {
+      panel: tabs(0, [panel("Overview"), panel("Lane", { session: "third" })]),
+      placement: "Bottom",
+      size: 240,
+      open: true,
+    },
+  };
+  seedIndex(home, [
+    session(cwd, "first", "First", 3),
+    session(cwd, "second", "Second", 2),
+    session(cwd, "third", "Third", 1),
+    { kind: "layout", dock },
+  ]);
+  for (const pass of [1, 2]) {
+    const { page, quit } = await launch(home);
+    const lane = page.locator('[data-tab="lane:third"]');
+    await expect(lane).toBeVisible();
+    expect(await inDock(page, "lane:second")).toBeNull();
+    expect(await inDock(page, "files")).toBe("left");
+    expect(await inDock(page, "diff")).toBe("right");
+    expect(await inDock(page, "overview")).toBe("bottom");
+    expect(await inDock(page, "lane:third")).toBe("bottom");
+    if (pass === 1) await lane.click();
+    await expect(lane).toHaveAttribute("aria-selected", "true");
+    await expect
+      .poll(() => lastLayout(home))
+      .toMatchObject({
+        version: 2,
+        layout: { bottom: { node: { active: 1 } }, left: { open: true }, right: { open: true } },
+      });
+    await quit();
+  }
+});
+
+function laneStore(grouped = false) {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  const rows = ["first", "second", "third"].map((id, i) => ({
+    ...session(cwd, id, id.toUpperCase(), 3 - i),
+    command: [process.env.ADE_APP!, "--fake-agent"],
+  }));
+  const dock = structuredClone(gpuiLayout.dock);
+  dock.right_dock.open = false;
+  if (grouped)
+    dock.center.children[1] = tabs(0, [panel("Lane", { session: "second" }), panel("Lane", { session: "third" })]);
+  else dock.center.children.pop();
+  seedIndex(home, [...rows, { kind: "layout", dock }]);
+  for (const { id } of rows)
+    seedSession(home, id, [{ seq: 0, at: 1, event: { type: "user", text: "Stored " + id, attachments: [] } }]);
+  return home;
+}
+
+const laneMessage = (page: Page, id: string) =>
+  page.getByTestId(id === "first" ? "chat" : "lane-" + id).getByRole("textbox", { name: "Message", exact: true });
+
+test("WIN-62/63/64: sidebar opens one lane, refocuses either composer and keeps the draft after restart and close", async ({
+  launch,
+}) => {
+  const home = laneStore();
+  const app = await launch(home);
+  const { page } = app;
+  const first = laneMessage(page, "first");
+  const second = laneMessage(page, "second");
+  await first.fill("main draft");
+  await page.locator('[data-session="second"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open in new lane" }).click();
+  await expect(page.getByTestId("lane-second")).toContainText("Stored second");
+  await expect(page.getByTestId("chat")).toContainText("Stored first");
+  await expect(page.locator('[data-tab="lane:second"]')).toHaveText("SECOND");
+  await expect(page.getByRole("button", { name: "Thread actions for FIRST" })).toBeVisible();
+  const chat = (await page.getByTestId("chat").boundingBox())!;
+  expect((await page.getByTestId("lane-second").boundingBox())!.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1);
+  await second.fill("own draft");
+  for (const id of ["first", "second"]) {
+    await page.locator('[data-session="' + id + '"]').press("ControlOrMeta+Enter");
+    await expect(laneMessage(page, id)).toBeFocused();
+    await expect(page.locator('[data-tab^="lane:"]')).toHaveCount(1);
+  }
+  await expect(first).toHaveValue("main draft");
+  await expect.poll(() => readIndex(home).findLast((item) => item.id === "second")?.draft).toBe("own draft");
+  // The fixture quits via IPC, bypassing the keyboard shortcut's layout flush.
+  await expect
+    .poll(() => lastLayout(home))
+    .toMatchObject({
+      version: 2,
+      layout: {
+        center: {
+          children: expect.arrayContaining([expect.objectContaining({ tabs: [{ kind: "lane", session: "second" }] })]),
+        },
+      },
+    });
+  await app.quit();
+  const next = await launch(home);
+  await expect(laneMessage(next.page, "second")).toHaveValue("own draft");
+  const lane = laneMessage(next.page, "second");
+  await lane.fill("last edit");
+  await lane.press("ControlOrMeta+w");
+  await expect(next.page.getByTestId("lane-second")).toHaveCount(0);
+  await next.page.locator('[data-session="second"]').click();
+  await expect(next.page.getByTestId("chat")).toHaveAttribute("data-thread", "second");
+  await expect(next.page.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
+    "last edit",
+  );
+  await next.quit();
+});
+
+test("WIN-66: a lane can copy its ID, close peers and close itself without stopping a running turn", async ({
+  launch,
+}) => {
+  const home = laneStore(true);
+  const app = await launch(home);
+  const { page } = app;
+  const copied = await memoryClipboard(page);
+  const tab = page.locator('[data-tab="lane:second"]');
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  for (const name of ["New session", "New terminal", "Files", "Browser"])
+    await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy session ID" }).click();
+  await expect.poll(copied).toEqual(["second"]);
+  await expect(page.getByRole("menuitem", { name: "Copy session ID" })).toHaveCount(0);
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Close others" }).click();
+  await expect(page.locator('[data-tab="lane:third"]')).toHaveCount(0);
+  const message = laneMessage(page, "second");
+  await message.fill("hold");
+  await message.press("Enter");
+  await expect(page.getByTestId("lane-second").getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await message.press("ControlOrMeta+w");
+  await expect(tab).toHaveCount(0);
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await page.keyboard.press("ControlOrMeta+Shift+t");
+  await page.getByTestId("lane-second").getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByTestId("lane-second").getByRole("button", { name: "Send message" })).toBeVisible();
+  await app.quit();
+});
+
+test("WIN-65: send next and send new use the lane, leaving the main conversation in place", async ({ launch }) => {
+  const home = laneStore();
+  const { page, quit } = await launch(home);
+  await page.locator('[data-session="second"]').press("ControlOrMeta+Enter");
+  for (const [id, key] of [
+    ["second", "ControlOrMeta+Enter"],
+    ["third", "ControlOrMeta+Alt+Enter"],
+  ] as const) {
+    const field = laneMessage(page, id);
+    await field.fill("Work on " + id);
+    await field.press(key);
+    await expect(field).toHaveCount(0);
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+    await expect(page.locator('[data-tab^="lane:"]')).toHaveCount(1);
+    await expect
+      .poll(() => readSession(home, id).some((entry) => JSON.stringify(entry).includes("Work on " + id)))
+      .toBe(true);
+  }
+  const fresh = page.locator('[data-testid^="lane-"]');
+  await expect(fresh).toBeVisible();
+  expect(["first", "second", "third"]).not.toContain(await fresh.getAttribute("data-thread"));
+  await quit();
+});
+
+test("WIN-62: Review follows the focused lane and chat without replacing either thread", async ({ launch }) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  const rows = ["first", "second"].map((id, i) => {
+    const dir = join(cwd, id);
+    mkdirSync(dir);
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir });
+    git("init", "-q", "-b", "main");
+    const file = join(dir, id + ".txt");
+    writeFileSync(file, "initial\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    writeFileSync(file, "modified\n");
+    return { ...session(dir, id, id, 2 - i), command: [process.env.ADE_APP!, "--fake-agent"] };
+  });
+  seedIndex(home, [...rows, gpuiLayout]);
+  const { page, quit } = await launch(home);
+  for (const id of ["second", "first"]) {
+    await laneMessage(page, id).focus();
+    const headers = page.getByTestId("diff").locator("[data-slot=diff-review-file-header]");
+    await expect(headers).toHaveText([new RegExp(id + "\\.txt")]);
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+    await expect(page.getByTestId("lane-second")).toBeVisible();
+  }
+  await quit();
+});
+
+test("WIN-65: a pristine lane draft goes into the new worktree while chat stays put", async ({ launch }) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "initial"], {
+    cwd,
+  });
+  const dock = structuredClone(gpuiLayout.dock);
+  dock.right_dock.open = false;
+  seedIndex(home, [
+    ...["first", "second"].map((id, i) => ({
+      ...session(cwd, id, id, 2 - i),
+      command: [process.env.ADE_APP!, "--fake-agent"],
+    })),
+    { kind: "layout", dock },
+  ]);
+  const { page, quit } = await launch(home);
+  const lane = page.getByTestId("lane-second");
+  await laneMessage(page, "second").fill("lane work");
+  await lane.getByRole("button", { name: /^Choose workspace, / }).click();
+  const dialog = page.getByRole("dialog", { name: "New session workspace" });
+  await dialog.getByRole("radio", { name: "New worktree", exact: true }).click();
+  await dialog.getByRole("button", { name: "Create session", exact: true }).click();
+  await expect(lane).toHaveCount(0);
+  const next = page.locator('[data-testid^="lane-"]');
+  await expect(next).toBeVisible();
+  const id = (await next.getAttribute("data-thread"))!;
+  const record = () => readIndex(home).findLast((row) => row.id === id && row.kind === undefined);
+  await expect.poll(() => record()?.setup_status).toBe("ready");
+  const dir = String(record()?.cwd);
+  expect(dir).not.toBe(cwd);
+  expect(existsSync(join(dir, ".git"))).toBe(true);
+  await expect(laneMessage(page, id)).toHaveValue("lane work");
+  await laneMessage(page, id).press("Enter");
+  await expect
+    .poll(() => readSession(home, id).some((entry) => JSON.stringify(entry).includes("lane work")))
+    .toBe(true);
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await quit();
+});
+
+test("WIN-65: settings from another window reach the open lane thread and composer", async ({ launch }) => {
+  const { page, quit } = await launch(laneStore(true));
+  const lane = page.getByTestId("lane-second");
+  const user = lane.getByText("Stored second", { exact: true });
+  const field = laneMessage(page, "second");
+  await field.fill("unsent");
+  const size = () => user.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const initial = await size();
+  const pick = lane.getByRole("button", { name: /^Choose workspace, / });
+  await expect(pick).toBeHidden();
+  await page.evaluate(() => {
+    const key = "agent.appearance.v1";
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        settings: { fontSizeInterface: 19, persistComposerContextStrip: true },
+        themes: [],
+      }),
+    );
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await expect.poll(size).toBeGreaterThan(initial);
+  await expect(pick).toBeVisible();
+  await expect(field).toHaveValue("unsent");
+  await quit();
+});
+
+test("WIN-66: the lane plus menu opens a terminal owned by that lane", async ({ launch }) => {
+  const { page, quit } = await launch(laneStore(true));
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New terminal", exact: true }).click();
+  await expect(page.locator('[data-tab^="terminal:second-"]')).toBeVisible();
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await quit();
+});
+
+test("WIN-58: a thread popup has independent details and review panes, and its own terminal comes home", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cwd = windowRepo(home);
+  seedIndex(home, [session(cwd, "first", "First", 1)]);
+  const app = await launch(home, process.platform === "win32" ? {} : { SHELL: "/bin/sh" });
+  const { page } = app;
+  const row = page.locator('[data-session="first"]');
+  await enableThreadWindows(page);
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Pop out into window" }).click();
+  const target = await poppedTab(app.port, "chat", 2);
+  const record = async (window: Page, name: string) => {
+    await window.locator("[data-terminal]").click();
+    await window.keyboard.type("echo $$ > " + name + "\n");
+    const file = join(cwd, name);
+    const value = () => (existsSync(file) ? readFileSync(file, "utf8").trim() : "");
+    await expect.poll(value).toMatch(/^\d+$/);
+    return value();
+  };
+  let pid: string | undefined;
+  await withPopup(
+    app.port,
+    target,
+    async (popup) => {
+      await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+      await popup.getByRole("button", { name: "Toggle thread details panel" }).click();
+      await expect(popup.getByRole("region", { name: "Thread details" })).toBeVisible();
+      await popup.keyboard.press("Escape");
+      await expect(popup.getByRole("region", { name: "Thread details" })).toHaveCount(0);
+      await popup.getByRole("button", { name: "Toggle right panel" }).click();
+      const panel = popup.getByRole("complementary", { name: "Workspace panel" });
+      await expect(panel.getByTestId("diff")).toBeVisible();
+      await panel.getByRole("button", { name: "Files", exact: true }).click();
+      await expect(panel.getByTestId("files")).toBeVisible();
+      await panel.getByRole("button", { name: "Overview", exact: true }).click();
+      await expect(panel.getByTestId("overview")).toContainText("First");
+      await popup.getByRole("button", { name: "Toggle right panel" }).click();
+      await popup.getByRole("button", { name: "Toggle terminal" }).click();
+      await expect(popup.locator("[data-terminal] textarea")).toBeFocused();
+      if (process.platform !== "win32") pid = await record(popup, "popup-shell.pid");
+      await popup.keyboard.press("ControlOrMeta+j");
+      await expect(popup.locator("[data-terminal]")).toBeHidden();
+      await popup.keyboard.press("ControlOrMeta+j");
+      await expect(popup.locator("[data-terminal] textarea")).toBeFocused();
+      if (pid) expect(await record(popup, "restored-shell.pid")).toBe(pid);
+      await expect(page.locator("[data-terminal]")).toHaveCount(0);
+      await popup.getByRole("button", { name: "Return to main window", exact: true }).click();
+    },
+    false,
+  );
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
+  await expect(page.locator("[data-terminal]")).toBeVisible();
+  if (pid) expect(await record(page, "returned-shell.pid")).toBe(pid);
+  await app.quit();
+});
+
+test("BAR-63 the chat tab and a second lane preview their own replies", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "first", "First", 2), session(home, "second", "Second", 1), gpuiLayout]);
+  for (const id of ["first", "second"]) {
+    seedSession(home, id, [{ seq: 1, at: 1, event: { type: "agent_text", text: "Reply in " + id } }]);
+  }
+  const app = await launch(home);
+  const { page } = app;
+  for (const [tab, id] of [
+    ["chat", "first"],
+    ["lane:second", "second"],
+  ]) {
+    const title = page.locator(`[data-tab="${tab}"] span.truncate`);
+    await expect(title).toBeVisible();
+    await title.hover();
+    await expect(page.locator(`[data-card="${id}"]`)).toContainText("Reply in " + id);
+    await page.mouse.move(1, 1);
+    await expect(page.locator("[data-card]")).toHaveCount(0);
+  }
   await app.quit();
 });

@@ -119,14 +119,39 @@ test("New session in a project's menu makes a session in its folder and shows it
   await app.quit();
 });
 
-test("New session in a worktree runs the approved setup script in a worktree of its own", async ({ launch }) => {
+test("BAR-67 missing folders use the row title even for unopened untitled sessions", async ({ launch }) => {
+  const home = newHome();
+  const gone = join(home, "gone");
+  seedIndex(home, [
+    session(gone, "missing", 1, { title: "" }),
+    session(gone, "named", 2, { title: "Earlier work" }),
+    session(gone, "archived", 3, { archived: true }),
+    session(home, "current", 4),
+  ]);
+  const app = await launch(home);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "current");
+  const notices = app.page.locator(".sb-notice");
+  await expect(notices).toHaveCount(2);
+  for (const id of ["missing", "named"]) {
+    const title = app.page.locator(`[data-session="${id}"] .sb-title`);
+    await expect(title).toHaveText(id === "missing" ? "New session" : "Earlier work");
+    await expect(
+      notices.filter({ hasText: (await title.innerText()) + ": Folder " + gone + " is missing" }),
+    ).toBeVisible();
+  }
+  await app.quit();
+});
+
+test("BAR-67 New session in a worktree runs the approved setup script in a worktree of its own", async ({ launch }) => {
   const home = newHome();
   const repo = join(home, "repo");
   mkdirSync(repo);
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: repo });
   git("init", "-q", "-b", "main");
-  writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: "echo made > made.txt" } }));
+  const script =
+    'for i in 1 2 3 4 5 6 7 8 9 10 11 12; do test -f "$HOME/release-setup" && break; sleep 1; done; echo made > made.txt';
+  writeFileSync(join(repo, "agent.json"), JSON.stringify({ scripts: { setup: script } }));
   git("add", ".");
   git("commit", "-q", "-m", "init");
   seedIndex(home, [session(home, "a", 1, { cwd: repo })]);
@@ -155,6 +180,20 @@ test("New session in a worktree runs the approved setup script in a worktree of 
   await ask();
   await setup.getByRole("button", { name: "Run setup" }).click();
   await expect(chat).not.toHaveAttribute("data-thread", skipped!);
+  const notices = app.page.locator(".sb-notice");
+  const row = app.page.locator(`[data-session="${await chat.getAttribute("data-thread")}"]`);
+  try {
+    await expect(notices).toContainText(["Running the setup script"]);
+    // Compact project rows omit the metadata line. Check the step on the full card too.
+    await sidebarSwitch(app.page, "Sort by attention");
+    await expect(row.locator(".sb-state")).toHaveText("Running the setup script");
+    await expect(notices.first()).toHaveText(
+      (await row.locator(".sb-title").innerText()) + ": Running the setup script",
+    );
+  } finally {
+    writeFileSync(join(home, "release-setup"), "");
+  }
+  await expect(notices).toHaveCount(0);
   await expect(chat.getByText(/Worktree ready on /)).toBeVisible({ timeout: 30_000 });
   const made = readIndex(home).find(
     (record) => record.kind === undefined && record.id !== "a" && record.id !== skipped,

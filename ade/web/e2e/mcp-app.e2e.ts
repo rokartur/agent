@@ -12,7 +12,7 @@ const records = (events: unknown[]) => events.map((event, seq) => ({ seq, at: 1_
 // The app speaks the MCP Apps protocol by hand, as the SDK would, and writes what it learns into its page.
 const APP = `<!doctype html><html><body>
 <p id="state">starting</p><pre id="input"></pre><pre id="result"></pre><pre id="probes"></pre>
-<button id="send">Send</button><button id="full">Full</button>
+<button id="link">Link</button><button id="send">Send</button><button id="full">Full</button>
 <script>
   let next = 1;
   const waiting = new Map();
@@ -60,6 +60,8 @@ const APP = `<!doctype html><html><body>
       link: await ask("ui/open-link", { url: "http://127.0.0.1:9/" }).then(() => "opened", (error) => error.message),
     }));
   })();
+  document.getElementById("link").onclick = () =>
+    ask("ui/open-link", { url: "https://example.com/demo" }).catch((error) => show("state", "link: " + error.message));
   document.getElementById("send").onclick = () =>
     ask("ui/message", { role: "user", content: [{ type: "text", text: "Hello from the app" }] }).then(
       () => show("state", "sent"),
@@ -89,7 +91,7 @@ function frameRequest(src: string) {
   });
 }
 
-test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks before it speaks", async ({ launch }) => {
+function seedApp(html: string) {
   const home = browserHome();
   seedIndex(home, [{ id: "m", title: "MCP", cwd: home, command: [process.env.ADE_APP!, "--fake-agent"], updated: 1 }]);
   seedSession(
@@ -110,7 +112,7 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
             type: "content",
             content: {
               type: "resource",
-              resource: { uri: "ui://demo/app", mimeType: "text/html;profile=mcp-app", text: APP },
+              resource: { uri: "ui://demo/app", mimeType: "text/html;profile=mcp-app", text: html },
             },
           },
           { type: "content", content: { type: "text", text: "Sunny" } },
@@ -120,6 +122,28 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       { type: "turn_end", stop_reason: "end_turn", tokens: { input: 1, output: 1, cached: 0, total: 2 } },
     ]),
   );
+  return home;
+}
+
+test("CHAT-91: a page above 5 MB is refused before a frame is created", async ({ launch }) => {
+  const home = seedApp("x".repeat(5 * 1024 * 1024 + 1));
+  try {
+    const app = await launch(home);
+    try {
+      await expect(
+        app.page.getByText("This app's page is larger than 5 MB, so Agent does not show it.", { exact: true }),
+      ).toBeVisible();
+      await expect(app.page.locator('iframe[title="demo app"]')).toHaveCount(0);
+    } finally {
+      await app.quit();
+    }
+  } finally {
+    removeHome(home);
+  }
+});
+
+test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks before it speaks", async ({ launch }) => {
+  const home = seedApp(APP);
   try {
     const app = await launch(home);
     try {
@@ -153,6 +177,12 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       expect(probes.link).toBe("Links open only from a click in the app.");
 
       // MCP-04: a message waits for the user, who may decline it or take it.
+      await inside.locator("#link").click();
+      const confirmation = app.page.getByRole("dialog", { name: "Open this link from demo?" });
+      await expect(confirmation).toContainText("https://example.com/demo");
+      await confirmation.getByRole("button", { name: "Don't open" }).click();
+      await expect(inside.locator("#state")).toHaveText("link: Declined by the user.");
+
       await inside.locator("#send").click();
       const question = app.page.getByRole("dialog", { name: "Send this message from demo?" });
       await expect(question).toContainText("Hello from the app");
@@ -169,6 +199,10 @@ test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks befo
       await inside.locator("#full").click();
       await expect(inside.locator("#state")).toHaveText("mode fullscreen");
       const full = app.page.getByRole("dialog", { name: "demo · show" });
+      await expect(full).toBeVisible();
+      await app.page.keyboard.press("Escape");
+      await expect(full).toHaveCount(0);
+      await inside.locator("#full").click();
       await expect(full).toBeVisible();
       await full.getByRole("button", { name: "Exit full screen" }).click();
       await expect(full).toHaveCount(0);

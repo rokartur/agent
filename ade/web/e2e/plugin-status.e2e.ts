@@ -207,7 +207,7 @@ test("PLG-09 renders live plugin status, labels and a private row without retain
   await expect(row).toContainText("[secret]");
   await expect(panel).not.toContainText("no-output-value");
   await capture(page, "plg-09-panel");
-  await row.click();
+  await row.press("Enter");
   await expect(panel).toHaveCount(0);
   const receipt = dialog(page, "/plugins");
   await expect(receipt).toContainText("Selection sent.");

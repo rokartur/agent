@@ -18,6 +18,7 @@ const AGENT = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
 const [mode, dir] = process.argv.slice(2);
+const retry = fs.existsSync(path.join(dir, "retry"));
 const note = (line) => fs.appendFileSync(path.join(dir, mode + ".log"), line + "\n");
 if (mode === "broken") {
   note("started");
@@ -34,6 +35,12 @@ const released = () =>
 async function prompt(id, { sessionId, prompt }) {
   const own = prompt.filter((block) => block.type === "text" && !(block._meta && block._meta.adeContext));
   note(own.map((block) => block.text).join(" "));
+  if (retry && fs.existsSync(path.join(dir,"answered"))) {
+    update(sessionId,{sessionUpdate:"usage_update",used:1,size:200000,_meta:{"_claude/rateLimit":{status:"allowed",unifiedWindows:{five_hour:{utilization:0.1}}}}});
+    update(sessionId,{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Recovered."}});
+    return send({id,result:{stopReason:"end_turn"}});
+  }
+  if(retry) fs.writeFileSync(path.join(dir,"answered"),"");
   if (mode === "spare") {
     const content = { type: "text", text: "Done on the spare agent." };
     update(sessionId, { sessionUpdate: "agent_message_chunk", content });
@@ -42,7 +49,8 @@ async function prompt(id, { sessionId, prompt }) {
   const call = mode === "acts" ? { kind: "execute", title: "Run make" } : { kind: "read", title: "Read README.md" };
   update(sessionId, { sessionUpdate: "tool_call", toolCallId: "call-1", status: "completed", ...call });
   await released();
-  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  const seconds=retry?Number(fs.readFileSync(path.join(dir,"retry"),"utf8")):3600;
+  const resetsAt = seconds ? Math.floor(Date.now() / 1000) + seconds : 0;
   const rateLimit = { status: "rejected", unifiedWindows: { five_hour: { utilization: 1, resetsAt } } };
   const _meta = { "_claude/rateLimit": rateLimit };
   update(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 200000, _meta });
@@ -54,9 +62,9 @@ function handle(message) {
   if (message.method === undefined || message.id === undefined) return;
   if (message.method === "initialize") {
     const agentInfo = { name: "limit-agent", version: "1" };
-    return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: {}, agentInfo } });
+    return send({ id: message.id, result: { protocolVersion: 1, agentCapabilities: retry?{sessionCapabilities:{resume:{}}}:{}, agentInfo } });
   }
-  if (message.method === "session/new") return send({ id: message.id, result: { sessionId: mode } });
+  if (message.method === "session/new" || (retry && message.method==="session/resume")) return send({ id: message.id, result: { sessionId: mode } });
   if (message.method === "session/prompt") return void prompt(message.id, message.params);
   send({ id: message.id, result: {} });
 }

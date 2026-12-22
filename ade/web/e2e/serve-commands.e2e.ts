@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { invoke } from "./app";
 import { expect, findExisting, openExisting, test } from "./serve-fixture";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
 
@@ -305,6 +306,15 @@ test("/rename-title-ai uses the first prompt, and an empty model reply keeps the
   const { home, model } = shared;
   const path = join(home, ".agents", "sessions", server.session + ".jsonl");
   const before = server.history();
+  // USE-03: the local model returns usage even for generated titles. Only the conversation is billable here.
+  const counted = async () => {
+    const now = Date.now();
+    const summary = (await invoke(page, "usage_summary", { input: { edges: [now - 3600000, now + 1000] } })) as {
+      buckets: { records: number }[];
+    };
+    return summary.buckets.reduce((sum, bucket) => sum + bucket.records, 0);
+  };
+  expect(await counted()).toBe(1);
   model.titleReplies.push({ text: "Review a conversation" }, { text: "   " }, { error: "Title unavailable." });
   const panel = await command(page, "/rename-title-ai");
   const name = "project｜Review a conversation";
@@ -326,6 +336,7 @@ test("/rename-title-ai uses the first prompt, and an empty model reply keeps the
   await expect(page.locator(`[data-session="${id}"]`)).toContainText(name);
   expect(server.history()).toEqual(before);
   expect(model.requests).toHaveLength(1);
+  expect(await counted()).toBe(1);
 });
 
 test("/workspace Tab completes local directories and offers only added entries for removal", async ({ shared }) => {

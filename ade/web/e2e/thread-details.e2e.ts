@@ -1,4 +1,9 @@
-import { expect, newHome, test } from "./app";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { seedSettings } from "./sidebar-helpers";
+import { expect, invoke, seedIndex, seedSession, newHome, test } from "./app";
 
 // Measured in the macOS 6517 renderer at 2x and 16 px. At 1269 the canvas is wide enough
 // to leave room for the card, 32 px clearance and 640 px of conversation.
@@ -53,4 +58,242 @@ test("inline details follow the available chat area without stealing focus, the 
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(draft).toHaveValue("Unsent idea");
   await app.quit();
+});
+
+const details = (page: Page) => page.getByRole("region", { name: "Thread details", exact: true });
+const toggleDetails = (page: Page) => page.getByRole("button", { name: "Toggle thread details panel", exact: true });
+async function wide(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 2200,
+    height: 840,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "s");
+}
+function fixture(home: string, extra: Record<string, unknown>[] = []) {
+  const command = [process.env.ADE_APP!, "--fake-agent"];
+  seedIndex(home, [
+    { id: "s", title: "Test session", cwd: home, updated: 10, command },
+    ...extra.map((row) => ({ cwd: home, updated: 1, command, ...row })),
+  ]);
+}
+const prefs = (home: string) => JSON.parse(readFileSync(join(home, ".agents", "app", "settings.json"), "utf8"));
+
+test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and retain unknown entries across restart", async ({
+  launch,
+}) => {
+  const home = newHome();
+  fixture(home);
+  seedSettings(home, {
+    sidebar: { threadDetailsOrder: ["environment", "newer", "workspace"], threadDetailsItems: { newer: false } },
+  });
+  const app = await launch(home);
+  const { page } = app;
+  await wide(page);
+  await details(page).getByRole("button", { name: "Customize thread details" }).click({ timeout: 4000 });
+  const options = page.locator("[data-details-option]");
+  await expect(options).toHaveCount(17);
+  const ids = () => options.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-details-option")));
+  const initial = [
+    "environment",
+    "workspace",
+    "openIn",
+    "scripts",
+    "branch",
+    "gitActions",
+    "repositories",
+    "changes",
+    "servers",
+    "automations",
+    "lineage",
+    "sideChats",
+    "tasks",
+    "usage",
+    "context",
+    "machineLoad",
+    "pace",
+  ];
+  expect(await ids()).toEqual(initial);
+  await options.nth(3).dragTo(options.first(), { timeout: 4000 });
+  await expect.poll(ids).toEqual(["scripts", "environment", "workspace", "openIn", ...initial.slice(4)]);
+  await page.getByRole("checkbox", { name: "Environment", exact: true }).click();
+  await expect.poll(() => prefs(home).sidebar.threadDetailsItems).toMatchObject({ environment: false, newer: false });
+  await expect
+    .poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 3))
+    .toEqual(["scripts", "newer", "environment"]);
+  await page.keyboard.press("Escape");
+  await details(page).getByRole("button", { name: "Close thread details" }).click({ timeout: 3000 });
+  await expect.poll(() => prefs(home).thread_details).toBe(false);
+  await app.quit();
+  const next = await launch(home);
+  await wide(next.page);
+  await expect(toggleDetails(next.page)).toHaveAttribute("aria-pressed", "false");
+  await expect(details(next.page)).toBeHidden();
+  await toggleDetails(next.page).click();
+  await expect.poll(() => prefs(home).thread_details).toBe(true);
+  await expect(details(next.page).getByRole("button", { name: "Open folder" })).toHaveCount(0);
+  await details(next.page).getByRole("button", { name: "Customize thread details" }).click();
+  await expect(next.page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "scripts");
+  await next.page.getByRole("button", { name: "Reset to defaults", exact: true }).click();
+  await expect
+    .poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 3))
+    .toEqual(["environment", "newer", "workspace"]);
+  expect(prefs(home).sidebar.threadDetailsItems).toMatchObject({
+    newer: false,
+    environment: true,
+    usage: false,
+    machineLoad: false,
+  });
+});
+
+test("CHAT-81 CHAT-82: recorded limits beside the context ring and live detail rows, without empty placeholders", async ({
+  launch,
+}) => {
+  const home = newHome();
+  fixture(home, [
+    { id: "f", title: "Source fork", forked_from: "s" },
+    { id: "c", title: "Related chat", forked_from: "s", side: true },
+  ]);
+  seedSettings(home, {
+    thread_details: false,
+    sidebar: { threadDetailsItems: { usage: true, machineLoad: true, context: true, tasks: true } },
+  });
+  const now = Date.now();
+  const reset = Math.floor(now / 1000) + 3600;
+  seedSession(
+    home,
+    "s",
+    [
+      { type: "user", text: "A question", attachments: [] },
+      { type: "plan", entries: [{ content: "Run a build", status: "in_progress" }] },
+      { type: "usage", used: 20000, size: 200000, cost: 0.1 },
+      {
+        type: "limits",
+        limits: { windows: [{ window: "5h", used: 42, resets_at: reset }], credits: "", reached: false },
+      },
+    ].map((event, seq) => ({ seq, at: now + seq, event })),
+  );
+  const { page } = await launch(home);
+  await wide(page);
+  await invoke(page, "automation_task_save", {
+    draft: {
+      id: null,
+      title: "Morning task",
+      prompt: "Test",
+      trigger: { type: "fixed_time", time_of_day: "09:00", weekdays: [1] },
+      thread: "s",
+      thread_mode: "continue",
+      send_mode: "queue",
+      project: home,
+      command: [process.env.ADE_APP!, "--fake-agent"],
+      workflow: null,
+      concurrency: null,
+      secret: null,
+    },
+  });
+  const ring = page.getByRole("button", { name: "10% of context used", exact: true });
+  await expect(ring).toBeVisible();
+  await ring.click();
+  await expect(page.locator("[data-slot=prompt-input-context]")).toContainText("10% used");
+  await page.keyboard.press("Escape");
+  // The composer has no limits of its own: they are an item of this card, off until the user turns it on.
+  await expect(page.getByRole("form", { name: "Composer" })).not.toContainText("42%");
+  await toggleDetails(page).click();
+  const region = (name: string) => details(page).getByRole("region", { name, exact: true });
+  // No weekly window here, so the group starts open, as in T3 Code.
+  await expect(region("Usage limits").getByRole("button", { name: /^Session: 58% left\. .*Resets in / })).toBeVisible();
+  await expect(region("Tasks")).toContainText("Run a build");
+  await expect(region("Automations")).toContainText("Morning task");
+  await expect(region("Context window").getByRole("meter")).toContainText("20k / 200k");
+  await expect(region("Machine load").getByRole("meter")).toHaveCount(3);
+  await expect(region("Lineage")).toContainText("Source fork");
+  await expect(region("Side chats")).toContainText("Related chat");
+  await expect(region("Servers")).toHaveCount(0);
+});
+
+test("CHAT-81 CHAT-82: no usage, plan, limits, lineage or automation means no empty rows", async ({ launch }) => {
+  const home = newHome();
+  fixture(home);
+  seedSettings(home, { sidebar: { threadDetailsItems: { usage: true, context: true, tasks: true } } });
+  const { page } = await launch(home);
+  await wide(page);
+  await expect(details(page)).toBeVisible();
+  for (const name of ["Usage limits", "Context window", "Tasks", "Automations", "Lineage", "Side chats", "Servers"]) {
+    await expect(details(page).getByRole("region", { name, exact: true })).toHaveCount(0);
+  }
+});
+
+test("CHAT-80: open a loopback server and stop only the confirmed process while the agent is busy", async ({
+  launch,
+}) => {
+  test.skip(!["darwin", "linux"].includes(process.platform), "Local server control requires macOS or Linux");
+  const home = newHome();
+  fixture(home);
+  const server = spawn("python3", ["-m", "http.server", "0", "--bind", "127.0.0.1"], {
+    cwd: home,
+    env: { ...process.env, PYTHONUNBUFFERED: "1" },
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let line = "";
+  server.stdout.on("data", (chunk) => {
+    line += chunk;
+  });
+  try {
+    await expect.poll(() => line).toMatch(/port [0-9]+/);
+    const port = Number(line.match(/port ([0-9]+)/)![1]);
+    const { page } = await launch(home, { T3CODE_PORT_DISCOVERY: "1" });
+    await wide(page);
+    const field = page.getByRole("textbox", { name: "Message" });
+    await field.fill("hold");
+    await field.press("Enter");
+    const agent = page.getByTestId("chat").getByRole("button", { name: "Stop", exact: true });
+    await expect(agent).toBeVisible();
+    const card = details(page);
+    const open = card.getByRole("button", { name: "Open http://localhost:" + port, exact: true });
+    await expect(open).toBeVisible({ timeout: 8000 });
+    const stop = card.getByRole("button", { name: "Stop server on port " + port });
+    await expect(stop).toBeVisible();
+    await stop.click();
+    await card.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(server.exitCode).toBeNull();
+    await open.click();
+    await expect(page.locator("[data-browser-tab]:visible")).toHaveAttribute(
+      "data-browser-location",
+      `http://localhost:${port}/`,
+    );
+    if (!(await card.isVisible())) await toggleDetails(page).first().click({ timeout: 3000 });
+    await stop.click({ timeout: 5000 });
+    await card.getByRole("button", { name: "Stop server", exact: true }).click({ timeout: 3000 });
+    await expect.poll(() => server.exitCode !== null || server.signalCode !== null).toBe(true);
+    await expect(stop).toHaveCount(0, { timeout: 8000 });
+    await expect(agent).toBeVisible();
+    await agent.click();
+    await expect(agent).toBeHidden();
+  } finally {
+    if (server.exitCode === null && server.signalCode === null) server.kill();
+  }
+});
+
+test("CHAT-79: the device settings and the thread card share the order when moving an item by keyboard", async ({
+  launch,
+}) => {
+  const home = newHome();
+  fixture(home);
+  const { page } = await launch(home);
+  await wide(page);
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("tab", { name: "This device" }).click({ timeout: 3500 });
+  await settings.getByRole("button", { name: "General", exact: true }).click({ timeout: 3000 });
+  await settings.getByRole("button", { name: "Customize thread details" }).click({ timeout: 3500 });
+  await expect(page.getByRole("button", { name: "Move Environment up" })).toBeDisabled();
+  await page.getByRole("button", { name: "Move Environment down" }).press("Enter");
+  await expect.poll(() => prefs(home).sidebar.threadDetailsOrder.slice(0, 2)).toEqual(["workspace", "environment"]);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-details-option]")).toHaveCount(0, { timeout: 3000 });
+  await page.keyboard.press("Escape");
+  await details(page).getByRole("button", { name: "Customize thread details" }).click({ timeout: 3000 });
+  await expect(page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "workspace");
 });

@@ -219,6 +219,10 @@ test("a newer incompatible index entry stays authoritative across edits, compact
     expect(records.findLast((entry) => entry.id === current.id)?.title).toBe(`Round ${run}-15`);
     expect(records.findLast((entry) => entry.id === old.id)).toEqual(future);
     expect(records.findLast((entry) => entry.kind === "project" && entry.path === project)).toEqual(projectEntry);
+    const indexBytes = readFileSync(join(home, ".agents", "app", "index.log"));
+    for (const opaque of [future, projectEntry]) {
+      expect(indexBytes.includes(Buffer.from(JSON.stringify(opaque)))).toBe(true);
+    }
     expect(readFileSync(transcript)).toEqual(before);
   }
 });
@@ -355,6 +359,7 @@ test("a failed layout save restores the tab, keeps the window open and offers a 
     expect(await pageTargets(first.port)).toHaveLength(1);
     await alert.getByRole("button", { name: "Dismiss" }).click();
     await first.page.locator('[data-tab="files"]').first().click();
+    await first.page.keyboard.press("ControlOrMeta+q");
     await first.page.keyboard.press("ControlOrMeta+q");
     await expect(first.page.getByRole("alert").filter({ hasText: "Agent stayed open" })).toBeVisible();
     expect(first.process.exitCode).toBeNull();
@@ -544,6 +549,7 @@ test("choosing disk in one editor keeps the newer draft made by another editor",
   await expect(next.editor).toHaveText("saved");
   await expect(next.files.getByRole("alert")).toHaveCount(0);
   expect(await invoke(next.page, "read_editor_draft", args)).toEqual({ revision: other, text: "other draft" });
+  await next.page.keyboard.press("ControlOrMeta+q");
   await expectQuit(next, () => next.page.keyboard.press("ControlOrMeta+q"));
   const last = await openNotes(launch, home);
   await expect(last.editor).toContainText("other draft");
@@ -770,3 +776,35 @@ for (const version of readdirSync(fixtures)) {
     for (const [file, text] of Object.entries(preserved)) expect(readFileSync(join(root, file), "utf8")).toBe(text);
   });
 }
+
+test("OPS-16 recovery copies a safe explanation without changing an incompatible index", async ({ launch }) => {
+  const home = newHome();
+  const root = join(home, ".agents", "app");
+  mkdirSync(root, { recursive: true });
+  const index = join(root, "index.log");
+  const original = Buffer.from("ADE\x03\x00\x00\x00private newer format");
+  writeFileSync(index, original);
+  const app = await launch(home);
+  const page = app.page;
+  await expect(page.getByRole("heading", { name: /session index/ })).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          document.body.dataset.copied = text;
+        },
+      },
+    });
+  });
+  await page.getByRole("button", { name: "Copy details" }).click();
+  await expect(page.getByRole("status")).toHaveText("Details copied.");
+  const text = await page.locator("body").getAttribute("data-copied");
+  expect(text).toContain("index.log");
+  expect(text).not.toContain("private newer format");
+  expect(text).not.toContain(home);
+  await expect(invoke(page, "sessions", {})).rejects.toThrow();
+  await app.quit();
+  expect(readFileSync(index)).toEqual(original);
+  expect(existsSync(index + ".corrupt")).toBe(false);
+  expect(existsSync(join(root, "settings.json"))).toBe(false);
+});

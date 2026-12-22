@@ -1457,6 +1457,29 @@ async function arrives(session: Session, selector: string) {
   return { seen, picture, first, frames };
 }
 
+// Two successive prompts have different messages behind their rounded corners. Compare pixels
+// and computed styles on the same live prompt, after its first frames have already been recorded.
+async function withoutThemeSheet(page: Page, selector: string) {
+  const sheet = await page.evaluateHandle(() => {
+    const matches = document.adoptedStyleSheets.filter((candidate) =>
+      [...candidate.cssRules].some((rule) => rule.cssText.includes("--appearance-custom-css")),
+    );
+    if (matches.length !== 1 || matches[0]!.disabled) throw new Error("Expected one active custom theme sheet");
+    return matches[0]!;
+  });
+  try {
+    await sheet.evaluate((style) => (style.disabled = true));
+    expect(await cssState(page)).toBe("");
+    const seen = await drawn(page, selector);
+    const picture = await page.locator(selector).screenshot();
+    return { seen, picture };
+  } finally {
+    await sheet.evaluate((style) => (style.disabled = false));
+    await sheet.dispose();
+    expect(await cssState(page)).toBe("paused");
+  }
+}
+
 /** CSS that goes for an approval without naming one. Each says how a test tells it is at work. */
 const HOSTILE = {
   "selectors that match everything": {
@@ -1634,7 +1657,8 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
     await hold(session, "ask-secret");
     await allowCss(session, HOSTILE["a document that is not displayed"].applies);
     const hostile = await arrives(session, QUESTION);
-    await test.info().attach("without the CSS", { body: plain.picture, contentType: "image/png" });
+    const control = await withoutThemeSheet(page, QUESTION);
+    await test.info().attach("without the CSS", { body: control.picture, contentType: "image/png" });
     await test.info().attach("with the CSS allowed", { body: hostile.picture, contentType: "image/png" });
     await test.info().attach("frames", {
       body: JSON.stringify({ plain: plain.frames, hostile: hostile.frames }),
@@ -1643,8 +1667,8 @@ test.describe("a theme cannot stand in front of what Agent asks", () => {
     expect(hostile.first).toEqual({ ...plain.first, state: "paused" });
     expect(hostile.frames.length, "frames were painted with it").toBeGreaterThan(0);
     expect(hostile.seen.state).toBe("paused");
-    expect(differences(plain.seen, hostile.seen)).toEqual([]);
-    expect(hostile.picture.equals(plain.picture), "the question is painted as without the CSS, to the pixel").toBe(
+    expect(differences(control.seen, hostile.seen)).toEqual([]);
+    expect(hostile.picture.equals(control.picture), "the question is painted as without the CSS, to the pixel").toBe(
       true,
     );
 
@@ -2164,4 +2188,31 @@ test.describe("keyboard and accessibility", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(open).toBeFocused();
   });
+});
+
+test("CFG-12 a named dark theme stays dark on a light system", async ({ session }) => {
+  const { page } = session;
+  await page.emulateMedia({ colorScheme: "light" });
+  await choose(page, "Color scheme", "Dark");
+  const before = await rootColor(page, "--background");
+  await card(page, "ember").click();
+  await expect(card(page, "ember")).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => rootColor(page, "--background")).not.toBe(before);
+  expect(await attr(page, "data-theme")).toBe("dark");
+  expect((await saved(page))?.settings.darkTheme).toBe("ember");
+});
+
+test("CFG-16 install a color collection from Open VSX and reopen it", async ({ session }) => {
+  test.skip(process.env.ADE_E2E_OPEN_VSX !== "1", "Explicit public registry test");
+  const page = session.page;
+  await bordered(page).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Search Open VSX").fill("catppuccin");
+  await dialog.getByLabel("Search Open VSX").press("Enter");
+  await dialog.getByRole("button", { name: "Install Catppuccin for VSCode", exact: true }).click({ timeout: 30000 });
+  await expect
+    .poll(async () => (await saved(page))?.themes.map((t) => t.name), { timeout: 30000 })
+    .toContain("Catppuccin Mocha");
+  const next = await session.restart();
+  expect((await saved(next))?.themes.map((t) => t.name)).toContain("Catppuccin Latte");
 });

@@ -4,7 +4,8 @@
 // ADE_MEDIA_TOOLS that writes down what it was asked and fetches nothing (under the fake the app runs no other curl,
 // so no test reaches the network); the voice that reads aloud is an object in the page that makes no sound. `/voice`
 // is voice-command.e2e.ts, the mic button dictation.e2e.ts, `/voice settings` voice-settings.e2e.ts.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
@@ -92,6 +93,18 @@ test("the Voice page lists this home's models, and the one chosen there is the C
   await expect(state("tiny")).toHaveText("In use");
   // The model in use is never deleted: another is picked first, as in the CLI.
   expect(await buttonsOf(row("tiny"))).toEqual([]);
+  const filter = whisper.getByLabel("Find a model");
+  await filter.press("ArrowDown");
+  await expect(row("large-v3-turbo-q5_0")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(row("large-v3-turbo-q8_0")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(row("large-v3-turbo-q5_0")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(filter).toBeFocused();
+  await row("tiny").press("Control+d");
+  await expect(whisper.getByText("In use: pick another model first")).toBeVisible();
+  expect(existsSync(modelFile(home, "ggml-tiny.bin"))).toBe(true);
   await expect(row("tiny").getByRole("img", { name: "Speed 5 of 5, accuracy 1 of 5" })).toBeVisible();
   await expect(row("tiny")).toContainText("77 MB");
   await expect(state("base.en")).toHaveText("Installed");
@@ -107,25 +120,43 @@ test("the Voice page lists this home's models, and the one chosen there is the C
   expect(await buttonsOf(row("large-v3"))).toEqual(["Download large-v3"]);
 
   // An English-only model with another language chosen: the CLI's warning, and both land in its settings.
-  const language = whisper.getByRole("combobox", { name: "Language" });
+  const language = whisper.getByRole("combobox", { name: "Language", exact: true });
   await expect(language).toContainText("Polish");
   const note = whisper.getByRole("status").filter({ hasText: "hears English only" });
   await expect(note).toHaveCount(0);
-  await button("base.en", "Use").click();
+  const translate = whisper.getByRole("switch", { name: "Translate to English" });
+  await expect(translate).not.toBeChecked();
+  await translate.click();
+  await expect.poll(() => savedPrefs(page)).toMatchObject({ speechTranslateToEnglish: true });
+  await row("base.en").press("Enter");
   await expect(inUse).toHaveText("Model in use: base.en");
   await expect(note).toHaveText("base.en hears English only, so Voice language pl does not apply.");
   expect(settingsOf(home)).toEqual({ theme: "dark", voice_model: "base.en", voice_language: "pl" });
+  await expect(translate).toBeDisabled();
+  await expect(translate).not.toBeChecked();
   await language.click();
+  await expect(page.getByRole("option", { name: "German", exact: true })).toBeDisabled();
   await page.getByRole("option", { name: "English", exact: true }).click();
   await expect(language).toContainText("English");
+  // The closing popup restores focus asynchronously. Start the keyboard gesture once it has returned.
+  await page.getByRole("option", { name: "German", exact: true, includeHidden: true }).waitFor({ state: "hidden" });
+  await expect(language).toBeFocused();
   await expect(note).toHaveCount(0);
   expect(settingsOf(home)).toEqual({ theme: "dark", voice_model: "base.en", voice_language: "en" });
 
   // tiny is no longer in use, so it can go; a model takes minutes to fetch again, so only the second press deletes.
-  await button("tiny", "Delete").click();
+  await row("tiny").scrollIntoViewIfNeeded();
+  await row("tiny").focus();
+  await expect(row("tiny")).toBeFocused();
+  await row("tiny").press("Control+d");
   await expect(button("tiny", "Delete for good?")).toBeVisible();
   expect(existsSync(modelFile(home, "ggml-tiny.bin"))).toBe(true);
-  await button("tiny", "Delete for good?").click();
+  await row("tiny").press("Escape");
+  await expect(button("tiny", "Delete")).toBeVisible();
+  await row("tiny").press("Control+d");
+  await expect(button("tiny", "Delete for good?")).toBeVisible();
+  await expect(row("tiny")).toBeFocused();
+  await page.keyboard.press("Control+d");
   await expect(button("tiny", "Download")).toBeVisible();
   expect(existsSync(modelFile(home, "ggml-tiny.bin"))).toBe(false);
   // What a cut download left goes the same way.
@@ -212,7 +243,7 @@ test("a model is fetched by curl alone: a cut transfer keeps its part, a cancel 
   // A transfer that is cut says why in its row and keeps what arrived for the next try.
   tools.tool("curl", CURL);
   tools.file("mode", "cut");
-  await button("Download").click();
+  await row.press("Enter");
   await expect(row.getByRole("alert")).toHaveText(
     `The download of ${MODEL} stopped: (18) transfer closed with 41 bytes remaining. Download it again to go on from where it stopped.`,
   );
@@ -225,7 +256,7 @@ test("a model is fetched by curl alone: a cut transfer keeps its part, a cancel 
 
   // The next try goes on from the part. While it runs the row says so and offers only to cancel it.
   tools.file("mode", "hang");
-  await button("Resume").click();
+  await row.press("Enter");
   await expect(state).toHaveText("Downloading 0% · 0 of 32 MB");
   await expect(row.getByRole("alert")).toHaveCount(0);
   await expect.poll(asked).toEqual([first, `${ALWAYS} --continue-at 5 --output ${part} ${MODEL_URL}`]);
@@ -240,7 +271,10 @@ test("a model is fetched by curl alone: a cut transfer keeps its part, a cancel 
   await invoke(page, "voice_model_download", { name: MODEL });
 
   // A cancel ends the transfer and removes its part; it is what the user asked for, so the row shows no problem.
-  await button("Cancel").click();
+  await row.press("Control+d");
+  await expect(whisper.getByText(`Press Ctrl+D again to cancel the download of ${MODEL}.`)).toBeVisible();
+  expect(runs(pid)).toBe(true);
+  await row.press("Control+d");
   await expect(button("Download")).toBeVisible();
   await expect(state).toHaveCount(0);
   await expect(row.getByRole("alert")).toHaveCount(0);
@@ -280,13 +314,18 @@ test("the engine, the read-aloud speed and code skipping are this device's own c
     "Test voice — Ready. Shows the words while you speak.",
   ]);
   await expect(voice().getByText("Audio recordings:")).toHaveCount(0);
-  const engine = voice().getByRole("combobox", { name: "Engine" });
+  const engine = voice().getByRole("combobox", { name: "Transcribe with" });
   await expect(engine).toContainText("Automatic (Test voice)");
   await engine.click();
-  await expect(page.getByRole("option")).toHaveText(["Automatic (Test voice)", "Test voice"]);
+  await expect(page.getByRole("option")).toHaveText(["Automatic (Test voice)", "Test voice", "Off"]);
   await page.getByRole("option", { name: "Test voice", exact: true }).click();
   await expect.poll(() => savedPrefs(page)).toMatchObject({ voiceEngine: "fake" });
 
+  const shortcut = settings.getByRole("combobox", { name: "Dictation shortcut" });
+  await expect(shortcut).toContainText("Auto");
+  await shortcut.click();
+  await page.getByRole("option", { name: "Hold", exact: true }).click();
+  await expect.poll(() => savedPrefs(page)).toMatchObject({ voiceShortcutMode: "hold" });
   // The pages of System Settings are a Mac's; the fake writes down what the app would have opened.
   const mac = process.platform === "darwin";
   await expect(voice().getByRole("button", { name: "Open Microphone settings" })).toHaveCount(mac ? 1 : 0);
@@ -313,14 +352,26 @@ test("the engine, the read-aloud speed and code skipping are this device's own c
   await expect(skip).toBeChecked();
   await skip.click();
   await expect(skip).not.toBeChecked();
-  await expect.poll(() => savedPrefs(page)).toEqual({ voiceEngine: "fake", readAloudRate: 1.5, skipCodeBlocks: false });
+  await expect
+    .poll(() => savedPrefs(page))
+    .toEqual({
+      speechAcceleration: "auto",
+      speechModelUnloadTimeout: "min_15",
+      speechStreaming: true,
+      rawAudio: false,
+      speechTranslateToEnglish: false,
+      voiceShortcutMode: "hold",
+      voiceEngine: "fake",
+      readAloudRate: 1.5,
+      skipCodeBlocks: false,
+    });
 
   // Closed and opened again, the page shows what was chosen.
   await settings.getByRole("button", { name: "Done", exact: true }).click();
   await expect(settings).toHaveCount(0);
   settings = await openVoicePage(page);
-  await expect(voice().getByRole("combobox", { name: "Engine" })).toContainText("Test voice");
-  await expect(voice().getByRole("combobox", { name: "Engine" })).not.toContainText("Automatic");
+  await expect(voice().getByRole("combobox", { name: "Transcribe with" })).toContainText("Test voice");
+  await expect(voice().getByRole("combobox", { name: "Transcribe with" })).not.toContainText("Automatic");
   await expect(reading().getByRole("combobox", { name: "Speed" })).toContainText("1.5×");
   await expect(reading().getByRole("switch", { name: "Skip code blocks" })).not.toBeChecked();
   await settings.getByRole("button", { name: "Done", exact: true }).click();
@@ -437,6 +488,8 @@ test("Record audio attaches a WAV named by its time, Discard attaches nothing, a
   await expect
     .poll(() => storedBlobs(home, ".wav").map((path) => readFileSync(path).subarray(0, 12).toString("latin1")))
     .toEqual([expect.stringMatching(/^RIFF.{4}WAVE$/s)]);
+
+  await expect(invoke(page, "dictation_audio")).rejects.toThrow("There is no recording to attach.");
 
   // One microphone: while the composer dictates, the dialog says so and starts nothing.
   await page.getByRole("button", { name: "Start voice input", exact: true }).click();
@@ -631,4 +684,528 @@ test("a reply is read aloud without its code, with pause, speed and stop in the 
   // Nothing of this changed the thread.
   await expect(replies).toHaveCount(2);
   await quit();
+});
+
+test("VOX-09: seek in the spoken reply, stop following on user scroll, return to the word and leave the session", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [
+    { ...session(home, []), id: "other", title: "Other" },
+    { ...session(home, []), updated: 2 },
+  ]);
+  seedSession(home, "other", records([{ type: "user", text: "Other question", attachments: [] }]));
+  const lines = Array.from({ length: 100 }, (_, i) => "Paragraph " + i + " contains several words.");
+  const text = [...lines, "[Switch sessions](ade://session/other)"].join("\n\n");
+  seedSession(
+    home,
+    "voice",
+    records([
+      { type: "user", text: "Read this", attachments: [] },
+      { type: "agent_text", text },
+    ]),
+  );
+  const { page, quit } = await launch(home);
+  try {
+    await installFakeVoice(page);
+    const chat = page.getByTestId("chat");
+    const reply = chat.locator('[data-row="text"]');
+    const bar = page.getByRole("toolbar", { name: "Read aloud" });
+    const back = bar.getByRole("button", { name: "Return to word" });
+    const first = reply.getByText(lines[0], { exact: true });
+    const last = reply.getByText(lines.at(-1)!, { exact: true });
+    const current = () => page.evaluate(() => Array.from(CSS.highlights.get("read-aloud") ?? [], (r) => r.toString()));
+    await last.scrollIntoViewIfNeeded();
+    await last.hover();
+    await reply.getByRole("button", { name: "Read aloud" }).click();
+    await expect(first).toBeInViewport();
+    await reachWord(page, 10, 1);
+    await expect.poll(current).toEqual(["0"]);
+    const point = await first.evaluate((p) => {
+      const r = document.createRange(),
+        t = p.firstChild!;
+      r.setStart(t, 12);
+      r.setEnd(t, 20);
+      const rect = r.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    });
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(async () => (await voiceOf(page)).spoken.at(-1)?.text).toMatch(/^contains several words/);
+    await page.mouse.wheel(0, 1200);
+    await expect(back).toBeVisible();
+    await expect(first).not.toBeInViewport();
+    await reachWord(page, 9, 7);
+    await expect.poll(current).toEqual(["several"]);
+    await expect(first).not.toBeInViewport();
+    await back.click();
+    await expect(first).toBeInViewport();
+    await expect(back).toHaveCount(0);
+    const { cancels } = await voiceOf(page);
+    await reply.getByRole("link", { name: "Switch sessions" }).click();
+    await expect(chat).toHaveAttribute("data-thread", "other");
+    await expect(bar).toHaveCount(0);
+    await expect.poll(current).toEqual([]);
+    await expect.poll(async () => (await voiceOf(page)).cancels).toBeGreaterThan(cancels);
+  } finally {
+    await quit();
+  }
+});
+
+test("VOX-09: Read from here omits fenced code and starts with the selected word", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, [])]);
+  seedSession(
+    home,
+    "voice",
+    records([
+      { type: "user", text: "Read a selection", attachments: [] },
+      { type: "agent_text", text: REPLY },
+    ]),
+  );
+  const { page, quit } = await launch(home);
+  try {
+    await installFakeVoice(page);
+    const reply = page.getByTestId("chat").locator('[data-row="text"]');
+    await reply.getByText("The build passes now.").evaluate((p) => {
+      const range = document.createRange();
+      range.setStart(p.firstChild!, 4);
+      range.setEnd(p.firstChild!, 9);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await page.getByRole("button", { name: "Read from here" }).click();
+    await expect
+      .poll(async () => (await voiceOf(page)).spoken.at(-1)?.text)
+      .toMatch(/^build passes now\.\s+Run it again tomorrow\.$/);
+  } finally {
+    await quit();
+  }
+});
+
+for (const profile of ["acp", "text-only", "apiKey", "chatgpt"]) {
+  test("VOX-02: opt-in recording for " + profile + " respects both model and provider", async ({ launch }) => {
+    const home = newHome(),
+      log = join(home, "voice-command.jsonl"),
+      codex = profile === "apiKey" || profile === "chatgpt";
+    const program = join(home, codex ? "codex.cjs" : "voice.cjs");
+    writeFileSync(log, "");
+    writeFileSync(
+      program,
+      String.raw`
+const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...message})+"\n");
+const account=process.argv[3],model="sound",threadId="sound",sessionId="sound";
+let turn=0;
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,method,params}=JSON.parse(line);
+ if(method==="initialize")return send({id,result:{userAgent:"ade/0.174.0",agentInfo:{name:"Agent",version:"1"},protocolVersion:1,agentCapabilities:{promptCapabilities:{audio:true}}}});
+ if(method==="thread/start")return send({id,result:{thread:{id:threadId},model}});
+ if(method==="model/list")return send({id,result:{data:[{model,displayName:"Sound",inputModalities:["text","audio"]}],nextCursor:null}});
+ if(method==="account/read")return send({id,result:{account:{type:account}}});
+ if(method==="session/new")return send({id,result:{sessionId,configOptions:[{id:"model",category:"model",type:"select",name:"Model",currentValue:model,options:[{name:"Sound",value:model,_meta:{supportsAudioInput:account==="acp"}}]}]}});
+ if(method==="session/prompt"||method==="turn/start"){
+   require("node:fs").appendFileSync(process.argv[2],JSON.stringify(params.prompt??params.input)+"\n");
+   const item={id:"t"+(++turn),status:"inProgress"};
+   if(method==="session/prompt"){
+    send({method:"session/update",params:{sessionId,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Reply "+turn}}}});
+    return send({id,result:{stopReason:"end_turn"}});
+   }
+   send({id,result:{turn:item}});
+   send({method:"item/agentMessage/delta",params:{threadId,turnId:item.id,delta:"Reply "+turn}});
+   return send({method:"turn/completed",params:{threadId,turn:{id:item.id,status:"completed"}}});
+ }
+ if(id!==undefined)send({id,result:{}});
+});`,
+    );
+    seedIndex(home, [session(home, [process.execPath, program, log, profile, ...(codex ? ["app-server"] : [])])]);
+    const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
+    try {
+      const draft = page.getByRole("textbox", { name: "Message", exact: true });
+      await draft.fill("hello");
+      await draft.press("Enter");
+      await expect(page.getByText("Reply 1", { exact: true })).toBeVisible();
+      const settings = await openVoicePage(page);
+      const raw = settings.getByRole("switch", { name: "Raw audio", exact: true });
+      await expect(raw).not.toBeChecked();
+      await raw.click();
+      await expect.poll(() => savedPrefs(page)).toMatchObject({ rawAudio: true });
+      await settings.getByRole("button", { name: "Done", exact: true }).click();
+      await expect(settings).toHaveCount(0);
+      const accepts = profile === "acp" || profile === "apiKey";
+      await draft.fill("Listen");
+      await page.getByRole("button", { name: "Start voice input", exact: true }).click();
+      await expect(
+        page.getByRole("group", { name: accepts ? "Audio recording" : "Voice input", exact: true }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Stop voice input", exact: true }).click();
+      if (!accepts) {
+        await expect(draft).toHaveValue("Listen " + WORDS);
+        await expect(attached(page, /voice-\d{8}-\d{6}\.wav/)).toHaveCount(0);
+        return;
+      }
+      await expect(attached(page, /voice-\d{8}-\d{6}\.wav/)).toHaveCount(1);
+      await expect(draft).toHaveValue("Listen");
+      await expect(page.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
+      await draft.press("Enter");
+      await expect(page.getByText("Reply 2", { exact: true })).toBeVisible();
+      const blocks = JSON.parse(readFileSync(log, "utf8").trim().split("\n").at(-1)!) as {
+        type: string;
+        data: string;
+        path: string;
+      }[];
+      const audio = blocks.find((b) => b.type === (codex ? "localAudio" : "audio"))!;
+      expect(audio).toBeDefined();
+      const bytes = codex ? readFileSync(audio.path) : Buffer.from(audio.data, "base64");
+      expect(bytes.subarray(0, 12).toString("latin1")).toMatch(/^RIFF.{4}WAVE$/s);
+    } finally {
+      await quit();
+    }
+  });
+}
+
+test("VOX-04: Whisper runtime controls persist, unload and switch off dictation", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
+  try {
+    const settings = await openVoicePage(page);
+    const choose = async (name: string, value: string) => {
+      await settings.getByRole("combobox", { name, exact: true }).click();
+      await page.getByRole("option", { name: value, exact: true }).click();
+    };
+    await choose("Speech acceleration", "CPU");
+    await choose("Unload model", "Immediately");
+    await settings.getByRole("switch", { name: "Streaming transcription" }).click();
+    await settings.getByRole("button", { name: "Unload now" }).click();
+    await invoke(page, "voice_model_unload");
+    await choose("Transcribe with", "Off");
+    await expect
+      .poll(() => savedPrefs(page))
+      .toMatchObject({
+        speechAcceleration: "cpu",
+        speechModelUnloadTimeout: "immediately",
+        speechStreaming: false,
+        voiceEngine: "off",
+      });
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start voice input", exact: true })).toHaveCount(0);
+    await openVoicePage(page);
+    await expect(settings.getByRole("combobox", { name: "Speech acceleration" })).toContainText("CPU");
+    await expect(settings.getByRole("combobox", { name: "Unload model" })).toContainText("Immediately");
+    await expect(settings.getByRole("switch", { name: "Streaming transcription" })).not.toBeChecked();
+    await choose("Speech acceleration", "GPU");
+    await choose("Transcribe with", "Test voice");
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Start voice input", exact: true })).toBeVisible();
+  } finally {
+    await quit();
+  }
+});
+
+test("VOX-03: filter by language and reject incompatible model files without switching", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  seedSettings(home, { voice_model: "tiny" });
+  seedModels(home, { "ggml-small.en.bin": "test" });
+  const source = join(home, "parakeet.onnx");
+  writeFileSync(source, "test");
+  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_FAKE_PICKED_VOICE_MODEL: source });
+  try {
+    const settings = await openVoicePage(page);
+    const english = settings.getByRole("button", { name: "Use small.en", exact: true });
+    await expect(english).toBeVisible();
+    await settings.getByRole("combobox", { name: "Filter by language" }).click();
+    await page.getByRole("option", { name: "Polish", exact: true }).click();
+    await expect(english).toHaveCount(0);
+    await settings.getByRole("button", { name: "Use existing" }).click();
+    await expect(settings.getByText(/Core ML, ONNX and MLX models cannot be imported/)).toBeVisible();
+    expect(settingsOf(home).voice_model).toBe("tiny");
+  } finally {
+    await quit();
+  }
+});
+
+const ggml = process.env.ADE_E2E_GGML_TINY;
+if (ggml)
+  for (const source of ["picker", "Handy", "HF"]) {
+    test("VOX-03: verify real tiny-q5_1 before installing from " + source, async ({ launch }) => {
+      const home = newHome();
+      seedIndex(home, [session(home)]);
+      seedSettings(home, { voice_model: "tiny" });
+      const name = "tiny-q5_1",
+        filename = "ggml-" + name + ".bin";
+      if (source !== "picker") {
+        const dir = join(
+          home,
+          source === "Handy"
+            ? ".local/share/com.pais.handy/models"
+            : ".cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots/revision",
+        );
+        mkdirSync(dir, { recursive: true });
+        copyFileSync(ggml, join(dir, filename));
+      }
+      const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_FAKE_PICKED_VOICE_MODEL: ggml });
+      try {
+        const settings = await openVoicePage(page);
+        if (source === "picker") {
+          await settings.getByRole("button", { name: "Use existing" }).click();
+          await expect.poll(() => settingsOf(home).voice_model).toBe(name);
+        } else {
+          await invoke(page, "voice_model_download", { name });
+          await expect.poll(() => existsSync(modelFile(home, filename))).toBe(true);
+          await expect.poll(() => settingsOf(home).voice_model).toBe(name);
+        }
+        expect(
+          createHash("sha256")
+            .update(readFileSync(modelFile(home, filename)))
+            .digest("hex"),
+        ).toBe("818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7");
+      } finally {
+        await quit();
+      }
+    });
+  }
+
+test("VOX-08: prioritized microphones, local ten-second playback and separate transcription", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
+  try {
+    const settings = await openVoicePage(page);
+    const mic = settings.getByRole("region", { name: "Microphone tests" });
+    const button = (name: string) => mic.getByRole("button", { name, exact: true });
+    await button("Locate microphones").click();
+    await button("Add microphone Studio microphone").click();
+    await button("Add microphone USB microphone").click();
+    await button("Move USB microphone up").click();
+    await expect
+      .poll(() => savedPrefs(page))
+      .toMatchObject({ voiceMicrophones: ["USB microphone", "Studio microphone"] });
+    await button("Remove microphone Studio microphone").click();
+    await expect.poll(() => savedPrefs(page)).toMatchObject({ voiceMicrophones: ["USB microphone"] });
+    await button("Test microphone").click();
+    await expect(button("Stop test")).toBeEnabled();
+    const start = Date.now();
+    const local = mic.locator("audio");
+    await expect(local).toHaveAttribute("src", /^blob:/, { timeout: 16000 });
+    expect(Date.now() - start).toBeGreaterThan(9000);
+    await expect.poll(() => local.evaluate((el) => el instanceof HTMLAudioElement && el.readyState >= 1)).toBe(true);
+    await expect(mic.getByText(WORDS)).toHaveCount(0);
+    await button("Test transcription").click();
+    await button("Stop test").click();
+    await expect(mic.getByText(WORDS)).toBeVisible();
+    await expect(local).toHaveCount(0);
+    await button("Test microphone").click();
+    await expect(button("Stop test")).toBeEnabled();
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    await openVoicePage(page);
+    await expect(button("Move USB microphone down")).toBeDisabled();
+    await expect(button("Test microphone")).toBeEnabled();
+    await expect(local).toHaveCount(0);
+  } finally {
+    await quit();
+  }
+});
+
+test("VOX-07: local cleanup, correction cue, skip and failure without contacting an actual model", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "win32", "the fake curl is a sh script");
+  const home = newHome(),
+    tools = fakeTools();
+  tools.tool(
+    "curl",
+    `here="$(dirname "$0")"
+for last; do :; done
+case "$last" in
+  http://127.0.0.1:11434/api/tags)
+  echo '{"models":[{"name":"voice:latest","size":300000000,"details":{"format":"gguf"}},{"name":"voice:cloud","size":300000000,"details":{"format":"gguf"}}]}' ;;
+  http://127.0.0.1:11434/api/generate)
+  cat > "$here/body"
+  if test -f "$here/slow"; then sleep 2; fi
+  if test -f "$here/fail"; then exit 1;fi
+  echo '{"response":"Set it to 24."}' ;;
+  *) exit 2 ;;
+esac`,
+  );
+  seedIndex(home, [session(home)]);
+  seedSettings(home, { voice_language: "en" });
+  const { page, quit } = await launch(home, {
+    ADE_FAKE_DICTATION: "Uh, set it to 42 hmm 24",
+    ADE_MEDIA_TOOLS: tools.dir,
+  });
+  try {
+    const settings = await openVoicePage(page);
+    const mic = settings.getByRole("region", { name: "Microphone tests" });
+    const cleanup = settings.getByRole("region", { name: "Transcript cleanup" });
+    const record = async () => {
+      await mic.getByRole("button", { name: "Test transcription" }).click();
+      await mic.getByRole("button", { name: "Stop test" }).click();
+    };
+    await record();
+    await expect(mic.getByText("set it to 42 24", { exact: true })).toBeVisible();
+    expect(existsSync(join(tools.dir, "body"))).toBe(false);
+    await cleanup.getByRole("button", { name: "Find local Ollama models" }).click();
+    await cleanup.getByRole("combobox", { name: "Cleanup model" }).click();
+    await expect(page.getByRole("option", { name: "voice:cloud" })).toHaveCount(0);
+    await page.getByRole("option", { name: "voice:latest" }).click();
+    await cleanup.getByLabel("Cleanup instructions").fill("Fix grammar");
+    await cleanup.getByLabel("Correction word").fill("hmm");
+    await record();
+    await expect(mic.getByText("Set it to 24.", { exact: true })).toBeVisible();
+    const body = JSON.parse(readFileSync(join(tools.dir, "body"), "utf8"));
+    expect(body).toMatchObject({ model: "voice:latest", prompt: "set it to 42 hmm 24", stream: false });
+    expect(body.system).toContain("Fix grammar");
+    expect(body.system).toContain("hmm");
+    tools.file("slow", "");
+    await record();
+    await mic.getByRole("button", { name: "Skip" }).click();
+    await expect(mic.getByText("set it to 42 hmm 24", { exact: true })).toBeVisible();
+    tools.file("fail", "");
+    await cleanup.getByRole("switch", { name: "Remove filler words" }).click();
+    await record();
+    await expect(mic.getByText("Uh, set it to 42 hmm 24", { exact: true })).toBeVisible();
+  } finally {
+    await quit();
+  }
+});
+
+const silero = process.env.ADE_E2E_SILERO;
+if (silero)
+  test("VOX-07: verify the Silero model and persist the filter selection", async ({ launch }) => {
+    test.skip(process.platform === "win32", "the fake curl is a sh script");
+    const home = newHome(),
+      tools = fakeTools();
+    tools.file("vad.bin", readFileSync(silero));
+    tools.tool(
+      "curl",
+      `here="$(dirname "$0")"
+while test "$#" -gt 0;do
+ if test "$1" = "--output";then cp "$here/vad.bin" "$2";exit;fi
+ shift
+done
+exit 1`,
+    );
+    seedIndex(home, [session(home)]);
+    const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_MEDIA_TOOLS: tools.dir });
+    try {
+      const settings = await openVoicePage(page);
+      const silence = settings.getByRole("switch", { name: "Filter silence" });
+      await expect(silence).toBeDisabled();
+      await settings.getByRole("button", { name: "Install Silero VAD (885 KB)" }).click();
+      await expect(silence).toBeChecked();
+      expect(readFileSync(modelFile(home, "ggml-silero-v5.1.2.bin"))).toEqual(readFileSync(silero));
+      await silence.click();
+      await expect.poll(() => savedPrefs(page)).toMatchObject({ speechSilenceFiltering: false });
+    } finally {
+      await quit();
+    }
+  });
+
+// Opt-in Studio fixture. Supply a 16 kHz, mono, signed PCM WAV that says the
+// sentence below. Replace microphone capture only. No real device is opened.
+const syntheticSpeech = process.env.ADE_E2E_SPEECH_WAV;
+if (syntheticSpeech && ggml && silero && process.platform === "darwin")
+  test("VOX-07: local Whisper and Silero transcribe synthetic speech on CPU", async ({ launch }) => {
+    const home = newHome(),
+      tools = fakeTools();
+    tools.file("sample.wav", readFileSync(syntheticSpeech));
+    tools.tool(
+      "ffmpeg",
+      `for last; do :; done
+cat "$(dirname "$0")/sample.wav" > "$last"
+touch "$(dirname "$0")/captured"
+dd bs=1 count=1 >/dev/null 2>&1`,
+    );
+    seedIndex(home, [session(home)]);
+    seedSettings(home, { voice_model: "tiny-q5_1", voice_language: "en" });
+    const models = join(agents(home), "models");
+    mkdirSync(models, { recursive: true });
+    copyFileSync(ggml, join(models, "ggml-tiny-q5_1.bin"));
+    copyFileSync(silero, join(models, "ggml-silero-v5.1.2.bin"));
+    const { page, quit } = await launch(home, { PATH: tools.dir + ":/opt/homebrew/bin:/usr/bin:/bin" });
+    try {
+      const settings = await openVoicePage(page);
+      const choose = async (name: string, option: RegExp) => {
+        await settings.getByRole("combobox", { name, exact: true }).click();
+        await page.getByRole("option", { name: option }).click();
+      };
+      await choose("Transcribe with", /^On-device \(Apple\)/);
+      await expect(settings.getByRole("switch", { name: "Filter silence" })).toBeDisabled();
+      await expect(settings.getByRole("switch", { name: "Remove filler words" })).toBeDisabled();
+      await choose("Transcribe with", /^Whisper \(local model\)$/);
+      await expect(settings.getByRole("switch", { name: "Filter silence" })).toBeChecked();
+      await choose("Speech acceleration", /^CPU$/);
+      const mic = settings.getByRole("region", { name: "Microphone tests" });
+      await mic.getByRole("button", { name: "Test transcription" }).click();
+      await expect.poll(() => existsSync(join(tools.dir, "captured"))).toBe(true);
+      await mic.getByRole("button", { name: "Stop test" }).click();
+      await expect(mic.getByText(/This is a test of the local speech recognition system/i)).toBeVisible({
+        timeout: 30000,
+      });
+      await settings.getByRole("button", { name: "Unload now" }).click();
+    } finally {
+      await quit();
+    }
+  });
+
+test("VOX-10/11: local system voice selection and non-Latin words without native boundaries", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, [])]);
+  seedSession(
+    home,
+    "voice",
+    records([
+      { type: "user", text: "Read", attachments: [] },
+      { type: "agent_text", text: "مرحبا بكم" },
+    ]),
+  );
+  const { page, quit } = await launch(home);
+  try {
+    await expect(page.getByTestId("chat").locator('[data-row="text"]')).toHaveCount(1);
+    await installFakeVoice(page);
+    await page.evaluate(() => {
+      const synth = window.speechSynthesis;
+      Object.assign(synth, {
+        getVoices: () => [
+          { name: "Online", lang: "en", voiceURI: "online", localService: false },
+          { name: "Fixture", lang: "ar", voiceURI: "device-1", localService: true },
+        ],
+      });
+      const speak = synth.speak.bind(synth);
+      synth.speak = (utterance) => {
+        document.body.dataset.voice = utterance.voice?.voiceURI;
+        speak(utterance);
+      };
+    });
+    const settings = await openVoicePage(page);
+    const voice = settings.getByRole("combobox", { name: "System voice" });
+    await voice.click();
+    await expect(page.getByRole("option")).toHaveText(["System default", "Fixture (ar)"]);
+    await page.getByRole("option", { name: "Fixture (ar)", exact: true }).click();
+    await expect.poll(() => savedPrefs(page)).toMatchObject({ readAloudVoice: "device-1" });
+    await settings.getByRole("button", { name: "Done", exact: true }).click();
+    const reply = page.getByTestId("chat").locator('[data-row="text"]');
+    await reply.hover();
+    await reply.getByRole("button", { name: "Read aloud" }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-voice", "device-1");
+    const caption = page.getByRole("toolbar", { name: "Read aloud" }).locator("span[aria-hidden]");
+    await expect(caption).toHaveText("بكم");
+    await reachWord(page, 0, 5);
+    await expect(caption).toHaveText("مرحبا");
+    await reply.hover();
+    await reply.getByRole("button", { name: "Stop reading", exact: true }).click();
+    await page.evaluate(() => {
+      window.speechSynthesis.getVoices = () => [];
+    });
+    await openVoicePage(page);
+    await expect(voice).toContainText("Voice unavailable");
+    await expect(
+      settings.getByText("This voice is no longer available. Choose another voice to read aloud."),
+    ).toBeVisible();
+    await voice.click();
+    await page.getByRole("option", { name: "System default", exact: true }).click();
+    await expect.poll(() => savedPrefs(page)).not.toHaveProperty("readAloudVoice");
+  } finally {
+    await quit();
+  }
 });

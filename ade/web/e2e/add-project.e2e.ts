@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "@playwright/test";
 import { expect, invoke, readIndex, test } from "./app";
+import { seedSettings } from "./sidebar-helpers";
 
 const REAL_GIT = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 const homes: string[] = [];
@@ -67,7 +68,7 @@ if [ "$1" = clone ]; then
   for arg do
     shift
     case "$arg" in
-      https://github.com/octo/demo|https://github.com/octo/demo.git|git@github.com:octo/demo.git) arg="${fixture}" ;;
+      https://github.com/octo/demo|https://github.com/octo/demo.git|git@github.com:octo/demo.git|https://bitbucket.org/octo/demo.git) arg="${fixture}" ;;
     esac
     set -- "$@" "$arg"
   done
@@ -87,6 +88,11 @@ if [ "$1" = auth ] && [ "$2" = status ]; then
   fi
   echo '{"hosts":{}}'
   exit 1
+fi
+if [ "$1" = repo ] && [ "$2" = create ]; then
+  echo "$*" > "${home}/gh-create"
+  echo "https://github.com/octo/$3"
+  exit 0
 fi
 if [ "$1" = repo ] && [ "$2" = view ] && [ "$3" = octo/demo ]; then
   echo '{"nameWithOwner":"octo/demo","url":"https://github.com/octo/demo","sshUrl":"git@github.com:octo/demo.git"}'
@@ -180,9 +186,9 @@ function projects(home: string): unknown[] {
 async function palette(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Add project" });
   await expect(dialog).toBeVisible();
-  const field = dialog.getByRole("combobox");
+  const field = dialog.locator('input[role="combobox"]');
   await expect(field).toBeFocused();
-  return { dialog, field, options: dialog.getByRole("option") };
+  return { dialog, field, options: dialog.getByRole("listbox").getByRole("option") };
 }
 
 /** Add project from Home's button, where a window without sessions starts. */
@@ -297,6 +303,7 @@ test("Local folder lists home, matches as you type, completes with Tab and adds 
   await field.press("ControlOrMeta+Enter");
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => projects(home)).toContain(join(home, "code", "alpha"));
+  await expect(chat(app.page).getByRole("button", { name: "Add project" })).toHaveCount(0);
   await expect(composer(app.page)).toBeVisible();
   await app.quit();
 });
@@ -452,6 +459,17 @@ test("Git URL clones a local fixture after the palette closes, and a folder with
 test("GitHub repository looks the name up with gh and clones it, after saying what is missing or wrong", async ({
   launch,
 }) => {
+  // PRJ-23: missing gh and a signed-out gh need different recovery instructions.
+  const missingCli = sandbox();
+  rmSync(join(missingCli.home, "bin", "gh"));
+  const withoutCli = await launch(missingCli.home, missingCli.env, { inheritEnv: false });
+  const source = (await openFromHome(withoutCli.page)).options.filter({ hasText: "GitHub repository" });
+  await expect(
+    source.getByRole("button", { name: /^Setup Required: Install the GitHub command-line tool/ }),
+  ).toBeVisible();
+  await expect(source).toHaveAttribute("aria-disabled", "true");
+  await withoutCli.quit();
+
   const { home, env } = sandbox({ github: true });
   fixtureRepository(join(home, "fixtures", "demo"), "# octo/demo\n");
   const app = await launch(home, env, { inheritEnv: false });
@@ -539,6 +557,37 @@ test("a clone that fails says why and retries, and a running clone cancels and e
   await app.quit();
 });
 
+test("CHAT-63: a prompt waits for the clone and is delivered exactly once", async ({ launch }) => {
+  test.setTimeout(90000);
+  const { home, env } = sandbox();
+  const source = join(home, "fixtures", "demo");
+  fixtureRepository(source, "# Demo fixture\n");
+  writeFileSync(join(home, "git-hold"), "");
+  writeScript(join(home, "bin", "agent"), `#!/bin/sh\nexec "${process.env.ADE_APP}" --fake-agent\n`);
+  seedSettings(home, { agents: { "agent serve": { command: [process.env.ADE_APP!, "--fake-agent"] } } });
+  env.ADE_FAKE_REPLY = "Clone ready";
+  const first = await launch(home, env, { inheritEnv: false });
+  const { dialog, field, options } = await openFromHome(first.page);
+  await options.filter({ hasText: "Git URL" }).click();
+  await field.fill(`file://${source}`);
+  await field.press("Enter");
+  await field.fill("~/held");
+  await expect(dialog.getByRole("button", { name: "Create & Clone (Enter)" })).toBeVisible();
+  await field.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  const { page } = first;
+  await expect(banner(page)).toContainText("Cloning");
+  await composer(page).fill("Inspect README");
+  await composer(page).press("Enter");
+  await expect(chat(page).getByText("Your message will send when cloning finishes.")).toBeVisible();
+  await expect(chat(page).locator('[data-row="user"]')).toHaveCount(0);
+  rmSync(join(home, "git-hold"));
+  await expect(chat(page).locator('[data-row="text"]')).toHaveText([/Clone ready/], { timeout: 30000 });
+  await expect(chat(page).locator('[data-row="user"]')).toHaveText([/Inspect README/]);
+  expect(existsSync(join(home, "held", "README.md"))).toBe(true);
+  await first.quit();
+});
+
 test("a clone the app quit during stays blocked after a restart, says why, and retries", async ({ launch }) => {
   test.setTimeout(120_000);
   const { home, env } = sandbox();
@@ -609,5 +658,222 @@ test("a folder of 500 folders renders only the rows in view and scrolls to the r
   await field.press("Enter");
   await expect(dialog).toHaveCount(0);
   await expect.poll(() => projects(home)).toContain(join(home, "many", "folder-499"));
+  await app.quit();
+});
+
+test("Add project offers the configured hosts and clones the selected Bitbucket repository via Git", async ({
+  launch,
+}) => {
+  const { home, env } = sandbox();
+  fixtureRepository(join(home, "fixtures", "demo"), "# Bitbucket demo\n");
+  const directory = join(home, ".agents", "app");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(
+    join(directory, "forge.json"),
+    JSON.stringify({
+      offered: ["gitlab", "bitbucket", "forgejo"],
+      hosts: [{ host: "gitlab.com", provider: "gitlab", disabled: true }],
+    }),
+  );
+  const app = await launch(home, env, { inheritEnv: false });
+  const { dialog, field, options } = await openFromHome(app.page);
+  await expect(options).toHaveText([
+    /^New project/,
+    /^Local folder/,
+    /^Git URL/,
+    /^Forgejo repository/,
+    /^Bitbucket repository/,
+  ]);
+  await options.filter({ hasText: "Bitbucket repository" }).click();
+  await expect(field).toHaveAccessibleName("Enter Bitbucket repository (owner/repo)");
+  await field.fill("octo/demo");
+  await field.press("Enter");
+  await expect(dialog.locator(".ap-summary")).toContainText("https://bitbucket.org/octo/demo.git");
+  await expect(field).toHaveValue("~/demo");
+  await field.press("Enter");
+  await expect.poll(() => existsSync(join(home, "demo", "README.md")), { timeout: 30000 }).toBe(true);
+  expect(readFileSync(join(home, "demo", "README.md"), "utf8")).toBe("# Bitbucket demo\n");
+  await app.quit();
+});
+
+test("Bitbucket distinguishes token types, offers scopes and adds the source after saving", async ({ launch }) => {
+  const { home, env } = sandbox();
+  const app = await launch(home, { ...env, AGENT_BITBUCKET_API_TOKEN: "fixture-only" }, { inheritEnv: false });
+  await expect(chat(app.page).getByRole("button", { name: "Add project" })).toBeVisible();
+  await app.page.keyboard.press("ControlOrMeta+Comma");
+  const settings = app.page.getByRole("region", { name: "Settings", exact: true });
+  await settings.getByRole("tab", { name: "This device" }).click();
+  await settings.getByRole("button", { name: "Source control", exact: true }).click();
+  const hosts = settings.getByRole("list", { name: "Hosts", exact: true });
+  await expect(hosts.getByRole("listitem")).toHaveCount(8);
+  const bb = hosts.getByRole("listitem", { name: "bitbucket.org" });
+  await expect(bb.getByText(/An Atlassian API token needs your Atlassian account email/)).toBeVisible();
+  await expect(bb.getByRole("button", { name: "Create an API token with the required scopes" })).toBeVisible();
+  await expect(bb.getByLabel("Bitbucket access token reference")).toHaveValue("");
+  await expect(bb.getByLabel("Atlassian API token reference")).toHaveValue("");
+  await bb.getByRole("checkbox", { name: "Offer in Clone", exact: true }).check();
+  await expect
+    .poll(
+      () =>
+        existsSync(join(home, ".agents", "app", "forge.json")) &&
+        JSON.parse(readFileSync(join(home, ".agents", "app", "forge.json"), "utf8")).offered,
+    )
+    .toContain("bitbucket");
+  await settings.getByRole("button", { name: "Rescan", exact: true }).click();
+  await expect(settings.getByRole("button", { name: "Rescan", exact: true })).toBeEnabled();
+  await settings.getByRole("button", { name: "Done", exact: true }).click();
+  const { options } = await openFromHome(app.page);
+  await expect(options.filter({ hasText: "Bitbucket repository" })).toHaveCount(1);
+  await app.quit();
+});
+
+test("PRJ-22: cancelling the native chooser keeps the typed directory and adds no project", async ({ launch }) => {
+  const { home, env } = sandbox();
+  const app = await launch(home, { ...env, ADE_FAKE_PICKED_FOLDER: "" }, { inheritEnv: false });
+  const { dialog, field, options } = await openFromHome(app.page);
+  await options.filter({ hasText: "Local folder" }).click();
+  await field.fill("~/bin/");
+  const chooser = dialog.getByRole("button", { name: /^Open in (Finder|Explorer|Files)$/ });
+  await chooser.click();
+  await expect(chooser).toBeEnabled();
+  await expect(dialog).toBeVisible();
+  await expect(field).toHaveValue("~/bin/");
+  expect(projects(home)).toEqual([]);
+  await app.quit();
+});
+
+test("PRJ-24: discard keeps the project and pauses queued messages until explicit resume", async ({ launch }) => {
+  const { home, env } = sandbox();
+  const source = join(home, "fixtures", "demo");
+  fixtureRepository(source, "# Demo fixture\n");
+  writeFileSync(join(home, "git-hold"), "");
+  writeScript(join(home, "bin", "agent"), `#!/bin/sh\nexec "${process.env.ADE_APP}" --fake-agent\n`);
+  seedSettings(home, { agents: { "agent serve": { command: [process.env.ADE_APP!, "--fake-agent"] } } });
+  env.ADE_FAKE_REPLY = "After discard";
+  const app = await launch(home, env, { inheritEnv: false });
+  const { page } = app;
+  const { dialog, field, options } = await openFromHome(page);
+  await options.filter({ hasText: "Git URL" }).click();
+  await field.fill(`file://${source}`);
+  await field.press("Enter");
+  await field.fill("~/partial");
+  await field.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(banner(page)).toContainText("Cloning");
+  await composer(page).fill("Inspect README");
+  await composer(page).press("Enter");
+  await expect(chat(page).getByText("Your message will send when cloning finishes.")).toBeVisible();
+  await banner(page).getByRole("button", { name: "Cancel clone" }).click();
+  const discard = banner(page).getByRole("button", { name: "Discard clone" });
+  await discard.click();
+  const confirm = page.getByRole("dialog", { name: "Discard unfinished clone?" });
+  const path = join(home, "partial");
+  await expect(confirm).toContainText(path);
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.poll(() => invoke(page, "project_clone_block_reason", { path })).toBeTruthy();
+  await discard.click();
+  await confirm.getByRole("button", { name: "Discard clone" }).click();
+  await expect(banner(page)).toHaveCount(0);
+  await expect.poll(() => invoke(page, "project_clone_block_reason", { path })).toBeNull();
+  expect(readdirSync(path)).toEqual([]);
+  expect(projects(home)).toContain(path);
+  await expect(page.locator("[data-queue-paused]")).toBeVisible();
+  await expect(chat(page).locator('[data-row="user"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(chat(page).locator('[data-row="text"]')).toHaveText([/After discard/], { timeout: 30000 });
+  await app.quit();
+});
+
+test("PRJ-03: clone into the configured ghq hierarchy from a GitHub URL", async ({ launch }) => {
+  const { home, env } = sandbox();
+  fixtureRepository(join(home, "fixtures", "demo"), "# Nested demo\n");
+  seedSettings(home, { addProjectBaseDirectory: "src", ghqCloneLayout: true });
+  mkdirSync(join(home, "src"), { recursive: true });
+  const app = await launch(home, env, { inheritEnv: false });
+  const { dialog, field, options } = await openFromHome(app.page);
+  await options.filter({ hasText: "Local folder" }).click();
+  await expect(field).toHaveValue("~/src/");
+  await field.press("Escape");
+  await options.filter({ hasText: "Git URL" }).click();
+  await field.fill("https://github.com/octo/demo.git");
+  await field.press("Enter");
+  await expect(field).toHaveValue("~/src/github.com/octo/demo");
+  await field.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  const target = join(home, "src", "github.com", "octo", "demo");
+  await expect.poll(() => existsSync(join(target, "README.md")), { timeout: 30000 }).toBe(true);
+  expect(readFileSync(join(target, "README.md"), "utf8")).toBe("# Nested demo\n");
+  expect(projects(home)).toContain(target);
+  await app.quit();
+});
+
+for (const publish of [false, true])
+  test(`PRJ-02: exact project path and private publication after ${publish ? "confirmation" : "cancellation"}`, async ({
+    launch,
+  }) => {
+    const { home, env } = sandbox({ github: true });
+    const base = join(home, ".agents", "app", "projects");
+    mkdirSync(join(base, "taken"), { recursive: true });
+    const app = await launch(home, env, { inheritEnv: false });
+    const { dialog, field, options } = await openFromHome(app.page);
+    await options.filter({ hasText: "New project" }).click();
+    await field.fill("Taken");
+    await field.press("Enter");
+    await expect(
+      toasts(app.page)
+        .getByText(/already exists.*different project name/)
+        .first(),
+    ).toBeVisible();
+    expect(readdirSync(join(base, "taken"))).toEqual([]);
+    expect(existsSync(join(base, "taken-2"))).toBe(false);
+    await field.fill("Private Demo");
+    const host = dialog.getByRole("combobox", { name: "Publish repository" });
+    await expect(host).toHaveValue("");
+    await host.selectOption("github");
+    await field.press("Enter");
+    const ask = app.page.getByRole("alertdialog", { name: "Publish private-demo as private?" });
+    await expect(ask).toContainText("private repository private-demo on GitHub");
+    const made = join(base, "private-demo"),
+      marker = join(home, "gh-create");
+    expect(existsSync(marker)).toBe(false);
+    expect(readFileSync(join(made, "README.md"), "utf8")).toContain("# Private Demo");
+    expect(existsSync(join(made, "assets", "icon.svg"))).toBe(true);
+    await ask.getByRole("button", { name: publish ? "Confirm" : "Cancel" }).click();
+    await expect(composer(app.page)).toBeVisible();
+    expect(projects(home)).toContain(made);
+    if (publish)
+      expect(readFileSync(marker, "utf8").trim()).toBe(
+        "repo create private-demo --private --source=. --remote=origin --push",
+      );
+    else expect(existsSync(marker)).toBe(false);
+    await app.quit();
+  });
+
+test("PRJ-01: an unborn parent identifies its root before any folder or project is created", async ({ launch }) => {
+  const { home, env } = sandbox(),
+    root = join(home, "unborn"),
+    child = join(root, "child");
+  mkdirSync(child, { recursive: true });
+  git(root, "init", "--quiet", "--initial-branch=main");
+  const app = await launch(home, env, { inheritEnv: false });
+  const { field, options } = await openFromHome(app.page);
+  await options.filter({ hasText: "Local folder" }).click();
+  await field.fill("~/unborn/child/");
+  await field.press("ControlOrMeta+Enter");
+  const error = toasts(app.page)
+    .getByText(/parent repository at .*unborn has no commits/)
+    .first();
+  await expect(error).toContainText("Add that root folder or make its first commit");
+  await expect(invoke(app.page, "add_project", { path: child })).rejects.toThrow(/has no commits/);
+  const missing = join(root, "new");
+  await expect(invoke(app.page, "project_add_folder", { path: missing, create: true, cwd: null })).rejects.toThrow(
+    /has no commits/,
+  );
+  expect(existsSync(missing)).toBe(false);
+  expect(projects(home)).not.toContain(child);
+  expect(await invoke(app.page, "add_project", { path: root })).toBe(root);
+  git(root, "commit", "--allow-empty", "-qm", "first");
+  expect(await invoke(app.page, "add_project", { path: child })).toBe(child);
+  expect(readIndex(home).filter((entry) => entry.kind === undefined)).toEqual([]);
   await app.quit();
 });

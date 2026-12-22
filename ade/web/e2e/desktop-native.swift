@@ -75,6 +75,24 @@ func row(_ element: AXUIElement) -> Row {
 }
 
 switch arguments[2] {
+case "minimize-focused":
+    // CDP cannot minimize an AppKit window. Only operate on the test process.
+    guard let windows = value(application, kAXWindowsAttribute) as? [AXUIElement], windows.count == 2,
+          let focused = value(application, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID(),
+          AXUIElementSetAttributeValue(focused as! AXUIElement, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+    else { fail(8, "Expected two application windows and one focused window.") }
+case "windows":
+    let windows = value(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    let states = windows.map { window -> [String: Any] in
+        var size = CGSize.zero
+        if let raw = value(window, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() {
+            AXValueGetValue(raw as! AXValue, .cgSize, &size)
+        }
+        return ["minimized": value(window, kAXMinimizedAttribute) as? Bool ?? false,
+                "fullscreen": value(window, "AXFullScreen") as? Bool ?? false,
+                "width": size.width, "height": size.height]
+    }
+    FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: states))
 case "activate":
     // macOS 14 lets an app come forward only when the frontmost one yields; the accessibility attribute has no such rule.
     let frontmost = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)

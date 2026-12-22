@@ -3,10 +3,12 @@
 // the top while its reply streams, the last turn's error, and what the window does with a reply: Cite, Reply, Retry
 // and Open diff. Fork, side chat and the settings have their unit tests.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, newHome, readSession, seedIndex, seedSession, test } from "./app";
+import { memoryClipboard } from "./desktop-fixtures";
+import { fakeTools, removeFakeTools } from "./media-fixtures";
+import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -112,6 +114,41 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   await app.quit();
 });
 
+test("CHAT-49: thread links resolve from the project and executable files are only revealed", async ({ launch }) => {
+  const home = newHome();
+  const project = join(home, "project");
+  const docs = join(project, "docs");
+  mkdirSync(docs, { recursive: true });
+  const doc = join(docs, "notes.md");
+  const executable = join(project, "run.command");
+  writeFileSync(doc, "Project notes");
+  writeFileSync(executable, "#!/bin/sh\nexit 1\n");
+  chmodSync(executable, 0o755);
+  const tools = fakeTools();
+  seedIndex(home, [session(project, "other", 1), session(project, "t", 2)]);
+  const text = "[Website](https://example.com/docs) · [Other](ade://session/other) · [Notes](docs/notes.md)";
+  seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
+  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  try {
+    const thread = app.page.getByTestId("chat");
+    await expect(thread).toHaveAttribute("data-thread", "t");
+    const open = (url: string) => invoke(app.page, "open_link", { id: "t", url });
+    await open("docs/notes.md:1");
+    await open("docs");
+    await open("run.command");
+    await open("docs/missing.txt");
+    await thread.getByRole("link", { name: "Website" }).click();
+    await expect
+      .poll(tools.opened)
+      .toEqual([doc, "reveal " + docs, "reveal " + executable, "https://example.com/docs"]);
+    await thread.getByRole("link", { name: "Other", exact: true }).click();
+    await expect(thread).toHaveAttribute("data-thread", "other");
+  } finally {
+    await app.quit();
+    removeFakeTools();
+  }
+});
+
 test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50)", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(home, "t", 1)]);
@@ -168,14 +205,33 @@ test("a send_to_user message is the agent's words, and stays after a reopen (CHA
   }
 });
 
+test("CHAT-68: copy a prompt link without its saved key reference", async ({ launch }) => {
+  const home = newHome();
+  const marker =
+    "EXAMPLE_KEY (saved in `/tmp/example/secrets/files/0123456789abcdef0123456789abcdef`; read it inside commands and never print it)";
+  seedIndex(home, [session(home, "t", 1)]);
+  seedSession(
+    home,
+    "t",
+    records([prompt("Plan the release " + marker), ...turn({ type: "agent_text", text: "Planned." })]),
+  );
+  const app = await launch(home);
+  const copied = await memoryClipboard(app.page);
+  const ask = app.page.getByTestId("chat").locator('[data-row="user"]');
+  await ask.hover();
+  await ask.getByRole("button", { name: "Copy prompt link" }).click();
+  await expect.poll(copied).toEqual(["agent://new?prompt=Plan+the+release"]);
+  await app.quit();
+});
+
 test("a prompt copies itself and its prompt link; a reply copies itself (CHAT-68)", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records([prompt("Plan the release"), ...turn({ type: "agent_text", text: "Planned." })]));
   const app = await launch(home);
-  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const copied = await memoryClipboard(app.page);
   const thread = app.page.getByTestId("chat");
-  const clipboard = () => app.page.evaluate(() => navigator.clipboard.readText());
+  const clipboard = async () => (await copied()).at(-1);
   // A thread of one turn has nothing to step through: no minimap (CHAT-60).
   await expect(thread.getByText("Planned.")).toBeVisible();
   await expect(thread.getByRole("navigation", { name: "Turns" })).toHaveCount(0);
@@ -218,6 +274,27 @@ test("the selection bar over a reply copies the selection (CHAT-65..67)", async 
   await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("The cache misses twice.");
   await bar.getByRole("button", { name: "Copy" }).press("Escape");
   await expect(bar).toHaveCount(0);
+
+  // The reader starts with the selection, then continues to the end of the reply.
+  await app.page.evaluate(() => {
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak(item: SpeechSynthesisUtterance) {
+          document.body.dataset.spoken = item.text;
+        },
+        cancel() {},
+      },
+    });
+    const text = document.querySelector('[data-row="text"] [data-cite-source] p')!.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 4);
+    range.setEnd(text, 9);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  await bar.getByRole("button", { name: "Read from here" }).click();
+  await expect(app.page.locator("body")).toHaveAttribute("data-spoken", "cache misses twice.");
 
   // A prompt is the user's own words: no bar.
   await app.page.evaluate(() => {
@@ -305,6 +382,44 @@ test("a finished turn folds its work under its head; a cut record says so (CHAT-
   await app.quit();
 });
 
+test("EVT-15 a terminal paste keeps its image slot after a previous image was deleted", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "t", 1)]);
+  seedSession(
+    home,
+    "t",
+    records([
+      { type: "user", text: "Read [Image #2]", attachments: ["notes.txt", "Image 2"] },
+      ...turn({ type: "agent_text", text: "Got the second image." }),
+    ]),
+  );
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.locator('[data-row="user"] [data-image-index]')).toHaveText(["[Image #2]"]);
+  await expect(thread.getByText("notes.txt", { exact: true })).toBeVisible();
+  await app.quit();
+});
+
+test("EVT-10 a turn aborted by shutdown is distinct from user cancellation", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "t", 1)]);
+  seedSession(
+    home,
+    "t",
+    records([
+      prompt("Build"),
+      { type: "turn_start" },
+      { type: "agent_text", text: "First half" },
+      { type: "turn_end", stop_reason: "aborted", tokens: null },
+    ]),
+  );
+  const app = await launch(home);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread.locator('[data-row="footer"]')).toContainText("Interrupted: the app closed during this turn");
+  await expect(thread).toContainText("First half");
+  await app.quit();
+});
+
 test("a stopped turn says so in its head and keeps what came before the stop (CHAT-57)", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(home, "t", 1)]);
@@ -360,7 +475,7 @@ test("the agent's resume, a notice and a compaction draw their own rows in the t
   // A folded turn keeps them in sight: they are not its work, which its thought is.
   await expect.poll(kinds).toEqual(["divider", "user", "footer", "note", "divider", "text"]);
   await expect(thread.getByRole("separator")).toHaveText(["Resumed the agent's session", "Compacted the conversation"]);
-  await expect(thread.locator('[data-row="note"]')).toHaveText("Indexing the repository");
+  await expect(thread.locator('[data-row="note"]')).toHaveText("* agent: Indexing the repository");
   // The turn's head says it was compacted, beside its tokens.
   await expect(thread.locator('[data-row="footer"]').getByText("compacted", { exact: true })).toBeAttached();
   await app.quit();
@@ -730,6 +845,9 @@ test("Open diff shows the file a call changed in the session's changes, or the c
   await diff.getByRole("tab", { name: "/git" }).click();
   await expect(diff.getByRole("tab", { name: "/git" })).toHaveAttribute("aria-selected", "true");
 
+  await app.page.getByRole("tab", { name: "Files", exact: true }).click({ timeout: 3000 });
+  await expect(app.page.getByTestId("files")).toBeVisible();
+
   // A finished turn is folded: its head opens it, then its calls and the call.
   await chat
     .locator('[data-row="footer"]')
@@ -754,6 +872,13 @@ test("Open diff shows the file a call changed in the session's changes, or the c
   await expect(recorded).toContainText("+ first draft");
   await recorded.getByRole("button", { name: "Dismiss" }).click();
   await expect(recorded).toHaveCount(0);
+  // The write becomes visible only after a later snapshot. Keep the jump request until then.
+  await chat.getByRole("button", { name: "Open diff" }).click({ timeout: 3000 });
+  await expect(recorded).toBeVisible();
+  writeFileSync(join(repo, "draft.md"), "restored text\n");
+  await diff.getByRole("button", { name: "Refresh diff" }).click({ timeout: 3000 });
+  await expect(recorded).toHaveCount(0);
+  await expect(diff.getByText("restored text", { exact: true })).toBeInViewport();
   await app.quit();
 });
 
@@ -797,6 +922,26 @@ test("CHAT-48: math is opt-in, keeps currency literal and copies the original Te
     return clipboardData.getData("text/plain");
   });
   expect(copied).toBe("$\\pi r^2$");
+  // CHAT-67: a mouse drag inside the rendered formula does not include the data-tex wrapper.
+  await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const partial = await area
+    .locator(".katex-html .mathnormal")
+    .first()
+    .evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selection = document.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const clipboardData = new DataTransfer();
+      node.dispatchEvent(
+        new ClipboardEvent("copy", { composed: true, bubbles: true, cancelable: true, clipboardData }),
+      );
+      return clipboardData.getData("text/plain");
+    });
+  expect(partial).toBe("$\\pi r^2$");
+  await app.page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", { name: "Copy" }).click();
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe("$\\pi r^2$");
   expect(await app.quit()).toBe(0);
 });
 
@@ -898,4 +1043,453 @@ test("CHAT-04: a citation and its comment count toward the limit and Enter keeps
   await expect(field).toHaveValue(full);
   await app.quit();
   expect(readSession(home, "t").filter((r) => (r.event as { type: string }).type === "user")).toHaveLength(1);
+});
+
+test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep invalid source", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "t", 1)]);
+  const chart = [
+    ["Day", "Requests", "Errors"],
+    ["Mon", 12, 3],
+    ["Tue", 8, 0],
+  ];
+  const text = [
+    {
+      title: "Build",
+      col: [
+        { row: [{ text: "**Passed**" }, { stat: 12, label: "Tests", delta: "-2" }] },
+        { progress: 0.6, label: "Done" },
+        { spark: [1, 3, 2] },
+        {
+          timeline: [
+            ["Compile", 0, 3],
+            ["Link", 3, 5],
+          ],
+        },
+      ],
+    },
+    { chart },
+    { chart, form: "bars" },
+    { chart, form: "line" },
+    { chart, form: "heatmap" },
+    { bad: 1 },
+    { stat: false },
+    { progress: "bad" },
+    { chart, form: "x" },
+  ]
+    .map((node) => "```ui\n" + JSON.stringify(node) + "\n```")
+    .join("\n\n");
+  seedSession(home, "t", records([prompt("Build report"), ...turn({ type: "agent_text", text })]));
+  const { page } = await launch(home);
+  const chat = page.getByTestId("chat");
+  const block = chat.locator("[data-ui-block]").first();
+  await expect(block.locator("strong").first()).toHaveText("Build");
+  await expect(block.locator("strong,b").filter({ hasText: "Passed" })).toBeVisible();
+  await expect(block.locator(".text-danger")).toHaveText("-2");
+  await expect(block.getByRole("progressbar")).toHaveJSProperty("value", 0.6);
+  await expect(block).toContainText("▁█▅");
+  await expect(block).toContainText("3 – 5");
+  const row = block.locator('[data-ui-layout="row"]');
+  for (const width of [600, 240]) {
+    const [a, b] = await row.evaluate((el, w) => {
+      (el.parentElement as HTMLElement).style.width = w + "px";
+      return Array.from(el.children, (c) => c.getBoundingClientRect().toJSON());
+    }, width);
+    expect(Math.abs(a.width - b.width)).toBeLessThan(1);
+    expect(a.y === b.y).toBe(width === 600);
+  }
+  for (const [form, shape] of [
+    ["columns", "rect"],
+    ["bars", "rect"],
+    ["line", "polyline"],
+    ["heatmap", "td"],
+  ]) {
+    const plot = chat.locator('[data-ui-chart="' + form + '"]');
+    await expect(plot.locator(shape).first()).toBeVisible();
+    await expect(plot.locator("th").nth(1)).toHaveText("Requests");
+  }
+  await expect(chat.getByRole("button", { name: "Copy code", exact: true })).toHaveCount(4);
+  for (const error of [
+    "unknown node",
+    "`stat` takes a number or a string",
+    "`progress` takes a fraction from 0 to 1",
+    "unknown chart form `x`, use `columns`, `bars`, `line` or `heatmap`",
+  ]) {
+    await expect(chat.getByText("ui block: " + error)).toBeVisible();
+  }
+});
+
+test("CHAT-51 a live ACP call updates the last forty lines and exit status, and oversized records are bounded", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const program = join(home, "progress.cjs");
+  writeFileSync(
+    program,
+    String.raw`
+const fs=require("node:fs");
+const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...message})+"\n");
+const update=update=>send({method:"session/update",params:{sessionId:"current",update}});
+const content=text=>[{type:"content",content:{type:"text",text}}];
+function after(name,step){
+  const timer=setInterval(()=>{
+    if(!fs.existsSync(__dirname+"/"+name))return;
+    clearInterval(timer);
+    step();
+  },30);
+}
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+  const {id,method,params}=JSON.parse(line);
+  if(id===undefined)return;
+  if(method==="initialize")return send({id,result:{protocolVersion:params.protocolVersion,agentCapabilities:{}}});
+  if(method==="session/new")return send({id,result:{sessionId:"current"}});
+  if(method!=="session/prompt")return send({id,result:{}});
+  update({sessionUpdate:"tool_call",toolCallId:"read",title:"Read notes",kind:"read",status:"completed",content:content("A".repeat(180000))});
+  update({sessionUpdate:"tool_call",toolCallId:"run",title:"Run checks",kind:"execute",status:"in_progress",rawInput:{command:"check --all"},content:content("Starting checks")});
+  after("progress",()=>{
+    update({sessionUpdate:"tool_call_update",toolCallId:"run",content:content(Array.from({length:45},(_,i)=>"result-"+(i+1)).join("\n"))});
+    after("finish",()=>{
+      update({sessionUpdate:"tool_call_update",toolCallId:"run",status:"failed",rawOutput:{exit_code:17}});
+      after("close",()=>{
+        update({sessionUpdate:"agent_thought_chunk",content:{type:"text",text:"B".repeat(410000)}});
+        update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Checked."}});
+        send({id,result:{stopReason:"end_turn"}});
+      });
+    });
+  });
+});
+`,
+  );
+  seedIndex(home, [{ ...session(home, "t", 1), command: [process.execPath, program] }]);
+  const app = await launch(home);
+  const chat = app.page.getByTestId("chat");
+  const input = chat.getByRole("textbox", { name: "Message" });
+  await input.fill("Check the project.");
+  await input.press("Enter");
+  const group = chat.getByRole("button", { name: /2 tool calls.*Run checks/ });
+  await expect(group).toBeVisible();
+  const icons = group.locator(':scope > [aria-hidden="true"]');
+  await expect(icons).toHaveCount(2);
+  await expect(icons.last()).toHaveCSS("mask-image", /url\(/);
+  if ((await group.getAttribute("aria-expanded")) === "false") await group.click();
+  const call = chat.getByRole("button", { name: "Run checks", exact: true });
+  if ((await call.getAttribute("aria-expanded")) === "false") await call.click();
+  const tools = chat.locator('[data-row="tools"]');
+  await expect(tools).toContainText("$ check --all");
+  await expect(tools).toContainText("Starting checks");
+  writeFileSync(join(home, "progress"), "");
+  await expect(tools).toContainText("result-45");
+  await expect(tools).toContainText("result-6");
+  await expect(tools).not.toContainText("result-5");
+  await expect(tools).not.toContainText("exit code");
+  writeFileSync(join(home, "finish"), "");
+  await expect(tools).toContainText("exit code 17");
+  await group.click();
+  await expect(call).toHaveCount(0);
+  writeFileSync(join(home, "close"), "");
+  await expect(chat.getByText("Checked.", { exact: true })).toBeVisible();
+  const events = readSession(home, "t").map((record) => record.event as { type: string; id?: string });
+  for (const [event, limit] of [
+    [events.find((e) => e.type === "tool_call" && e.id === "read"), 65536],
+    [events.find((e) => e.type === "thought"), 262144],
+  ] as const) {
+    const encoded = JSON.stringify(event);
+    expect(encoded).toContain("…[truncated");
+    expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(limit);
+  }
+  await app.quit();
+});
+
+test("JRN-07 turn footers show incremental costs after replay", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ cwd: home, id: "t", updated: 1, title: "Costs", command: [] }]);
+  const events = [0.35, 0.5].flatMap((cost) => [
+    { type: "user", text: "Ask", attachments: [] },
+    { type: "turn_start" },
+    { type: "thought", text: "Checking." },
+    { type: "usage", used: 1000, size: 200000, cost },
+    { type: "agent_text", text: "Answer" },
+    { type: "turn_end", stop_reason: "end_turn", tokens: null },
+  ]);
+  seedSession(
+    home,
+    "t",
+    events.map((event, seq) => ({ event, seq, at: seq * 1000 })),
+  );
+  const app = await launch(home);
+  await expect(app.page.locator('[data-row="footer"]')).toContainText(["$0.350", "$0.150"]);
+  await app.quit();
+});
+
+test("CHAT-73 CHAT-75: inline HTML follows visibility, expands and returns from a closable mini player", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "chart", 1)]);
+  const visual = {
+    type: "agent_html",
+    uri: "chart.html",
+    html: '<h2>Quarterly revenue</h2><svg width="40" height="40"><circle r="20" cx="20" cy="20"/></svg>',
+  };
+  seedSession(
+    home,
+    "chart",
+    records([
+      prompt("Plot revenue"),
+      ...turn(visual, { type: "agent_text", text: "The chart is ready." }),
+      ...Array.from({ length: 50 }, (_, i) => [
+        prompt("Question " + i),
+        ...turn({ type: "agent_text", text: "Answer " + i }),
+      ]).flat(),
+    ]),
+  );
+  const app = await launch(home);
+  const { page } = app;
+  const scroll = page.locator("[data-thread-scroll]");
+  const inline = page.locator('[data-visual-reply="chat"]');
+  const mini = page.locator('[data-visual-reply="mini"]');
+  await expect(page.getByText("Answer 49", { exact: true })).toBeVisible();
+  await expect(page.locator('iframe[title="Agent frame"]')).toHaveCount(0);
+  await mini.getByRole("button", { name: "Scroll to preview" }).click();
+  await expect(inline).toBeInViewport();
+  await expect(mini).toHaveCount(0);
+  await expect(inline.locator("iframe")).toHaveAttribute("sandbox", "");
+  await expect(inline.frameLocator("iframe").getByRole("heading")).toHaveText("Quarterly revenue");
+  await inline.getByRole("button", { name: "Expand preview" }).click();
+  const dialog = page.getByRole("dialog", { name: "HTML preview" });
+  await expect(dialog.frameLocator("iframe").getByRole("heading")).toHaveText("Quarterly revenue");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await scroll.focus();
+  await page.keyboard.press("End");
+  await mini.getByRole("button", { name: "Close mini preview" }).click();
+  await expect(mini).toHaveCount(0);
+  await scroll.focus();
+  await page.keyboard.press("Home");
+  await expect(inline.frameLocator("iframe").getByRole("heading")).toHaveText("Quarterly revenue");
+  await app.quit();
+});
+
+test("CHAT-73: visual width and color scheme survive reopening, plain messages create no frame", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "plot", 1)]);
+  seedSession(home, "plot", records([prompt("Plain text"), ...turn({ type: "agent_text", text: "Plain reply" })]));
+  let app = await launch(home);
+  await expect(app.page.getByText("Plain reply", { exact: true })).toBeVisible();
+  await expect(app.page.locator('iframe[title="Agent frame"]')).toHaveCount(0);
+  for (const [htmlPreviewWidth, scheme] of [
+    ["wide", "dark"],
+    ["full", "light"],
+  ] as const) {
+    await app.page.evaluate(
+      (settings) => localStorage.setItem("agent.appearance.v1", JSON.stringify({ version: 1, settings, themes: [] })),
+      { htmlPreviewWidth, scheme },
+    );
+    await app.quit();
+    seedSession(
+      home,
+      "plot",
+      records([
+        prompt("Plot"),
+        ...turn(
+          { type: "agent_html", uri: "plot.html", html: "<strong>Plot ready</strong>" },
+          { type: "agent_text", text: "Done" },
+        ),
+      ]),
+    );
+    app = await launch(home);
+    const frame = app.page.locator(`[data-visual-reply="${htmlPreviewWidth}"] iframe`);
+    await expect(frame).toBeVisible();
+    await expect(frame).toHaveAttribute("srcdoc", new RegExp("color-scheme:" + scheme));
+    await expect(frame.contentFrame().locator("strong")).toHaveText("Plot ready");
+  }
+  await app.quit();
+});
+
+test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and bypass the detector", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "t", 1)]);
+  seedSession(home, "t", records([prompt("Hello"), ...turn({ type: "agent_text", text: "Ready." })]));
+  const app = await launch(home, { ADE_DESKTOP_FAKE_PASTE: "count" });
+  const { page } = app;
+  const field = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
+  const sample = "sk-" + "SyntheticTestOnly1".repeat(3);
+  const paste = async (value: string, bypass = false) => {
+    await field.click();
+    await field.evaluate(
+      (target, { value, bypass }) => {
+        const send = () => {
+          const data = new DataTransfer();
+          data.setData("text/plain", value);
+          target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        };
+        if (bypass)
+          window.addEventListener("agent:paste-as-text", () => setTimeout(send, 0), { once: true, capture: true });
+        else send();
+      },
+      { value, bypass },
+    );
+    if (bypass) {
+      // Dispatch the same raw command as the desktop menu test, without pasting the OS clipboard.
+      const cdp = await page.context().newCDPSession(page);
+      const modifiers = (process.platform === "darwin" ? 4 : 2) | 8;
+      for (const type of ["rawKeyDown", "keyUp"] as const) {
+        await cdp.send("Input.dispatchKeyEvent", {
+          type,
+          modifiers,
+          key: "V",
+          code: "KeyV",
+          windowsVirtualKeyCode: 86,
+        });
+      }
+      await cdp.detach();
+    }
+  };
+  await paste("Build this\nVITE_PUBLIC=" + sample + "\nAPP_KEY=" + sample + "\n" + sample);
+  const dialog = page.getByRole("dialog", { name: "Secure pasted keys" });
+  await expect(dialog.getByLabel("Key name")).toHaveCount(2);
+  await expect(field).toHaveValue("Build this\nVITE_PUBLIC=" + sample);
+  await dialog.getByLabel("Key name").first().fill("MY_TOKEN");
+  await dialog.getByRole("button", { name: "Preview" }).first().click();
+  await expect(dialog.getByText(sample, { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Hide", exact: true }).click();
+  await dialog.getByRole("button", { name: "Secure all" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(field).toHaveValue(/MY_TOKEN \(saved in .*OPENAI_API_KEY \(saved in /s);
+  const value = await field.inputValue();
+  expect(value.split(sample)).toHaveLength(2);
+  expect(value.match(/secrets\/files\/[0-9a-f]{32}/g)).toHaveLength(2);
+  await field.fill("");
+  await paste(sample);
+  await dialog.getByRole("button", { name: "Secure key", exact: true }).click();
+  await expect(field).toHaveValue(/^OPENAI_API_KEY \(saved in /);
+  await field.fill("");
+  await paste(sample);
+  await dialog.getByRole("button", { name: "Paste as is" }).click();
+  await expect(field).toHaveValue("");
+  await page.getByRole("button", { name: "Paste unprotected", exact: true }).click();
+  await expect(field).toHaveValue(sample);
+  await field.fill("");
+  await paste(sample, true);
+  await expect(field).toHaveValue(sample);
+  await expect(dialog).toHaveCount(0);
+  await app.quit();
+});
+
+test("CHAT-73: an ACP session starts ADE's real html_render server and replays its sandboxed result", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const program = join(home, "visual-agent.cjs");
+  writeFileSync(
+    program,
+    String.raw`
+const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...message})+"\n");
+const update=update=>send({method:"session/update",params:{sessionId:"current",update}});
+let server;
+require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+  const {id,method,params}=JSON.parse(line);
+  if(id===undefined)return;
+  if(method==="initialize")return send({id,result:{protocolVersion:params.protocolVersion,agentCapabilities:{}}});
+  if(method==="session/new"){
+    server=params.mcpServers.find(item=>item.name==="ade-visual");
+    return send({id,result:{sessionId:"current"}});
+  }
+  if(method!=="session/prompt")return send({id,result:{}});
+  const args={html:'<h2>Rendered data</h2><script>document.body.innerText="wrong"</script><img src="http://127.0.0.1:32199/private">'};
+  const input=[
+    {id:1,method:"initialize",params:{protocolVersion:"2025-06-18"}},
+    {method:"notifications/initialized"},
+    {id:2,method:"tools/list"},
+    {id:3,method:"tools/call",params:{name:"html_render",arguments:args}},
+  ].map(m=>JSON.stringify({jsonrpc:"2.0",...m})).join("\n")+"\n";
+  const replies=require("node:child_process").execFileSync(server.command,server.args,{input,encoding:"utf8",timeout:10000}).trim().split("\n").map(line=>JSON.parse(line).result);
+  if(replies[1].tools[0].name!=="html_render"||replies[2].content[0].resource.text!==args.html)throw Error("Invalid resource");
+  update({sessionUpdate:"tool_call",toolCallId:"draw",title:"mcp__ade-visual__html_render",kind:"other",status:"in_progress",rawInput:args});
+  update({sessionUpdate:"tool_call_update",toolCallId:"draw",status:"completed",content:replies[2].content.map(content=>({type:"content",content}))});
+  update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Drawing ready."}});
+  send({id,result:{stopReason:"end_turn"}});
+});
+`,
+  );
+  seedIndex(home, [{ ...session(home, "plot", 1), command: [process.execPath, program] }]);
+  let app = await launch(home);
+  const input = app.page.getByTestId("chat").getByRole("textbox", { name: "Message" });
+  await input.fill("Draw");
+  await input.press("Enter");
+  for (const replay of [false, true]) {
+    if (replay) app = await launch(home);
+    await expect(app.page.getByText("Drawing ready.", { exact: true })).toBeVisible();
+    const frame = app.page.locator('iframe[title="Agent frame"]');
+    await expect(frame).toHaveCount(1);
+    await expect(frame).toHaveAttribute("sandbox", "");
+    await expect(frame.contentFrame().getByRole("heading")).toHaveText("Rendered data");
+    await expect(frame.contentFrame().locator("script,img[src]")).toHaveCount(0);
+    await app.quit();
+  }
+});
+
+test("CHAT-74 local images require full access and theme changes preserve the sandbox", async ({ launch }) => {
+  for (const current of ["ask", "full-access"]) {
+    const home = newHome();
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    writeFileSync(join(home, "plot.png"), Buffer.from(png, "base64"));
+    seedIndex(home, [session(home, "plot", 1)]);
+    seedSession(
+      home,
+      "plot",
+      records([
+        {
+          type: "config",
+          options: [
+            {
+              id: "mode",
+              category: "mode",
+              name: "Mode",
+              current,
+              via_mode: false,
+              choices: [{ value: current, name: current, description: "" }],
+            },
+          ],
+        },
+        prompt("Show a local image"),
+        ...turn(
+          {
+            type: "agent_html",
+            uri: "plot.html",
+            html: '<img alt="local" src="plot.png"><img alt="loopback" src="http://127.0.0.1/x.png"><img alt="lan" src="http://192.168.0.1/y.png"><img alt="escape" src="../plot.png">',
+          },
+          { type: "agent_text", text: "Image result" },
+        ),
+      ]),
+    );
+    const { page, quit } = await launch(home);
+    try {
+      const frame = page.locator('iframe[title="Agent frame"]');
+      await expect(frame).toHaveAttribute("sandbox", "");
+      const local = frame.contentFrame().locator('img[alt="local"]');
+      await expect(local).toHaveCount(1);
+      if (current === "full-access") {
+        await expect(local).toHaveAttribute("src", "data:image/png;base64," + png);
+        expect(await invoke(page, "visual_images", { id: "plot", paths: ["plot.png"] })).toEqual({
+          "plot.png": "data:image/png;base64," + png,
+        });
+        await expect.poll(() => local.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(1);
+      } else {
+        await expect(invoke(page, "visual_images", { id: "plot", paths: ["plot.png"] })).rejects.toBeTruthy();
+        await expect(local).not.toHaveAttribute("src", /.+/);
+      }
+      for (const scheme of ["light", "dark"]) {
+        await page.evaluate((value) => {
+          document.documentElement.dataset.theme = value;
+        }, scheme);
+        await expect(frame).toHaveAttribute("srcdoc", new RegExp("color-scheme:" + scheme));
+        await expect(frame.contentFrame().locator("img[src]")).toHaveCount(current === "full-access" ? 1 : 0);
+      }
+    } finally {
+      await quit();
+    }
+  }
 });

@@ -71,13 +71,16 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
       await use(newHome());
       if (process.platform !== "darwin") return;
       // On macOS CEF can recreate chrome_debug.log after its parent exits. Check once per worker,
-      // including suites that only open their own homes through launch.
+      // including suites that only open their own homes through launch. Removing all profiles
+      // can itself take longer than the assertion timeout on a busy machine. Only time retries.
+      removeHomes();
       await expect
         .poll(
           async () => {
-            removeHomes();
             await delay(100);
-            return [...homes].filter(existsSync);
+            const remaining = [...homes].filter(existsSync);
+            if (remaining.length) removeHomes();
+            return remaining;
           },
           { message: "CEF released this worker's test profiles" },
         )

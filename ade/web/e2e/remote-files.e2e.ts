@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, invoke, seedIndex } from "./app";
 import { test, type Shared } from "./serve-fixture";
 
-async function workspace(shared: Shared) {
+async function workspace(shared: Shared, extraFile?: string) {
   test.skip(process.platform === "win32", "The test-only relay requires /bin/sh.");
   const { home, env, cwd } = shared;
   const local = join(home, "local");
@@ -21,6 +21,7 @@ async function workspace(shared: Shared) {
   writeFileSync(join(remote, "binary.bin"), new Uint8Array([0, 5, 0, 9]));
   writeFileSync(join(remote, ".gitignore"), "ignored.md\n");
   writeFileSync(join(remote, "ignored.md"), "Excluded");
+  if (extraFile) writeFileSync(join(remote, extraFile), "Remote only");
   shared.startCLI({ trustProject: true });
   const server = await shared.attach();
   const id = "remote-view";
@@ -53,7 +54,7 @@ exec "$HOME/socket" "$HOME/.agents/serve/${server.pid}.sock"
   const editors = join(home, "test-editors");
   mkdirSync(editors);
   env.ADE_FAKE_EDITORS = editors;
-  for (const command of ["code", "zed", "idea", "file-manager", "trae"]) {
+  for (const command of ["code", "cursor", "zed", "idea", "file-manager", "trae"]) {
     const fake = join(editors, command);
     writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/links.log"\n');
     chmodSync(fake, 0o700);
@@ -67,6 +68,44 @@ exec "$HOME/socket" "$HOME/.agents/serve/${server.pid}.sock"
     );
   return { app, server, marker, host, id, home, remote, local, change, larger };
 }
+
+test("FILE-13: remote Open in hands each editor one encoded SSH URI and refuses local launchers", async ({
+  shared,
+}) => {
+  const name = "remote #λ & notes.txt";
+  const { app, id, home, remote } = await workspace(shared, name);
+  const { page } = app;
+  await page.locator('[data-tab="files"]').click();
+  const files = page.getByTestId("files");
+  await files.getByRole("treeitem").filter({ hasText: name }).click();
+  await expect(files.getByRole("document")).toHaveText(/Remote only/);
+  const path = remote + "/" + name;
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const form = new URLSearchParams({ projectHint: path, u: "test-user" });
+  const targets = [
+    ["VS Code", "vscode://vscode-remote/ssh-remote+test-user%40studio-example" + encoded + ":1:1"],
+    ["Cursor", "cursor://vscode-remote/ssh-remote+test-user%40studio-example" + encoded + ":1:1"],
+    ["Zed", "zed://ssh/test-user@studio-example" + encoded],
+    ["IntelliJ IDEA", "jetbrains://gateway/ssh/environment?h=studio-example&launchIde=true&ideHint=IU&" + form],
+  ] as const;
+  const opened: string[] = [];
+  const log = join(home, "links.log");
+  const links = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+  for (const [label, expected] of targets) {
+    await files.getByRole("button", { name: "Choose editor" }).click();
+    await expect(page.getByRole("menuitem", { name: /Finder|File Explorer|^Files$|Trae/ })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+    opened.push(expected);
+    await expect.poll(links).toEqual(opened);
+  }
+  for (const editor of ["file-manager", "trae"]) {
+    await expect(invoke(page, "open_in_editor", { id, target: { editor, path: name, reveal: false } })).rejects.toThrow(
+      /unsupported-editor/,
+    );
+  }
+  expect(links()).toEqual(opened);
+  expect(await app.quit()).toBe(0);
+});
 
 test("a remote workspace is read-only, scoped to the connected host and never resolved as a local path", async ({
   shared,
@@ -283,6 +322,7 @@ test("quit lets the user privately recover a detached edit after the host file i
   await files.getByRole("button", { name: "Back to the files" }).click();
   unlinkSync(join(remote, "notes.txt"));
   await page.keyboard.press("ControlOrMeta+q");
+  await page.keyboard.press("ControlOrMeta+q");
   const blocked = page.getByRole("alert").filter({ hasText: "Agent stayed open" });
   await expect(blocked).toBeVisible();
   await expect(blocked).not.toContainText(marker);
@@ -312,4 +352,32 @@ test("quit lets the user privately recover a detached edit after the host file i
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(marker);
   expect(existsSync(join(home, ".agents", "app", "editor-drafts"))).toBe(false);
   expect(await app.quit()).toBe(0);
+});
+
+test("WIN-45: a remote workspace offers its file tree but hides local repository actions", async ({ shared }) => {
+  const { app, id } = await workspace(shared);
+  const { page } = app;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", id);
+  await page.keyboard.press("ControlOrMeta+t");
+  const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  await expect(item("Files")).toBeEnabled();
+  for (const name of ["Diff", "Pull request", "Linked items", "Issues"]) await expect(item(name)).toHaveCount(0);
+  await item("Files").click();
+  await expect(page.getByTestId("files")).toContainText("notes.txt");
+  await app.quit();
+});
+
+test("CHAT-32: a remote session refuses local folders without opening a chooser", async ({ shared }) => {
+  shared.env.ADE_FAKE_PICKED_FOLDER = shared.home;
+  const { app, id } = await workspace(shared);
+  const thread = app.page.getByTestId("chat");
+  await expect(thread).toHaveAttribute("data-thread", id);
+  const field = thread.getByRole("textbox", { name: "Message" });
+  await field.fill("Keep the remote draft");
+  await thread.getByRole("button", { name: "Add files and more" }).click();
+  await app.page.getByRole("menuitem", { name: "Folder…", exact: true }).click();
+  await expect(thread.getByText(/Local folders cannot be attached/)).toBeVisible();
+  await expect(field).toHaveValue("Keep the remote draft");
+  await expect(thread.locator('[data-slot="attachment"]')).toHaveCount(0);
+  await app.quit();
 });

@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { invoke, readIndex } from "./app";
+import { invoke, readIndex, seedIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 import { paintedTheme } from "./theme";
@@ -47,7 +47,7 @@ test("/changes separates two real turns from a user's unrelated edit in both the
   await done(panel);
   for (const name of ["first", "second"]) {
     const path = name + ".md";
-    const body = "The " + name + " entry.";
+    const body = "The " + name + " entry.\n" + "Content for scrolling.\n".repeat(90);
     model.replies.push(
       { tool: { id: "write-" + name, name: "Write", input: { file_path: path, content: body + "\n" } } },
       { text: "Saved " + path + "." },
@@ -64,6 +64,36 @@ test("/changes separates two real turns from a user's unrelated edit in both the
   await open(page, "/changes");
   await expect(panel.locator("pre")).toHaveText("2 files changed in this session.");
   await expect(panel).not.toContainText("outside.md");
+  const filesInPanel = panel.getByRole("list", { name: "Choices" }).getByRole("button");
+  const firstFile = (await filesInPanel.first().innerText()).trim();
+  const secondFile = (await filesInPanel.last().innerText()).trim();
+  expect(firstFile).not.toBe(secondFile);
+  await expect(filesInPanel.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(filesInPanel.last()).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(filesInPanel.first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  const content = panel.locator("pre");
+  await expect(content).toContainText(firstFile);
+  await expect(content).toBeFocused();
+  const scroll = () => content.evaluate((el) => el.scrollTop);
+  for (const [down, up] of [
+    ["ArrowDown", "ArrowUp"],
+    ["PageDown", "PageUp"],
+  ] as const) {
+    await page.keyboard.press(down);
+    await expect.poll(scroll).toBeGreaterThan(0);
+    await page.keyboard.press(up);
+    await expect.poll(scroll).toBe(0);
+  }
+  await page.keyboard.press("ArrowRight");
+  await expect(content).toContainText(secondFile);
+  await page.keyboard.press("ArrowLeft");
+  await expect(content).toContainText(firstFile);
+  await page.keyboard.press("Escape");
+  await expect(content).toHaveText("2 files changed in this session.");
+  await expect(filesInPanel.first()).toBeFocused();
   for (const name of ["first", "second"]) {
     await panel.getByRole("button", { name: new RegExp(name + "\\.md$") }).click();
     await expect(panel.locator("pre")).toContainText("+The " + name + " entry.");
@@ -169,7 +199,17 @@ test("/worktree selects a free branch, moves the same conversation and follows t
   const choices = menu.getByRole("list", { name: "Choices" });
   await expect(choices.getByRole("button", { name: /^✓ main · / })).toBeVisible();
   await expect(choices.getByRole("button", { name: /^Remove / })).toHaveCount(0);
-  await choices.getByRole("button", { name: /^spare · branch, switch here/ }).click();
+  await expect(choices.getByRole("button", { name: /^✓ main · / })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await open(page);
+  await expect(choices.getByRole("button", { name: /^✓ main · / })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(choices.getByRole("button", { name: /^spare · branch, switch here/ })).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(choices.getByRole("button", { name: /^✓ main · / })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
   await expect(menu.locator("pre")).toHaveText("Switched to spare");
   await done(menu);
   expect(git("branch", "--show-current")).toBe("spare");
@@ -454,6 +494,7 @@ test("/worktree protects the main and active checkouts and free branches in both
   ].entries()) {
     const row = rows.getByRole("button", { name });
     await row.press("d");
+    await expect(menu.getByRole("status")).toHaveText(reason);
     await expect(menu.locator("pre")).toHaveText("Worktrees and branches");
     if (index) terminal.key("Down");
     terminal.send({ input: { type: "key", char: "d", mods: 0, state: 0, kind: "press" } });
@@ -604,4 +645,212 @@ test("TOOL-04, TOOL-05, TOOL-06: anchored edits share a single file in /changes"
   await expect(changes.locator("pre")).toContainText("+Merged pears.");
   await expect(changes.locator("pre")).not.toContainText("Second line.");
   await capture(page, "anchored-changes");
+});
+
+test("KEY-28: the worktree key in the message field switches branches and retains the draft", async ({ shared }) => {
+  const git = repository(shared);
+  const { page } = await openSource(shared);
+  const field = input(page);
+  await field.fill("keep me");
+  await field.press("ControlOrMeta+Shift+b");
+  const panel = dialog(page, "/worktree");
+  await panel.getByRole("button", { name: /^spare · branch, switch here/ }).press("Enter");
+  await expect.poll(() => git("branch", "--show-current").trim()).toBe("spare");
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("keep me");
+  expect(shared.model.requests).toHaveLength(1);
+});
+
+test("TOOL-03: accept edits still asks before replacing a file outside the project", async ({ shared }) => {
+  const file = join(shared.home, "another-project.txt");
+  writeFileSync(file, "original");
+  const { page, server } = await openSource(shared, { trustProject: true });
+  await submit(page, "/permissions edits ");
+  await dialog(page, "/permissions").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("button", { name: /^Mode: accept edits$/i })).toBeVisible();
+  for (const [id, choice] of [
+    ["declined", "Reject"],
+    ["confirmed", "Allow once"],
+  ] as const) {
+    shared.model.replies.push({ tool: { name: "Write", id, input: { file_path: file, content: "replacement" } } });
+    if (id === "confirmed") shared.model.replies.push({ text: "Finished " + id });
+    await submit(page, "Write outside the project " + id);
+    const button = chat(page).getByRole("button", { name: choice, exact: true });
+    await expect(button).toBeVisible();
+    expect(readFileSync(file, "utf8")).toBe("original");
+    await button.click();
+    if (id === "declined") {
+      await expect.poll(() => server.observer.lines.some((line) => line.stopReason === "cancelled")).toBe(true);
+    } else await expect(replies(page).last()).toContainText("Finished " + id);
+    expect(readFileSync(file, "utf8")).toBe(id === "declined" ? "original" : "replacement");
+  }
+});
+
+test("PRJ-13: a warmed Agent CLI opens the first turn in the new checkout", async ({ shared }) => {
+  const git = repository(shared);
+  const { home, cwd, model } = shared;
+  writeFileSync(join(cwd, "t3.json"), JSON.stringify({ defaultThreadEnvMode: "worktree" }));
+  const { page } = await shared.open();
+  const id = String(await invoke(page, "start_session", { command: ["agent", "serve"], cwd }));
+  const current = () => readIndex(home).findLast((row) => row.id === id);
+  await invoke(page, "warm_session", { id });
+  expect(current()?.cwd).toBe(cwd);
+  const old = current()?.agent_session;
+  const text = "Inspect only the new working tree.";
+  model.replies.push({ text: "Verified in a new checkout." });
+  await invoke(page, "send_prompt", { id, text, attachments: [] });
+  await expect.poll(() => current()?.agent_session).toBeTruthy();
+  const moved = current()!;
+  expect(moved.cwd).not.toBe(cwd);
+  expect(moved.project).toBe(cwd);
+  expect(moved.agent_session).not.toBe(old);
+  expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
+  expect(model.requests).toHaveLength(1);
+  const history = readFileSync(logPath(shared, String(moved.agent_session)), "utf8");
+  expect(history).toContain(text);
+  expect(history).toContain("Verified in a new checkout.");
+  expect(history).toContain(String(moved.cwd));
+});
+
+for (const width of [560, 1920])
+  test(`CHAT-87: Shift-click builds a reversible list and starts a distinct worktree per model on send at ${width}`, async ({
+    shared,
+  }) => {
+    const git = repository(shared);
+    const { home, cwd, model } = shared;
+    seedIndex(home, [{ id: "parallel", title: "New thread", command: ["agent", "serve"], cwd, updated: 1 }]);
+    const { page } = await shared.open();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 850, deviceScaleFactor: 2, mobile: false });
+    const source = chat(page);
+    await expect(source).toHaveAttribute("data-thread", "parallel");
+    await expect(page.locator("main.workspace")).toHaveAttribute("data-compact", String(width === 560));
+    const dock = page.getByRole("dialog", { name: "Workspace panel", exact: true });
+    if (await dock.isVisible()) {
+      await page.keyboard.press("Escape");
+      await expect(dock).toHaveCount(0);
+    }
+    page.setDefaultTimeout(7500);
+    const expand = source.getByRole("button", { name: "Expand composer" });
+    const reveal = async () => {
+      await expect(input(page).or(expand)).toBeVisible();
+      if (await expand.isVisible()) await expand.click();
+      await expect(input(page)).toBeVisible();
+    };
+    await reveal();
+    const picker = source.getByRole("button", {
+      name: width === 560 ? "More composer controls" : "Model: fixture/first",
+      exact: true,
+    });
+    await invoke(page, "warm_session", { id: "parallel" });
+    await expect
+      .poll(async () => (await transcriptOf(page, "parallel")).records.some((row) => row.event.type === "config"))
+      .toBeTruthy();
+    await expect(picker).toBeVisible();
+    await picker.click();
+    const choice = page.getByRole("menuitemradio", { name: "fixture/second", exact: true });
+    const shifted = () => choice.click({ modifiers: ["Shift"] });
+    const selected = source.locator("[data-parallel-models]");
+    await shifted();
+    await expect(selected).toContainText("fixture/first, fixture/second");
+    await expect(choice).toBeVisible();
+    expect(model.requests).toHaveLength(0);
+    await shifted();
+    await expect(selected).toHaveCount(0);
+    await shifted();
+    await expect(selected).toContainText("fixture/second");
+    await page.keyboard.press("Escape");
+    expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    await expect(picker).toBeVisible();
+    const attachment = "Independent attachment 82";
+    await source
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "inventory.md", mimeType: "text/markdown", buffer: Buffer.from(attachment) });
+    await expect(source.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(1);
+    const question = "Read the inventory in your isolated checkout.";
+    model.replies.push({ text: "Reviewed first." }, { text: "Reviewed second." });
+    await submit(page, question);
+    await expect
+      .poll(() => model.requests.map((row) => row.model).sort(), { timeout: 20000 })
+      .toEqual(["first", "second"]);
+    await expect(selected).toHaveCount(0);
+    await expect(source).toHaveAttribute("data-thread", "parallel");
+    await expect(prompts(page)).toHaveCount(0);
+    await reveal();
+    await expect(picker).toBeVisible();
+    expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(3);
+    const others = () => [
+      ...new Map(
+        readIndex(home)
+          .filter((entry) => entry.id !== "parallel" && entry.project === cwd && entry.agent_session)
+          .map((entry) => [entry.id, entry]),
+      ).values(),
+    ];
+    await expect.poll(others).toHaveLength(2);
+    expect(new Set(others().map((row) => row.cwd)).size).toBe(2);
+    for (const session of others()) {
+      expect(session.cwd).not.toBe(cwd);
+      const history = readFileSync(logPath(shared, String(session.agent_session)), "utf8");
+      expect(history).toContain(question);
+      expect(history).toContain(String(session.cwd));
+    }
+    for (const request of model.requests) {
+      expect(JSON.stringify(request)).toContain(question);
+      expect(JSON.stringify(request)).toContain(attachment);
+    }
+  });
+
+test("CHAT-87: early dispatch waits for Git and rejects stale choices without creating extra threads", async ({
+  shared,
+}) => {
+  const git = repository(shared);
+  const { home, cwd, model } = shared;
+  const { page } = await shared.open();
+  const id = String(await invoke(page, "start_session", { command: ["agent", "serve"], cwd }));
+  await invoke(page, "warm_session", { id });
+  const offered = async () =>
+    (await transcriptOf(page, id)).records
+      .flatMap(({ event }) => (event.type === "config" ? event.options : []))
+      .findLast((item) => item.category === "model");
+  await expect.poll(offered).toBeTruthy();
+  const option = (await offered())!;
+  const second = option.choices.find((item) => item.name === "fixture/second")!.value;
+  const send = (value: string, text = "Open the isolated checkout.") =>
+    invoke(page, "send_to_model", { id, option, value, text, attachments: [] });
+  await expect(send(second, " ")).rejects.toThrow(/prompt/);
+  await expect(send("no-such-model")).rejects.toThrow(/offer/);
+  expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  model.replies.push({ text: "Done A." }, { text: "Done B." });
+  const block = process.platform !== "win32";
+  const waiting = join(home, "waiting-for-git"),
+    release = join(home, "finish-git");
+  if (block) {
+    writeFileSync(
+      join(home, "bin", "git"),
+      `#!/bin/sh
+if [ "$1" = for-each-ref ]; then
+  echo pending > "$HOME/waiting-for-git"
+  for i in $(seq 1 200); do [ -f "$HOME/finish-git" ] && break; sleep 0.1; done
+fi
+exec /usr/bin/git "$@"
+`,
+      { mode: 0o755 },
+    );
+  }
+  const launching = Promise.all([send(option.current), send(second)]);
+  if (block) {
+    try {
+      await expect.poll(() => existsSync(waiting)).toBe(true);
+      expect(model.requests).toHaveLength(0);
+      expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    } finally {
+      writeFileSync(release, "ok");
+    }
+  }
+  const targets = await launching;
+  expect(new Set(targets).size).toBe(2);
+  expect(targets).not.toContain(id);
+  expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(3);
+  expect(model.requests.map((item) => item.model).sort()).toEqual(["first", "second"]);
+  expect(readIndex(home).findLast((entry) => entry.id === id)?.cwd).toBe(cwd);
 });
