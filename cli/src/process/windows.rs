@@ -98,11 +98,33 @@ fn find_git_bin(path: &OsStr, programs: Option<&OsStr>) -> Option<PathBuf> {
     candidates.into_iter().find(|dir| dir.join("bash.exe").is_file() && dir.join("sh.exe").is_file())
 }
 
+/// The `.cmd` or `.bat` file a bare `program` names on `path`. npm installs `npx` and most language servers as such
+/// shims, and std's own search tries `.exe` only.
+fn find_shim(program: &OsStr, path: &OsStr) -> Option<PathBuf> {
+    let name = Path::new(program);
+    if name.extension().is_some() || name.components().count() != 1 {
+        return None;
+    }
+    // A relative entry such as `.` would resolve against the project, which could then ship its own `git.cmd`.
+    for dir in std::env::split_paths(path).filter(|dir| dir.is_absolute()) {
+        let file = dir.join(name);
+        if file.with_extension("exe").is_file() {
+            return None;
+        }
+        if let Some(shim) = ["bat", "cmd"].map(|extension| file.with_extension(extension)).into_iter().find(|shim| shim.is_file()) {
+            return Some(shim);
+        }
+    }
+    None
+}
+
 /// Every child runs in its own process group with stdin on NUL unless the caller pipes it, and on a hidden console of
 /// its own, so it cannot read the TUI's keys and Ctrl+C in the terminal does not reach it.
 #[allow(clippy::disallowed_methods)]
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(program);
+    let program = program.as_ref();
+    let shim = find_shim(program, &std::env::var_os("PATH").unwrap_or_default());
+    let mut command = Command::new(shim.as_deref().map_or(program, Path::as_os_str));
     command.stdin(Stdio::null());
     command.env_remove(crate::mcp::CLIENT_SERVERS_ENV);
     // Set for a session's process only: an `agent acp` its Bash starts routes again.
@@ -327,6 +349,27 @@ impl CommandJob {
 
 fn find_pwsh(path: &OsStr, programs: Option<&OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path).chain(programs.map(|dir| PathBuf::from(dir).join(r"PowerShell\7"))).filter(|dir| dir.is_absolute()).map(|dir| dir.join("pwsh.exe")).find(|path| path.is_file())
+}
+
+#[test]
+fn a_bare_name_starts_its_cmd_shim() {
+    // The test runs itself again with the shim on PATH: changing this process's PATH would race the other tests.
+    if std::env::var_os("AGENT_TEST_SHIM").is_some() {
+        let output = command("agent-shim").arg("a b").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "shim a b");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agent-shim-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent-shim.cmd"), "@echo shim %~1\r\n").unwrap();
+    let path = std::env::join_paths([dir.clone()].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    let rerun = command(std::env::current_exe().unwrap()).args(["--exact", "process::windows::a_bare_name_starts_its_cmd_shim"]).env("PATH", path).env("AGENT_TEST_SHIM", "1").output().unwrap();
+    std::fs::write(dir.join("agent-shim.exe"), "").unwrap();
+    let beside_an_exe = find_shim("agent-shim".as_ref(), dir.as_os_str());
+    std::fs::remove_dir_all(&dir).unwrap();
+    let report = String::from_utf8_lossy(&rerun.stdout);
+    assert!(report.contains("1 passed"), "{report}");
+    assert_eq!(beside_an_exe, None);
 }
 
 #[test]
