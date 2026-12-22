@@ -738,6 +738,8 @@ impl App {
     }
 
     pub(super) fn toggle_stash_draft(&mut self) {
+        // The image belongs to the draft it was pasted into.
+        self.silent_paste = None;
         if !self.editor.is_empty() || !self.images.is_empty() {
             let (text, pastes) = self.editor.take_draft();
             let images = std::mem::take(&mut self.images);
@@ -843,6 +845,7 @@ impl App {
         if !self.settings.copy_on_select && self.copy_selected() {
             return;
         }
+        self.silent_paste = None;
         if !self.editor.is_empty() {
             self.editor.set("");
             return;

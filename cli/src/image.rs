@@ -236,17 +236,16 @@ fn from_macos_clipboard() -> Result<Value, String> {
     let path = std::env::temp_dir().join(format!("agent-clipboard-{}-{}.png", std::process::id(), READS.fetch_add(1, Ordering::Relaxed)));
     // The path goes in as an argument, so a `"` in $TMPDIR cannot end a string literal and run as AppleScript.
     let script = "on run argv\nset f to open for access (POSIX file (item 1 of argv)) with write permission\nset eof f to 0\nwrite (the clipboard as «class PNGf») to f\nclose access f\nend run";
-    let output = crate::process::output_within(crate::process::command("osascript").args(["-e", script]).arg(&path), CLIPBOARD_TIMEOUT)
-        .map_err(|e| format!("Cannot run osascript: {e}"))?
-        .ok_or("Clipboard read timed out.")?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    // -1700 is "can't make into type": the clipboard holds no image. Anything else (a sandbox denial) is shown.
-    let block = if output.status.success() {
-        block(&path)
-    } else if stderr.contains("-1700") {
-        Err("No image in the clipboard".into())
-    } else {
-        Err(format!("osascript: {}", stderr.trim()))
+    let output = crate::process::output_within(crate::process::command("osascript").args(["-e", script]).arg(&path), CLIPBOARD_TIMEOUT);
+    let block = match output {
+        Err(e) => Err(format!("Cannot run osascript: {e}")),
+        Ok(None) => Err("Clipboard read timed out.".into()),
+        Ok(Some(output)) if output.status.success() => block(&path),
+        // -1700 is "can't make into type": the clipboard holds no image. Anything else (a sandbox denial) is shown.
+        Ok(Some(output)) => match String::from_utf8_lossy(&output.stderr).trim() {
+            stderr if stderr.contains("-1700") => Err("No image in the clipboard".into()),
+            stderr => Err(format!("osascript: {stderr}")),
+        },
     };
     let _ = std::fs::remove_file(&path);
     block

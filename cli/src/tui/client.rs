@@ -70,8 +70,8 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let size = terminal::size().map_err(|e| format!("Cannot read the terminal size: {e}"))?;
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
-    let display = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
-    let hello = wire::hello(size, place, light_background(), measure_ambiguous_wide(), own_clipboard(cfg!(any(target_os = "macos", windows)), over_ssh(), display));
+    let clipboard = own_clipboard(cfg!(any(target_os = "macos", windows)), over_ssh(), std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var("DISPLAY").ok().as_deref());
+    let hello = wire::hello(size, place, light_background(), measure_ambiguous_wide(), clipboard);
     writeln!(sender.lock().unwrap(), "{hello}").map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
@@ -379,9 +379,15 @@ fn split_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// Whether a clipboard read here gives the clipboard of the computer the user pastes on. Over ssh macOS and Windows
-/// give the host's; on Linux the display decides, since `ssh -X` forwards the user's own.
-fn own_clipboard(system_clipboard: bool, over_ssh: bool, display: bool) -> bool {
-    if system_clipboard { !over_ssh } else { display }
+/// give the host's. On Linux it is the display's, and over ssh only one `ssh -X` forwards is the user's own: it names a
+/// host, as in `localhost:10.0`, where the `:0` of the host's desktop, kept in its tmux, does not. Wayland is not
+/// forwarded, and `image::from_clipboard` prefers it.
+fn own_clipboard(system_clipboard: bool, over_ssh: bool, wayland: bool, x11: Option<&str>) -> bool {
+    match (system_clipboard, over_ssh) {
+        (true, _) => !over_ssh,
+        (false, false) => wayland || x11.is_some(),
+        (false, true) => !wayland && x11.is_some_and(|display| display.find(':').is_some_and(|host| host > 0) && !display.starts_with("unix:")),
+    }
 }
 
 fn over_ssh() -> bool {
@@ -752,10 +758,15 @@ mod tests {
     #[test]
     fn an_empty_paste_reads_only_the_clipboard_of_the_computer_it_was_pressed_on() {
         // macOS and Windows, then Linux.
-        assert!(own_clipboard(true, false, false) && !own_clipboard(true, true, false));
-        assert!(!own_clipboard(true, true, true), "osascript reads the ssh host's clipboard, also under ssh -X");
-        assert!(own_clipboard(false, false, true) && own_clipboard(false, true, true));
-        assert!(!own_clipboard(false, false, false) && !own_clipboard(false, true, false));
+        let forwarded = Some("localhost:10.0");
+        assert!(own_clipboard(true, false, false, None) && !own_clipboard(true, true, false, None));
+        assert!(!own_clipboard(true, true, false, forwarded), "osascript reads the ssh host's clipboard, also under ssh -X");
+        assert!(own_clipboard(false, false, true, None) && own_clipboard(false, false, false, Some(":0")) && !own_clipboard(false, false, false, None));
+        assert!(own_clipboard(false, true, false, forwarded) && !own_clipboard(false, true, false, None));
+        for host_desktop in [":0", ":0.0", "unix:0"] {
+            assert!(!own_clipboard(false, true, false, Some(host_desktop)), "{host_desktop}");
+        }
+        assert!(!own_clipboard(false, true, true, forwarded), "wl-paste would read the host's");
     }
 
     #[test]

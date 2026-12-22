@@ -1834,7 +1834,7 @@ fn an_empty_paste_asks_only_a_terminal_that_can_answer_and_only_for_the_main_pro
 fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read() {
     let (mut app, asked) = silent_paste_app("silent-paste-cancel");
     type Cancel = (&'static str, fn(&mut App));
-    let cancels: [Cancel; 6] = [
+    let cancels: [Cancel; 9] = [
         ("a panel", |app| app.open_history()),
         ("a ! command", |app| press(app, KeyCode::Char('!'))),
         ("a panel that closed again", |app| {
@@ -1854,6 +1854,15 @@ fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read()
         ("a command run from the menu", |app| {
             app.editor.set("/hotk");
             press(app, KeyCode::Enter);
+        }),
+        ("a draft put away", |app| {
+            app.editor.set("draft");
+            app.toggle_stash_draft();
+        }),
+        ("a draft taken back", |app| app.toggle_stash_draft()),
+        ("a cleared prompt", |app| {
+            app.editor.set("draft");
+            app.ctrl_c();
         }),
     ];
     for (what, cancel) in cancels {
