@@ -63,7 +63,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Sekcja | Wiersze | do sprawdzenia | zweryfikowane | wyłączone ze względu na T3 Connect | zablokowane |
 |---|---|---|---|---|---|
 | Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją) | 15 | 0 | 15 | 0 | 0 |
-| Komendy kompozytora (`/`) | 87 | 26 | 61 | 0 | 0 |
+| Komendy kompozytora (`/`) | 88 | 27 | 61 | 0 | 0 |
 | Dynamiczne wejścia kompozytora | 15 | 4 | 11 | 0 | 0 |
 | Klawisze | 42 | 12 | 30 | 0 | 0 |
 | Klawisze w panelach | 33 | 7 | 26 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 |
-| razem | 1000 | 130 | 845 | 13 | 12 |
+| razem | 1001 | 131 | 845 | 13 | 12 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -131,7 +131,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 |---|---|---|
 | `cmd` (BUILTIN_COMMANDS) | komendy wbudowane (BUILTIN_COMMANDS) | 85 |
 | tools.json | definicje w `cli/src/tools/tools.json` | 42 |
-| settings.schema.json | pola najwyższego poziomu poza `$schema` | 84 |
+| settings.schema.json | pola najwyższego poziomu poza `$schema` | 85 |
 | `cmd-waits` | komendy, które w trakcie tury czekają w kolejce (MidTurn::Waits) | 18 |
 | `alias` | aliasy komend obsługiwane poza BUILTIN_COMMANDS | 1 |
 | `dyncmd` | dynamiczne komendy i specjalne wejścia kompozytora | 11 |
@@ -141,15 +141,15 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `flag` | flagi `agent [flags]` | 34 |
 | `tool` | narzędzia modelu | 47 |
 | `toolparam` | parametry narzędzi (zagnieżdżone, z wartościami enum) | 240 |
-| `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 256 |
+| `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 258 |
 | `setting-project` | klucze, które może ustawić zaufany projekt (PROJECT_KEYS) | 17 |
 | `settings-row` | wiersze panelu /settings (enum Setting) | 52 |
 | `settings-tab` | karty panelu /settings | 5 |
-| `panel` | panele TUI (enum Panel) | 43 |
+| `panel` | panele TUI (enum Panel) | 44 |
 | `item` | rodzaje wpisów transkryptu (enum Item) | 12 |
 | `hotkey` | skróty z /hotkeys (HOTKEYS) | 45 |
 | `key` | klawisze obsługiwane w kodzie edytora i TUI (input.rs, editor.rs) | 80 |
-| `panelkey` | klawisze obsługiwane w panelach i pozostałych plikach TUI | 342 |
+| `panelkey` | klawisze obsługiwane w panelach i pozostałych plikach TUI | 346 |
 | `mouse` | zdarzenia myszy obsługiwane w TUI | 12 |
 | `event` | zdarzenia agenta (enum Event) | 22 |
 | `headless` | zdarzenia JSONL `--headless` | 21 |
@@ -176,7 +176,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `harness` | API skryptów Workflow i Code | 19 |
 | `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 105 |
 | `doc` | sekcje dokumentacji CLI | 131 |
-| razem | wszystkie klucze | 2204 |
+| razem | wszystkie klucze | 2211 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -292,6 +292,7 @@ Komendy z `MidTurn::Waits` (`cmd-waits:`) wpisane w trakcie tury czekają w kole
 | CMD-85 | CLI: `cmd:ps` | `/ps` to alias `/tasks`. | Kompozytor, komendy `/` | do sprawdzenia | do uzupełnienia |
 | CMD-86 | CLI: `cmd:agents` | `/agents` pokazuje własnych subagentów z `.agents/agents` i `.claude/agents`, tworzy ich i edytuje. | Kompozytor, komendy `/` | do sprawdzenia | do uzupełnienia |
 | CMD-87 | CLI: `cmdarg:fast {on,off}` | `/fast on` i `/fast off` ustawiają szybkość wprost. Brzegowe: tylko modele, które ją oferują. | Kompozytor, szybkość | do sprawdzenia | do uzupełnienia |
+| CMD-88 | CLI: `panel:ExternalImports`, `panelkey:panels.external_imports_key {Enter,Esc,N,Y}`, `setting:{external_imports,external_imports.*}` | Gdy AGENTS.md lub CLAUDE.md projektu wczytuje przez `@ścieżka` pliki spoza projektu, CLI raz na projekt pokazuje ich listę i pyta o zgodę: `y` lub Enter zezwala, `n` lub Esc odmawia; odpowiedź trafia do `external_imports`. Brzegowe: pytanie o zaufanie idzie pierwsze; klawisz naciśnięty zaraz po otwarciu nic nie robi; bez odpowiedzi pliki nie są wczytywane. | Projekty → zaufanie projektu | do sprawdzenia | do uzupełnienia |
 
 ## Dynamiczne wejścia kompozytora
 
