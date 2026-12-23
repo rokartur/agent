@@ -9,7 +9,7 @@ use std::path::Path;
 // cli/src/tui/settings_panels.rs: PROVIDER_LISTS, CONTEXT_WINDOWS.
 const MODELS: &[&str] = &["anthropic", "openai-codex", "openrouter", "github-copilot", "xai-grok", "usagefleet"];
 const SEARCH: &[&str] = &["searxng", "ddg"];
-const WINDOWS: [u32; 5] = [0, 200_000, 272_000, 400_000, 1_000_000];
+const WINDOWS: [u32; 11] = [0, 100_000, 200_000, 300_000, 400_000, 500_000, 600_000, 700_000, 800_000, 900_000, 1_000_000];
 
 #[derive(Serialize, specta::Type)]
 pub struct ProviderRouting {
