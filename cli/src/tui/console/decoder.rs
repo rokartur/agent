@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 const ESC: u16 = 0x1b;
+const CTRL_C: u16 = 3;
 /// Longer than any key report, `ESC [ 65535;65535;65535;1;65535;65535 _`.
 const REPORT_LIMIT: usize = 40;
 
@@ -57,6 +58,10 @@ impl Decoder {
     pub fn key(&mut self, key: Key) {
         // A character composed on the numeric keypad comes with the release of Alt.
         let composed = key.vk == VK_MENU && !key.down && key.unit != 0;
+        // Terminals strip control characters from a paste, so this is the user, and the end of the paste got lost.
+        if key.vk != 0 && key.down && key.unit == CTRL_C {
+            self.reset();
+        }
         if key.vk == 0 {
             if key.down {
                 self.wire(key.unit);
@@ -384,6 +389,8 @@ mod tests {
         assert_eq!(events(&mut parts, "1~"), [paste("a")]);
         let wrapped: String = "\x1b[200~a🦀\x1b[201~".encode_utf16().map(|unit| format!("\x1b[0;0;{unit};1;0;1_")).collect();
         assert_eq!(decode(&wrapped), [paste("a🦀")]);
+        let mut endless = decoder();
+        assert_eq!(events(&mut endless, "\x1b[200~a\x1b[67;46;3;1;8;1_b"), [key(KeyCode::Char('c'), KeyModifiers::CONTROL), key(KeyCode::Char('b'), KeyModifiers::NONE)]);
         let mut cut = decoder();
         events(&mut cut, "\x1b[200~lost");
         cut.reset();

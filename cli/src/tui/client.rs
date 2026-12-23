@@ -94,11 +94,12 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
                     continue;
                 }
                 let Ok(burst) = read_burst() else { return };
+                // The system may have switched to light or dark while another window had focus. Asked under the lock: an
+                // editor that got the terminal meanwhile would read the answer.
+                let light = if burst.contains(&event::Event::FocusGained) { light_background() } else { None };
                 drop(_guard);
-                // The system may have switched to light or dark while another window had focus.
-                let refocused = burst.contains(&event::Event::FocusGained);
                 let mut lines: String = typed_paste(burst).iter().filter_map(input_message).map(|message| format!("{message}\n")).collect();
-                if refocused && let Some(light) = light_background() {
+                if let Some(light) = light {
                     lines.push_str(&format!("{}\n", json!({"light": light})));
                 }
                 if sender.lock().unwrap().write_all(lines.as_bytes()).is_err() {

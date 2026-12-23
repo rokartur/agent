@@ -34,6 +34,7 @@ const WAIT_OBJECT_0: u32 = 0;
 const WAIT_TIMEOUT: u32 = 0x102;
 const KEY_EVENT: u16 = 1;
 const WINDOW_BUFFER_SIZE_EVENT: u16 = 4;
+const FOCUS_EVENT: u16 = 0x10;
 const MAPVK_VK_TO_CHAR: u32 = 2;
 
 const KEY_RECORDS_ON: &str = "\x1b[?9001h";
@@ -177,6 +178,8 @@ impl Reader {
             match record.kind {
                 KEY_EVENT => self.decoder.key(Key { vk: record.vk, unit: record.unit, down: record.down != 0, state: record.state }),
                 WINDOW_BUFFER_SIZE_EVENT => self.decoder.events.extend(crossterm::terminal::size().map(|(width, height)| Event::Resize(width, height))),
+                // Raw input has focus in it as a sequence; this one comes while the terminal is asked.
+                FOCUS_EVENT => self.decoder.events.push_back(if record.down != 0 { Event::FocusGained } else { Event::FocusLost }),
                 _ => {}
             }
         }
