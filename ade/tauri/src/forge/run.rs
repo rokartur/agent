@@ -216,6 +216,8 @@ fn run_cancellable(mut command: Command, limit: Duration, cancel: &AtomicBool) -
     // can block forever in a CEF process.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    ade_core::windows::ask_on_no_console(&mut command);
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let read = |mut pipe: Box<dyn Read + Send>| {
         std::thread::spawn(move || {

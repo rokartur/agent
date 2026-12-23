@@ -406,6 +406,7 @@ fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
 #[cfg(windows)]
 fn spawn_in_group(command: &mut Command) -> Result<(Child, Group), String> {
     let program = command.get_program().to_string_lossy().into_owned();
+    crate::windows::ask_on_no_console(command);
     let mut child = command.spawn().map_err(|error| format!("Cannot run {program}: {error}"))?;
     match crate::windows::Job::for_child(&child, false) {
         Ok(job) => Ok((child, job)),

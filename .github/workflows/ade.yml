@@ -157,5 +157,6 @@ jobs:
           only_plain_documents_open_from_a_link skipping_by_hour_and_day_finds_the_minute_a_scan_finds the_triage_prompt_names_the_log stderr_lands_in_the_log
           a_signed_newer_build_takes_the_place_of_the_running_one a_changed_an_older_or_another_keys_build_is_refused
           only_a_higher_release_with_the_app_counts windows_starts_the_app_with_the_link_and_follows_it_when_it_moves
+          an_agent_npm_installed_on_windows_starts
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/*/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}

@@ -29,6 +29,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
+/// Keeps `ssh`, which git and the forges' programs start, from asking on the console `share_console` made, where nobody
+/// would see the question. It asks the user's `SSH_ASKPASS` program instead and refuses without one. git passes over an
+/// empty name.
+pub fn ask_on_no_console(command: &mut Command) {
+    let own = command.get_envs().find(|(name, _)| name.eq_ignore_ascii_case("SSH_ASKPASS")).map(|(_, value)| value.is_some());
+    if !own.unwrap_or_else(|| std::env::var_os("SSH_ASKPASS").is_some()) {
+        command.env("SSH_ASKPASS", "");
+    }
+    command.env("SSH_ASKPASS_REQUIRE", "force");
+}
+
 /// FILETIME counts 100 ns ticks from 1601; the Unix epoch is this many seconds later.
 const EPOCH_GAP: u64 = 11_644_473_600;
 
@@ -308,6 +319,19 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
 
     use super::*;
+
+    #[test]
+    fn ssh_asks_a_program_or_nobody() {
+        let env = |command: &Command, name: &str| command.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned());
+        let mut chosen = Command::new("git");
+        chosen.env("SSH_ASKPASS", r"C:\ask.exe");
+        ask_on_no_console(&mut chosen);
+        assert_eq!((env(&chosen, "SSH_ASKPASS").as_deref(), env(&chosen, "SSH_ASKPASS_REQUIRE").as_deref()), (Some(r"C:\ask.exe"), Some("force")));
+        let mut none = Command::new("git");
+        none.env_remove("SSH_ASKPASS").env("SSH_ASKPASS_REQUIRE", "never");
+        ask_on_no_console(&mut none);
+        assert_eq!((env(&none, "SSH_ASKPASS").as_deref(), env(&none, "SSH_ASKPASS_REQUIRE").as_deref()), (Some(""), Some("force")));
+    }
 
     fn until(what: &str, done: impl Fn() -> bool) {
         let started = Instant::now();

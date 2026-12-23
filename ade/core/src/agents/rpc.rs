@@ -99,6 +99,9 @@ impl Rpc {
         }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command_line, 0);
+        // A hidden console of its own: an interrupt its tools send to their whole console then ends no other agent.
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command_line, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let mut child = command_line
             .args(args)
             .envs(env)
