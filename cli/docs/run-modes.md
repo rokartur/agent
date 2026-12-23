@@ -68,10 +68,9 @@ Each session server listens on `~/.agents/peers/<pid>.sock` and describes itself
 `/goal <objective>` (or `Goal(action: "create")`) keeps re-prompting the agent across turns until the goal reaches a terminal state (`tools/goal.rs`).
 
 - **Completion contract:** `agent` relies on the acting model rather than a separate evaluator. Calling `Goal(action: "complete", evidence: "...")` requires non-empty `evidence` (commands, checks, or outputs proving the done criteria); an empty or missing `evidence` field is rejected and leaves the goal `active`.
-- **Impossible goals:** `Goal(action: "impossible", evidence: "...")` requires a non-empty explanation of the blocking condition, marks the goal `impossible`, and stops further re-prompting.
+- **Impossible goals:** `Goal(action: "impossible", evidence: "...")` requires a non-empty explanation of the blocking condition, marks the goal `impossible`, and stops further re-prompting. A finished goal cannot be paused; `/goal resume` works on it again and clears its evidence.
 - **User override:** `/goal done` marks the goal `complete` with decision source `user (/goal)`.
 - **Visibility & resume:** `Goal(action: "get")`, `/goal` (with no arguments), and resumed session journals show the `status`, `decision_source` (`acting model (self-reported)` or `user (/goal)`), and `evidence` (legacy completed entries without recorded evidence render as `unverified`).
-- **After the end:** a finished goal cannot be paused. `/goal resume` works on it again and clears its evidence; `/goal stop` removes it.
 - **Pausing & background work:** `Esc` or reaching `token_budget` pauses the goal (`paused`); running background shells or subagents put the goal in a waiting state until they report back.
 
 ## TUI
