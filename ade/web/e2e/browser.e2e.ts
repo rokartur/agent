@@ -273,7 +273,8 @@ test("a Page the agent sent opens in the browser tab", async ({ launch }) => {
   const { home, cwd } = worktree();
   const server = await serve(cwd, {
     "/token/1": page("Agent's page"),
-    "/one": page("First"),
+    // A page busy with its scripts answers the browser late, and may be left before that.
+    "/one": page("First", "<script>for (const start = Date.now(); Date.now() < start + 1000; );</script>"),
     "/two": page("Second"),
   });
   const url = `http://127.0.0.1:${server.port}/token/1`;

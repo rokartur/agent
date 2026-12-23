@@ -91,6 +91,8 @@ struct Tab {
     profile: Profile,
     inner: Mutex<Inner>,
     cdp: Cdp,
+    /// What the page said that `follow` has not come to yet.
+    events: async_channel::Receiver<TabEvent>,
     /// The agent's session that opened the tab or may look at it, and what it does there. None for a bot's.
     agent: Option<Arc<automation::AgentTab>>,
 }
@@ -439,9 +441,9 @@ async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds:
     let mut inner = Inner::new(&id, &url, shown, remember);
     // The first page takes it when it commits, as every later one does.
     inner.view.zoom = zoom.map_or(1., zoom_of);
-    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), agent });
-    browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let (events, receiver) = async_channel::unbounded();
+    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), events: receiver, agent });
+    browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let created = builder(&label, url, bounds, &policy, &tab.profile, &events).and_then(|made| webview.window().add_child(made).map_err(|error| error.to_string()));
     let child = match created {
         Ok(child) => child,
@@ -471,7 +473,7 @@ async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds:
     {
         eprintln!("ade: the browser tab's page sees the app's colour scheme: {error}");
     }
-    tauri::async_runtime::spawn(follow(app.clone(), tab.clone(), receiver));
+    tauri::async_runtime::spawn(follow(app.clone(), tab.clone()));
     // Without these the page still shows; the window's keys and find in page do not reach it.
     if let Err(error) = prepare(&tab, &child).await {
         eprintln!("ade: the browser tab's keys and find in page are off: {error}");
@@ -706,10 +708,10 @@ async fn history_buttons(tab: &Tab, child: &Webview, own: &mut bool) -> Result<(
 }
 
 /// Keeps the tab's state as its callbacks report, and tells the window.
-async fn follow(app: AppHandle, tab: Arc<Tab>, events: async_channel::Receiver<TabEvent>) {
+async fn follow(app: AppHandle, tab: Arc<Tab>) {
     // Whether the history holds only the tab's own pages; until then each commit is a chance to make it so.
     let mut own = false;
-    while let Ok(event) = events.recv().await {
+    while let Ok(event) = tab.events.recv().await {
         let Some(child) = app.get_webview(&tab.label) else { break };
         let committed = matches!(event, TabEvent::Frame(FrameEventKind::DocumentCommitted { .. }));
         // A dialog a page opened while it loaded kept it from taking its keys.
@@ -1184,11 +1186,22 @@ pub fn sweep_profiles(app: &AppHandle) {
 }
 
 fn close_tab(webview: &Webview, browsers: &Browsers, pages: &LocalPages, label: &str, window: &str, id: &str) {
-    browsers.tabs.lock().unwrap().remove(label);
-    pages.release_tab(window, id);
+    let tab = browsers.tabs.lock().unwrap().remove(label);
     if let Some(child) = webview.get_webview(label) {
+        // `follow` may still wait for a busy page to answer. What the page said until now counts all the same: without
+        // it a page the user left early stays among the recent ones without its title.
+        if let Some(tab) = tab {
+            while let Ok(event) = tab.events.try_recv() {
+                match event {
+                    TabEvent::Frame(kind) => frame(webview.app_handle(), &tab, &child, kind),
+                    TabEvent::Title(title) => titled(webview.app_handle(), &tab, title),
+                    _ => false,
+                };
+            }
+        }
         let _ = child.close();
     }
+    pages.release_tab(window, id);
     automation::closed(webview.app_handle(), id);
 }
 
