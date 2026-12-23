@@ -84,6 +84,7 @@ import { NO_SLOT, placeSlot, settleFocus, type QuestionSlot } from "./composer-q
 import { registerRestart } from "./session-restart";
 import { dispatchQueue, nextQueueId, queueOf, useQueue } from "./composer-queue-store";
 import {
+  afterRefusal,
   followUp,
   isLostAttachment,
   primaryAction,
@@ -1172,15 +1173,11 @@ export function Composer({
       try {
         await sessionAction(id, action, message);
       } catch (error) {
-        // Only a definitive refusal before execution is safe to enqueue. Never replay a
-        // network failure, and keep the explicit Steer button strict.
         const reason = error instanceof Error ? error.message : String(error);
-        if (
-          (action !== "steer" && action !== "follow_up") ||
-          reason !== "A message is already waiting. Queue this one to keep them in order."
-        )
-          throw error;
-        await sessionAction(id, "queue", message);
+        const next = afterRefusal(reason, action);
+        if (!next) throw error;
+        if (next === "window") enqueue(message, attached);
+        else await sessionAction(id, "queue", message);
       }
       if (after) latest.current.onSendIntent?.(after);
       return;
