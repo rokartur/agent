@@ -851,25 +851,25 @@ impl Editor {
             && let Some(first_line) = lines.first_mut()
         {
             let room = width.saturating_sub(display_width(first)).max(1);
-            let mut shown = String::new();
+            // Each code in a span of its own: next to other text than in the whole suggestion a joiner could pass for a joining one.
+            let mut shown: Vec<(String, bool)> = Vec::new();
             let mut used = 0;
-            let mut ends_in_code = false;
             for (step, hidden) in steps(ghost) {
                 let w = step_width(step, hidden);
                 if used + w > room {
                     // As in `wrap`: without its next letter a joiner would show as a code.
-                    if !ends_in_code {
-                        shown.truncate(shown.trim_end_matches(JOINERS).len());
+                    if let Some((text, false)) = shown.last_mut() {
+                        text.truncate(text.trim_end_matches(JOINERS).len());
                     }
                     break;
                 }
                 used += w;
-                shown.push_str(step);
-                ends_in_code = hidden;
+                match shown.last_mut() {
+                    Some((text, false)) if !hidden => text.push_str(step),
+                    _ => shown.push((step.into(), hidden)),
+                }
             }
-            if !shown.is_empty() {
-                first_line.push(span(shown, super::render::DIM));
-            }
+            first_line.extend(shown.into_iter().filter(|(text, _)| !text.is_empty()).map(|(text, _)| span(text, super::render::DIM)));
         }
         if let Some(tag_length) = self.tag_ahead() {
             let tag_end = self.col + tag_length;
@@ -1189,6 +1189,8 @@ mod tests {
         assert_eq!(rows(&empty.render(5).0), ["❯ CPU"]);
         empty.ghost = Some("a\u{200C}b".into());
         assert_eq!(rows(&empty.render(9).0), ["❯ aU+200C"], "one that joins nothing keeps its code");
+        empty.ghost = Some("ب\u{200C}\u{200C}b".into());
+        assert_eq!(rows(&empty.render(9).0), ["❯ بU+200C"], "also when the cut leaves it behind a letter");
     }
 
     #[test]
