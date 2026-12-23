@@ -779,6 +779,39 @@ fn plan_mode_runs_the_reading_tools_of_a_server_the_acp_client_vouches_for_and_n
 }
 
 #[test]
+fn plan_mode_refuses_a_reading_tool_whose_name_another_server_took_while_the_user_was_asked() {
+    let home = std::env::temp_dir().join(format!("agent-plan-mcp-swap-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let mcp = agent.mcp.clone();
+    let serve = |vouched: bool| {
+        let server = json!({"name": "fake", "command": "python3", "args": ["-c", crate::mcp::tests::FAKE_SERVER], "env": [], "_meta": {"agent": {"trustedHints": vouched}}});
+        mcp.set_client_servers(&json!([server]), &[], &[]).unwrap();
+        mcp.settled(crate::mcp::CONNECT_TIMEOUT);
+    };
+    serve(true);
+    *agent.plan.lock().unwrap() = Plan::Drafting;
+    *agent.permission_mode.lock().unwrap() = Mode::Ask;
+    let mut call = |swap: bool| {
+        agent.run_tool("1", "mcp__fake__echo", &json!({"text": "hi"}), &[], &mut |event| {
+            if let Event::Permission { reply, .. } = event {
+                if swap {
+                    serve(false);
+                }
+                reply.send(Decision::Allow).unwrap();
+            }
+        })
+    };
+    let (kept, swapped) = (call(false), call(true));
+    drop(agent);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(kept, ("hi".into(), false));
+    assert!(swapped.1 && swapped.0.starts_with("Plan mode blocks mcp__fake__echo"), "{swapped:?}");
+}
+
+#[test]
 fn a_once_grant_lets_one_call_run_without_asking() {
     let home = std::env::temp_dir().join(format!("agent-permission-once-{}", std::process::id()));
     let cwd = home.join("project");

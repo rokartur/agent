@@ -45,6 +45,18 @@ struct State {
     on_change: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
+impl State {
+    /// The connection that runs the tool `name`, the first ready one since two servers can share a name, and whether the
+    /// tool only reads: it says so and the ACP client vouches for its server.
+    fn ready_tool(&self, name: &str) -> Option<(&Arc<Client>, &Tool, bool)> {
+        self.servers.iter().find_map(|entry| {
+            let Connection::Ready { client, tools } = &entry.connection else { return None };
+            let tool = tools.iter().find(|tool| tool.schema["name"] == name)?;
+            Some((client, tool, entry.server.trusted_hints && tool.read_only))
+        })
+    }
+}
+
 struct Entry {
     server: Server,
     approved: bool,
@@ -218,29 +230,24 @@ impl Mcp {
     /// Whether the tool says it only reads and the ACP client vouches for its server with `_meta.agent.trustedHints`. An
     /// editor also passes the servers its user added, and those are not taken at their word.
     pub fn client_reads(&self, name: &str) -> bool {
-        let state = self.state.lock().unwrap();
-        // The first match, as `tool_with_progress` picks it: two servers of a client can share a name.
-        let found = state.servers.iter().find_map(|entry| {
-            let Connection::Ready { tools, .. } = &entry.connection else { return None };
-            tools.iter().find(|tool| tool.schema["name"] == name).map(|tool| entry.server.trusted_hints && tool.read_only)
-        });
-        found == Some(true)
+        self.state.lock().unwrap().ready_tool(name).is_some_and(|(_, _, reads)| reads)
     }
 
     #[cfg(test)]
     pub fn tool(&self, name: &str, input: &Value, abort: &AtomicBool) -> Option<(String, bool)> {
-        self.tool_with_progress(name, input, abort, &mut |_| {})
+        self.tool_with_progress(name, input, false, abort, &mut |_| {})
     }
 
-    /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`.
-    pub fn tool_with_progress(&self, name: &str, input: &Value, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> Option<(String, bool)> {
+    /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`. In `plan` mode only one that
+    /// `client_reads`: another server can have taken the name since that was asked, as while the user decided.
+    pub fn tool_with_progress(&self, name: &str, input: &Value, plan: bool, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> Option<(String, bool)> {
         let (client, tool) = {
             let state = self.state.lock().unwrap();
-            state.servers.iter().find_map(|entry| {
-                let Connection::Ready { client, tools } = &entry.connection else { return None };
-                let tool = tools.iter().find(|tool| tool.schema["name"] == name)?;
-                Some((client.clone(), tool.name.clone()))
-            })?
+            let (client, tool, reads) = state.ready_tool(name)?;
+            if plan && !reads {
+                return crate::tools::plan::blocked(name, input).map(|reason| (reason, true));
+            }
+            (client.clone(), tool.name.clone())
         };
         Some(client.call_with_progress(&tool, input, abort, on_progress))
     }
