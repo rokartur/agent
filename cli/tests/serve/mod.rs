@@ -8,6 +8,7 @@ use std::time::Instant;
 mod cli;
 mod files;
 mod handoff;
+mod lent_tools;
 mod previous;
 mod questions;
 mod status;

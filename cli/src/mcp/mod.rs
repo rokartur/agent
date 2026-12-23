@@ -156,6 +156,19 @@ impl Mcp {
         self.state.lock().unwrap().client_list.clone()
     }
 
+    /// Waits until no server of the client is still connecting or `limit` passes: a first prompt sent right after a
+    /// window attached has the window's tools too. The user's own servers are not waited for.
+    pub fn client_settled(&self, limit: Duration) {
+        let start = Instant::now();
+        let connecting = || {
+            let state = self.state.lock().unwrap();
+            state.servers.iter().any(|entry| matches!(entry.connection, Connection::Connecting) && state.client.iter().any(|client| client.name == entry.server.name))
+        };
+        while connecting() && start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Waits until no server is still connecting or `limit` passes, so a run without a UI starts with every tool.
     /// A server still connecting after it offers its tools once it connects.
     pub fn settled(&self, limit: Duration) {
@@ -220,15 +233,16 @@ impl Mcp {
 
     /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`.
     pub fn tool_with_progress(&self, name: &str, input: &Value, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> Option<(String, bool)> {
-        let (client, tool) = {
+        let (client, tool, limit) = {
             let state = self.state.lock().unwrap();
             state.servers.iter().find_map(|entry| {
                 let Connection::Ready { client, tools } = &entry.connection else { return None };
                 let tool = tools.iter().find(|tool| tool.schema["name"] == name)?;
-                Some((client.clone(), tool.name.clone()))
+                let limit = if state.client.iter().any(|client| client.name == entry.server.name) { client::CLIENT_TOOL_TIMEOUT } else { client::TOOL_TIMEOUT };
+                Some((client.clone(), tool.name.clone(), limit))
             })?
         };
-        Some(client.call_with_progress(&tool, input, abort, on_progress))
+        Some(client.call_with_progress(&tool, input, abort, limit, on_progress))
     }
 
     /// The servers for /mcp, and why `mcp.json` could not be read.

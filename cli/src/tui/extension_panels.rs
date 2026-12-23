@@ -99,6 +99,14 @@ impl App {
         Ok(report)
     }
 
+    /// The MCP servers a window runs for the session replace the ones another window lent; without `client`, none are left.
+    pub(super) fn lend_tools(&mut self, client: Option<u64>, servers: &Value) {
+        self.tools_client = client;
+        if let Err(error) = self.mcp.set_client_servers(servers, &self.settings.disabled_mcp, &self.settings.approved_mcp) {
+            self.push(Item::Error(error));
+        }
+    }
+
     pub(super) fn mcp_key(&mut self, key: KeyEvent) {
         let Some(Panel::Mcp { index, confirm }) = self.panel.as_mut() else { return };
         let code = key.code;

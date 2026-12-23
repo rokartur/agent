@@ -14,14 +14,20 @@ impl App {
             Msg::Detached(id) => {
                 self.clients.retain(|client| client.id != id);
                 self.stream.unwatch(id);
+                if self.tools_client == Some(id) {
+                    self.lend_tools(None, &json!([]));
+                }
                 if let Some(Panel::Ask(ask)) = &mut self.panel {
                     ask.disconnect(id);
                 }
                 self.window_sessions.disconnect(id);
                 self.invalidate_screens();
             }
-            Msg::Watching(watcher, resume) => {
+            Msg::Watching(mut watcher, resume) => {
                 let id = watcher.id;
+                if let Some(tools) = watcher.tools.take() {
+                    self.lend_tools(Some(id), &tools);
+                }
                 self.refresh_workspace_scope();
                 self.stream.watch(watcher, resume);
                 self.refresh_controls(Some(id));

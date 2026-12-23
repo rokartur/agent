@@ -47,6 +47,9 @@ pub const QUESTION_ATTACHMENTS: &str = "question_attachments";
 /// A durable cross-host move, distinct from older clients' transfer of a copy.
 pub const THREAD_HANDOFF: &str = "thread_handoff";
 
+/// A window lends the session MCP servers of its own in `mcp_servers`, for as long as it stays attached.
+pub const CLIENT_TOOLS: &str = "client_tools";
+
 pub fn offers(hello: &Value, capability: &str) -> bool {
     hello["capabilities"].as_array().is_some_and(|names| names.iter().any(|name| name == capability))
 }
