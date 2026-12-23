@@ -47,7 +47,7 @@ pub struct Editor {
     /// Dim next-prompt suggestion shown when the editor is empty (Tab / Right accepts, Esc dismisses).
     ghost: Option<String>,
     vim: VimState,
-    /// How often the whole text was replaced, which tells one draft from the next.
+    /// How often the whole text was replaced or an edit undone, which tells one draft from the next.
     pub drafts: u64,
 }
 
@@ -470,6 +470,7 @@ impl Editor {
         while let Some((lines, row, col)) = self.undo.pop() {
             if lines != self.lines {
                 (self.lines, self.row, self.col) = (lines, row, col);
+                self.drafts += 1;
                 break;
             }
         }

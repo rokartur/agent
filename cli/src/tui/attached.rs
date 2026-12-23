@@ -70,8 +70,9 @@ impl App {
     }
 
     /// Whether the main prompt has the keys and can hold an image: a `!` command and a message to a subagent cannot.
+    /// After Esc on a prompt just sent the editor stays free, since that prompt comes back only to an empty one.
     pub(super) fn takes_silent_paste(&self) -> bool {
-        self.panel.is_none() && !self.git_sidebar.focused && !self.transcript_nav.active && self.recording.is_none() && self.viewed.is_none() && !self.editor.text().starts_with('!')
+        self.panel.is_none() && !self.git_sidebar.focused && !self.transcript_nav.active && self.recording.is_none() && self.viewed.is_none() && !self.retract && !self.editor.text().starts_with('!')
     }
 
     fn set_focus(&mut self, id: u64, focused: bool) {

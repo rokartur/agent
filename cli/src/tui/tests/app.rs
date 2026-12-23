@@ -1834,7 +1834,7 @@ fn an_empty_paste_asks_only_a_terminal_that_can_answer_and_only_for_the_main_pro
 fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read() {
     let (mut app, asked) = silent_paste_app("silent-paste-cancel");
     type Cancel = (&'static str, fn(&mut App));
-    let cancels: [Cancel; 11] = [
+    let cancels: [Cancel; 13] = [
         ("a panel", |app| app.open_history()),
         ("a ! command", |app| press(app, KeyCode::Char('!'))),
         ("a panel that closed again", |app| {
@@ -1864,6 +1864,15 @@ fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read()
             app.steering.lock().unwrap().push(("queued".into(), Vec::new(), None));
             app.handle(Msg::Input(1, Input::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT))));
             assert_eq!(app.editor.text(), "queued");
+        }),
+        ("Esc on a sent prompt that is still to come back", |app| {
+            app.retract = true;
+            app.handle(Msg::Redraw(1));
+            app.retract = false;
+        }),
+        ("an edit undone", |app| {
+            app.editor.insert("x");
+            app.editor.undo();
         }),
         ("Ctrl+C in an empty prompt", |app| app.ctrl_c()),
         ("a cleared prompt", |app| {
