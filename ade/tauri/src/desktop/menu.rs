@@ -384,6 +384,12 @@ pub fn has_locale(locale: &str) -> bool {
     CATALOGS[locale].is_object()
 }
 
+/// `text` in `locale`, or as it is when the catalogs have no such text.
+#[cfg(any(windows, test))]
+pub fn translated(locale: &str, text: &str) -> String {
+    Labels { locale, app: "" }.get(text).into()
+}
+
 struct Labels<'a> {
     locale: &'a str,
     app: &'a str,
@@ -494,11 +500,13 @@ mod tests {
                 assert!(labels.native(role, "").contains("Agent"));
             }
             assert_ne!(labels.get("Settings..."), "Settings...");
+            assert_ne!(translated(locale, "Open session"), "Open session", "the button of a Windows toast");
             assert_eq!(labels.get("Unknown future item"), "Unknown future item");
         }
         let labels = Labels { locale: "en", app: "Agent" };
         assert_eq!(labels.native(Native::Quit, "Quit Agent"), "Quit Agent");
         assert_eq!(labels.get("Close Window"), "Close Window");
+        assert_eq!(translated("en", "Open session"), "Open session");
     }
 
     /// T3 Code's template for a packaged build, with its hidden items left out: `DesktopApplicationMenu.ts`.

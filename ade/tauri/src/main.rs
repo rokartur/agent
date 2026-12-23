@@ -424,7 +424,7 @@ fn main() {
             }
             tauri::RunEvent::Exit => {
                 #[cfg(windows)]
-                notice::stop();
+                notice::clear();
                 desktop::stop(app);
                 linked_hosts::stop(app);
                 external_mcp::stop(app);

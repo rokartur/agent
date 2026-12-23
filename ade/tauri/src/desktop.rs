@@ -424,6 +424,12 @@ fn frontend_changed(app: &AppHandle, state: &FrontendState) {
     let _ = app.run_on_main_thread(move || install_menu(&handle));
 }
 
+/// `text` in the window's language, for what the system shows on the app's behalf.
+#[cfg(windows)]
+pub fn translated(app: &AppHandle, text: &str) -> String {
+    menu::translated(&app.state::<Desktop>().menu_locale.lock().unwrap(), text)
+}
+
 /// Builds the menu for the frontend as it is now and puts it in place: the menu bar on macOS, the Alt-tap popup
 /// elsewhere, where the window's title bar is the page's and there is no menu bar.
 fn install_menu(app: &AppHandle) {

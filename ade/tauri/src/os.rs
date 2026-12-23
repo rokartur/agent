@@ -144,7 +144,25 @@ pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, 
     Ok(plan.toast)
 }
 
-/// Posts a system notification of a bot. A click opens `session`; a newer one of the same session replaces it.
+/// Whether `window` is the one the user works in. On Windows its page has the keyboard as a window of its own, and the
+/// frame around it then does not count as focused.
+pub(crate) fn is_front(window: &Window) -> tauri::Result<bool> {
+    #[cfg(windows)]
+    {
+        // SAFETY: it only reads which window is in front.
+        let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        window.hwnd().map(|own| own.0 as isize == front.0 as isize)
+    }
+    #[cfg(not(windows))]
+    window.is_focused()
+}
+
+/// Whether the user works in some window of Agent.
+pub(crate) fn in_front(app: &AppHandle) -> bool {
+    app.windows().values().any(|window| is_front(window).unwrap_or(false))
+}
+
+/// Posts a system notification of a bot. A click opens `session`.
 pub fn notify_bot(app: &AppHandle, session: &str, title: &str, body: &str) -> Result<(), String> {
     notice::show(app, &Opened::Thread { id: session.into() }, title, body)
 }

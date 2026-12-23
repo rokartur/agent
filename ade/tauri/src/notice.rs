@@ -40,7 +40,7 @@ pub fn show(app: &AppHandle, target: &Opened, title: &str, body: &str) -> Result
 }
 
 #[cfg(windows)]
-pub use imp::{close, stop};
+pub use imp::{clear, close};
 
 #[cfg(not(windows))]
 mod imp {
@@ -63,9 +63,10 @@ mod imp {
     }
 }
 
-/// Toasts of our own: the plugin's leave the screen after a few seconds, and Windows drops a click on one that did. Ours
-/// stay until they are answered, so a session has one at a time and reading it takes that away, as T3 Code's
-/// `ThreadNotificationCoordinator` does at 3f4e5a2.
+/// Toasts of our own: the plugin's leave the screen after a few seconds, and Windows drops a click on one that did. One
+/// posted while the user is away stays until it is answered or the user comes back to a window of Agent, as in T3 Code's
+/// `ThreadNotificationCoordinator` at 3f4e5a2. T3 Code posts none while its window is in front; ours, which people who turned
+/// the in-app notices off rely on, then leaves on its own. A session has one at a time, and reading it takes that away.
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
@@ -75,11 +76,24 @@ mod imp {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT};
     use windows::core::HSTRING;
 
     static SHOWN: Mutex<BTreeMap<String, (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
 
     pub fn start(_app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+        unsafe extern "system" fn came_back(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+            clear();
+        }
+        // Tauri's focus event is about the frame alone: the page in it takes the keyboard as a window of its own.
+        // SAFETY: Windows calls `came_back` on this thread, the one with the event loop, for windows of this process, until
+        // the process ends.
+        let hook = unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(came_back), std::process::id(), 0, WINEVENT_OUTOFCONTEXT) };
+        if hook.is_invalid() {
+            eprintln!("Notifications will stay on screen after Agent is back in front: {}", windows::core::Error::from_thread());
+        }
         Ok(())
     }
 
@@ -91,17 +105,22 @@ mod imp {
             .create(format!(r"Software\Classes\AppUserModelId\{id}"))
             .and_then(|class| class.set_string("DisplayName", config.product_name.as_deref().unwrap_or("Agent")))
             .map_err(|error| format!("Cannot register Agent's notifications: {error}"))?;
-        let (app, target) = (app.clone(), key.clone());
-        let toast = post(id, title, body, move || super::clicked(&app, &target)).map_err(|error| error.to_string())?;
-        if let Some((notifier, old)) = SHOWN.lock().unwrap().insert(key, toast) {
-            let _ = notifier.Hide(&old);
+        let away = !crate::os::in_front(app);
+        let xml = super::toast_xml(title, body, away.then(|| crate::desktop::translated(app, "Open session")).as_deref());
+        let (handle, target) = (app.clone(), key.clone());
+        let toast = post(id, &xml, move || super::clicked(&handle, &target)).map_err(|error| error.to_string())?;
+        let old = SHOWN.lock().unwrap().insert(key, toast);
+        hide(old);
+        // The user came back before `clear` could know this toast.
+        if away && crate::os::in_front(app) {
+            clear();
         }
         Ok(())
     }
 
-    fn post(id: &str, title: &str, body: &str, clicked: impl Fn() + Send + 'static) -> windows::core::Result<(ToastNotifier, ToastNotification)> {
+    fn post(id: &str, text: &str, clicked: impl Fn() + Send + 'static) -> windows::core::Result<(ToastNotifier, ToastNotification)> {
         let xml = XmlDocument::new()?;
-        xml.LoadXml(&HSTRING::from(super::toast_xml(title, body)))?;
+        xml.LoadXml(&HSTRING::from(text))?;
         let toast = ToastNotification::CreateToastNotification(&xml)?;
         toast.Activated(&TypedEventHandler::new(move |_, _| {
             clicked();
@@ -112,29 +131,34 @@ mod imp {
         Ok((notifier, toast))
     }
 
-    /// A window shows session `id`.
-    pub fn close(id: &str) {
-        let mut shown = SHOWN.lock().unwrap();
-        for (notifier, toast) in [format!("session:{id}"), format!("thread:{id}")].iter().filter_map(|key| shown.remove(key)) {
+    /// Takes toasts off the screen. Not under the lock of `SHOWN`: a call to the system can let `came_back` in meanwhile.
+    fn hide(toasts: impl IntoIterator<Item = (ToastNotifier, ToastNotification)>) {
+        for (notifier, toast) in toasts {
             let _ = notifier.Hide(&toast);
         }
     }
 
-    /// The app quits. A click counts only while it runs.
-    pub fn stop() {
-        for (notifier, toast) in std::mem::take(&mut *SHOWN.lock().unwrap()).into_values() {
-            let _ = notifier.Hide(&toast);
-        }
+    /// A window shows session `id`.
+    pub fn close(id: &str) {
+        let toasts = ["session", "thread"].map(|kind| SHOWN.lock().unwrap().remove(&format!("{kind}:{id}")));
+        hide(toasts.into_iter().flatten());
+    }
+
+    /// The user came back to Agent, or it quits: a click counts only while it runs.
+    pub fn clear() {
+        let toasts = std::mem::take(&mut *SHOWN.lock().unwrap());
+        hide(toasts.into_values());
     }
 }
 
-/// A silent toast that stays on screen until it is answered, which Windows allows only one with a button.
+/// A silent toast. With a `button` it stays on screen until it is answered, which Windows allows only one that has some.
 #[cfg(any(windows, test))]
-fn toast_xml(title: &str, body: &str) -> String {
+fn toast_xml(title: &str, body: &str, button: Option<&str>) -> String {
     let text = |raw: &str| -> String {
         raw.chars()
             .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
             .map(|c| match c {
+                '"' => "&quot;".into(),
                 '&' => "&amp;".into(),
                 '<' => "&lt;".into(),
                 '>' => "&gt;".into(),
@@ -142,11 +166,11 @@ fn toast_xml(title: &str, body: &str) -> String {
             })
             .collect()
     };
-    format!(
-        r#"<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual><actions><action content="Open session" arguments="open"/></actions><audio silent="true"/></toast>"#,
-        text(title),
-        text(body)
-    )
+    let (stays, actions) = match button {
+        Some(button) => (r#" scenario="reminder""#, format!(r#"<actions><action content="{}" arguments="open"/></actions>"#, text(button))),
+        None => ("", String::new()),
+    };
+    format!(r#"<toast{stays}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{actions}<audio silent="true"/></toast>"#, text(title), text(body))
 }
 
 #[cfg(test)]
@@ -165,9 +189,11 @@ mod tests {
 
     #[test]
     fn a_session_title_cannot_change_the_toast() {
-        let xml = toast_xml("</text><action> & \u{1b}[1m\n", "Finished");
+        let xml = toast_xml("</text><action> & \u{1b}[1m\n", "Finished", Some("\"Open\""));
         assert!(xml.contains("<text>&lt;/text&gt;&lt;action&gt; &amp; [1m</text><text>Finished</text>"), "{xml}");
-        assert!(xml.starts_with(r#"<toast scenario="reminder">"#) && xml.contains("<action content="), "stays until it is answered: {xml}");
+        assert!(xml.starts_with(r#"<toast scenario="reminder">"#) && xml.contains(r#"<action content="&quot;Open&quot;" "#), "stays until it is answered: {xml}");
+        let leaves = toast_xml("Title", "Finished", None);
+        assert!(!leaves.contains("scenario") && !leaves.contains("<action"), "{leaves}");
     }
 
     /// A click on a toast is in e2e/system-notification.e2e.ts.
@@ -175,6 +201,8 @@ mod tests {
     #[test]
     fn windows_reads_the_toast() {
         use windows::Data::Xml::Dom::XmlDocument;
-        XmlDocument::new().unwrap().LoadXml(&windows::core::HSTRING::from(toast_xml("a & <b> \u{1b}", "Zażółć"))).unwrap();
+        for button in [Some("Otwórz \"sesję\""), None] {
+            XmlDocument::new().unwrap().LoadXml(&windows::core::HSTRING::from(toast_xml("a & <b> \u{1b}", "Zażółć", button))).unwrap();
+        }
     }
 }

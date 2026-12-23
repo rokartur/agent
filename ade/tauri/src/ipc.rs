@@ -2978,7 +2978,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             if let Event::Push { text } = event {
                 if sessions.live.lock().unwrap().get(id).is_some_and(|active| Arc::ptr_eq(active, &live)) {
                     let labels: Vec<_> = sessions.shown.lock().unwrap().iter().filter(|(_, session)| session.as_str() == id).map(|((label, _), _)| label.clone()).collect();
-                    let foreground = labels.iter().any(|label| app.get_window(label).is_some_and(|window| window.is_focused().unwrap_or(true)));
+                    let foreground = labels.iter().any(|label| app.get_window(label).is_some_and(|window| crate::os::is_front(&window).unwrap_or(true)));
                     if !foreground {
                         crate::os::push_notification(app, id, &text);
                     }
