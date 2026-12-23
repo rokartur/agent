@@ -198,7 +198,7 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
         let store = app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
         crate::environments::require_local_host(&store.root)?;
-        crate::providers::require_enabled(&store, &command, project)?;
+        crate::providers::require_enabled(&store, &command, beside.map_or(project, SessionMeta::project))?;
     }
     let mut meta = if worktree {
         if project.is_empty() {
