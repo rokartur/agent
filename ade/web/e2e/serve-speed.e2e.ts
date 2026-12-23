@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { chat, openSource, replies, submit } from "./serve-command-fixture";
+import { chat, dialog, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 test("CMD-17: the Responses speed picker maps each choice to a service tier and disappears on a standard model", async ({
@@ -64,7 +64,21 @@ test("CMD-17: the Responses speed picker maps each choice to a service tier and 
       await submit(page, "Use " + name);
       await expect(replies(page).last()).toContainText("Applied " + tier);
     }
-    expect(tiers).toEqual(["priority", "ultrafast", "standard"]);
+    // CMD-87: the command names the value instead of stepping, and the picker follows it.
+    for (const [value, name, tier] of [
+      ["on", "Fast", "priority"],
+      ["off", "Standard", "standard"],
+    ] as const) {
+      await submit(page, "/fast " + value + " ");
+      const panel = dialog(page, "/fast");
+      await expect(panel).toContainText("Speed: " + name.toLowerCase());
+      await panel.getByRole("button", { name: "Done" }).click();
+      await expect(speed).toHaveAccessibleName("Speed: " + name);
+      await submit(page, "Say " + name);
+      await expect(replies(page).last()).toContainText("Applied " + tier);
+      await expect.poll(() => tiers.at(-1)).toBe(tier);
+    }
+    expect(tiers).toEqual(["priority", "ultrafast", "standard", "priority", "standard"]);
     await model.click();
     await page
       .getByRole("toolbar", { name: "Model providers" })

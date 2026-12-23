@@ -42,8 +42,12 @@ test("/history restores the selected private prompt to the saved draft across re
   expect(JSON.stringify((await transcriptOf(next.page, id)).records)).not.toContain("Release checklist 1395");
 });
 
-for (const width of [1100, 720] as const)
-  test(`/clone opens a different session and Go back returns to the untouched source (${width}px)`, async ({
+for (const [name, width] of [
+  ["/clone", 1100],
+  ["/clone", 720],
+  ["/branch", 1100],
+] as const)
+  test(`${name} opens a different session and Go back returns to the untouched source (${width}px)`, async ({
     shared,
   }) => {
     const { home, model } = shared;
@@ -58,14 +62,14 @@ for (const width of [1100, 720] as const)
     expect(savedSessions()).toEqual([server.session + ".jsonl"]);
     const panel = dialog(page, "/clone");
     const confirm = panel.getByRole("button", { name: "Clone conversation" });
-    await submit(page, "/clone ");
+    await submit(page, name + " ");
     await expect(confirm).toBeVisible();
     await panel.getByRole("button", { name: "Done" }).click();
     await expect(panel).toHaveCount(0);
     await expect(chat(page)).toHaveAttribute("data-thread", id);
     expect(server.history()).toEqual(before);
     expect(savedSessions()).toEqual([server.session + ".jsonl"]);
-    await submit(page, "/clone ");
+    await submit(page, name + " ");
     await confirm.click();
     await expect(panel).toHaveCount(0);
     await expect(chat(page)).not.toHaveAttribute("data-thread", id);

@@ -114,91 +114,92 @@ test("/clear refuses a changed source after restart while the new conversation r
   expect(JSON.stringify(shared.model.requests.at(-1)?.messages)).not.toContain(original);
 });
 
-test("/clear waits for the current turn, resets defaults and keeps old messages above a local boundary", async ({
-  shared,
-}) => {
-  const { home, model, cwd } = shared;
-  const path = join(home, ".agents", "settings.json");
-  const previous = JSON.parse(readFileSync(path, "utf8"));
-  writeFileSync(path, JSON.stringify({ ...previous, default_model: "fixture/first", default_thinking: "low" }));
-  const { page, server, id } = await openSource(shared);
-  const pick = async (command: string) => {
-    await submit(page, command + " ");
-    const panel = dialog(page, command.split(" ")[0]!);
-    await panel.getByRole("button", { name: "Done" }).click();
-    await expect(panel).toHaveCount(0);
-  };
-  await pick("/model set fixture/second");
-  await pick("/effort high");
-  const selected = (name: string) => chat(page).getByRole("button", { name: "Model: fixture/" + name });
-  await expect(selected("second")).toBeVisible();
-  await submit(page, "/clear ");
-  await chat(page).getByRole("button", { name: "Keep the current session" }).click();
-  await expect(chat(page)).toHaveAttribute("data-thread", id);
-  const release = model.pause({ text: "Last answer in the original conversation.", inputTokens: 11000 });
-  const fresh = chat(page).getByText("Your next message starts a fresh session", { exact: true });
-  try {
-    await submit(page, "Finish the orchid notes.");
-    await expect(replies(page).last()).toContainText("Last answer in the original conversation.");
-    await submit(page, "/clear ");
-    await expect(input(page)).toHaveValue("");
+for (const name of ["/clear", "/new"])
+  test(`${name} waits for the current turn, resets defaults and keeps old messages above a local boundary`, async ({
+    shared,
+  }) => {
+    const { home, model, cwd } = shared;
+    const path = join(home, ".agents", "settings.json");
+    const previous = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(path, JSON.stringify({ ...previous, default_model: "fixture/first", default_thinking: "low" }));
+    const { page, server, id } = await openSource(shared);
+    const pick = async (command: string) => {
+      await submit(page, command + " ");
+      const panel = dialog(page, command.split(" ")[0]!);
+      await panel.getByRole("button", { name: "Done" }).click();
+      await expect(panel).toHaveCount(0);
+    };
+    await pick("/model set fixture/second");
+    await pick("/effort high");
+    const selected = (name: string) => chat(page).getByRole("button", { name: "Model: fixture/" + name });
+    await expect(selected("second")).toBeVisible();
+    await submit(page, name + " ");
+    await chat(page).getByRole("button", { name: "Keep the current session" }).click();
+    await expect(chat(page)).toHaveAttribute("data-thread", id);
+    const release = model.pause({ text: "Last answer in the original conversation.", inputTokens: 11000 });
+    const fresh = chat(page).getByText("Your next message starts a fresh session", { exact: true });
+    try {
+      await submit(page, "Finish the orchid notes.");
+      await expect(replies(page).last()).toContainText("Last answer in the original conversation.");
+      await submit(page, name + " ");
+      await expect(input(page)).toHaveValue("");
+      await expect(fresh).toHaveCount(0);
+      await expect(chat(page).getByRole("alert")).toHaveCount(0);
+      expect(model.requests[1]!.model).toBe("second");
+    } finally {
+      release();
+    }
+    await expect(fresh).toBeVisible();
+    const originalHistory = server.history();
+    model.replies.push({ text: "New thread ready." });
+    await submit(page, "Start with a blank slate.");
     await expect(fresh).toHaveCount(0);
-    await expect(chat(page).getByRole("alert")).toHaveCount(0);
-    expect(model.requests[1]!.model).toBe("second");
-  } finally {
-    release();
-  }
-  await expect(fresh).toBeVisible();
-  const originalHistory = server.history();
-  model.replies.push({ text: "New thread ready." });
-  await submit(page, "Start with a blank slate.");
-  await expect(fresh).toHaveCount(0);
-  await expect(chat(page)).not.toHaveAttribute("data-thread", id);
-  await expect(replies(page).last()).toContainText("New thread ready.");
-  const newId = await chat(page).getAttribute("data-thread");
-  const next = await shared.attach(server.pid);
-  expect(next.session).not.toBe(server.session);
-  const folder = join(home, ".agents", "sessions");
-  const file = join(folder, next.session + ".jsonl");
-  const lines = readFileSync(file, "utf8")
-    .trimEnd()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(lines.findLast((line) => line.type === "config")).toMatchObject({ model: "fixture/first", effort: "low" });
-  expect(lines.filter((line) => line.type === "message")).toHaveLength(2);
-  expect(readIndex(home).findLast((row) => row.id === newId)?.cwd).toBe(cwd);
-  await expect(selected("first")).toBeVisible();
-  await expect(prompts(page)).toHaveText([
-    /Keep the original conversation/,
-    /Finish the orchid notes/,
-    /Start with a blank slate/,
-  ]);
-  const boundary = chat(page).locator('[data-row="divider"]').filter({ hasText: "New session" });
-  await expect(boundary).toHaveCount(1);
-  await expect(chat(page).getByRole("button", { name: "Rewind to here" })).toHaveCount(1);
-  await capture(page, "clear-boundary");
-  await submit(page, "/context ");
-  const context = dialog(page, "/context");
-  await expect(context.locator("pre")).toContainText(/Messages\s+[1-9]/);
-  await expect(context.locator("pre")).toContainText(/Tool results\s+0\b/);
-  await context.getByRole("button", { name: "Done" }).click();
-  expect(model.requests.at(-1)?.model).toBe("first");
-  const sent = JSON.stringify(model.requests.at(-1)?.messages);
-  expect(sent).toContain("Start with a blank slate.");
-  expect(sent).not.toContain(original);
-  expect(sent).not.toContain("orchid");
-  expect(server.history()).toEqual(originalHistory);
-  expect(readFileSync(file, "utf8")).not.toContain(original);
-  const { row, search, panel } = await picker(page, "/resume");
-  await search.fill(server.session);
-  await expect(row(server.session)).toContainText("2 turns");
-  await search.press("Enter");
-  await expect(panel).toHaveCount(0);
-  await expect(chat(page)).toHaveAttribute("data-thread", id);
-  await expect(selected("second")).toBeVisible();
-  await expect(boundary).toHaveCount(0);
-  expect(model.requests).toHaveLength(3);
-});
+    await expect(chat(page)).not.toHaveAttribute("data-thread", id);
+    await expect(replies(page).last()).toContainText("New thread ready.");
+    const newId = await chat(page).getAttribute("data-thread");
+    const next = await shared.attach(server.pid);
+    expect(next.session).not.toBe(server.session);
+    const folder = join(home, ".agents", "sessions");
+    const file = join(folder, next.session + ".jsonl");
+    const lines = readFileSync(file, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines.findLast((line) => line.type === "config")).toMatchObject({ model: "fixture/first", effort: "low" });
+    expect(lines.filter((line) => line.type === "message")).toHaveLength(2);
+    expect(readIndex(home).findLast((row) => row.id === newId)?.cwd).toBe(cwd);
+    await expect(selected("first")).toBeVisible();
+    await expect(prompts(page)).toHaveText([
+      /Keep the original conversation/,
+      /Finish the orchid notes/,
+      /Start with a blank slate/,
+    ]);
+    const boundary = chat(page).locator('[data-row="divider"]').filter({ hasText: "New session" });
+    await expect(boundary).toHaveCount(1);
+    await expect(chat(page).getByRole("button", { name: "Rewind to here" })).toHaveCount(1);
+    await capture(page, "clear-boundary");
+    await submit(page, "/context ");
+    const context = dialog(page, "/context");
+    await expect(context.locator("pre")).toContainText(/Messages\s+[1-9]/);
+    await expect(context.locator("pre")).toContainText(/Tool results\s+0\b/);
+    await context.getByRole("button", { name: "Done" }).click();
+    expect(model.requests.at(-1)?.model).toBe("first");
+    const sent = JSON.stringify(model.requests.at(-1)?.messages);
+    expect(sent).toContain("Start with a blank slate.");
+    expect(sent).not.toContain(original);
+    expect(sent).not.toContain("orchid");
+    expect(server.history()).toEqual(originalHistory);
+    expect(readFileSync(file, "utf8")).not.toContain(original);
+    const { row, search, panel } = await picker(page, "/resume");
+    await search.fill(server.session);
+    await expect(row(server.session)).toContainText("2 turns");
+    await search.press("Enter");
+    await expect(panel).toHaveCount(0);
+    await expect(chat(page)).toHaveAttribute("data-thread", id);
+    await expect(selected("second")).toBeVisible();
+    await expect(boundary).toHaveCount(0);
+    expect(model.requests).toHaveLength(3);
+  });
 
 test("/attach requires two separate X presses on the same live server and refuses an outdated process", async ({
   shared,
