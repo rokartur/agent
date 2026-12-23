@@ -70,15 +70,16 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
-    use tauri::AppHandle;
+    use tauri::{AppHandle, Manager as _};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT};
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, SPI_GETMESSAGEDURATION, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT};
     use windows::core::HSTRING;
 
     static SHOWN: Mutex<BTreeMap<String, (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
@@ -109,6 +110,9 @@ mod imp {
         let xml = super::toast_xml(title, body, away.then(|| crate::desktop::translated(app, "Open session")).as_deref());
         let (handle, target) = (app.clone(), key.clone());
         let toast = post(id, &xml, move || super::clicked(&handle, &target)).map_err(|error| error.to_string())?;
+        if !away {
+            leave(app, toast.clone());
+        }
         let old = SHOWN.lock().unwrap().insert(key, toast);
         hide(old);
         // The user came back before `clear` could know this toast.
@@ -129,6 +133,27 @@ mod imp {
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(id))?;
         notifier.Show(&toast)?;
         Ok((notifier, toast))
+    }
+
+    /// Takes a toast that needs no answer off the screen when Windows does not. After one click on the text of a toast that
+    /// stays, Windows 11 24H2 leaves those of every program there, and `ExpirationTime` does not help.
+    fn leave(app: &AppHandle, (notifier, toast): (ToastNotifier, ToastNotification)) {
+        let app = app.clone();
+        let (left, waits) = mpsc::channel();
+        let _ = toast.Dismissed(&TypedEventHandler::new(move |_, _| {
+            let _ = left.send(());
+            Ok(())
+        }));
+        // The user can ask Windows for longer than its five seconds. Twice that lets it do so itself.
+        let mut seconds = 5u32;
+        // SAFETY: SPI_GETMESSAGEDURATION writes one u32 to the pointer.
+        let _ = unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, Some((&raw mut seconds).cast()), Default::default()) };
+        std::thread::spawn(move || {
+            if waits.recv_timeout(Duration::from_secs(2 * u64::from(seconds))) == Err(mpsc::RecvTimeoutError::Timeout) {
+                // Windows refuses a call from this thread about a toast the main one made.
+                let _ = app.run_on_main_thread(|| hide([(notifier, toast)]));
+            }
+        });
     }
 
     /// Takes toasts off the screen. Not under the lock of `SHOWN`: a call to the system can let `came_back` in meanwhile.
