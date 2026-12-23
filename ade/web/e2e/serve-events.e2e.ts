@@ -586,6 +586,80 @@ test("EVT-07 a background agent sends a message and a final result under separat
   expect(JSON.stringify(shared.model.requests.at(-1)?.messages)).toContain("Green fruit 837");
 });
 
+test("AUTO-17 the Subagents panel follows agents that outlive their call, and a workflow with its phases", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const gate = () => {
+    let release!: () => void;
+    const wait = new Promise<void>((ready) => (release = ready));
+    return { wait, release };
+  };
+  const scout = gate();
+  const sorter = gate();
+  shared.model.scriptChild("Search orchard 332", { text: "Four trees 975.", wait: scout.wait });
+  shared.model.scriptChild("Sort the Bartlett pears", { text: "Sorted pears.", wait: sorter.wait });
+  shared.model.scriptChild("Inspect the sorted pears", { text: "Two pears are bruised." });
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "agent",
+        name: "Agent",
+        input: { prompt: "Search orchard 332", description: "Harvest report", run_in_background: true },
+      },
+    },
+    {
+      tool: {
+        id: "workflow",
+        name: "Workflow",
+        input: {
+          script: `export const meta = { name: 'pear-harvest', description: 'Count pears.', phases: ['Sort', 'Inspect'] }
+phase('Sort')
+await agent('Sort the Bartlett pears', {label: 'Sort pears'})
+phase('Inspect')
+return await agent('Inspect the sorted pears', {label: 'Inspect pears'})`,
+        },
+      },
+    },
+    { text: "Both work now." },
+    { text: "Noted the first." },
+    { text: "Noted the second." },
+  );
+  try {
+    await submit(page, "Send a scout and start the harvest.");
+    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+    await allow.click();
+    await expect(
+      chat(page)
+        .getByText(/pear-harvest/)
+        .first(),
+    ).toBeVisible();
+    await allow.click();
+    await expect(replies(page).last()).toContainText("Both work now.");
+    await page.keyboard.press("ControlOrMeta+t");
+    await page.getByRole("menuitem", { name: "Subagents", exact: true }).click();
+    const panel = page.getByRole("region", { name: "Subagents", exact: true });
+    const report = panel.locator("details", { hasText: "Harvest report" });
+    const harvest = panel.locator("details", { hasText: "pear-harvest" }).first();
+    // The turn and both calls are over; what they started still runs.
+    await expect(report.locator("summary")).toContainText("running");
+    await expect(harvest.locator("summary").first()).toContainText("running · 0/1 agents");
+    await harvest.locator("summary").first().click();
+    await expect(harvest.getByRole("region", { name: "Sort", exact: true })).toContainText("Sort pears");
+    await capture(page, "subagents-running");
+    scout.release();
+    await expect(report.locator("summary")).toContainText("completed", { timeout: 15_000 });
+    sorter.release();
+    await expect(harvest.locator("summary").first()).toContainText("completed · 2/2 agents", { timeout: 15_000 });
+    await expect(harvest.getByRole("region", { name: "Inspect", exact: true })).toContainText("Inspect pears");
+    await expect(harvest.getByRole("heading", { name: "Inspect · 1/1" })).toBeVisible();
+    await capture(page, "subagents-done");
+  } finally {
+    scout.release();
+    sorter.release();
+  }
+});
+
 test("TOOL-30: a background Code script returns its value once as a message", async ({ shared }) => {
   const settings = join(shared.home, ".agents", "settings.json");
   writeFileSync(

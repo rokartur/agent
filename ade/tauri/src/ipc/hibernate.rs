@@ -166,6 +166,35 @@ mod tests {
         assert!(released.is_empty());
     }
     #[test]
+    fn a_session_whose_agents_still_run_after_its_turn_stays_awake() {
+        use ade_core::event::{Event, Record};
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let meta = SessionMeta { id: "owner".into(), cwd: "/repo".into(), agent_session: "native".into(), ..SessionMeta::default() };
+        store.save_session(meta.clone()).unwrap();
+        let agents = |status: &str| Event::Agents { id: "call".into(), name: "harvest".into(), task: "wf-1".into(), status: status.into(), phases: Vec::new(), agents: Vec::new() };
+        let end = Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        let records = |events: Vec<Event>| events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 0, event }).collect::<Vec<_>>();
+        let state = super::super::SessionState::new(records(vec![Event::TurnStart, agents("running"), end]), false, String::new());
+        assert!(!state.turn.open);
+        let sessions = Sessions::default();
+        let live = Arc::new(super::super::Live::new(&store.root, &meta, async_channel::unbounded().0, state, super::super::peers::Inbox::new(&meta, &[])));
+        sessions.live.lock().unwrap().insert("owner".into(), live.clone());
+
+        let long_ago = std::time::Instant::now().checked_sub(Duration::from_secs(7200)).unwrap();
+        let mut released = Vec::new();
+        *live.last_active.lock().unwrap() = long_ago;
+        assert!(sweep(&mut store, &sessions, Some("/repo"), &mut released).is_err());
+        sweep(&mut store, &sessions, None, &mut released).unwrap();
+        assert!(live.last_active.lock().unwrap().elapsed() < Duration::from_secs(60), "the wait starts again once the agents end");
+
+        live.state.lock().unwrap().apply(&mut records(vec![agents("completed")]), false);
+        *live.last_active.lock().unwrap() = long_ago;
+        sweep(&mut store, &sessions, Some("/repo"), &mut released).unwrap();
+        sweep(&mut store, &sessions, None, &mut released).unwrap();
+        assert!(live.last_active.lock().unwrap().elapsed() >= Duration::from_secs(7200));
+    }
+    #[test]
     fn held_workers_and_side_threads_protect_their_parents() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Store::open(dir.path()).unwrap();
