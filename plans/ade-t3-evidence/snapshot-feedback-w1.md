@@ -23,7 +23,9 @@ Test:
 
 Kroki: Osobny program (`ade/web/e2e/snapshot-flash.swift`) otwiera zwykłe okno i co 4 ms pyta serwer okien o listę okien. Okno wybiera się z menu „Attach a window snapshot”.
 
-Wynik z prawdziwym panelem `snap::flash`:
+Wynik: Błysk, dźwięk i animacja działają zgodnie z wierszem, każde z własnym ustawieniem. Źródło obrazu było atrapą.
+
+Prawdziwy panel `snap::flash`:
 
 - Panel ma dokładnie położenie i rozmiar wybranego okna: [1326, 717, 420, 292] dla obu.
 - Jasność panelu to 0,16. Zniknął po 131,8, 133,1 i 136,3 ms.
@@ -31,6 +33,6 @@ Wynik z prawdziwym panelem `snap::flash`:
 - Dźwięk Pop zagrał raz: szczyt próbek w prawdziwym `AudioContext` przekroczył 0,05, po czym kontekst się zamknął.
 - Przechwycenie, które się nie udało, nie pokazało drugiego błysku.
 
-Wynik dla ustawień: Pop to jeden bufor 120 ms, Click jeden 180 ms, Off żadnego, także przy nieudanym przechwyceniu. Miniatura leci do szkicu i znika. Nie ma jej po wyłączeniu animacji ani przy systemowym ograniczeniu ruchu. Po wyłączeniu błysku kolejny zrzut go nie wywołał.
+Ustawienia: Pop to jeden bufor 120 ms, Click jeden 180 ms, Off żadnego, także przy nieudanym przechwyceniu. Miniatura leci do szkicu i znika. Nie ma jej po wyłączeniu animacji ani przy systemowym ograniczeniu ruchu. Po wyłączeniu błysku kolejny zrzut go nie wywołał.
 
 Symulowane było źródło obrazu (`ADE_MEDIA_TOOLS`), bo Studio nie ma zgody na nagrywanie ekranu. Dźwięk zmierzono przed głośnikiem i wyciszono, więc nikt go nie słyszał. Usterek nie znaleziono.

@@ -25,7 +25,9 @@ Rewizja: jak wyżej
 
 Test: jak wyżej. Testy składników: `image_generate_writes_the_png_and_attaches_it`, `api::images`, `tools::page`, `tools::pdf` (35 z sąsiadami, wszystkie zaliczone).
 
-Kroki i wynik, wszystko w jednej sesji:
+Wynik: Wszystkie pięć narzędzi zadziałało w jednej sesji, na macOS i Linuksie. Każde wywołanie ma swoją kartę w rozmowie. Usługa obrazów ChatGPT była lokalną atrapą.
+
+Kroki, wszystkie w jednej sesji:
 
 - ImageGenerate: jedno żądanie do `/codex/images/generations` z kontem loginu i modelem `gpt-image-1.5` z `image_model`. Plik `art/logo.png` ma dokładnie te bajty, które oddała usługa, a model dostał obraz.
 - Read: PDF ze stronami `2-3` oddał tekst stron 2 i 3, bez strony 1.
@@ -33,7 +35,7 @@ Kroki i wynik, wszystko w jednej sesji:
 - WebFetch: treść artykułu ze strony.
 - Page: strona „Orchard report” otworzyła się w przeglądarce w oknie, z podaną treścią.
 
-Każde wywołanie ma swoją kartę w rozmowie. Karta ImageGenerate pokazuje ścieżkę pliku, bez podglądu obrazu.
+Karta ImageGenerate pokazuje ścieżkę pliku, bez podglądu obrazu.
 
 Usterka znaleziona i usunięta: pierwsza zmiana pliku w każdym nowym projekcie (Write, Edit, ImageGenerate) dawała czerwony komunikat „File snapshot failed … not a git repository”. Program pytał magazyn migawek o plik, zanim go utworzył. Test jednostkowy: `a_project_without_a_store_yet_already_knows_what_it_leaves_out`.
 
