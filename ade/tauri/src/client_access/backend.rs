@@ -116,6 +116,10 @@ struct Records {
     id: String,
     /// Only the records after this `seq`.
     after: Option<u64>,
+    /// For who only reads and attaches to nothing: the messages of a session `agent serve` runs, from the CLI's own
+    /// journal, while the app is not attached to it.
+    #[serde(default)]
+    saved: bool,
 }
 
 #[derive(Deserialize)]
@@ -631,8 +635,18 @@ impl Backend for App {
                 written(Ok(hits.into_iter().filter(|hit| !is_private(&store, &hit.id)).collect::<Vec<_>>()))
             }
             "session_records" => {
-                let Records { id, after } = read(params)?;
-                let mut transcript = crate::thread::session_records(self.store(), self.sessions(), id).map_err(Failure::Refused)?;
+                let Records { id, after, saved } = read(params)?;
+                let mut transcript = crate::thread::session_records(self.store(), self.sessions(), id.clone()).map_err(Failure::Refused)?;
+                if saved && transcript.served && transcript.records.iter().all(|record| matches!(record.event, ade_core::event::Event::Report { .. })) {
+                    let journal = ade_core::cli_journal::dir().zip(self.store().lock().unwrap().session(&id)).and_then(|(dir, meta)| ade_core::cli_journal::path_of(&dir, &meta));
+                    match journal.map(|path| ade_core::cli_journal::said(&path)) {
+                        Some(Ok(said)) => transcript.records = said,
+                        // Nothing was said yet.
+                        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Some(Err(error)) => return Err(Failure::Refused(format!("Agent cannot read this thread's saved conversation ({error})."))),
+                        None => {}
+                    }
+                }
                 if let Some(after) = after {
                     transcript.records.retain(|record| record.seq > after);
                 }

@@ -1414,6 +1414,92 @@ test("EXT-06: messages an app queued wait above the composer, stop with the turn
   await app.quit();
 });
 
+served("EXT-06: an app answers a question, sends a file and finds the thread again by its text", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { model } = shared;
+  const app = await shared.open();
+  const { on, token } = await operator(app.page, "E2E Requests", "ask");
+  const reader = (await operator(app.page, "E2E Requests reader", "read-only")).token;
+  const call = async (name: string, args: Fields) => {
+    const answer = await tool(on.port, token, name, args);
+    expect(answer.refused, `${name}: ${JSON.stringify(answer.value)}`).toBe(false);
+    return answer.value;
+  };
+  const colours = [
+    { label: "Red", description: "warm" },
+    { label: "Blue", description: "cold" },
+  ];
+  model.replies.push(
+    {
+      tool: {
+        id: "colour",
+        name: "AskUserQuestion",
+        input: { questions: [{ question: "Which colour?", header: "Colour", options: colours }] },
+      },
+    },
+    { text: "Blue it is, for the orchard." },
+  );
+  const started = await call("agent_thread_launch", { title: "Pick one", scratch: true, message: "Pick a colour" });
+  const threadId = started.threadId as string;
+  await expect
+    .poll(async () => (await call("agent_thread_wait", { threadId, timeoutMs: 1000 })).status, { timeout: 30_000 })
+    .toBe("needs_input");
+  const [requestId] = (await call("agent_pending_request", { threadId, action: "list" })).requestIds as string[];
+  const read = await call("agent_pending_request", { threadId, action: "read", requestId });
+  expect(JSON.stringify(read)).toContain("Which colour?");
+  // The question has one field; an answer names it with the value of a choice.
+  const { properties } = read.schema as { properties: Record<string, Fields> };
+  const field = Object.keys(properties)[0]!;
+  const respond = { threadId, action: "respond", requestId, answers: { [field]: "Blue" } };
+  expect((await tool(on.port, reader, "agent_pending_request", respond)).value.code).toBe("capability_denied");
+  await call("agent_pending_request", respond);
+  await settled(on.port, token, threadId, started.runId);
+  expect((await call("agent_pending_request", { threadId, action: "list" })).requestIds).toEqual([]);
+  expect((await tool(on.port, token, "agent_pending_request", respond)).refused, "a question is answered once").toBe(
+    true,
+  );
+
+  // A file goes up on its own and to the agent with the next message.
+  const upload = await call("agent_attachment_prepare_upload", { threadId, name: "pears.txt" });
+  const uploaded = await fetch(`http://${LOCAL}:${on.port}${new URL(upload.uploadUrl as string).pathname}`, {
+    method: "POST",
+    headers: { ...(upload.headers as Record<string, string>), Authorization: `Bearer ${token}` },
+    body: "eleven pears",
+  });
+  expect(uploaded.status).toBe(200);
+  model.replies.push({ text: "Got the pears." });
+  const sent = await call("agent_thread_send_attachments", {
+    threadId,
+    attachments: [at(await uploaded.json(), "result") as string],
+    message: "Count these",
+  });
+  await settled(on.port, token, threadId, sent.runId);
+  expect(JSON.stringify(model.requests), "the agent was given the file").toMatch(/pears\.txt|eleven pears/);
+
+  // What was said is found by its text, by an app that only reads too, and what was not said is not.
+  for (const by of [token, reader]) {
+    const found = await tool(on.port, by, "agent_thread_search", { query: "for the orchard" });
+    expect((found.value.matches as Fields[]).map((match) => match.threadId)).toEqual([threadId]);
+  }
+  expect((await call("agent_thread_search", { query: "no such words anywhere" })).matches).toEqual([]);
+  await app.quit();
+
+  // Agent runs again and nobody opened the thread: it is still found and read, and nothing is started for that.
+  const again = await shared.open();
+  await expect.poll(async () => (await access(again.page)).running).toBe(true);
+  const { port } = await access(again.page);
+  const later = await tool(port, reader, "agent_thread_search", { query: "for the orchard" });
+  expect((later.value.matches as Fields[]).map((match) => match.threadId)).toEqual([threadId]);
+  const kept = await tool(port, reader, "agent_thread_read", { threadId });
+  expect((kept.value.items as Fields[]).map((item) => [item.type, item.text]).reverse()).toEqual([
+    ["user", "Pick a colour"],
+    ["assistant", "Blue it is, for the orchard."],
+    ["user", "Count these"],
+    ["assistant", "Got the pears."],
+  ]);
+  await again.quit();
+});
+
 type Paired = { token: string; thread: string; title: string; id: string };
 
 test("BAR-65: agent default, device edit and reload keep distinct layouts", async ({ launch }) => {

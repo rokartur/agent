@@ -61,11 +61,15 @@ pub struct SessionHit {
     pub line: String,
 }
 
-/// The sessions whose prompts or replies hold `query`, case aside; a scan of every session log.
+/// The sessions whose prompts or replies hold `query`, case aside; a scan of every session log, and of the CLI's
+/// journals for the sessions it serves.
 #[tauri::command]
 pub async fn search_sessions(store: State<'_, Mutex<Store>>, query: String) -> Result<Vec<SessionHit>, String> {
-    let root = store.lock().unwrap().root.clone();
-    let hits = tauri::async_runtime::spawn_blocking(move || ade_core::store::search_sessions(&root, &query)).await.map_err(|error| error.to_string())?;
+    let (root, journals) = {
+        let store = store.lock().unwrap();
+        (store.root.clone(), ade_core::cli_journal::all(&store.sessions()))
+    };
+    let hits = tauri::async_runtime::spawn_blocking(move || ade_core::store::search_sessions(&root, &journals, &query)).await.map_err(|error| error.to_string())?;
     Ok(hits.into_iter().map(|(id, line)| SessionHit { id, line }).collect())
 }
 

@@ -938,7 +938,7 @@ fn thread_read(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     if one.is_none() && offset > 0 {
         return Err(bad("`textOffset` continues the text of one item: give its `itemId`."));
     }
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
+    let transcript = ask(call, "session_records", json!({"id": id, "saved": true}))?;
     let row = rpc::rows(call.access, call.client, json!({"show_archived": true}), true).map_err(rpc::Refused::for_tool)?.into_iter().find(|row| row["id"] == json!(id)).unwrap_or(Value::Null);
     let all = items_of(&transcript["records"]);
     let listed: Vec<&Item> = all.iter().filter(|item| !messages || matches!(item.kind, "user" | "assistant")).collect();
