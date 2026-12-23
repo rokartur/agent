@@ -133,8 +133,14 @@ export type TransportOptions = {
   memory?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 };
 
-/** How long a call may take before it counts as lost: a guide is a side turn of the agent. */
-const TIMEOUTS: Record<string, number> = { forge_guide: 600_000, session_action: 180_000, warm_session: 180_000 };
+/** How long a call may take before it counts as lost: a guide is a side turn of the agent, a change on the host may be slow. */
+const TIMEOUTS: Record<string, number> = {
+  forge_act: 180_000,
+  forge_guide: 600_000,
+  forge_issue_create: 180_000,
+  session_action: 180_000,
+  warm_session: 180_000,
+};
 const DEFAULT_TIMEOUT = 60_000;
 /** Silence after which the stream counts as lost: the computer sends `ping` every 15 s. */
 const SILENCE_MS = 45_000;

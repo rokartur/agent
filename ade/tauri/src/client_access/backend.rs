@@ -648,11 +648,11 @@ impl Backend for App {
             }
             "forge_act" => {
                 let ForgeAct { id, kind, number, action, confirm } = read(params)?;
-                written(wait(LIMIT, async move { crate::forge::forge_act(app.state(), id, kind, number, action, confirm).await }))
+                written(wait(AGENT_LIMIT, async move { crate::forge::forge_act(app.state(), id, kind, number, action, confirm).await }))
             }
             "forge_issue_create" => {
                 let ForgeIssueCreate { scope, input } = read(params)?;
-                written(wait(LIMIT, async move { crate::forge::forge_issue_create(app.state(), scope, input).await }))
+                written(wait(AGENT_LIMIT, async move { crate::forge::forge_issue_create(app.state(), scope, input).await }))
             }
             "forge_guide" => {
                 let ForgeGuide { id, number } = read(params)?;
