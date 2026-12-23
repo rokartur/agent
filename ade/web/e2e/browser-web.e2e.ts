@@ -509,6 +509,7 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       const row = settings.section.locator("#browser-profiles");
       await expect(row.locator("[data-browser-profile]")).toHaveCount(1);
       await row.getByRole("button", { name: "Add profile" }).click();
+      await app.page.getByRole("menuitem", { name: "Blank profile", exact: true }).click();
       const added = row.locator('[data-browser-profile^="profile-"]');
       await expect(added).toHaveCount(1);
       const id = (await added.getAttribute("data-browser-profile"))!;

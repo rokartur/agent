@@ -62,7 +62,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
             }
         }
         if runs("focus") {
-            for (label, window) in app.webview_windows() {
+            for (label, window) in app.windows() {
                 watch(label, window);
             }
         }

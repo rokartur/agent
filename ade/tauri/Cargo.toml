@@ -25,10 +25,14 @@ ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system", "disk"] }
 tempfile = "3"
+aes = "0.9"
 base64 = "0.23"
+cbc = { version = "0.2", features = ["alloc"] }
 open = "5"
 portable-pty = "0.9"
 ring = "0.17"
+# Reads the cookie databases of other browsers; the bundled SQLite is the same on every system.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustls = "0.23"
 rustls-native-certs = "0.8"
 webpki-roots = "1"
@@ -53,14 +57,19 @@ cpal = "0.18"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
+security-framework = "3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSUserDefaults"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 glib-sys = "0.22"
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 raw-window-handle = "0.6"
 dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }

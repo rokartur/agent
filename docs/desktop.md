@@ -272,6 +272,26 @@ To sign out of websites in one profile, open its options in **Settings → Brows
 
 If a page crashes, Agent tries to reload it up to three times in 30 seconds. After another crash, choose **Reload** to try again. Reloading can discard text you entered on the page.
 
+## Import cookies from another browser
+
+To stay signed in to the sites you use elsewhere, open **Settings → Browser → Browser profiles**, choose **Add profile** and pick a browser under **Import from**. The menu lists the browsers on this computer that have cookies. Choose the profile to copy from and where the cookies go: a new profile, named after the browser, or one you already have. The import is a one-time copy. Later changes in the other browser do not follow.
+
+| Browser | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Chrome | Yes | Yes | No |
+| Safari | Yes | – | – |
+| Firefox | Yes | Yes | Yes |
+| Zen | Yes | Yes | Yes |
+| Helium | Yes | Yes | Yes, unless its cookies are sealed to the browser |
+
+Quit Chrome, Firefox, Zen or Helium before the import. Safari can stay open. macOS asks for access to the browser's Keychain item when you import from Chrome or Helium. On Linux the keyring may ask you to unlock it.
+
+Safari's cookies are behind **Full Disk Access**. The wizard opens the page in System Settings and continues once Agent has the access. If it does not notice, quit and reopen Agent. You can turn the access off again after the import.
+
+Some cookies stay behind, and the summary counts them and names their sites: partitioned cookies, which work only inside another site, cookies of a Firefox container, and ones that cannot be decrypted or read. Agent never shows or logs a cookie's value. It reads the other browser's files without changing them.
+
+An administrator can set `browserCookieImport` to `false` under `limits` in the managed `policy.json`. The menu then says whose policy forbids the import, and Agent refuses one that is asked for in any other way.
+
 ## Let an agent use a simulator or phone
 
 In **Settings → Devices**, enable **Use devices** to open the panel. To share it with an agent, also enable **Agents can use devices** and start a new session. Turning off access blocks the next call through the device tools.

@@ -653,14 +653,14 @@ pub async fn media_capture(app: tauri::AppHandle, source: CaptureSource, flash: 
 }
 
 #[tauri::command]
-pub async fn snapshot_watch(window: tauri::WebviewWindow, modifiers: Vec<String>) -> Result<(), String> {
+pub async fn snapshot_watch(webview: tauri::Webview, modifiers: Vec<String>) -> Result<(), String> {
     use tauri::Manager;
-    if window.label() != "main" {
+    if crate::local_page::own_window(&webview)? != "main" {
         return Err("Use the main window for SnapShots.".into());
     }
-    let app = window.app_handle().clone();
+    let app = webview.app_handle().clone();
     let (send, recv) = async_channel::bounded(1);
-    window
+    webview
         .run_on_main_thread(move || {
             let _ = send.try_send(snapshot::configure(app, modifiers));
         })
@@ -669,12 +669,12 @@ pub async fn snapshot_watch(window: tauri::WebviewWindow, modifiers: Vec<String>
 }
 
 #[tauri::command]
-pub async fn snapshot_take(window: tauri::WebviewWindow, flash: bool, include_accessibility: bool) -> Result<Vec<MediaFile>, String> {
+pub async fn snapshot_take(webview: tauri::Webview, flash: bool, include_accessibility: bool) -> Result<Vec<MediaFile>, String> {
     use tauri::Manager;
-    if window.label() != "main" {
+    if crate::local_page::own_window(&webview)? != "main" {
         return Err("Use the main window for SnapShots.".into());
     }
-    let app = window.app_handle().clone();
+    let app = webview.app_handle().clone();
     let result = async {
         let target = snapshot::take()?;
         let source = CaptureSource::Window { id: target.id };

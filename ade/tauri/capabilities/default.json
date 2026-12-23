@@ -316,6 +316,8 @@
     "allow-browser-recent",
     "allow-browser-forget",
     "allow-browser-profile-clear",
+    "allow-browser-import-sources",
+    "allow-browser-import-cookies",
     "allow-mcp-app-document",
     "allow-mcp-app-release",
     "allow-mcp-app-stored",

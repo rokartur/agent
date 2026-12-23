@@ -560,7 +560,7 @@ pub async fn update_install(app: AppHandle, updater: State<'_, Updater>) -> Resu
     if crate::window::working(app.state()) {
         return Err("A turn is still running. Your update is ready. Restart after the turn finishes.".to_string());
     }
-    if app.webview_windows().keys().any(|label| label.starts_with("pop-")) {
+    if app.windows().keys().any(|label| label.starts_with("pop-")) {
         return Err("Return detached tabs to the main window before restarting. Your update is ready.".to_string());
     }
     let running = updater.inner().clone();

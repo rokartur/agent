@@ -687,8 +687,8 @@ pub fn voice_model_cancel(app: AppHandle, speech: State<Speech>, name: String) -
 
 /// Only the native file chooser may supply the source path, never a renderer or a paired device.
 #[tauri::command]
-pub async fn voice_model_import(app: AppHandle, speech: State<'_, Speech>, window: tauri::WebviewWindow) -> Result<Option<VoiceStatus>, String> {
-    let Some(source) = crate::folder_dialog::pick_model(&window).await? else {
+pub async fn voice_model_import(app: AppHandle, speech: State<'_, Speech>, webview: tauri::Webview) -> Result<Option<VoiceStatus>, String> {
+    let Some(source) = crate::folder_dialog::pick_model(&webview).await? else {
         return Ok(None);
     };
     let home = Setup::read().home.ok_or(NO_HOME)?;

@@ -41,11 +41,7 @@ impl Inbox {
 /// Queues `opened` for the page and brings the window to the front: a later launch or a link asks for the app.
 pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
     app.state::<Inbox>().0.lock().unwrap().extend(opened);
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::desktop::raise(app);
     let _ = app.emit("opened", ());
 }
 

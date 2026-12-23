@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
-use tauri::{Emitter, Manager, WebviewWindow};
+use tauri::{Emitter, Manager, Webview};
 
 const BAD: &str = "Choose an enabled local ACP provider.";
 const FAILED: &str = "The ACP agent could not complete sign-in. Check its login and try again.";
@@ -62,7 +62,7 @@ struct Consent {
     decision: std::sync::mpsc::Sender<bool>,
 }
 static CONSENTS: LazyLock<Mutex<HashMap<String, Consent>>> = LazyLock::new(Default::default);
-fn browser(window: &WebviewWindow, provider: &str, request: &Value) -> bool {
+fn browser(webview: &Webview, provider: &str, request: &Value) -> bool {
     if request["mode"] != "url" {
         return false;
     }
@@ -72,8 +72,8 @@ fn browser(window: &WebviewWindow, provider: &str, request: &Value) -> bool {
     }
     let token = crate::ipc::new_id();
     let (tx, rx) = std::sync::mpsc::channel();
-    CONSENTS.lock().unwrap().insert(token.clone(), Consent { window: window.label().to_string(), decision: tx });
-    let sent = window.emit("acp-login-consent", json!({"origin":url.origin().ascii_serialization(),"provider":provider,"token":token})).is_ok();
+    CONSENTS.lock().unwrap().insert(token.clone(), Consent { window: webview.label().to_string(), decision: tx });
+    let sent = webview.emit("acp-login-consent", json!({"origin":url.origin().ascii_serialization(),"provider":provider,"token":token})).is_ok();
     let accepted = sent && rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
     CONSENTS.lock().unwrap().remove(&token);
     accepted && open::that_detached(url.as_str()).is_ok()
@@ -147,15 +147,15 @@ fn terminal(mut command: Vec<String>, method: &Value) -> Result<Value, String> {
     }
     Ok(json!({"command":accounts::with_env(&env,command),"title":"ACP sign-in","hint":"Complete sign-in in this terminal, then choose Done."}))
 }
-async fn run(window: WebviewWindow, id: String, request: Value) -> Result<Value, String> {
-    let state = window.state::<Mutex<Store>>();
+async fn run(webview: Webview, id: String, request: Value) -> Result<Value, String> {
+    let state = webview.state::<Mutex<Store>>();
     let (selected, command, launch) = target(&state.lock().unwrap(), &id)?;
     let action = request["action"].as_str().ok_or(BAD)?;
     let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
     let (rpc, stdout) = Rpc::spawn(&command, &folder.path().to_string_lossy(), &launch.env).map_err(|_| FAILED)?;
     let host = Host(Arc::new(rpc));
     let reader = host.0.clone();
-    let ui = window.clone();
+    let ui = webview.clone();
     let provider = id.clone();
     let consent = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let allow = consent.clone();
@@ -193,9 +193,9 @@ async fn run(window: WebviewWindow, id: String, request: Value) -> Result<Value,
         if kind(method) == "env_var" {
             save_keys(&mut store, &selected, method, &request)?;
         }
-        window.state::<crate::ipc::Sessions>().stop_local_acp(&store, &selected.command)?;
+        webview.state::<crate::ipc::Sessions>().stop_local_acp(&store, &selected.command)?;
     }
-    window.state::<Probes>().statuses.lock().unwrap().retain(|(key, _), _| key != &id);
+    webview.state::<Probes>().statuses.lock().unwrap().retain(|(key, _), _| key != &id);
     if let Some(command) = prepared {
         return Ok(command);
     }
@@ -206,17 +206,18 @@ async fn run(window: WebviewWindow, id: String, request: Value) -> Result<Value,
     Ok(Value::Null)
 }
 #[tauri::command]
-pub async fn provider_acp_login(window: WebviewWindow, id: String, request: Value) -> Result<Value, String> {
+pub async fn provider_acp_login(webview: Webview, id: String, request: Value) -> Result<Value, String> {
+    let window = crate::local_page::own_window(&webview)?;
     if request["action"] == "answer" {
         let mut pending = CONSENTS.lock().unwrap();
         let token = request["token"].as_str().ok_or(BAD)?;
-        let answer = pending.get(token).filter(|v| v.window == window.label()).ok_or("The request expired.")?;
+        let answer = pending.get(token).filter(|v| v.window == window).ok_or("The request expired.")?;
         answer.decision.send(request["accept"] == true).map_err(|_| FAILED)?;
         pending.remove(token);
         return Ok(Value::Null);
     }
     let delay = if request["action"] == "discover" { 20 } else { 180 };
-    probe::within(Duration::from_secs(delay), "ACP sign-in timed out.".into(), run(window, id, request)).await
+    probe::within(Duration::from_secs(delay), "ACP sign-in timed out.".into(), run(webview, id, request)).await
 }
 #[cfg(test)]
 mod tests {
