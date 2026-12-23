@@ -487,6 +487,8 @@ fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
         let Value::Array(saved) = reply["saved"].take() else { return Err(format!("{host} sent no saved session list.")) };
         (running, saved, reply["include_running"] == true)
     };
+    // The hosts name a session of this computer `<this computer>:<id>`.
+    let own = running.iter().any(|item| item["started_by"].as_str().is_some_and(|by| by.contains(':'))).then(own_name).flatten();
     let index: std::collections::HashMap<_, _> = saved.iter().filter_map(|row| Some((row["session"].as_str()?, row))).collect();
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
@@ -501,12 +503,16 @@ fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
             if running && let Some(pid) = item["pid"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|pid| *pid != 0) {
                 row["pid"] = json!(pid);
             }
-            // Only a public session started on this host can share its starter's sidebar group.
+            // Only a public session can share its starter's sidebar group. A starter on another computer has a field of
+            // its own: a reader that knows only `started_by` takes that one for a session of this host.
             if running
                 && item["private"] != true
-                && let Some(parent) = item["started_by"].as_str().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+                && let Some((device, parent)) = item["started_by"].as_str().and_then(starter)
             {
-                row["started_by"] = json!(parent);
+                match device {
+                    None => row["started_by"] = json!(parent),
+                    Some(device) => row["starter"] = json!({"host": if own.as_deref() == Some(device) { LOCAL } else { device }, "session": parent}),
+                }
             }
             if item["private"] == true {
                 row["private"] = json!(true);
@@ -531,6 +537,14 @@ fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
         }
     }
     Ok(Value::Array(rows))
+}
+
+/// The session that started a listed one, and its computer when that is another one than the one that lists it.
+fn starter(started_by: &str) -> Option<(Option<&str>, &str)> {
+    let named = |name: &str, more: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+    let (device, id) = started_by.rsplit_once(':').map_or((None, started_by), |(device, id)| (Some(device), id));
+    // Without a name the device is its address.
+    (named(id, "-") && device.is_none_or(|device| named(device, "-.:"))).then_some((device, id))
 }
 
 pub fn attach(settings: &Settings, environment: &str, session: &str) -> Result<Stream, String> {
@@ -1383,6 +1397,21 @@ mod tests {
         assert_eq!(start_failure("studio", "The prompt did not answer: no.".into()), "The prompt did not answer: no.");
         drop(inbox);
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_listed_starter_is_an_id_or_an_id_on_a_named_computer() {
+        for (given, wanted) in [
+            ("def456", Some((None, "def456"))),
+            ("laptop:def-456", Some((Some("laptop"), "def-456"))),
+            ("fd7a::1:def456", Some((Some("fd7a::1"), "def456"))),
+            ("", None),
+            (":def456", None),
+            ("laptop:", None),
+            ("../laptop:def456", None),
+        ] {
+            assert_eq!(starter(given), wanted, "{given}");
+        }
     }
 
     #[test]

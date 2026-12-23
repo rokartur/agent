@@ -21,7 +21,7 @@ fn peer(home: &Home) -> (TcpListener, String) {
         &fixture,
         r#"#!/bin/sh
 case "$1" in
-    status) echo '{"BackendState":"Running","Self":{"UserID":42},"Peer":{}}' ;;
+    status) echo '{"BackendState":"Running","Self":{"UserID":42,"DNSName":"mine.tail."},"Peer":{}}' ;;
     whois) echo '{"UserProfile":{"ID":42},"Node":{"Name":"fixture.tail"}}' ;;
     *) exit 1 ;;
 esac
@@ -298,4 +298,54 @@ fn the_agent_lists_remote_sessions_and_routes_messages_without_forwarding_local_
     ] {
         assert!(messages.contains(expected), "missing {expected}: {messages}");
     }
+}
+
+#[test]
+fn a_session_started_on_another_computer_is_listed_opened_and_stopped_from_tasks() {
+    let home = temporary_repository("remote-tasks");
+    let (listener, path) = peer(&home);
+    let settings = home.dir.join(".agents/settings.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+    stored["serve_tailnet"] = json!(true);
+    fs::write(&settings, stored.to_string()).unwrap();
+    let api = fake_api(vec![]);
+    let server = start_command(&home, local_agent(&home, &api).env("PATH", &path).args(["serve", "--trust", "--ask"]));
+    let (mut owner, first) = Window::extended(&server.socket, CAPABILITY);
+    let id = first[1]["session"].as_str().unwrap().to_string();
+    let remote = std::thread::spawn(move || {
+        let (mut list, request) = receive(&listener);
+        assert_eq!(request["list"], true);
+        let child = json!({"session":"abc123","title":"Fruit","busy":true,"cwd":"/garden","started_by":format!("mine:{id}")});
+        let other = json!({"session":"xyz456","title":"Seed","busy":false,"cwd":"/shed","started_by":"mine:someone"});
+        writeln!(list.get_mut(), "{}", json!({"sessions":[child,other]})).unwrap();
+        drop(list);
+        let (mut stop, request) = receive(&listener);
+        assert_eq!(request["stop"], json!({"session":"abc123","by":id}));
+        writeln!(stop.get_mut(), "{}", json!({"ok":true})).unwrap();
+        listener
+    });
+    let panel = owner.command("/tasks");
+    assert_eq!(panel["tasks"], json!([{"kind":"session","id":"127.0.0.1:abc123","summary":"127.0.0.1:abc123 · working · Fruit"}]));
+    let commands: Vec<_> = panel["choices"].as_array().unwrap().iter().map(|choice| choice["command"].as_str().unwrap()).collect();
+    assert_eq!(commands, ["/attach 127.0.0.1:abc123", "/tasks stop session 127.0.0.1:abc123"]);
+    // Nothing is asked of the other computer until the person confirms.
+    let confirm = owner.command(commands[1]);
+    assert_eq!(owner.command(confirm["choices"][0]["command"].as_str().unwrap())["text"], "Stopped session 127.0.0.1:abc123.");
+    let listener = remote.join().unwrap();
+
+    // For the window, the starter is on this computer, on another one, or on the host itself.
+    let host = std::thread::spawn(move || {
+        let row = |id: &str, by: &str| json!({"session":id,"title":id,"busy":false,"cwd":"/garden","started_by":by});
+        let (mut list, _) = receive(&listener);
+        writeln!(list.get_mut(), "{}", json!({"sessions":[row("a", "mine:root"), row("b", "nas:root"), row("c", "root"), row("d", "../x:root")]})).unwrap();
+        let (mut saved, request) = receive(&listener);
+        assert_eq!(request["saved"], true);
+        writeln!(saved.get_mut(), "{}", json!({"saved":[],"include_running":true})).unwrap();
+    });
+    let listed = capture(local_agent(&home, &api).env("PATH", &path).args(["connect", "--sessions", "--on", HOST]), "", 0).0;
+    host.join().unwrap();
+    let rows: Vec<Value> = serde_json::from_str(&listed).unwrap();
+    let starters: Vec<_> = rows.iter().map(|row| (&row["started_by"], &row["starter"])).collect();
+    let on = |host: &str| json!({"host":host,"session":"root"});
+    assert_eq!(starters, [(&Value::Null, &on("local")), (&Value::Null, &on("nas")), (&json!("root"), &Value::Null), (&Value::Null, &Value::Null)]);
 }

@@ -55,6 +55,7 @@ pub(super) enum Pending {
     McpImport(crate::mcp::Import),
     Server { name: String, approval: String },
     StopSession { session: String, pid: u32 },
+    StopRemoteSession { host: String, session: String },
     RemoveWorktree(Box<workspace::Removal>),
 }
 
