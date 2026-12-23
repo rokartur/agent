@@ -545,3 +545,41 @@ if (voices)
     expect(existsSync(file("kokoro-82m.gguf"))).toBe(true);
     await quit();
   });
+
+// Linux reads with the system's voices only where Speech Dispatcher runs.
+if (voices && process.platform !== "linux")
+  test("a real voice of the system, silent, reads a reply and tells its words", async ({ launch }) => {
+    const home = readingHome();
+    const { page, quit } = await launch(home);
+    type Heard = { voice?: string; volume: number; ended: number; words: string[] };
+    await page.evaluate(() => {
+      const heard: Heard[] = [];
+      Object.assign(window, { __heard: heard });
+      const speak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+      window.speechSynthesis.speak = (utterance) => {
+        utterance.volume = 0;
+        const one: Heard = { voice: utterance.voice?.name, volume: utterance.volume, ended: 0, words: [] };
+        heard.push(one);
+        utterance.addEventListener("boundary", ({ name, charIndex, charLength }) => {
+          if (name === "word") one.words.push(utterance.text.slice(charIndex, charIndex + charLength));
+        });
+        utterance.addEventListener("end", () => one.ended++);
+        speak(utterance);
+      };
+    });
+    const settings = await openVoicePage(page);
+    await settings.getByRole("combobox", { name: "System voice", exact: true }).click();
+    const english = page.getByRole("option", { name: /\(en[-_]US\)/ }).first();
+    const name = (await english.innerText()).replace(/ \(en[-_]US\)$/, "");
+    await english.click();
+    await leave(settings);
+    await readReply(page);
+    await expect(saidBy(barOf(page))).toHaveText("Reading aloud", { timeout: 20_000 });
+    await expect(barOf(page)).toHaveCount(0, { timeout: 60_000 });
+    const heard = await page.evaluate(() => (window as unknown as { __heard: Heard[] }).__heard);
+    console.log(JSON.stringify(heard));
+    expect(heard.length).toBeGreaterThan(0);
+    for (const one of heard) expect(one).toMatchObject({ voice: name, volume: 0, ended: 1 });
+    expect(heard.flatMap(({ words }) => words)).toContain("merge");
+    await quit();
+  });
