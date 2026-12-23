@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,6 +6,8 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freeCliKeys } from "./app";
 import { browserSettings, nativePages } from "./browser-helpers";
+import { png } from "./media-fixtures";
+import { sample as samplePdf } from "./pdf-fixture";
 import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { test, expect } from "./serve-fixture";
 
@@ -454,6 +456,122 @@ test("TOOL-28: Video downloads one subtitled clip from loopback and rejects an e
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+const installed = (...tools: string[]) =>
+  tools.every((tool) => spawnSync(process.platform === "win32" ? "where" : "which", [tool]).status === 0);
+
+test("DOC-05 one session draws with image_model, reads a PDF, a video and a web page, and shows a page in the browser", async ({
+  shared,
+}) => {
+  test.skip(process.platform === "win32" || !installed("pdftotext", "ffmpeg", "ffprobe"), "Needs poppler and ffmpeg");
+  test.setTimeout(120_000);
+  for (const name of ["pdftotext", "ffmpeg", "ffprobe"])
+    symlinkSync(execFileSync("which", [name], { encoding: "utf8" }).trim(), join(shared.home, "bin", name));
+  writeFileSync(join(shared.home, "bin", "tailscale"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+  // The ChatGPT login and its images API, and a web page behind a proxy: the tool refuses this machine's own addresses.
+  const drawn = png(96, 64, [32, 160, 96]);
+  const images: { url?: string; account?: string | string[]; body: Record<string, unknown> }[] = [];
+  const article =
+    "<title>Harvest report</title><article><h1>Harvest report</h1><p>Forty-two crates of pears.</p></article>";
+  const web = createServer(async (request, response) => {
+    if (request.url?.startsWith("http://orchard.invalid/")) {
+      response.writeHead(200, { "content-type": "text/html" }).end(article);
+      return;
+    }
+    if (!request.url?.startsWith("/codex/images/")) {
+      response.writeHead(404).end("{}");
+      return;
+    }
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    images.push({ url: request.url, account: request.headers["chatgpt-account-id"], body: JSON.parse(body) });
+    response
+      .writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ data: [{ b64_json: drawn.toString("base64") }] }));
+  });
+  // A client that tunnels even plain HTTP through its proxy gets the same page in the tunnel.
+  web.on("connect", (_request, socket) => {
+    socket.write("HTTP/1.1 200 OK\r\n\r\n");
+    socket.once("data", () =>
+      socket.end(
+        `HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: ${article.length}\r\nconnection: close\r\n\r\n${article}`,
+      ),
+    );
+  });
+  web.listen(0, "127.0.0.1");
+  await once(web, "listening");
+  const base = `http://127.0.0.1:${(web.address() as AddressInfo).port}`;
+  Object.assign(shared.env, { CHATGPT_BASE_URL: base, HTTP_PROXY: base, http_proxy: base });
+  const login = {
+    type: "oauth",
+    name: "work",
+    access: "fixture",
+    refresh: "fixture",
+    expires: 4e12,
+    accountId: "acct-5",
+  };
+  writeFileSync(join(shared.home, ".agents", "accounts.json"), JSON.stringify({ "openai-codex": [login] }));
+  const settings = join(shared.home, ".agents", "settings.json");
+  const read = () => JSON.parse(readFileSync(settings, "utf8")) as Record<string, unknown>;
+  writeFileSync(settings, JSON.stringify({ ...read(), image_model: "gpt-image-1.5", expand_tools: true }));
+
+  writeFileSync(join(shared.cwd, "ledger.pdf"), samplePdf(3));
+  writeFileSync(join(shared.cwd, "fruit.srt"), "1\n00:00:00,000 --> 00:00:01,900\nOrchard harvest 485.\n");
+  const film = "-loglevel error -f lavfi -i testsrc=size=320x180:rate=5:duration=2 -i fruit.srt -c:s mov_text";
+  execFileSync("ffmpeg", [...film.split(" "), "-metadata:s:s:0", "language=eng", "-pix_fmt", "yuv420p", "fruit.mp4"], {
+    cwd: shared.cwd,
+  });
+
+  const { app, page } = await openSource(shared, { trustProject: true });
+  const pages = await nativePages(app.browser);
+  try {
+    const call = async (name: string, input: object) => {
+      shared.model.replies.push({ tool: { id: name, name, input } }, { text: `${name} finished.` });
+      await submit(page, `Use ${name}.`);
+      const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+      await expect(async () => {
+        if (await allow.isVisible()) await allow.click();
+        await expect(replies(page).last()).toContainText(`${name} finished.`, { timeout: 500 });
+      }).toPass({ timeout: 30_000 });
+      await expect(chat(page).getByRole("button", { name: new RegExp(`^1 tool call: ${name} `) })).toBeVisible();
+      return JSON.stringify(shared.model.requests.at(-1)?.messages.at(-1));
+    };
+
+    const picture = await call("ImageGenerate", { prompt: "A green logo", file_path: "art/logo.png" });
+    expect(images).toEqual([
+      { url: "/codex/images/generations", account: "acct-5", body: { model: "gpt-image-1.5", prompt: "A green logo" } },
+    ]);
+    expect(readFileSync(join(shared.cwd, "art", "logo.png"))).toEqual(drawn);
+    expect(picture).toContain("image/png");
+    await expect(chat(page)).toContainText("it is attached as an image");
+    // The project's first edit: a rewind can already undo it.
+    await expect(chat(page)).not.toContainText("File snapshot failed");
+    await capture(page, "image-generate");
+
+    const pdf = await call("Read", { file_path: "ledger.pdf", pages: "2-3" });
+    expect(pdf).toContain("Needle page 2");
+    expect(pdf).toContain("Sample page 3");
+    expect(pdf).not.toContain("Sample page 1");
+
+    const video = await call("Video", { source: "fruit.mp4", frames: 1 });
+    expect(video).toContain("Orchard harvest 485");
+    expect(video).toContain("image/jpeg");
+
+    expect(await call("WebFetch", { url: "http://orchard.invalid/harvest" })).toContain("Forty-two crates of pears.");
+
+    const shown = await call("Page", { title: "Orchard report", html: "<p>Pears per crate</p>" });
+    const url = /http:\/\/127\.0\.0\.1:\d+\/[^\s"\\]+/.exec(shown)![0].replace(/[.,;)]+$/, "");
+    await expect.poll(() => pages.title(url), { timeout: 10_000 }).toBe("Orchard report");
+    expect(await pages.evaluate(url, "document.body.innerText")).toContain("Pears per crate");
+    await expect(page.getByRole("region", { name: "Floating browser preview" })).toBeVisible();
+    await capture(page, "sees-more-than-code");
+  } finally {
+    await pages.close();
+    web.closeAllConnections();
+    web.close();
   }
 });
 
