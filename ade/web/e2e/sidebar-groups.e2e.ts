@@ -280,7 +280,7 @@ test("BAR-11: a repository override groups host sessions without changing their 
     await expect(page.locator('[data-session="a"]')).toBeVisible();
     await page.locator(".sidebar-tools").hover();
     await page.getByRole("button", { name: "Group by project", exact: true }).click();
-    const folder = (path: string) => page.locator(`.sb-folder[data-project="${path}"]`);
+    const folder = (path: string) => page.locator(`.sb-folder[data-project=${JSON.stringify(path)}]`);
     await expect(folder(local)).toBeVisible();
     await expect(folder(other)).toBeVisible();
     await expect(folder(remote)).toHaveCount(0);
