@@ -602,3 +602,111 @@ fn this_computers_own_command_line_calls_without_a_token_and_never_sees_a_privat
     assert!(test_gate(&lab, "agent").call(&owner, "sessions", json!({})).is_err());
     assert_eq!(refusal(gate.call(&owner, "set_option", json!({"id": "open", "option": {"id": "mode", "category": "mode"}, "value": "auto"}))).0, 403);
 }
+
+/// Agent quits and starts again over the same folder: what it only remembered is gone.
+fn restarted(mut lab: Lab) -> Lab {
+    lab.context.access.lock().unwrap().flush();
+    lab.context = Context::with_clock(lab.root.path(), Box::new(|| NOW));
+    lab.app = Arc::new(Fake { shared: Mutex::new(["open", "other"].into_iter().map(String::from).collect()), ..Fake::default() });
+    lab.context.attach(lab.app.clone(), Box::new(|_| None), Box::new(|| {}));
+    lab
+}
+
+fn status(gate: &Gate<'_>, client: &Client, key: &str) -> Value {
+    match gate.call(client, "prompt_status", json!({"key": key})) {
+        Ok(Reply::Json(status)) => status,
+        _ => panic!("no status"),
+    }
+}
+
+#[test]
+fn a_message_sent_again_after_a_restart_is_the_same_message_however_it_went() {
+    let lab = Lab::new();
+    let app = app_at(&lab, access::Access::Full);
+    {
+        let gate = test_gate(&lab, "agent");
+        let steer = |key: &str| gate.call(&app, "session_action", json!({"id": "open", "action": "steer", "text": "also this", "key": key}));
+        gate.call(&app, "send_prompt", json!({"id": "open", "text": "zero", "key": "message-0"})).unwrap();
+        steer("message-1").unwrap();
+        steer("message-1").unwrap();
+        assert_eq!(lab.app.calls.lock().unwrap()[..], [("session_action".to_string(), json!({"id": "open", "action": "steer", "text": "also this"}))], "the agent gets it once, without its name");
+        held(&gate, &app, "message-2", "two");
+        gate.call(&app, "queue_send", json!({"id": "open", "message": "message-2"})).unwrap();
+        // Negative: one the agent did not take keeps its name free.
+        *lab.app.refuse.lock().unwrap() = Some(Failure::Refused("No turn runs.".into()));
+        assert_eq!(refusal(steer("message-3")).0, 409);
+        assert_eq!(refusal(steer("short")).0, 400);
+    }
+    let lab = restarted(lab);
+    let gate = test_gate(&lab, "agent");
+    for key in ["message-0", "message-1", "message-2"] {
+        assert_eq!(status(&gate, &app, key), json!({"key": key, "session": "open", "state": "sent"}));
+        gate.call(&app, "send_prompt", json!({"id": "open", "text": "again", "key": key})).unwrap();
+        gate.call(&app, "session_action", json!({"id": "open", "action": "steer", "text": "again", "key": key})).unwrap();
+        assert_eq!(held(&gate, &app, key, "again")["state"], "sent");
+    }
+    assert!(texts(&lab).is_empty() && lab.reached().is_empty() && waiting(&gate, &app).is_empty(), "nothing went twice");
+    assert_eq!(status(&gate, &app, "message-3")["state"], "unknown");
+    // Another app's name is its own, and what a session that turned private was told leaves the disk.
+    let other = app_at(&lab, access::Access::Full);
+    assert_eq!(status(&gate, &other, "message-0")["state"], "unknown");
+    lab.context.went_private("open");
+    assert_eq!(status(&gate, &app, "message-0")["state"], "unknown");
+    assert_eq!(std::fs::read_to_string(lab.root.path().join("sent-messages.json")).unwrap().trim(), "[]");
+}
+
+#[test]
+fn what_an_app_left_is_not_sent_once_the_owner_turns_client_access_off() {
+    let lab = Lab::new();
+    let gate = test_gate(&lab, "agent");
+    let app = app_at(&lab, access::Access::Ask);
+    held(&gate, &app, "message-0", "zero");
+    held(&gate, &app, "message-1", "one");
+    held(&gate, &app, "message-2", "two");
+    lab.context.access.lock().unwrap().set_enabled(false, None).unwrap();
+    lab.context.stopped();
+    let shown = || lab.context.waiting("open").into_iter().map(|entry| (entry.text, entry.held)).collect::<Vec<_>>();
+    assert_eq!(shown(), [("one".to_string(), true), ("two".to_string(), true)], "the window shows them as paused");
+    ended(&lab, Ok("end_turn"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(texts(&lab), ["zero"], "the turn's end sends nothing of theirs");
+    // The computer's own command line goes on, and takes nothing of theirs along.
+    let (own, owner) = owner_gate(&lab.context);
+    assert_eq!(held(&own, &owner, "message-8", "mine")["state"], "running");
+    ended(&lab, Ok("end_turn"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!((texts(&lab), shown().len()), (vec!["zero".to_string(), "mine".into()], 2));
+    // The person at the computer may still send one on, by hand, and only that one goes.
+    lab.context.send_waiting("open", "message-2").unwrap();
+    assert_eq!(texts(&lab), ["zero", "mine", "two"]);
+    ended(&lab, Ok("end_turn"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!((texts(&lab).len(), shown()), (3, vec![("one".to_string(), true)]));
+}
+
+#[test]
+fn a_message_that_meets_another_on_its_way_in_is_sent_without_a_turn_to_wake_it() {
+    let lab = Lab::new();
+    let gate = test_gate(&lab, "agent");
+    let app = app_at(&lab, access::Access::Ask);
+    // The window's own message is on its way: the session takes none, and no turn of it runs or will end.
+    *lab.app.refuse.lock().unwrap() = Some(Failure::Busy("The previous message is still being sent. Your draft is unchanged.".into()));
+    assert_eq!(held(&gate, &app, "message-1", "one")["state"], "queued");
+    assert!(texts(&lab).is_empty());
+    sends(&lab, 1);
+    assert_eq!((texts(&lab), waiting(&gate, &app).len()), (vec!["one".to_string()], 0));
+    // So is one that came while another sender held the session's queue.
+    ended(&lab, Ok("end_turn"));
+    assert!(lab.context.queue.begin("open"));
+    assert_eq!(held(&gate, &app, "message-2", "two")["state"], "queued");
+    lab.context.queue.sent("open");
+    sends(&lab, 2);
+    // Negative: one cancelled meanwhile is not sent by the retry.
+    ended(&lab, Ok("end_turn"));
+    assert!(lab.context.queue.begin("open"));
+    held(&gate, &app, "message-3", "three");
+    lab.context.cancel_waiting("open", "message-3").unwrap();
+    lab.context.queue.sent("open");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(texts(&lab), ["one", "two"]);
+}

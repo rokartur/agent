@@ -42,6 +42,7 @@ use super::hub::{self, End, Follow, Hub, Item};
 use super::model::{self, Access, AuthRefusal, Client, PairRefusal};
 use super::queue::{Entry, Gone, Queue};
 use super::scope::Scope;
+use super::sent::Sent;
 use super::uploads::{self, Uploads};
 use super::{page, secret};
 use crate::linked_hosts::access;
@@ -224,6 +225,8 @@ pub struct Context {
     pub(super) extensions: Registry,
     generation: AtomicU64,
     prompts: Mutex<VecDeque<Prompt>>,
+    /// The names of the messages taken, kept over a restart of the app.
+    sent: Sent,
     /// Sessions a client started under a request id: client, request id, session.
     starts: Mutex<VecDeque<(String, String, String)>>,
     /// Whether a session is private, as last asked. A private one stays private.
@@ -281,6 +284,7 @@ impl Context {
             extensions: Registry::default(),
             generation: AtomicU64::default(),
             prompts: Mutex::default(),
+            sent: Sent::open(root),
             starts: Mutex::default(),
             privacy: Mutex::default(),
             backend: RwLock::default(),
@@ -351,6 +355,7 @@ impl Context {
         self.privacy.lock().unwrap().insert(session.to_string(), true);
         self.uploads.drop_session(session);
         self.queue.retain(|entry| entry.session != session);
+        self.sent.retain(|taken| taken.session != session);
     }
 
     /// Refuses a session no client may see, in the app's own words for a session that does not exist.
@@ -392,6 +397,7 @@ impl Context {
         self.uploads.drop_client(id);
         self.queue.retain(|entry| entry.client != id);
         self.prompts.lock().unwrap().retain(|prompt| prompt.client != id);
+        self.sent.retain(|taken| taken.client != id);
         self.starts.lock().unwrap().retain(|(client, _, _)| client != id);
     }
 
@@ -408,9 +414,13 @@ impl Context {
         }
     }
 
-    /// The listener stopped: nothing stays open, and what was learned about sessions is asked again next time.
+    /// The listener stopped: nothing stays open, and what was learned about sessions is asked again next time. With
+    /// client access turned off, what outside apps left to wait stays where it is.
     pub fn stopped(&self) {
         self.reconfigured();
+        if !self.apps() {
+            self.queue.hold_apps().iter().for_each(|session| self.queued(session));
+        }
         self.privacy.lock().unwrap().clear();
         self.access.lock().unwrap().flush();
     }
@@ -982,6 +992,7 @@ fn call(gate: &Gate<'_>, client: &Client, name: &str, params: Value) -> Result<R
         "send_prompt" => send_prompt(context, client, params).map(Reply::Json),
         "prompt_status" => prompt_status(context, client, params).map(Reply::Json),
         "start_session" => start_session(context, client, params).map(Reply::Json),
+        "session_action" => session_action(context, client, params),
         "discard_attachment" => {
             let path = params["path"].as_str().ok_or_else(|| Response::error(400, "invalid", "The parameters do not read: `path` names the file."))?;
             context.uploads.discard(&client.id, path).map(|()| Reply::Json(Value::Null)).map_err(upload_refused)
@@ -1137,6 +1148,28 @@ fn start_session(context: &Context, client: &Client, mut params: Value) -> Resul
     Ok(session)
 }
 
+/// Steers or queues in the agent, under a name of the client's own when it gives one: the same one twice is one
+/// message, as a prompt's is.
+fn session_action(context: &Context, client: &Client, mut params: Value) -> Result<Reply, Response> {
+    let key = match params.as_object_mut().and_then(|fields| fields.remove("key")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(key)) if is_key(&key) => Some(key),
+        Some(_) => return Err(Response::error(400, "invalid", "key is 8 to 64 letters, digits, - or _, and new for each message.")),
+    };
+    let backend = context.backend()?;
+    if let Some(key) = &key
+        && !context.sent.claim(&client.id, key, params["id"].as_str().unwrap_or_default())
+    {
+        return Ok(Reply::Json(Value::Null));
+    }
+    backend.call("session_action", params).map_err(|failure| {
+        if let Some(key) = &key {
+            context.forget_sent(&client.id, key);
+        }
+        refused(failure)
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SendPrompt {
@@ -1157,6 +1190,7 @@ struct OfPrompt {
 
 fn forget_prompt(context: &Context, prompt: &Prompt) {
     context.prompts.lock().unwrap().retain(|known| !(known.client == prompt.client && known.key == prompt.key));
+    context.forget_sent(&prompt.client, &prompt.key);
 }
 
 /// Sends a prompt. It answers once the app took the prompt, not when the turn ends: the stream says how it goes.
@@ -1180,6 +1214,10 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
             };
             prompts.remove(done);
         }
+        // Taken before Agent restarted, or into a turn that ran.
+        if !context.sent.claim(&prompt.client, &prompt.key, &prompt.session) {
+            return Ok(Value::Null);
+        }
         prompts.push_back(prompt.clone());
     }
     let (ended, sent, session) = (context.clone(), prompt.clone(), request.id.clone());
@@ -1195,7 +1233,7 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
         });
         if result.is_err() {
             // It ended without a turn: what waits behind it is not sent into the same failure.
-            ended.queue.hold(&session, true);
+            ended.queue.hold(&session);
         }
         // A session that turned private while the turn ran says nothing of how it ended.
         if let Some((client, outcome)) = outcome
@@ -1225,12 +1263,20 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
 
 fn prompt_status(context: &Context, client: &Client, params: Value) -> Result<Value, Response> {
     let request: OfPrompt = serde_json::from_value(params).map_err(unreadable)?;
-    let prompts = context.prompts.lock().unwrap();
-    if let Some(known) = prompts.iter().find(|known| known.client == client.id && known.key == request.key) {
+    if let Some(known) = context.prompts.lock().unwrap().iter().find(|known| known.client == client.id && known.key == request.key) {
         return Ok(known.json());
     }
-    Ok(match context.queue.find(&client.id, &request.key) {
-        Some(entry) => json!({"key": entry.id, "session": entry.session, "state": "queued", "held": entry.held}),
+    if let Some(entry) = context.queue.find(&client.id, &request.key) {
+        return Ok(json!({"key": entry.id, "session": entry.session, "state": "queued", "held": entry.held}));
+    }
+    // Known by its name alone: how the turn ended, only the session says.
+    if let Some(session) = context.sent.find(&client.id, &request.key) {
+        return Ok(json!({"key": request.key, "session": session, "state": "sent"}));
+    }
+    // The name of a session's start is that of its first message too.
+    let started = context.backend()?.started(&format!("{}/{}", client.id, request.key)).filter(|session| !context.private(session, true));
+    Ok(match started {
+        Some(session) => json!({"key": request.key, "session": session, "state": "started"}),
         None => json!({"key": request.key, "state": "unknown"}),
     })
 }
@@ -1240,6 +1286,9 @@ const WINDOW_FIRST: Duration = Duration::from_millis(400);
 /// A turn is written down as ended a little before its session takes the next message.
 const SETTLE_STEP: Duration = Duration::from_millis(100);
 const SETTLE_STEPS: u32 = 100;
+/// How often a message is tried again, each second, that found its session between a message and its turn: an agent
+/// may take minutes to start.
+const RETRIES: u32 = 180;
 
 impl Context {
     /// The client a waiting message belongs to, while it is still paired.
@@ -1274,6 +1323,15 @@ impl Context {
         sent.map(drop).map_err(|refused| said(&refused))
     }
 
+    /// Whether outside apps may reach this computer.
+    fn apps(&self) -> bool {
+        self.access.lock().unwrap().enabled()
+    }
+
+    fn forget_sent(&self, client: &str, key: &str) {
+        self.sent.retain(|taken| !(taken.client == client && taken.key == key));
+    }
+
     /// A turn of `session` ended. After one that ran to its end the next message goes; after one that was stopped or
     /// failed the messages wait, as the composer's own do.
     pub fn turn_over(self: &Arc<Self>, session: &str, stop_reason: &str) {
@@ -1281,22 +1339,35 @@ impl Context {
             return;
         }
         if matches!(stop_reason, "cancelled" | "canceled" | "aborted" | "error" | "interrupted") {
-            self.queue.hold(session, true);
+            self.queue.hold(session);
             self.queued(session);
             return;
         }
-        let (context, session) = (self.clone(), session.to_string());
+        self.keep_sending(session, None, WINDOW_FIRST);
+    }
+
+    /// Sends the next waiting message of `session`, or the `chosen` one, after `first`, and tries again while the
+    /// session is neither free nor in a turn: no turn's end then says when to.
+    fn keep_sending(self: &Arc<Self>, session: &str, chosen: Option<&str>, first: Duration) {
+        let (context, session, chosen) = (self.clone(), session.to_string(), chosen.map(str::to_string));
         let _ = std::thread::Builder::new().name("queued-messages".into()).spawn(move || {
-            std::thread::sleep(WINDOW_FIRST);
-            context.send_next(&session, SETTLE_STEPS);
+            std::thread::sleep(first);
+            for _ in 0..RETRIES {
+                if !context.send_next(&session, SETTLE_STEPS, chosen.as_deref()) {
+                    break;
+                }
+                std::thread::sleep(SETTLE_STEP * 10);
+            }
         });
     }
 
-    /// Sends the next waiting message of `session` once no turn runs in it, for `steps` looks at most.
-    fn send_next(self: &Arc<Self>, session: &str, steps: u32) {
+    /// Sends the next waiting message of `session`, or the `chosen` one, once no turn runs in it, for `steps` looks at
+    /// most. Whether it has to be tried again, as another message was on its way into the session.
+    fn send_next(self: &Arc<Self>, session: &str, steps: u32, chosen: Option<&str>) -> bool {
         if !self.queue.begin(session) {
-            return;
+            return true;
         }
+        let (mut again, mut chosen) = (false, chosen);
         if let Ok(backend) = self.backend() {
             for _ in 0..steps {
                 if !backend.working(session) {
@@ -1305,18 +1376,24 @@ impl Context {
                 std::thread::sleep(SETTLE_STEP);
             }
             while !backend.working(session) {
-                let Some(entry) = self.queue.next(session) else { break };
+                let entry = match chosen.take() {
+                    Some(id) => self.queue.take(session, id).ok(),
+                    None => self.queue.next(session, self.apps()),
+                };
+                let Some(entry) = entry else { break };
                 // A message of a client that was revoked meanwhile goes nowhere, and the one behind it is next.
                 let Some(client) = self.sender(&entry.client) else { continue };
-                match self.send_queued(&client, &entry) {
-                    Ok(()) => {}
-                    Err((busy, reason)) => self.queue.back(Entry { held: !busy, error: if busy { String::new() } else { reason }, ..entry }),
+                if let Err((busy, reason)) = self.send_queued(&client, &entry) {
+                    again = busy;
+                    let waits = busy && (entry.client == OWNER || self.apps());
+                    self.queue.back(Entry { held: !waits, error: if busy { String::new() } else { reason }, ..entry });
                 }
                 break;
             }
         }
         self.queue.sent(session);
         self.queued(session);
+        again
     }
 
     /// Sends a waiting message as its client would send it now: what the client may do is asked again. The refusal says
@@ -1381,9 +1458,11 @@ fn queue_call(context: &Arc<Context>, client: &Client, name: &str, params: Value
         "queue_add" => {
             let text = said(text)?;
             // One that was sent already is not queued again.
-            if !context.prompts.lock().unwrap().iter().any(|known| known.client == client.id && known.key == message) {
-                queue.add(Entry { id: message.clone(), session: session.clone(), client: client.id.clone(), text, at: context.now(), ..Entry::default() }).map_err(queue_refused)?;
-                context.send_next(&session, 0);
+            if context.sent.find(&client.id, &message).is_none() {
+                queue.add(Entry { id: message.clone(), session: session.clone(), client: client.id.clone(), text, at: context.now(), ..Entry::default() }, context.apps()).map_err(queue_refused)?;
+                if context.send_next(&session, 0, None) {
+                    context.keep_sending(&session, None, SETTLE_STEP);
+                }
             }
             return prompt_status(context, client, json!({"key": message}));
         }
@@ -1409,8 +1488,10 @@ fn send_waiting(context: &Arc<Context>, session: &str, message: &str) -> Result<
     if !backend.working(session) {
         let first = queue.of(session).first().map(|entry| entry.id.clone());
         queue.reorder(session, message, first.as_deref()).map_err(queue_refused)?;
-        queue.hold(session, false);
-        context.send_next(session, 0);
+        queue.release(session, context.apps());
+        if context.send_next(session, 0, Some(message)) {
+            context.keep_sending(session, Some(message), SETTLE_STEP);
+        }
         // Still there: the session refused it, and the entry says why.
         return match queue.of(session).into_iter().find(|entry| entry.id == message) {
             Some(entry) if !entry.error.is_empty() => Err(Response::error(409, "conflict", &entry.error)),
@@ -1420,7 +1501,10 @@ fn send_waiting(context: &Arc<Context>, session: &str, message: &str) -> Result<
     let after = queue.of(session).into_iter().skip_while(|entry| entry.id != message).nth(1).map(|entry| entry.id);
     let entry = queue.take(session, message).map_err(queue_refused)?;
     match backend.call("session_action", json!({"id": session, "action": "steer", "text": entry.text})) {
-        Ok(_) => Ok(true),
+        Ok(_) => {
+            context.sent.claim(&entry.client, &entry.id, session);
+            Ok(true)
+        }
         Err(failure) => {
             queue.back(entry);
             let _ = queue.reorder(session, message, after.as_deref());

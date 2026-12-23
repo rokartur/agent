@@ -62,6 +62,10 @@ pub trait Backend: Send + Sync + 'static {
     fn private(&self, session: &str) -> bool;
     /// Whether a turn runs in `session`.
     fn working(&self, session: &str) -> bool;
+    /// The session a client's `request` started, by the name `start_session` gave the app.
+    fn started(&self, _request: &str) -> Option<String> {
+        None
+    }
     /// The messages that wait in `session` changed: the window that shows it reads them again.
     fn queued(&self, _session: &str) {}
     /// The loosest mode the owner and the policy let `session` run in, empty for no limit, and its agent's mode picker
@@ -120,6 +124,10 @@ struct Records {
     /// journal, while the app is not attached to it.
     #[serde(default)]
     saved: bool,
+    /// For who acts on what it reads: the app attaches to the session server that runs the session, so a turn or a
+    /// question that was open before the app started is there.
+    #[serde(default)]
+    current: bool,
 }
 
 #[derive(Deserialize)]
@@ -216,6 +224,9 @@ struct NewSession {
     /// comes again after Agent restarted.
     #[serde(default)]
     request: String,
+    /// Its title. Without one its first message names it.
+    #[serde(default)]
+    title: String,
     /// Where it works. Without one, as the project's own default says.
     workspace: Option<Workspace>,
 }
@@ -635,7 +646,14 @@ impl Backend for App {
                 written(Ok(hits.into_iter().filter(|hit| !is_private(&store, &hit.id)).collect::<Vec<_>>()))
             }
             "session_records" => {
-                let Records { id, after, saved } = read(params)?;
+                let Records { id, after, saved, current } = read(params)?;
+                let (joining, thread) = (app.clone(), id.clone());
+                if current {
+                    wait(LIMIT, crate::ipc::join(joining, thread, false)).map_err(Failure::Refused)?;
+                } else if saved {
+                    // A server out of reach leaves what the app last had of it.
+                    let _ = wait(LIMIT, crate::ipc::caught_up(joining, thread));
+                }
                 let mut transcript = crate::thread::session_records(self.store(), self.sessions(), id.clone()).map_err(Failure::Refused)?;
                 if saved && transcript.served && transcript.records.iter().all(|record| matches!(record.event, ade_core::event::Event::Report { .. })) {
                     let journal = ade_core::cli_journal::dir().zip(self.store().lock().unwrap().session(&id)).and_then(|(dir, meta)| ade_core::cli_journal::path_of(&dir, &meta));
@@ -714,7 +732,7 @@ impl Backend for App {
                 written(wait(LIMIT, async move { crate::thread::session_files(app.state(), id).await }))
             }
             "start_session" => {
-                let NewSession { command, cwd, max_mode, worktree, request, workspace } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
+                let NewSession { command, cwd, max_mode, worktree, request, title, workspace } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
                 if let Some(started) = started_by(&self.store().lock().unwrap(), &request) {
                     return Ok(Reply::Json(json!(started)));
                 }
@@ -724,11 +742,17 @@ impl Backend for App {
                     Workspace::New { start_from } => Pick::New { start_from: start_from.unwrap_or_default(), prefix: None, repositories: Vec::new() },
                 });
                 let id = wait(LIMIT, crate::ipc::start_unattended(app, command, cwd, worktree, workspace, max_mode)).map_err(Failure::Refused)?;
-                if !request.is_empty() {
+                if !request.is_empty() || !title.is_empty() {
                     let store = self.store();
                     let mut store = store.lock().unwrap();
                     if let Some(mut meta) = store.session(&id) {
-                        meta.extra.insert(REQUEST.into(), json!(request));
+                        // Written together: a request sent again never takes back a title the owner gave it since.
+                        if !request.is_empty() {
+                            meta.extra.insert(REQUEST.into(), json!(request));
+                        }
+                        if !title.is_empty() {
+                            meta.title = super::model::plain(&title, 200);
+                        }
                         store.save_session(meta).map_err(Failure::Refused)?;
                     }
                 }
@@ -736,6 +760,9 @@ impl Backend for App {
             }
             "switch_agent" => {
                 let Switch { id, command } = asked_switch(params, &known_agents())?;
+                // The next agent gets a copy of the conversation, which only the session server has.
+                let (joining, thread) = (app.clone(), id.clone());
+                wait(AGENT_LIMIT, crate::ipc::join(joining, thread, true)).map_err(Failure::Refused)?;
                 written(crate::ipc::switch_agent(app, id, command))
             }
             "warm_session" => {
@@ -851,6 +878,10 @@ impl Backend for App {
 
     fn working(&self, session: &str) -> bool {
         self.store().lock().unwrap().running().contains(session)
+    }
+
+    fn started(&self, request: &str) -> Option<String> {
+        started_by(&self.store().lock().unwrap(), request)
     }
 
     fn queued(&self, session: &str) {
