@@ -210,10 +210,14 @@ fn list_cards(home: &Path, active_only: bool) -> Vec<Peer> {
     peers
 }
 
-/// The session `to` names: a session id or its prefix, the id its process began with, a title, or a pid.
+/// The session `to` names: a session id or its prefix, the id its process began with, a title, or a pid. The whole id
+/// of a live or saved session names only that one, never a running one whose id goes on from it.
 pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
     let to = to.trim_start_matches('@').trim_matches('"');
-    let mut matches: Vec<Peer> = list(home).into_iter().filter(|p| p.session.starts_with(to) || p.first_session == to || p.title == to || p.pid.to_string() == to).collect();
+    let peers = list(home);
+    let whole = Session::saved(&home.join(".agents/sessions"), to) || peers.iter().any(|p| p.session == to);
+    let by_id = |p: &Peer| if whole { p.session == to } else { p.session.starts_with(to) };
+    let mut matches: Vec<Peer> = peers.into_iter().filter(|p| by_id(p) || p.first_session == to || p.title == to || p.pid.to_string() == to).collect();
     match matches.len() {
         0 => Ok(None),
         1 => Ok(matches.pop()),
@@ -243,7 +247,7 @@ pub fn not_running(home: &Path, to: &str) -> Option<String> {
         }
     };
     Some(format!(
-        "Session {} is saved but not running, so nothing reached it. `agent --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
+        "Session {} is saved but not running, so nothing reached it. `agent --on local --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
         named(info),
         id = info.id
     ))
@@ -326,7 +330,7 @@ mod tests {
         assert_eq!(not_running(&home, &id), None);
         drop(session);
         let expected = format!(
-            "Session {id} \"api pagination\" is saved but not running, so nothing reached it. `agent --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}"
+            "Session {id} \"api pagination\" is saved but not running, so nothing reached it. `agent --on local --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}"
         );
         for to in [&id, &id[..4], "@api pagination"] {
             assert_eq!(not_running(&home, to).as_ref(), Some(&expected), "{to}");
@@ -390,6 +394,12 @@ mod tests {
         let listed: Vec<(String, bool, PathBuf)> = list(&home).into_iter().map(|peer| (peer.session, peer.busy, peer.socket)).collect();
         assert_eq!(listed, [("t1".to_string(), false, PathBuf::from("/app/ade.sock")), ("t2".to_string(), true, PathBuf::from("/app/ade.sock"))]);
         assert_eq!(find(&home, "web").unwrap().unwrap().session, "t2");
+        assert!(find(&home, "t").is_err(), "a prefix of both");
+        // A saved session `t` that is not running: its message must not reach t1 or t2.
+        let sessions = home.join(".agents/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("t.jsonl"), "").unwrap();
+        assert!(find(&home, "t").unwrap().is_none());
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

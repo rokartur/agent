@@ -583,6 +583,11 @@ impl Session {
         sessions
     }
 
+    /// Whether `id` is the whole id of a saved session.
+    pub fn saved(dir: &Path, id: &str) -> bool {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()) && dir.join(format!("{id}.jsonl")).is_file()
+    }
+
     /// The saved sessions that `to` names by a prefix of their id or their name and that no process has open; a whole id names one.
     pub fn closed(dir: &Path, to: &str) -> Vec<SessionInfo> {
         // A shorter prefix is as likely a word: "db" and "fe" are hex too.

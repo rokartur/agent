@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::agent::Session;
 use crate::agent::peers::{self, Peer};
 use crate::agent::permissions::Mode;
 use crate::local_socket;
@@ -582,7 +583,7 @@ pub fn live(home: &Path) -> Vec<Peer> {
 /// The live session whose id starts with `prefix`, if any. The whole id of a live or saved session names only that one.
 pub fn find(home: &Path, prefix: &str) -> Result<Option<Peer>, String> {
     let mut matches: Vec<Peer> = live(home).into_iter().filter(|peer| peer.session.starts_with(prefix)).collect();
-    if matches.iter().any(|peer| peer.session == prefix) || home.join(".agents/sessions").join(format!("{prefix}.jsonl")).is_file() {
+    if matches.iter().any(|peer| peer.session == prefix) || Session::saved(&home.join(".agents/sessions"), prefix) {
         matches.retain(|peer| peer.session == prefix);
     }
     if matches.len() > 1 {
@@ -849,7 +850,7 @@ mod tests {
         assert_eq!(owned("s1"), Ok(sleepers[1].id()));
         assert_eq!(owned("s0").unwrap_err(), "Session s0 was not started by this session, so TaskStop leaves it alone.");
         assert_eq!(owned("zz").unwrap_err(), "No session zz runs here.");
-        // `agent --resume s` opens the saved session `s`, not a running one whose id goes on from it.
+        // `agent --on local --resume s` opens the saved session `s`, not a running one whose id goes on from it.
         assert!(find(&home, "s").err().unwrap().starts_with("s matches 3 running sessions"));
         let sessions = home.join(".agents/sessions");
         std::fs::create_dir_all(&sessions).unwrap();
