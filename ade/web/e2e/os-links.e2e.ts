@@ -8,7 +8,7 @@
 // folders of the test's home. Windows has one place for both, the user's registry, so that part runs on CI alone.
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
 import { expect, invoke, pageTargets, sandboxEnv, test } from "./app";
@@ -76,6 +76,10 @@ function macSystem(home: string): System {
       process.env.ADE_APP = original;
       // One the test started and never reached.
       spawnSync("pkill", ["-KILL", "-f", copy]);
+      // Its helper for notifications is registered too, and a start by the system leaves preferences in the real home.
+      spawnSync(LSREGISTER, ["-u", join(copy, "Contents", "Frameworks", "ade-tauri Helper (Alerts).app")]);
+      spawnSync("defaults", ["delete", "com.rokartur.agent.e2e-links"]);
+      rmSync(join(homedir(), "Library", "Preferences", "com.rokartur.agent.e2e-links.plist"), { force: true });
       run(LSREGISTER, ["-u", copy]);
       rmSync(folder, { recursive: true, force: true });
       expect(macDefault(), "the links open where they did").toBe(before);

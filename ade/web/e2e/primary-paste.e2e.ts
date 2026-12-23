@@ -40,7 +40,9 @@ test("WIN-08: middle click pastes X11 PRIMARY into the composer and terminal", a
   }
 });
 
-test("WIN-08: with primary paste off in GNOME's settings a middle click leaves both editors alone", async ({ launch }) => {
+test("WIN-08: with primary paste off in GNOME's settings a middle click leaves both editors alone", async ({
+  launch,
+}) => {
   const home = desktopHome();
   // GNOME's own setting, kept in a file of the test's home.
   const settings = join(home, ".config", "glib-2.0", "settings");
