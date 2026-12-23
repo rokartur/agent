@@ -4439,6 +4439,13 @@ export type ReviewSnapshot_Serialize = {
 	commits: CommitSummary[],
 };
 
+/**  What a rewind changes from the chosen prompt on: the four choices of the CLI's /rewind. */
+export type RewindScope = "both" | "conversation" | 
+/**  The files alone; the conversation stays. */
+"code" | 
+/**  A summary takes the place of the prompt and everything after it. */
+"summary";
+
 export type RoutingEdit = RoutingEdit_Serialize | RoutingEdit_Deserialize;
 
 export type RoutingEdit_Deserialize = { type: "open_custom_providers" } | { type: "limit"; key: string; field: string; value?: string | null } | { type: "behavior"; key: string; value: string } | { type: "exclusion"; key: string; pattern: string; remove: boolean } | { type: "preference"; key: string; value: string } | { type: "message_threads"; enabled: boolean } | { type: "rule"; group: string; rule: string; remove: boolean } | { type: "sort"; value: string } | { type: "move"; search: boolean; provider: string; up: boolean } | { type: "window"; target: string; forward: boolean } | { type: "headroom"; enabled: boolean } | { type: "url"; value: string } | { type: "token"; value: string };

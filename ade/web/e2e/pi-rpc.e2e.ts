@@ -191,7 +191,7 @@ test("AGT-18 Pi native resume, fork before a later turn and rewind without touch
       received: "Third",
       prior: ["First", "Fixture complete", "Second", "Fixture complete"],
     });
-    expect(await invoke(page, "rewind_session", { id: "p", nth: 1, expected: "Second", files: false })).toBe(
+    expect(await invoke(page, "rewind_session", { id: "p", nth: 1, expected: "Second", scope: "conversation" })).toBe(
       "Rewound the conversation",
     );
     expect(await ask("p", "Replacement")).toBe("end_turn");

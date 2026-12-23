@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI を更新したコンピューターではリスナーが再起動し、接続中のターミナルとウィンドウは一度だけ再接続します。セッションは動き続けます。",
   "What this does": "実行される内容",
   "Updates are available": "アップデートがあります",
-  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。"
+  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。",
+  "Rewind to a prompt": "プロンプトまで巻き戻す",
+  "Choose a prompt to review what will be removed.": "プロンプトを選ぶと、削除される内容を確認できます。",
+  "Prompts": "プロンプト",
+  "Attachment": "添付ファイル",
+  "Rewind session": "セッションを巻き戻す",
+  "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.": "このプロンプトとそれ以降をすべて削除します。プロンプトは入力欄に戻ります。会話を残してファイルだけを元に戻すことも、ここから先を要約に置き換えることもできます。",
+  "Restoring files keeps any later edits to those files.": "ファイルを復元しても、その後の編集は残ります。",
+  "Summarizing…": "要約しています…",
+  "Summarize from here": "ここから要約",
+  "Revert only files": "ファイルだけを元に戻す",
+  "Revert and keep changes": "変更を残して元に戻す",
+  "Revert files too": "ファイルも元に戻す"
 }

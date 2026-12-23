@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Там, где обновляется Agent CLI, перезапустится его служба прослушивания: подключённые через неё терминалы и окна один раз переподключатся. Сеансы продолжат работу.",
   "What this does": "Что произойдёт",
   "Updates are available": "Доступны обновления",
-  "For the CLIs here or agent on another computer.": "Для CLI на этом компьютере или agent на другом компьютере."
+  "For the CLIs here or agent on another computer.": "Для CLI на этом компьютере или agent на другом компьютере.",
+  "Rewind to a prompt": "Вернуться к сообщению",
+  "Choose a prompt to review what will be removed.": "Выберите сообщение, чтобы проверить, что будет удалено.",
+  "Prompts": "Сообщения",
+  "Attachment": "Вложение",
+  "Rewind session": "Вернуть сессию назад",
+  "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.": "Удаляет это сообщение и всё после него. Сообщение вернётся в поле ввода. Можно также оставить разговор и вернуть только файлы или заменить его отсюда кратким изложением.",
+  "Restoring files keeps any later edits to those files.": "При восстановлении более поздние правки этих файлов сохраняются.",
+  "Summarizing…": "Составляется краткое изложение…",
+  "Summarize from here": "Кратко изложить отсюда",
+  "Revert only files": "Вернуть только файлы",
+  "Revert and keep changes": "Вернуть и сохранить изменения",
+  "Revert files too": "Вернуть и файлы"
 }

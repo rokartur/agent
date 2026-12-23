@@ -2,6 +2,27 @@ export function isCommand(text: string) {
   // Mirrors CLI is_command_name. A slash inside the first word indicates a path.
   return /^\/[^\s/]+(?:\s|$)/u.test(text);
 }
+
+// Keep in sync with the "Alias of" rows of BUILTIN_COMMANDS in cli/src/tui/commands.rs. The composer decides by a
+// command's name (a fresh start waits for /clear, /git has a panel of its own), so an alias becomes that name first.
+const ALIASES = new Map([
+  ["new", "clear"],
+  ["rename", "rename-title"],
+  ["branch", "clone"],
+  ["add-dir", "workspace add"],
+  ["approvals", "permissions"],
+  ["cost", "usage"],
+  ["diff", "git"],
+  ["ps", "tasks"],
+]);
+
+export function canonicalCommand(text: string) {
+  return text.replace(/^\/([a-z-]+)(?=\s|$)/u, (typed, name: string) => {
+    const command = ALIASES.get(name);
+    return command ? "/" + command : typed;
+  });
+}
+
 export function requiresConfirmation(category: string, value: string) {
   return (
     category === "mode" &&

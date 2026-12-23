@@ -123,7 +123,7 @@ import {
 } from "./ipc";
 import { openMemory } from "./memory-document";
 import { recordPromptSent } from "./onboarding-star";
-import { isCommand, requiresConfirmation, waitsForTurn } from "./prompt-routing";
+import { canonicalCommand, isCommand, requiresConfirmation, waitsForTurn } from "./prompt-routing";
 import { providerAgents } from "./providers";
 import { providersView } from "./providers-ipc";
 import { ReadAloudBar } from "./read-aloud-bar";
@@ -1199,7 +1199,8 @@ export function Composer({
     setNotice,
   );
   /** What the form does with a submitted message. A rejection puts the message and its uploads back in the field. */
-  const deliver = async ({ text: message, files: attached }: PromptMessage) => {
+  const deliver = async ({ text: typed, files: attached }: PromptMessage) => {
+    const message = served && !attached.length ? canonicalCommand(typed) : typed;
     const intent = sendIntent.current;
     sendIntent.current = null;
     setProblem("");
@@ -2074,7 +2075,7 @@ export function Composer({
             sending={sending}
             commands={commands}
             busy={waiting}
-            run={runCommand}
+            run={(text) => runCommand(canonicalCommand(text))}
             wait={waitForTurn}
             report={report}
             working={working}

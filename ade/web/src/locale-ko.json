@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI를 업데이트하는 컴퓨터에서는 리스너가 다시 시작되며, 연결된 터미널과 창은 한 번 다시 연결됩니다. 세션은 계속 실행됩니다.",
   "What this does": "수행되는 작업",
   "Updates are available": "업데이트가 있습니다",
-  "For the CLIs here or agent on another computer.": "이 컴퓨터의 CLI 또는 다른 컴퓨터의 agent용입니다."
+  "For the CLIs here or agent on another computer.": "이 컴퓨터의 CLI 또는 다른 컴퓨터의 agent용입니다.",
+  "Rewind to a prompt": "프롬프트로 되감기",
+  "Choose a prompt to review what will be removed.": "프롬프트를 선택하면 제거될 내용을 확인할 수 있습니다.",
+  "Prompts": "프롬프트",
+  "Attachment": "첨부 파일",
+  "Rewind session": "세션 되감기",
+  "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.": "이 프롬프트와 그 이후의 모든 내용을 제거합니다. 프롬프트는 입력창으로 돌아갑니다. 대화를 유지하고 파일만 되돌리거나, 여기서부터 요약으로 바꿀 수도 있습니다.",
+  "Restoring files keeps any later edits to those files.": "파일을 복원해도 이후에 한 편집은 유지됩니다.",
+  "Summarizing…": "요약하는 중…",
+  "Summarize from here": "여기서부터 요약",
+  "Revert only files": "파일만 되돌리기",
+  "Revert and keep changes": "변경 사항을 유지하고 되돌리기",
+  "Revert files too": "파일도 되돌리기"
 }

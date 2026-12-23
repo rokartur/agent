@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Wo die Agent-CLI aktualisiert wird, startet ihr Listener neu: Damit verbundene Terminals und Fenster verbinden sich einmal neu. Sitzungen laufen weiter.",
   "What this does": "Was dabei passiert",
   "Updates are available": "Updates sind verfügbar",
-  "For the CLIs here or agent on another computer.": "Für die CLIs hier oder agent auf einem anderen Computer."
+  "For the CLIs here or agent on another computer.": "Für die CLIs hier oder agent auf einem anderen Computer.",
+  "Rewind to a prompt": "Zu einer Nachricht zurückspulen",
+  "Choose a prompt to review what will be removed.": "Wähle eine Nachricht, um zu prüfen, was entfernt wird.",
+  "Prompts": "Nachrichten",
+  "Attachment": "Anhang",
+  "Rewind session": "Sitzung zurückspulen",
+  "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.": "Entferne diese Nachricht und alles danach. Die Nachricht kehrt in das Eingabefeld zurück. Du kannst auch die Unterhaltung behalten und nur die Dateien zurücksetzen oder sie ab hier durch eine Zusammenfassung ersetzen.",
+  "Restoring files keeps any later edits to those files.": "Beim Wiederherstellen bleiben spätere Änderungen an diesen Dateien erhalten.",
+  "Summarizing…": "Wird zusammengefasst…",
+  "Summarize from here": "Ab hier zusammenfassen",
+  "Revert only files": "Nur Dateien zurücksetzen",
+  "Revert and keep changes": "Zurücksetzen und Änderungen behalten",
+  "Revert files too": "Auch Dateien zurücksetzen"
 }

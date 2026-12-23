@@ -219,10 +219,23 @@ pub fn save_draft(
     store.save_session(meta)
 }
 
+/// What a rewind changes from the chosen prompt on: the four choices of the CLI's /rewind.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RewindScope {
+    Both,
+    Conversation,
+    /// The files alone; the conversation stays.
+    Code,
+    /// A summary takes the place of the prompt and everything after it.
+    Summary,
+}
+
 /// A server owns its rewind points and file snapshots. For adapters with a local log the next
 /// prompt hands the remaining context to a new agent session.
 #[tauri::command]
-pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool, expected: String) -> Result<String, String> {
+pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: RewindScope, expected: String) -> Result<String, String> {
+    let files = matches!(scope, RewindScope::Both | RewindScope::Code);
     let store = app.state::<Mutex<Store>>();
     let sessions = app.state::<crate::ipc::Sessions>();
     let (served, prior, check) = {
@@ -233,6 +246,9 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
         }
         let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
         if !served {
+            if matches!(scope, RewindScope::Code | RewindScope::Summary) {
+                return Err("Only an Agent CLI session can keep the conversation or summarize it.".into());
+            }
             if files {
                 if meta.remote_host().is_some() {
                     return Err("Rewind files only in a local ACP workspace.".into());
@@ -264,7 +280,16 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
     {
         return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
     }
-    let reply = crate::ipc::control(&app, &id, serde_json::json!({"method":"rewind","nth":nth,"files":files,"expected":expected})).await?;
+    // An older server knows only `files`, and refuses the two scopes it cannot do.
+    let request = match scope {
+        RewindScope::Both | RewindScope::Conversation => serde_json::json!({"method":"rewind","nth":nth,"files":files,"expected":expected}),
+        RewindScope::Code => serde_json::json!({"method":"rewind","nth":nth,"scope":"code","expected":expected}),
+        RewindScope::Summary => serde_json::json!({"method":"rewind","nth":nth,"scope":"summary","expected":expected}),
+    };
+    let reply = crate::ipc::control(&app, &id, request).await?;
+    if matches!(scope, RewindScope::Code | RewindScope::Summary) {
+        return Ok(reply.text);
+    }
     let draft = reply.draft.ok_or("The server did not return the prompt. Check the conversation before trying again.")?;
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or("The original session was closed.")?;

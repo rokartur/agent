@@ -205,7 +205,7 @@ test("AGT-14: rewind restores the previous SDK checkpoint, then starts fresh at 
   const { page } = app;
   try {
     const rewind = (nth: number, expected: string) =>
-      invoke(page, "rewind_session", { id: "red", nth, expected, files: false });
+      invoke(page, "rewind_session", { id: "red", nth, expected, scope: "conversation" });
     expect(await send("red", "First")).toBe("end_turn");
     expect(await send("red", "Second")).toBe("end_turn");
     await expect(rewind(1, "Stale")).rejects.toThrow(/changed/);

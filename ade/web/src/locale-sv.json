@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Där Agent CLI uppdateras startar dess lyssnare om: terminaler och fönster som är anslutna via den återansluter en gång. Sessioner fortsätter att köras.",
   "What this does": "Vad detta gör",
   "Updates are available": "Uppdateringar finns",
-  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator."
+  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator.",
+  "Rewind to a prompt": "Spola tillbaka till en prompt",
+  "Choose a prompt to review what will be removed.": "Välj en prompt för att se vad som tas bort.",
+  "Prompts": "Promptar",
+  "Attachment": "Bilaga",
+  "Rewind session": "Spola tillbaka sessionen",
+  "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.": "Ta bort den här prompten och allt efter den. Prompten kommer tillbaka till skrivfältet. Du kan också behålla konversationen och bara återställa filerna, eller ersätta den härifrån med en sammanfattning.",
+  "Restoring files keeps any later edits to those files.": "När filer återställs behålls senare ändringar i dem.",
+  "Summarizing…": "Sammanfattar…",
+  "Summarize from here": "Sammanfatta härifrån",
+  "Revert only files": "Återställ bara filerna",
+  "Revert and keep changes": "Återställ och behåll ändringar",
+  "Revert files too": "Återställ även filerna"
 }

@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "更新 Agent CLI 的电脑会重启其监听服务：通过它连接的终端和窗口会重新连接一次。会话继续运行。",
   "What this does": "这会做什么",
   "Updates are available": "有可用更新",
-  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。"
+  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。",
+  "Rewind to a prompt": "回退到某条提示",
+  "Choose a prompt to review what will be removed.": "选择一条提示，查看将被移除的内容。",
+  "Prompts": "提示",
+  "Attachment": "附件",
+  "Rewind session": "回退会话",
+  "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.": "移除这条提示及其之后的所有内容。提示会回到输入框。也可以保留对话只还原文件，或从这里起用摘要替换对话。",
+  "Restoring files keeps any later edits to those files.": "还原文件时会保留之后对这些文件的修改。",
+  "Summarizing…": "正在生成摘要…",
+  "Summarize from here": "从这里开始摘要",
+  "Revert only files": "仅还原文件",
+  "Revert and keep changes": "回退并保留更改",
+  "Revert files too": "同时还原文件"
 }

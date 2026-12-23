@@ -3550,6 +3550,7 @@ mod tests {
                 .register::<previous::PreviousRow>()
                 .register::<previous::PreviousRole>()
                 .register::<SessionAction>()
+                .register::<crate::thread::RewindScope>()
                 .register::<HandoffOptions>()
                 .register::<ade_core::event::ThreadTransfer>()
                 .register::<ade_core::event::MoveDestination>()

@@ -1,6 +1,9 @@
+import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useId, useRef, useState } from "react";
+import type { RewindScope } from "./bindings";
+import { useTranslation } from "./internationalization";
 import { composing } from "./keys";
 
 export function RewindPicker({
@@ -12,6 +15,7 @@ export function RewindPicker({
   choose: (target: { nth: number; expected: string }) => void;
   close: () => void;
 }) {
+  const t = useTranslation();
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
   // Most recent first. Keep the original ordinal for the CLI's stale prompt check.
@@ -34,12 +38,15 @@ export function RewindPicker({
       }}
     >
       <DialogPopup initialFocus={() => list.current}>
-        <DialogHeader title="Rewind to a prompt" description="Choose a prompt to review what will be removed." />
+        <DialogHeader
+          title={t("Rewind to a prompt")}
+          description={t("Choose a prompt to review what will be removed.")}
+        />
         <DialogBody>
           <div
             ref={list}
             role="listbox"
-            aria-label="Prompts"
+            aria-label={t("Prompts")}
             tabIndex={0}
             aria-activedescendant={id + active}
             className="max-h-[50vh] overflow-auto"
@@ -80,10 +87,80 @@ export function RewindPicker({
                   style={{ transform: `translateY(${start}px)` }}
                   onClick={() => pick(index)}
                 >
-                  {prompts[prompts.length - 1 - index] || "Attachment"}
+                  {prompts[prompts.length - 1 - index] || t("Attachment")}
                 </button>
               ))}
             </div>
+          </div>
+        </DialogBody>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+/** What to do from `prompt` on: the terminal's four choices of /rewind. */
+export function RewindDialog({
+  prompt,
+  problem,
+  busy,
+  close,
+  restore,
+}: {
+  prompt: string;
+  problem: string;
+  busy: boolean;
+  close: () => void;
+  restore: (scope: RewindScope) => void;
+}) {
+  const t = useTranslation();
+  const [chosen, choose] = useState<RewindScope>();
+  const run = (scope: RewindScope) => {
+    choose(scope);
+    restore(scope);
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(shown) => {
+        if (!shown && !busy) close();
+      }}
+    >
+      <DialogPopup className="w-[36rem] max-w-[94vw]">
+        <DialogHeader
+          title={t("Rewind session")}
+          description={t(
+            "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.",
+          )}
+        />
+        <DialogBody>
+          <p className="mb-3 line-clamp-3 text-sm break-words">{prompt}</p>
+          <p className="mb-4 text-sm text-secondary">{t("Restoring files keeps any later edits to those files.")}</p>
+          {problem && (
+            <p role="alert" className="text-sm text-danger">
+              {problem}
+            </p>
+          )}
+          {busy && chosen === "summary" && (
+            <p role="status" className="mb-3 text-sm text-secondary">
+              {t("Summarizing…")}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" disabled={busy} variant="ghost" onClick={close}>
+              {t("Cancel")}
+            </Button>
+            <Button size="sm" disabled={busy} variant="secondary" onClick={() => run("summary")}>
+              {t("Summarize from here")}
+            </Button>
+            <Button size="sm" disabled={busy} variant="secondary" onClick={() => run("code")}>
+              {t("Revert only files")}
+            </Button>
+            <Button size="sm" disabled={busy} variant="secondary" onClick={() => run("conversation")}>
+              {t("Revert and keep changes")}
+            </Button>
+            <Button size="sm" disabled={busy} variant="primary" onClick={() => run("both")}>
+              {t("Revert files too")}
+            </Button>
           </div>
         </DialogBody>
       </DialogPopup>

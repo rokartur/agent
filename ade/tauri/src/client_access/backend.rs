@@ -311,7 +311,7 @@ struct Draft {
 struct Rewind {
     id: String,
     nth: usize,
-    files: bool,
+    scope: crate::thread::RewindScope,
     expected: String,
 }
 
@@ -810,8 +810,8 @@ impl Backend for App {
                 written(crate::thread::save_draft(app, id, draft, attachments, previous, previous_attachments, fresh))
             }
             "rewind_session" => {
-                let Rewind { id, nth, files, expected } = read(params)?;
-                written(wait(AGENT_LIMIT, async move { crate::thread::rewind_session(app, id, nth, files, expected).await }))
+                let Rewind { id, nth, scope, expected } = read(params)?;
+                written(wait(AGENT_LIMIT, async move { crate::thread::rewind_session(app, id, nth, scope, expected).await }))
             }
             "continue_after_setup" => {
                 let OfSession { id } = read(params)?;
