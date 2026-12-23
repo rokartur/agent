@@ -1899,7 +1899,14 @@ fn an_agent_started_by_a_reload_waits_until_the_previous_server_is_gone() {
     let home = Home::new("reloaded-from");
     // Waits for a line of input, in place of the server that ran before /reload.
     let mut previous = Command::new("cmd").args(["/c", "set /p line="]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
-    let mut agent = Command::new(env!("CARGO_BIN_EXE_agent")).arg("--version").current_dir(home.project()).env("AGENT_RELOADED_FROM", previous.id().to_string()).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    let mut agent = Command::new(env!("CARGO_BIN_EXE_agent"))
+        .arg("--version")
+        .current_dir(home.project())
+        .env("AGENT_RELOADED_FROM", previous.id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
     std::thread::sleep(Duration::from_secs(2));
     let waited = agent.try_wait().unwrap().is_none();
     previous.kill().unwrap();
