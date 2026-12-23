@@ -4,6 +4,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type {
+  BrowserImportOutcome,
+  BrowserImportSourceId,
+  BrowserImportSources_Serialize as BrowserImportSources,
+} from "./bindings";
 import type { Address } from "./browser-address";
 import type { McpAppCsp, McpAppToolResult } from "./mcp-app";
 
@@ -164,6 +169,13 @@ export const browserForget = (url: string | null) => invoke<void>("browser_forge
  */
 export const browserProfileClear = (profile: string, remove: boolean) =>
   invoke<void>("browser_profile_clear", { profile, remove });
+
+/** The browsers cookies can be imported from, or the one asked for; none, and who said so, where a policy forbids it. */
+export const browserImportSources = (only?: BrowserImportSourceId) =>
+  invoke<BrowserImportSources>("browser_import_sources", { only: only ?? null });
+/** Copies the cookies of `source`'s profile in `directory` into the browser profile `profile`. */
+export const browserImportCookies = (source: BrowserImportSourceId, directory: string, profile: string) =>
+  invoke<BrowserImportOutcome>("browser_import_cookies", { source, directory, profile });
 
 /** Serves an MCP App's document (`mcpAppDocument` in mcp-app.ts) from 127.0.0.1 to a frame of this window. */
 export const serveMcpApp = (html: string, csp: McpAppCsp | undefined) =>

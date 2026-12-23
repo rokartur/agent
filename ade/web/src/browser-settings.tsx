@@ -5,10 +5,10 @@
 // (BrowserSettingsPanel, BrowserProfilesSetting, BrowserSearchEngineSetting, BrowserViewportSetting,
 // BrowserZoomSetting, BrowserAppearanceSetting) and settingsSearch.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Switch } from "@rokartur/ui/switch";
 import { Input } from "@rokartur/ui/input";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
+import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@rokartur/ui/menu";
 import {
   SelectControl,
   SelectItem,
@@ -21,7 +21,12 @@ import {
 import { SelectGroup, SelectGroupLabel } from "@ui-sdk/react/select";
 import { useId, useState, type ReactNode } from "react";
 import { isValidSearchTemplate, SEARCH_ENGINES, type SearchEngine } from "./browser-address";
-import { browserProfileClear } from "./browser-ipc";
+import type {
+  BrowserImportSource_Serialize as BrowserImportSource,
+  BrowserImportSources_Serialize as BrowserImportSources,
+} from "./bindings";
+import { BrowserImportWizard } from "./browser-import-wizard";
+import { browserImportSources, browserProfileClear } from "./browser-ipc";
 import { ZOOM_LEVELS, zoomLabel } from "./browser-keys";
 import {
   APPEARANCE_IDS,
@@ -549,6 +554,35 @@ function BrowserAppearanceSetting({ guard, readOnly }: { guard: Guard; readOnly:
   );
 }
 
+/** The browsers in the menu that adds a profile; `found` is null while they are looked for. */
+export function ImportSourceItems({
+  found,
+  onImport,
+}: {
+  found: BrowserImportSources | null;
+  onImport: (source: BrowserImportSource) => void;
+}) {
+  const t = useTranslation();
+  if (found === null || found.deniedBy !== null || found.sources.length === 0) {
+    const why =
+      found === null
+        ? t("Looking for browsers…")
+        : found.deniedBy !== null
+          ? t("{organization}'s policy does not allow importing browser cookies.", { organization: found.deniedBy })
+          : t("No supported browsers found");
+    return (
+      <MenuItem value="import-none" label={why} disabled className="max-w-72 whitespace-normal">
+        {why}
+      </MenuItem>
+    );
+  }
+  return found.sources.map((source) => (
+    <MenuItem key={source.id} value={`import-${source.id}`} label={source.name} onSelect={() => onImport(source)}>
+      {source.name}
+    </MenuItem>
+  ));
+}
+
 /**
  * The profiles that keep something, each with its name to change, the mark of the one new tabs open in, and what can be
  * done to it: made the default, cleared, removed with all it kept. Incognito is not listed: it keeps nothing.
@@ -562,7 +596,12 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
   const [notice, setNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const profiles = keptProfiles(preferences);
   const atLimit = preferences.profiles.length >= PROFILE_MAX_COUNT;
+  const [found, setFound] = useState<BrowserImportSources | null>(null);
+  const [importing, setImporting] = useState<BrowserImportSource | null>(null);
 
+  // Each time the menu opens: a browser may have been installed, or quit, since.
+  const look = () =>
+    void browserImportSources().then(setFound, () => setFound((known) => known ?? { deniedBy: null, sources: [] }));
   const add = () => {
     // The stored list, not the one drawn: two quick clicks would otherwise make the same profile twice.
     const added = withProfileAdded(browserPreferences.get(), t("New profile"));
@@ -598,17 +637,27 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
       description={t("Profiles separate cookies and logins. An incognito tab keeps nothing once it is closed.")}
       status={notice ? <span className={notice.failed ? "text-danger" : undefined}>{notice.text}</span> : undefined}
       control={
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={readOnly || atLimit}
-          title={atLimit ? t("You’ve reached the profile limit") : undefined}
-          onClick={add}
-        >
-          <Icon name="plus" className="size-3.5" />
-          {t("Add profile")}
-        </Button>
+        <Menu onOpenChange={(open) => open && look()}>
+          <MenuTrigger disabled={readOnly} className={buttonClass({ variant: "secondary", size: "sm" })}>
+            <Icon name="plus" className="size-3.5" />
+            {t("Add profile")}
+          </MenuTrigger>
+          <MenuContent align="end">
+            <MenuItem value="blank" label={t("Blank profile")} disabled={atLimit} onSelect={add}>
+              {t("Blank profile")}
+            </MenuItem>
+            {atLimit && (
+              <MenuItem value="limit" label={t("You’ve reached the profile limit")} disabled>
+                {t("You’ve reached the profile limit")}
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuGroup>
+              <MenuLabel>{t("Import from")}</MenuLabel>
+              <ImportSourceItems found={found} onImport={setImporting} />
+            </MenuGroup>
+          </MenuContent>
+        </Menu>
       }
     >
       <ul aria-labelledby={title} className="mt-2 overflow-hidden rounded-lg border border-border-subtle">
@@ -680,6 +729,7 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
           );
         })}
       </ul>
+      {importing && <BrowserImportWizard initial={importing} onClose={() => setImporting(null)} />}
       {removing && (
         <ConfirmDialog
           title={t("Remove “{name}”?", { name: removing.name })}
