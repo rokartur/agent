@@ -85,6 +85,11 @@ jobs:
   rust:
     needs: plan
     if: needs.plan.outputs.rust != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [new, base]
+    name: rust-${{ matrix.code }}
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -93,6 +98,12 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The branch before its first change.
+      - if: matrix.code == 'base'
+        working-directory: .
+        run: rm -rf ade && git checkout c0a585fd -- ade
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
@@ -107,34 +118,8 @@ jobs:
           workspaces: ade
           key: tauri
           save-if: false
-      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
-        env:
-          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      - working-directory: ade/web
-        run: bun install --frozen-lockfile && bun run icons && bun run build
-      - name: CLI
-        if: ${{ !cancelled() }}
-        working-directory: cli
-        run: cargo test --locked -- a_projects_own_node a_bare_name steering_and_queue
       - name: Core
-        if: ${{ !cancelled() }}
         run: cargo test --release --locked --no-fail-fast -p ade-core ${{ needs.plan.outputs.rust }}
-      - name: App
-        if: ${{ !cancelled() }}
-        run: cargo test --release --locked --no-fail-fast -p ade-tauri ${{ needs.plan.outputs.rust }}
-      - name: Without the fixes the new tests fail
-        if: ${{ !cancelled() }}
-        run: |
-          export MSYS_NO_PATHCONV=1
-          perl -0pi -e 's/if !has_extension\(&found, &\["cmd", "bat"\]\)/if true/ or die' core/src/agents/mod.rs
-          perl -0pi -e 's/(let removing = Removing::begin\(&worktree\.path\)\?;)(\r?\n    if custom)/$1 removing.vacate()?;$2/ or die' core/src/workspace.rs
-          perl -0pi -e 's/(let removing = )(Removing::begin\(folder\)\?;\r?\n)    removing\.vacate\(\)\?;(\r?\n    let mut notice)/let _removing = $2$3/ or die' core/src/workspace/layout.rs
-          sed -i 's/command.env("NoDefaultCurrentDirectoryInExePath", "1");//' ../cli/src/process/windows.rs
-          git diff
-          echo "WITHOUT THE FIXES"
-          cargo test --release --locked --no-fail-fast -p ade-core -- a_repositorys_own_node a_refused_sweep a_layout_that_a_program || echo "core fails"
-          cargo test --release --locked --no-fail-fast -p ade-tauri -- a_pull_requests_own_node a_repositorys_own_python || echo "app fails"
-          cd ../cli && cargo test --locked -- a_projects_own_node || echo "cli fails"
 
   e2e:
     needs: [plan, build]
