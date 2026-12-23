@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { backToThread, invoke, readIndex } from "./app";
+import { backToThread, invoke, readIndex, readShared } from "./app";
 import { capture, chat, dialog, input, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, findExisting, test, type Shared } from "./serve-fixture";
 
@@ -37,7 +37,8 @@ function checkDisk(home: string, ids: string[], texts = canaries, publicSession?
       const path = join(directory, entry.name);
       if (entry.isDirectory()) inspect(path);
       if (!entry.isFile()) continue;
-      const bytes = readFileSync(path);
+      // Windows refuses to read a lock file while the session holds it, but still tells that it is empty.
+      const bytes = statSync(path).size ? readShared(path) : Buffer.alloc(0);
       const label = relative(root, path);
       expect(
         texts.some((value) => bytes.includes(value) || label.includes(value)),
