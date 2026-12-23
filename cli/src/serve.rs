@@ -414,6 +414,19 @@ pub fn stop(home: &Path, pid: u32) -> Result<(), String> {
     crate::process::signal_process(pid, crate::process::SIGTERM).map_err(|e| e.to_string())
 }
 
+/// `stop`, then waits for the process to exit; false when it is still running after `STOP_TIMEOUT`.
+pub fn stop_and_wait(home: &Path, pid: u32) -> Result<bool, String> {
+    stop(home, pid)?;
+    let deadline = Instant::now() + crate::tools::bg::STOP_TIMEOUT;
+    while crate::process::alive(pid) {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(true)
+}
+
 /// Shows the session until it ends or this terminal detaches, then prints what the server said goodbye with. /env
 /// leaves it for a new session in another environment, which this terminal then shows. A remote session whose
 /// connection drops stays on screen while this terminal reconnects to it.

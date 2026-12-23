@@ -75,13 +75,34 @@ impl Agent {
         let id = input["task_id"].as_str().filter(|id| !id.is_empty()).ok_or("TaskStop needs `task_id`.")?;
         if id.starts_with("wf-") {
             let run = self.workflows.lock().unwrap().iter().find(|run| run.id == id).cloned().ok_or_else(|| format!("No workflow {id}."))?;
+            if !run.is_running() && run.live_agents() == 0 {
+                return Ok(format!("{} ({}) was already {}.", run.id, run.name, run.status()));
+            }
             run.stop();
-            return Ok(format!("Stopped {} ({}) and its agents. Relaunch with resumeFromRunId {} to reuse its finished agents.", run.id, run.name, run.run_id));
+            if !self.ended(|| !run.is_running() && run.live_agents() == 0) {
+                return Ok(format!("{} ({}) did not end within {}s; its agents still running: {}.", run.id, run.name, bg::STOP_TIMEOUT.as_secs(), run.live_agents()));
+            }
+            if run.status() != "stopped" {
+                return Ok(format!("{} ({}) ended on its own before the stop landed: {}. Its result arrives as a message.", run.id, run.name, run.status()));
+            }
+            self.withdraw_report(&run.id);
+            return Ok(format!("Stopped {} ({}) and its agents: {}. Relaunch with resumeFromRunId {} to reuse its finished agents.", run.id, run.name, run.summary(), run.run_id));
         }
         if id.starts_with("sa-") {
             let run = self.subagents.lock().unwrap().named(id).ok_or_else(|| format!("No subagent {id}."))?;
+            if !run.is_running() {
+                return Ok(format!("{} ({}) was already {}.", run.id, run.label, run.status()));
+            }
             run.stop();
-            return Ok(format!("Stopped {} ({}). SendMessage resumes it once it has exited.", run.id, run.label));
+            if !self.ended(|| !run.is_running()) {
+                return Ok(format!("{} ({}) did not exit within {}s.", run.id, run.label, bg::STOP_TIMEOUT.as_secs()));
+            }
+            if run.status() != "stopped" {
+                return Ok(format!("{} ({}) ended on its own before the stop landed: {}. Its result arrives as a message.", run.id, run.label, run.status()));
+            }
+            self.withdraw_report(&run.id);
+            let resume = if run.can_resume() { " SendMessage resumes it with its whole conversation." } else { "" };
+            return Ok(format!("Stopped {}.{resume}", run.summary()));
         }
         if id.starts_with("bt-") {
             // Stopping can take seconds, so the terminals lock is released before the kill.
@@ -89,6 +110,23 @@ impl Agent {
             return Ok(bg::kill(&[terminal], &self.follow_ups, &self.abort));
         }
         self.stop_session(id)
+    }
+
+    /// Waits for what a stop asked for; false when `gone` stays false for `STOP_TIMEOUT` or Esc ends the wait.
+    fn ended(&self, gone: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + bg::STOP_TIMEOUT;
+        while !gone() {
+            if Instant::now() >= deadline || self.abort.load(Ordering::Relaxed) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    /// TaskStop returned the final state, so the message a run queued when it ended would only repeat it.
+    fn withdraw_report(&self, id: &str) {
+        self.follow_ups.lock().unwrap().retain(|queued| queued.source != id);
     }
 
     fn stop_session(&self, id: &str) -> Result<String, String> {
@@ -100,12 +138,13 @@ impl Agent {
         if let Some((environment, session)) = id.split_once(':') {
             let settings = crate::settings::load(&self.home)?;
             tailnet::check(&settings, environment)?;
-            tailnet::stop(&settings, environment, session, &self.first_session)?;
-            return Ok(format!("Stopped session {id}. It stays saved on {environment}, with its worktree and branch."));
+            let ended = tailnet::stop(&settings, environment, session, &self.first_session)?;
+            let state = if ended { "Stopped" } else { "Asked to stop, still running:" };
+            return Ok(format!("{state} session {id}. It stays saved on {environment}, with its worktree and branch."));
         }
         let peer = crate::serve::find_managed(&self.home, id, &self.first_session)?;
-        crate::serve::stop(&self.home, peer.pid)?;
-        Ok(format!("Stopped session {}. It stays saved, with its worktree and branch; `agent attach {}` opens it again.", peer.session, peer.session))
+        let state = if crate::serve::stop_and_wait(&self.home, peer.pid)? { "Stopped" } else { "Asked to stop, still running:" };
+        Ok(format!("{state} session {}. It stays saved, with its worktree and branch; `agent attach {}` opens it again.", peer.session, peer.session))
     }
 
     /// StartSession: a whole interactive session, here or on another computer, that reports each answer back (ADR 0004).

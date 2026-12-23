@@ -9,7 +9,7 @@
 //! `{"session": {"cwd", "worktree", "title", "model", "thinking", "full_access", "by", "prompt"}}` for a StartSession
 //! or `{"stop": {"session", "by"}}` for its TaskStop, with `protocol` and `version`. It gets one reply line carrying
 //! the listener's own `protocol` and `version`: the sessions with this computer's `load` (and `has_cwd` when asked),
-//! `{"ok": true}`, `{"ok": true, "sent": ..}` for a message, `{"ok": true, "session", "cwd"}` for a started session, or
+//! `{"ok": true}`, `{"ok": true, "ended": ..}` for a stop, `{"ok": true, "sent": ..}` for a message, `{"ok": true, "session", "cwd"}` for a started session, or
 //! `{"error": ..}`. After a bare ok the connection carries the session's wire, with host-only capabilities
 //! removed from the hello, or for a subagent its stdin and stdout.
 
@@ -264,10 +264,11 @@ fn start_failure(environment: &str, refusal: String) -> String {
     too_old(environment, refusal, "sessions another session starts")
 }
 
-/// TaskStop for a session on `environment` that session `by` here started.
-pub fn stop(settings: &Settings, environment: &str, session: &str, by: &str) -> Result<(), String> {
+/// TaskStop for a session on `environment` that session `by` here started; false when the host says it still runs.
+pub fn stop(settings: &Settings, environment: &str, session: &str, by: &str) -> Result<bool, String> {
     let body = json!({"stop": {"session": session, "by": by}});
-    request(settings, environment, body, REQUEST_TIMEOUT).map(|_| ()).map_err(|refusal| too_old(environment, refusal, "sessions another session starts"))
+    // A host up to 0.1.159 answers before the exit and says nothing of it.
+    request(settings, environment, body, REQUEST_TIMEOUT).map(|(_, _, answer)| answer["ended"] != false).map_err(|refusal| too_old(environment, refusal, "sessions another session starts"))
 }
 
 /// Copies `dir` to `environment` when it is missing there and lies in a git project, except from Windows.
@@ -946,8 +947,8 @@ fn stop_here(home: &Path, device: &str, stop: &Value) -> Result<Value, String> {
         Some(by) => serve::find_managed(home, session, &format!("{device}:{by}"))?,
         None => serve::find(home, session)?.ok_or_else(|| format!("No session {session} runs here."))?,
     };
-    serve::stop(home, peer.pid)?;
-    Ok(json!({"ok": true}))
+    let ended = serve::stop_and_wait(home, peer.pid)?;
+    Ok(json!({"ok": true, "ended": ended}))
 }
 
 /// Unlike the legacy stop operation this never sends a signal by pid. The process owning the

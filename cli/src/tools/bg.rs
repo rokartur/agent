@@ -19,7 +19,8 @@ const RESULT_STDERR_TAIL: (u64, usize) = (4 * 1024, 20);
 // shortcut: the viewer rewraps the whole tail each time the log grows; past 1 MiB it points to the full log file.
 const VIEW_TAIL: (u64, usize) = (1024 * 1024, 20_000);
 const FORCE_KILL_AFTER: Duration = Duration::from_secs(2);
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long TaskStop waits for what it stopped to exit.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The background terminals of one agent; shared with the UI for /tasks and the widget.
 #[derive(Default)]
@@ -639,6 +640,20 @@ mod tests {
         assert_eq!(kill(&[terminal], &follow_ups, &AtomicBool::new(false)), "bt-1 \"orphan\" was already done (exit 0).");
         wait_until(|| !alive(&child));
         assert!(!alive(&child), "sleep {child} survived TaskStop");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn kill_ends_a_shell_that_ignores_sigterm_after_two_seconds() {
+        let follow_ups = Arc::default();
+        let mut terminals = Terminals::default();
+        let command = "trap '' TERM; echo ready; while :; do sleep 0.1; done";
+        terminals.start(&json!({"command": command, "description": "stubborn"}), &std::env::temp_dir(), None, &follow_ups).unwrap();
+        let terminal = terminals.find("bt-1").unwrap();
+        wait_until(|| terminal.log_size() > 0);
+        let started = Instant::now();
+        assert_eq!(kill(&[terminal], &follow_ups, &AtomicBool::new(false)), "Killed bt-1 \"stubborn\" (SIGKILL).");
+        assert!((FORCE_KILL_AFTER..STOP_TIMEOUT).contains(&started.elapsed()), "{:?}", started.elapsed());
     }
 
     fn wait_until(done: impl Fn() -> bool) {

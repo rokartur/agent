@@ -1342,6 +1342,78 @@ fn web_search_has_eight_uses_per_call_and_a_shared_turn_limit() {
     }
 }
 
+/// Appends to `beat` in the current directory until something ends it, from a child of the shell and from the shell itself.
+const HEARTBEAT: &str = "(while :; do echo child >> beat; sleep 0.1; done) & while :; do echo shell >> beat; sleep 0.1; done";
+
+/// Whether nothing appends to `beat` any more.
+fn silent(beat: &Path) -> bool {
+    let size = || std::fs::metadata(beat).unwrap().len();
+    let before = size();
+    std::thread::sleep(Duration::from_secs(1));
+    size() == before
+}
+
+#[test]
+fn task_stop_ends_a_command_tree_a_subagent_and_a_workflow_and_returns_their_final_state() {
+    let home = Home::new("task-stop");
+    let script = "export const meta = { name: 'harvest', description: 'Counts pears.' }\nreturn await agent('Count the pears in the shed.', {label: 'Pears'})";
+    let stop = |id: &str| tool_use(&format!("stop-{id}"), "TaskStop", json!({"task_id": id}));
+    let (sender, children) = mpsc::channel();
+    let api = api_with_gates(
+        vec![
+            reply(
+                &[
+                    tool_use("beat", "Bash", json!({"command": HEARTBEAT, "description": "Heartbeat", "run_in_background": true})),
+                    tool_use("child", "Agent", json!({"description": "Apples", "prompt": "Count the apples.", "run_in_background": true})),
+                    tool_use("flow", "Workflow", json!({"script": script})),
+                ],
+                "tool_use",
+            ),
+            reply(&[tool_use("ready", "Bash", json!({"command": "while [ ! -f go ]; do sleep 0.1; done"}))], "tool_use"),
+            reply(&[stop("bt-1"), stop("sa-1"), stop("wf-1")], "tool_use"),
+            reply(&[tool_use("again", "TaskStop", json!({"task_id": "sa-1"})), tool_use("resume", "SendMessage", json!({"to": "sa-1", "message": "Now count the plums."}))], "tool_use"),
+            reply(&[text("Stopped them.")], "end_turn"),
+        ],
+        None,
+        Some(sender),
+    );
+    let beat = home.project().join("beat");
+    let (go, beating) = (home.project().join("go"), beat.clone());
+    let subagents = std::thread::spawn(move || {
+        // The subagent's request and the workflow agent's stay open, so both are at work when TaskStop comes.
+        let held: Vec<_> = (0..2).map(|_| children.recv_timeout(WAIT).unwrap()).collect();
+        while !std::fs::read_to_string(&beating).is_ok_and(|beats| beats.contains("child") && beats.contains("shell")) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::fs::write(go, "").unwrap();
+        let resumed = children.recv_timeout(WAIT).unwrap().1;
+        drop(held);
+        resumed["messages"].to_string()
+    });
+    let mut editor = Editor::start_with_args(&home, &api, json!({}), "sk-fake", &["--full-access"]);
+    let session = editor.new_session(&home.project());
+
+    assert_eq!(editor.prompt(&session, "Start the counts, then stop them.").unwrap()["stopReason"], "end_turn");
+
+    let resumed = subagents.join().unwrap();
+    assert!(resumed.contains("Count the apples.") && resumed.contains("Now count the plums."), "the stopped subagent kept its conversation: {resumed}");
+    assert!(silent(&beat), "a process of the stopped command still runs");
+    let sent: Vec<Value> = api.requests.try_iter().collect();
+    let results = |request: usize| -> Vec<String> {
+        let last = sent[request]["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+        last.as_array().unwrap().iter().map(|block| block["content"].as_str().map_or_else(|| block.to_string(), String::from)).collect()
+    };
+    let stopped = results(3);
+    let how = if cfg!(windows) { "exit 1" } else { "SIGTERM" };
+    assert_eq!(stopped[0], format!("Killed bt-1 \"Heartbeat\" ({how})."));
+    assert!(stopped[1].starts_with("Stopped sa-1 Apples stopped: 0 tool calls") && stopped[1].ends_with("SendMessage resumes it with its whole conversation."), "{}", stopped[1]);
+    assert!(stopped[2].starts_with("Stopped wf-1 (harvest) and its agents: stopped · 0/1 agents") && stopped[2].contains("resumeFromRunId harvest-"), "{}", stopped[2]);
+    assert_eq!(results(4)[0], "sa-1 (Apples) was already stopped.");
+    // The final state came back from the call, so no message repeats it.
+    let last = sent.last().unwrap()["messages"].to_string();
+    assert!(!last.contains("Subagent sa-1 (Apples) finished") && !last.contains("Workflow wf-1 (harvest) failed"), "{last}");
+}
+
 fn run_cli(home: &Home, api: &FakeApi, mode: &str) -> std::process::Output {
     home.save_key("sk-fake");
     let output = Command::new(env!("CARGO_BIN_EXE_agent"))

@@ -1384,6 +1384,50 @@ fn stopping_a_live_subagent_reports_stopped_in_the_panel_and_details() {
 }
 
 #[test]
+fn task_stop_ends_a_session_and_its_command_and_keeps_its_transcript_and_worktree() {
+    let home = temporary_repository("stop-session");
+    let checkout = home.project().join(".agents/worktrees/orchard");
+    let beat = checkout.join("beat");
+    let child = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let id = child.clone();
+    let mut parent = 0;
+    let api = fake_api_for(move |request| {
+        if request["messages"][0].to_string().contains("Watch the orchard.") {
+            return Some(reply(&[tool_use("beat", "Bash", json!({"command": HEARTBEAT}))], "tool_use"));
+        }
+        parent += 1;
+        Some(match parent {
+            1 => reply(&[tool_use("start", "StartSession", json!({"title": "Orchard", "prompt": "Watch the orchard.", "worktree": "orchard"}))], "tool_use"),
+            2 => {
+                let started = request["messages"].to_string();
+                *id.lock().unwrap() = started.split("Started session ").nth(1).unwrap().split(' ').next().unwrap().to_string();
+                reply(&[tool_use("ready", "Bash", json!({"command": "while [ ! -s .agents/worktrees/orchard/beat ]; do sleep 0.1; done"}))], "tool_use")
+            }
+            3 => reply(&[tool_use("stop", "TaskStop", json!({"task_id": *id.lock().unwrap()}))], "tool_use"),
+            4 => reply(&[tool_use("again", "TaskStop", json!({"task_id": *id.lock().unwrap()}))], "tool_use"),
+            _ => reply(&[text("Stopped it.")], "end_turn"),
+        })
+    });
+    let server = start(&home, &api, &["--full-access", "--trust"]);
+    let (mut owner, _) = Window::extended(&server.socket, "workspace_paths");
+    owner.send(&json!({"id":1,"prompt":[text("Start a session, then stop it.")]}));
+    let turn = owner.until(|line| line["turn"] == "end" || line["request"].is_object());
+    assert_eq!(turn.last().unwrap()["stopReason"], "end_turn", "{turn:?}");
+
+    let id = child.lock().unwrap().clone();
+    let sent = api.requests.try_iter().last().unwrap()["messages"].to_string();
+    let answer = format!("Stopped session {id}. It stays saved, with its worktree and branch; `agent attach {id}` opens it again.");
+    assert!(sent.contains(&answer), "{sent}");
+    assert!(sent.contains(&format!("No session {id} runs here.")), "{sent}");
+    let sockets = std::fs::read_dir(home.dir.join(".agents/serve")).unwrap().filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|ext| ext == "sock")).count();
+    assert_eq!(sockets, 1, "only the parent still serves");
+    assert!(silent(&beat), "a command of the stopped session still runs");
+    assert!(std::fs::read_to_string(home.dir.join(format!(".agents/sessions/{id}.jsonl"))).unwrap().contains("Watch the orchard."));
+    let branch = Command::new("git").args(["branch", "--show-current"]).current_dir(&checkout).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "worktree-orchard");
+}
+
+#[test]
 fn reload_preserves_a_running_shell_child_schedule_and_their_follow_ups() {
     if option_env!("AGENT_RELEASE").is_some() {
         return;
