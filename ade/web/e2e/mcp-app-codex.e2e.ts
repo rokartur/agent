@@ -118,7 +118,18 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
     const input = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
     const inside = page.frameLocator('iframe[title="demo app"]');
     const state = inside.locator("#state");
-    const press = (id: string) => inside.locator(`#${id}`).click();
+    const press = async (id: string) => {
+      const button = inside.locator(`#${id}`);
+      // While the thread still moves, a click can land beside the frame, and Playwright does not hear of it from there.
+      // So the pointer is over the button first, as a user's is.
+      await expect
+        .poll(async () => {
+          await button.hover();
+          return button.evaluate((element) => element.matches(":hover"));
+        })
+        .toBe(true);
+      await button.click();
+    };
     await input.fill("Show it");
     await input.press("Enter");
 
@@ -199,13 +210,12 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
       .poll(() => calls("turn/start")[1]?.additionalContext)
       .toEqual({ mcp_app_c1: { kind: "untrusted", value: "Row 2 is picked" } });
 
-    // An app that leaves its page is stopped.
-    await page.locator('iframe[title="demo app"]').scrollIntoViewIfNeeded();
-    // Right after a scroll Chromium can still send a click to where the frame was.
-    await expect(async () => {
-      if (await inside.locator("#leave").isVisible()) await inside.locator("#leave").click({ timeout: 2_000 });
-      await expect(page.getByText("The app left its page.")).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
+    // An app that leaves its page is stopped. The thread holds the prompt just sent at its top, above it the app, until
+    // the user scrolls.
+    await page.getByRole("log", { name: "Thread" }).hover();
+    await page.mouse.wheel(0, -200);
+    await press("leave");
+    await expect(page.getByText("The app left its page.")).toBeVisible();
   } finally {
     await app.quit();
   }
