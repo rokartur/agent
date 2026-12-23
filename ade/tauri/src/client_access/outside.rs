@@ -267,7 +267,7 @@ impl App {
             }
             "force_stop" => {
                 let ForceStop { id, turn } = read(params)?;
-                answered(json!({"turn": crate::ipc::force_stop_turn(app.state(), id, turn).map_err(Failure::Refused)?}))
+                answered(json!({"turn": crate::ipc::force_stop_turn(app.clone(), app.state(), id, turn).map_err(Failure::Refused)?}))
             }
             _ => Err(Failure::Refused(format!("{method} is not a method of this computer."))),
         }
