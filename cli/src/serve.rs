@@ -579,9 +579,12 @@ pub fn live(home: &Path) -> Vec<Peer> {
     peers::list(home).into_iter().filter(|peer| socket(home, peer.pid).exists()).collect()
 }
 
-/// The live session whose id starts with `prefix`, if any.
+/// The live session whose id starts with `prefix`, if any. The whole id of a live or saved session names only that one.
 pub fn find(home: &Path, prefix: &str) -> Result<Option<Peer>, String> {
     let mut matches: Vec<Peer> = live(home).into_iter().filter(|peer| peer.session.starts_with(prefix)).collect();
+    if matches.iter().any(|peer| peer.session == prefix) || home.join(".agents/sessions").join(format!("{prefix}.jsonl")).is_file() {
+        matches.retain(|peer| peer.session == prefix);
+    }
     if matches.len() > 1 {
         return Err(format!("{prefix} matches {} running sessions; use a longer id:\n{}", matches.len(), list(&matches.into_iter().map(Listed::local).collect::<Vec<_>>())));
     }
@@ -846,6 +849,13 @@ mod tests {
         assert_eq!(owned("s1"), Ok(sleepers[1].id()));
         assert_eq!(owned("s0").unwrap_err(), "Session s0 was not started by this session, so TaskStop leaves it alone.");
         assert_eq!(owned("zz").unwrap_err(), "No session zz runs here.");
+        // `agent --resume s` opens the saved session `s`, not a running one whose id goes on from it.
+        assert!(find(&home, "s").err().unwrap().starts_with("s matches 3 running sessions"));
+        let sessions = home.join(".agents/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("s.jsonl"), "").unwrap();
+        assert!(find(&home, "s").unwrap().is_none());
+        assert_eq!(find(&home, "s1").unwrap().map(|peer| peer.pid), Some(sleepers[1].id()));
         // One short of the cap leaves room: at the cap the next start is refused before anything starts.
         card(0, sleepers[0].id(), "orch1");
         assert_eq!(

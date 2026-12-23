@@ -243,7 +243,7 @@ pub fn not_running(home: &Path, to: &str) -> Option<String> {
         }
     };
     Some(format!(
-        "Session {} is saved but not running, so nothing reached it. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
+        "Session {} is saved but not running, so nothing reached it. `agent --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
         named(info),
         id = info.id
     ))
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(not_running(&home, &id), None);
         drop(session);
         let expected = format!(
-            "Session {id} \"api pagination\" is saved but not running, so nothing reached it. `agent attach {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}"
+            "Session {id} \"api pagination\" is saved but not running, so nothing reached it. `agent --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}"
         );
         for to in [&id, &id[..4], "@api pagination"] {
             assert_eq!(not_running(&home, to).as_ref(), Some(&expected), "{to}");
