@@ -106,6 +106,19 @@ for (const [name, width] of [
     expect(context).toContain(original);
     expect(context).not.toContain("Only the clone.");
     expect(context).not.toContain("Clone answer.");
+    if (name === "/clone") return;
+    const release = model.pause({ text: "Still answering." });
+    try {
+      await submit(page, "Take your time.");
+      await expect(replies(page).last()).toContainText("Still answering.");
+      await submit(page, name + " ");
+      await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("/clone");
+      await expect(panel).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(confirm).toBeVisible();
+    await panel.getByRole("button", { name: "Done" }).click();
   });
 
 test("/reload reattaches to the same PID and session after a local exec with a new generation", async ({ shared }) => {
