@@ -58,7 +58,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RECONNECT_WAIT: Duration = Duration::from_secs(3);
 
 fn dir(home: &Path) -> PathBuf {
-    home.join(".agents/serve")
+    home.join(".agents").join("serve")
 }
 
 pub fn socket(home: &Path, pid: u32) -> PathBuf {
