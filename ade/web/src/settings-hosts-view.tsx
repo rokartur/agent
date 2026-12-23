@@ -4,7 +4,7 @@
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import "./settings-page.css";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "./internationalization";
 import type { Edit } from "./linked-hosts-bindings";
@@ -18,6 +18,7 @@ import {
   ALL_HOSTS,
   changeHosts,
   checkoutScope,
+  fieldOf,
   hostProjects,
   hostScope,
   mergePages,
@@ -37,17 +38,30 @@ import { folderName } from "./settings-scope";
 
 const NOTHING: readonly HostRead[] = [];
 
+const hostQuery = ({ host, project }: Target) => ({
+  queryKey: [...HOST_SETTINGS_QUERY, host.id, project],
+  queryFn: () => linkedHostsSettings(host.id, project),
+  // A computer that is away is said to be away; the page reads it again when it is opened or changed.
+  retry: false,
+  // Other pages of this device write its settings too, and reading them asks nobody else.
+  staleTime: host.id === null ? 0 : 30_000,
+});
+
+/** What the computers of `reads` hold now, in place of the answers kept from before. */
+export function readAgain(client: QueryClient, reads: readonly HostRead[]): Promise<HostRead[]> {
+  return Promise.all(
+    reads.map(async ({ target }) => {
+      try {
+        return { target, settings: await client.fetchQuery({ ...hostQuery(target), staleTime: 0 }) };
+      } catch (failure) {
+        return { target, error: String(failure) };
+      }
+    }),
+  );
+}
+
 function useReads(targets: readonly Target[], enabled: boolean): readonly HostRead[] {
-  const queries = useQueries({
-    queries: targets.map(({ host, project }) => ({
-      queryKey: [...HOST_SETTINGS_QUERY, host.id, project],
-      queryFn: () => linkedHostsSettings(host.id, project),
-      enabled,
-      // A computer that is away is said to be away; the page reads it again when it is opened or changed.
-      retry: false,
-      staleTime: 30_000,
-    })),
-  });
+  const queries = useQueries({ queries: targets.map((target) => ({ ...hostQuery(target), enabled })) });
   if (!enabled) return NOTHING;
   return targets.map((target, at) => {
     const query = queries[at]!;
@@ -67,7 +81,7 @@ export interface HostScopes {
   readonly reads: readonly HostRead[] | null;
   readonly pages: readonly HostPage[];
   readonly outcomes: readonly HostOutcome[];
-  /** Asks the computers that did not answer once more. */
+  /** Asks this device and the computers that did not answer once more. */
   readonly again: () => void;
   readonly change: (field: HostField | null, edit: Edit) => Promise<boolean>;
 }
@@ -108,7 +122,7 @@ export function useHostScopes({
   const again = () =>
     void client.invalidateQueries({
       queryKey: HOST_SETTINGS_QUERY,
-      predicate: (query) => query.state.status === "error",
+      predicate: (query) => query.state.status === "error" || query.queryKey[HOST_SETTINGS_QUERY.length] === null,
     });
   const here = projects
     .flatMap((group) => group.checkouts)
@@ -142,9 +156,12 @@ export function useHostScopes({
     },
     async change(field, edit) {
       if (!reads) return false;
+      // A reset passes over a computer that sets nothing, so it goes by what each holds now.
+      const reset = edit.kind === "set" && edit.value === null;
+      const now = reset ? await readAgain(client, reads) : reads;
       const outcomes = await changeHosts(
-        reads,
-        field,
+        now,
+        reset && field ? fieldOf(now, field) : field,
         edit,
         ({ host, project: path }, made) => linkedHostsChangeSettings(host.id, { project: path, edit: made }),
         { missing: t("It does not have this setting."), reading: t("It has not answered yet.") },

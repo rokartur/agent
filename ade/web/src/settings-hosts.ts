@@ -130,6 +130,12 @@ export function mergePages(reads: readonly HostRead[]): HostPage[] {
   return [...pages].map(([title, { note, fields }]) => ({ title, note, fields: [...fields.values()].map(mergeField) }));
 }
 
+/** `field` as the computers of `reads` hold it: on none of them when it is gone. */
+export function fieldOf(reads: readonly HostRead[], field: HostField): HostField {
+  const found = mergePages(reads).flatMap((page) => page.fields);
+  return found.find((other) => same(other.path, field.path)) ?? { ...field, on: [] };
+}
+
 /** What each computer holds of a key, for a row that shows several: "Studio: On". */
 export function hostValues(field: HostField): { name: string; value: string; overrides: boolean }[] {
   const targets = field.on.map((entry) => entry.target);

@@ -358,9 +358,10 @@ impl hosts::App for Adapter {
         settings::read(&self.store(), project)
     }
 
-    fn change_settings(&self, change: &Change) -> Result<(), String> {
+    fn change_settings(&self, change: &Change, still: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
         {
             let mut store = self.store();
+            still()?;
             settings::apply(&mut store, change)?;
             if let settings::Edit::Set { path, .. } = &change.edit {
                 crate::settings::stop_unused_forwards(&self.app.state(), &store, path);

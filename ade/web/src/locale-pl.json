@@ -1407,6 +1407,7 @@
   "Reset thread details to default": "Przywróć domyślne szczegóły wątku",
   "Thread details": "Szczegóły wątku",
   "The same on each computer": "Tak samo na każdym komputerze",
+  "{value}, the same on each computer": "{value}, tak samo na każdym komputerze",
   "Mixed": "Różne",
   "{computer}: {value}, set for this project": "{computer}: {value}, ustawione dla tego projektu",
   "{computer}: {value}": "{computer}: {value}",

@@ -14,6 +14,7 @@ import { AgentDefaults } from "./agent-defaults";
 // report under it (settings-doctor.tsx); the window adds more through `sections` (settings-sections.ts).
 import "./settings-page.css";
 import type { Value } from "./linked-hosts-bindings";
+import { refreshOwnSettings } from "./linked-hosts-ipc";
 import type { SkillScope } from "./skill-visibility";
 import { toolSettingsView } from "./tool-settings-ipc";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -331,7 +332,7 @@ export function SettingsPage({
       setError(String(failure));
       written = false;
     }
-    await client.invalidateQueries({ queryKey: ["settings"] });
+    await refreshOwnSettings(client);
     return written;
   };
 

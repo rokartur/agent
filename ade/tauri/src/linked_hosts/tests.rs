@@ -129,8 +129,10 @@ impl App for Fake {
         settings::read(self.settings.lock().unwrap().as_ref().expect("a computer with settings"), project)
     }
 
-    fn change_settings(&self, change: &Change) -> Result<(), String> {
-        settings::apply(self.settings.lock().unwrap().as_mut().expect("a computer with settings"), change)
+    fn change_settings(&self, change: &Change, still: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let mut store = self.settings.lock().unwrap();
+        still()?;
+        settings::apply(store.as_mut().expect("a computer with settings"), change)
     }
 
     fn emit(&self, _: &str, _: Value) {}
@@ -950,6 +952,45 @@ fn the_computer_that_is_changed_refuses_what_is_over_the_links_level() {
     let read = link_for_settings(&a, &b, Access::ReadOnly);
     assert!(a.hosts.settings_of(Some(&read), None).unwrap().pages.iter().flat_map(|page| &page.fields).all(|field| field.locked));
     assert!(a.hosts.change_settings(Some(&read), &set(&["keep_awake"], json!(false))).unwrap_err().contains("reads only"));
+}
+
+#[test]
+fn a_change_whose_body_comes_after_the_right_is_gone_is_not_made() {
+    type Meanwhile = (&'static str, fn(&Computer), &'static str);
+    let ways: [Meanwhile; 5] = [
+        ("the right is taken back", |b| b.hosts.withdraw_settings(&inbound_of(b).id).unwrap(), "settings_off"),
+        ("the link is revoked", |b| b.hosts.revoke_inbound(&inbound_of(b).id).unwrap(), "revoked"),
+        ("its client is revoked", |b| b.lab().revoke(&inbound_of(b).client), "unpaired"),
+        ("linked environments go off", |b| b.hosts.enable(false).unwrap(), "links_off"),
+        (
+            "client access goes off",
+            |b| {
+                b.lab().context.access.lock().unwrap().set_enabled(false, None).unwrap();
+                b.lab().context.reconfigured();
+            },
+            "unpaired",
+        ),
+    ];
+    let server = json!({"project": null, "edit": {"kind": "add_server", "name": "docs", "target": "npx docs"}});
+    for (route, body) in [("settings-set", server), ("settings", json!({"project": null}))] {
+        for (what, meanwhile, code) in ways {
+            let world = World::new();
+            let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+            with_settings(&b);
+            let token = a.token(&link_for_settings(&a, &b, Access::Full));
+            let ask = || request("POST", &format!("/client/v1/x/links/{route}")).bearer(&token).json(body.clone());
+            let (status, answer) = b.lab().held_back(ask(), || meanwhile(&b));
+            assert_eq!(answer["error"]["code"], code, "{route}, {what}: {status} {answer}");
+            assert!(b.file("settings.json").is_empty(), "{route}, {what}: nothing was written");
+            assert!(answer["result"].is_null(), "{route}, {what}: nothing was shown");
+        }
+        let world = World::new();
+        let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+        with_settings(&b);
+        let token = a.token(&link_for_settings(&a, &b, Access::Full));
+        let (status, _) = b.lab().held_back(request("POST", &format!("/client/v1/x/links/{route}")).bearer(&token).json(body.clone()), || ());
+        assert_eq!(status, 200, "{route}: a slow body alone changes nothing");
+    }
 }
 
 #[test]

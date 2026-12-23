@@ -117,6 +117,7 @@ import {
 } from "./layout";
 import { useBackgroundSpeech, type ReaderState } from "./turn-announcements";
 import { useSessionNotifications } from "./session-notifications";
+import { refreshOwnSettings } from "./linked-hosts-ipc";
 import { onEveryRecord } from "./live";
 import { label, matches, useKeys, type CommandId, type Stroke } from "./keys";
 import { platformContext, useKeyContextValues } from "./keys-context";
@@ -378,7 +379,7 @@ export function WorkspacePage() {
   }, [client]);
   // A linked computer changed this one's settings (`linked_hosts::SETTINGS`).
   useEffect(() => {
-    const unlisten = listen("settings-changed", () => void client.invalidateQueries({ queryKey: ["settings"] }));
+    const unlisten = listen("settings-changed", () => void refreshOwnSettings(client));
     return () => void unlisten.then((stop) => stop());
   }, [client]);
   const feed = useQuery({ queryKey: ["activity"], queryFn: activity });

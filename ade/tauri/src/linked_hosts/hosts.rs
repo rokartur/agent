@@ -65,8 +65,9 @@ pub trait App: Send + Sync + 'static {
     fn tell(&self, session: &str, text: &str) -> Result<(), String>;
     /// This computer's settings as a linked one may read them, before its access limits them.
     fn settings(&self, project: Option<&str>) -> Result<HostSettings, String>;
-    /// Makes a change to them, once `settings::allowed` let it through.
-    fn change_settings(&self, change: &Change) -> Result<(), String>;
+    /// Makes a change to them, once `settings::allowed` let it through. `still` is asked while the settings are locked,
+    /// just before the write: on an error nothing is written.
+    fn change_settings(&self, change: &Change, still: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String>;
     /// The settings' view changed, or a request or a followed session did: `what` is the window event.
     fn emit(&self, what: &str, payload: Value);
 }
@@ -760,7 +761,7 @@ impl Hosts {
             Some(id) => self.call(id, settings::CHANGE, serde_json::to_value(change).map_err(|error| error.to_string())?).map(drop),
             None => {
                 settings::allowed(Access::Full, change).map_err(|refused| refused.message)?;
-                self.app()?.change_settings(change)
+                self.app()?.change_settings(change, &mut || Ok(()))
             }
         }
     }

@@ -129,7 +129,13 @@ pub fn allowed(access: Access, change: &Change) -> Result<(), Refusal> {
         Edit::AddServer { .. } | Edit::RemoveServer { .. } => (servers.as_slice(), None),
     };
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
-    let needs = needs(&path).filter(|_| path != ["mcp_servers"] || value.is_none()).ok_or_else(|| refusal("settings_key", "This setting cannot be changed from another computer."))?;
+    // A list or a map comes as its own edit or as typed text, which is checked entry by entry; whole it can only go back.
+    let whole = |value: &&Value| match path[..] {
+        ["mcp_servers"] => true,
+        ["env" | "defaultProjectScripts"] => !value.is_null(),
+        _ => false,
+    };
+    let needs = needs(&path).filter(|_| value.filter(whole).is_none()).ok_or_else(|| refusal("settings_key", "This setting cannot be changed from another computer."))?;
     if let Some(name) = secret_in(change) {
         return Err(refusal(
             "settings_secret",
@@ -159,7 +165,7 @@ pub fn allowed(access: Access, change: &Change) -> Result<(), Refusal> {
 /// What in `change` looks like a secret in clear text, by its name or as "This value". A mask and a reference to a
 /// secret store are not one.
 fn secret_in(change: &Change) -> Option<String> {
-    let shown = |text: &str| (redact(text) != text).then(|| "This value".to_string());
+    let shown = |text: &str| (masked(text) != text).then(|| "This value".to_string());
     match &change.edit {
         Edit::Type { path, typed } if path == &["env"] => typed.split(',').find_map(|item| {
             let (key, value) = item.split_once('=')?;
@@ -174,6 +180,83 @@ fn secret_in(change: &Change) -> Option<String> {
     }
 }
 
+/// `text` with what looks like a secret masked: what the log leaves out, and in a command or a URL the value of any
+/// variable, flag or parameter with a word for a secret in its name (`STRIPE_KEY=…`, `--key …`, `?key=…`). A reference
+/// to a variable or to a secret store is not one.
+fn masked(text: &str) -> String {
+    let text = redact(text);
+    let bytes = text.as_bytes();
+    let word = |at: usize| bytes.get(at).is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    let mut clean = String::new();
+    let (mut kept, mut at) = (0, 0);
+    while at < bytes.len() {
+        let start = at;
+        while word(at) {
+            at += 1;
+        }
+        let flag = bytes[start] == b'-';
+        let given = match bytes.get(at) {
+            Some(b'=') => true,
+            Some(b' ') => flag,
+            _ => false,
+        };
+        if at == start || !given || !names_secret(&text[start..at]) {
+            at = at.max(start + 1);
+            continue;
+        }
+        let spaced = bytes[at] == b' ';
+        at += 1;
+        // A quote may be escaped, in a script kept as JSON.
+        let mut from = at;
+        while matches!(bytes.get(from), Some(b'\\')) {
+            from += 1;
+        }
+        let end = match bytes.get(from) {
+            Some(quote @ (b'"' | b'\'')) => {
+                from += 1;
+                text[from..].find(char::from(*quote))
+            }
+            _ => text[from..].find(|c: char| c.is_whitespace() || "\"'\\&;|,)#".contains(c)),
+        };
+        let value = text[from..end.map_or(text.len(), |end| from + end)].trim_end_matches('\\');
+        if value.is_empty() || (spaced && value.starts_with('-')) || ["$", SECRET, "keychain:", "op://"].iter().any(|known| value.starts_with(known)) {
+            continue;
+        }
+        clean.push_str(&text[kept..from]);
+        clean.push_str(SECRET);
+        kept = from + value.len();
+        at = kept;
+    }
+    clean.push_str(&text[kept..]);
+    clean
+}
+
+fn names_secret(name: &str) -> bool {
+    const WORDS: [&str; 11] = ["key", "apikey", "token", "secret", "password", "passwd", "pwd", "credential", "credentials", "auth", "cookie"];
+    name.split(['-', '_']).any(|part| WORDS.iter().any(|word| part.eq_ignore_ascii_case(word)))
+}
+
+/// Where an MCP server is, without the rest: a URL's path and query and a command's arguments often hold a key, and a
+/// program's folder is this computer's own.
+fn place(target: &str) -> String {
+    if target.starts_with("http://") || target.starts_with("https://") {
+        return tauri::Url::parse(target).map_or_else(|_| "…".into(), |url| url.origin().ascii_serialization());
+    }
+    let (program, arguments) = target.split_once(char::is_whitespace).unwrap_or((target, ""));
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    if arguments.is_empty() { name.into() } else { format!("{name} …") }
+}
+
+/// The same text in every string of `value`, changed by `change`.
+fn each_text(value: &mut Value, change: &impl Fn(&str) -> String) {
+    match value {
+        Value::String(text) => *text = change(text),
+        Value::Array(items) => items.iter_mut().for_each(|item| each_text(item, change)),
+        Value::Object(entries) => entries.values_mut().for_each(|entry| each_text(entry, change)),
+        _ => {}
+    }
+}
+
 /// Before a change leaves this computer: a secret is not sent at all, so the other one never has to refuse it.
 pub fn sendable(change: &Change) -> Result<(), String> {
     match allowed(Access::Full, change) {
@@ -182,13 +265,22 @@ pub fn sendable(change: &Change) -> Result<(), String> {
     }
 }
 
-/// The keys of the closed list with their values in `project`, or on this computer, unlimited by any link.
+/// The keys of the closed list with their values in `project`, or on this computer, as a link with full access sees
+/// them: what looks like a secret in a text is masked, and an MCP server is named by its `place`.
 pub fn read(store: &Store, project: Option<&str>) -> Result<HostSettings, String> {
     known(store, project)?;
-    let view = page::view(store, project);
+    let mut view = page::view(store, project);
+    for server in &mut view.mcp_servers {
+        server.target = place(&server.target);
+    }
     let mut pages = view.pages;
     for page in &mut pages {
         page.fields.retain(|field| needs(&field.path.iter().map(String::as_str).collect::<Vec<_>>()).is_some());
+        for field in page.fields.iter_mut().filter(|field| matches!(field.kind, FieldKind::Text)) {
+            each_text(&mut field.value, &masked);
+            field.own = masked(&field.own);
+            field.marker = masked(&field.marker);
+        }
     }
     pages.retain(|page| !page.fields.is_empty());
     if project.is_none() {
@@ -252,8 +344,19 @@ fn modes(store: &Store) -> Vec<SettingField> {
 }
 
 /// `settings` for a link of `access`: what it may not change is locked and says why, and a mode looser than the
-/// link's is not offered. A lock of the policy keeps its own reason.
+/// link's is not offered. A lock of the policy keeps its own reason. Below full access an MCP server has only its name,
+/// and of a script only that it is set.
 pub fn limited(mut settings: HostSettings, access: Access) -> HostSettings {
+    if access != Access::Full {
+        settings.mcp_servers.iter_mut().for_each(|server| server.target.clear());
+        let hidden = |text: &str| if text.is_empty() { String::new() } else { SECRET.to_string() };
+        for field in settings.pages.iter_mut().flat_map(|page| &mut page.fields) {
+            if matches!(field.path.iter().map(String::as_str).collect::<Vec<_>>()[..], ["scripts", _] | ["defaultProjectScripts"]) {
+                each_text(&mut field.value, &hidden);
+                field.own = hidden(&field.own);
+            }
+        }
+    }
     for field in settings.pages.iter_mut().flat_map(|page| &mut page.fields).filter(|field| !field.locked) {
         let path: Vec<&str> = field.path.iter().map(String::as_str).collect();
         let reason = match needs(&path) {
@@ -423,6 +526,74 @@ mod tests {
             assert_eq!(sendable(&typed(&["env"], text)), Ok(()), "{text}");
         }
         assert_eq!(sendable(&typed(&["env"], "MODE=x")), Ok(()), "what the level says is the other computer's to say");
+    }
+
+    #[test]
+    fn a_secret_is_refused_however_the_change_is_spelled() {
+        for (path, value) in [
+            (&["env"][..], json!({"DB_AUTH": "hunter2"})),
+            (&["env"], json!({"API_TOKEN": "[secret]"})),
+            (&["env"], json!({"BAD NAME": "x"})),
+            (&["defaultProjectScripts"], json!([{"name": "Build", "command": "make"}])),
+        ] {
+            assert_eq!(code(Access::Full, &set(path, value.clone())), "settings_key", "{path:?} {value}");
+            assert_eq!(code(Access::Full, &set(path, Value::Null)), "", "{path:?} can go back");
+        }
+        for text in ["STRIPE_KEY=9f8e7d make", "deploy --key 3f9c1e7a55aa", "deploy --api-key='two words'", "curl https://example.invalid/?key=3f9c1e7a55aa"] {
+            assert_eq!(code(Access::Full, &typed(&["scripts", "setup"], text)), "settings_secret", "{text}");
+        }
+        for text in ["git log --author me", "STRIPE_KEY=$STRIPE_KEY make", "make KEYBOARD=us", "deploy --key"] {
+            assert_eq!(code(Access::Full, &typed(&["scripts", "setup"], text)), "", "{text}");
+        }
+    }
+
+    #[test]
+    fn a_program_and_its_arguments_do_not_show_and_a_script_shows_only_to_full_access() {
+        let (home, mut store) = store();
+        store
+            .set_key(
+                None,
+                &["mcp_servers"],
+                Some(json!([
+                    {"type": "http", "name": "docs", "url": "https://mcp.example.com:8443/api/mcp/s/N2Y4ZjQ0YTktMWI3/mcp?key=3f9c1e7a55aa", "headers": []},
+                    {"name": "pg", "command": "/opt/tools/pg-mcp", "args": ["--key", "3f9c1e7a55aa", "--conn-string", "abc123"], "env": []},
+                ])),
+            )
+            .unwrap();
+        store.set_key(None, &["scripts", "setup"], Some(json!("STRIPE_KEY=9f8e7d make"))).unwrap();
+        store.set_key(None, &["defaultProjectScripts"], Some(json!([{"name": "Deploy", "command": "deploy --key 9f8e7d"}]))).unwrap();
+        let full = limited(read(&store, None).unwrap(), Access::Full);
+        assert_eq!(full.mcp_servers.iter().map(|server| server.target.as_str()).collect::<Vec<_>>(), ["https://mcp.example.com:8443", "pg-mcp …"]);
+        assert_eq!(find(&full, &["scripts", "setup"]).unwrap().own, "STRIPE_KEY=[secret] make");
+        for access in [Access::ReadOnly, Access::Ask, Access::AcceptEdits, Access::Auto] {
+            let shown = limited(read(&store, None).unwrap(), access);
+            assert_eq!(shown.mcp_servers.iter().map(|server| (server.name.as_str(), server.target.as_str())).collect::<Vec<_>>(), [("docs", ""), ("pg", "")]);
+            for path in [&["scripts", "setup"][..], &["defaultProjectScripts"]] {
+                let script = find(&shown, path).unwrap();
+                assert_eq!((script.own.as_str(), &script.value), (SECRET, &json!(SECRET)), "{path:?}: that it is set, and no more");
+            }
+            let unset = find(&shown, &["scripts", "cleanup"]).unwrap();
+            assert_eq!((unset.own.as_str(), &unset.value), ("", &json!("")));
+        }
+        for access in [Access::ReadOnly, Access::Auto, Access::Full] {
+            let text = serde_json::to_string(&limited(read(&store, None).unwrap(), access)).unwrap();
+            for secret in ["3f9c1e7a55aa", "N2Y4ZjQ0YTktMWI3", "abc123", "9f8e7d", "/opt/tools"] {
+                assert!(!text.contains(secret), "{access:?} shows {secret}: {text}");
+            }
+        }
+        // What a project takes from the computer comes with its marker, which names the value.
+        let project = home.path().join("app").display().to_string();
+        std::fs::create_dir_all(&project).unwrap();
+        ade_core::projects::add(&mut store, &project).unwrap();
+        for (access, script) in [(Access::Auto, "make"), (Access::Full, "9f8e7d")] {
+            let text = serde_json::to_string(&limited(read(&store, Some(&project)).unwrap(), access)).unwrap();
+            assert!(!text.contains(script), "{access:?}: {text}");
+        }
+        // A locked script is hidden as well.
+        store.policy = ade_core::policy::parse(json!({"schemaVersion": 1, "organization": "Orchard", "settings": {"scripts": {"value": {"setup": "make orchard"}, "locked": true}}})).unwrap();
+        assert!(!serde_json::to_string(&limited(read(&store, None).unwrap(), Access::Auto)).unwrap().contains("make orchard"));
+        let server = Change { project: None, edit: Edit::AddServer { name: "docs".into(), target: "https://mcp.example.com/mcp?key=3f9c1e7a55aa".into() } };
+        assert_eq!(code(Access::Full, &server), "settings_secret");
     }
 
     fn store() -> (tempfile::TempDir, Store) {

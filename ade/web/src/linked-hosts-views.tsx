@@ -657,23 +657,13 @@ export function InviteForm({
           onChange={(pr) => onDraft({ ...draft, pr })}
         />
       </label>
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-1"
-          aria-describedby="invite-settings"
-          checked={draft.settings}
-          disabled={busy}
-          onChange={(event) => onDraft({ ...draft, settings: event.target.checked })}
-        />
-        <span className="grid">
-          <span>May change this computer's settings</span>
-          <span id="invite-settings" className="text-secondary">
-            From its own Settings, no further than the access above. Only full access may change environment variables,
-            scripts and MCP servers. Programs and secrets are never changed or shown.
-          </span>
-        </span>
-      </label>
+      <Checkbox
+        label="May change this computer's settings"
+        description="From its own Settings, no further than the access above. Only full access may see or change scripts, and change environment variables and MCP servers. What looks like a secret is masked, but keep secrets out of scripts."
+        checked={draft.settings}
+        disabled={busy}
+        onCheckedChange={(settings) => onDraft({ ...draft, settings })}
+      />
       <p className="text-sm text-secondary">
         The code links one computer, once, within five minutes. The link appears under Authorized clients in Client
         access, where you can revoke it too.

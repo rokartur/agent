@@ -65,6 +65,11 @@ fn not_found() -> Response {
     Response::error(404, "not_found", "There is nothing at this address.")
 }
 
+/// Off here, or kept off by the policy: nothing is read, and the other computer hears why, to say so.
+fn links_off() -> Response {
+    Response::error(404, "links_off", "Linked environments are off on this computer.")
+}
+
 fn not_allowed(allow: &'static str) -> Outcome {
     answer(Response::error(405, "method_not_allowed", "This address does not take that kind of request.").with("Allow", allow))
 }
@@ -268,9 +273,8 @@ impl Routes for Links {
     }
 
     fn handle(&self, gate: &Gate<'_>, head: &mut Head, body: &mut dyn Read) -> Outcome {
-        // Off here, or kept off by the policy: nothing is read, and the other computer hears why, to say so.
         if self.hosts.active().is_err() {
-            return answer(Response::error(404, "links_off", "Linked environments are off on this computer."));
+            return answer(links_off());
         }
         let name = head.path.strip_prefix(BASE).unwrap_or_default().to_string();
         match (head.method.as_str(), name.as_str()) {
@@ -429,13 +433,24 @@ impl Links {
             settings::READ => result(self.settings(&inbound).cloned().and_then(|app| {
                 let asked: Settings = read(head, body, MAX_SMALL)?;
                 let shown = app.settings(asked.project.as_deref()).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))?;
+                let inbound = self.still(gate, &client, &inbound.id)?;
                 serde_json::to_value(settings::limited(shown, inbound.access)).map_err(|error| Response::error(500, "failed", &error.to_string()))
             })),
             settings::CHANGE => result(self.settings(&inbound).cloned().and_then(|app| {
                 let change: Change = read(head, body, MAX_BODY)?;
-                settings::allowed(inbound.access, &change).map_err(|refused| forbidden(refused.code, &refused.message))?;
-                app.change_settings(&change).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))?;
-                Ok(json!({}))
+                let mut refused = None;
+                let mut still = || {
+                    let allowed = self.still(gate, &client, &inbound.id).and_then(|inbound| settings::allowed(inbound.access, &change).map_err(|refused| forbidden(refused.code, &refused.message)));
+                    allowed.map_err(|response| {
+                        refused = Some(response);
+                        String::new()
+                    })
+                };
+                let made = app.change_settings(&change, &mut still);
+                if let Some(refused) = refused {
+                    return Err(refused);
+                }
+                made.map(|()| json!({})).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))
             })),
             "connect" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.connect(gate, &inbound))),
             "back" => result(read::<Back>(head, body, MAX_SMALL).and_then(|back| self.back(gate, &inbound, back))),
@@ -691,6 +706,18 @@ impl Links {
             return Err(forbidden("settings_off", &format!("{} does not let this computer change its settings. Its owner can allow it with a new pairing code.", self.hosts.name())));
         }
         self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))
+    }
+
+    /// The link `id` as it is now, if it still has the right to this computer's settings. A body can take as long as its
+    /// sender likes, and the owner may have taken the right, the link or either switch back since its head was let in.
+    fn still(&self, gate: &Gate<'_>, client: &Client, id: &str) -> Result<Inbound, Response> {
+        if self.hosts.active().is_err() {
+            return Err(links_off());
+        }
+        let inbound = self.hosts.inbound_by_id(id).ok_or_else(|| unauthorized(&self.hosts.ended_reason(id).unwrap_or_default()))?;
+        gate.require(client, Scope::Read)?;
+        self.settings(&inbound)?;
+        Ok(inbound)
     }
 
     fn connect(&self, gate: &Gate<'_>, inbound: &Inbound) -> Result<Value, Response> {

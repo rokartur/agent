@@ -19,7 +19,7 @@ import { msg, useTranslation } from "./internationalization";
 import { PanelText } from "./panel-text";
 import type { SettingField, SettingsView } from "./ipc";
 import { hostValues, type HostField } from "./settings-hosts";
-import { fieldInheritance, type FieldInheritance } from "./settings-inheritance";
+import { displayValue, fieldInheritance, type FieldInheritance } from "./settings-inheritance";
 import { AdvancedSettings, SettingResetButton, SettingsGroup, SettingsRow } from "./settings-layout";
 import { SettingInheritance } from "./settings-scope";
 import { fieldAnchor, isAdvancedField, isReplacedField } from "./settings-sections";
@@ -245,7 +245,11 @@ function GeneratedRow({
 function HostStatus({ field }: { field: HostField }) {
   const t = useTranslation();
   const values = hostValues(field);
-  if (!field.mixed && !values.some((entry) => entry.overrides)) return <>{t("The same on each computer")}</>;
+  if (!field.mixed && !values.some((entry) => entry.overrides)) {
+    // A text field shows only what the scope itself sets, and not even that when one of the computers does not.
+    const value = field.kind === "text" && !field.own ? displayValue(field) : "";
+    return <>{value ? t("{value}, the same on each computer", { value }) : t("The same on each computer")}</>;
+  }
   return (
     <span className="settings-hosts-values">
       {field.mixed && <strong>{t("Mixed")}</strong>}

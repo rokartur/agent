@@ -10,6 +10,7 @@ import {
   InboundRow,
   InvitationCode,
   InvitationRow,
+  InviteForm,
   LinkForm,
   LinkRow,
   LinkSeveralForm,
@@ -258,6 +259,25 @@ describe("a computer linked to this one, and an invitation", () => {
 });
 
 describe("linking", () => {
+  test("an invitation gives the right to change settings only when its box is checked", () => {
+    const invite = (settings: boolean, busy = false) =>
+      html(
+        <InviteForm
+          view={linked()}
+          draft={{ label: "", access: "ask", pr: "off", settings }}
+          busy={busy}
+          error=""
+          onDraft={noop}
+          onSubmit={noop}
+          onCancel={noop}
+        />,
+      );
+    expect(roleTag(invite(false), "checkbox")).toContain('aria-checked="false"');
+    expect(roleTag(invite(true), "checkbox")).toContain('aria-checked="true"');
+    expect(unusable(roleTag(invite(false, true), "checkbox"))).toBe(true);
+    expect(text(invite(false))).toContain("Only full access may see or change scripts");
+  });
+
   const draft = (over: Partial<LinkDraft> = {}): LinkDraft => ({
     address: "",
     code: "",

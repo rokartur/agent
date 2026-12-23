@@ -463,7 +463,7 @@ The page names each computer that a change did not reach, and why. A computer th
 
 The level of the link holds for settings too. A read-only link changes none. Environment variables, setup and cleanup scripts, project scripts, files shared with worktrees and MCP servers need full access, as does letting agents use the browser or opening the preview tunnel. An agent cannot be set to start in a looser permission mode than the link has. The computer that is changed checks all of this, and its organization's policy wins.
 
-Program paths, launch arguments, an agent's own environment and folders are changed only on the computer itself. Secrets are neither shown nor sent: you see that one is set, and can name where that computer keeps it with `keychain:<service>` or `op://vault/item/field`.
+Program paths, launch arguments, an agent's own environment and folders are changed only on the computer itself. The value of an environment variable is not shown: you see that it is set, and can name where that computer keeps it with `keychain:<service>` or `op://vault/item/field`. An MCP server shows its name, and with full access its host or program, but not the rest of its address or its arguments. Scripts show only with full access; a lower one shows that a script is set. Agent masks what looks like a secret in a script and does not send it, but it cannot recognize every secret, so keep them out of scripts.
 
 The language and whether the thread details card shows belong to the window, so no other computer changes them. Agent moves your earlier choices there once, out of `settings.json`.
 

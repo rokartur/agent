@@ -75,7 +75,12 @@ test("CFG-04 CFG-06: a change is made on every linked computer that takes it, an
 }) => {
   test.setTimeout(240_000);
   const own = computer({ keep_awake: true });
-  const studio = computer({ keep_awake: false, env: { TEST_TOKEN: "isolated-test-value" } });
+  const studio = computer({
+    keep_awake: false,
+    env: { TEST_TOKEN: "isolated-test-value" },
+    scripts: { setup: "isolated-setup --verbose" },
+    mcp_servers: [{ type: "http", name: "docs", url: "https://example.invalid/isolated-path/mcp", headers: [] }],
+  });
   const attic = computer({ keep_awake: true, hibernate_minutes: 45 });
   const a = await launch(own.home);
   const b = await launch(studio.home);
@@ -146,6 +151,13 @@ test("CFG-04 CFG-06: a change is made on every linked computer that takes it, an
   await expect(settings.getByLabel("Env", { exact: true })).toHaveValue("TEST_TOKEN=[secret]");
   await expect(settings.getByLabel("Env", { exact: true })).toBeDisabled();
   expect(await a.page.content()).not.toContain("isolated-test-value");
+  await settings.getByRole("button", { name: "Scripts", exact: true }).click();
+  await expect(settings.getByLabel("Setup", { exact: true })).toHaveValue("[secret]");
+  await settings.getByRole("button", { name: "MCP servers", exact: true }).click();
+  await expect(settings.getByRole("listitem", { name: "docs", exact: true })).toBeVisible();
+  const told = JSON.stringify(await call(a.page, "linked_hosts_settings", { id, project: null }));
+  expect(told).toContain("docs");
+  expect(told).not.toMatch(/isolated-(test-value|setup|path)/);
   const change = (path: string[], value: unknown) =>
     refused(a.page, "linked_hosts_change_settings", {
       id,
@@ -173,12 +185,47 @@ test("CFG-04 CFG-06: a change is made on every linked computer that takes it, an
   for (const app of [a, b, c]) await app.quit();
 });
 
+test("CFG-04: a value set on this device is there when every computer is shown, and its reset takes it away", async ({
+  launch,
+}) => {
+  test.setTimeout(180_000);
+  const own = computer({});
+  const studio = computer({ hibernate_minutes: 90 });
+  const a = await launch(own.home);
+  const b = await launch(studio.home);
+  await link(a.page, b.page, "Studio", "auto");
+  const settings = await openSettings(a.page);
+  const scope = settings.getByRole("combobox", { name: "Scope", exact: true });
+  // Read once beside Studio's before it changes.
+  await scope.selectOption({ label: "All computers" });
+  const minutes = settings.getByLabel("Hibernate minutes", { exact: true });
+  await expect(minutes).toHaveAccessibleDescription(/Mixed.*This device: 120.*Studio: 90/);
+  await scope.selectOption({ label: "This device" });
+  await expect(minutes).toHaveAttribute("placeholder", "120");
+  await minutes.fill("45");
+  await minutes.press("Enter");
+  await expect.poll(() => stored(own.home).hibernate_minutes).toBe(45);
+  await scope.selectOption({ label: "All computers" });
+  await expect(minutes).toHaveAccessibleDescription(/Mixed.*This device: 45.*Studio: 90/);
+  await settings
+    .locator("#setting-hibernate_minutes")
+    .getByRole("button", { name: "Reset to default", exact: true })
+    .click();
+  await expect(settings.getByRole("status").filter({ hasText: "Saved on" })).toHaveText(
+    "Saved on This device, Studio.",
+  );
+  for (const { home } of [own, studio]) expect(stored(home)).not.toHaveProperty("hibernate_minutes");
+  await expect(minutes).toHaveAccessibleDescription("The same on each computer");
+  await a.quit();
+  await b.quit();
+});
+
 test("CFG-04: a project's value is saved for its checkouts alone, is marked as an override and can be reset", async ({
   launch,
 }) => {
   test.setTimeout(180_000);
-  const own = computer({ keep_awake: true });
-  const studio = computer({ keep_awake: true });
+  const own = computer({ keep_awake: true, worktree: { branchPrefix: "team/" } });
+  const studio = computer({ keep_awake: true, worktree: { branchPrefix: "team/" } });
   const a = await launch(own.home);
   const b = await launch(studio.home);
   await link(a.page, b.page, "Studio", "auto");
@@ -197,6 +244,13 @@ test("CFG-04: a project's value is saved for its checkouts alone, is marked as a
   await expect(awake).toHaveAttribute("aria-checked", "false");
   await expect(awake).toHaveAccessibleDescription(/This device: Off, set for this project.*Studio: Off, set for this/);
   expect(global(), "neither computer's own settings.json changed").toEqual(before);
+
+  // The project sets no prefix of its own, so its field is empty and the row names the one in effect.
+  await settings.getByRole("button", { name: "Worktree", exact: true }).click();
+  const prefix = settings.getByLabel("Branch prefix", { exact: true });
+  await expect(prefix).toHaveValue("");
+  await expect(prefix).toHaveAccessibleDescription("team/, the same on each computer");
+  await settings.getByRole("button", { name: "General", exact: true }).click();
 
   // One checkout goes back to its computer's value, and the two then differ.
   await scope.selectOption({ label: "orchard on Studio" });

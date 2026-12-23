@@ -5,7 +5,7 @@
 // shown as text, never as markup.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type {
   Access,
@@ -68,6 +68,9 @@ export { LINK_REQUEST_EVENT };
 
 export const LINKED_HOSTS_QUERY = ["linked-hosts"] as const;
 export const HOST_SETTINGS_QUERY = ["host-settings"] as const;
+/** This device's settings changed: its own pages read them again, and so does what stands beside other computers'. */
+export const refreshOwnSettings = (client: QueryClient) =>
+  Promise.all([["settings"], [...HOST_SETTINGS_QUERY, null]].map((queryKey) => client.invalidateQueries({ queryKey })));
 export const linkRequestsQuery = (session: string | null) => ["linked-hosts", "requests", session ?? ""] as const;
 export const linkedRecordsQuery = (link: string, session: string) =>
   ["linked-hosts", "records", link, session] as const;
