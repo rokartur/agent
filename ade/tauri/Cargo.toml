@@ -76,8 +76,8 @@ x11rb = { version = "0.14", default-features = false, features = ["xinput"] }
 tauri-plugin-notification = "=3.0.0-alpha.3"
 
 [target.'cfg(windows)'.dependencies]
-# Toasts, the name Windows shows on them, which window is in front, and the folder chooser; both already in the tree through tauri and ade-core.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+# Toasts, whether one is on screen, the name Windows shows on them, which window is in front, and the folder chooser; both already in the tree through tauri and ade-core.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.101"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 

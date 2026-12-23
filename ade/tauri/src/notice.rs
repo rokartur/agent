@@ -70,7 +70,7 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
-    use std::sync::{Mutex, mpsc};
+    use std::sync::{LazyLock, Mutex, mpsc};
     use std::time::Duration;
 
     use tauri::{AppHandle, Manager as _};
@@ -78,9 +78,11 @@ mod imp {
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, SPI_GETMESSAGEDURATION, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT};
-    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{CUIAutomation, HWINEVENTHOOK, IUIAutomation, SetWinEventHook, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_NamePropertyId};
+    use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, FindWindowExW, SPI_GETMESSAGEDURATION, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT};
+    use windows::core::{HSTRING, w};
 
     static SHOWN: Mutex<BTreeMap<String, (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
 
@@ -111,7 +113,7 @@ mod imp {
         let (handle, target) = (app.clone(), key.clone());
         let toast = post(id, &xml, move || super::clicked(&handle, &target)).map_err(|error| error.to_string())?;
         if !away {
-            leave(app, toast.clone());
+            leave(app, title, toast.clone());
         }
         let old = SHOWN.lock().unwrap().insert(key, toast);
         hide(old);
@@ -135,25 +137,73 @@ mod imp {
         Ok((notifier, toast))
     }
 
-    /// Takes a toast that needs no answer off the screen when Windows does not. After one click on the text of a toast that
-    /// stays, Windows 24H2 leaves those of every program there, and `ExpirationTime` does not help.
-    fn leave(app: &AppHandle, (notifier, toast): (ToastNotifier, ToastNotification)) {
-        let app = app.clone();
-        let (left, waits) = mpsc::channel();
-        let _ = toast.Dismissed(&TypedEventHandler::new(move |_, _| {
-            let _ = left.send(());
-            Ok(())
-        }));
-        // The user can ask Windows for longer than its five seconds. Twice that lets it do so itself.
-        let mut seconds = 5u32;
-        // SAFETY: SPI_GETMESSAGEDURATION writes one u32 to the pointer.
-        let _ = unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, Some((&raw mut seconds).cast()), Default::default()) };
+    /// A toast that needs no answer, its title, and what hears that it left the screen.
+    struct Leaving {
+        app: AppHandle,
+        title: String,
+        toast: (ToastNotifier, ToastNotification),
+        left: mpsc::Receiver<()>,
+    }
+
+    /// Windows shows one toast at a time and the others after it, so each has its time once those before it have left. One it
+    /// holds back for Do not disturb or a full-screen app counts as left at once and stays in the notification center.
+    static LEAVING: LazyLock<mpsc::Sender<Leaving>> = LazyLock::new(|| {
+        let (sender, toasts) = mpsc::channel::<Leaving>();
+        let later = sender.clone();
         std::thread::spawn(move || {
-            if waits.recv_timeout(Duration::from_secs(2 * u64::from(seconds))) == Err(mpsc::RecvTimeoutError::Timeout) {
-                // Windows refuses a call from this thread about a toast the main one made.
-                let _ = app.run_on_main_thread(|| hide([(notifier, toast)]));
+            // SAFETY: this thread's first call to COM, which `on_screen` needs.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            for leaving in toasts {
+                // The user can ask Windows for longer than its five seconds. Twice that lets it do so itself.
+                let mut seconds = 5u32;
+                // SAFETY: SPI_GETMESSAGEDURATION writes one u32 to the pointer.
+                let _ = unsafe { SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, Some((&raw mut seconds).cast()), Default::default()) };
+                if leaving.left.recv_timeout(Duration::from_secs(2 * u64::from(seconds))) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    continue;
+                }
+                if on_screen(&leaving.title).unwrap_or(false) {
+                    let Leaving { app, toast, .. } = leaving;
+                    // Windows refuses a call from this thread about a toast the main one made.
+                    let _ = app.run_on_main_thread(|| hide([toast]));
+                } else {
+                    let _ = later.send(leaving);
+                }
             }
         });
+        sender
+    });
+
+    /// Takes a toast that needs no answer off the screen when Windows does not. After one click on the text of a toast that
+    /// stays, Windows 24H2 leaves those of every program there, and `ExpirationTime` does not help.
+    fn leave(app: &AppHandle, title: &str, toast: (ToastNotifier, ToastNotification)) {
+        let (sender, left) = mpsc::channel();
+        let _ = toast.1.Dismissed(&TypedEventHandler::new(move |_, _| {
+            let _ = sender.send(());
+            Ok(())
+        }));
+        let _ = LEAVING.send(Leaving { app: app.clone(), title: super::shown(title), toast, left });
+    }
+
+    /// Whether a toast with this title is on the screen. One can still wait behind another program's, and to hide it then
+    /// loses it: that takes it out of the notification center too. The parts of the shell's window have the same ids in
+    /// every language.
+    fn on_screen(title: &str) -> windows::core::Result<bool> {
+        // SAFETY: the thread has joined COM, and every argument is a live local.
+        unsafe {
+            let ui: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let toast = ui.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("NormalToastView"))?;
+            let title = ui.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(title))?;
+            let mut window = None;
+            // The desktop's own list leaves this window out.
+            while let Ok(next) = FindWindowExW(None, window, w!("Windows.UI.Core.CoreWindow"), None) {
+                window = Some(next);
+                let on_it = ui.ElementFromHandle(next).and_then(|shell| shell.FindFirst(TreeScope_Descendants, &toast)).and_then(|toast| toast.FindFirst(TreeScope_Descendants, &title));
+                if on_it.is_ok() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
     }
 
     /// Takes toasts off the screen. Not under the lock of `SHOWN`: a call to the system can let `came_back` in meanwhile.
@@ -176,12 +226,18 @@ mod imp {
     }
 }
 
+/// `text` as a toast shows it: XML takes no control character.
+#[cfg(any(windows, test))]
+fn shown(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}')).collect()
+}
+
 /// A silent toast. With a `button` it stays on screen until it is answered, which Windows allows only one that has some.
 #[cfg(any(windows, test))]
 fn toast_xml(title: &str, body: &str, button: Option<&str>) -> String {
     let text = |raw: &str| -> String {
-        raw.chars()
-            .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+        shown(raw)
+            .chars()
             .map(|c| match c {
                 '"' => "&quot;".into(),
                 '&' => "&amp;".into(),
