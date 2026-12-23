@@ -373,11 +373,25 @@ A forwarded port cannot ask for a password or a code. For such a host it works w
 
 ## Pair another device
 
-Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
+Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route. On a network you trust you can turn on network access instead.
 
 Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
 
 **Change pull requests and issues** lets the device file, edit, comment on, close and merge on the repository's host, as you. Without it the device only reads them. A device you paired before this permission existed does not have it, so pair it again to add it.
+
+### Reach this computer over your local network
+
+With client access on, turn on **Network access** and read what it opens. Agent then listens on this computer's address on your network as well, for example `http://192.168.1.20:41234`. Choose that address in **Create link** and scan the QR code with a device on the same network.
+
+The connection is plain HTTP. Others on the network can read your sessions and copy the key that keeps the device paired, so use this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.
+
+- Turning it on or off restarts the listener and disconnects the devices that are connected. Turning client access off turns network access off too.
+- Agent opens the port only on the networks you allowed. When this computer joins another one, the port stays closed there until you choose **Allow this network**.
+- It never listens on a public address, and on macOS and Linux not on a VPN or your tailnet either. On Windows, check the name beside each address before you allow it.
+- A device paired this way connects over the local network only. If your router gives this computer another address, pair the device again, or reserve an address for this computer in the router.
+- Terminals, other apps (MCP) and linked computers do not work over it. They need HTTPS or this computer itself.
+
+If the page does not open, check that this computer's firewall lets Agent accept connections.
 
 ### Organize sessions from the device
 
@@ -390,7 +404,7 @@ Without a connection, pin, settle and archive wait on the device. The row shows 
 A terminal can run programs and change files with your operating system privileges, including files outside the project. Only grant this to a browser you control.
 
 1. With client access on, choose **Allow terminal pairing** and confirm.
-2. Choose **Create terminal link**. Review the separate grant for reading sessions and running shell commands. Confirm and use the link over HTTPS or loopback.
+2. Choose **Create terminal link**. Review the separate grant for reading sessions and running shell commands. Confirm and use the link over HTTPS or loopback, not over the local network.
 3. On the device, open a session in a trusted project and choose its terminal. Private sessions and sessions with a permission limit cannot open a device terminal.
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
@@ -516,7 +530,7 @@ A setting with `"locked": true` cannot be changed. Settings shows **Managed by O
 | Limit | Effect |
 | --- | --- |
 | `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A session set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
-| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
+| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address or on the local network. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
 | `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
 | `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
 | `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
