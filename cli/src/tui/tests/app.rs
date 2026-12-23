@@ -1220,6 +1220,42 @@ fn send_now_delivers_everything_waiting() {
 }
 
 #[test]
+fn ctrl_b_asks_for_the_background_only_while_a_command_or_subagent_runs() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ctrl-b-{}", std::process::id()));
+    let ctrl_b = KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL);
+    for (tool, moves) in [(None, false), (Some("Read"), false), (Some("Bash"), true), (Some("Agent"), true)] {
+        let mut app = test_app(&home);
+        std::fs::remove_dir_all(&home).ok();
+        app.working = Some(Instant::now());
+        app.editor.set("draft");
+        if let Some(name) = tool {
+            app.agent_event(Event::ToolStart { id: "1".into(), name: name.into(), input: json!({}) });
+        }
+        app.key(ctrl_b);
+        assert_eq!(app.background_request.load(Ordering::Relaxed), moves, "{tool:?}");
+        assert_eq!(app.hint.as_ref().unwrap().0, if moves { MOVING_TO_BACKGROUND } else { NOTHING_TO_MOVE });
+        assert_eq!(app.editor.text(), "draft");
+    }
+}
+
+#[test]
+fn ctrl_alt_letters_run_no_shortcut_because_windows_reports_altgr_so() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ctrl-alt-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.working = Some(Instant::now());
+    app.editor.set("draft");
+    let state = |app: &App| (app.settings.thinking.clone(), app.settings.speed.clone(), format!("{:?}", *app.permission_mode.lock().unwrap()));
+    let before = state(&app);
+    for letter in "tmgsbdy".chars() {
+        app.key(KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL | KeyModifiers::ALT));
+        assert_eq!(app.editor.text(), "draft", "Ctrl+Alt+{letter}");
+        assert!(app.hint.is_none() && app.panel.is_none() && !app.transcript_nav.active, "Ctrl+Alt+{letter}");
+    }
+    assert_eq!(state(&app), before);
+}
+
+#[test]
 fn ctrl_x_ctrl_s_sends_now_even_after_an_auto_mode_denial() {
     let home = std::env::temp_dir().join(format!("agent-tui-send-now-chord-{}", std::process::id()));
     let ctrl = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
@@ -1610,6 +1646,10 @@ fn a_paste_tag_previews_its_text_and_a_double_click_expands_it() {
     assert!(preview[8].contains("╰─ paste again or double-click the tag to expand ─╯"), "{preview:#?}");
     assert!(preview.iter().all(|row| render::width(row) == render::width(&preview[0])), "{preview:#?}");
     assert!(screen(&mut app, 30).iter().all(|row| render::width(row) <= 30));
+    // A lower screen shows fewer lines, and one under 4 rows no box.
+    let low = |app: &mut App, height| app.frame(80, height).0.iter().map(text).collect::<String>();
+    assert!(low(&mut app, 7).contains("… 8 more lines"));
+    assert!(!low(&mut app, 3).contains("line 1"));
 
     app.editor.insert(" then");
     assert!(!screen(&mut app, 80).iter().any(|row| row.contains("paste again")), "the preview goes once typing moves on");
@@ -1736,6 +1776,103 @@ fn transcript_select_mode_scrollback_dump_editor_and_raw_mode() {
     let req: Value = serde_json::from_str(&sent.try_recv().unwrap()).unwrap();
     assert_eq!(req["raw_mouse"], false);
 
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn transcript_mode_moves_and_selects_with_vim_keys() {
+    let home = std::env::temp_dir().join(format!("agent-tui-nav-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    for text in ["first prompt", "second prompt"] {
+        app.push(Item::User(text.into()));
+        app.push(Item::Assistant { text: "one two three".into(), thinking: String::new() });
+    }
+    let _ = app.frame(80, 24);
+    let press = |app: &mut App, keys: &str| {
+        for ch in keys.chars() {
+            app.key(KeyEvent::new(KeyCode::Char(ch), if ch.is_uppercase() { KeyModifiers::SHIFT } else { KeyModifiers::NONE }));
+        }
+    };
+    let copied = |app: &mut App| {
+        press(app, "y");
+        serde_json::from_str::<Value>(&sent.try_recv().unwrap()).unwrap()["copy"].as_str().unwrap().to_string()
+    };
+    let line = |app: &mut App| {
+        let at = app.layout.transcript_total - 1 - app.transcript_nav.line;
+        app.transcript_line(at).iter().map(|span| span.text.as_str()).collect::<String>()
+    };
+
+    // Shift+Up in an empty prompt opens it as Ctrl+T does. { and } step between the prompts, j and k between lines.
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    assert!(app.transcript_nav.active);
+    press(&mut app, "{");
+    assert!(line(&mut app).contains("second prompt"));
+    press(&mut app, "{");
+    assert!(line(&mut app).contains("first prompt"));
+    press(&mut app, "}");
+    assert!(line(&mut app).contains("second prompt"));
+    let prompt = app.transcript_nav.line;
+    press(&mut app, "jk");
+    assert_eq!(app.transcript_nav.line, prompt);
+    // y without a selection takes the line; V selects whole lines.
+    assert!(copied(&mut app).contains("second prompt"));
+    while !line(&mut app).contains("one two three") {
+        press(&mut app, "j");
+    }
+    press(&mut app, "V");
+    assert_eq!(copied(&mut app), "⏺ one two three");
+    // V and k take whole lines, however fast the keys come.
+    press(&mut app, "Vkkk");
+    let rows = copied(&mut app);
+    assert!(rows.contains("second prompt") && rows.contains("one two three") && !rows.contains("first prompt"), "{rows}");
+    press(&mut app, "jjj");
+    // w and b move by word, h and l by column; s and Space start a selection there.
+    press(&mut app, &"h".repeat(80));
+    let row = line(&mut app);
+    let word = |text: &str| row[..row.find(text).unwrap()].chars().count();
+    while app.transcript_nav.col < word("two") {
+        press(&mut app, "w");
+    }
+    assert_eq!(app.transcript_nav.col, word("two"));
+    for start in ["s", " "] {
+        press(&mut app, start);
+        press(&mut app, "wh");
+        assert_eq!(copied(&mut app).trim(), "two");
+        press(&mut app, "lb");
+        if app.transcript_nav.col != word("two") {
+            press(&mut app, "b");
+        }
+        assert_eq!(app.transcript_nav.col, word("two"));
+    }
+    app.key(KeyCode::Esc.into());
+    assert!(!app.transcript_nav.active);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn ctrl_z_suspends_the_terminal_and_on_windows_undoes() {
+    let home = std::env::temp_dir().join(format!("agent-tui-ctrl-z-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    app.editor.insert("draft");
+    let ctrl_z = |more: KeyModifiers| KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | more);
+    app.key(ctrl_z(KeyModifiers::NONE));
+    if cfg!(windows) {
+        assert_eq!(app.editor.text(), "");
+        assert!(sent.try_recv().is_err());
+    } else {
+        assert_eq!(serde_json::from_str::<Value>(&sent.try_recv().unwrap()).unwrap(), json!({"suspend": true}));
+        assert_eq!(app.editor.text(), "draft");
+        app.key(ctrl_z(KeyModifiers::ALT));
+        assert!(sent.try_recv().is_err(), "Ctrl+Alt+Z is another key");
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
 

@@ -479,10 +479,7 @@ impl App {
             }
             KeyCode::Char('l') if ctrl => self.invalidate_screens(),
             KeyCode::Char('g') if ctrl && !alt => self.open_external_editor(),
-            KeyCode::Char('b') if ctrl && !alt && self.working.is_some() => {
-                self.background_request.store(true, Ordering::Relaxed);
-                self.hint = Some(("Moving running job to background...".into(), Instant::now()));
-            }
+            KeyCode::Char('b') if ctrl && !alt && self.working.is_some() => _ = self.move_to_background(),
             KeyCode::Char('t') if ctrl && !alt => self.enter_transcript_nav(),
             KeyCode::Up if shift && self.editor.is_empty() => self.enter_transcript_nav(),
             KeyCode::Char('s') if ctrl && !alt => self.toggle_stash_draft(),
@@ -594,8 +591,7 @@ impl App {
             }
             Action::ChatBackground => {
                 if self.working.is_some() {
-                    self.background_request.store(true, Ordering::Relaxed);
-                    self.hint = Some(("Moving running job to background...".into(), Instant::now()));
+                    self.move_to_background();
                 }
             }
         }
@@ -663,8 +659,9 @@ impl App {
                 self.selection = Selection::default();
                 return;
             }
-            KeyCode::Enter | KeyCode::Char(']') if key.code == KeyCode::Enter || ctrl => {
-                let line = self.transcript_line(self.transcript_nav.line);
+            // Ctrl+] is 0x1D without the Kitty protocol, which crossterm reads as Ctrl+5.
+            KeyCode::Enter | KeyCode::Char(']' | '5') if key.code == KeyCode::Enter || ctrl => {
+                let line = self.nav_line(self.transcript_nav.line);
                 if let Some(url) = link_at(&line, self.transcript_nav.col).or_else(|| {
                     line.iter().find_map(|s| s.link.clone()).or_else(|| {
                         let full: String = line.iter().map(|s| s.text.as_str()).collect();
@@ -704,7 +701,7 @@ impl App {
                 self.transcript_nav.col += 1;
             }
             KeyCode::Char('w') => {
-                let text = text_in(&self.transcript_line(self.transcript_nav.line), 0, usize::MAX);
+                let text = text_in(&self.nav_line(self.transcript_nav.line), 0, usize::MAX);
                 let chars: Vec<char> = text.chars().collect();
                 let mut c = self.transcript_nav.col.min(chars.len());
                 while c < chars.len() && !chars[c].is_whitespace() {
@@ -716,7 +713,7 @@ impl App {
                 self.transcript_nav.col = c;
             }
             KeyCode::Char('b') => {
-                let text = text_in(&self.transcript_line(self.transcript_nav.line), 0, usize::MAX);
+                let text = text_in(&self.nav_line(self.transcript_nav.line), 0, usize::MAX);
                 let chars: Vec<char> = text.chars().collect();
                 let mut c = self.transcript_nav.col.min(chars.len());
                 while c > 0 && chars[c - 1].is_whitespace() {
@@ -729,7 +726,7 @@ impl App {
             }
             KeyCode::Char('{') => {
                 for l in (0..self.transcript_nav.line).rev() {
-                    let row = self.transcript_line(l).iter().map(|s| s.text.as_str()).collect::<String>();
+                    let row = self.nav_line(l).iter().map(|s| s.text.as_str()).collect::<String>();
                     if row.trim_start().starts_with('❯') || row.trim_start().starts_with('>') {
                         self.transcript_nav.line = l;
                         self.transcript_nav.col = 0;
@@ -739,7 +736,7 @@ impl App {
             }
             KeyCode::Char('}') => {
                 for l in (self.transcript_nav.line + 1)..=max_line {
-                    let row = self.transcript_line(l).iter().map(|s| s.text.as_str()).collect::<String>();
+                    let row = self.nav_line(l).iter().map(|s| s.text.as_str()).collect::<String>();
                     if row.trim_start().starts_with('❯') || row.trim_start().starts_with('>') {
                         self.transcript_nav.line = l;
                         self.transcript_nav.col = 0;
@@ -765,19 +762,20 @@ impl App {
         self.sync_nav_selection();
     }
 
+    /// The transcript line at `line` counted from the top, as transcript mode counts.
+    fn nav_line(&mut self, line: usize) -> Line {
+        self.transcript_line(self.layout.transcript_total.saturating_sub(line + 1))
+    }
+
     fn sync_nav_selection(&mut self) {
-        let Some((a_line, a_col, whole_line)) = self.transcript_nav.anchor else { return };
-        let (start_line, end_line) = if a_line <= self.transcript_nav.line { (a_line, self.transcript_nav.line) } else { (self.transcript_nav.line, a_line) };
-        if whole_line {
-            let start = selection::Point { line: start_line, column: 0 };
-            let end = selection::Point { line: end_line, column: usize::MAX / 2 };
-            self.selection.press(start, "");
-            self.selection.drag(end, "");
+        let Some((from, column, whole_lines)) = self.transcript_nav.anchor else { return };
+        let to = self.transcript_nav.line;
+        let total = self.layout.transcript_total;
+        let point = |line: usize, column| selection::Point { line: total.saturating_sub(line + 1), column };
+        if whole_lines {
+            self.selection.set(point(from.min(to), 0), point(from.max(to), usize::MAX / 2));
         } else {
-            let start = selection::Point { line: a_line, column: a_col };
-            let end = selection::Point { line: self.transcript_nav.line, column: self.transcript_nav.col };
-            self.selection.press(start, "");
-            self.selection.drag(end, "");
+            self.selection.set(point(from, column), point(to, self.transcript_nav.col));
         }
     }
 
@@ -975,7 +973,7 @@ impl App {
     /// Switches to the next pinned model, skipping pins missing from the catalog.
     pub(super) fn cycle_model(&mut self) {
         if self.settings.pinned_models.is_empty() {
-            self.hint = Some(("Pin models with Tab in /model to switch between them with Ctrl+P".into(), Instant::now()));
+            self.hint = Some((PIN_MODELS_HINT.into(), Instant::now()));
             return;
         }
         let catalog = self.client.catalog();

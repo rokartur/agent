@@ -298,7 +298,11 @@ impl Agent {
             Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
             None if name == "Bash" => {
                 let mut progress = |text| emit(Event::ToolProgress { id: id.into(), text });
-                tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home)), &mut progress)
+                let result =
+                    tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home)), &mut progress);
+                // Ctrl+B as the command exits is not for the next one.
+                self.background_request.store(false, Ordering::Relaxed);
+                result
             }
             _ => tools::run(name, input, &self.cwd, &mut self.anchors, &self.rtk, &self.abort),
         };

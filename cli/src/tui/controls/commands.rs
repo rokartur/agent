@@ -262,7 +262,7 @@ impl App {
                 }
             }
             if ids.is_empty() {
-                return Ok(Reply(json!({"text":"Pin models with Tab in /model to switch between them with Ctrl+P."})));
+                return Ok(Reply(json!({"text":format!("{PIN_MODELS_HINT}.")})));
             }
             return self.set_window_option(client, "model", &step(&ids, &self.settings.model, true));
         }
@@ -314,7 +314,7 @@ impl App {
         if option == "model"
             && let Some(id) = args.strip_prefix("set ")
         {
-            // The generic set_option and Ctrl+P are session-local. A confirmed /model pick also
+            // The generic set_option and Option+Shift+P are session-local. A confirmed /model pick also
             // sets the next session's model, subject to the same limits as the effort picker.
             let mut action = self.set_window_option(client, option, id)?;
             if self.settings.default_model.is_empty()

@@ -780,7 +780,8 @@ impl Editor {
             KeyCode::Home => self.home(),
             KeyCode::End => self.end(),
             // Unix: Ctrl+Z suspends the client; undo is Ctrl+_ / Ctrl+Shift+- (and Cmd+Z on macOS). Windows keeps Ctrl+Z as undo.
-            KeyCode::Char('_') if ctrl => self.undo(),
+            // A terminal without the Kitty protocol sends Ctrl+_ as 0x1F, which crossterm reads as Ctrl+7.
+            KeyCode::Char('_' | '7') if ctrl => self.undo(),
             KeyCode::Char('-') if ctrl && shift => self.undo(),
             KeyCode::Char('z') if cmd || (cfg!(windows) && ctrl) => self.undo(),
             KeyCode::Char('a') if ctrl => self.home(),
@@ -1354,8 +1355,11 @@ mod tests {
         assert_eq!(editor.text(), " beta gamma");
         assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::ALT)));
         assert_eq!(editor.text(), "alpha");
-        // Ctrl+_ undoes the yank-pop back to " beta gamma"
-        assert!(editor.edit_key(KeyEvent::new(KeyCode::Char('_'), KeyModifiers::CONTROL)));
-        assert_eq!(editor.text(), " beta gamma");
+        // Ctrl+_ undoes the yank-pop back to " beta gamma", also as a terminal without the Kitty protocol sends it
+        for undo in ['_', '7'] {
+            assert!(editor.edit_key(KeyEvent::new(KeyCode::Char(undo), KeyModifiers::CONTROL)));
+            assert_eq!(editor.text(), " beta gamma");
+            editor.edit_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        }
     }
 }
