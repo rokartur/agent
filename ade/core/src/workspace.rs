@@ -242,6 +242,11 @@ fn git_within(dir: &Path, args: &[&str], limit: Duration) -> Result<String, Stri
     Ok(String::from_utf8_lossy(&output.stdout).trim_end_matches('\n').to_string())
 }
 
+/// A path git printed, as this system spells it: git writes `C:/repo` on Windows, where the rest of the app has `C:\repo`.
+pub fn git_path(printed: &str) -> PathBuf {
+    PathBuf::from(if cfg!(windows) { printed.replace('/', "\\") } else { printed.to_string() })
+}
+
 /// Runs `command` with `input` on stdin, in a session of its own so it has no terminal to prompt on, and kills its
 /// whole process group after `limit`.
 pub fn run(mut command: Command, input: Option<&[u8]>, limit: Duration) -> Result<Output, String> {
@@ -439,18 +444,18 @@ pub fn repo_of(dir: &Path) -> Result<PathBuf, String> {
     let paths = git(dir, &["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"])?;
     let [git_dir, common, toplevel] = paths.lines().collect::<Vec<_>>()[..] else { return Err(format!("git rev-parse gave {paths}")) };
     if git_dir == common {
-        return Ok(PathBuf::from(toplevel));
+        return Ok(git_path(toplevel));
     }
     // A linked worktree: the main checkout comes first in the list, except that git names the git dir itself there
     // when it sits apart from its checkout; then only `core.worktree` (a submodule's) knows the checkout.
     let list = git(dir, &["worktree", "list", "--porcelain", "-z"])?;
     let first = list.split('\0').next().and_then(|field| field.strip_prefix("worktree ")).unwrap_or_default();
     if !first.is_empty() && !same_dir(Path::new(first), Path::new(common)) {
-        return Ok(PathBuf::from(first));
+        return Ok(git_path(first));
     }
     let checkout = git(Path::new(common), &["--git-dir", common, "rev-parse", "--show-toplevel"])
         .map_err(|_| format!("Cannot find the main checkout of {}: its git dir {common} is apart from it.", dir.display()))?;
-    Ok(PathBuf::from(checkout))
+    Ok(git_path(&checkout))
 }
 
 /// Where the new worktree of session `id` lives: `<root>/worktrees/<repo name>/<id>`.
@@ -523,13 +528,13 @@ pub fn start_points(repo: &Path) -> Result<Vec<String>, String> {
 /// The linked worktrees of `repo`, the main checkout left out.
 pub fn worktrees(repo: &Path) -> Result<Vec<PathBuf>, String> {
     let list = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
-    Ok(list.split('\0').filter_map(|field| field.strip_prefix("worktree ")).map(PathBuf::from).filter(|path| !same_dir(path, repo)).collect())
+    Ok(list.split('\0').filter_map(|field| field.strip_prefix("worktree ")).map(git_path).filter(|path| !same_dir(path, repo)).collect())
 }
 
 impl Worktree {
     /// The worktree `dir` is in, with the base its session started from.
     pub fn of(dir: &Path) -> Result<Worktree, String> {
-        let path = PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?);
+        let path = git_path(&git(dir, &["rev-parse", "--show-toplevel"])?);
         let repo = repo_of(dir)?;
         let branch = git(dir, &["branch", "--show-current"])?;
         let config = |key: &str| if branch.is_empty() { None } else { git(dir, &["config", "--get", &format!("branch.{branch}.{key}")]).ok() };
@@ -1056,7 +1061,7 @@ fn checkout_of(repo: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
     let mut path = None;
     for field in git(repo, &["worktree", "list", "--porcelain", "-z"])?.split('\0') {
         if let Some(found) = field.strip_prefix("worktree ") {
-            path = Some(PathBuf::from(found));
+            path = Some(git_path(found));
         } else if field == wanted {
             return Ok(path);
         }

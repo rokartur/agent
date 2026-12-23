@@ -422,7 +422,7 @@ fn parse_worktree_list(repo: &Path) -> Vec<(PathBuf, String, bool)> {
             flush(&mut results, &mut path, &mut branch, &mut detached, &mut bare);
         } else if let Some(rest) = line.strip_prefix("worktree ") {
             flush(&mut results, &mut path, &mut branch, &mut detached, &mut bare);
-            path = Some(PathBuf::from(rest));
+            path = Some(crate::workspace::git_path(rest));
         } else if let Some(rest) = line.strip_prefix("branch ") {
             branch = rest.strip_prefix("refs/heads/").unwrap_or(rest).to_string();
         } else if line == "detached" {
