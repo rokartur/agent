@@ -92,7 +92,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Agenci i dostawcy (T3 Code, ADE) | 46 | 4 | 42 | 0 | 0 | 0 |
 | Zużycie i limity (T3 Code, ADE) | 11 | 0 | 11 | 0 | 0 | 0 |
 | MCP, umiejętności i sekrety (T3 Code, ADE) | 10 | 0 | 10 | 0 | 0 | 0 |
-| Subagenci, harmonogramy i automatyzacje (T3 Code, ADE) | 16 | 1 | 15 | 0 | 0 | 0 |
+| Subagenci, harmonogramy i automatyzacje (T3 Code, ADE) | 17 | 2 | 15 | 0 | 0 | 0 |
 | Agenci zewnętrzni, narzędzia MCP środowiska i CLI hosta (T3 Code) | 6 | 3 | 3 | 0 | 0 | 0 |
 | Projekty i worktree (T3 Code, ADE) | 27 | 2 | 25 | 0 | 0 | 0 |
 | Diff, recenzja i Git (T3 Code, ADE) | 16 | 0 | 16 | 0 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 | 0 |
-| razem | 1011 | 132 | 853 | 13 | 3 | 10 |
+| razem | 1012 | 133 | 853 | 13 | 3 | 10 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -1133,6 +1133,7 @@ Każde narzędzie ma kartę w transkrypcie (nazwa, podgląd wejścia, wynik zwij
 | AUTO-14 | ADE: `TauriCmd.start_coordinator`, `Event.{Task,Dispatched}`, `WinTest.a_coordinator_runs_its_crew_in_dependency_order_holds_their_reports_and_a_gate_and_stops_them`; alias: `ADE-055`; ADE: `ade/web/e2e/serve-peers.e2e.ts` | Promowanie wątku do koordynatora z katalogiem (`AGENTS.md`, `CREW.md`, `NOTES.md`, `reports/`) i zlecanie zadań w kolejności zależności. Brzegowe: duplikat nazwy albo brak zależności daje `Event.Error`. | Koordynator (Captain) | zweryfikowane | `plans/ade-t3-evidence/crew559.md` |
 | AUTO-15 | ADE: `Event.{Gate,Decided}`, `WinTest.a_coordinator_lists_only_the_crew_that_needs_you_until_its_crew_is_shown`; alias: `ADE-055`; ADE: `ade/web/e2e/serve-peers.e2e.ts` | Bramy decyzyjne (`Event.Gate`, `Event.Decided`) i zwijanie załogi do pozycji wymagających uwagi. Brzegowe: wiadomość innej sesji nie zatwierdza prośby w imieniu użytkownika. | Koordynator, pasek boczny | zweryfikowane | `plans/ade-t3-evidence/crew559.md` |
 | AUTO-16 | ADE: `WinTest.a_peer_message_to_a_thread_arrives_there_as_a_prompt_not_from_the_user`; alias: `ADE-055`; ADE: `ade/web/e2e/serve-peers.e2e.ts` | Wiadomość peer (`agent message`) przychodzi jako prompt nie od użytkownika. Brzegowe: wiadomość do zatrzymanej sesji czeka w kolejce. | Sesja | zweryfikowane | `plans/ade-t3-evidence/crew559.md` |
+| AUTO-17 | ADE: `Event.Agents` | Panel wątku pokazuje subagentów zagnieżdżonych pod wywołaniem, które ich uruchomiło, a workflow z nazwą i fazami. Brzegowe: agent, który działa dłużej niż jego wywołanie, dalej zmienia stan, a sesja z działającymi agentami nie usypia. | Sesja, panel agentów | do sprawdzenia | do uzupełnienia |
 
 ## Agenci zewnętrzni, narzędzia MCP środowiska i CLI hosta (T3 Code)
 
