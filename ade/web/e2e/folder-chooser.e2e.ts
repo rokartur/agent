@@ -74,6 +74,13 @@ async function unbornParent(page: Page, home: string, root: string) {
   await expect.poll(() => projects(home), SOON).toContain(child);
 }
 
+/** A home for the system's chooser: Windows' own puts an error over itself where the Desktop is missing. */
+function homeWithDesktop() {
+  const home = newHome();
+  mkdirSync(join(home, "Desktop"));
+  return home;
+}
+
 test("PRJ-01: a local folder starts at the base folder, becomes a project without a session, and an unborn parent names its root", async ({
   launch,
 }) => {
@@ -109,7 +116,7 @@ test("PRJ-22: the system's chooser opens at the typed folder, one at a time, and
     "needs macOS Accessibility and desktop-native.swift, Windows, or xdotool on its own display",
   );
   test.setTimeout(180_000);
-  const home = newHome();
+  const home = homeWithDesktop();
   const [code, other] = [join(home, "code"), join(home, "other")];
   mkdirSync(code);
   mkdirSync(other);
@@ -170,7 +177,7 @@ test("PRJ-01: Open WSL folder opens the chooser at the distribution, whose folde
   const work = `${share}\\ade-e2e`;
   mkdirSync(work);
   try {
-    const home = newHome();
+    const home = homeWithDesktop();
     const app = await launch(home);
     const { page } = app;
     expect(await invoke(page, "environment_wsl_distros")).toContainEqual(
