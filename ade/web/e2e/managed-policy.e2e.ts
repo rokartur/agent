@@ -317,9 +317,9 @@ test("a policy without the pre-release channel and with local browsers alone lea
   expect(view.running).toBe(true);
   expect(view.restricted).toBe(`${OWNER} allows client access through this computer's own address only.`);
   await expect(invoke(page, "client_access_add_address", { url: "https://orchard.ts.net" })).rejects.toThrow(/Orchard/);
-  expect(await invoke(page, "client_access_pair", { label: "Browser", scopes: ["orchestration:read"], address: null })).toMatchObject(
-    { address: view.local },
-  );
+  expect(
+    await invoke(page, "client_access_pair", { label: "Browser", scopes: ["orchestration:read"], address: null }),
+  ).toMatchObject({ address: view.local });
   expect((await fetch(`${view.local}/client/v1/ping`)).ok).toBe(true);
   shown = await settings(page, "access");
   await expect(shown).toContainText("allows client access through this computer's own address only.");
