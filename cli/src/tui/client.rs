@@ -497,7 +497,8 @@ fn read_burst() -> std::io::Result<Vec<event::Event>> {
 
 /// Typed keys that are a paste become that paste; any other burst passes unchanged. VS Code's terminal types a
 /// dropped file's path as keys (`sendPath` sends no bracketed paste), and a Windows console read without its raw
-/// input types every paste as keys, Enter for each line break, so keys queued behind a line break are a paste and must not send its first line.
+/// input types every paste as keys, Enter for each line break, so keys queued behind a line break are a paste and must
+/// not send its first line.
 fn typed_paste(mut burst: Vec<event::Event>) -> Vec<event::Event> {
     let text: String = burst.iter().map_while(typed_char).collect();
     let line = text.trim_end_matches('\n');
