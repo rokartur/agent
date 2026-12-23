@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::FollowUp;
+use super::{FollowUp, Session, SessionInfo};
 use crate::local_socket::{self, Stream};
 
 /// About a million characters, the most one message carries.
@@ -210,15 +210,47 @@ fn list_cards(home: &Path, active_only: bool) -> Vec<Peer> {
     peers
 }
 
-/// The session `to` names: a session id or its prefix, the id its process began with, a title, or a pid.
+/// The session `to` names: a session id or its prefix, the id its process began with, a title, or a pid. The whole id
+/// of a live or saved session names only that one, never a running one with a longer id, that title or that pid.
 pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
     let to = to.trim_start_matches('@').trim_matches('"');
-    let mut matches: Vec<Peer> = list(home).into_iter().filter(|p| p.session.starts_with(to) || p.first_session == to || p.title == to || p.pid.to_string() == to).collect();
+    let peers = list(home);
+    let whole = Session::saved(&home.join(".agents/sessions"), to) || peers.iter().any(|p| p.session == to);
+    let named = |p: &Peer| p.session == to || p.first_session == to || !whole && (p.session.starts_with(to) || p.title == to || p.pid.to_string() == to);
+    let mut matches: Vec<Peer> = peers.into_iter().filter(named).collect();
     match matches.len() {
         0 => Ok(None),
         1 => Ok(matches.pop()),
         _ => Err(format!("{to} matches {} sessions; use a longer session id:\n{}", matches.len(), matches.iter().map(Peer::line).collect::<Vec<_>>().join("\n"))),
     }
+}
+
+/// Ends `not_running`: without it a model tells the user again in each answer.
+pub const NOT_NEWS: &str = " Tell the user only if they need that session now, and only once.";
+
+/// What answers a call for a session `find` does not know, when `to` names saved ones that no process has open.
+pub fn not_running(home: &Path, to: &str) -> Option<String> {
+    const MAX_TITLE_CHARS: usize = 80;
+    const MAX_LISTED: usize = 10;
+    let to = to.trim_start_matches('@').trim_matches('"');
+    let closed = Session::closed(&home.join(".agents/sessions"), to);
+    let named = |info: &SessionInfo| {
+        let title: String = info.name.as_ref().unwrap_or(&info.title).chars().filter(|c| !c.is_control()).take(MAX_TITLE_CHARS).collect();
+        format!("{} \"{title}\"", info.id)
+    };
+    let info = match closed.as_slice() {
+        [] => return None,
+        [info] => info,
+        _ => {
+            let listed: Vec<String> = closed.iter().take(MAX_LISTED).map(|info| format!("- session {}", named(info))).collect();
+            return Some(format!("{to} matches {} saved sessions, none of them running, so nothing reached them; use a longer session id:\n{}", closed.len(), listed.join("\n")));
+        }
+    };
+    Some(format!(
+        "Session {} is saved but not running, so nothing reached it. `agent --on local --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}",
+        named(info),
+        id = info.id
+    ))
 }
 
 /// Sends `text` (or, when empty, only the idle subscription) to `peer`.
@@ -287,6 +319,39 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_session_that_no_process_has_open_is_named_with_how_to_reopen_it() {
+        let home = std::env::temp_dir().join(format!("agent-peers-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let session = Session::start(&home.join(".agents/sessions"), true, Path::new("/repo"), "m").unwrap();
+        session.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "add pages"}]}})).unwrap();
+        session.rename("api pagination").unwrap();
+        let id = session.id.clone();
+        // Open in this process, as an `agent -p` run has it: it is running, only not listening.
+        assert_eq!(not_running(&home, &id), None);
+        drop(session);
+        let expected = format!(
+            "Session {id} \"api pagination\" is saved but not running, so nothing reached it. `agent --on local --resume {id}` or /resume on its computer opens it again with its whole conversation.{NOT_NEWS}"
+        );
+        for to in [&id, &id[..4], "@api pagination"] {
+            assert_eq!(not_running(&home, to).as_ref(), Some(&expected), "{to}");
+        }
+        assert_eq!(crate::serve::find_managed(&home, &id, "orch1").err().as_ref(), Some(&expected));
+        assert_eq!([&id[..3], "web"].map(|to| not_running(&home, to)), [None, None]);
+        // A second session of the same name, whose id goes on from the first one's: neither is picked for the caller.
+        let dir = home.join(".agents/sessions");
+        std::fs::copy(dir.join(format!("{id}.jsonl")), dir.join(format!("{id}0.jsonl"))).unwrap();
+        for to in [&id[..4], "api pagination"] {
+            let answer = not_running(&home, to).unwrap();
+            assert!(answer.starts_with(&format!("{to} matches 2 saved sessions")) && answer.contains(&format!("- session {id}0 ")), "{answer}");
+        }
+        assert_eq!(not_running(&home, &id).as_ref(), Some(&expected), "the whole id names one");
+        // An imported session's id can be shorter than any prefix.
+        std::fs::copy(dir.join(format!("{id}.jsonl")), dir.join("s1.jsonl")).unwrap();
+        assert!(not_running(&home, "s1").unwrap().starts_with("Session s1 "));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn a_card_being_rewritten_always_reads_whole() {
         let home = std::env::temp_dir().join(format!("agent-peers-rewrite-{}", std::process::id()));
         let inbox = open(&home, &Arc::default()).unwrap();
@@ -329,6 +394,14 @@ mod tests {
         let listed: Vec<(String, bool, PathBuf)> = list(&home).into_iter().map(|peer| (peer.session, peer.busy, peer.socket)).collect();
         assert_eq!(listed, [("t1".to_string(), false, PathBuf::from("/app/ade.sock")), ("t2".to_string(), true, PathBuf::from("/app/ade.sock"))]);
         assert_eq!(find(&home, "web").unwrap().unwrap().session, "t2");
+        assert!(find(&home, "t").is_err(), "a prefix of both");
+        // Saved sessions `t` and `web` that are not running: their messages must not reach t1 or t2.
+        let sessions = home.join(".agents/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        for id in ["t", "web"] {
+            std::fs::write(sessions.join(format!("{id}.jsonl")), "").unwrap();
+            assert!(find(&home, id).unwrap().is_none(), "{id}");
+        }
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

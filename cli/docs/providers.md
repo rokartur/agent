@@ -84,4 +84,4 @@ A continue that fails with a code in `THREAD_LOST`, or with a 400 that names no 
 - **Compaction, idle behavior and cache TTL:**
   - `condense` advances the cleared-tool cut (`cleared_through`) only when the prompt cache is cold (`cache_ttl` elapsed since the last reply), keeping warm-cache prefixes stable (`agent/condense.rs`).
   - Anthropic `message_threads` continue only within `THREAD_IDLE` when model, thinking, effort, system, tools, speed, and account are unchanged; compaction, rewind, or model/account switches start a fresh thread.
-  - Idle session servers with no attached terminals, active turn, or background work exit after `unload_idle_sessions_after_minutes` (default 30, `0` disables).
+  - Idle session servers with no attached terminals, active turn, or background work exit after `unload_idle_sessions_after_minutes` (default 30, `0` disables). Sessions started with `StartSession` stay until they are stopped.

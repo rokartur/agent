@@ -49,6 +49,8 @@ pub struct Editor {
     /// Dim next-prompt suggestion shown when the editor is empty (Tab / Right accepts, Esc dismisses).
     ghost: Option<String>,
     vim: VimState,
+    /// How often the whole text was replaced or an edit undone, which tells one draft from the next.
+    pub drafts: u64,
 }
 
 const PASTE_LINES: usize = 3;
@@ -300,6 +302,7 @@ impl Editor {
     }
 
     pub fn set(&mut self, text: &str) {
+        self.drafts += 1;
         self.checkpoint();
         self.lines = text.split('\n').map(String::from).collect();
         self.row = self.lines.len() - 1;
@@ -469,6 +472,7 @@ impl Editor {
         while let Some((lines, row, col)) = self.undo.pop() {
             if lines != self.lines {
                 (self.lines, self.row, self.col) = (lines, row, col);
+                self.drafts += 1;
                 break;
             }
         }

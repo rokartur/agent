@@ -300,10 +300,13 @@ fn settings_survive_a_save() {
     settings.copy_on_select = false;
     settings.update_channel = "pre-release".into();
     settings.prune_sessions = "7d".into();
+    settings.unload_idle_sessions_after_minutes = 0;
     settings.mid_turn = "queued".into();
     settings.working_animation = "radar".into();
+    settings.reduce_motion = "off".into();
     settings.theme = "light-daltonized".into();
     settings.syntax_theme = "Solarized (light)".into();
+    settings.dim_behind_dialogs = false;
     settings.on_start = vec!["echo started".into()];
     settings.lsp.get_mut("rust").unwrap().command = "ra-multiplex".into();
     save(&home, &to_json(&settings)).unwrap();
@@ -351,6 +354,7 @@ fn settings_schema_matches_what_save_writes() {
     assert_eq!(properties["prune_sessions"]["enum"], json!(PRUNE_SESSIONS));
     assert_eq!(properties["mid_turn"]["enum"], json!(MID_TURN));
     assert_eq!(properties["working_animation"]["enum"], json!(WORKING_ANIMATIONS));
+    assert_eq!(properties["reduce_motion"]["enum"], json!(REDUCE_MOTION));
     assert_eq!(properties["theme"]["enum"], json!(THEMES));
     assert_eq!(properties["syntax_theme"]["enum"], json!(SYNTAX_THEMES));
     assert_eq!(properties["group_tools"]["enum"], json!(GROUP_TOOLS));

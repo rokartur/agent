@@ -1156,14 +1156,31 @@ fn reload_restarts_the_same_session_with_its_model_effort_mode_trust_and_starter
 
     let root = crate::agent::prompt::trust_root(cwd);
     for grant in [None, Some(Path::new("/another-repository"))] {
-        assert!(!crate::parse_args(worker::reload_args("abc123", &settings, cwd, grant, None, "")).unwrap().trust);
+        assert!(!crate::parse_args(worker::reload_args("abc123", &settings, cwd, grant, None, false, "")).unwrap().trust);
     }
-    let options = crate::parse_args(worker::reload_args("abc123", &settings, cwd, Some(&root), Some("studio:def456"), "Reloaded v1.2.3")).unwrap();
+    let options = crate::parse_args(worker::reload_args("abc123", &settings, cwd, Some(&root), Some("studio:def456"), false, "Reloaded v1.2.3")).unwrap();
 
     assert!(options.serve && options.trust);
     assert!(matches!(&options.resume, Some(crate::Resume::Id(id)) if id == "abc123"));
     assert_eq!((options.model.as_deref(), options.thinking.as_deref(), options.permission_mode), (Some("claude-opus-5-5"), Some("high"), Some(Mode::FullAccess)));
     assert_eq!((options.started_by.as_deref(), options.placed.as_deref()), (Some("studio:def456"), Some("Reloaded v1.2.3")));
+    let delegated = |delegated| crate::parse_args(worker::reload_args("abc123", &settings, cwd, None, Some("studio:def456"), delegated, "")).unwrap().delegated;
+    assert_eq!((delegated(true), delegated(false)), (true, false));
+}
+
+#[test]
+fn an_idle_session_unloads_unless_start_session_started_it_or_the_setting_is_off() {
+    let home = std::env::temp_dir().join(format!("agent-tui-unload-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let _ = std::fs::remove_dir_all(&home);
+    let half_hour = Some(Duration::from_secs(30 * 60));
+    assert_eq!(app.unload_after(), half_hour);
+    app.started_by = Some("orch1".into());
+    assert_eq!(app.unload_after(), None);
+    app.delegated = true;
+    assert_eq!(app.unload_after(), half_hour);
+    app.settings.unload_idle_sessions_after_minutes = 0;
+    assert_eq!(app.unload_after(), None);
 }
 
 #[test]
@@ -1827,4 +1844,175 @@ fn clipboard_requests_follow_the_typing_terminal_and_number_only_successful_imag
     assert!(requests(&second).is_empty());
     app.handle(Msg::TerminalCopied);
     assert_eq!(app.hint.as_ref().unwrap().0, "Copied selection");
+}
+
+/// An app whose one terminal reads its own clipboard, and the numbers of the silent reads the session asked it for.
+fn silent_paste_app(name: &str) -> (App, impl Fn() -> Vec<u64>) {
+    let home = std::env::temp_dir().join(format!("agent-tui-{name}-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (mut client, lines) = server::Client::fake(1);
+    client.silent_paste = true;
+    app.add_client(client);
+    let asked = move || {
+        let requests = lines.try_iter().filter_map(|line| serde_json::from_str::<Value>(&line).ok()).filter(|request| request["paste_image"] == true);
+        requests.map(|request| request["silent"].as_u64().unwrap()).collect()
+    };
+    (app, asked)
+}
+
+fn paste(app: &mut App, text: &str) {
+    app.handle(Msg::Input(1, Input::Paste(text.into())));
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    app.handle(Msg::Input(1, Input::Key(code.into())));
+}
+
+fn screenshot() -> Result<Value, String> {
+    wire::decode_image(&json!({"data": crate::image::base64(&crate::image::tests::PIXEL)}))
+}
+
+#[test]
+fn an_empty_paste_attaches_the_clipboard_image_and_says_nothing_without_one() {
+    let (mut app, asked) = silent_paste_app("silent-paste");
+    paste(&mut app, " ");
+    assert_eq!((app.editor.text().as_str(), asked()), (" ", vec![]), "whitespace is text");
+    paste(&mut app, "");
+    assert_eq!(asked(), [1]);
+    app.handle(Msg::SilentImage(1, Err("Cannot run xclip".into())));
+    assert!(app.hint.is_none() && app.images.is_empty());
+
+    app.input_selection.press(Point { line: 0, column: 2 }, "❯ hello");
+    app.input_selection.drag(Point { line: 0, column: 5 }, "❯ hello");
+    paste(&mut app, "");
+    assert!(app.input_selection.range().is_some(), "the selection stays until an image is there");
+    app.handle(Msg::SilentImage(2, screenshot()));
+    app.handle(Msg::SilentImage(2, screenshot()));
+    assert_eq!((app.editor.text().as_str(), app.images.len()), (" [Image #1] ", 1));
+    assert!(app.input_selection.range().is_none());
+
+    // The user's own Ctrl+V reports its error while an empty paste still waits, and does not end that wait.
+    paste(&mut app, "");
+    app.handle(Msg::Image { id: 1, paste: None, image: Err("No image in the clipboard".into()) });
+    assert_eq!(app.hint.as_ref().unwrap().0, "No image in the clipboard");
+    app.handle(Msg::SilentImage(3, screenshot()));
+    assert_eq!(app.images.len(), 2);
+}
+
+#[test]
+fn an_empty_paste_asks_only_a_terminal_that_can_answer_and_only_for_the_main_prompt() {
+    let (mut app, asked) = silent_paste_app("silent-paste-focus");
+    app.panel = Some(Panel::Worktrees(WorktreesPanel { confirm: false, index: 0, worktrees: Vec::new(), branches: Vec::new(), current: PathBuf::new() }));
+    paste(&mut app, "");
+    app.panel = None;
+    app.editor.set("!ls");
+    paste(&mut app, "");
+    app.editor.set("");
+    app.git_sidebar.focused = true;
+    paste(&mut app, "");
+    app.git_sidebar.focused = false;
+    assert!(asked().is_empty());
+    let (older, lines) = server::Client::fake(2);
+    app.add_client(older);
+    app.handle(Msg::Input(2, Input::Paste(String::new())));
+    assert!(lines.try_iter().all(|line| !line.contains("paste_image")) && asked().is_empty());
+    paste(&mut app, "");
+    assert_eq!(asked(), [1]);
+}
+
+#[test]
+fn an_empty_paste_attaches_nothing_until_the_prompt_that_esc_took_back_is_there() {
+    let (mut app, asked) = silent_paste_app("silent-paste-retract");
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    let point = || RewindPoint { at: 0, text: "go".into(), images: Vec::new() };
+    for (answer, draft) in [(Some(point()), "go"), (None, "")] {
+        app.push(Item::User("go".into()));
+        app.working = Some(Instant::now());
+        press(&mut app, KeyCode::Esc);
+        app.handle(Msg::Done(Ok(String::new())));
+        assert!(sent.try_iter().any(|command| matches!(command, Command::Retract)));
+        paste(&mut app, "");
+        assert!(asked().is_empty(), "the image would take the place of the prompt");
+        app.handle(Msg::Retracted(answer));
+        assert_eq!(app.editor.text(), draft);
+        app.editor.set("");
+        paste(&mut app, "");
+        assert_eq!(asked().len(), 1);
+    }
+}
+
+#[test]
+fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read() {
+    let (mut app, asked) = silent_paste_app("silent-paste-cancel");
+    type Cancel = (&'static str, fn(&mut App));
+    let cancels: [Cancel; 15] = [
+        ("a panel", |app| app.open_history()),
+        ("a ! command", |app| press(app, KeyCode::Char('!'))),
+        ("a ! command pasted as a tag", |app| {
+            paste(app, "!echo a\necho b\necho c\necho d");
+            assert!(app.editor.text().starts_with("[Pasted text #"));
+        }),
+        ("a fresh conversation", |app| app.handle(Msg::Agent(Event::SessionStarted { id: "fresh".into(), path: None }))),
+        ("a panel that closed again", |app| {
+            app.handle(Msg::Input(1, Input::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL))));
+            assert!(app.panel.is_some());
+            press(app, KeyCode::Esc);
+            assert!(app.panel.is_none());
+        }),
+        ("a ! that was deleted again", |app| {
+            press(app, KeyCode::Char('!'));
+            press(app, KeyCode::Backspace);
+        }),
+        ("a sent prompt", |app| {
+            app.editor.set("hello");
+            press(app, KeyCode::Enter);
+        }),
+        ("a command run from the menu", |app| {
+            app.editor.set("/hotk");
+            press(app, KeyCode::Enter);
+        }),
+        ("a draft put away", |app| {
+            app.editor.set("draft");
+            app.toggle_stash_draft();
+        }),
+        ("a draft taken back", |app| app.toggle_stash_draft()),
+        ("a prompt taken back from the queue", |app| {
+            app.steering.lock().unwrap().push(("queued".into(), Vec::new(), None));
+            app.handle(Msg::Input(1, Input::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT))));
+            assert_eq!(app.editor.text(), "queued");
+        }),
+        ("Esc on a sent prompt that is still to come back", |app| {
+            app.retract = true;
+            app.handle(Msg::Redraw(1));
+            app.retract = false;
+        }),
+        ("an edit undone", |app| {
+            app.editor.insert("x");
+            app.editor.undo();
+        }),
+        ("Ctrl+C in an empty prompt", |app| app.ctrl_c()),
+        ("a cleared prompt", |app| {
+            app.editor.set("draft");
+            app.ctrl_c();
+        }),
+    ];
+    for (what, cancel) in cancels {
+        paste(&mut app, "");
+        let number = *asked().last().expect(what);
+        cancel(&mut app);
+        app.handle(Msg::SilentImage(number, screenshot()));
+        assert!(app.images.is_empty() && !app.editor.text().contains("[Image"), "{what}");
+        app.panel = None;
+        app.editor.set("");
+        // A later paste waits for its own answer, not for the cancelled one.
+        paste(&mut app, "");
+        app.handle(Msg::SilentImage(number, screenshot()));
+        assert!(app.images.is_empty(), "{what}");
+        app.handle(Msg::SilentImage(number + 1, screenshot()));
+        assert_eq!(std::mem::take(&mut app.images).len(), 1, "{what}");
+        app.editor.set("");
+        asked();
+    }
 }

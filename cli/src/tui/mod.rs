@@ -22,6 +22,7 @@ mod list;
 mod login;
 mod markdown;
 mod memory;
+mod motion;
 mod notify;
 mod palette;
 mod panels;
@@ -162,6 +163,8 @@ enum Msg {
         paste: Option<String>,
         image: Result<Value, String>,
     },
+    /// What the clipboard held after the empty paste with this number (`App::silent_paste`).
+    SilentImage(u64, Result<Value, String>),
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
     Redraw(u64),
@@ -293,7 +296,8 @@ enum Msg {
     },
     RewindPoints(Vec<RewindPoint>),
     /// The unanswered prompt Esc took back, now gone from the session.
-    Retracted(RewindPoint),
+    /// The answer to every `Command::Retract`; None when the prompt stays in the conversation.
+    Retracted(Option<RewindPoint>),
     /// `entry` is where the rewound prompt sits on screen; None redraws from `messages`.
     Rewound {
         messages: Vec<Value>,
@@ -581,6 +585,8 @@ struct App {
     accepts_follow_ups: bool,
     /// Esc came before any answer, so the turn's end puts the prompt back into the editor.
     retract: bool,
+    /// The turn ended after such an Esc, and the worker has not yet said whether the prompt comes back.
+    retracting: bool,
     recording: Option<voice::Recording>,
     transcribing: Option<Instant>,
     /// Whisper models downloading, by name.
@@ -671,6 +677,10 @@ struct App {
     pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
+    /// The number of the clipboard read an empty paste is waiting for and the draft (`Editor::drafts`) it is meant for.
+    silent_paste: Option<(u64, u64)>,
+    /// How many of those reads were asked for; the last one's number.
+    silent_pastes: u64,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
     images: Vec<Value>,
     /// Thumbnail assets keyed by their transcript tag (e.g. `[Image #1] /path.png`), for inline Kitty thumbnails and click-to-enlarge preview.
@@ -707,6 +717,8 @@ struct App {
     searches: crate::agent::search::Budget,
     /// The first session id of the session that started this one with StartSession, prefixed `device:` when on another computer.
     started_by: Option<String>,
+    /// See `Agent::delegated`.
+    delegated: bool,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
     /// This session's `Shown`, as last written.
@@ -923,33 +935,17 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         if app.stream.waiting.is_some() && !matches!(app.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
             app.stream.resolve();
         }
+        let drawn = Instant::now();
         app.draw();
-        let mut wait = if app.edge_drag.is_some() {
-            EDGE_SCROLL
-        } else if app.working.is_some()
-            || app.hint.is_some()
-            || app.transcribing.is_some()
-            || (matches!(app.panel, Some(Panel::Effort { level: "max", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
-            || app.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH)
-            || (matches!(app.panel, Some(Panel::Tasks { .. } | Panel::Terminal { .. })) && (app.subagents.lock().unwrap().running() > 0 || app.terminals.lock().unwrap().running() > 0))
-        {
-            ANIMATION_TICK
-        } else {
-            // A recording, a terminal, subagent or workflow that ends while idle, and a message from another session
-            // queue work with nothing else to wake this loop.
-            Duration::from_secs(1)
-        };
+        let mut wait = app.next_frame(drawn);
         let unattended = app.clients.is_empty() && !app.stream.watching() && app.working.is_none() && !app.background_running();
         unattended_since = if unattended { unattended_since.or(Some(Instant::now())) } else { None };
-        let unload_after = Duration::from_secs(app.settings.unload_idle_sessions_after_minutes.saturating_mul(60));
-        if let Some(since) = unattended_since
-            && !unload_after.is_zero()
-        {
+        if let (Some(since), Some(unload_after)) = (unattended_since, app.unload_after()) {
             let left = unload_after.saturating_sub(since.elapsed());
             if left.is_zero() {
                 return Ok(());
             }
-            wait = wait.min(left);
+            wait = wait.min(left.saturating_sub(drawn.elapsed()));
         }
         match inbox.recv_timeout(wait) {
             Ok(msg) => {
@@ -1027,6 +1023,43 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
 }
 
 impl App {
+    /// How long the event loop waits for a message before it draws again; it began the last frame at `drawn`.
+    fn next_frame(&self, drawn: Instant) -> Duration {
+        // A recording, a terminal, subagent or workflow that ends while idle, and a message from another session
+        // queue work with nothing else to wake the loop.
+        const IDLE: Duration = Duration::from_secs(1);
+        if self.edge_drag.is_some() {
+            return EDGE_SCROLL;
+        }
+        let watching = matches!(self.panel, Some(Panel::Tasks { .. } | Panel::Terminal { .. })) && (self.subagents.lock().unwrap().running() > 0 || self.terminals.lock().unwrap().running() > 0);
+        if !self.reduced_motion() {
+            let animated = self.working.is_some()
+                || self.hint.is_some()
+                || self.transcribing.is_some()
+                || (matches!(self.panel, Some(Panel::Effort { level: "max", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
+                || self.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH)
+                || watching;
+            return if animated { ANIMATION_TICK } else { IDLE };
+        }
+        // Held still, only the seconds of a turn and its tools, output on the screen and a hint running out change by themselves.
+        let mut wait = if watching || (self.working.is_some() && self.viewed.is_some()) { RUN_VIEW_REFRESH } else { IDLE };
+        let tools = self.entries.iter().filter_map(|entry| match entry.item {
+            Item::Tool { result: None, started, .. } => started,
+            _ => None,
+        });
+        // Each count has its own next second: one shared tick would now and then show a second twice and skip the next.
+        for started in self.working.into_iter().chain(tools.filter(|_| self.working.is_some())) {
+            // Counted from `drawn`: a second that passed while the frame was built is not on the screen yet.
+            let left = IDLE - Duration::from_nanos(drawn.saturating_duration_since(started).subsec_nanos().into());
+            wait = wait.min(left.saturating_sub(drawn.elapsed()));
+        }
+        if let Some((_, at)) = &self.hint {
+            // Past the lifetime by a moment: the loop drops the hint only then.
+            wait = wait.min(HINT_LIFETIME.saturating_sub(at.elapsed()) + Duration::from_millis(1));
+        }
+        wait
+    }
+
     fn new(agent: &Agent, setup: Setup, commands: Sender<Command>, events: Sender<Msg>) -> App {
         let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, .. } = setup;
         let full_access_in_cycle = settings.permission_mode == Mode::FullAccess;
@@ -1049,6 +1082,7 @@ impl App {
             working: None,
             accepts_follow_ups: false,
             retract: false,
+            retracting: false,
             recording: None,
             transcribing: None,
             voice_downloads: HashMap::new(),
@@ -1108,6 +1142,8 @@ impl App {
             hover: None,
             pointer_hover: false,
             pending_copy: None,
+            silent_paste: None,
+            silent_pastes: 0,
             images: Vec::new(),
             attached_images: HashMap::new(),
             video_frames: HashMap::new(),
@@ -1129,6 +1165,7 @@ impl App {
             first_session: agent.first_session.clone(),
             searches: agent.searches.clone(),
             started_by: agent.started_by.clone(),
+            delegated: agent.delegated,
             started_sessions: Vec::new(),
             shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
@@ -1250,6 +1287,14 @@ impl App {
         shell
             .or_else(|| self.subagents.lock().unwrap().list.iter().rev().find(|run| run.is_running()).map(|run| run.label.clone()))
             .or_else(|| self.workflows.lock().unwrap().iter().rev().find(|run| run.is_running()).map(|run| run.name.clone()))
+    }
+
+    /// How long this session stays loaded with no terminal and nothing running; None until it is stopped. One that
+    /// StartSession started stays: the user or its orchestrator comes back to it, and stops it (ADR 0004).
+    fn unload_after(&self) -> Option<Duration> {
+        let minutes = self.settings.unload_idle_sessions_after_minutes;
+        let managed = self.started_by.is_some() && !self.delegated;
+        (minutes > 0 && !managed).then(|| Duration::from_secs(minutes.saturating_mul(60)))
     }
 
     /// Changes, saves and applies settings; the agent thread picks them up before its next turn.

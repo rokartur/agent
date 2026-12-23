@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -70,7 +71,9 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     let size = terminal::size().map_err(|e| format!("Cannot read the terminal size: {e}"))?;
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
-    writeln!(sender.lock().unwrap(), "{}", wire::hello(size, place, light_background(), measure_ambiguous_wide())).map_err(|e| format!("Cannot reach the session: {e}"))?;
+    let clipboard = own_clipboard(cfg!(any(target_os = "macos", windows)), over_ssh(), std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var("DISPLAY").ok().as_deref());
+    let hello = wire::hello(size, place, light_background(), measure_ambiguous_wide(), clipboard, super::motion::preferred());
+    writeln!(sender.lock().unwrap(), "{hello}").map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));
     let paused = Arc::new(AtomicBool::new(false));
@@ -104,6 +107,18 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
             }
         }
     });
+    let (silent_pastes, requests) = mpsc::channel();
+    // Weak, so a slow clipboard never keeps a finished connection open.
+    let answers = Arc::downgrade(&sender);
+    std::thread::spawn(move || {
+        newest_only(&requests, |request| {
+            if let Some(answer) = serve_request(request)
+                && let Some(sender) = answers.upgrade()
+            {
+                let _ = writeln!(sender.lock().unwrap(), "{answer}");
+            }
+        })
+    });
     let ending = show(BufReader::new(reader), &mut std::io::stdout(), |request| {
         let answer = if request["suspend"] == true {
             suspend_terminal(&paused, &key_lock)
@@ -115,6 +130,10 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
             open_local_file(&paused, &key_lock, uri)
         } else if let Some(name) = request["forget"].as_str() {
             crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
+        } else if request["paste_image"] == true && !request["silent"].is_null() {
+            // Off this thread, which draws the frames.
+            let _ = silent_pastes.send(request.clone());
+            return;
         } else {
             match serve_request(request) {
                 Some(answer) => answer,
@@ -365,6 +384,22 @@ fn split_editor_command(raw: &str) -> Option<(String, Vec<String>)> {
     Some((program, iter.collect()))
 }
 
+/// Whether a clipboard read here gives the clipboard of the computer the user pastes on. Over ssh macOS and Windows
+/// give the host's. On Linux it is the display's, and over ssh only one `ssh -X` forwards is the user's own: it names a
+/// host, as in `localhost:10.0`, where the `:0` of the host's desktop, kept in its tmux, does not. Wayland is not
+/// forwarded, and `image::from_clipboard` prefers it.
+fn own_clipboard(system_clipboard: bool, over_ssh: bool, wayland: bool, x11: Option<&str>) -> bool {
+    match (system_clipboard, over_ssh) {
+        (true, _) => !over_ssh,
+        (false, false) => wayland || x11.is_some(),
+        (false, true) => !wayland && x11.is_some_and(|display| display.find(':').is_some_and(|host| host > 0) && !display.starts_with("unix:")),
+    }
+}
+
+fn over_ssh() -> bool {
+    std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some()
+}
+
 /// Probes whether the terminal renders East-Asian-ambiguous `•` two columns wide by writing `\r•` and reading
 /// the cursor column before the key reader starts.
 fn measure_ambiguous_wide() -> bool {
@@ -507,9 +542,9 @@ fn serve_request(request: &Value) -> Option<Value> {
             Err(error) => json!({"failed": error}),
         });
     } else if let Some(url) = request["open"].as_str() {
-        open_in_browser(url, std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some())
+        open_in_browser(url, over_ssh())
     } else if request["paste_image"] == true {
-        return Some(json!({"image": wire::image(image::from_clipboard(), None)}));
+        return Some(clipboard_answer(request, image::from_clipboard()));
     } else {
         let raw = request["raw_mouse"].as_bool()?;
         let mut out = std::io::stdout();
@@ -517,6 +552,23 @@ fn serve_request(request: &Value) -> Option<Value> {
         return res.err().map(|error| json!({"failed": format!("Cannot toggle mouse capture: {error}")}));
     };
     done.err().map(|error| json!({"failed": error}))
+}
+
+/// Passes the newest of the `requests` that wait to `read`, one at a time, so a slow clipboard gathers no readers: the
+/// session waits only for the image of its latest one.
+fn newest_only(requests: &Receiver<Value>, mut read: impl FnMut(&Value)) {
+    while let Ok(request) = requests.recv() {
+        read(&requests.try_iter().last().unwrap_or(request));
+    }
+}
+
+/// The `silent` number goes back with the image, so the session can tell a read it no longer wants.
+fn clipboard_answer(request: &Value, image: Result<Value, String>) -> Value {
+    let mut answer = json!({"image": wire::image(image, None)});
+    if !request["silent"].is_null() {
+        answer["silent"] = request["silent"].clone();
+    }
+    answer
 }
 
 /// /env in a session on another computer: removes `name` from this computer's `environments` setting, and answers
@@ -706,6 +758,52 @@ mod tests {
         assert!(dropped["image"]["data"].as_str().is_some_and(|data| !data.is_empty()), "{dropped}");
         assert!(input_message(&event::Event::Paste("just text".into())).unwrap().get("image").is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_paste_reaches_the_session_as_it_came() {
+        for text in ["", " ", "\n"] {
+            let paste = event::Event::Paste(text.into());
+            assert_eq!(input_message(&paste), Some(json!({"input": {"type": "paste", "text": text}})));
+            assert_eq!(typed_paste(vec![paste]), [event::Event::Paste(text.into())]);
+        }
+    }
+
+    #[test]
+    fn an_empty_paste_reads_only_the_clipboard_of_the_computer_it_was_pressed_on() {
+        // macOS and Windows, then Linux.
+        let forwarded = Some("localhost:10.0");
+        assert!(own_clipboard(true, false, false, None) && !own_clipboard(true, true, false, None));
+        assert!(!own_clipboard(true, true, false, forwarded), "osascript reads the ssh host's clipboard, also under ssh -X");
+        assert!(own_clipboard(false, false, true, None) && own_clipboard(false, false, false, Some(":0")) && !own_clipboard(false, false, false, None));
+        assert!(own_clipboard(false, true, false, forwarded) && !own_clipboard(false, true, false, None));
+        for host_desktop in [":0", ":0.0", "unix:0"] {
+            assert!(!own_clipboard(false, true, false, Some(host_desktop)), "{host_desktop}");
+        }
+        assert!(!own_clipboard(false, true, true, forwarded), "wl-paste would read the host's");
+    }
+
+    #[test]
+    fn empty_pastes_made_during_a_slow_clipboard_read_leave_only_the_last_one_to_read() {
+        let (sender, requests) = mpsc::channel();
+        sender.send(json!(1)).unwrap();
+        let (mut sender, mut read) = (Some(sender), Vec::new());
+        newest_only(&requests, |request| {
+            read.push(request.clone());
+            if let Some(sender) = sender.take() {
+                for number in 2..=4 {
+                    sender.send(json!(number)).unwrap();
+                }
+            }
+        });
+        assert_eq!(read, [1, 4]);
+    }
+
+    #[test]
+    fn a_silent_clipboard_answer_carries_its_number_and_a_ctrl_v_answer_none() {
+        let miss = || Err("No image in the clipboard".to_string());
+        assert_eq!(clipboard_answer(&json!({"paste_image": true}), miss()), json!({"image": {"error": "No image in the clipboard"}}));
+        assert_eq!(clipboard_answer(&json!({"paste_image": true, "silent": 3}), miss()), json!({"image": {"error": "No image in the clipboard"}, "silent": 3}));
     }
 
     #[test]

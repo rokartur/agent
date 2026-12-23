@@ -42,6 +42,7 @@ pub(super) enum Setting {
     UpdateChannel,
     MenuRows,
     PruneSessions,
+    UnloadIdle,
     ProviderOrder,
     ConflictPriority,
     Speed,
@@ -55,8 +56,10 @@ pub(super) enum Setting {
     HeadroomToken,
     MidTurn,
     WorkingAnimation,
+    ReduceMotion,
     Theme,
     SyntaxTheme,
+    DimBehindDialogs,
     GroupTools,
     ShowHiddenCharacters,
     MessageThreads,
@@ -100,6 +103,7 @@ impl Setting {
             Setting::UpdateChannel => "Update channel",
             Setting::MenuRows => "Menu rows",
             Setting::PruneSessions => "Auto prune sessions",
+            Setting::UnloadIdle => "Unload idle sessions after",
             Setting::ProviderOrder => "Provider order",
             Setting::ConflictPriority => "Name conflicts prefer",
             Setting::Speed => "Speed",
@@ -113,8 +117,10 @@ impl Setting {
             Setting::HeadroomToken => "Headroom token",
             Setting::MidTurn => "Messages while working",
             Setting::WorkingAnimation => "Working animation",
+            Setting::ReduceMotion => "Reduce motion",
             Setting::Theme => "Theme",
             Setting::SyntaxTheme => "Syntax theme",
+            Setting::DimBehindDialogs => "Dim behind dialogs",
             Setting::GroupTools => "Group tool calls",
             Setting::ShowHiddenCharacters => "Show hidden characters",
             Setting::MessageThreads => "Message threads",
@@ -143,6 +149,7 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         OutputStyle,
         Notifications,
         SyntaxTheme,
+        DimBehindDialogs,
         ContextWindow,
         PrecomputeCompaction,
         CompactionReserve,
@@ -184,8 +191,10 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         CopyOnSelect,
         UpdateChannel,
         PruneSessions,
+        UnloadIdle,
         MidTurn,
         WorkingAnimation,
+        ReduceMotion,
         VoiceModel,
         VoiceLanguage,
     ]
@@ -475,12 +484,14 @@ impl App {
             UpdateChannel => SettingOptions::field(s, &crate::update::CHANNELS, |v| v, |s| &mut s.update_channel),
             MenuRows => SettingOptions::field(s, &MENU_ROWS, |v| v, |s| &mut s.menu_rows),
             PruneSessions => SettingOptions::field(s, &PRUNE_SESSIONS, |v| v, |s| &mut s.prune_sessions),
+            UnloadIdle => SettingOptions::field(s, &unload_steps(s.unload_idle_sessions_after_minutes), unload_label, |s| &mut s.unload_idle_sessions_after_minutes),
             ProviderOrder => SettingOptions::field(s, &PROVIDER_SORTS, |v| v, |s| &mut s.provider_sort),
             ConflictPriority => SettingOptions::field(s, &CONFLICT_PRIORITIES, |v| v, |s| &mut s.conflict_priority),
             Speed => SettingOptions::field(s, &SPEEDS, |v| v, |s| &mut s.speed),
             CacheTtl => SettingOptions::field(s, &CACHE_TTLS, |v| v, |s| &mut s.cache_ttl),
             MidTurn => SettingOptions::field(s, &MID_TURN, |v| v, |s| &mut s.mid_turn),
             WorkingAnimation => SettingOptions::field(s, &WORKING_ANIMATIONS, |v| v, |s| &mut s.working_animation),
+            ReduceMotion => SettingOptions::field(s, &settings::REDUCE_MOTION, |v| v, |s| &mut s.reduce_motion),
             Theme => SettingOptions::field(s, &settings::THEMES, |v| v, |s| &mut s.theme),
             SyntaxTheme => SettingOptions::field(s, &settings::SYNTAX_THEMES, |v| v, |s| &mut s.syntax_theme),
             GroupTools => SettingOptions::field(s, &GROUP_TOOLS, |v| v, |s| &mut s.group_tools),
@@ -666,6 +677,7 @@ impl App {
             Setting::UpdateChannel => choice(&s.update_channel),
             Setting::MenuRows => choice(s.menu_rows),
             Setting::PruneSessions => choice(&s.prune_sessions),
+            Setting::UnloadIdle => choice(unload_label(s.unload_idle_sessions_after_minutes)),
             Setting::ProviderOrder => choice(&s.provider_sort),
             Setting::ConflictPriority => choice(&s.conflict_priority),
             Setting::Speed => choice(&s.speed),
@@ -681,8 +693,10 @@ impl App {
             Setting::HeadroomToken => choice(if s.headroom_token.is_empty() { "none" } else { "set" }),
             Setting::MidTurn => choice(&s.mid_turn),
             Setting::WorkingAnimation => choice(&s.working_animation),
+            Setting::ReduceMotion => choice(&s.reduce_motion),
             Setting::Theme => choice(&s.theme),
             Setting::SyntaxTheme => choice(&s.syntax_theme),
+            Setting::DimBehindDialogs => on_off(s.dim_behind_dialogs),
             Setting::GroupTools => choice(&s.group_tools),
             Setting::ShowHiddenCharacters => {
                 let mut line = on_off(s.show_hidden_characters);
@@ -1245,6 +1259,7 @@ fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
         UpdateChannel => s.update_channel = step(&crate::update::CHANNELS, &s.update_channel.as_str(), forward).to_string(),
         MenuRows => s.menu_rows = step(&MENU_ROWS, &s.menu_rows, forward),
         PruneSessions => s.prune_sessions = step(&PRUNE_SESSIONS, &s.prune_sessions.as_str(), forward).to_string(),
+        UnloadIdle => s.unload_idle_sessions_after_minutes = step(&unload_steps(s.unload_idle_sessions_after_minutes), &s.unload_idle_sessions_after_minutes, forward),
         ProviderOrder => s.provider_sort = step(&PROVIDER_SORTS, &s.provider_sort.as_str(), forward).to_string(),
         ConflictPriority => s.conflict_priority = step(&CONFLICT_PRIORITIES, &s.conflict_priority.as_str(), forward).to_string(),
         Speed => s.speed = step(&SPEEDS, &s.speed.as_str(), forward).to_string(),
@@ -1254,8 +1269,10 @@ fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
         ProgressBar => s.progress_bar = !s.progress_bar,
         MidTurn => s.mid_turn = step(&MID_TURN, &s.mid_turn.as_str(), forward).to_string(),
         WorkingAnimation => s.working_animation = step(&WORKING_ANIMATIONS, &s.working_animation.as_str(), forward).to_string(),
+        ReduceMotion => s.reduce_motion = step(&settings::REDUCE_MOTION, &s.reduce_motion.as_str(), forward).to_string(),
         Theme => s.theme = step(&settings::THEMES, &s.theme.as_str(), forward).to_string(),
         SyntaxTheme => s.syntax_theme = step(&settings::SYNTAX_THEMES, &s.syntax_theme.as_str(), forward).to_string(),
+        DimBehindDialogs => s.dim_behind_dialogs = !s.dim_behind_dialogs,
         GroupTools => s.group_tools = step(&GROUP_TOOLS, &s.group_tools.as_str(), forward).to_string(),
         ShowHiddenCharacters => s.show_hidden_characters = !s.show_hidden_characters,
         MessageThreads => s.message_threads = !s.message_threads,
@@ -1291,6 +1308,25 @@ fn limit_label(limit: Option<usize>) -> String {
 
 pub(super) fn switch_label(percent: u64) -> String {
     if percent == 0 { "never".into() } else { format!("{percent}%") }
+}
+
+/// Minutes to unload an idle session after, 0 (never) last. A `current` written by hand keeps its place among them.
+fn unload_steps(current: u64) -> Vec<u64> {
+    let mut steps = vec![15, 30, 60, 240, 1440];
+    if current > 0 && !steps.contains(&current) {
+        steps.push(current);
+        steps.sort_unstable();
+    }
+    steps.push(0);
+    steps
+}
+
+fn unload_label(minutes: u64) -> String {
+    match minutes {
+        0 => "off".into(),
+        _ if minutes.is_multiple_of(60) => format!("{} h", minutes / 60),
+        _ => format!("{minutes} min"),
+    }
 }
 
 /// fx's inline setting values: every option, the current one checked and bright. A current value missing from the options is appended.

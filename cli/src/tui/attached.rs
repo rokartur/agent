@@ -60,6 +60,28 @@ impl App {
         }
     }
 
+    /// Terminals send an empty paste when their paste key finds no text, as with a screenshot in the clipboard.
+    pub(super) fn paste_silently(&mut self) {
+        if self.takes_silent_paste() && self.clients.iter().any(|client| Some(client.id) == self.typing_client && client.silent_paste) {
+            self.silent_pastes += 1;
+            self.silent_paste = Some((self.silent_pastes, self.editor.drafts));
+            self.ask_terminal(json!({"paste_image": true, "silent": self.silent_pastes}));
+        }
+    }
+
+    /// Whether the main prompt has the keys and can hold an image: a `!` command and a message to a subagent cannot.
+    /// After Esc on a prompt just sent the editor stays free, since that prompt comes back only to an empty one.
+    pub(super) fn takes_silent_paste(&self) -> bool {
+        let prompt_coming_back = self.retract || self.retracting;
+        self.panel.is_none()
+            && !self.git_sidebar.focused
+            && !self.transcript_nav.active
+            && self.recording.is_none()
+            && self.viewed.is_none()
+            && !prompt_coming_back
+            && !self.editor.expanded_text().starts_with('!')
+    }
+
     fn set_focus(&mut self, id: u64, focused: bool) {
         if !focused {
             self.hover = None;
@@ -166,6 +188,12 @@ impl App {
         for client in &mut self.clients {
             client.draw(rows.clone(), cursor, &self.settings.theme, self.pointer_hover, &self.kitty_placements);
         }
+    }
+
+    /// Every terminal draws the same frame, so one that needs animations still holds them still for all: motion can make
+    /// its user ill, and the others only lose decoration.
+    pub(super) fn reduced_motion(&self) -> bool {
+        self.clients.iter().any(|client| client.reduced_motion(&self.settings.reduce_motion))
     }
 
     pub(super) fn invalidate_screens(&mut self) {

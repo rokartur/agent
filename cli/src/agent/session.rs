@@ -381,14 +381,13 @@ impl Session {
         let path = dir.join(format!("{id}.jsonl"));
         let file = lock_file(&path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let mut locked = file.try_lock();
-        if crate::handover::pending() {
-            // A child the old server forked right before its exec still holds the lock until its own exec.
-            // A copy here would move the windows to another session.
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while matches!(locked, Err(TryLockError::WouldBlock)) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-                locked = file.try_lock();
-            }
+        // `closed` in another process holds the lock for a moment to see whether a session is open. After a reload, a child
+        // the old server forked right before its exec holds it until its own exec. A copy here would move the windows to
+        // another session.
+        let deadline = Instant::now() + if crate::handover::pending() { Duration::from_secs(5) } else { Duration::from_millis(200) };
+        while matches!(locked, Err(TryLockError::WouldBlock)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            locked = file.try_lock();
         }
         match locked {
             Ok(()) => {
@@ -582,6 +581,25 @@ impl Session {
         }
         sessions.sort_by_key(|s| std::cmp::Reverse(s.modified));
         sessions
+    }
+
+    /// Whether `id` is the whole id of a saved session.
+    pub fn saved(dir: &Path, id: &str) -> bool {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()) && dir.join(format!("{id}.jsonl")).is_file()
+    }
+
+    /// The saved sessions that `to` names by a prefix of their id or their name and that no process has open; a whole id names one.
+    pub fn closed(dir: &Path, to: &str) -> Vec<SessionInfo> {
+        // A shorter prefix is as likely a word: "db" and "fe" are hex too.
+        const MIN_PREFIX: usize = 4;
+        let free = |id: &str| lock_file(&dir.join(format!("{id}.jsonl"))).is_ok_and(|file| file.try_lock().is_ok() && file.unlock().is_ok());
+        let mut named = Session::list(dir);
+        named.retain(|s| s.id == to || to.len() >= MIN_PREFIX && s.id.starts_with(to) || s.name.as_deref() == Some(to));
+        if named.iter().any(|s| s.id == to) {
+            named.retain(|s| s.id == to);
+        }
+        named.retain(|s| free(&s.id));
+        named
     }
 
     /// One saved session file; None when unreadable, a subagent's, or without a prompt yet.
@@ -922,6 +940,25 @@ fn name_session(client: &Client, cwd: &Path, request: &Value) -> Result<String, 
 pub(super) fn session_title(cwd: &Path, topic: &str) -> String {
     let project = cwd.file_name().unwrap_or_default().to_string_lossy();
     format!("{project}｜{topic}").chars().take(TITLE_CHARS).collect()
+}
+
+#[test]
+fn a_lookup_that_holds_the_lock_for_a_moment_does_not_make_a_resume_copy_the_session() {
+    let dir = std::env::temp_dir().join(format!("agent-session-lookup-{}", std::process::id()));
+    let session = Session::start(&dir, true, &dir, "m").unwrap();
+    let (id, path) = (session.id.clone(), session.path.clone().unwrap());
+    drop(session);
+    let lookup = lock_file(&path).unwrap();
+    lookup.try_lock().unwrap();
+    let resumed = std::thread::scope(|scope| {
+        let resume = scope.spawn(|| Session::resume(&dir, &id).unwrap().0);
+        std::thread::sleep(Duration::from_millis(30));
+        lookup.unlock().unwrap();
+        resume.join().unwrap()
+    });
+    assert_eq!((&resumed.id, &resumed.forked_from), (&id, &None));
+    drop(resumed);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

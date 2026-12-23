@@ -213,6 +213,7 @@ impl App {
                 *index = 0;
             }
             Some(_) => {}
+            None if text.is_empty() => self.paste_silently(),
             None => match crate::image::pasted_video(text) {
                 Some(path) => {
                     let path = path.display().to_string();
@@ -760,6 +761,8 @@ impl App {
             (Ok(block), _) => {
                 self.images.push(block);
                 self.editor.insert(&format!("[Image #{}] ", self.images.len()));
+                // The selection counts rows and columns the new text moves.
+                self.input_selection = Selection::default();
             }
             (Err(error), _) => self.hint = Some((error, Instant::now())),
         }
@@ -838,6 +841,7 @@ impl App {
         if !self.settings.copy_on_select && self.copy_selected() {
             return;
         }
+        self.silent_paste = None;
         if !self.editor.is_empty() {
             self.editor.set("");
             return;
