@@ -211,6 +211,7 @@ impl App {
             Msg::Workspace(dirs) => self.extra_dirs = dirs,
             Msg::Resumed { id, path, messages, context_tokens, spent, notice, accounts } => {
                 self.window_sessions.reset();
+                self.silent_paste = None;
                 self.working = None;
                 self.spent = spent;
                 self.entries.truncate(self.header_len);
@@ -559,6 +560,8 @@ impl App {
             Event::Titled(title) => self.set_title(&title),
             Event::SessionStarted { id, path } => {
                 self.window_sessions.reset();
+                // Asked for in the conversation before this one, which may have been private.
+                self.silent_paste = None;
                 self.session_id = id;
                 self.session_path = path;
                 self.spent = Spent::default();

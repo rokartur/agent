@@ -1856,9 +1856,14 @@ fn an_empty_paste_attaches_nothing_until_the_prompt_that_esc_took_back_is_there(
 fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read() {
     let (mut app, asked) = silent_paste_app("silent-paste-cancel");
     type Cancel = (&'static str, fn(&mut App));
-    let cancels: [Cancel; 13] = [
+    let cancels: [Cancel; 15] = [
         ("a panel", |app| app.open_history()),
         ("a ! command", |app| press(app, KeyCode::Char('!'))),
+        ("a ! command pasted as a tag", |app| {
+            paste(app, "!echo a\necho b\necho c\necho d");
+            assert!(app.editor.text().starts_with("[Pasted text #"));
+        }),
+        ("a fresh conversation", |app| app.handle(Msg::Agent(Event::SessionStarted { id: "fresh".into(), path: None }))),
         ("a panel that closed again", |app| {
             app.handle(Msg::Input(1, Input::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL))));
             assert!(app.panel.is_some());

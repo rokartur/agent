@@ -79,7 +79,7 @@ impl App {
             && self.recording.is_none()
             && self.viewed.is_none()
             && !prompt_coming_back
-            && !self.editor.text().starts_with('!')
+            && !self.editor.expanded_text().starts_with('!')
     }
 
     fn set_focus(&mut self, id: u64, focused: bool) {
