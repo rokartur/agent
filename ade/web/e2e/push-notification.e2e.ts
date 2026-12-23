@@ -49,7 +49,9 @@ async function service(shared: Shared): Promise<() => Shown[]> {
   return () => {
     // The history lists closed notifications only.
     dunst("close-all");
-    const { data } = JSON.parse(dunst("history")) as { data: { summary: { data: string }; body: { data: string } }[][] };
+    const { data } = JSON.parse(dunst("history")) as {
+      data: { summary: { data: string }; body: { data: string } }[][];
+    };
     return data[0]!.map(({ summary, body }) => ({ title: summary.data, body: body.data }));
   };
 }
@@ -128,7 +130,10 @@ test("EVT-08 the app posts a system notification of a session it does not show, 
 async function xWindow(...search: string[]) {
   let id = "";
   await expect(() => {
-    id = execFileSync("xdotool", ["search", "--all", "--onlyvisible", ...search], { encoding: "utf8" }).trim().split("\n").at(-1)!;
+    id = execFileSync("xdotool", ["search", "--all", "--onlyvisible", ...search], { encoding: "utf8" })
+      .trim()
+      .split("\n")
+      .at(-1)!;
     expect(id).not.toBe("");
   }).toPass({ timeout: 15000 });
   return {
@@ -161,7 +166,10 @@ test("EVT-08 the app posts nothing in front and a system notification from the b
 });
 
 test("EVT-08 a real terminal shows the system notification only while it is in the background", async ({ shared }) => {
-  test.skip(!isolated || !has("openbox") || !has("xdotool") || !has("kitty"), "Requires a display of its own with kitty.");
+  test.skip(
+    !isolated || !has("openbox") || !has("xdotool") || !has("kitty"),
+    "Requires a display of its own with kitty.",
+  );
   run(shared, "openbox");
   const shown = await service(shared);
   shared.model.replies.push({ text: "Original answer." });
