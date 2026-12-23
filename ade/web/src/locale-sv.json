@@ -640,5 +640,9 @@
   "Summarize from here": "Sammanfatta härifrån",
   "Revert only files": "Återställ bara filerna",
   "Revert and keep changes": "Återställ och behåll ändringar",
-  "Revert files too": "Återställ även filerna"
+  "Revert files too": "Återställ även filerna",
+  "Message editing": "Meddelanderedigering",
+  "Editing keys": "Redigeringstangenter",
+  "normal": "normal",
+  "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.": "Vim-tangenter i meddelandefältet för Agent CLI-konversationer och i terminalen. /vim växlar dem också."
 }

@@ -393,3 +393,37 @@ test("SET-20/21, SET-39–41, SET-43–46: terminal preferences are independent 
   expect(read().future).toEqual({ keep: true });
   await app.quit();
 });
+test("CMD-75 and CMD-78: the sandbox and the editing keys are the CLI's own settings", async ({ launch }) => {
+  const { app, page, go, read, combo, choose } = await open(launch, { sandbox: { allow_domains: ["example.com"] } });
+  await go("Tools");
+  const network = page.getByRole("switch", { name: "Network in the sandbox" });
+  if (process.platform === "win32") {
+    await expect(combo("Shell sandbox")).toBeDisabled();
+    await expect(page.getByText("Not available on Windows.")).toBeVisible();
+  } else {
+    await expect(combo("Shell sandbox")).toContainText("Off");
+    await expect(network).toBeDisabled();
+    await choose("Shell sandbox", "Read only");
+    await expect.poll(() => read().sandbox.mode).toBe("read-only");
+    const folder = page.getByLabel("Folder the sandbox may write", { exact: true });
+    await expect(folder).toHaveCount(0);
+    await choose("Shell sandbox", "Write in the project only");
+    await expect.poll(() => read().sandbox.mode).toBe("workspace-write");
+    await network.click();
+    await expect.poll(() => read().sandbox.network).toBe(true);
+    await folder.fill("~/shared");
+    await page.getByRole("button", { name: "Add folder" }).click();
+    await expect.poll(() => read().sandbox.allow_write).toHaveLength(1);
+    await page.getByRole("button", { name: /^Remove .*shared$/ }).click();
+    await expect.poll(() => read().sandbox.allow_write ?? []).toEqual([]);
+    expect(read().sandbox.allow_domains).toEqual(["example.com"]);
+    await choose("Shell sandbox", "Off");
+    await expect.poll(() => read().sandbox.mode).toBe("off");
+  }
+  await go("Chat");
+  await expect(combo("Editing keys")).toContainText("normal");
+  await choose("Editing keys", "vim");
+  await expect.poll(() => read().editor_mode).toBe("vim");
+  expect(read().future).toEqual({ keep: true });
+  await app.quit();
+});

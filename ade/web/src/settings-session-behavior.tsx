@@ -184,7 +184,8 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
       | "ponytail"
       | "caveman"
       | "output_style"
-      | "context_source",
+      | "context_source"
+      | "editor_mode",
     title: string,
     description: string,
     options: string[],
@@ -348,6 +349,18 @@ export function SessionBehavior({ area, data, disabled, save }: Props) {
                 t("Replace older results with notes. The agent can call the tool again."),
               )}
             </>,
+          )}
+          {section(
+            "agent-editor",
+            t("Message editing"),
+            choice(
+              "editor_mode",
+              t("Editing keys"),
+              t(
+                "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.",
+              ),
+              [msg("normal"), "vim"],
+            ),
           )}
           {section(
             "agent-style",

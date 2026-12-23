@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1109,4 +1110,246 @@ test("CMD-64: /rewind waits for the turn, then restores only the files or replac
   terminal.key("Esc");
   terminal.key("Esc");
   await expect(prompts(page)).toHaveCount(2);
+});
+
+test("/init waits for the turn, writes AGENTS.md after approval, and init.md replaces its prompt", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared, { trustProject: true });
+  const { home, cwd, model } = shared;
+  const file = join(cwd, "AGENTS.md");
+  const last = () => JSON.stringify(model.requests.at(-1)!.messages.findLast((message) => message.role === "user"));
+  const release = model.pause({ text: "Still answering." });
+  model.replies.push(
+    { tool: { id: "agents-md", name: "Write", input: { file_path: "AGENTS.md", content: "# Orchard\n" } } },
+    { text: "Wrote AGENTS.md." },
+  );
+  try {
+    await submit(page, "Take your time.");
+    await expect(replies(page).last()).toContainText("Still answering.");
+    await submit(page, "/init the orchard ");
+    await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("/init the orchard");
+    expect(model.requests).toHaveLength(2);
+  } finally {
+    release();
+  }
+  const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(allow).toBeVisible();
+  expect(last()).toContain("AGENTS.md");
+  expect(last()).toContain("the orchard");
+  expect(existsSync(file)).toBe(false);
+  await allow.click();
+  await expect(replies(page).last()).toContainText("Wrote AGENTS.md.");
+  expect(readFileSync(file, "utf8")).toBe("# Orchard\n");
+
+  mkdirSync(join(home, ".agents", "prompts"), { recursive: true });
+  writeFileSync(join(home, ".agents", "prompts", "init.md"), "Describe only $ARGUMENTS in AGENTS.md.");
+  await done(await command(page, "/reload-skills"));
+  model.replies.push({ text: "Followed the custom prompt." });
+  await submit(page, "/init pears ");
+  await expect(replies(page).last()).toContainText("Followed the custom prompt.");
+  expect(last()).toContain("Describe only pears in AGENTS.md.");
+});
+
+test("/status, /hooks and /sandbox answer during a turn, and the sandbox holds a command in the project", async ({
+  shared,
+}) => {
+  const { home, cwd, model } = shared;
+  const path = join(home, ".agents", "settings.json");
+  const settings = () => JSON.parse(readFileSync(path, "utf8"));
+  // A hook writes where it was told the project is: the session itself works in a subfolder.
+  const seen = join(home, "hook.txt");
+  const hook = { type: "command", command: `printf '%s' "$AGENT_PROJECT_DIR" > "${seen.replaceAll("\\", "/")}"` };
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...settings(),
+      hooks: { UserPromptSubmit: [{ hooks: [hook] }], PreToolUse: [{ matcher: "Edit", hooks: [hook] }] },
+      before_tool: [{ match: "WebFetch", command: "./check-address.sh" }],
+    }),
+  );
+  mkdirSync(join(cwd, ".git"), { recursive: true });
+  mkdirSync(join(cwd, "packages"));
+  model.replies.push({ text: "Original answer." });
+  shared.startCLI({ directory: join(cwd, "packages") });
+  const server = await shared.attach();
+  const app = await shared.open();
+  const { page } = app;
+  await openExisting(page, server.session, "Running");
+  await submit(page, original);
+  await expect(replies(page)).toHaveText([/Original answer\./]);
+  if (process.platform !== "win32") expect(readFileSync(seen, "utf8")).toBe(realpathSync(cwd));
+  const release = model.pause({ text: "Still answering." });
+  let backed = false;
+  try {
+    await submit(page, "Take your time.");
+    await expect(replies(page).last()).toContainText("Still answering.");
+    const status = await command(page, "/status");
+    for (const row of ["Version", server.session, "Model", "Permissions", "MCP servers", "Context"])
+      await expect(status.locator("pre")).toContainText(row);
+    await capture(page, "status");
+    await done(status);
+    const hooks = await command(page, "/hooks");
+    await expect(hooks.locator("pre")).toContainText("- UserPromptSubmit [*] (settings): printf");
+    await expect(hooks.locator("pre")).toContainText("- PreToolUse [Edit] (settings)");
+    await expect(hooks.locator("pre")).toContainText("- before_tool [WebFetch]: ./check-address.sh");
+    await done(hooks);
+    const sandbox = await command(page, "/sandbox");
+    await expect(sandbox.locator("pre")).toContainText("mode: off");
+    backed = /backend: (macOS|Linux)/.test(await sandbox.locator("pre").innerText());
+    await sandbox.getByRole("button", { name: "Set to workspace-write" }).click();
+    await expect(sandbox.locator("pre")).toContainText("mode: workspace-write");
+    await expect(sandbox.locator("pre")).toContainText("network: blocked");
+    await done(sandbox);
+    expect(settings().sandbox).toMatchObject({ mode: "workspace-write", network: false });
+  } finally {
+    release();
+  }
+  await expect(chat(page).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+
+  const outside = join(home, "outside.txt");
+  const run = async (id: string, script: string) => {
+    model.replies.push({ tool: { id, name: "Bash", input: { command: script } } }, { text: "Ran " + id + "." });
+    await submit(page, "Run " + id + ".");
+    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+    await expect(allow.or(replies(page).filter({ hasText: "Ran " + id + "." }))).toBeVisible();
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText("Ran " + id + ".");
+    return JSON.stringify(model.requests.at(-1)!.messages.at(-1));
+  };
+  // Without a sandbox on this system, always so on Windows, the command is refused and not run in the open.
+  const result = await run("inside", `echo in > inside.txt; echo out > '${outside}'`);
+  expect(existsSync(join(cwd, "packages", "inside.txt"))).toBe(backed);
+  // The sandbox leaves /tmp writable, and a home of these tests may be there.
+  expect(existsSync(outside)).toBe(backed && /^(\/private)?\/tmp\//.test(home));
+  if (!backed) expect(result).toContain("OS sandboxing is unavailable");
+  if (process.platform === "darwin") expect(backed).toBe(true);
+  await rejected(page, "/sandbox everything", "Unknown sandbox mode");
+  await done(await command(page, "/sandbox read-only"));
+  await run("readonly", "echo again > second.txt");
+  expect(existsSync(join(cwd, "packages", "second.txt"))).toBe(false);
+  await done(await command(page, "/sandbox off"));
+  await run("free", `echo out > '${outside.replaceAll("\\", "/")}'`);
+  expect(existsSync(outside)).toBe(true);
+});
+
+test("/vim edits the composer with the CLI's keys, survives a restart and leaves Escape to a running turn", async ({
+  shared,
+}) => {
+  const { app, page } = await openSource(shared);
+  const { home, model } = shared;
+  const mode = (on: Page) => chat(on).getByRole("status", { name: "Vim mode" });
+  const saved = () => JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8")).editor_mode;
+  await expect(mode(page)).toHaveCount(0);
+  const on = await command(page, "/vim");
+  await expect(on.locator("pre")).toContainText("Vim mode on");
+  await done(on);
+  expect(saved()).toBe("vim");
+  await expect(mode(page)).toHaveText("-- INSERT --");
+  const field = input(page);
+  await field.click();
+  await page.keyboard.type("alpha beta gamma");
+  await page.keyboard.press("Escape");
+  await expect(mode(page)).toHaveText("-- NORMAL --");
+  await capture(page, "vim");
+  await page.keyboard.type("0dw");
+  await expect(field).toHaveValue(" beta gamma");
+  await page.keyboard.type("u");
+  await expect(field).toHaveValue("alpha beta gamma");
+  await page.keyboard.type("ddp");
+  await expect(field).toHaveValue("alpha beta gamma");
+  await page.keyboard.type("0ea,");
+  await expect(mode(page)).toHaveText("-- INSERT --");
+  await page.keyboard.type(" then");
+  await expect(field).toHaveValue("alpha, then beta gamma");
+  await page.keyboard.press("Escape");
+  model.replies.push({ text: "Read it." });
+  await page.keyboard.press("Enter");
+  await expect(replies(page).last()).toContainText("Read it.");
+  await expect(prompts(page).last()).toContainText("alpha, then beta gamma");
+  await expect(mode(page)).toHaveText("-- INSERT --");
+
+  // The first Escape is Vim's, the second stops the turn.
+  const release = model.pause({ text: "Still answering." });
+  try {
+    await submit(page, "Take your time.");
+    await expect(replies(page).last()).toContainText("Still answering.");
+    const stop = chat(page).getByRole("button", { name: "Stop", exact: true });
+    await field.press("Escape");
+    await expect(mode(page)).toHaveText("-- NORMAL --");
+    await expect(stop).toBeVisible();
+    await field.press("Escape");
+    await expect(stop).toHaveCount(0);
+  } finally {
+    release();
+  }
+
+  await app.quit();
+  const next = await shared.open();
+  await expect(mode(next.page)).toHaveText("-- INSERT --");
+  const off = await command(next.page, "/vim");
+  await expect(off.locator("pre")).toContainText("Vim mode off");
+  await done(off);
+  await expect(mode(next.page)).toHaveCount(0);
+  expect(saved()).toBe("normal");
+});
+
+test("/agents creates and edits a subagent the next turn can start, and skips an untrusted project's", async ({
+  shared,
+}) => {
+  const { cwd, home, model } = shared;
+  mkdirSync(join(cwd, ".claude", "agents"), { recursive: true });
+  const project = join(cwd, ".claude", "agents", "tester.md");
+  writeFileSync(project, "---\nname: tester\ndescription: Runs the tests\n---\nTest.\n");
+  const { page } = await openSource(shared);
+  const list = await command(page, "/agents");
+  await expect(list.locator("pre")).toContainText("tester (claude-project) [skipped: untrusted project]");
+  await expect(list.getByRole("button", { name: /^Edit / })).toHaveCount(0);
+  await list.getByRole("button", { name: "Create a subagent" }).click();
+  await expect(input(page)).toHaveValue("/agents new ");
+  const file = join(home, ".agents", "agents", "reviewer.md");
+  await expect(list).toHaveCount(0);
+  await submit(page, "/agents new reviewer ");
+  const editor = dialog(page, "Edit subagent");
+  const field = editor.getByRole("textbox", { name: "Document" });
+  await expect(field).toHaveValue(readFileSync(file, "utf8"));
+  const text = "---\nname: reviewer\ndescription: Reads pear diffs\ntools: Read\n---\nReview the pears.\n";
+  await field.fill(text);
+  await capture(page, "agents");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("status")).toHaveText("Saved the subagent.");
+  expect(readFileSync(file, "utf8")).toBe(text);
+  await editor.getByRole("button", { name: "Done" }).click();
+
+  model.scriptChild("Look at the pears.", { text: "The pears are fine." });
+  model.replies.push(
+    {
+      tool: {
+        id: "child",
+        name: "Agent",
+        input: { prompt: "Look at the pears.", description: "Look at the pears", subagent_type: "reviewer" },
+      },
+    },
+    { text: "Reviewed." },
+  );
+  await submit(page, "Ask the reviewer.");
+  await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(replies(page).last()).toContainText("Reviewed.");
+  expect(
+    JSON.stringify(model.requests.map((request) => request.messages.at(-1))),
+    "the subagent runs with the text saved in the window",
+  ).toContain("Review the pears.");
+
+  const trust = await command(page, "/agents");
+  await trust.getByRole("button", { name: "Review project trust" }).click();
+  await dialog(page, "/trust").getByRole("button", { name: "Trust project" }).click();
+  await done(dialog(page, "/trust"));
+  const all = await command(page, "/agents");
+  await all.getByRole("button", { name: "Edit tester · claude-project" }).click();
+  await expect(field).toHaveValue(readFileSync(project, "utf8"));
+  writeFileSync(project, "Changed elsewhere.");
+  await field.fill("Mine.");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("File changed on disk.");
+  expect(readFileSync(project, "utf8")).toBe("Changed elsewhere.");
 });

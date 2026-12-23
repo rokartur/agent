@@ -58,7 +58,7 @@ export type Signature = Signature_Serialize;
 export type TaskDraft = TaskDraft_Serialize;
 export type Trigger = Trigger_Serialize;
 export type WebhookAddress = WebhookAddress_Serialize;
-export type { Cause, DeliveryOutcome, FilterOp, RunStatus, SendMode, ThreadMode };
+export type { Cause, DeliveryOutcome, FilterOp, RunStatus, SendMode, ThreadMode, Upcoming };
 
 export const AUTOMATIONS_KEY = "automations";
 

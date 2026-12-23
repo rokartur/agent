@@ -87,7 +87,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
       }}
     >
       <DialogPopup className="w-[44rem] max-w-[94vw]">
-        <DialogHeader title="Edit memory document" description={file.path} />
+        <DialogHeader title={file.title ?? "Edit memory document"} description={file.path} />
         <DialogBody>
           <div className="flex flex-col gap-3 text-sm" ref={region}>
             {status ? (
@@ -95,7 +95,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
             ) : (
               <textarea
                 ref={input}
-                aria-label="Memory document"
+                aria-label={file.title ? "Document" : "Memory document"}
                 spellCheck={false}
                 readOnly={saving || confirm}
                 className="h-[44vh] w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-5"
@@ -106,10 +106,10 @@ function Editor({ edit }: { edit: MemoryEdit }) {
                 }}
               />
             )}
-            {saving && <p role="status">Saving memory document…</p>}
+            {saving && <p role="status">Saving the document…</p>}
             {error && (
               <p role="alert" className="text-danger">
-                {error} Your text is still here. Copy it, reopen /memory and compare with the current file.
+                {error} Your text is still here. Copy it, reopen the document and compare with the current file.
               </p>
             )}
             {copyError && (

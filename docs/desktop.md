@@ -16,6 +16,17 @@ The composer takes the terminal's other names too: `/new`, `/rename`, `/branch`,
 
 When auto mode denies a call, type `/auto-review` and allow it once or for this session. `/permissions` lists the calls you allowed for this session and takes an approval back.
 
+These commands of the terminal work in the composer too, during a turn as well:
+
+- `/status` shows the version, session, model, account, permissions, MCP servers and context. `/hooks` lists the hooks the session loaded.
+- `/sandbox` limits what the agent's shell commands can write and whether they reach the network. The same choices are in **Settings → Tools**, under **Agent permissions**.
+- `/agents` lists subagents, creates one and opens its file for editing.
+- `/vim` switches the message field to Vim keys. Escape then goes to NORMAL first, and only a second Escape stops the turn. The setting is also in **Settings → Chat → Editing keys**.
+
+`/init` writes or completes `AGENTS.md`. Sent during a turn, it waits for the turn to end. Put your own prompt in `~/.agents/prompts/init.md` to replace the built-in one.
+
+If a project's `AGENTS.md` or `CLAUDE.md` imports files from outside the project with `@path`, sessions leave them out until you answer. Open **Settings → Tools** with the project's conversation open and choose **Import files** or **Don't import** under **This project**. The answer applies to new sessions, in the terminal too.
+
 Expand **Worked for** to see why auto mode allowed or denied a tool call. A completed foreground agent also reports its status, call count, elapsed time and token usage when available.
 
 For work on another computer, see [Remote sessions](remote-sessions.md).
@@ -33,6 +44,8 @@ The app never installs an older version. To go back, [choose a version](features
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.
+
+**Upcoming runs** lists the runs of the next seven days. **Postpone…** moves the next run of a task once, and **Skip next** leaves it out. The schedule itself stays.
 
 A webhook task runs when a program sends a POST request to its address. Turn on **Receive webhooks on this computer** to start the listener on 127.0.0.1. Keep the address private. **Rotate** invalidates the old address. **Deliveries** shows which requests were accepted, filtered or rejected.
 

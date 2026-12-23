@@ -2160,6 +2160,7 @@ export function Composer({
           onSend={send}
           onArm={armIntent}
           onStop={stopTurn}
+          vim={served && hostPreferences?.vim}
           onResume={() => dispatch({ type: "resume" })}
           onUpdate={saveEdit}
           onSteerQueued={steerQueued}
@@ -2262,6 +2263,7 @@ type SurfaceProps = {
   onSend: (intent: SendIntent) => void;
   onArm: (alternate: boolean) => void;
   onStop: () => void;
+  vim?: boolean;
   onResume: () => void;
   onUpdate: () => void;
   onSteerQueued: () => void;
@@ -2322,6 +2324,7 @@ function Surface({
   onSend,
   onArm,
   onStop,
+  vim,
   onResume,
   onUpdate,
   onSteerQueued,
@@ -2509,6 +2512,7 @@ function Surface({
           onStash={onStash}
           onStop={onStop}
           report={report}
+          vim={vim}
         />
       </PromptInputBody>
       {over && (

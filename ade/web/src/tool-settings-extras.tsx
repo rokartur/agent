@@ -463,6 +463,32 @@ function Hooks({ view, project, act }: { view: ToolSettingsView["hooks"]; projec
           />
         </div>
       </ToolRow>
+      <ToolRow
+        title="Lifecycle hooks"
+        description={
+          <>
+            Commands under <Mono>hooks</Mono> in the settings files of the Agent CLI and Claude Code, for events like
+            PreToolUse, PostToolUse, UserPromptSubmit and Stop. Edit them in their file.
+          </>
+        }
+      >
+        {view.lifecycle.length > 0 ? (
+          <ul aria-label="Lifecycle hooks" className="flex flex-col gap-2 pt-3 text-xs">
+            {view.lifecycle.map((hook, index) => (
+              <li key={index} className="flex flex-col gap-0.5">
+                <span>
+                  {hook.event} · {hook.matcher || "*"}
+                  {!hook.runs && <StateBadge label="Skipped until you trust the project" tone="warning" />}
+                </span>
+                <Mono>{hook.command}</Mono>
+                <span className="text-secondary">{hook.path}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="pt-3 text-xs text-secondary">No lifecycle hooks are configured.</p>
+        )}
+      </ToolRow>
       {project &&
         view.edit_hooks.map((file, index) => (
           <EditHooks key={file.path} file={file} own={index === 0} project={project} act={act} />

@@ -29,19 +29,19 @@ import {
   emptyForm,
   formOf,
   formProblem,
-  localInput,
+  HERE,
   relativeTime,
   RUN_STATUS,
   WEEK,
   type TaskForm,
 } from "./automations-model";
-import { Confirm, useAutomationEvents } from "./automations-tasks";
+import { Confirm, PostponeDialog, useAutomationEvents } from "./automations-tasks";
 import type { Bot } from "./bots-ipc";
 import { dayIn, timeIn, week } from "./bots-model";
 import { BotName, botOptions, Choice, Empty, Notices, PageHead, type PageProps } from "./bots-parts";
 import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 
-export const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+export { HERE };
 const ZONES = [...new Set([HERE, "UTC", ...Intl.supportedValuesOf("timeZone")])];
 export const zoneOptions = (first: [string, string]): [string, string][] => [
   first,
@@ -318,53 +318,6 @@ function Routine({
         </Button>
       </footer>
     </article>
-  );
-}
-
-function PostponeDialog({
-  task,
-  onMove,
-  onClose,
-  error,
-}: {
-  task: Task;
-  onMove: (at: number) => Promise<void>;
-  onClose: () => void;
-  error: string;
-}) {
-  const [at, setAt] = useState(localInput((task.next_run_at ?? Date.now()) + 3_600_000));
-  const chosen = Date.parse(at);
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,26rem)]">
-        <DialogHeader title={`Postpone ${task.title}`} description="Only the next run moves." />
-        <DialogBody>
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void onMove(chosen);
-            }}
-          >
-            <Input
-              type="datetime-local"
-              label={`New time, on this computer (${HERE})`}
-              value={at}
-              onChange={(event) => setAt(event.target.value)}
-              error={Number.isNaN(chosen) ? "Pick the day and time." : error || undefined}
-            />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={Number.isNaN(chosen)}>
-                Postpone
-              </Button>
-            </div>
-          </form>
-        </DialogBody>
-      </DialogPopup>
-    </Dialog>
   );
 }
 

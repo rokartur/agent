@@ -1401,5 +1401,9 @@
   "Summarize from here": "Streść od tego miejsca",
   "Revert only files": "Cofnij tylko pliki",
   "Revert and keep changes": "Cofnij i zachowaj zmiany",
-  "Revert files too": "Cofnij także pliki"
+  "Revert files too": "Cofnij także pliki",
+  "Message editing": "Edycja wiadomości",
+  "Editing keys": "Klawisze edycji",
+  "normal": "zwykłe",
+  "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.": "Klawisze Vima w polu wiadomości rozmów z Agent CLI i w terminalu. Przełącza je też /vim."
 }

@@ -928,7 +928,7 @@ mod tests {
         }}}});
         let Some(Event::Commands { transcript: Some(prefs), .. }) = event(&update) else { panic!("no preferences") };
         assert_eq!(prefs.scroll_lines, 7);
-        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select);
+        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select && !prefs.vim);
         update["_meta"]["agent"]["transcript"]["scroll_lines"] = json!(-1);
         assert!(matches!(event(&update), Some(Event::Commands { transcript: None, .. })));
         assert!(matches!(serde_json::from_value::<Event>(json!({"type":"commands"})), Ok(Event::Commands { transcript: None, .. })));

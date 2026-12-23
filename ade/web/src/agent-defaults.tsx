@@ -171,6 +171,103 @@ function Rules({ data, save, disabled }: { data: ProviderRouting; save: Save; di
   );
 }
 
+const isolations = { off: "Off", "workspace-write": "Write in the project only", "read-only": "Read only" };
+
+/** The CLI's `/sandbox`: the operating system keeps the agent's shell commands inside. */
+function Sandbox({ data, save, disabled }: { data: ProviderRouting; save: Save; disabled: boolean }) {
+  const [draft, edit] = useState("");
+  const { mode, network, allow_write: folders, supported } = data.sandbox;
+  const on = mode !== "off";
+  const add = async () => {
+    if (await save({ type: "sandbox_path", path: draft.trim(), remove: false })) edit("");
+  };
+  return (
+    <>
+      <SettingsRow
+        title="Shell sandbox"
+        description={
+          supported
+            ? "macOS Seatbelt or bubblewrap on Linux limits what shell commands can write. The project's .git stays read-only. Without a working sandbox the commands are refused."
+            : "Not available on Windows. While a mode is on, the agent's shell commands are refused."
+        }
+        control={
+          <SelectRoot
+            label="Shell sandbox"
+            options={Object.entries(isolations).map(([value, label]) => ({
+              value,
+              label,
+              disabled: !supported && value !== "off",
+            }))}
+            value={mode}
+            onValueChange={(mode) => void save({ type: "sandbox", mode, network: null })}
+          >
+            <SelectLabel className="sr-only" />
+            <SelectControl disabled={disabled || (!supported && !on)}>
+              <SelectTrigger />
+              <SelectPopup />
+            </SelectControl>
+          </SelectRoot>
+        }
+      />
+      <SettingsRow
+        title="Network in the sandbox"
+        description="Opens or blocks every host. Blocked commands cannot download packages or call any server."
+        control={
+          <Switch
+            aria-label="Network in the sandbox"
+            disabled={disabled || !on}
+            checked={network}
+            onCheckedChange={(network) => void save({ type: "sandbox", mode: null, network })}
+          />
+        }
+      />
+      {mode === "workspace-write" && (
+        <SettingsRow
+          title="Other folders the sandbox may write"
+          description="Besides the project, the temporary folder and the Agent CLI's cache."
+        >
+          <div className="flex flex-col gap-2">
+            {folders.map((path) => (
+              <div className="flex items-center gap-2" key={path}>
+                <code className="min-w-0 flex-1 break-all">{path}</code>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={disabled}
+                  aria-label={"Remove " + path}
+                  onClick={() => void save({ type: "sandbox_path", path, remove: true })}
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!disabled && draft.trim()) void add();
+              }}
+            >
+              <Input
+                className="min-w-36 flex-1"
+                label="Folder the sandbox may write"
+                hideLabel
+                placeholder="~/shared"
+                value={draft}
+                disabled={disabled}
+                onChange={(event) => edit(event.currentTarget.value)}
+              />
+              <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>
+                Add folder
+              </Button>
+            </form>
+          </div>
+        </SettingsRow>
+      )}
+    </>
+  );
+}
+
 export function AgentDefaults({
   area,
   locked = false,
@@ -360,6 +457,7 @@ export function AgentDefaults({
                 )}
                 {model("reviewer_model", "Reviewer model", "Auto mode uses the small model when this is empty.")}
                 <Rules save={save} disabled={disabled} data={data} />
+                <Sandbox save={save} disabled={disabled} data={data} />
               </>
             )}
           </SettingsGroup>

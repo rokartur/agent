@@ -640,5 +640,9 @@
   "Summarize from here": "Resumir desde aquí",
   "Revert only files": "Revertir solo los archivos",
   "Revert and keep changes": "Revertir y conservar los cambios",
-  "Revert files too": "Revertir también los archivos"
+  "Revert files too": "Revertir también los archivos",
+  "Message editing": "Edición de mensajes",
+  "Editing keys": "Teclas de edición",
+  "normal": "normal",
+  "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.": "Teclas de Vim en el campo de mensaje de las conversaciones de Agent CLI y en el terminal. /vim también las cambia."
 }

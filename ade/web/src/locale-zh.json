@@ -640,5 +640,9 @@
   "Summarize from here": "从这里开始摘要",
   "Revert only files": "仅还原文件",
   "Revert and keep changes": "回退并保留更改",
-  "Revert files too": "同时还原文件"
+  "Revert files too": "同时还原文件",
+  "Message editing": "消息编辑",
+  "Editing keys": "编辑按键",
+  "normal": "普通",
+  "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.": "在 Agent CLI 对话的消息框和终端中使用 Vim 按键。/vim 也可切换。"
 }

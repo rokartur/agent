@@ -640,5 +640,9 @@
   "Summarize from here": "ここから要約",
   "Revert only files": "ファイルだけを元に戻す",
   "Revert and keep changes": "変更を残して元に戻す",
-  "Revert files too": "ファイルも元に戻す"
+  "Revert files too": "ファイルも元に戻す",
+  "Message editing": "メッセージの編集",
+  "Editing keys": "編集キー",
+  "normal": "通常",
+  "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.": "Agent CLI の会話のメッセージ欄とターミナルで Vim キーを使います。/vim でも切り替えられます。"
 }

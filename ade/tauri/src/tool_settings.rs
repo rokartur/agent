@@ -60,6 +60,17 @@ pub struct ProjectInfo {
     pub trusted: bool,
     /// What trusting the project would load: its settings, skills, prompts and edit hooks.
     pub untrusted_files: Vec<String>,
+    pub external_imports: ExternalImports,
+}
+
+/// The CLI's question about files outside the project that its AGENTS.md or CLAUDE.md imports.
+#[derive(Debug, Default, Serialize, specta::Type)]
+pub struct ExternalImports {
+    pub files: Vec<String>,
+    /// The answer in `external_imports`; without one the files stay unloaded.
+    pub allowed: Option<bool>,
+    /// Why the CLI could not list the files.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -121,8 +132,31 @@ fn on_path(program: &str) -> bool {
     })
 }
 
+/// Which files the CLI would ask about is its own knowledge: import syntax, exclusions and the context source.
+fn list_external_imports(project: &Path) -> Result<String, String> {
+    plugins::run_cli(&["--external-imports", &project.display().to_string()], std::time::Duration::from_secs(10))
+}
+
+impl ExternalImports {
+    fn read(settings: &Value, project: &Path, list: Result<String, String>) -> Self {
+        let allowed = settings["external_imports"][skills::trust_root(project).display().to_string()].as_bool();
+        let files = list.and_then(|text| serde_json::from_str(&text).map_err(|_| "The installed Agent CLI does not know this question yet. Update it.".into()));
+        match files {
+            Ok(files) => Self { files, allowed, error: None },
+            Err(error) => Self { files: Vec::new(), allowed, error: Some(format!("The files this project imports could not be listed. {error}")) },
+        }
+    }
+}
+
 /// Everything the page shows, read from the files as they are now.
-pub(crate) fn build_view(home: &Path, project: Option<&Path>, env: &dyn Fn(&str) -> Option<String>, on_path: &dyn Fn(&str) -> bool, plugin_list: Result<String, String>) -> ToolSettingsView {
+pub(crate) fn build_view(
+    home: &Path,
+    project: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+    on_path: &dyn Fn(&str) -> bool,
+    plugin_list: Result<String, String>,
+    imports: Result<String, String>,
+) -> ToolSettingsView {
     let (settings, settings_error) = match files::read(&settings_path(home)) {
         Ok(settings) => (settings, None),
         Err(error) => (Value::Null, Some(error)),
@@ -135,6 +169,7 @@ pub(crate) fn build_view(home: &Path, project: Option<&Path>, env: &dyn Fn(&str)
         trust_root: skills::trust_root(dir).display().to_string(),
         trusted,
         untrusted_files: if trusted { Vec::new() } else { skills::untrusted_files(home, dir, &rules) },
+        external_imports: ExternalImports::read(&settings, dir, imports),
     });
 
     let (servers, mut errors) = mcp::load(home, project);
@@ -158,7 +193,7 @@ pub(crate) fn build_view(home: &Path, project: Option<&Path>, env: &dyn Fn(&str)
         mcp: McpView { servers: rows, found, files: mcp::files(home, project), errors },
         skills: skills::view(&loaded, &rules, trusted),
         plugins: plugins::view(home, &settings, plugin_list),
-        hooks: hooks::view(&settings, project, trusted),
+        hooks: hooks::view(home, &settings, project, trusted),
         lsp: hooks::lsp_rows(&settings, on_path),
         code_mode: settings["code_mode"].as_bool().unwrap_or(false),
         native_web_search: settings["native_web_search"].as_bool().unwrap_or(true),
@@ -174,7 +209,8 @@ pub async fn tool_settings_view(project: Option<String>) -> Result<ToolSettingsV
     blocking("Reading tool settings", move || {
         let home = home()?;
         let project = project_dir(project.as_deref())?;
-        Ok(build_view(&home, project.as_deref(), &env_var, &on_path, plugins::list()))
+        let imports = project.as_deref().map_or_else(|| Ok("[]".into()), list_external_imports);
+        Ok(build_view(&home, project.as_deref(), &env_var, &on_path, plugins::list(), imports))
     })
     .await
 }
@@ -346,6 +382,25 @@ pub(crate) fn set_trust(home: &Path, project: &Path, trusted: bool) -> Result<()
         } else {
             mcp::remove_from_list(settings, "trusted_projects", &root);
         }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub async fn tool_settings_set_external_imports(project: String, allowed: bool) -> Result<(), String> {
+    blocking("Saving the answer", move || {
+        let project = project_dir(Some(&project))?.ok_or("Choose the project that imports the files.")?;
+        set_external_imports(&home()?, &project, allowed)
+    })
+    .await
+}
+
+/// The CLI's answer to its question about imported files, once per trust root.
+fn set_external_imports(home: &Path, project: &Path, allowed: bool) -> Result<(), String> {
+    let root = skills::trust_root(project).display().to_string();
+    update_settings(home, |settings| {
+        let answers = settings.entry("external_imports").or_insert_with(|| Value::Object(Map::new()));
+        answers.as_object_mut().ok_or("The external_imports setting must be an object. Fix it in settings.json.")?.insert(root, Value::Bool(allowed));
         Ok(())
     })
 }

@@ -456,6 +456,77 @@ test("/trust and /untrust gate project prompts, instructions, skills and edit ho
   await close(trust);
 });
 
+test("CMD-88 files imported from outside the project wait for an answer, given in the terminal or in Settings", async ({
+  shared,
+}) => {
+  const { cwd, home, model } = shared;
+  const rule = "Only the neighbour's plot has walnut trees.";
+  const outside = join(home, "shared-rules.md");
+  writeFileSync(outside, rule + "\n");
+  writeFileSync(join(cwd, "AGENTS.md"), "Count the trees.\n@../shared-rules.md\n");
+  // Something to trust, so the terminal asks about that first.
+  mkdirSync(join(cwd, ".agents", "prompts"), { recursive: true });
+  writeFileSync(join(cwd, ".agents", "prompts", "harvest.md"), "Report the harvest.");
+  const answers = () => JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8")).external_imports ?? {};
+  const question = "Import files from outside the project";
+  /** The last request's instructions: the project's own, and whether the imported file's text is with them. */
+  const imported = () => {
+    const system = JSON.stringify(model.requests.at(-1)!.system);
+    expect(system).toContain("Count the trees.");
+    return system.includes(rule);
+  };
+  shared.startCLI();
+  let server = await shared.attach();
+  await expect.poll(server.terminal.screen).toContain("Trust this project?");
+  expect(server.terminal.screen(), "trust goes first").not.toContain(question);
+  // The terminal refuses answers typed during its 400 ms permission guard.
+  await expect
+    .poll(() => {
+      if (!server.terminal.screen().includes(question)) server.terminal.key("Enter");
+      return server.terminal.screen();
+    })
+    .toContain(question);
+  expect(server.terminal.screen()).toContain("shared-rules.md");
+
+  const app = await shared.open();
+  const { page } = app;
+  await openExisting(page, server.session, "Running");
+  model.replies.push({ text: "Counted without the neighbour." });
+  await submit(page, "Count.");
+  await expect(replies(page).last()).toContainText("Counted without the neighbour.");
+  expect(answers()).toEqual({});
+  expect(imported(), "without an answer the file stays unloaded").toBe(false);
+
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Tools", exact: true })
+    .click();
+  const row = page.getByRole("group", { name: "Files from outside the project" });
+  await expect(row).toContainText("Not answered");
+  await expect(row).toContainText("shared-rules.md");
+  await capture(page, "external-imports");
+  const nextSession = async (answer: string) => {
+    await shared.stopServer();
+    shared.startCLI();
+    server = await shared.attach();
+    model.replies.push({ text: answer });
+    server.terminal.prompt("Count again.");
+    await expect.poll(server.terminal.screen).toContain(answer);
+    expect(server.terminal.screen(), "asked once per project").not.toContain(question);
+  };
+  await row.getByRole("button", { name: "Import files" }).click();
+  await expect(row).toContainText("Imported");
+  expect(answers()).toEqual({ [cwd]: true });
+  await nextSession("Counted with the neighbour.");
+  expect(imported()).toBe(true);
+  await row.getByRole("button", { name: "Don't import" }).click();
+  await expect(row).toContainText("Not imported");
+  expect(answers()).toEqual({ [cwd]: false });
+  await nextSession("Counted alone.");
+  expect(imported()).toBe(false);
+});
+
 test("DYN-08: an unknown command rejects only the command and never sends its arguments", async ({ shared }) => {
   const { page } = await openSource(shared);
   const text = "/nieznana private-argument";

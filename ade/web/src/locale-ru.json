@@ -640,5 +640,9 @@
   "Summarize from here": "Кратко изложить отсюда",
   "Revert only files": "Вернуть только файлы",
   "Revert and keep changes": "Вернуть и сохранить изменения",
-  "Revert files too": "Вернуть и файлы"
+  "Revert files too": "Вернуть и файлы",
+  "Message editing": "Редактирование сообщений",
+  "Editing keys": "Клавиши редактирования",
+  "normal": "обычные",
+  "Vim keys in the message field of Agent CLI conversations and in the terminal. /vim switches them too.": "Клавиши Vim в поле сообщения бесед Agent CLI и в терминале. Их также переключает /vim."
 }

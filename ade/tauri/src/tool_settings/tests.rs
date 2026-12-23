@@ -41,7 +41,7 @@ fn nothing_on_path(_: &str) -> bool {
 }
 
 fn view(dirs: &Dirs, project: bool) -> super::ToolSettingsView {
-    build_view(&dirs.home, project.then_some(dirs.project.as_path()), &no_env, &nothing_on_path, Err("agent is not installed".into()))
+    build_view(&dirs.home, project.then_some(dirs.project.as_path()), &no_env, &nothing_on_path, Err("agent is not installed".into()), Ok("[]".into()))
 }
 
 fn input(scope: McpScope, name: &str) -> McpSaveInput {
@@ -59,6 +59,53 @@ fn input(scope: McpScope, name: &str) -> McpSaveInput {
         headers: Vec::new(),
         enabled: true,
     }
+}
+
+#[test]
+fn a_projects_imports_wait_for_an_answer_kept_under_its_trust_root() {
+    let dirs = dirs();
+    let settings = dirs.home.join(".agents/settings.json");
+    let listed = |list: Result<String, String>| {
+        let shown = build_view(&dirs.home, Some(&dirs.project), &no_env, &nothing_on_path, Err(String::new()), list);
+        shown.project.unwrap().external_imports
+    };
+    let files = || Ok(r#"["/shared/rules.md"]"#.to_string());
+    let asked = listed(files());
+    assert_eq!((asked.files, asked.allowed, asked.error), (vec!["/shared/rules.md".to_string()], None, None));
+    write(&settings, r#"{"future": 1, "external_imports": {"/other": true}}"#);
+    let sub = dirs.project.join("packages");
+    std::fs::create_dir_all(&sub).unwrap();
+    let root = super::skills::trust_root(&dirs.project).display().to_string();
+    for allowed in [true, false] {
+        super::set_external_imports(&dirs.home, &sub, allowed).unwrap();
+        assert_eq!(listed(files()).allowed, Some(allowed));
+        let saved = read(&settings);
+        assert_eq!((&saved["external_imports"][&root], &saved["external_imports"]["/other"], &saved["future"]), (&json!(allowed), &json!(true), &json!(1)));
+    }
+    assert!(listed(Err("no agent".into())).error.unwrap().contains("no agent"));
+    assert!(listed(Ok("Usage: agent".into())).error.unwrap().contains("Update it"));
+    write(&settings, r#"{"external_imports": []}"#);
+    assert!(super::set_external_imports(&dirs.home, &dirs.project, true).is_err());
+}
+
+#[test]
+fn lifecycle_hooks_come_from_the_cli_s_four_files_and_a_projects_wait_for_trust() {
+    let dirs = dirs();
+    let hook = |event: &str, matcher: &str, command: &str| {
+        json!({"hooks": {(event): [{"matcher": matcher, "hooks": [{"type": "command", "command": command}]}], "Unknown": [{"hooks": [{"command": "x"}]}]}}).to_string()
+    };
+    write(&dirs.home.join(".agents/settings.json"), &hook("PreToolUse", "Bash", "./check.sh"));
+    write(&dirs.home.join(".claude/settings.json"), &hook("Stop", "", "./done.sh"));
+    write(&dirs.project.join(".agents/settings.json"), &hook("PostToolUse", "Edit|Write", "./format.sh"));
+    write(&dirs.project.join(".claude/settings.json"), &hook("UserPromptSubmit", "", "./context.sh"));
+    let rows = |project| view(&dirs, project).hooks.lifecycle.into_iter().map(|row| (row.event, row.matcher, row.command, row.runs)).collect::<Vec<_>>();
+    let row = |event: &str, matcher: &str, command: &str, runs| (event.to_string(), matcher.to_string(), command.to_string(), runs);
+    let own = [row("PreToolUse", "Bash", "./check.sh", true), row("Stop", "", "./done.sh", true)];
+    assert_eq!(rows(false), own);
+    let projects = |runs| [row("PostToolUse", "Edit|Write", "./format.sh", runs), row("UserPromptSubmit", "", "./context.sh", runs)];
+    assert_eq!(rows(true), [own.clone(), projects(false)].concat());
+    super::set_trust(&dirs.home, &dirs.project, true).unwrap();
+    assert_eq!(rows(true), [own, projects(true)].concat());
 }
 
 #[test]
@@ -470,7 +517,7 @@ fn the_real_cli_reads_what_the_page_writes() {
     assert!(listed.contains("enabled"), "{listed}");
     update_settings(&dirs.home, |settings| plugins::set_enabled(settings, "usagefleet", false)).unwrap();
     assert!(run(&["plugin", "list"]).lines().any(|line| line.starts_with("usagefleet") && line.contains("disabled")));
-    let shown = build_view(&dirs.home, None, &no_env, &nothing_on_path, Ok(run(&["plugin", "list"])));
+    let shown = build_view(&dirs.home, None, &no_env, &nothing_on_path, Ok(run(&["plugin", "list"])), Ok("[]".into()));
     let fleet = shown.plugins.plugins.iter().find(|row| row.name == "usagefleet").unwrap();
     assert!(fleet.installed && !fleet.enabled && fleet.bundled);
     update_settings(&dirs.home, |settings| plugins::set_value(&dirs.home, settings, "usagefleet", "showGroupName", &plugins::PluginValue::Bool(true))).unwrap();

@@ -114,6 +114,38 @@ test("INT-10: refused hook edits stay editable and retry saves the exact draft",
   await app.quit();
 });
 
+test("CMD-77 lifecycle hooks of the CLI's files are listed, a project's as skipped until it is trusted", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const project = join(home, "orchard");
+  const hook = (event: string, matcher: string, command: string) =>
+    JSON.stringify({ hooks: { [event]: [{ matcher, hooks: [{ type: "command", command }] }] } });
+  mkdirSync(join(project, ".agents"), { recursive: true });
+  mkdirSync(join(home, ".agents"), { recursive: true });
+  writeFileSync(join(home, ".agents", "settings.json"), hook("PreToolUse", "Bash", "./check.sh"));
+  writeFileSync(join(project, ".agents", "settings.json"), hook("Stop", "", "./report.sh"));
+  seedIndex(home, [{ id: "a", title: "A", updated: 1, cwd: project, project, command: [] }]);
+  const app = await launch(home, { CLAUDE_CONFIG_DIR: join(home, ".claude") });
+  const page = app.page;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await page
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Tools", exact: true })
+    .click();
+  const hooks = page.getByRole("list", { name: "Lifecycle hooks" }).getByRole("listitem");
+  await expect(hooks).toHaveCount(2);
+  await expect(hooks.filter({ hasText: "./check.sh" })).toContainText("PreToolUse · Bash");
+  const own = hooks.filter({ hasText: "./report.sh" });
+  await expect(own).toContainText("Stop · *");
+  await expect(own).toContainText("Skipped until you trust the project");
+  await page.getByRole("button", { name: "Trust project…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Trust project", exact: true }).click();
+  await expect(own).not.toContainText("Skipped until you trust the project");
+  await app.quit();
+});
+
 test("INT-07: device rules, project exceptions and unsupported agent notice", async ({ launch }) => {
   const home = newHome();
   const project = join(home, "orchard");

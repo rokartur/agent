@@ -386,6 +386,7 @@ macro_rules! all {
             tool_settings::provider_routing,
             tool_settings::device_accounts,
             tool_settings::tool_settings_set_trust,
+            tool_settings::tool_settings_set_external_imports,
             file_preview::preview_stat,
             file_preview::preview_read,
             file_preview::preview_save,

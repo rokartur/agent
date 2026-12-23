@@ -483,6 +483,9 @@ pub struct TranscriptPreferences {
     pub expand_tools: bool,
     pub expand_thinking: bool,
     pub copy_on_select: bool,
+    /// The composer edits with Vim's keys (`editor_mode`). Older CLIs do not say.
+    #[serde(default)]
+    pub vim: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
