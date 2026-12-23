@@ -511,3 +511,23 @@ fn a_pull_request_opens_on_the_hosts_without_a_tool_for_it() {
         assert!(expected.iter().all(|part| sent.contains(part)), "{provider:?} {sent}");
     }
 }
+
+#[test]
+fn a_head_that_bitbucket_shortens_is_the_commit_the_agent_names_whole() {
+    let lab = Lab::new();
+    const PULL: &str = "https://api.bitbucket.org/2.0/repositories/me/api/pullrequests/7";
+    let whole = "0d4e5f939f3a1b2c3d4e5f60718293a4b5c6d7e8";
+    let pull = json!({"id": 7, "title": "Add", "state": "OPEN", "source": {"commit": {"hash": &whole[..12]}}}).to_string();
+    let (get, approve, merge) = (format!("GET {PULL}"), format!("POST {PULL}/approve"), format!("POST {PULL}/merge"));
+    lab.curl(&[(&get, &pull, 0), (&approve, "{}", 0), (&merge, r#"{"state":"MERGED"}"#, 0)]);
+    let desk = desk_on(&lab, Provider::Bitbucket, "bitbucket.org/me/api");
+    let written = || lab.calls("curl").into_iter().filter(|call| call.starts_with("POST")).collect::<Vec<_>>();
+    let other = whole.replace('a', "b");
+    assert!(desk.call("pull_request_merge", json!({"number": 7, "expectedHeadSha": other})).unwrap_err().contains("Nothing was merged."));
+    assert!(written().is_empty());
+    for head in [whole, &whole[..12]] {
+        desk.call("pull_request_review", json!({"number": 7, "verdict": "approve", "expectedHeadSha": head})).unwrap();
+        desk.call("pull_request_merge", json!({"number": 7, "expectedHeadSha": head})).unwrap();
+    }
+    assert_eq!(written(), [approve.clone(), merge.clone(), approve, merge]);
+}

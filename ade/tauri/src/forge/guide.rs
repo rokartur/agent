@@ -1,7 +1,7 @@
 //! Give review tools only regular files from the exact commit, without Git's checkout hooks,
 //! filters, submodules, links, user changes or project tool configuration.
 use super::{
-    ForgeKind, Place, Stop, ensure_pr_head,
+    ForgeKind, Place, Stop, ensure_pr_head, pr,
     run::{self, Cli, Program},
 };
 use std::{
@@ -113,16 +113,16 @@ pub(super) fn write(place: &Place, number: u64, seen: Option<&str>) -> Result<Ve
     let mut command = reviewer(settings.review_guide_model.trim())?;
     let (item, patch) = reach.read(&place.dir, ForgeKind::PullRequests, number)?;
     let head = item["headRefOid"].as_str().unwrap_or_default();
-    if seen.is_some_and(|seen| seen != head) {
+    if seen.is_some_and(|seen| !pr::same_commit(seen, head)) {
         return Err("Load new commits before writing the guide.".into());
     }
     if patch.is_empty() {
         return Err("There is no readable diff for this pull request.".into());
     }
-    let head = ensure_pr_head(&place.dir, head)?;
+    let head = ensure_pr_head(&place.dir, head, item["headRefName"].as_str().unwrap_or_default())?;
     // The host returns metadata and the diff in separate requests. Never mix revisions.
     let latest = reach.same_head(&place.dir, number, &head, "write the guide")?;
-    if latest["headRefOid"].as_str() != Some(head.as_str()) {
+    if !latest["headRefOid"].as_str().is_some_and(|now| pr::same_commit(now, &head)) {
         return Err("The host did not confirm the PR revision.".into());
     }
     let copy = snapshot(&place.dir, &head)?;

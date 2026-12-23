@@ -288,7 +288,7 @@ export function ForgePage({
       const target = pr.dir || project;
       if (!target) throw new Error("Open a local project first.");
       if (work && !pr.revision) throw new Error("Reload the pull request to get its head commit.");
-      const id = work ? await startInWorktree(target, null, pr.revision) : await startSession([], target);
+      const id = work ? await startInWorktree(target, null, pr.revision, pr.head) : await startSession([], target);
       const text = work
         ? `Work on pull request #${pr.number}: ${pr.title}`
         : `Explain pull request #${pr.number}: ${pr.title}. Summarize the changes and flag risks. Do not edit files.`;

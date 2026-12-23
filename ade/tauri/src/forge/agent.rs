@@ -842,7 +842,7 @@ impl Desk {
         if head.is_empty() {
             return Err(format!("The host did not report the PR's head. {undone}"));
         }
-        if head != seen { Err(format!("The PR's head moved from {seen} to {head}. {undone} Read it again first.")) } else { Ok(()) }
+        if pr::same_commit(head, seen) { Ok(()) } else { Err(format!("The PR's head moved from {seen} to {head}. {undone} Read it again first.")) }
     }
 
     fn review(&self, number: u64, input: Review) -> Result<Value, String> {

@@ -713,11 +713,11 @@ pub fn setup_to_ask(store: State<Mutex<Store>>, project: String) -> Result<Optio
 
 /// The project menu uses the configured default base and prefix.
 #[tauri::command]
-pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>, pr_head: Option<String>) -> Result<String, String> {
+pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>, pr_head: Option<String>, pr_branch: Option<String>) -> Result<String, String> {
     crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
     let review_only = pr_head.is_some();
     let start_from = match pr_head {
-        Some(head) => crate::forge::prepare_pr_head(&app.state::<Mutex<Store>>(), &project, head).await?,
+        Some(head) => crate::forge::prepare_pr_head(&app.state::<Mutex<Store>>(), &project, head, pr_branch.unwrap_or_default()).await?,
         None => String::new(),
     };
     let pick = Pick::New { start_from, prefix: None, repositories: Vec::new() };

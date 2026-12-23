@@ -1016,27 +1016,31 @@ fn place_of(store: &Store, scope: &ForgeScope) -> Result<Place, String> {
 
 /// Work from the exact commit shown in a PR, even when a fork reuses a local branch name.
 /// Fetching the object must not switch the user's checkout or update its tracking refs.
-pub(crate) async fn prepare_pr_head(store: &State<'_, Mutex<Store>>, project: &str, head: String) -> Result<String, String> {
+pub(crate) async fn prepare_pr_head(store: &State<'_, Mutex<Store>>, project: &str, head: String, branch: String) -> Result<String, String> {
     let dir = place(store, &ForgeScope::Project(project.to_owned()))?.dir;
-    blocking(move || ensure_pr_head(&dir, &head).map_err(|error| format!("{error} No worktree was created."))).await
+    blocking(move || ensure_pr_head(&dir, &head, &branch).map_err(|error| format!("{error} No worktree was created."))).await
 }
 
-fn ensure_pr_head(dir: &Path, head: &str) -> Result<String, String> {
-    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("The host did not report a full pull request commit. Reload the pull request.".into());
-    }
+/// The whole hash of `head`, with its commit in the repository. Bitbucket names a commit by its first 12 characters,
+/// which no host can be asked for, so such a commit is fetched with its `branch`.
+fn ensure_pr_head(dir: &Path, head: &str, branch: &str) -> Result<String, String> {
     let cli = Cli::default();
     let wanted = head.to_ascii_lowercase();
-    let revision = format!("{wanted}^{{commit}}");
-    let matches = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).as_deref() == Some(wanted.as_str());
-    if !matches() {
-        cli.text(Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", &wanted], run::TRANSFER)
-            .map_err(|error| format!("Could not fetch the pull request commit. {error}"))?;
-        if !matches() {
-            return Err("The pull request commit is unavailable. Reload the pull request.".into());
-        }
+    let full = matches!(wanted.len(), 40 | 64);
+    let from = if full { wanted.clone() } else { format!("refs/heads/{branch}") };
+    let short = || (7..40).contains(&wanted.len()) && run::git_ok(&cli, dir, &["check-ref-format", &from]).is_some();
+    if !wanted.bytes().all(|byte| byte.is_ascii_hexdigit()) || !(full || short()) {
+        return Err("The host did not report a full pull request commit. Reload the pull request.".into());
     }
-    Ok(wanted)
+    let revision = format!("{wanted}^{{commit}}");
+    // A branch or a tag of that name comes before a shortened commit, so what Git found is compared.
+    let find = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).filter(|found| found.starts_with(&wanted));
+    if let Some(found) = find() {
+        return Ok(found);
+    }
+    cli.text(Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "origin", &from], run::TRANSFER)
+        .map_err(|error| format!("Could not fetch the pull request commit. {error}"))?;
+    find().ok_or_else(|| "The pull request commit is unavailable. Reload the pull request.".into())
 }
 
 /// The hosts' tools wait on the network, so off the async runtime's threads.

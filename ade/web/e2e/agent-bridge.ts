@@ -2,9 +2,11 @@
 // is a checkout of `me/api` with a fake gh and a bare repository to push to.
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
 
+/** What the name of a program of the test's own ends in. */
+export const EXE = process.platform === "win32" ? ".exe" : "";
 export const SOON = { timeout: 15_000 };
 export const URL = "https://github.com/me/api/pull/9";
 export const PR = {
@@ -54,10 +56,10 @@ export function repository() {
   mkdirSync(bin);
   mkdirSync(repo);
   if (!compiledGh) {
-    compiledGh = join(newHome(), "gh");
+    compiledGh = join(newHome(), "gh" + EXE);
     execFileSync("rustc", ["e2e/fixtures/forge-gh.rs", "-o", compiledGh]);
   }
-  copyFileSync(compiledGh, join(bin, "gh"));
+  copyFileSync(compiledGh, join(bin, "gh" + EXE));
   writeFileSync(join(bin, "calls"), "");
   record(bin, ANSWERS);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
@@ -118,7 +120,7 @@ export async function session(
   const command = [process.execPath, driver, log, mode];
   seedIndex(place.home, [{ id: "a", title: "A", cwd: place.repo, updated: 1, command }]);
   writeFileSync(join(place.home, ".agents", "settings.json"), JSON.stringify({ trusted_projects: [place.repo] }));
-  const env = { PATH: `${place.bin}:${process.env.PATH}`, ...more };
+  const env = { PATH: `${place.bin}${delimiter}${process.env.PATH}`, ...more };
   const app = await launch(place.home, env);
   const { page } = app;
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");

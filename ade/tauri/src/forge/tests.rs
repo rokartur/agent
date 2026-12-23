@@ -14,7 +14,7 @@ use super::run::{Cli, Program};
 use super::settings::{self, ForgeHostSetting, ForgeJira, ForgeLinear, ForgeSettings, WritingStyle};
 use super::stack::{self, ForgeStackAction};
 use super::tracker::{self, ForgeTrackerRequest};
-use super::{ForgeAction, ForgeKind, Reach};
+use super::{ForgeAction, ForgeKind, Reach, ensure_pr_head};
 
 pub(super) struct Lab {
     _temp: tempfile::TempDir,
@@ -1157,4 +1157,46 @@ fn a_linked_pull_request_says_what_the_thread_details_card_shows() {
     assert_eq!(parts, [("Code", 10, 3), ("Docs", 2, 0)]);
     let clean = super::linked_pull(&github, &json!({"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE"}), "squash");
     assert!(clean.mergeable && !clean.conflicting && clean.checks.is_empty());
+}
+
+#[test]
+fn a_commit_the_host_shortened_is_found_here_or_comes_with_its_branch() {
+    let lab = Lab::new();
+    lab.init();
+    let origin = lab.origin();
+    let head = |dir: &Path| super::run::git(&lab.cli(), dir, &["rev-parse", "HEAD"]).unwrap();
+    let here = head(&lab.repo);
+    assert_eq!(ensure_pr_head(&lab.repo, &here[..12], ""), Err("The host did not report a full pull request commit. Reload the pull request.".into()));
+    assert_eq!(ensure_pr_head(&lab.repo, &here[..12].to_uppercase(), "main").unwrap(), here);
+
+    // Someone else pushes `topic`, then one more commit.
+    let other = lab.root.join("other");
+    let git = |args: &[&str]| super::run::git(&lab.cli(), &other, args).unwrap();
+    super::run::git(&lab.cli(), &lab.root, &["clone", "--quiet", &origin.to_string_lossy(), &other.to_string_lossy()]).unwrap();
+    let commit = |message: &str| git(&["-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", message]);
+    git(&["switch", "--quiet", "--create", "topic"]);
+    commit("--message=second");
+    let topic = head(&other);
+    commit("--message=third");
+    git(&["push", "--quiet", "origin", "topic"]);
+    let refs = || lab.git(&["for-each-ref"]);
+    let before = refs();
+    assert!(ensure_pr_head(&lab.repo, &topic[..12], "main").unwrap_err().contains("is unavailable"));
+    assert!(ensure_pr_head(&lab.repo, &topic[..12], "gone").unwrap_err().contains("Could not fetch"));
+    assert_eq!(ensure_pr_head(&lab.repo, &topic[..12], "topic").unwrap(), topic);
+    assert_eq!((refs(), head(&lab.repo)), (before, here.clone()), "neither the checkout nor a ref moves");
+    for (head, branch) in [(&topic[..6], "topic"), (&topic[..12], "a:b"), ("oid7", "topic"), ("", "topic")] {
+        assert!(ensure_pr_head(&lab.repo, head, branch).unwrap_err().contains("did not report"), "{head} {branch}");
+    }
+    // Git takes a branch for the commit it is named like: that one is never used.
+    lab.git(&["branch", &topic[..12], &here]);
+    assert!(ensure_pr_head(&lab.repo, &topic[..12], "topic").unwrap_err().contains("is unavailable"));
+}
+
+#[test]
+fn a_shortened_commit_is_the_same_commit_and_a_few_letters_are_not() {
+    let whole = "0d4e5f939f3a1b2c3d4e5f60718293a4b5c6d7e8";
+    let same = pr::same_commit;
+    assert!(same(whole, &whole[..12]) && same(&whole[..12], whole) && same(&whole.to_uppercase(), &whole[..7]) && same("oid7", "oid7"));
+    assert!(!same(whole, &whole[..6]) && !same(whole, "") && !same(&whole[..12], "0d4e5f939f3b") && !same("oid7", "oid71234") && !same("żółw żółw", "żółw żółw!"));
 }

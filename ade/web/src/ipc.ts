@@ -222,8 +222,8 @@ export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to
 
 /** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
 export const continueAfterSetup = (id: string) => invoke("continue_after_setup", { id });
-export const startInWorktree = (project: string, consent: string | null, prHead?: string) =>
-  invoke<string>("start_in_worktree", { project, consent, prHead });
+export const startInWorktree = (project: string, consent: string | null, prHead?: string, prBranch?: string) =>
+  invoke<string>("start_in_worktree", { project, consent, prHead, prBranch });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
 export const restartTerminalAgent = (id: string, terminal: "restart" | "chat") =>

@@ -334,7 +334,7 @@ pub(super) fn read(reach: &Reach, dir: &Path, number: u64) -> Result<(Value, Str
 
 fn diff(cli: &Cli, dir: &Path, head: &str, base: &str) -> Result<String, String> {
     let read = || {
-        let (head, base) = (ensure_pr_head(dir, head)?, ensure_pr_head(dir, base)?);
+        let (head, base) = (ensure_pr_head(dir, head, "")?, ensure_pr_head(dir, base, "")?);
         cli.text(Program::Git, dir, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", &base, &head, "--"], READ)
     };
     read().map_err(|error| format!("The diff could not be read from Git: {error}"))

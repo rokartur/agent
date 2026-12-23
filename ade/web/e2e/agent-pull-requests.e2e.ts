@@ -1,14 +1,13 @@
 // FORGE-13 and CHAT-42: what an agent does with pull requests through Agent's own MCP server, against a fake gh and a
 // bare repository to push to. The bridge the agent is given is the app itself, started as the agent would start it.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
-import { ANSWERS, PR, record, repository, session, SOON, URL } from "./agent-bridge";
-import { expect, invoke, seedIndex, seedSession, test } from "./app";
+import { delimiter, join } from "node:path";
+import { ANSWERS, EXE, PR, record, repository, session, SOON, URL } from "./agent-bridge";
+import { expect, invoke, readIndex, seedIndex, seedSession, test } from "./app";
 
-test.skip(process.platform === "win32", "the hooks and the fake agent use a POSIX shell");
 const TITLE = "Run this repository's push hooks?";
 
 const OPEN = { title: "Add API", body: "Why" };
@@ -125,8 +124,8 @@ test("FORGE-13: each of the 18 tools does its work through the bridge and names 
     }).trim();
   const { app, bin, repo, request, call, calls, pushed } = await session(launch, "bypassPermissions", {}, (place) => {
     // The guide's reviewer is a program of the test's own, so no account is used. It reads the commit of the PR.
-    execFileSync("rustc", ["e2e/fixtures/forge-reviewer.rs", "-o", join(place.bin, "codex")]);
-    copyFileSync(join(place.bin, "codex"), join(place.bin, "claude"));
+    execFileSync("rustc", ["e2e/fixtures/forge-reviewer.rs", "-o", join(place.bin, "codex" + EXE)]);
+    copyFileSync(join(place.bin, "codex" + EXE), join(place.bin, "claude" + EXE));
     mkdirSync(join(place.repo, "src"));
     writeFileSync(join(place.repo, "src", "api.rs"), "fn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}\n");
     git(place.repo, "add", ".");
@@ -301,7 +300,7 @@ test("FORGE-13: on GitLab a failed job's log is read, the job starts again, and 
     ["mr merge 9", ""],
   ];
   const { app, bin, call, calls } = await session(launch, "default", {}, (place) => {
-    copyFileSync(join(place.bin, "gh"), join(place.bin, "glab"));
+    copyFileSync(join(place.bin, "gh" + EXE), join(place.bin, "glab" + EXE));
     execFileSync("git", ["remote", "set-url", "origin", "https://gitlab.com/me/api.git"], { cwd: place.repo });
     record(place.bin, answers("first"));
   });
@@ -320,6 +319,132 @@ test("FORGE-13: on GitLab a failed job's log is read, the job starts again, and 
     expect(calls()).not.toContain("mr merge");
     expect((await call("pull_request_merge", { number: 9, expectedHeadSha: "second" })).isError).toBeFalsy();
     expect(calls()).toMatch(/mr merge 9 .*--sha=second/);
+  } finally {
+    await app.quit();
+  }
+});
+
+test("FORGE-13: Bitbucket shortens a commit, and a guide, an approval, a merge and Work on PR still reach the whole one", async ({
+  launch,
+}) => {
+  const api = "https://api.bitbucket.org/2.0/repositories/me/api/pullrequests";
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+  let head = "";
+  const answers = (): [string, unknown][] => {
+    const side = (branch: string, hash: string) => ({
+      branch: { name: branch },
+      commit: { hash },
+      repository: { full_name: "me/api" },
+    });
+    const pull = {
+      id: 9,
+      title: "Add API",
+      state: "OPEN",
+      author: { nickname: "ann", uuid: "{a}" },
+      source: side("topic", head.slice(0, 12)),
+      destination: side("main", "def456def456"),
+      created_on: "2026-01-01T00:00:00.123456+00:00",
+      updated_on: "2026-01-02T00:00:00.123456+00:00",
+      reviewers: [],
+      participants: [],
+      links: { html: { href: "https://bitbucket.org/me/api/pull-requests/9" } },
+    };
+    const added = ["b", "c", "d", "e"].map((name) => `+fn ${name}() {}\n`).join("");
+    return [
+      [
+        `GET ${api}/9/diff`,
+        `diff --git a/src/api.rs b/src/api.rs\n--- a/src/api.rs\n+++ b/src/api.rs\n@@ -1 +1,5 @@\n fn a() {}\n${added}`,
+      ],
+      ...["comments", "commits", "statuses", "conflicts"].map((part): [string, unknown] => [
+        `GET ${api}/9/${part}`,
+        { values: [] },
+      ]),
+      ["GET https://api.bitbucket.org/2.0/user", { uuid: "{a}" }],
+      [`GET ${api}/9`, pull],
+      [`GET ${api}`, { values: [pull] }],
+      [`POST ${api}/9/approve`, {}],
+      [`POST ${api}/9/merge`, { ...pull, state: "MERGED" }],
+    ];
+  };
+  const signedIn = { AGENT_BITBUCKET_ACCESS_TOKEN: "fake" };
+  const { app, page, repo, call, calls } = await session(launch, "bypassPermissions", signedIn, (place) => {
+    copyFileSync(join(place.bin, "gh" + EXE), join(place.bin, "curl" + EXE));
+    execFileSync("rustc", ["e2e/fixtures/forge-reviewer.rs", "-o", join(place.bin, "codex" + EXE)]);
+    // Someone else pushed the head: this checkout has it only after a fetch, which a local program answers.
+    const [host, other] = [join(place.home, "host.git"), join(place.home, "other")];
+    git(place.home, "clone", "-q", "--bare", place.repo, host);
+    git(place.home, "clone", "-q", "-b", "topic", host, other);
+    mkdirSync(join(other, "src"));
+    writeFileSync(join(other, "src", "api.rs"), "fn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}\n");
+    git(other, "add", ".");
+    git(other, "commit", "-qm", "third");
+    git(other, "push", "-q", "origin", "topic");
+    head = git(other, "rev-parse", "HEAD");
+    git(place.repo, "remote", "set-url", "origin", "git@bitbucket.org:me/api.git");
+    git(place.repo, "config", "ssh.variant", "simple");
+    git(place.repo, "config", "core.sshCommand", `serve() { git-upload-pack '${host.replaceAll("\\", "/")}'; }; serve`);
+    mkdirSync(join(place.home, ".agents", "app"), { recursive: true });
+    writeFileSync(
+      join(place.home, ".agents", "app", "forge.json"),
+      JSON.stringify({
+        review_guides: true,
+        review_guide_model: "codex:test-reviewer",
+        review_guide_instructions: "Check the API",
+      }),
+    );
+    record(place.bin, answers());
+  });
+  const has = () => spawnSync("git", ["cat-file", "-e", head], { cwd: repo }).status === 0;
+  const posted = () =>
+    calls()
+      .split("\n")
+      .filter((each) => each.startsWith("POST"));
+  try {
+    expect((await call("pull_request_read", { number: 9 })).structuredContent).toMatchObject({
+      headSha: head.slice(0, 12),
+    });
+    expect(has()).toBe(false);
+    const started = await call("write_pull_request_guides", { pullRequests: [{ number: 9 }] });
+    expect(started.structuredContent).toMatchObject({ guides: [{ number: 9, outcome: "started" }] });
+    const guide = async () => (await call("read_pull_request_guide", { number: 9 })).structuredContent as any;
+    await expect.poll(async () => (await guide()).run?.state, { timeout: 30_000 }).not.toBe("running");
+    expect(await guide()).toMatchObject({
+      stale: false,
+      run: { state: "completed", detail: null },
+      guide: { stops: [{ path: "src/api.rs", line: 2 }, {}, {}] },
+    });
+    expect(has()).toBe(true);
+
+    // The agent may name the commit by the whole hash that Git gives it. Another commit is refused.
+    const moved = await call("pull_request_merge", { number: 9, expectedHeadSha: git(repo, "rev-parse", "main") });
+    expect(moved.content[0]!.text).toContain("Nothing was merged.");
+    expect(posted()).toEqual([]);
+    const seen = { number: 9, expectedHeadSha: head };
+    expect((await call("pull_request_review", { ...seen, verdict: "approve" })).isError).toBeFalsy();
+    expect((await call("pull_request_merge", seen)).isError).toBeFalsy();
+    expect(posted()).toEqual([`POST ${api}/9/approve`, `POST ${api}/9/merge`]);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.keyboard.type("Show pull requests");
+    await page.keyboard.press("Enter");
+    const region = page.getByRole("region", { name: "Pull requests and issues" });
+    await region.getByRole("button", { name: /#9 Add API/ }).click();
+    await region.getByRole("button", { name: "Work on PR", exact: true }).click();
+    const chat = page.getByTestId("chat");
+    await expect(chat).not.toHaveAttribute("data-thread", "a", SOON);
+    await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/Work on pull request #9/);
+    const id = await chat.getAttribute("data-thread");
+    const cwd = String(
+      readIndex(join(repo, ".."))
+        .filter((entry) => entry.id === id && entry.kind === undefined)
+        .at(-1)?.cwd,
+    );
+    expect(cwd).not.toBe(repo);
+    expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
   } finally {
     await app.quit();
   }
@@ -455,7 +580,7 @@ plugins = false
   seedSession(home, "a", [{ seq: 0, at: 1, event: { type: "user", text: "Earlier", attachments: [] } }]);
   writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ trusted_projects: [repo] }));
   writeFileSync(join(home, ".agents", "app", "settings.json"), JSON.stringify({ promptSuggestionsEnabled: false }));
-  const app = await launch(home, { PATH: `${bin}:${process.env.PATH}` });
+  const app = await launch(home, { PATH: `${bin}${delimiter}${process.env.PATH}` });
   try {
     const { page } = app;
     const input = page.getByTestId("chat").getByRole("textbox", { name: "Message" });

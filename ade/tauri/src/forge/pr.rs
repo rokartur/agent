@@ -451,10 +451,18 @@ pub(super) fn same_head(cli: &Cli, dir: &Path, provider: Provider, number: u64, 
     unmoved(now, number, seen, what)
 }
 
+/// Whether both name one commit. Bitbucket shortens a commit to 12 characters, and an agent may name one by the whole
+/// hash that Git gave it, or by the start of it.
+pub(super) fn same_commit(one: &str, other: &str) -> bool {
+    let (short, long) = if one.len() < other.len() { (one, other) } else { (other, one) };
+    let hash = |text: &str| text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    one == other || (short.len() >= 7 && hash(short) && hash(long) && long[..short.len()].eq_ignore_ascii_case(short))
+}
+
 /// `now` when its head is still the one the page read (`seen`), or when the page named none.
 pub(super) fn unmoved(now: Value, number: u64, seen: &str, what: &str) -> Result<Value, String> {
     let head = now["headRefOid"].as_str().unwrap_or("");
-    if !seen.is_empty() && !head.is_empty() && head != seen {
+    if !seen.is_empty() && !head.is_empty() && !same_commit(head, seen) {
         return Err(format!("New commits were pushed to #{number} since you loaded it. Click \"Load new commits\", look at them, then {what} again. Nothing was changed."));
     }
     Ok(now)
