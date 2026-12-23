@@ -1525,6 +1525,41 @@ fn automatic_follow_ups_respect_the_session_and_only_the_sender_can_recall_them(
 }
 
 #[test]
+fn a_window_sends_everything_waiting_now_and_moves_only_a_running_job_to_the_background() {
+    with_app("send-now-window", |app| {
+        let lines = watch(app, 1);
+        let (commands, _sent) = mpsc::channel();
+        app.commands = commands;
+        let run = |app: &mut App, method: &str, text: &str| {
+            send(app, json!({"control":{"method":method,"id":2,"text":text}}));
+            receive(&lines).into_iter().find(|line| line["control"].is_object()).expect("a reply")["control"].clone()
+        };
+        for method in ["send_now", "background"] {
+            assert!(run(app, method, "")["error"].is_string(), "{method} needs a turn");
+        }
+        app.start(Command::Handoff(None));
+        app.handle(Msg::FreshPrompt("new session".into()));
+        let _ = receive(&lines);
+        assert_eq!(run(app, "background", "")["error"], format!("{NOTHING_TO_MOVE}."));
+        assert!(!app.background_request.load(Ordering::Relaxed), "the next command would go to the background");
+
+        app.queued_commands.push_back(("from the terminal".into(), vec![], None));
+        assert!(run(app, "queue", "first")["result"]["text"].is_string());
+        app.agent_event(Event::ToolStart { id: "1".into(), name: "Bash".into(), input: json!({}) });
+        assert!(run(app, "send_now", "/login private")["error"].is_string());
+        assert_eq!(app.queued_commands.len(), 2, "a refused command sends nothing");
+        assert!(run(app, "send_now", "draft")["result"]["text"].is_string());
+        let steered = app.steering.lock().unwrap().iter().map(|(text, _, _)| text.clone()).collect::<Vec<_>>();
+        assert_eq!(steered, ["from the terminal", "first", "draft"]);
+        assert!(app.queued_commands.is_empty() && !app.abort.load(Ordering::Relaxed));
+        assert!(app.background_request.swap(false, Ordering::Relaxed), "the command goes on behind the message");
+
+        assert_eq!(run(app, "background", "")["result"]["text"], MOVING_TO_BACKGROUND);
+        assert!(app.background_request.load(Ordering::Relaxed));
+    });
+}
+
+#[test]
 fn shell_reviews_require_local_trust_and_cannot_be_replayed_or_rewritten() {
     with_app("shell-review", |app| {
         let inbox = start_worker(app, vec![]);

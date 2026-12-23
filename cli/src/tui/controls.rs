@@ -296,6 +296,28 @@ impl App {
                 let expected = control.get("expected").map(|text| text.as_str().map(String::from).ok_or("Expected prompt must be text.")).transpose()?;
                 Ok(Worker(Work::Rewind { nth, files, expected }))
             }
+            // Ctrl+B and Ctrl+Enter of a terminal.
+            Some("background") => {
+                self.check_window_mode(client)?;
+                if !self.move_to_background() {
+                    return Err(format!("{NOTHING_TO_MOVE}."));
+                }
+                Ok(Reply(json!({"text":MOVING_TO_BACKGROUND})))
+            }
+            Some("send_now") => {
+                self.check_window_mode(client)?;
+                if self.working.is_none() || !self.accepts_follow_ups {
+                    return Err(TURN_ENDED.into());
+                }
+                if !text.trim().is_empty() {
+                    self.mid_turn_message(client, "queue", text)?;
+                    self.cancel_move_proposal();
+                    self.save_history(text);
+                }
+                self.limit_turn(client);
+                self.send_waiting_now();
+                Ok(Reply(json!({"text":"Sent to the running turn."})))
+            }
             Some("recall_follow_ups") => {
                 self.check_window_mode(client)?;
                 // Hold the worker lock while reading and removing: a tool may have consumed
@@ -398,7 +420,7 @@ impl App {
 
     fn mid_turn_message(&mut self, client: u64, method: &str, text: &str) -> Result<Value, String> {
         if self.working.is_none() || !self.accepts_follow_ups {
-            return Err("The turn already ended. Send the message as a new prompt.".into());
+            return Err(TURN_ENDED.into());
         }
         check_message(text)?;
         if method == "queue" {
@@ -545,6 +567,8 @@ fn choice(label: impl Into<String>, command: impl Into<String>) -> Value {
 fn panel(text: impl Into<String>, choices: Vec<Value>) -> Value {
     json!({"text":text.into(),"choices":choices})
 }
+
+const TURN_ENDED: &str = "The turn already ended. Send the message as a new prompt.";
 
 fn check_message(text: &str) -> Result<(), String> {
     let text = text.trim();
