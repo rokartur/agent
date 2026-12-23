@@ -49,9 +49,9 @@ pub struct Client {
     /// The address it paired through, for its row.
     #[serde(default)]
     pub via: String,
-    /// It paired over a local network, where others can read its token: it is let in there and nowhere else.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub network: bool,
+    /// The local network it paired over, where others can read its token: it is let in there and nowhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
     /// What the device called itself when it paired.
     #[serde(default)]
     pub device: String,
@@ -130,7 +130,8 @@ struct Stored {
     environment: String,
     #[serde(default)]
     addresses: Vec<String>,
-    /// The local networks the owner lets devices in from, as `192.168.1.0/24`. Empty while network access is off.
+    /// The local networks the owner lets devices in from, as `Interface::network` names them. Empty while network
+    /// access is off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     networks: Vec<String>,
     #[serde(default)]
@@ -213,7 +214,7 @@ struct Denied {
     reason: String,
 }
 
-/// The wrong codes still allowed at one kind of listener.
+/// The wrong codes still allowed at one listener.
 struct Attempts {
     left: u32,
     at: u64,
@@ -251,9 +252,10 @@ pub struct Access {
     pairings: Vec<Pairing>,
     /// Each client's `last_seen` as the file has it.
     saved_seen: Vec<(String, u64)>,
-    /// Counted apart, so guesses from the network never keep a code out at 127.0.0.1.
+    /// Those at 127.0.0.1. Guesses from a network never keep a code out there.
     attempts: Attempts,
-    network_attempts: Attempts,
+    /// Those at each listener on a local network, by its origin, from the first code typed there.
+    network_attempts: Vec<(String, Attempts)>,
     /// The origins the listeners on local networks answer under now.
     open_at: Vec<String>,
 }
@@ -270,7 +272,7 @@ impl Access {
             pairings: Vec::new(),
             saved_seen: Vec::new(),
             attempts: Attempts::new(now),
-            network_attempts: Attempts::new(now),
+            network_attempts: Vec::new(),
             open_at: Vec::new(),
         };
         match read_json::<Value>(&access.path) {
@@ -466,6 +468,7 @@ impl Access {
         }
         let before = std::mem::replace(&mut self.open_at, origins);
         self.pairings.retain(|pairing| !before.contains(&pairing.address) || self.open_at.contains(&pairing.address));
+        self.network_attempts.retain(|(origin, _)| self.open_at.contains(origin));
         true
     }
 
@@ -592,8 +595,13 @@ impl Access {
         self.pairings.retain(|pairing| now < pairing.expires);
     }
 
-    fn attempts(&mut self, via: &Via) -> &mut Attempts {
-        if via.network() { &mut self.network_attempts } else { &mut self.attempts }
+    fn attempts(&mut self, via: &Via, now: u64) -> &mut Attempts {
+        let Via::Network { origin, .. } = via else { return &mut self.attempts };
+        let at = self.network_attempts.iter().position(|(at, _)| at == origin).unwrap_or_else(|| {
+            self.network_attempts.push((origin.clone(), Attempts::new(now)));
+            self.network_attempts.len() - 1
+        });
+        &mut self.network_attempts[at].1
     }
 
     /// Trades the code a device typed for a client and its token. The code works once; the token is returned here and
@@ -612,7 +620,7 @@ impl Access {
         }
         self.drop_expired_pairings(now);
         // Checked before the code: with none left, a guess learns nothing.
-        self.attempts(via).check(now).map_err(PairRefusal::Slow)?;
+        self.attempts(via, now).check(now).map_err(PairRefusal::Slow)?;
         let digest = secret::typed_code(typed).map(|code| code.digest());
         // Every waiting code is compared, so the time taken does not say which one came close.
         let mut found = None;
@@ -624,13 +632,15 @@ impl Access {
         let Some(at) = found.filter(|&at| {
             let pairing = &self.pairings[at];
             let terminal = pairing.scopes.contains(&Scope::Terminal);
-            // A device gets in from a local network only with a pairing the owner made for that way.
-            pairing.kind == kind
-                && (!via.network() || (kind.is_empty() && self.open_at(&pairing.address)))
-                && (!terminal || (browser && self.terminals()))
-                && (!(terminal || kind == "agent") || via.sealed())
+            // A pairing made for a local network's address works there alone, and no other works there: its code and
+            // its link cross that network in the clear, so whoever reads them must not get in another way.
+            let route = match via {
+                Via::Network { origin, .. } => kind.is_empty() && pairing.address == *origin,
+                _ => !self.open_at(&pairing.address),
+            };
+            pairing.kind == kind && route && (!terminal || (browser && self.terminals())) && (!(terminal || kind == "agent") || via.sealed())
         }) else {
-            self.attempts(via).left -= 1;
+            self.attempts(via, now).left -= 1;
             return Err(PairRefusal::Invalid);
         };
         if self.stored.clients.len() >= MAX_CLIENTS {
@@ -648,7 +658,7 @@ impl Access {
             created: now,
             last_seen: now,
             via: via.shown(),
-            network: via.network(),
+            network: via.network().map(str::to_string),
             device,
             kind: pairing.kind,
             terminal_grant: pairing.scopes.contains(&Scope::Terminal),

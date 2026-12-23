@@ -31,6 +31,8 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60);
 pub struct Server {
     /// Where it is bound, on its port.
     at: SocketAddr,
+    /// The accepting thread looks at `stop` by itself every second.
+    polled: bool,
     stop: Arc<AtomicBool>,
     /// Dropped to end the sweeping thread.
     sweeping: Option<Sender<()>>,
@@ -80,17 +82,17 @@ impl Server {
     pub fn listen(context: Arc<Context>, door: Door, at: SocketAddr, ping: Duration) -> std::io::Result<Server> {
         let listener = TcpListener::bind(at)?;
         let at = listener.local_addr()?;
-        #[cfg(unix)]
-        if door != Door::Loopback {
+        let polled = door != Door::Loopback;
+        if polled {
             listener.set_nonblocking(true)?;
         }
         let stop = Arc::new(AtomicBool::new(false));
         let open = Arc::new(AtomicUsize::new(0));
         let accepting = {
             let stop = stop.clone();
-            std::thread::Builder::new().name("client-access".into()).spawn(move || accept(&listener, door, &context, &stop, &open, ping))?
+            std::thread::Builder::new().name("client-access".into()).spawn(move || accept(&listener, &door, &context, &stop, &open, ping))?
         };
-        Ok(Server { at, stop, sweeping: None, accepting: Some(accepting), swept: None })
+        Ok(Server { at, polled, stop, sweeping: None, accepting: Some(accepting), swept: None })
     }
 
     pub fn port(&self) -> u16 {
@@ -108,8 +110,10 @@ impl Drop for Server {
         }
         // The accepting thread waits in `accept`: a connection of our own wakes it to see the flag. Should that
         // connection fail, the thread is left to end with the next one rather than waited for. An address that left
-        // this computer takes no connection, so there the thread looks at the flag by itself (`next`).
-        let woken = TcpStream::connect_timeout(&self.at, Duration::from_secs(1)).is_ok() || (cfg!(unix) && !self.at.ip().is_loopback());
+        // this computer may be another device's by now, so nothing is sent to it: there the thread looks at the flag
+        // by itself (`next`), within a second.
+        let ours = !self.polled || TcpListener::bind((self.at.ip(), 0)).is_ok();
+        let woken = (ours && TcpStream::connect_timeout(&self.at, Duration::from_secs(1)).is_ok()) || self.polled;
         if let Some(accepting) = self.accepting.take()
             && woken
         {
@@ -119,22 +123,42 @@ impl Drop for Server {
 }
 
 /// The next connection. On a network address it is waited for a second at a time: `WouldBlock` when none came.
-fn next(listener: &TcpListener, door: Door) -> std::io::Result<TcpStream> {
+fn next(listener: &TcpListener, door: &Door) -> std::io::Result<TcpStream> {
+    if *door == Door::Loopback {
+        return listener.accept().map(|(stream, _)| stream);
+    }
+    wait(listener);
+    let (stream, _) = listener.accept()?;
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
+/// Returns when a connection is there to be accepted, or after a second.
+fn wait(listener: &TcpListener) {
     #[cfg(unix)]
-    if door != Door::Loopback {
+    let failed = {
         use std::os::fd::AsRawFd;
         let mut ready = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         // SAFETY: one `pollfd` on this stack, and a listener that outlives the call.
-        unsafe { libc::poll(&mut ready, 1, 1000) };
-        let (stream, _) = listener.accept()?;
-        stream.set_nonblocking(false)?;
-        return Ok(stream);
+        let found = unsafe { libc::poll(&mut ready, 1, 1000) };
+        found < 0 || (found > 0 && ready.revents & libc::POLLIN == 0)
+    };
+    #[cfg(windows)]
+    let failed = {
+        use std::os::windows::io::AsRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{POLLRDNORM, WSAPOLLFD, WSAPoll};
+        let mut ready = WSAPOLLFD { fd: listener.as_raw_socket() as _, events: POLLRDNORM, revents: 0 };
+        // SAFETY: one `WSAPOLLFD` on this stack, and a listener that outlives the call.
+        let found = unsafe { WSAPoll(&mut ready, 1, 1000) };
+        found < 0 || (found > 0 && ready.revents & POLLRDNORM == 0)
+    };
+    if failed {
+        // Such as a socket whose address left the computer: it is asked again, but not in a tight loop.
+        std::thread::sleep(Duration::from_millis(200));
     }
-    let _ = door;
-    listener.accept().map(|(stream, _)| stream)
 }
 
-fn accept(listener: &TcpListener, door: Door, context: &Arc<Context>, stop: &Arc<AtomicBool>, open: &Arc<AtomicUsize>, ping: Duration) {
+fn accept(listener: &TcpListener, door: &Door, context: &Arc<Context>, stop: &Arc<AtomicBool>, open: &Arc<AtomicUsize>, ping: Duration) {
     loop {
         let connection = next(listener, door);
         if stop.load(Ordering::Acquire) {
@@ -149,7 +173,8 @@ fn accept(listener: &TcpListener, door: Door, context: &Arc<Context>, stop: &Arc
             continue;
         };
         // A socket bound to 127.0.0.1 takes nothing else; a peer that is not this computer is dropped all the same.
-        // One on a local network takes the devices of that network: what a router forwards from elsewhere is dropped.
+        // One on a local network takes the devices of that network. What a router forwards from elsewhere is dropped,
+        // unless the router puts its own address in place of the sender's.
         let known = |peer: SocketAddr| match door {
             Door::Loopback => peer.ip().is_loopback(),
             Door::Network { lan, .. } => lan.holds(peer.ip()),
@@ -169,11 +194,11 @@ fn accept(listener: &TcpListener, door: Door, context: &Arc<Context>, stop: &Arc
             finish(&stream, 64 * 1024, Duration::from_millis(200));
             continue;
         }
-        let (context, stop) = (context.clone(), stop.clone());
+        let (context, stop, door) = (context.clone(), stop.clone(), door.clone());
         // A thread that cannot start drops the connection and its slot.
         let _ = std::thread::Builder::new().name("client-access-request".into()).spawn(move || {
             let _slot = slot;
-            serve(&context, door, &stream, &stop, ping);
+            serve(&context, &door, &stream, &stop, ping);
             finish(&stream, LINGER_BYTES, LINGER);
         });
     }
@@ -221,7 +246,7 @@ impl Read for Until<'_> {
 /// the owner turned network access off. The listener on 127.0.0.1 lets what it began finish.
 struct Body<'a> {
     stream: &'a TcpStream,
-    door: Door,
+    door: &'a Door,
     stop: &'a AtomicBool,
 }
 
@@ -229,11 +254,11 @@ impl Read for Body<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let mut stream = self.stream;
         let read = stream.read(buffer)?;
-        if self.door != Door::Loopback && self.stop.load(Ordering::Acquire) { Err(std::io::ErrorKind::ConnectionAborted.into()) } else { Ok(read) }
+        if *self.door != Door::Loopback && self.stop.load(Ordering::Acquire) { Err(std::io::ErrorKind::ConnectionAborted.into()) } else { Ok(read) }
     }
 }
 
-fn serve(context: &Arc<Context>, door: Door, stream: &TcpStream, stop: &AtomicBool, ping: Duration) {
+fn serve(context: &Arc<Context>, door: &Door, stream: &TcpStream, stop: &AtomicBool, ping: Duration) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(IDLE_LIMIT));
     let mut head = match http::read_head(&mut Until { stream, deadline: Instant::now() + HEAD_LIMIT }) {

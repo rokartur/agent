@@ -288,10 +288,10 @@ impl Lab {
 
     /// What a request gets: an answer, or a stream to write.
     pub(crate) fn outcome(&self, request: Request) -> Outcome {
-        self.outcome_at(Door::Loopback, request)
+        self.outcome_at(&Door::Loopback, request)
     }
 
-    pub(crate) fn outcome_at(&self, door: Door, request: Request) -> Outcome {
+    pub(crate) fn outcome_at(&self, door: &Door, request: Request) -> Outcome {
         let mut wire = std::io::Cursor::new(request.wire());
         match http::read_head(&mut wire) {
             Ok(mut head) => handle(&self.context, door, &mut head, &mut wire),
@@ -311,7 +311,7 @@ impl Lab {
     fn unread(&self, request: Request) -> (u16, Value) {
         let head = request.length(64).head();
         let mut head = http::read_head(&mut &head[..]).unwrap();
-        match handle(&self.context, Door::Loopback, &mut head, &mut Unread) {
+        match handle(&self.context, &Door::Loopback, &mut head, &mut Unread) {
             Outcome::Answer(response) => (response.status, serde_json::from_slice(&response.body).unwrap_or(Value::Null)),
             _ => panic!("the request opened a stream"),
         }
@@ -1046,7 +1046,7 @@ fn before_the_app_is_attached_and_after_access_is_turned_off_nothing_is_answered
     let send = |context: &Arc<Context>, request: Request| {
         let mut wire = std::io::Cursor::new(request.wire());
         let mut head = http::read_head(&mut wire).unwrap();
-        match handle(context, Door::Loopback, &mut head, &mut wire) {
+        match handle(context, &Door::Loopback, &mut head, &mut wire) {
             Outcome::Answer(response) => (response.status, serde_json::from_slice::<Value>(&response.body).unwrap_or(Value::Null)),
             _ => panic!("a stream"),
         }

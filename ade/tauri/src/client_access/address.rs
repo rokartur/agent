@@ -104,25 +104,26 @@ impl Lan {
         ip.to_bits() & u32::MAX.checked_shl(32 - u32::from(self.prefix)).unwrap_or(0)
     }
 
-    /// The network as `192.168.1.0/24`, which is what the owner allows.
-    pub fn network(&self) -> String {
+    /// The network's range as `192.168.1.0/24`. Many networks have the same one; `Interface::network` tells them apart.
+    pub fn range(&self) -> String {
         format!("{}/{}", Ipv4Addr::from_bits(self.part(self.ip)), self.prefix)
     }
 
-    /// Whether `peer` is this computer itself or a private address of this very network. What a router forwards from
-    /// elsewhere is neither.
+    /// Whether `peer` is this computer itself or a private address in this network's range. What a router forwards
+    /// from elsewhere under the sender's own address is neither. A router that puts its own address in its place
+    /// passes for a device of the network.
     pub fn holds(&self, peer: IpAddr) -> bool {
         matches!(peer, IpAddr::V4(peer) if peer == self.ip || (peer.is_private() && self.part(peer) == self.part(self.ip)))
     }
 }
 
 /// The listener a request arrived at. What the request says of itself does not change it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Door {
     /// The one on 127.0.0.1.
     Loopback,
-    /// One on an address of a local network, at `port`.
-    Network { lan: Lan, port: u16 },
+    /// One on an address of a local network, at `port`. `network` is that network as the owner allowed it.
+    Network { lan: Lan, network: String, port: u16 },
 }
 
 /// How a request arrived, for the client's row in the settings.
@@ -132,8 +133,8 @@ pub enum Via {
     Loopback,
     /// Under a declared address, given as its origin.
     Declared(String),
-    /// At the listener on a local network, given as its origin: plain HTTP that others on that network can read.
-    Network(String),
+    /// At the listener on the local network `network`: plain HTTP that others on that network can read.
+    Network { origin: String, network: String },
 }
 
 impl Via {
@@ -141,7 +142,7 @@ impl Via {
     pub fn large_uploads(&self) -> bool {
         let origin = match self {
             Self::Loopback => return true,
-            Self::Network(_) => return false,
+            Self::Network { .. } => return false,
             Self::Declared(origin) => origin,
         };
         let Ok(address) = Address::parse(origin) else { return false };
@@ -157,14 +158,18 @@ impl Via {
         matches!(self, Self::Loopback) || matches!(self, Self::Declared(origin) if origin.starts_with("https://"))
     }
 
-    pub fn network(&self) -> bool {
-        matches!(self, Self::Network(_))
+    /// The local network it came over, if it did.
+    pub fn network(&self) -> Option<&str> {
+        match self {
+            Self::Network { network, .. } => Some(network),
+            _ => None,
+        }
     }
 
     pub fn shown(&self) -> String {
         match self {
             Via::Loopback => "this computer".into(),
-            Via::Declared(origin) | Via::Network(origin) => origin.clone(),
+            Via::Declared(origin) | Via::Network { origin, .. } => origin.clone(),
         }
     }
 }
@@ -181,14 +186,14 @@ pub enum Refused {
 /// Admits a request at `door`. At the listener on a local network `Host` is that listener's own address and port, and
 /// `Origin`, when there is one, the same: a name that points here, this computer's own name for itself and a declared
 /// address are all refused.
-pub fn admit_at(door: Door, hosts: &[&str], origin: Option<&str>, declared: &[Address]) -> Result<Via, Refused> {
-    let Door::Network { lan, port } = door else { return admit(hosts, origin, declared) };
+pub fn admit_at(door: &Door, hosts: &[&str], origin: Option<&str>, declared: &[Address]) -> Result<Via, Refused> {
+    let Door::Network { lan, network, port } = door else { return admit(hosts, origin, declared) };
     let own = format!("{}:{port}", lan.ip);
     if hosts != [own.as_str()] {
         return Err(Refused::Host);
     }
     let own = format!("http://{own}");
-    if origin.is_some_and(|origin| !origin.eq_ignore_ascii_case(&own)) { Err(Refused::Origin) } else { Ok(Via::Network(own)) }
+    if origin.is_some_and(|origin| !origin.eq_ignore_ascii_case(&own)) { Err(Refused::Origin) } else { Ok(Via::Network { origin: own, network: network.clone() }) }
 }
 
 /// Admits a request by its `Host` headers and its `Origin`, if it has one. `Host` is a loopback literal with any port
@@ -287,11 +292,12 @@ mod tests {
     #[test]
     fn a_listener_on_the_network_answers_under_its_own_address_alone() {
         let known = declared(&["https://my-mac.example.ts.net", "http://studio.local:4000", "http://192.168.1.21:4000"]);
-        let door = Door::Network { lan: Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 24 }, port: 4000 };
-        let own = Via::Network("http://192.168.1.20:4000".into());
+        let door = &Door::Network { lan: Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 24 }, network: "home".into(), port: 4000 };
+        let own = Via::Network { origin: "http://192.168.1.20:4000".into(), network: "home".into() };
         assert_eq!(admit_at(door, &["192.168.1.20:4000"], None, &known), Ok(own.clone()));
         assert_eq!(admit_at(door, &["192.168.1.20:4000"], Some("http://192.168.1.20:4000"), &known), Ok(own.clone()));
-        assert!(!own.sealed() && !own.large_uploads() && own.network());
+        assert!(!own.sealed() && !own.large_uploads());
+        assert_eq!((own.network(), Via::Loopback.network()), (Some("home"), None));
         // A device on the network may write any `Host`: neither this computer's own name nor a declared address lets
         // it pass for a request that came the other way.
         for host in [
@@ -315,20 +321,20 @@ mod tests {
             assert_eq!(admit_at(door, &["192.168.1.20:4000"], Some(origin), &known), Err(Refused::Origin), "{origin}");
         }
         // The other way round, the listener on 127.0.0.1 does not answer under the network address.
-        assert_eq!(admit_at(Door::Loopback, &["192.168.1.20:4000"], None, &known), Err(Refused::Host));
-        assert_eq!(admit_at(Door::Loopback, &["127.0.0.1:4000"], None, &known), Ok(Via::Loopback));
+        assert_eq!(admit_at(&Door::Loopback, &["192.168.1.20:4000"], None, &known), Err(Refused::Host));
+        assert_eq!(admit_at(&Door::Loopback, &["127.0.0.1:4000"], None, &known), Ok(Via::Loopback));
     }
 
     #[test]
     fn a_network_holds_its_own_private_addresses_only() {
         let lan = Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 24 };
-        assert_eq!(lan.network(), "192.168.1.0/24");
+        assert_eq!(lan.range(), "192.168.1.0/24");
         assert!(lan.holds(Ipv4Addr::new(192, 168, 1, 255).into()) && lan.holds(lan.ip.into()));
         for peer in ["192.168.2.20", "10.0.0.1", "203.0.113.7", "100.64.0.1", "::1", "::ffff:192.168.1.21"] {
             assert!(!lan.holds(peer.parse().unwrap()), "{peer}");
         }
         let wide = Lan { ip: Ipv4Addr::new(10, 20, 30, 40), prefix: 8 };
-        assert_eq!(wide.network(), "10.0.0.0/8");
+        assert_eq!(wide.range(), "10.0.0.0/8");
         assert!(wide.holds(Ipv4Addr::new(10, 255, 0, 1).into()));
         // A mask wider than the private range does not let the rest of the internet in.
         assert!(!Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 8 }.holds(Ipv4Addr::new(192, 0, 78, 9).into()));

@@ -138,12 +138,14 @@ export type NetworkAddressView = {
 	address: string,
 	/**  What a device opens, `http://<address>:<port>`. */
 	origin: string,
-	/**  The network as `192.168.1.0/24`: what the owner allows. */
+	/**  The network by its range and its router, such as `192.168.1.0/24@a4:2b:…`: what the owner allows. */
 	network: string,
+	/**  Agent knows the network's router. Without one it knows the network by its range alone. */
+	router: boolean,
 	/**  What the system calls it, such as `en0`. */
 	interface: string,
-	/**  The network is inside this computer, for its virtual machines or containers. */
-	internal: boolean,
+	/**  A program on this computer made the adapter: for virtual machines, containers or a VPN. */
+	software: boolean,
 	allowed: boolean,
 	listening: boolean,
 };

@@ -9,6 +9,7 @@ import {
   ClientRow,
   Confirm,
   NetworkAccess,
+  NetworkChoice,
   PairingForm,
   PairingRow,
   PortField,
@@ -269,7 +270,7 @@ describe("network access", () => {
   test("it waits for client access and for an address on a private network", () => {
     expect(disabledCount(drawn({}, { running: false, enabled: false }))).toBeGreaterThan(0);
     expect(disabledCount(drawn({ addresses: [] }))).toBeGreaterThan(0);
-    expect(text(drawn({ addresses: [] }))).toContain("never listens on a public address, a VPN or your tailnet");
+    expect(text(drawn({ addresses: [] }))).toContain("Public addresses, your tailnet and most VPNs are left out.");
   });
 
   test("on, it shows where devices open it and what stays closed until the owner allows it", () => {
@@ -293,6 +294,38 @@ describe("network access", () => {
     expect(text(away)).toContain("This computer is not on a network you allowed, so the port is closed");
     expect(disabledCount(drawn({ enabled: true, addresses: [] }, { running: false }))).toBe(0);
     expect(text(drawn({ enabled: true, problem: "Port 41234 is in use." }))).toContain("Port 41234 is in use.");
+  });
+});
+
+describe("the question about network access", () => {
+  const vpn = lan({ address: "10.8.3.4", network: "10.8.0.0/16", interface: "Corporate VPN", software: true });
+  const drawn = (chosen: string[]) =>
+    html(
+      <Confirm
+        note="It is plain HTTP."
+        action="Turn on"
+        danger
+        busy={false}
+        error=""
+        ready={chosen.length > 0}
+        onConfirm={noop}
+        onCancel={noop}
+      >
+        <NetworkChoice addresses={[lan(), vpn]} chosen={chosen} busy={false} onChoose={noop} />
+      </Confirm>,
+    );
+
+  test("lists every network with what made its adapter, and opens only the chosen ones", () => {
+    const shown = text(drawn([lan().network]));
+    expect(shown).toContain("192.168.1.20 (en0)");
+    expect(shown).toContain("10.8.3.4 (Corporate VPN)");
+    expect(shown).toContain("A program made this adapter: for virtual machines, containers or a VPN.");
+    expect(drawn([lan().network]).match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(disabledCount(drawn([lan().network]))).toBe(0);
+  });
+
+  test("cannot be confirmed with none chosen", () => {
+    expect(disabledCount(drawn([]))).toBeGreaterThan(0);
   });
 });
 

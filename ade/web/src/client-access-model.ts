@@ -92,23 +92,31 @@ export function switchNote(view: ClientAccessView, enable: boolean): string {
   return `The server stops and its port closes.${network} ${disconnectNote(view)} Paired devices stay paired and connect again when you turn client access back on.`;
 }
 
-/** The addresses the network access switch asks about: those of the networks this computer is on. A network inside
- * it, for its virtual machines or containers, is offered there only when there is no other. */
-export function offeredAddresses(view: ClientAccessView): NetworkAddressView[] {
-  const outside = view.network.addresses.filter((address) => !address.internal);
-  return outside.length > 0 ? outside : view.network.addresses;
+/** The networks the question about `offered` starts with: the only one there is, or the only one on this computer's own
+ * hardware. Between several the owner chooses, as one of them may be a VPN or a network of someone else. */
+export function suggestedNetworks(offered: NetworkAddressView[]): string[] {
+  const names = (addresses: NetworkAddressView[]) => [...new Set(addresses.map((address) => address.network))];
+  const hardware = names(offered.filter((address) => !address.software));
+  const all = names(offered);
+  return hardware.length === 1 ? hardware : all.length === 1 ? all : [];
 }
 
 /** What letting the devices of these networks in means, in the order the owner has to weigh it. */
 export function networkNote(view: ClientAccessView, addresses: NetworkAddressView[]): string {
-  const where = addresses.map((address) => `${address.address} (${address.interface})`).join(" and ");
-  const internal = addresses.every((address) => address.internal);
-  const who = internal
-    ? "Every virtual machine and container on that network can then reach the port and its pairing page."
-    : "Every device on the same network can then reach the port and its pairing page, also those of guests and strangers. Only a device you pair gets further.";
+  const where = (some: NetworkAddressView[]) =>
+    some.map((address) => `${address.address} (${address.interface})`).join(" and ");
+  const who = addresses.every((address) => address.software)
+    ? "Everything on that network can then reach the port and its pairing page: virtual machines and containers, or the other devices of a VPN."
+    : "Every device on the same network can then reach the port and its pairing page, also those of guests and strangers.";
+  const ranges = addresses.filter((address) => !address.router);
   return [
-    `Agent opens port ${view.port} on ${where}. ${who}`,
+    addresses.length === 0
+      ? `Choose the networks on which Agent opens port ${view.port}.`
+      : `Agent opens port ${view.port} on ${where(addresses)}. ${who} Only a device you pair gets further.`,
     "It is plain HTTP. Others on the network can read what passes: your sessions, your prompts and the key that keeps the device paired, which lets them act as that device there until you revoke it. Do this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.",
+    ranges.length === 0
+      ? "Agent knows a network again by its address range and its router. On any other the port stays closed until you allow that one too."
+      : `Agent sees no router on ${where(ranges)}, so it knows that network by its address range alone. The port also opens on another one without a router that has the same range.`,
     `The server restarts. ${disconnectNote(view)}`,
   ].join("\n\n");
 }

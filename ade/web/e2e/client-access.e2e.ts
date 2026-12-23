@@ -226,7 +226,7 @@ test("HOST-01: network access asks first, opens the port to the local network al
   await expect(network).toHaveAttribute("aria-checked", "false");
   await expect(network).toBeDisabled();
   const on = (await invoke(app.page, "client_access_enable", { enabled: true })) as ClientAccessView;
-  const offered = on.network.addresses.filter((address) => !address.internal);
+  const offered = on.network.addresses.filter((address) => !address.software);
   test.skip(offered.length === 0, NO_NETWORK);
   const lan = offered[0]!;
   await expect(network, "client access alone does not turn it on").toHaveAttribute("aria-checked", "false");
@@ -249,6 +249,24 @@ test("HOST-01: network access asks first, opens the port to the local network al
   await expect(page.getByRole("listitem").filter({ hasText: "Forwarded laptop" })).toContainText("Connected now");
   await network.click();
   const asking = app.page.getByRole("dialog", { name: "Turn on network access?" });
+  const turnOn = asking.getByRole("button", { name: "Turn on" });
+  // With several networks the owner chooses. One that a program made, such as a VPN's, is never chosen beforehand.
+  const choose = async () => {
+    if (on.network.addresses.length === 1) return;
+    const boxes = asking.getByRole("group", { name: "Networks" }).getByRole("checkbox");
+    await expect(boxes).toHaveCount(on.network.addresses.length);
+    const box = (address: (typeof offered)[number]) =>
+      boxes.and(asking.getByLabel(`${address.address} (${address.interface})`));
+    for (const address of on.network.addresses.filter((address) => address.software))
+      await expect(box(address)).not.toBeChecked();
+    if (new Set(offered.map((address) => address.network)).size === 1) {
+      await box(lan).uncheck();
+      await expect(asking).toContainText(`Choose the networks on which Agent opens port ${on.port}.`);
+    }
+    await expect(turnOn, "nothing is chosen").toBeDisabled();
+    await box(lan).check();
+  };
+  await choose();
   await expect(asking).toContainText(`Agent opens port ${on.port} on ${lan.address} (${lan.interface})`);
   await expect(asking).toContainText("Every device on the same network can then reach the port");
   await expect(asking).toContainText("It is plain HTTP. Others on the network can read what passes");
@@ -259,7 +277,8 @@ test("HOST-01: network access asks first, opens the port to the local network al
   expect(await listening(lan.address, on.port)).toBe(false);
 
   await network.click();
-  await asking.getByRole("button", { name: "Turn on" }).click();
+  await choose();
+  await turnOn.click();
   await expect(network).toHaveAttribute("aria-checked", "true");
   await expect.poll(() => stream.closed(), { message: "the restart ends what was open" }).toBe(true);
   expect(stream.text()).toMatch(/event: bye\ndata: \{"reason":"stopped"\}/);
@@ -279,7 +298,8 @@ test("HOST-01: network access asks first, opens the port to the local network al
   const foreign = await there("GET", "/client/v1/ping", { headers: { Origin: "http://attacker.example" } });
   expect(foreign.status).toBe(403);
   // What the owner was not asked about stays closed: a VPN, the tailnet, a network inside this computer.
-  for (const address of networkAddresses().filter((address) => !offered.some((entry) => entry.address === address)))
+  const allowed = on.network.addresses.filter((address) => address.network === lan.network);
+  for (const address of networkAddresses().filter((address) => !allowed.some((entry) => entry.address === address)))
     expect(await listening(address, on.port), `nothing listens on ${address}`).toBe(false);
 
   // The owner makes a link for the network address, and a phone's browser pairs with it.
@@ -292,7 +312,11 @@ test("HOST-01: network access asks first, opens the port to the local network al
   const ticket = app.page.getByRole("dialog", { name: "Pair a device" });
   await expect(ticket).toContainText(`${lan.origin}/pair#token=`);
   const waiting = (await view(app.page)).pairings.find((pairing) => pairing.label === "Phone")!;
-  const { link } = (await invoke(app.page, "client_access_ticket", { id: waiting.id })) as PairingTicket_Serialize;
+  const { link, code } = (await invoke(app.page, "client_access_ticket", {
+    id: waiting.id,
+  })) as PairingTicket_Serialize;
+  const elsewhere = await send(on.port, "POST", "/client/v1/pair", { body: { code, bearer: true } });
+  expect(elsewhere.status, "a code read off the network pairs nobody at the computer's own address").toBe(403);
   const phone = await chromium.launch({ executablePath: process.env.MOBILE_E2E_CHROMIUM || undefined });
   try {
     const context = await phone.newContext({ ...devices["Pixel 7"] });
@@ -348,7 +372,8 @@ test("HOST-01: on another network the port stays closed until the owner allows t
   const lan = on.network.addresses[0];
   test.skip(!lan, NO_NETWORK);
   const file = join(home, ".agents", "app", "client-access.json");
-  const elsewhere = "10.255.254.0/24";
+  // It has the same range as the one it is on, but another router, as in a café with the router most homes have.
+  const elsewhere = `${lan!.network.split("@")[0]}@a4:2b:00:00:00:01`;
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), networks: [elsewhere] }), {
     mode: 0o600,
   });

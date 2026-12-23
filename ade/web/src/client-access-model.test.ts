@@ -8,7 +8,6 @@ import {
   linkAddresses,
   networkNote,
   networkOffNote,
-  offeredAddresses,
   parsePort,
   portNote,
   presetScopes,
@@ -18,6 +17,7 @@ import {
   since,
   span,
   sshForward,
+  suggestedNetworks,
   switchNote,
   toggleScope,
   until,
@@ -141,16 +141,22 @@ describe("what a change that ends live connections says first", () => {
   });
 
   test("network access says who reaches the port, that the network can read it, and that the server restarts", () => {
-    const [who, read, restart] = networkNote(busy, [lan(), lan({ address: "10.0.0.7", interface: "en5" })]).split(
-      "\n\n",
-    );
+    const [who, read, known, restart] = networkNote(busy, [
+      lan(),
+      lan({ address: "10.0.0.7", interface: "en5" }),
+    ]).split("\n\n");
     expect(who).toContain("Agent opens port 41234 on 192.168.1.20 (en0) and 10.0.0.7 (en5).");
     expect(who).toContain("Every device on the same network can then reach the port");
     expect(who).toContain("Only a device you pair gets further.");
     expect(read).toContain("plain HTTP. Others on the network can read what passes");
     expect(read).toContain("the key that keeps the device paired");
+    expect(known).toContain("by its address range and its router. On any other the port stays closed");
     expect(restart).toBe("The server restarts. 2 connected devices disconnect now.");
-    expect(networkNote(busy, [lan({ internal: true })])).toContain("Every virtual machine and container");
+    expect(networkNote(busy, [lan({ software: true })])).toContain("the other devices of a VPN");
+    expect(networkNote(busy, [lan(), lan({ address: "10.0.0.7", interface: "en5", router: false })])).toContain(
+      "Agent sees no router on 10.0.0.7 (en5), so it knows that network by its address range alone.",
+    );
+    expect(networkNote(busy, [])).toContain("Choose the networks on which Agent opens port 41234.");
   });
 
   test("turning network access off says the port closes, who disconnects and what the paired devices lose", () => {
@@ -163,13 +169,16 @@ describe("what a change that ends live connections says first", () => {
     expect(portNote(on, 50000)).toContain("Devices on your network open the new port too.");
   });
 
-  test("the switch asks about the networks outside this computer, or the inside ones when there is no other", () => {
-    const inside = lan({ address: "192.168.64.1", network: "192.168.64.0/24", interface: "bridge100", internal: true });
-    const offered = (addresses: ReturnType<typeof lan>[]) =>
-      offeredAddresses(access({ network: { enabled: false, problem: "", addresses } }));
-    expect(offered([lan(), inside])).toEqual([lan()]);
-    expect(offered([inside])).toEqual([inside]);
-    expect(offered([])).toEqual([]);
+  test("the question suggests a network only when there is no choice to make", () => {
+    const wifi = lan({ interface: "en1", address: "192.168.1.21" });
+    const office = lan({ address: "10.0.0.7", network: "10.0.0.0/24", interface: "en5", router: false });
+    const vpn = lan({ address: "10.8.3.4", network: "10.8.0.0/16", interface: "Corporate VPN", software: true });
+    expect(suggestedNetworks([lan(), vpn])).toEqual([lan().network]);
+    expect(suggestedNetworks([lan(), wifi]), "two addresses on one network").toEqual([lan().network]);
+    expect(suggestedNetworks([vpn])).toEqual([vpn.network]);
+    expect(suggestedNetworks([lan(), office]), "the owner chooses").toEqual([]);
+    expect(suggestedNetworks([vpn, lan({ ...vpn, network: "192.168.64.0/24" })])).toEqual([]);
+    expect(suggestedNetworks([])).toEqual([]);
   });
 
   test("a new port restarts a running server and moves what the owner pointed at it", () => {

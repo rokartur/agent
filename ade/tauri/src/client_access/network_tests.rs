@@ -5,6 +5,7 @@
 use super::*;
 use crate::client_access::address::Via;
 use crate::client_access::api::tests::{Lab, NOW, Request, request};
+use crate::client_access::interfaces::interfaces;
 use crate::client_access::model::Access;
 use crate::client_access::scope::Scope;
 use serde_json::{Value, json};
@@ -14,8 +15,12 @@ use std::time::Instant;
 
 const HERE: Lan = Lan { ip: Ipv4Addr::LOCALHOST, prefix: 24 };
 
-fn found(name: &str, lan: Lan) -> Interface {
-    Interface { name: name.into(), lan, internal: false }
+const HOME: &str = "a4:2b:00:00:00:01";
+const CAFE: &str = "a4:2b:00:00:00:02";
+
+/// `lan` behind the router `router`.
+fn behind(router: Option<&str>, lan: Lan) -> Interface {
+    Interface { name: "en0".into(), lan, router: router.map(str::to_string), software: false }
 }
 
 /// This computer's addresses as the test says they are.
@@ -30,7 +35,11 @@ impl Addresses {
     }
 
     fn set(&self, lans: &[Lan]) {
-        *self.0.lock().unwrap() = lans.iter().map(|lan| found("en0", *lan)).collect();
+        self.found(lans.iter().map(|lan| behind(Some(HOME), *lan)).collect());
+    }
+
+    fn found(&self, found: Vec<Interface>) {
+        *self.0.lock().unwrap() = found;
     }
 
     fn read(&self) -> Read {
@@ -45,7 +54,19 @@ fn free_port() -> u16 {
 }
 
 fn allow(lab: &Lab, networks: &[Lan]) {
-    lab.context.access.lock().unwrap().set_networks(networks.iter().map(Lan::network).collect()).unwrap();
+    allow_found(lab, &networks.iter().map(|lan| behind(Some(HOME), *lan)).collect::<Vec<_>>());
+}
+
+fn allow_found(lab: &Lab, networks: &[Interface]) {
+    lab.context.access.lock().unwrap().set_networks(networks.iter().map(Interface::network).collect()).unwrap();
+}
+
+fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(10), "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn send(ip: Ipv4Addr, port: u16, request: Request) -> std::io::Result<(u16, String, Value)> {
@@ -123,14 +144,14 @@ fn it_opens_on_an_allowed_network_and_closes_the_port_and_the_streams_at_once() 
 fn a_real_private_address_answers_beside_127_0_0_1_and_no_other_does() {
     let lab = Lab::new();
     let all = interfaces();
-    let Some(real) = all.iter().find(|found| !found.internal).cloned() else {
+    let Some(real) = all.iter().find(|found| !found.software).cloned() else {
         eprintln!("network access: this computer has no address on a private network, so nothing was bound");
         return;
     };
     assert!(real.lan.ip.is_private());
     let server = Server::start(lab.context.clone(), 0).unwrap();
     let port = server.port();
-    allow(&lab, &[real.lan]);
+    allow_found(&lab, std::slice::from_ref(&real));
     let network = Network::start(lab.context.clone(), port, Arc::new(interfaces));
     let under = |host: String| request("GET", "ping").header("Host", &host);
     assert_eq!(network.problem(), "");
@@ -139,7 +160,7 @@ fn a_real_private_address_answers_beside_127_0_0_1_and_no_other_does() {
     // Neither listener takes a request for the other, whatever its `Host` says.
     assert_eq!(send(real.lan.ip, port, under(format!("127.0.0.1:{port}"))).unwrap().0, 421);
     assert_eq!(send(Ipv4Addr::LOCALHOST, port, under(format!("{}:{port}", real.lan.ip))).unwrap().0, 421);
-    for other in all.iter().filter(|other| other.lan.network() != real.lan.network()) {
+    for other in all.iter().filter(|other| other.network() != real.network()) {
         assert!(TcpStream::connect_timeout(&SocketAddr::from((other.lan.ip, port)), Duration::from_millis(700)).is_err(), "a network the owner did not allow: {other:?}");
     }
     eprintln!("network access: bound {} beside 127.0.0.1 on port {port}, of {} private addresses", real.lan.ip, all.len());
@@ -177,9 +198,130 @@ fn it_follows_the_address_and_never_opens_a_network_the_owner_did_not_allow() {
         assert!(started.elapsed() < Duration::from_secs(10), "the link was not cancelled");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The owner allowed the network, not one address of it: a new lease there is listened on.
-    addresses.set(&[Lan { ip: Ipv4Addr::LOCALHOST, prefix: 24 }]);
+    // The owner allowed the network, not one address of it: a new lease there is listened on, and the old address no
+    // longer. macOS has 127.0.0.1 alone, so there the listener says it cannot take the other one.
+    addresses.set(&[HERE]);
     waits_for(true);
+    let lease = Lan { ip: Ipv4Addr::new(127, 0, 0, 2), prefix: 24 };
+    addresses.set(&[lease]);
+    waits_for(false);
+    eventually("the new lease was not taken", || {
+        TcpStream::connect_timeout(&SocketAddr::from((lease.ip, port)), Duration::from_millis(200)).is_ok() || network.problem().contains("cannot listen on 127.0.0.2")
+    });
+}
+
+#[test]
+fn a_strangers_network_with_the_range_of_an_allowed_one_stays_closed() {
+    let lab = Lab::new();
+    let port = free_port();
+    allow(&lab, &[HERE]);
+    let addresses = Addresses::of(&[HERE]);
+    let network = Network::start_with(lab.context.clone(), port, addresses.read(), Duration::from_secs(3600));
+    let open = || TcpStream::connect((HERE.ip, port)).is_ok();
+    let look = |router: Option<&str>| {
+        addresses.found(vec![behind(router, HERE)]);
+        network.follow();
+        open()
+    };
+    assert!(open());
+    code(&lab, &[Scope::Read], Some(&origin(HERE.ip, port)));
+    assert!(!look(Some(CAFE)), "the same address and range behind another router");
+    assert!(lab.context.access.lock().unwrap().pairings().is_empty());
+    assert!(!look(None), "nor while its router is not known yet");
+    assert!(look(Some(HOME)), "back home it opens by itself");
+    // The system may forget a router for a moment, which closes nothing. It does not stay that way.
+    assert!((0..UNREAD).all(|_| look(None)));
+    assert!(!look(None));
+    // A network without a router, such as that of this computer's virtual machines, is one of its own as well.
+    allow_found(&lab, &[behind(None, HERE)]);
+    assert!(look(None) && !look(Some(HOME)));
+}
+
+#[test]
+fn what_was_paired_on_one_allowed_network_is_no_use_on_another() {
+    let lab = Lab::new();
+    let port = free_port();
+    allow_found(&lab, &[behind(Some(HOME), HERE), behind(Some(CAFE), HERE)]);
+    let addresses = Addresses::of(&[HERE]);
+    let network = Network::start_with(lab.context.clone(), port, addresses.read(), Duration::from_secs(3600));
+    let own = origin(HERE.ip, port);
+    let (status, _, body) = send(HERE.ip, port, at(port, "POST", "pair").json(json!({"code": code(&lab, &[Scope::Read], Some(&own)), "bearer": true}))).unwrap();
+    assert_eq!(status, 200, "{body}");
+    let token = body["result"]["token"].as_str().unwrap().to_string();
+    let me = || send(HERE.ip, port, at(port, "GET", "me").bearer(&token)).unwrap().0;
+    assert_eq!(me(), 200);
+    let mut stream = TcpStream::connect((HERE.ip, port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    stream.write_all(&at(port, "GET", "events").bearer(&token).wire()).unwrap();
+    assert!(stream.read(&mut [0u8; 256]).unwrap() > 0);
+    let waiting = code(&lab, &[Scope::Read], Some(&own));
+
+    addresses.found(vec![behind(Some(CAFE), HERE)]);
+    network.follow();
+    // A stream that goes on is written to every 15 seconds, so what counts is that it ends soon.
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut rest = String::new();
+    let ended = stream.read_to_string(&mut rest);
+    assert!(ended.is_ok() && rest.contains(r#"{"reason":"stopped"}"#), "what was open on the network this computer left ends: {rest}");
+    assert_eq!(me(), 403);
+    assert_eq!(send(HERE.ip, port, at(port, "POST", "pair").json(json!({"code": waiting}))).unwrap().0, 403, "a link waiting on the other network is cancelled");
+    addresses.found(vec![behind(Some(HOME), HERE)]);
+    network.follow();
+    assert_eq!(me(), 200);
+}
+
+#[test]
+fn a_code_made_for_the_network_works_there_alone() {
+    let lab = Lab::new();
+    let port = free_port();
+    allow(&lab, &[HERE]);
+    let _network = Network::start(lab.context.clone(), port, Addresses::of(&[HERE]).read());
+    lab.context.access.lock().unwrap().add_address("https://my-mac.example.ts.net").unwrap();
+    // Read off the plain HTTP of the network, it gives no token that works in other places.
+    let made = code(&lab, &[Scope::Read, Scope::Operate], Some(&origin(HERE.ip, port)));
+    for host in ["127.0.0.1:4000", "my-mac.example.ts.net"] {
+        assert_eq!(lab.send(request("POST", "pair").header("Host", host).json(json!({"code": made, "bearer": true}))).0, 403, "{host}");
+    }
+    assert!(lab.context.access.lock().unwrap().clients().is_empty());
+    // Nor at the listener on another network, though the owner allowed both.
+    let other = Via::Network { origin: "http://10.0.0.7:4000".into(), network: "office".into() };
+    let refused = lab.context.access.lock().unwrap().redeem(&made, "", "", &other, NOW).map(|_| ());
+    assert_eq!(refused, Err(crate::client_access::model::PairRefusal::Invalid));
+    assert_eq!(send(HERE.ip, port, at(port, "POST", "pair").json(json!({"code": made}))).unwrap().0, 200, "the tries did not spend it");
+}
+
+#[test]
+fn a_network_that_cannot_be_opened_leaves_what_is_open() {
+    use crate::client_access::{ClientAccess, Running};
+
+    let lab = Lab::new();
+    let server = Server::start(lab.context.clone(), 0).unwrap();
+    let port = server.port();
+    lab.context.access.lock().unwrap().set_enabled(true, Some(port)).unwrap();
+    // 127.0.0.1 is taken by the server itself, so the network that has this address cannot be listened on.
+    let addresses = Addresses::of(&[HERE]);
+    let state = ClientAccess { context: lab.context.clone(), running: Mutex::new(Some(Running { server, network: None, progress: 0 })), problem: Mutex::default(), interfaces: addresses.read() };
+    let (status, body, _) = lab.send(request("POST", "pair").json(json!({"code": lab.code(&[Scope::Read]), "bearer": true})));
+    assert_eq!(status, 200, "{body}");
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    stream.write_all(&request("GET", "events").header("Host", &format!("127.0.0.1:{port}")).bearer(body["result"]["token"].as_str().unwrap()).wire()).unwrap();
+    let mut buffer = [0u8; 4096];
+    assert!(stream.read(&mut buffer).unwrap() > 0);
+
+    let problem = state.set_networks(&[behind(Some(HOME), HERE).network()]).unwrap_err();
+    assert!(problem.contains("in use by another program") && problem.ends_with("Nothing was changed."), "{problem}");
+    assert!(lab.context.access.lock().unwrap().networks().is_empty());
+    let mut rest = String::new();
+    let quiet = loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break false,
+            Ok(read) => rest.push_str(&String::from_utf8_lossy(&buffer[..read])),
+            Err(_) => break true,
+        }
+    };
+    assert!(quiet && !rest.contains("event: bye"), "the device stays connected: {rest}");
+    assert_eq!(lab.context.hub.connected().values().sum::<u32>(), 1);
 }
 
 #[test]
@@ -305,7 +447,8 @@ fn what_needs_https_or_this_computer_stays_refused_on_the_network() {
 fn turning_client_access_off_and_a_policy_both_end_it() {
     let root = tempfile::tempdir().unwrap();
     let mut access = Access::open(root.path(), NOW);
-    let home = vec!["192.168.1.0/24".to_string()];
+    let home = vec!["192.168.1.0/24@a4:2b:00:00:00:01".to_string()];
+    let there = || Via::Network { origin: "http://192.168.1.20:4242".into(), network: "192.168.1.0/24@a4:2b:00:00:00:01".into() };
     assert!(access.set_networks(home.clone()).unwrap_err().contains("Turn client access on first"));
     access.set_enabled(true, Some(4242)).unwrap();
     assert!(access.networks().is_empty(), "turning client access on does not open the network");
@@ -318,28 +461,37 @@ fn turning_client_access_off_and_a_policy_both_end_it() {
     access.set_networks(home.clone()).unwrap();
     access.set_open_at(vec!["http://192.168.1.20:4242".into()]);
     let code = access.pair("Phone", vec![Scope::Read], Some("http://192.168.1.20:4242"), NOW).unwrap().code().expose().to_string();
-    let (client, _) = access.redeem(&code, "", "", &Via::Network("http://192.168.1.20:4242".into()), NOW).unwrap();
-    assert!(client.network);
+    let (client, _) = access.redeem(&code, "", "", &there(), NOW).unwrap();
+    assert_eq!(client.network.as_deref(), Some(home[0].as_str()));
     // A policy that keeps remote devices out ends it, revokes who came that way, and it stays off without the policy.
     let mut access = Access::open(root.path(), NOW);
     access.restrict(NOW, true, false, "Orchard").unwrap();
-    assert!(access.networks().is_empty() && access.clients().is_empty() && access.denies(&Via::Network("http://192.168.1.20:4242".into())));
+    assert!(access.networks().is_empty() && access.clients().is_empty() && access.denies(&there()));
     assert!(access.set_networks(home.clone()).unwrap_err().starts_with("Orchard allows client access through this computer's own address only."));
     let mut access = Access::open(root.path(), NOW);
     assert!(access.enabled() && access.networks().is_empty());
     // One that keeps local browsers out says nothing against devices on the network.
     access.restrict(NOW, false, true, "Orchard").unwrap();
     access.set_networks(home).unwrap();
-    assert!(!access.denies(&Via::Network("http://192.168.1.20:4242".into())));
+    assert!(!access.denies(&there()));
 }
 
 #[test]
-fn only_private_addresses_outside_a_tunnel_are_found() {
-    for found in interfaces() {
-        assert!(found.lan.ip.is_private() && found.lan.prefix >= 8, "{found:?}");
-        assert!(!["utun", "tun", "ppp", "lo", "tailscale"].iter().any(|name| found.name.starts_with(name)), "{found:?}");
-    }
-    for (name, inside) in [("en0", false), ("eth0", false), ("wlan0", false), ("bridge", false), ("bridge100", true), ("docker0", true), ("br-3f1c", true), ("vEthernet (WSL)", true)] {
-        assert_eq!(internal(name), inside, "{name}");
-    }
+fn each_listener_counts_its_own_wrong_codes() {
+    use crate::client_access::model::PairRefusal;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut access = Access::open(root.path(), NOW);
+    access.set_enabled(true, Some(4242)).unwrap();
+    let via = |address: &str| Via::Network { origin: format!("http://{address}:4242"), network: address.into() };
+    let (office, wifi) = (via("10.0.0.7"), via("192.168.1.20"));
+    access.set_open_at(vec![office.shown(), wifi.shown()]);
+    let made = access.pair("Phone", vec![Scope::Read], Some(&wifi.shown()), NOW).unwrap().code().expose().to_string();
+    // A guest on the office network uses up its codes; the owner's phone on the Wi-Fi still pairs.
+    let guesses: Vec<_> = (0..9).map(|_| access.redeem("AAAAAAAAAAAA", "", "", &office, NOW).unwrap_err()).collect();
+    assert!(guesses[..8].iter().all(|refusal| *refusal == PairRefusal::Invalid) && matches!(guesses[8], PairRefusal::Slow(_)), "{guesses:?}");
+    assert!(access.redeem(&made, "", "", &wifi, NOW).is_ok());
+    // A look at the addresses that finds the same ones does not start the count again.
+    access.set_open_at(vec![office.shown()]);
+    assert!(matches!(access.redeem("AAAAAAAAAAAA", "", "", &office, NOW), Err(PairRefusal::Slow(_))));
 }

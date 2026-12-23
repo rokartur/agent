@@ -7,6 +7,7 @@ import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
+import type { ReactNode } from "react";
 import type {
   ClientAccessView,
   ClientView,
@@ -122,8 +123,8 @@ export function NetworkAccess({
       </p>
       {!enabled && view.running && addresses.length === 0 && (
         <p className="text-sm text-secondary">
-          This computer has no address on a private network now. Agent never listens on a public address, a VPN or your
-          tailnet.
+          This computer has no address on a private network now. Public addresses, your tailnet and most VPNs are left
+          out.
         </p>
       )}
       {problem && (
@@ -147,7 +148,10 @@ export function NetworkAccess({
               <code className="min-w-0 flex-1 text-sm break-all select-all">
                 {address.listening ? address.origin : address.address}
               </code>
-              <span className="text-sm text-secondary">{address.interface}</span>
+              <span className="text-sm text-secondary">
+                {address.interface}
+                {address.software && ", made by a program"}
+              </span>
               {address.listening ? (
                 <>
                   <Badge tone="warning" title="Others on this network can read what passes.">
@@ -748,8 +752,43 @@ export function Ticket({
   );
 }
 
+/** The networks one question may open, each by this computer's address on it. */
+export function NetworkChoice({
+  addresses,
+  chosen,
+  busy,
+  onChoose,
+}: {
+  addresses: NetworkAddressView[];
+  chosen: string[];
+  busy: boolean;
+  onChoose: (network: string, checked: boolean) => void;
+}) {
+  return (
+    <fieldset className="grid gap-2" disabled={busy}>
+      <legend className="text-sm font-medium">Networks</legend>
+      {addresses.map((address) => (
+        <Checkbox
+          key={address.origin}
+          label={`${address.address} (${address.interface})`}
+          description={
+            address.software
+              ? "A program made this adapter: for virtual machines, containers or a VPN."
+              : "On this computer's own network hardware."
+          }
+          checked={chosen.includes(address.network)}
+          disabled={busy}
+          onCheckedChange={(checked) => onChoose(address.network, checked)}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
 /** What a change that ends live connections does, and the two buttons that answer it. */
 export function Confirm({
+  children,
+  ready = true,
   note,
   action,
   danger,
@@ -758,6 +797,10 @@ export function Confirm({
   onConfirm,
   onCancel,
 }: {
+  /** What the owner chooses before they answer. */
+  children?: ReactNode;
+  /** Whether there is something to confirm. */
+  ready?: boolean;
   note: string;
   action: string;
   danger: boolean;
@@ -768,6 +811,7 @@ export function Confirm({
 }) {
   return (
     <div className="grid gap-4">
+      {children}
       <p className="text-sm whitespace-pre-line">{note}</p>
       {error && (
         <p role="alert" className="text-sm break-words text-danger">
@@ -778,7 +822,7 @@ export function Confirm({
         <Button variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant={danger ? "danger" : "primary"} disabled={busy} onClick={onConfirm}>
+        <Button variant={danger ? "danger" : "primary"} disabled={busy || !ready} onClick={onConfirm}>
           {action}
         </Button>
       </div>

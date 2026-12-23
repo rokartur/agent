@@ -22,6 +22,7 @@ mod backend;
 mod extensions;
 pub(crate) mod http;
 mod hub;
+mod interfaces;
 mod model;
 mod network;
 mod outside;
@@ -140,12 +141,14 @@ pub struct NetworkAddressView {
     pub address: String,
     /// What a device opens, `http://<address>:<port>`.
     pub origin: String,
-    /// The network as `192.168.1.0/24`: what the owner allows.
+    /// The network by its range and its router, such as `192.168.1.0/24@a4:2b:…`: what the owner allows.
     pub network: String,
+    /// Agent knows the network's router. Without one it knows the network by its range alone.
+    pub router: bool,
     /// What the system calls it, such as `en0`.
     pub interface: String,
-    /// The network is inside this computer, for its virtual machines or containers.
-    pub internal: bool,
+    /// A program on this computer made the adapter: for virtual machines, containers or a VPN.
+    pub software: bool,
     pub allowed: bool,
     pub listening: bool,
 }
@@ -223,7 +226,7 @@ pub struct QrCode {
 impl ClientAccess {
     /// Reads the settings under `root`, the app's own folder. Nothing listens and nothing is written.
     pub fn open(root: &Path) -> ClientAccess {
-        ClientAccess { context: api::Context::new(root), running: Mutex::default(), problem: Mutex::default(), interfaces: Arc::new(network::interfaces) }
+        ClientAccess { context: api::Context::new(root), running: Mutex::default(), problem: Mutex::default(), interfaces: Arc::new(interfaces::interfaces) }
     }
 
     pub fn apply_policy(&self, policy: &ade_core::policy::Policy) -> Result<(), String> {
@@ -261,15 +264,17 @@ impl ClientAccess {
                 addresses: interfaces
                     .into_iter()
                     .map(|found| {
-                        let (network, origin) = (found.lan.network(), network::origin(found.lan.ip, access.port()));
+                        let (network, origin) = (found.network(), network::origin(found.lan.ip, access.port()));
+                        let listening = access.open_at(&origin);
                         NetworkAddressView {
                             address: found.lan.ip.to_string(),
-                            allowed: access.networks().contains(&network),
-                            listening: access.open_at(&origin),
+                            allowed: listening || access.networks().contains(&network),
+                            listening,
                             origin,
                             network,
+                            router: found.router.is_some(),
                             interface: found.name,
-                            internal: found.internal,
+                            software: found.software,
                         }
                     })
                     .collect(),
@@ -373,8 +378,9 @@ impl ClientAccess {
         Ok(())
     }
 
-    /// Opens the listeners on `networks`, beside those already allowed, or closes them all when there are none. The
-    /// connections open now end either way. When none of the new ones can be listened on, nothing changes.
+    /// Opens the listeners on `networks`, beside those already allowed, or closes them all when there are none, and
+    /// ends the connections open now. When none of the new ones can be listened on, nothing changes: the listeners
+    /// from before never closed, and what is open there goes on.
     fn set_networks(&self, networks: &[String]) -> Result<(), String> {
         let mut running = self.running.lock().unwrap();
         let before = self.context.access.lock().unwrap().networks().to_vec();
@@ -386,7 +392,7 @@ impl ClientAccess {
         };
         let here = (self.interfaces)();
         // The owner agreed to the networks the question named. One this computer left meanwhile is not opened later.
-        if networks.iter().any(|network| !here.iter().any(|found| found.lan.network() == *network)) {
+        if networks.iter().any(|network| !here.iter().any(|found| found.network() == *network)) {
             return Err("This computer's network changed. Look at its addresses again. Nothing was changed.".into());
         }
         let mut wanted = if networks.is_empty() { Vec::new() } else { before.clone() };
@@ -395,14 +401,14 @@ impl ClientAccess {
         let problem = running.network.as_ref().map(network::Network::problem).unwrap_or_default();
         let opened = || {
             let access = self.context.access.lock().unwrap();
-            here.iter().any(|found| networks.contains(&found.lan.network()) && access.open_at(&network::origin(found.lan.ip, access.port())))
+            here.iter().any(|found| networks.contains(&found.network()) && access.open_at(&network::origin(found.lan.ip, access.port())))
         };
-        let failed = !networks.is_empty() && !opened();
-        if failed {
+        if !networks.is_empty() && !opened() {
             self.allow_networks(running, before)?;
+            return Err(format!("{problem} Nothing was changed.").trim_start().into());
         }
         self.context.reconfigured();
-        if failed { Err(format!("{problem} Nothing was changed.").trim_start().into()) } else { Ok(()) }
+        Ok(())
     }
 
     /// Closes the port and ends what was open. Returns once nothing listens.

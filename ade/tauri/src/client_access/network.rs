@@ -3,9 +3,10 @@
 //! 127.0.0.1, each bound to one address and never to `0.0.0.0`, so a public address of this computer is never one of
 //! them.
 //!
-//! What the owner allows is a network (`192.168.1.0/24`), not whatever this computer joins next. While network access
-//! is on, the addresses are read again every few seconds: a new address on an allowed network is listened on, the
-//! listener of one that is gone closes, and a network the owner did not allow gets none until they allow it too.
+//! What the owner allows is a network, by its range and its router (`interfaces`), not whatever this computer joins
+//! next. While network access is on, the addresses are read again every few seconds: a new address on an allowed
+//! network is listened on, the listener of one that is gone closes, and a network the owner did not allow gets none
+//! until they allow it too, also when it has the range of an allowed one.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -15,85 +16,18 @@ use std::time::Duration;
 
 use super::address::{Door, Lan};
 use super::api::{self, Context};
+use super::hub::End;
+use super::interfaces::Interface;
 use super::server::Server;
 
 /// How often this computer's addresses are read again.
 pub const EVERY: Duration = Duration::from_secs(5);
 
-/// One of this computer's addresses that network access may use.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Interface {
-    /// As the system calls it, such as `en0`.
-    pub name: String,
-    pub lan: Lan,
-    /// The network is inside this computer, for its virtual machines or containers, by the interface's name. The
-    /// owner may allow it, but turning network access on does not offer it when there is another.
-    pub internal: bool,
-}
+/// How many looks in a row may find no router before the listener on a network that had one closes.
+const UNREAD: u32 = 12;
 
 /// What reads this computer's addresses. A test gives its own.
 pub type Read = Arc<dyn Fn() -> Vec<Interface> + Send + Sync>;
-
-/// This computer's addresses on private IPv4 networks (10/8, 172.16/12, 192.168/16), the outside ones first. Public
-/// addresses, those a system gives itself (169.254/16), the tailnet's and every other tunnel's are left out: a tunnel
-/// reaches a network the owner of this computer may not run.
-pub fn interfaces() -> Vec<Interface> {
-    let mut found: Vec<Interface> = system().into_iter().filter(|found| found.lan.ip.is_private() && (8..=30).contains(&found.lan.prefix)).collect();
-    found.sort_by(|a, b| (a.internal, &a.name, a.lan.ip).cmp(&(b.internal, &b.name, b.lan.ip)));
-    found.dedup_by(|a, b| a.lan == b.lan);
-    found
-}
-
-fn internal(name: &str) -> bool {
-    ["docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "vEthernet", "VirtualBox", "VMware"].iter().any(|start| name.starts_with(start))
-        || name.strip_prefix("bridge").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-}
-
-#[cfg(unix)]
-fn system() -> Vec<Interface> {
-    let mut list = std::ptr::null_mut();
-    // SAFETY: `getifaddrs` fills `list`, which is read here and freed once.
-    if unsafe { libc::getifaddrs(&mut list) } != 0 {
-        return Vec::new();
-    }
-    let mut found = Vec::new();
-    let mut at = list;
-    while !at.is_null() {
-        // SAFETY: `at` is an entry of the list, whose pointers are null or valid until `freeifaddrs`. An entry whose
-        // address says `AF_INET` holds a `sockaddr_in` in its address and its mask.
-        unsafe {
-            let entry = &*at;
-            at = entry.ifa_next;
-            let flags = entry.ifa_flags as libc::c_int;
-            let usable = flags & libc::IFF_UP != 0 && flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) == 0;
-            if !usable || entry.ifa_addr.is_null() || entry.ifa_netmask.is_null() || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET {
-                continue;
-            }
-            let read = |address: *const libc::sockaddr| u32::from_be((*address.cast::<libc::sockaddr_in>()).sin_addr.s_addr);
-            let name = std::ffi::CStr::from_ptr(entry.ifa_name).to_string_lossy().into_owned();
-            let lan = Lan { ip: Ipv4Addr::from_bits(read(entry.ifa_addr)), prefix: read(entry.ifa_netmask).leading_ones() as u8 };
-            found.push(Interface { internal: internal(&name), name, lan });
-        }
-    }
-    // SAFETY: the list `getifaddrs` gave, freed once and not used again.
-    unsafe { libc::freeifaddrs(list) };
-    found
-}
-
-/// Windows says nothing here of what is a tunnel; the owner sees each network by its name before allowing it.
-#[cfg(windows)]
-fn system() -> Vec<Interface> {
-    let networks = sysinfo::Networks::new_with_refreshed_list();
-    let mut found = Vec::new();
-    for (name, data) in &networks {
-        for network in data.ip_networks() {
-            if let std::net::IpAddr::V4(ip) = network.addr {
-                found.push(Interface { name: name.clone(), lan: Lan { ip, prefix: network.prefix }, internal: internal(name) });
-            }
-        }
-    }
-    found
-}
 
 /// The listeners on the networks the owner allowed, for as long as it lives.
 pub struct Network {
@@ -109,9 +43,33 @@ struct Shared {
     open: Mutex<Open>,
 }
 
+struct Listening {
+    lan: Lan,
+    /// The network as the owner allowed it.
+    network: String,
+    /// The looks in a row that could not say which router the network has.
+    unread: u32,
+    /// Dropped to close the port.
+    _server: Server,
+}
+
+impl Listening {
+    /// Whether its address is still on the network the owner allowed. A system may forget the router for a moment;
+    /// another router is another network at once.
+    fn stays(&mut self, seen: &[Interface], allowed: &[String]) -> bool {
+        let Some(found) = seen.iter().find(|found| found.lan == self.lan).filter(|_| allowed.contains(&self.network)) else { return false };
+        if found.network() == self.network {
+            self.unread = 0;
+            return true;
+        }
+        self.unread += 1;
+        found.router.is_none() && self.unread <= UNREAD
+    }
+}
+
 #[derive(Default)]
 struct Open {
-    servers: Vec<(Lan, Server)>,
+    servers: Vec<Listening>,
     /// The addresses as last read, for the settings page, which hears when they change.
     seen: Vec<Interface>,
     /// Why an address on an allowed network has no listener.
@@ -171,17 +129,25 @@ impl Shared {
     fn follow(&self) -> bool {
         let seen = (self.read)();
         let allowed = self.context.access.lock().unwrap().networks().to_vec();
-        let wanted: Vec<Lan> = seen.iter().map(|found| found.lan).filter(|lan| allowed.contains(&lan.network())).collect();
         let mut open = self.open.lock().unwrap();
-        open.servers.retain(|(lan, _)| wanted.contains(lan));
+        let mut left = Vec::new();
+        for mut listening in std::mem::take(&mut open.servers) {
+            if listening.stays(&seen, &allowed) { open.servers.push(listening) } else { left.push(listening.network) }
+        }
+        let origins = |open: &Open| open.servers.iter().map(|listening| origin(listening.lan.ip, self.port)).collect();
+        // Before anything opens in its place: on the next network the same address is another one, and a link waiting
+        // for it is cancelled.
+        let closed = !left.is_empty() && self.context.access.lock().unwrap().set_open_at(origins(&open));
+        self.end_streams(&left);
         let mut problem = String::new();
-        for lan in wanted {
-            if open.servers.iter().any(|(listening, _)| *listening == lan) {
+        for found in seen.iter().filter(|found| allowed.contains(&found.network())) {
+            let (lan, network) = (found.lan, found.network());
+            if open.servers.iter().any(|listening| listening.lan == lan) {
                 continue;
             }
-            let door = Door::Network { lan, port: self.port };
+            let door = Door::Network { lan, network: network.clone(), port: self.port };
             match Server::listen(self.context.clone(), door, SocketAddr::from((lan.ip, self.port)), api::PING) {
-                Ok(server) => open.servers.push((lan, server)),
+                Ok(server) => open.servers.push(Listening { lan, network, unread: 0, _server: server }),
                 Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
                     problem =
                         format!("Port {} on {} is in use by another program. Choose another port for client access, or stop that program. Agent does not listen on this address.", self.port, lan.ip);
@@ -189,12 +155,22 @@ impl Shared {
                 Err(error) => problem = format!("Agent cannot listen on {} ({error}).", lan.ip),
             }
         }
-        let origins = open.servers.iter().map(|(lan, _)| origin(lan.ip, self.port)).collect();
-        let moved = self.context.access.lock().unwrap().set_open_at(origins);
-        let changed = moved || open.problem != problem || open.seen != seen;
+        let opened = self.context.access.lock().unwrap().set_open_at(origins(&open));
+        let changed = closed || opened || open.problem != problem || open.seen != seen;
         open.problem = problem;
         open.seen = seen;
         changed
+    }
+
+    /// Ends what devices of the networks `left` have open: on the next network their addresses are someone else's.
+    fn end_streams(&self, left: &[String]) {
+        let paired: Vec<String> = {
+            let access = self.context.access.lock().unwrap();
+            access.clients().iter().filter(|client| client.network.as_ref().is_some_and(|network| left.contains(network))).map(|client| client.id.clone()).collect()
+        };
+        for id in &paired {
+            self.context.hub.kick(id, End::Stopped);
+        }
     }
 }
 

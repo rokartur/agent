@@ -64,9 +64,10 @@ export const device = (over: Partial<ClientView> = {}): ClientView => ({
 export const lan = (over: Partial<NetworkAddressView> = {}): NetworkAddressView => ({
   address: "192.168.1.20",
   origin: "http://192.168.1.20:41234",
-  network: "192.168.1.0/24",
+  network: "192.168.1.0/24@a4:2b:00:00:00:01",
+  router: true,
   interface: "en0",
-  internal: false,
+  software: false,
   allowed: false,
   listening: false,
   ...over,
