@@ -12,4 +12,4 @@ Wynik: 3/3 E2E, w tym 2/2 przypadki AGT-11, 2/2 testy Rust modułu. Aplikacja pr
 
 Zakres: bez połączenia z Google, rzeczywistych kodów i odczytu sekretów. Próba dotyczy wyboru metody i komunikacji z CLI. Nie dowodzi zalogowania do usługi Google ani rzeczywistej izolacji kont przez wszystkie wersje agy.
 
-AGT-11 pozostaje do sprawdzenia: brakuje udanego logowania kluczem Gemini API.
+Logowanie kluczem i konta Google dla AGT-11 sprawdza późniejszy przebieg: `plans/ade-t3-evidence/antigravity-w1.md`.

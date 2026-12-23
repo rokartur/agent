@@ -6,7 +6,7 @@ Wiersz: AUTO-01
 
 Data: 2026-12-23
 
-Rewizja: d4318139 (gałąź ade-w1-agents, baza d5e2b573), czyste drzewo. ADE 0.1.138, paczka debug Agent.app podpisana skryptem `ade/scripts/sign-tauri.sh`, SHA-256 programu `Contents/MacOS/ade-tauri` `6df0086049c90eda6ff87c1339d03144300019f5454fa6120465c985220c87b9`. CLI 0.1.159, SHA-256 `cc34aa6b3b7b0bc6b0de4227cf92b14e3e251fcaecec0e041810e103f67036bc`. Mac Studio, macOS ARM64. Odniesienie T3 Code 3f4e5a2.
+Rewizja: 5fa61f17 (gałąź ade-w1-agents, baza d5e2b573), czyste drzewo. ADE 0.1.138, paczka debug Agent.app podpisana skryptem `ade/scripts/sign-tauri.sh`, SHA-256 programu `Contents/MacOS/ade-tauri` `2b1598e8f09167d9d201f250dd2cf8534133a2fb82bd128e80dc7558c87b4cb6`. CLI 0.1.159, SHA-256 `570a1b618dc884d7062e920a20f440865acf37297af4e9f6ca1fe4fed6e71a7e`. Mac Studio, macOS 27.3 ARM64. Odniesienie T3 Code 3f4e5a2.
 
 Test: `ade/web/e2e/serve-tasks.e2e.ts` (trzy testy AUTO-01), `ade/web/e2e/delegate-machine.e2e.ts` (test AUTO-01) i `ade/web/e2e/child-sessions.e2e.ts` (test AUTO-01) w spakowanej aplikacji z prawdziwym CLI. CLI: `cli/tests/serve/handoff.rs`, testy `a_session_started_on_another_computer_is_listed_opened_and_stopped_from_tasks` i `a_started_session_is_no_moved_thread_and_takes_its_starters_mode_along_when_it_moves`.
 
@@ -31,4 +31,4 @@ Granica: pułapem dziecka `agent serve` jest tryb rodzica z chwili uruchomienia,
 
 Symulowane: model to skrypt, a drugi komputer to drugi katalog domowy na tym samym Macu. Ma własny `agent serve --tailnet` na adresie sieciowym, a atrapa `tailscale` podaje tożsamość. Protokół między nimi był prawdziwy. Drugiego fizycznego komputera nie użyto. Linuksa w tym przebiegu nie sprawdzono, zostaje macierz e2e w `tauri.yml`. `delegate-machine.e2e.ts` pomija Windows, bo atrapa `tailscale` jest skryptem POSIX.
 
-Kontrole na tej samej rewizji: CLI 1157, 134, 3, 1 i 7 testów bez błędów (4 pominięte), Clippy z ostrzeżeniami jako błędami i `cargo fmt --check` bez uwag. Web: 2920 testów Vitest (2 pominięte), TypeScript, oxlint i oxfmt bez błędów.
+Kontrole na tej samej rewizji: CLI 1157, 135, 3, 1 i 7 testów bez błędów (4 pominięte), `ade-tauri` 1632 bez błędów, `ade-core` 550 bez błędów, 6 pominiętych i 1 nieudany: `the_installed_codex_prints_the_committed_schema`, bo na Studio zainstalowano nowszego Codeksa 0.180.0 niż zapisany schemat. Tego schematu ta gałąź nie zmienia, a w CI bez Codeksa test niczego nie porównuje. Clippy z ostrzeżeniami jako błędami i `cargo fmt --check` bez uwag w obu projektach. Web: 2921 testów Vitest (2 pominięte), TypeScript, oxlint i oxfmt bez błędów.
