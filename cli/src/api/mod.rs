@@ -357,6 +357,8 @@ impl Client {
         // shortcut: a turn that clears goes without a thread, as it did under Anthropic's own edit; a thread over a cleared history is untested.
         let mut thread = thread.filter(|_| request.get("context_management").is_none());
         let mut request = request.clone();
+        let shell = crate::process::Shell::active();
+        request::offer_shell(&mut request, shell);
         let search = request["tools"][0]["type"] == "web_search_20250305";
         let mut fell_back = false;
         let mut rate_limited: Vec<String> = Vec::new();
@@ -424,7 +426,8 @@ impl Client {
                 None => self.try_send(&account, sending, abort, &mut watched),
             };
             let error = match sent {
-                Ok(reply) => {
+                Ok(mut reply) => {
+                    request::own_calls(&mut reply.message, shell);
                     let model = request["model"].as_str().unwrap_or_default().to_string();
                     return Ok(Reply { provider: account.provider.clone(), account_id: account.account_id().map(String::from), model, ..reply });
                 }

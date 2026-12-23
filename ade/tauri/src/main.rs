@@ -457,6 +457,8 @@ fn main() {
                 onboarding::stop_all(app);
                 ade_core::store::settle();
                 window::settle();
+                #[cfg(unix)]
+                ade_core::agents::rpc::terminate_all();
             }
             _ => {}
         }),

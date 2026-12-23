@@ -1287,13 +1287,15 @@ impl Agent {
 
     /// Offers only `names`; an error names one no built-in, plugin or MCP tool has.
     pub fn limit_tools(&mut self, names: &[String]) -> Result<(), String> {
+        let shell = crate::process::Shell::active();
+        let names: Vec<String> = names.iter().map(|name| shell.own(name).to_string()).collect();
         self.only_tools = None;
         let (_, offered) = self.system_and_tools();
         let offered = offered.as_array().expect("tool schemas are an array");
         if let Some(unknown) = names.iter().find(|name| !offered.iter().any(|tool| tool["name"] == name.as_str())) {
             return Err(format!("--tools: no tool is named {unknown}."));
         }
-        self.only_tools = Some(names.to_vec());
+        self.only_tools = Some(names);
         Ok(())
     }
 
@@ -1309,7 +1311,7 @@ impl Agent {
         list.extend(self.plugins.tools());
         list.extend(self.mcp.tools());
         if *self.plan.lock().unwrap() != Plan::Off {
-            system = format!("{system}\n\n{}", plan::PROMPT);
+            system = format!("{system}\n\n{}", crate::process::Shell::active().named(plan::PROMPT));
             list.push(plan::tool());
         }
         // A one-shot run (-p, --headless, acp, a child) has no UI to notify or schedule in, and asks only through an editor: these tools only fail there.

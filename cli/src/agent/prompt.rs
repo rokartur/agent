@@ -275,11 +275,12 @@ fn system_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: imp
 }
 
 fn build_prompt(agent_dir: &Path, cwd: &Path, trusted: bool, skill_enabled: impl Fn(&Skill) -> bool, prefer_global: bool, source: ContextSource, trace: &mut Instructions) -> String {
-    let mut sections = vec![override_file(agent_dir, cwd, trusted, "SYSTEM.md").unwrap_or_else(|| DEFAULT_PREAMBLE.into())];
+    let shell = crate::process::Shell::active();
+    let mut sections = vec![override_file(agent_dir, cwd, trusted, "SYSTEM.md").unwrap_or_else(|| shell.named(DEFAULT_PREAMBLE))];
     if let Some(addendum) = override_file(agent_dir, cwd, trusted, "APPEND_SYSTEM.md") {
         sections.push(tag("addendum", &addendum));
     }
-    sections.push(format!("Operating system: {}. Bash tool: {}", std::env::consts::OS, crate::process::Shell::active().instructions()));
+    sections.push(format!("Operating system: {}. {} tool: {}", std::env::consts::OS, shell.tool(), shell.instructions()));
     if source != ContextSource::Both {
         let instructions = if source.claude() { "CLAUDE.md" } else { "AGENTS.md" };
         sections.push(format!("Use the {} layout when creating or editing skills and {instructions} instructions. Store skills in its skills/ directory.", source.label()));

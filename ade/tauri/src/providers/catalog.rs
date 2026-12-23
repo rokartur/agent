@@ -2,8 +2,7 @@
 //! `providers.custom`. A known agent's command line, install line and login come from `agents::KNOWN`; this adds the
 //! id T3 gives it, how it signs out and tells its sign-in, and where its models come from.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ade_core::agents::{self, KNOWN, Known};
 use ade_core::store::{Settings, Store};
@@ -361,39 +360,15 @@ pub(super) fn run_path(command: &[String]) -> RunPath {
 
 /// Where `program` is: itself when it is a path, else the first directory of the app's `PATH` that has it.
 pub(super) fn locate(program: &str) -> Option<PathBuf> {
-    locate_in(program, &agents::path())
-}
-
-fn locate_in(program: &str, path: &OsStr) -> Option<PathBuf> {
-    if program.is_empty() {
-        return None;
-    }
-    let given = Path::new(program);
-    if given.components().count() > 1 {
-        return if runnable(given) { Some(given.to_path_buf()) } else { None };
-    }
-    // Windows runs `codex.cmd` for `codex`, as npm installs it.
-    let names: Vec<String> =
-        if cfg!(windows) && given.extension().is_none() { ["", ".exe", ".cmd", ".bat"].iter().map(|extension| format!("{program}{extension}")).collect() } else { vec![program.to_string()] };
-    std::env::split_paths(path).flat_map(|dir| names.iter().map(move |name| dir.join(name))).find(|candidate| runnable(candidate))
-}
-
-fn runnable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
+    agents::find_program(program, &agents::path())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
+    use std::ffi::OsStr;
+    use std::path::Path;
 
     #[test]
     fn the_catalog_has_every_known_agent_once_and_every_provider_of_t3() {
@@ -454,13 +429,13 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert_eq!(locate_in("notes", dir.path().as_os_str()), None, "a file that does not run is not a program");
+            assert_eq!(agents::find_program("notes", dir.path().as_os_str()), None, "a file that does not run is not a program");
         }
         let path = std::env::join_paths([Path::new("/no/such/dir"), dir.path()]).unwrap();
-        assert_eq!(locate_in("fake-codex", &path), Some(program.clone()));
-        assert_eq!(locate_in(&program.to_string_lossy(), OsStr::new("")), Some(program.clone()));
-        assert_eq!(locate_in("missing", &path), None);
-        assert_eq!(locate_in("", &path), None);
+        assert_eq!(agents::find_program("fake-codex", &path), Some(program.clone()));
+        assert_eq!(agents::find_program(&program.to_string_lossy(), OsStr::new("")), Some(program.clone()));
+        assert_eq!(agents::find_program("missing", &path), None);
+        assert_eq!(agents::find_program("", &path), None);
         assert_eq!(program_of(&["terminal".into(), "pi".into()]), "pi");
     }
 }

@@ -43,7 +43,7 @@ export function cliDescription(state: CliCommandState): string {
     }
     return state.bundled
       ? "Run Agent's CLI as `agent` from any terminal."
-      : "Run Agent's CLI as `agent` from any terminal. This copy of Agent does not include the CLI, so there is nothing to install here: use install.sh from the README.";
+      : "Run Agent's CLI as `agent` from any terminal. This copy of Agent does not include the CLI, so there is nothing to install here: use the install command in the README.";
   }
   if (state.on_path) return `Installed at ${installed}. Open a new terminal to use it.`;
   if (state.path_setup?.added) {

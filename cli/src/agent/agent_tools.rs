@@ -1,7 +1,9 @@
 use super::*;
 
-const BG_WAIT_SUBAGENTS_ONLY: &str =
-    "WaitForAgents waits for subagents only. A background Bash task (bt-N) reports its exit as a message: keep working or end the turn, or wait with TaskOutput and `block`.";
+fn waits_only() -> String {
+    crate::process::Shell::active()
+        .named("WaitForAgents waits for subagents only. A background Bash task (bt-N) reports its exit as a message: keep working or end the turn, or wait with TaskOutput and `block`.")
+}
 
 impl Agent {
     pub(super) fn todo(&mut self, input: &Value) -> Result<String, String> {
@@ -336,14 +338,14 @@ impl Agent {
                     .iter()
                     .map(|id| {
                         let id = id.as_str().unwrap_or_default();
-                        subagents.list.iter().find(|r| r.id == id && r.background.load(Ordering::Relaxed)).cloned().ok_or_else(|| format!("No background subagent {id}. {BG_WAIT_SUBAGENTS_ONLY}"))
+                        subagents.list.iter().find(|r| r.id == id && r.background.load(Ordering::Relaxed)).cloned().ok_or_else(|| format!("No background subagent {id}. {}", waits_only()))
                     })
                     .collect::<Result<_, _>>()?,
                 None => subagents.list.iter().filter(|r| r.background.load(Ordering::Relaxed) && r.is_running()).cloned().collect(),
             }
         };
         if runs.is_empty() {
-            return Err(format!("No background subagents are running. {BG_WAIT_SUBAGENTS_ONLY}"));
+            return Err(format!("No background subagents are running. {}", waits_only()));
         }
         let timeout = Duration::from_millis(input["timeout"].as_u64().unwrap_or(600_000).min(86_400_000));
         subagent::wait_background(&runs, timeout, &self.abort, &self.follow_ups)

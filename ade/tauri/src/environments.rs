@@ -689,7 +689,7 @@ fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result
     match (action, &via) {
         (Action::Check { .. }, _) => check(job, home, root, id, &via),
         (Action::ServiceInstall { .. }, Via::Local) => {
-            ran_ok(job.run(agent(&["service", "install"]), None, false, SERVICE_LIMIT)?, "agent service install", "The listener was not started. Fix what it names, then retry.")?;
+            ran_ok(job.run(agent(&["service", "install"]), None, false, SERVICE_LIMIT)?, "agent service install", "Fix what it names, then retry.")?;
             Ok("This computer accepts sessions from your other computers now, and after every login.".into())
         }
         (Action::ServiceInstall { .. }, _) => {
