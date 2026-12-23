@@ -107,6 +107,56 @@ export type AgentChoice = {
 	command: string[],
 };
 
+/**  A phase of a workflow. */
+export type AgentPhase = AgentPhase_Serialize | AgentPhase_Deserialize;
+
+/**  A phase of a workflow. */
+export type AgentPhase_Deserialize = {
+	index?: number,
+	title?: string,
+};
+
+/**  A phase of a workflow. */
+export type AgentPhase_Serialize = {
+	index: number,
+	title: string,
+};
+
+/**  An agent a call started. `status` is `queued` or one of `Event::Agents`; times are milliseconds since the epoch. */
+export type AgentRun = AgentRun_Serialize | AgentRun_Deserialize;
+
+/**  An agent a call started. `status` is `queued` or one of `Event::Agents`; times are milliseconds since the epoch. */
+export type AgentRun_Deserialize = {
+	id?: string,
+	label?: string,
+	/**  The `index` of its phase. */
+	phase?: number | null,
+	status?: string,
+	model?: string,
+	started?: number | null,
+	ended?: number | null,
+	/**  The tools it ran, known once it ended. */
+	steps?: number,
+	/**  The start of its answer. */
+	result?: string,
+};
+
+/**  An agent a call started. `status` is `queued` or one of `Event::Agents`; times are milliseconds since the epoch. */
+export type AgentRun_Serialize = {
+	id: string,
+	label: string,
+	/**  The `index` of its phase. */
+	phase: number | null,
+	status: string,
+	model: string,
+	started: number | null,
+	ended: number | null,
+	/**  The tools it ran, known once it ended. */
+	steps: number,
+	/**  The start of its answer. */
+	result: string,
+};
+
 export type AllLimited = 
 /**  Wait for the earliest reset. */
 "wait" | 
@@ -1104,7 +1154,18 @@ parent?: string } |
 /**  Only the fields the agent sent; the thread view merges it into its call. */
 { type: "tool_update"; id?: string; status?: string | null; title?: string | null; content?: Value[] | null; output?: Value | null; 
 /**  ACP's `rawInput`, which some agents (claude-agent-acp) send only here, after an empty one in the call. */
-input?: Value | null } | { type: "plan"; entries?: PlanEntry_Deserialize[] } | 
+input?: Value | null } | 
+/**
+ *  The agents that call `id` started, for the ones that outlive it and for a workflow's. Only what changed: `agents`
+ *  merge by id, an empty `name` or `phases` says nothing new.
+ */
+{ type: "agents"; id?: string; 
+/**  The workflow's name; empty for plain subagents. */
+name?: string; 
+/**  The id `/tasks stop agent` takes, when `agent serve` runs it. */
+task?: string; 
+/**  `running`, `completed`, `failed` or `stopped`. */
+status?: string; phases?: AgentPhase_Deserialize[]; agents?: AgentRun_Deserialize[] } | { type: "plan"; entries?: PlanEntry_Deserialize[] } | 
 /**  `session/request_permission`; `request` is the JSON-RPC id to answer. */
 { type: "permission"; request?: Value; title?: string; options?: PermissionOption_Deserialize[]; 
 /**  ACP's `toolCall`: what the approval row shows, its command or its diff. */
@@ -1208,7 +1269,18 @@ parent?: string } |
 /**  Only the fields the agent sent; the thread view merges it into its call. */
 { type: "tool_update"; id: string; status: string | null; title: string | null; content: Value[] | null; output: Value | null; 
 /**  ACP's `rawInput`, which some agents (claude-agent-acp) send only here, after an empty one in the call. */
-input: Value | null } | { type: "plan"; entries: PlanEntry_Serialize[] } | 
+input: Value | null } | 
+/**
+ *  The agents that call `id` started, for the ones that outlive it and for a workflow's. Only what changed: `agents`
+ *  merge by id, an empty `name` or `phases` says nothing new.
+ */
+{ type: "agents"; id: string; 
+/**  The workflow's name; empty for plain subagents. */
+name: string; 
+/**  The id `/tasks stop agent` takes, when `agent serve` runs it. */
+task: string; 
+/**  `running`, `completed`, `failed` or `stopped`. */
+status: string; phases: AgentPhase_Serialize[]; agents: AgentRun_Serialize[] } | { type: "plan"; entries: PlanEntry_Serialize[] } | 
 /**  `session/request_permission`; `request` is the JSON-RPC id to answer. */
 { type: "permission"; request: Value; title: string; options: PermissionOption_Serialize[]; 
 /**  ACP's `toolCall`: what the approval row shows, its command or its diff. */

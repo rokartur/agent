@@ -5,7 +5,9 @@ import { ForgeLinkedItems } from "./forge-links";
 import { ForgePage } from "./forge-page";
 import { sessionRecords, type SessionInfo, type SessionRecord, type Tab } from "./ipc";
 import { connected, onRecords } from "./live";
-import { foldLive, storedThread, type LiveThread } from "./thread";
+import { doneOf, phasesOf } from "./side-chat-list";
+import { callsOf, foldLive, storedThread, type Call, type LiveThread } from "./thread";
+import { agentRuns, type AgentRun } from "./thread-details-source";
 
 interface Props {
   request?: { call: string; automatic: boolean };
@@ -88,30 +90,65 @@ function Subagents({
   }, [id]);
   if (problem) return <p role="alert">{problem}</p>;
   if (!live) return <p role="status">Loading subagents…</p>;
-  const agents = live.thread.rows.filter((row) => row.kind === "subagent");
+  const agents = agentRuns(live.thread.rows);
+  const calls = new Map(live.thread.rows.flatMap(callsOf).map((call) => [call.id, call]));
+  const steps = new Map(live.thread.rows.flatMap((row) => (row.kind === "subagent" ? [[row.call.id, row.steps]] : [])));
   return (
     <section aria-label="Subagents" className="flex h-full flex-col gap-3 overflow-auto p-4 text-sm">
       {openSession && <ChildSessions key={id} config={live.thread.config} id={id} openSession={openSession} />}
       {!agents.length && <p className="text-secondary">No provider subagents in this conversation.</p>}
-      {agents.map(({ id, call, steps }) => (
-        <AgentTimeline key={id} selected={request?.call === call.id ? request : undefined}>
-          <summary className="cursor-pointer break-words">
-            {call.title}
-            <span className="ms-2 text-xs text-secondary">
-              {call.status} · {steps.length === 1 ? "1 step" : `${steps.length} steps`}
-            </span>
-          </summary>
-          <TaskMessages output={call.output} />
-          <ol className="mt-2 flex flex-col gap-1 ps-4 text-secondary">
-            {steps.map((step) => (
-              <li key={step.id} className="break-words">
-                {step.title} · {step.status}
-              </li>
-            ))}
-          </ol>
-        </AgentTimeline>
+      {agents.map((agent) => (
+        <AgentDetails key={agent.call} agent={agent} request={request} calls={calls} steps={steps} />
       ))}
     </section>
+  );
+}
+
+function AgentDetails(props: {
+  agent: AgentRun;
+  request: Props["request"];
+  calls: Map<string, Call>;
+  steps: Map<string, Call[]>;
+}) {
+  const { agent, request, calls, steps } = props;
+  return (
+    <AgentTimeline selected={request?.call === agent.call ? request : undefined}>
+      <summary className="cursor-pointer break-words">
+        {agent.title}
+        <span className="ms-2 text-xs text-secondary">
+          {agent.status} ·{" "}
+          {agent.members.length
+            ? `${doneOf(agent.members)} agents`
+            : agent.steps === 1
+              ? "1 step"
+              : `${agent.steps} steps`}
+        </span>
+      </summary>
+      <TaskMessages output={calls.get(agent.call)?.output} />
+      {agent.result && <p className="mt-2 whitespace-pre-wrap break-words text-secondary">{agent.result}</p>}
+      <ol className="mt-2 flex flex-col gap-1 ps-4 text-secondary">
+        {steps.get(agent.call)?.map((step) => (
+          <li key={step.id} className="break-words">
+            {step.title} · {step.status}
+          </li>
+        ))}
+      </ol>
+      {phasesOf(agent.members).map(([phase, members]) => (
+        <section key={phase} aria-label={phase || agent.title} className="mt-2 flex flex-col gap-2">
+          {phase && (
+            <h3 className="text-xs text-secondary">
+              {phase} · {doneOf(members)}
+            </h3>
+          )}
+          {members.map((member) => (
+            <AgentDetails key={member.call} {...props} agent={member} />
+          ))}
+        </section>
+      ))}
+      {agent.children.map((child) => (
+        <AgentDetails key={child.call} {...props} agent={child} />
+      ))}
+    </AgentTimeline>
   );
 }
 
@@ -120,7 +157,8 @@ function AgentTimeline({ selected, children }: { selected: Props["request"]; chi
   useEffect(() => {
     const el = ref.current;
     if (!el || !selected) return;
-    el.open = true;
+    for (let at: HTMLDetailsElement | null | undefined = el; at; at = at.parentElement?.closest("details"))
+      at.open = true;
     el.scrollIntoView({ block: "nearest" });
     if (!selected.automatic) el.querySelector("summary")?.focus({ preventScroll: true });
   }, [selected]);

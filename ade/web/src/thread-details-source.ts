@@ -1,7 +1,7 @@
 // Reuse the live fold in the session tab. Do not fetch a second transcript or copy its messages.
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
-import type { Thread } from "./thread";
+import { callsOf, type Call, type Thread } from "./thread";
 import type { PlanEntry } from "./ipc";
 import { modelProvider } from "./model-picker";
 import { sessionLimits } from "./providers-ipc";
@@ -27,36 +27,85 @@ export function lastPace(rows: Thread["rows"]): TurnPace | null {
 export type AgentRun = {
   call: string;
   title: string;
-  status: "running" | "completed" | "failed" | "stopped";
+  status: "queued" | "running" | "completed" | "failed" | "stopped";
   started?: number;
   ended?: number;
   model?: string;
   /** What it does now, or its last step. */
   step?: string;
   steps: number;
+  /** The start of its answer. */
+  result?: string;
+  /** The title of its phase in a workflow. */
+  phase?: string;
+  /** What `agent` stops it by. */
+  stop?: string;
+  /** The agents of a workflow, or of a call that started several. */
+  members: AgentRun[];
+  /** The subagents it started itself. */
+  children: AgentRun[];
 };
-/** The subagents of a transcript, in its order. One left open by a turn that ended was stopped with it. */
+
+export const flatRuns = (runs: AgentRun[]): AgentRun[] => runs.flatMap((run) => [run, ...flatRuns(run.children)]);
+
+/** The subagents of a transcript, in its order, each under the one that started it. One left open by a turn that ended
+ * was stopped with it, unless it reports on its own. */
 export function agentRuns(rows: Thread["rows"]): AgentRun[] {
   const footer = rows.findLast((row) => row.kind === "footer");
   const open = footer && !footer.ended ? footer.start : Infinity;
-  const runs: AgentRun[] = [];
+  const roots: AgentRun[] = [];
+  const byCall = new Map<string, AgentRun>();
   rows.forEach((row, index) => {
-    if (row.kind !== "subagent") return;
-    const { call, steps } = row;
-    const input = call.input as { model?: unknown } | null;
-    runs.push({
-      call: call.id,
-      title: call.title || "Subagent",
-      status:
-        call.status === "completed" || call.status === "failed" ? call.status : index >= open ? "running" : "stopped",
-      started: call.started,
-      ended: call.ended,
-      model: typeof input?.model === "string" ? input.model : undefined,
-      step: steps.at(-1)?.title,
-      steps: steps.length,
-    });
+    for (const call of callsOf(row)) {
+      const own = row.kind === "subagent" && row.call === call;
+      if (!own && !call.group) continue;
+      const run = runOf(call, own ? row.steps : [], index >= open);
+      byCall.set(run.call, run);
+      const parent = call.parent ? byCall.get(call.parent) : undefined;
+      (parent?.children ?? roots).push(run);
+    }
   });
-  return runs;
+  return roots;
+}
+
+function runOf(call: Call, steps: Call[], open: boolean): AgentRun {
+  const { group } = call;
+  const input = call.input as { model?: unknown } | null;
+  const run: AgentRun = {
+    call: call.id,
+    title: group?.name || call.title || "Subagent",
+    status: call.status === "completed" || call.status === "failed" ? call.status : open ? "running" : "stopped",
+    started: call.started,
+    ended: call.ended,
+    model: typeof input?.model === "string" ? input.model : undefined,
+    step: steps.at(-1)?.title,
+    steps: steps.length,
+    members: [],
+    children: [],
+  };
+  if (!group) return run;
+  run.status = group.status as AgentRun["status"];
+  run.ended = group.ended;
+  if (group.task) run.stop = `${group.name ? "/workflows stop" : "/tasks stop agent"} ${group.task}`;
+  const members = group.agents.map((agent): AgentRun => {
+    const left = agent.status === "running" || agent.status === "queued";
+    return {
+      call: `${call.id}/${agent.id}`,
+      title: agent.label || "Subagent",
+      status: left && group.status !== "running" ? "stopped" : (agent.status as AgentRun["status"]),
+      started: agent.started ?? undefined,
+      ended: agent.ended ?? undefined,
+      model: agent.model || undefined,
+      steps: agent.steps,
+      result: agent.result || undefined,
+      phase: group.phases.find((phase) => phase.index === agent.phase)?.title,
+      members: [],
+      children: [],
+    };
+  });
+  // A call for one plain agent is that agent.
+  if (!group.name && members.length === 1) return { ...members[0]!, call: call.id, stop: run.stop };
+  return { ...run, members };
 }
 
 type Source = {

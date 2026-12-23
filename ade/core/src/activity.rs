@@ -72,6 +72,8 @@ pub fn summary(records: &[Record]) -> Summary {
     for record in records.iter().rev() {
         match &record.event {
             Event::AgentText { text } => chunks.push(text.as_str()),
+            // A background agent reports at any moment, also in the middle of the reply.
+            Event::Agents { .. } => {}
             Event::User { .. } | Event::TurnStart => break,
             _ if !chunks.is_empty() => break,
             _ => {}

@@ -64,6 +64,7 @@ impl Suggestions {
 mod claude;
 mod fx;
 mod kiro;
+mod tasks;
 mod undo;
 pub struct Acp {
     journal: Arc<Mutex<undo::Journal>>,
@@ -124,6 +125,7 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
     let prediction = suggestions.clone();
     let journal = Arc::new(Mutex::new(undo::Journal::default()));
     let writes = journal.clone();
+    let mut tasks = tasks::Tasks::default();
     std::thread::spawn(move || {
         rpc::read(&reader, stdout, &sender, |message| {
             if let Some(monitor) = &monitor
@@ -143,6 +145,9 @@ async fn open(command: &[String], launch: &Launch, cwd: &str, method: &str, sess
                     prediction.lock().unwrap().update(&message["params"]);
                 }
                 return None;
+            }
+            if message["method"] == tasks::METHOD {
+                return tasks.event(&message["params"]["message"]);
             }
             if message["params"]["update"]["sessionUpdate"] == "user_message_chunk" && !replayed.load(Ordering::Relaxed) {
                 return None;
@@ -237,7 +242,7 @@ pub async fn initialize(rpc: &Rpc, capabilities: Value, preview: bool) -> Result
 
 /// The initialize answer and the answer to `method`, which the agent must support.
 async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, launch: &Launch, events: &async_channel::Sender<Event>, policy: &claude::Policy) -> Result<(Value, Value), String> {
-    let mut capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}}});
+    let mut capabilities = json!({"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true, "elicitation": {"form": {}}, "session": {"notices": {}, "agents": {}}});
     if launch.prompt_suggestions {
         capabilities["session"]["promptSuggestions"] = json!({});
     }
@@ -268,7 +273,7 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
     if let Some(enabled) = launch.claude_idle_compaction {
         // The adapter owns the cache TTL, cancellation and pending-input checks.
         let precompute = launch.claude_precompute && !policy.precompute_blocked;
-        params["_meta"] = json!({"claudeCode":{"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute}}}});
+        params["_meta"] = json!({"claudeCode":{"emitRawSDKMessages":tasks::wanted(),"options":{"settings":{"idleCompaction":enabled, "precomputeCompactionEnabled":precompute}}}});
     }
     if launch.claude_idle_compaction.is_some() && !launch.disabled_agent_mcp.is_empty() {
         let denied: Vec<_> =
@@ -628,6 +633,12 @@ pub fn event(update: &Value) -> Option<Event> {
             content: update["content"].as_array().cloned().unwrap_or_default(),
             locations: update["locations"].as_array().cloned().unwrap_or_default(),
         },
+        "tool_call_update" if update["_meta"]["agent"]["agents"].is_object() => {
+            let mut change = update["_meta"]["agent"]["agents"].clone();
+            change["type"] = "agents".into();
+            change["id"] = update["toolCallId"].clone();
+            serde_json::from_value(change).ok()?
+        }
         "tool_call_update" if ["status", "title", "content", "rawOutput", "rawInput"].iter().all(|key| update[*key].is_null()) => return None,
         "tool_call_update" => Event::ToolUpdate {
             id: text(&update["toolCallId"]),
@@ -993,6 +1004,15 @@ mod tests {
         assert!(matches!(late, Some(Event::ToolUpdate { input: Some(input), .. }) if input == json!({"command": "ls"})));
         assert_eq!(event(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1"})), None);
         assert_eq!(event(&json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})), Some(Event::Mode { id: "plan".into() }));
+    }
+
+    #[test]
+    fn the_agents_of_a_call_are_an_event_of_their_own() {
+        let update = json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","_meta":{"agent":{"agents":{
+            "name":"audit","task":"wf-1","status":"running","phases":[{"index":0,"title":"Find"}],
+            "agents":[{"id":"0-0","label":"find","phase":0,"status":"queued"}]}}}});
+        let Some(Event::Agents { id, name, phases, agents, .. }) = event(&update) else { panic!("no agents") };
+        assert_eq!((id.as_str(), name.as_str(), phases[0].title.as_str(), agents[0].phase), ("c1", "audit", "Find", Some(0)));
     }
 
     #[test]

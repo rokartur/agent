@@ -1484,7 +1484,8 @@ const RowView = memo(function RowView({
         </Card>
       );
     case "subagent": {
-      const status = row.call.status === "failed" ? "failed" : row.call.status === "completed" ? "done" : "running";
+      const state = row.call.group?.status ?? row.call.status;
+      const status = state === "completed" ? "done" : state === "failed" || state === "stopped" ? state : "running";
       const steps = row.steps.length === 1 ? "1 step" : `${row.steps.length} steps`;
       const report = row.steps.map(message).findLast((text) => text !== null);
       return (

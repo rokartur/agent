@@ -9,14 +9,14 @@ import type { SurfaceIcon } from "../icons";
 import { notify } from "./add-project-toasts";
 import type { Status } from "./bindings";
 import { Icon } from "./icon";
-import { cancelTurn, sidebar } from "./ipc";
+import { cancelTurn, sessionAction, sidebar } from "./ipc";
 import { onEveryRecord } from "./live";
 import { RELATIONS_KEY, openTargetFor, type Opener } from "./side-chat-actions";
 import type { Related, Relations } from "./side-chat-bindings";
 import { branchRelations } from "./side-chat-ipc";
 import { TEXT, titleOf, type SideThreadOpenTarget } from "./side-chat-model";
 import { Glyph, IconAction, ROW, SMALL_TEXT, StopAction, Tip, TitledSection } from "./thread-details-section";
-import { useDetailsSource, type AgentRun } from "./thread-details-source";
+import { flatRuns, useDetailsSource, type AgentRun } from "./thread-details-source";
 import { STATUS_LABELS } from "./sidebar-row";
 import { workingFor } from "./transcript-status";
 import { ProviderMark } from "./usage-mark";
@@ -139,8 +139,24 @@ function useNow(active: boolean) {
   return now;
 }
 
-const AGENT_STATUS = { running: "Running", completed: "Completed", failed: "Failed", stopped: "Stopped" } as const;
-function AgentRow({ agent, provider, open }: { agent: AgentRun; provider: string; open?: () => void }) {
+const AGENT_STATUS = {
+  queued: "Queued",
+  running: "Running",
+  completed: "Completed",
+  failed: "Failed",
+  stopped: "Stopped",
+} as const;
+function AgentRow({
+  agent,
+  provider,
+  open,
+  stop,
+}: {
+  agent: AgentRun;
+  provider: string;
+  open?: () => void;
+  stop?: { disabled: boolean; onClick: () => void };
+}) {
   const running = agent.status === "running";
   const now = useNow(running);
   const end = running ? now : agent.ended;
@@ -149,7 +165,7 @@ function AgentRow({ agent, provider, open }: { agent: AgentRun; provider: string
   return (
     <Row
       mark={provider ? <ProviderMark provider={provider} className="size-4" /> : <Icon name="bot" />}
-      dot={agent.status === "stopped" ? "idle" : agent.status}
+      dot={agent.status === "stopped" || agent.status === "queued" ? "idle" : agent.status}
       title={agent.title}
       failed={agent.status === "failed"}
       trailing={agent.status === "failed" || time === undefined ? status : compactTime(time)}
@@ -160,12 +176,96 @@ function AgentRow({ agent, provider, open }: { agent: AgentRun; provider: string
             agent.model,
             time === undefined ? status : `${status} · ${workingFor(time)}`,
             agent.steps > 0 && `${agent.steps} step${agent.steps === 1 ? "" : "s"}`,
-            agent.step,
+            agent.step ?? agent.result?.slice(0, 200),
           ]}
         />
       }
+      stop={stop}
       onOpen={open}
     />
+  );
+}
+
+/** Its members by phase, in the order of the phases. */
+export function phasesOf(members: AgentRun[]) {
+  const phases = new Map<string, AgentRun[]>();
+  for (const member of members) {
+    const phase = member.phase ?? "";
+    phases.set(phase, [...(phases.get(phase) ?? []), member]);
+  }
+  return [...phases];
+}
+
+export const doneOf = (members: AgentRun[]) =>
+  `${members.filter((member) => member.status === "completed").length}/${members.length}`;
+
+/** An agent with the ones under it: a workflow's by phase, folded once it ended. */
+export function AgentTree({
+  agent,
+  provider,
+  open,
+  stopOf,
+}: {
+  agent: AgentRun;
+  provider: string;
+  open?: (call: string) => void;
+  stopOf: (agent: AgentRun) => { disabled: boolean; onClick: () => void } | undefined;
+}) {
+  const [picked, setPicked] = useState<boolean>();
+  const shown = picked ?? agent.status === "running";
+  return (
+    <>
+      <AgentRow agent={agent} provider={provider} open={open && (() => open(agent.call))} stop={stopOf(agent)} />
+      {agent.members.length > 0 && (
+        <li className="ps-4">
+          <button
+            type="button"
+            aria-expanded={shown}
+            className={cn(ROW, "h-7 text-muted", SMALL_TEXT)}
+            onClick={() => setPicked(!shown)}
+          >
+            <Icon
+              name="chevron-down"
+              className={cn("size-3.5 transition-transform motion-reduce:transition-none", !shown && "-rotate-90")}
+            />
+            <span className="tabular-nums">{doneOf(agent.members)} agents</span>
+          </button>
+          {shown && (
+            <div className="max-h-80 overflow-y-auto">
+              {phasesOf(agent.members).map(([phase, members]) => (
+                <section key={phase} aria-label={phase || agent.title}>
+                  {phase && (
+                    <p className={cn("flex justify-between px-2 pt-1 text-muted", SMALL_TEXT)}>
+                      <span className="truncate">{phase}</span>
+                      <span className="tabular-nums">{doneOf(members)}</span>
+                    </p>
+                  )}
+                  <ul>
+                    {members.map((member) => (
+                      <AgentRow
+                        key={member.call}
+                        agent={member}
+                        provider={provider}
+                        open={open && (() => open(member.call))}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </li>
+      )}
+      {agent.children.length > 0 && (
+        <li>
+          <ul className="ps-4" aria-label={`Subagents of ${agent.title}`}>
+            {agent.children.map((child) => (
+              <AgentTree key={child.call} agent={child} provider={provider} open={open} stopOf={stopOf} />
+            ))}
+          </ul>
+        </li>
+      )}
+    </>
   );
 }
 
@@ -296,19 +396,21 @@ export function Lineage({
   const provider = source?.provider ?? "";
   const forks = relations?.forks ?? [];
   const context = relations?.context ?? null;
-  const runningAgents = agents.filter((agent) => agent.status === "running");
+  // An agent stays with the ones it started while any of them runs.
+  const active = (agent: AgentRun) => flatRuns([agent]).some((run) => run.status === "running");
+  const runningAgents = agents.filter(active);
   const runningChildren = children.filter((child) => child[2]);
   // The last to finish comes first.
-  const finishedAgents = agents.filter((agent) => agent.status !== "running").reverse();
+  const finishedAgents = agents.filter((agent) => !active(agent)).reverse();
   const finishedChildren = children.filter((child) => !child[2]);
-  const running = runningAgents.length + runningChildren.length;
-  const previous = finishedAgents.length + finishedChildren.length;
-  const failed = finishedAgents.filter((agent) => agent.status === "failed").length;
+  const running = flatRuns(agents).filter((agent) => agent.status === "running").length + runningChildren.length;
+  const previous = flatRuns(finishedAgents).length + finishedChildren.length;
+  const failed = flatRuns(finishedAgents).filter((agent) => agent.status === "failed").length;
   if (!context && !forks.length && !running && !previous) return null;
-  const stop = async (id: string) => {
+  const stop = async (id: string, end: () => Promise<unknown>) => {
     setStopping(id);
     try {
-      await cancelTurn(id);
+      await end();
     } catch (error) {
       notify({ type: "error", title: "Could not stop subagent", description: String(error) });
     }
@@ -324,12 +426,21 @@ export function Lineage({
       branch={id}
       trailing={working ? "Running" : "Done"}
       tip={<TipLines title={title || "Subagent"} lines={["Subagent in a session of its own", working && "Running"]} />}
-      stop={working ? { disabled: stopping !== undefined, onClick: () => void stop(id) } : undefined}
+      stop={
+        working ? { disabled: stopping !== undefined, onClick: () => void stop(id, () => cancelTurn(id)) } : undefined
+      }
       onOpen={(at) => onOpen(id, openTargetFor(at, panelAvailable))}
     />
   );
+  const stopOf = ({ call, status, stop: command }: AgentRun) =>
+    command && status === "running"
+      ? {
+          disabled: stopping !== undefined,
+          onClick: () => void stop(call, () => sessionAction(session, "command", command)),
+        }
+      : undefined;
   const agent = (run: AgentRun) => (
-    <AgentRow key={run.call} agent={run} provider={provider} open={openSubagent && (() => openSubagent(run.call))} />
+    <AgentTree key={run.call} agent={run} provider={provider} open={openSubagent} stopOf={stopOf} />
   );
   return (
     <TitledSection

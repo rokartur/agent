@@ -66,6 +66,8 @@ pub(super) struct SessionState {
     /// A JSON-RPC id is only unique in one pending batch. Retire parent cards even if an adapter reuses ids.
     pub(super) approval_tokens: HashMap<String, String>,
     pub link_requests: HashMap<(String, u64), u64>,
+    /// The calls whose agents still run, past the end of the turn too. They end with the agent's process.
+    pub agent_calls: HashSet<String>,
 }
 
 impl SessionState {
@@ -87,6 +89,7 @@ impl SessionState {
         match event {
             Event::Replay | Event::Handoff { .. } => {
                 self.link_requests.clear();
+                self.agent_calls.clear();
                 self.options.clear();
                 self.window_size = 0;
             }
@@ -95,6 +98,13 @@ impl SessionState {
             }
             Event::LinkAnswered { kind, number, .. } => {
                 self.link_requests.remove(&(kind.clone(), *number));
+            }
+            Event::Started { .. } => self.agent_calls.clear(),
+            Event::Agents { id, status, .. } if status == "running" => {
+                self.agent_calls.insert(id.clone());
+            }
+            Event::Agents { id, .. } => {
+                self.agent_calls.remove(id);
             }
             Event::User { .. } => self.has_prompt = true,
             Event::Usage { size, .. } if *size > 0 => self.window_size = *size,
@@ -233,6 +243,16 @@ mod tests {
 
     fn records(events: Vec<Event>) -> Vec<Record> {
         events.into_iter().enumerate().map(|(seq, event)| Record { seq: seq as u64, at: 0, event }).collect()
+    }
+
+    #[test]
+    fn a_call_whose_agents_run_outlives_its_turn_but_not_the_agents_process() {
+        let agents = |id: &str, status: &str| Event::Agents { id: id.into(), name: String::new(), task: String::new(), status: status.into(), phases: Vec::new(), agents: Vec::new() };
+        let end = Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        let mut state = SessionState::new(records(vec![Event::TurnStart, agents("a", "running"), agents("b", "running"), end, agents("b", "completed")]), false, String::new());
+        assert_eq!(state.agent_calls, HashSet::from(["a".to_string()]));
+        state.apply(&mut records(vec![Event::Started { private: false, agent_session: String::new(), resumed: true, version: String::new() }]), false);
+        assert!(state.agent_calls.is_empty());
     }
 
     #[test]
