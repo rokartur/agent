@@ -95,6 +95,20 @@ export function rememberSession(item: Choice, device?: Device) {
   }
 }
 
+/**
+ * The session in front for a visit to `current`. The list holds a session just made only a moment later, and until then
+ * the one `shown` before it stays. A session that was shown and has left the list gives way to the list's first.
+ */
+export function sessionInFront<T extends Choice>(
+  list: readonly T[] | undefined,
+  current?: string | null,
+  shown?: string,
+) {
+  if (current === null) return undefined;
+  const find = (id?: string) => list?.find((item) => item.id === id);
+  return find(current) ?? (shown === current ? undefined : find(shown)) ?? list?.find(restorable);
+}
+
 /** Only explicit navigation affects history. A new message may reorder the sidebar, never the active conversation. */
 export function useVisits(list: SessionInfo[] | undefined) {
   const [state, setState] = useState<Visits>({ path: [], at: -1 });
@@ -107,9 +121,12 @@ export function useVisits(list: SessionInfo[] | undefined) {
   const current = state.path[state.at];
   const known = new Set(list?.map((s) => s.id));
   const selected = list?.find((item) => item.id === current);
-  const session = current === null ? undefined : (selected ?? list?.find(restorable));
+  const shown = useRef<string>(undefined);
+  const session = sessionInFront(list, current, shown.current);
   useLayoutEffect(() => {
-    if (selected) rememberSession(selected);
+    if (!selected) return;
+    shown.current = selected.id;
+    rememberSession(selected);
   }, [selected]);
   const open = useCallback((id: string) => setState((old) => visit(old, id)), []);
   const back = destination(state, -1, known);

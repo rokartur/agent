@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { clampWidth, destination, initialSession, isScratch, rememberSession, visit, type Visits } from "./navigation";
+import {
+  clampWidth,
+  destination,
+  initialSession,
+  isScratch,
+  rememberSession,
+  sessionInFront,
+  visit,
+  type Visits,
+} from "./navigation";
 
 test("back skips a removed session, navigation trims forward history and duplicate clicks add nothing", () => {
   const trail: Visits = { path: [null, "one", "removed", "two", "three"], at: 3 };
@@ -49,6 +58,17 @@ test("the selected session wins over a newer terminal message after a restart", 
   };
   expect(initialSession([side, source, main], broken)).toBe("source");
   expect(() => rememberSession(source, broken)).not.toThrow();
+});
+
+test("a session not listed yet leaves the one before it in front; one that left the list gives way to the first", () => {
+  const [other, before, made] = ["other", "before", "made"].map((id) => ({ id, command: [] }));
+  expect(sessionInFront([other, before], "made", "before")).toBe(before);
+  expect(sessionInFront([made, other, before], "made", "before")).toBe(made);
+  expect(sessionInFront([other, before], "made", "made")).toBe(other);
+  expect(sessionInFront([other], "made", "before")).toBe(other);
+  expect(sessionInFront([other, { ...before, private: true }], "made", "before")).toMatchObject({ id: "before" });
+  expect(sessionInFront([other, before], undefined, undefined)).toBe(other);
+  expect(sessionInFront([other, before], null, "before")).toBeUndefined();
 });
 
 test("a promoted Scratch folder is a project on both desktop path formats", () => {
