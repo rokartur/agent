@@ -583,8 +583,9 @@ impl App {
                 Err(err) => self.push(Item::Error(err)),
             },
             "terminal-setup" => {
-                let env = |name: &str| self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last()).and_then(|c| c.env(name)).or_else(|| std::env::var(name).ok());
-                let term = terminal_setup::detect(env);
+                // The session server's own variables belong to the terminal that started it, maybe not the attached one.
+                let client = self.clients.iter().find(|c| Some(c.id) == self.typing_client).or_else(|| self.clients.last());
+                let term = terminal_setup::detect(|name| client.map_or_else(|| std::env::var(name).ok(), |client| client.env(name)));
                 if args.trim().eq_ignore_ascii_case("apply") {
                     match terminal_setup::apply(&term, &self.home) {
                         Ok(msg) => self.system("terminal-setup", msg),

@@ -250,6 +250,12 @@ impl Client {
     /// A client without a terminal, and the lines the session sends it.
     #[cfg(test)]
     pub fn fake(id: u64) -> (Client, Receiver<String>) {
+        Self::fake_with_env(id, &[])
+    }
+
+    /// A terminal whose hello carried these variables.
+    #[cfg(test)]
+    pub fn fake_with_env(id: u64, env: &[(&str, &str)]) -> (Client, Receiver<String>) {
         let (lines, sent) = mpsc::channel();
         let client = Client {
             id,
@@ -263,7 +269,7 @@ impl Client {
             pointer_active: false,
             kitty: super::thumbnails::KittyState::default(),
             sixel: super::sixel::SixelState::default(),
-            env: HashMap::new(),
+            env: env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
             screen: Screen::new(),
             pending: String::new(),
             lines,

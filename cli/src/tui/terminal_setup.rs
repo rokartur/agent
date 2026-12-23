@@ -293,6 +293,14 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn windows_keeps_editor_and_alacritty_settings_under_appdata() {
+        let appdata = PathBuf::from(std::env::var_os("APPDATA").unwrap());
+        assert_eq!(vscode_keybindings_path("Code", Path::new("home")), appdata.join("Code").join("User/keybindings.json"));
+        assert_eq!(alacritty_config_path(Path::new("home")), appdata.join("alacritty/alacritty.toml"));
+    }
+
+    #[test]
     fn vscode_setup_preserves_comments_writes_backup_and_is_idempotent() {
         let dir = std::env::temp_dir().join(format!("agent-term-setup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
