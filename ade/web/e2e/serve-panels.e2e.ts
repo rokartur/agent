@@ -288,6 +288,24 @@ test("PKEY-14: Space and Enter switch memory without sending a prompt", async ({
   expect(shared.model.requests).toHaveLength(1);
 });
 
+test("PKEY-29: Control+E and Control+G open a memory document in the editor", async ({ shared }) => {
+  const { page, panel, editor, field } = await openMemory(shared);
+  const document = panel.getByRole("button", { name: "MEMORY.md", exact: true });
+  for (const key of ["Control+e", "Control+g"]) {
+    await submit(page, "/memory ");
+    const folder = panel.getByRole("button", { name: /^Project memory folder/ });
+    await folder.press(key);
+    await expect(folder).toBeFocused();
+    await folder.press("Enter");
+    await document.press(key);
+    await expect(field).toHaveValue("Meeting notes.\n");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0);
+  }
+  expect(shared.model.requests).toHaveLength(1);
+});
+
 test("/memory only offers the project's files after /trust is confirmed", async ({ shared }) => {
   const { page, file, read, panel, editor, field, select, checkPrivacy } = await openMemory(shared, {
     trustProject: false,
