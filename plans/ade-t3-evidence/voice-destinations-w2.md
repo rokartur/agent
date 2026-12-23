@@ -11,7 +11,7 @@ Rewizja: gałąź `ade-w2-voice` z bazy `d5e2b573`, commity `1a228d7e`, `4c7deb9
 - macOS arm64 (Mac Studio), podpisana paczka debug, program `ade-tauri` SHA-256 `ebdbd6d8755df52a3e84d99529bd86ec6e8fdbaf4be8985a6463cde61f143eaf`.
 - Linux arm64 (Docker, bez sieci w fazie testu), paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `dd614ff9b1045b7fdc4c547bbe865dc9edd9209ea0e211f6d9ad94442e971c1c`. Drzewo źródeł było takie samo poza późniejszą poprawką testu `040fcf78`.
 
-Wynik: częściowy. Wybór każdego miejsca, klucze, logowanie OpenRouter, modele z ZDR i przypadek brzegowy działają w spakowanej aplikacji na macOS i Linuksie wobec lokalnych serwerów zastępczych. Nie wykonano żadnego wywołania prawdziwego dostawcy, rozpoznania mowy przez Apple Speech ani uruchomienia na Windows.
+Wynik: częściowy. Wybór każdego miejsca, klucze, logowanie OpenRouter, modele z ZDR i przypadek brzegowy działają w spakowanej aplikacji na macOS i Linuksie wobec lokalnych serwerów zastępczych. Nie wykonano żadnego wywołania prawdziwego dostawcy ani rozpoznania mowy przez Apple Speech.
 
 Test: [`voice-destinations.e2e.ts`](../../ade/web/e2e/voice-destinations.e2e.ts), [`voice.e2e.ts`](../../ade/web/e2e/voice.e2e.ts), [`dictation.e2e.ts`](../../ade/web/e2e/dictation.e2e.ts), testy Rust `keychain::tests`, `speech::` (w tym `speech::away` i `speech::keys`) i `linked_hosts`.
 
@@ -57,4 +57,4 @@ Poprawka to commit `2ffad924`, sprawdzona na nowych paczkach:
 
 - Prawdziwych wywołań OpenAI, xAI, OpenRouter i ElevenLabs oraz prawdziwego logowania OpenRouter. Potrzebują kluczy i konta właściciela.
 - Apple Speech z prawdziwym mikrofonem i zgodą systemu.
-- Windows: testy są przygotowane dla `windows-latest`, ale nie zostały uruchomione. Potwierdzono tylko, że `keychain.rs` i `speech/inputs.rs` przechodzą `clippy -D warnings` dla `x86_64-pc-windows-msvc` w małym osobnym crate; pełnych crate'ów nie dało się tak zbudować, bo zatrzymuje je skrypt `libghostty-vt-sys`.
+- Windows poza `windows-latest`. Tam oba testy, które na nim zawodziły (klucz dostawcy i logowanie OpenRouter), przeszły po trzy razy w przebiegu 51435767373; klucz trafia do Menedżera poświadczeń.

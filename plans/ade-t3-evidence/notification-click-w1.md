@@ -9,7 +9,7 @@ Rewizja: kod aplikacji 3859c61cb59fc5080a9b9d83f4185513bee2cff6, testy 226982a14
 - macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app` podpisany ad hoc. SHA-256 programu `ade-tauri`: `a4173e872c2511ad37a72743c76bd140425dfeed6453c7a0c96b6abe3201b85b`.
 - Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `37c390a821e8f26b3f115465f50361dacbc8d0cc4dbbaa89f5389d0c4189ab09`.
 
-Wynik: na Linuksie przeszło prawdziwe kliknięcie powiadomienia. Na macOS przeszło wszystko poza samym banerem, którego kliknięcie było symulowane. Na Windows test jest napisany i nie był jeszcze uruchomiony.
+Wynik: na Linuksie przeszło prawdziwe kliknięcie powiadomienia. Na macOS przeszło wszystko poza samym banerem, którego kliknięcie było symulowane. Na Windows Server 2025 (24H2, 10.0.26100, `windows-latest`) przeszło prawdziwe kliknięcie; szczegóły w punkcie Windows.
 
 Test: `e2e/system-notification.e2e.ts` w `ade/web`. `e2e/activity.e2e.ts -g NTF-05` sprawdza to samo na komunikacie w aplikacji, przeszło na macOS 4/4.
 
@@ -37,15 +37,20 @@ Cztery przypadki przeszły po razie, od 6,8 s do 9,0 s.
 Powiadomienia wysyła własny kod w `ade/tauri/src/notice.rs`, bo według T3 Code system gubi kliknięcie powiadomienia, które zeszło już z ekranu.
 
 - Gdy użytkownik jest poza Agentem, powiadomienie zostaje na ekranie do odpowiedzi albo do powrotu do dowolnego okna Agenta. Powrót zdejmuje wszystkie, jak w T3 Code.
-- Gdy okno Agenta jest z przodu, powiadomienie znika samo. T3 Code nie wysyła wtedy żadnego. W Agencie zostaje, bo wyłączenie komunikatów w oknie nie może wyłączyć powiadomień systemowych (NTF-04).
+- Gdy okno Agenta jest z przodu, powiadomienie znika samo, po 10 s zdejmuje je Agent (niżej). T3 Code nie wysyła wtedy żadnego. W Agencie zostaje, bo wyłączenie komunikatów w oknie nie może wyłączyć powiadomień systemowych (NTF-04).
 - Zostają też powiadomienia o prośbie o uwagę. T3 Code trzyma na ekranie tylko te o końcu pracy, ale kliknięcie prośby byłoby gubione tak samo.
 - Przycisk „Open session” jest w języku okna, w każdym z dziesięciu katalogów.
 
 Powrót do Agenta zdejmuje powiadomienie, więc na Windows nie da się go kliknąć po przeniesieniu sesji do pasa lub okna w samej aplikacji. Test sprawdza tam, że powiadomienie wtedy zniknęło. Przypięcie i usunięcie robi poleceniami przy oknie w tle, jak zrobiłby to inny klient, i klika prawdziwe powiadomienie.
 
-`notice.rs` przeszedł `cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings` w osobnym małym pakiecie z atrapą `tauri`. Składnię `windows-native.ps1` sprawdził PowerShell 7.4.6 na macOS. Niczego nie uruchomiono na Windows.
+Przebieg 51435767373 gałęzi `ade-win-system`: pięć testów po trzy razy, 15/15, z poprawką ukrytej konsoli z `ade-win-all` (731ca09b). Co się okazało:
+
+- Skrót w menu Start nie jest potrzebny. Agent wpisuje swój identyfikator do `HKCU\Software\Classes\AppUserModelId` przed wysłaniem i powiadomienie widać na ekranie. Z identyfikatorem, którego nikt nie wpisał, Windows przyjmuje powiadomienie i nic nie pokazuje.
+- Świeżo założony Windows wstrzymuje przez godzinę powiadomienia, które znikają same. Trafiają tylko do centrum powiadomień. Test kończy tę godzinę (`allow-toasts`).
+- Po jednym kliknięciu w treść powiadomienia, które czeka na odpowiedź, Windows przestaje zdejmować zwykłe powiadomienia, także innych programów, aż do ponownego startu powłoki. Kliknięcie przycisku tego nie robi. Własne Agent zdejmuje więc sam, po dwukrotności czasu ustawionego w Windows. Cudzych nie może.
+- Bez wspólnej ukrytej konsoli każdy `git` otwierał okno terminala. Po jego zamknięciu wracało okno Agenta i zdejmowało powiadomienie, zanim ktoś je zobaczył.
 
 ### Pozostaje
 
-- Windows: `system-notification.e2e.ts` w tauri.yml, pięć testów, oraz `notice::tests::windows_reads_the_toast`.
+- Windows 11 na zwykłym komputerze: sprawdzono tylko obraz serwerowy z CI.
 - macOS: kliknięcie prawdziwego banera. Wymaga zgody właściciela na powiadomienia dla pakietu testowego w Ustawieniach systemowych.
