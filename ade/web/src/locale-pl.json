@@ -1262,5 +1262,6 @@
   "What reads replies aloud. Saved on this device.": "Co czyta odpowiedzi na głos. Zapisane na tym urządzeniu.",
   "{company} no longer lists {name}. Choose another to read aloud.": "{company} nie ma już na liście {name}. Wybierz inną pozycję, aby czytać na głos.",
   "{name} reads aloud once it is downloaded.": "{name} zacznie czytać na głos po pobraniu.",
-  "Runs the local voices, once one is downloaded.": "Uruchamia głosy lokalne, po pobraniu któregoś z nich."
+  "Runs the local voices, once one is downloaded.": "Uruchamia głosy lokalne, po pobraniu któregoś z nich.",
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Zaznacza każde słowo w chwili, gdy je słychać, i zaczyna czytać dokładnie od wybranego słowa. Bez tego modułu zaznaczone słowo jest szacowane, tak jak zawsze przy słowach spoza alfabetu łacińskiego. Działa na tym urządzeniu i jest przeznaczony tylko do użytku niekomercyjnego."
 }

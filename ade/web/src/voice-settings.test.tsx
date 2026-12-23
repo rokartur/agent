@@ -259,6 +259,7 @@ describe("the whisper models of the Voice page (CMD-20, SET-15)", () => {
   test("a model tells its languages in a few words", () => {
     expect(modelLanguages(model("tiny"))).toBeNull();
     expect(modelLanguages(MOONSHINE)).toEqual({ short: ["English only", { count: 1 }], all: "English" });
+    expect(modelLanguages(model("german", { languages: ["de"] }))?.short[0]).toBe("German");
     expect(modelLanguages(PARAKEET)).toEqual({
       short: ["{count} languages", { count: 4 }],
       all: "English, German, Swedish, Polish",

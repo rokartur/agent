@@ -227,7 +227,12 @@ export type ReadingModel = {
   license: string;
 };
 /** `unavailable` says why this computer runs none of them. */
-export type ReadingModels = { models: ReadingModel[]; unavailable: string | null };
+export type ReadingModels = {
+  models: ReadingModel[];
+  /** The model that finds the word that sounds; not a voice. */
+  word_timing: ReadingModel;
+  unavailable: string | null;
+};
 /** What a cloud provider can read with; the first of each is the default. A model with `voices` has only those. */
 export type SpeechChoices = {
   models: { id: string; name: string; voices: string[] }[];
@@ -242,6 +247,11 @@ export const readAloudSpeak = (ask: {
   voice: string | null;
   text: string;
 }) => invoke<ArrayBuffer>("read_aloud_speak", ask);
+/** When each of `words` starts and ends in `sound`, in seconds; null until the word timing model is on this device. */
+export const readAloudWords = async (reading: string, words: string[], sound: Blob) =>
+  invoke<[number, number][] | null>("read_aloud_words", new Uint8Array(await sound.arrayBuffer()), {
+    headers: { reading, words: words.join(" ") },
+  });
 export const readAloudStop = (reading: string) => invoke<void>("read_aloud_stop", { reading });
 export const readAloudChoices = (engine: string) => invoke<SpeechChoices>("read_aloud_choices", { engine });
 export const readAloudModels = () => invoke<ReadingModels>("read_aloud_models");

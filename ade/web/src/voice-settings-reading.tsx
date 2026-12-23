@@ -81,6 +81,7 @@ export function ReadAloudVoice({ prefs }: { prefs: MediaPrefs }) {
         />
       )}
       {!asked && engine !== "off" && <Preview />}
+      {!asked && engine !== "off" && engine !== "system" && <WordTiming />}
     </>
   );
 }
@@ -281,26 +282,75 @@ function CloudVoices({
   );
 }
 
-const fetching = (models: ReadingModels | undefined) => !!models?.models.some((model) => model.state === "downloading");
+const fetching = (models: ReadingModels | undefined) =>
+  !!models && [...models.models, models.word_timing].some((model) => model.state === "downloading");
 
 /** The row the models of dictation have. */
 const row = (model: ReadingModel, chosen: ReadingModel | undefined) =>
   modelRow({ ...model, speed: 0, accuracy: 0, known: true, detects: true, translates: false }, chosen?.name ?? "");
 
-/** The models that read on this device, with their downloads. */
-function LocalVoice({ choice }: { choice?: ReadingChoice }) {
-  const t = useTranslation();
+/** The models on this device, and a change to them with why it failed. */
+function useReadingModels() {
   const client = useQueryClient();
   const [problem, setProblem] = useState("");
-  const [importing, setImporting] = useState(false);
-  /** The model whose Delete was pressed once. */
-  const [confirming, setConfirming] = useState("");
   const listed = useQuery({
     queryKey: ["read-aloud-models"],
     queryFn: readAloudModels,
     retry: false,
     refetchInterval: (query) => (fetching(query.state.data) ? 1000 : false),
   });
+  const apply = async (change: Promise<ReadingModels>) => {
+    try {
+      client.setQueryData(["read-aloud-models"], await change);
+      setProblem("");
+    } catch (error) {
+      setProblem(said(error));
+    }
+  };
+  return { listed, problem, apply, setProblem };
+}
+
+/** The model that finds the word that sounds, for a voice whose sound the app has; the system's voices give none. */
+function WordTiming() {
+  const t = useTranslation();
+  const { listed, problem, apply } = useReadingModels();
+  const [confirming, setConfirming] = useState(false);
+  if (!listed.data || listed.data.unavailable) return null;
+  const model = { ...listed.data.word_timing, name: t("Word timing") };
+  const { actions, ...rest } = row(model, undefined);
+  const act = (action: ModelAction) => {
+    if (action === "delete" && !confirming) return setConfirming(true);
+    setConfirming(false);
+    const change = { cancel: readAloudModelCancel, delete: readAloudModelDelete }[action as "cancel" | "delete"];
+    void apply((change ?? readAloudModelDownload)(model.id));
+  };
+  return (
+    <ul data-word-timing aria-label={t("Word timing")} onBlur={() => setConfirming(false)}>
+      <ModelLine
+        row={{ ...rest, actions: actions.filter((action) => action !== "use") }}
+        note={t(
+          "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.",
+        )}
+        confirming={confirming}
+        onAction={act}
+      />
+      {problem && (
+        <li role="alert" className="px-2 text-sm break-words text-danger">
+          {problem}
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/** The models that read on this device, with their downloads. */
+function LocalVoice({ choice }: { choice?: ReadingChoice }) {
+  const t = useTranslation();
+  const client = useQueryClient();
+  const { listed, problem, apply, setProblem } = useReadingModels();
+  const [importing, setImporting] = useState(false);
+  /** The model whose Delete was pressed once. */
+  const [confirming, setConfirming] = useState("");
   if (listed.isPending) return <p role="status">{t("Looking for local voices…")}</p>;
   if (!listed.data || listed.data.unavailable)
     return (
@@ -312,14 +362,6 @@ function LocalVoice({ choice }: { choice?: ReadingChoice }) {
   const chosen = models.find((model) => model.id === localModel(choice));
   const here = chosen?.state === "installed";
   const voice = chosen?.voices.find((one) => one.id === choice?.voice) ?? chosen?.voices[0];
-  const apply = async (change: Promise<ReadingModels>) => {
-    try {
-      client.setQueryData(["read-aloud-models"], await change);
-      setProblem("");
-    } catch (error) {
-      setProblem(said(error));
-    }
-  };
   const act = (action: ModelAction, { id }: ReadingModel) => {
     if (action === "delete" && confirming !== id) return setConfirming(id);
     setConfirming("");

@@ -495,5 +495,7 @@
   "What reads replies aloud. Saved on this device.": "Ce qui lit les réponses à voix haute. Enregistré sur cet appareil.",
   "{company} no longer lists {name}. Choose another to read aloud.": "{company} ne propose plus {name}. Choisissez autre chose pour la lecture à voix haute.",
   "{name} reads aloud once it is downloaded.": "{name} lira à voix haute une fois téléchargé.",
-  "Runs the local voices, once one is downloaded.": "Exécute les voix locales, une fois l’une d’elles téléchargée."
+  "Runs the local voices, once one is downloaded.": "Exécute les voix locales, une fois l’une d’elles téléchargée.",
+  "Word timing": "Synchronisation des mots",
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Surligne chaque mot au moment où il est entendu et commence exactement au mot choisi. Sans ce modèle, le mot surligné est estimé, comme toujours pour les mots hors de l’alphabet latin. Il s’exécute sur cet appareil et est réservé à un usage non commercial."
 }

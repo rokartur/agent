@@ -1,8 +1,9 @@
 // What reads replies aloud beside the system's voices (VOX-10, plans/ade-t3-evidence/read-aloud-engines-w2.md): Grok
 // TTS, OpenRouter and ElevenLabs, answered by a server of the test as each one's API documents, and the local models.
+// And the word that is marked meanwhile (VOX-11, plans/ade-t3-evidence/word-timing-w2.md).
 // The app plays what it gets; the page is muted and only notes what plays, so no spec is heard.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, seedSession, test } from "./app";
 import { removeFakeTools } from "./media-fixtures";
@@ -69,11 +70,35 @@ const played = (page: Page) => page.evaluate(() => (window as unknown as { __pla
 const prefs = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem("agent.media.prefs.v1") ?? "{}") as Record<string, unknown>);
 
-function readingHome() {
+/** Notes each word the bar shows, and how far the sound was then. */
+const follow = (page: Page) =>
+  page.evaluate(() => {
+    const words: Marked[] = [];
+    Object.assign(window, { __marked: words });
+    const playing: { sound?: HTMLMediaElement } = {};
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      playing.sound = this;
+      return play.call(this);
+    };
+    new MutationObserver(() => {
+      const word = document.querySelector('[role="toolbar"][aria-label="Read aloud"] span[aria-hidden]')?.textContent;
+      if (word && playing.sound && word !== words.at(-1)?.word) words.push({ word, at: playing.sound.currentTime });
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+type Marked = { word: string; at: number };
+const marked = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __marked: Marked[] }).__marked.splice(0) as Marked[]);
+
+/** A reply with words the timing can find and words it cannot: numbers, Japanese and Russian. */
+const MIXED = "The build passes now. 設定 was read from 25 files, and then привет ends the line.";
+const MIXED_WORDS = MIXED.match(/[\p{L}\p{N}]+/gu)!;
+
+function readingHome(reply = REPLY) {
   const home = voiceHome();
   const events = [
     { type: "user", text: "Fix the build", attachments: [] },
-    { type: "agent_text", text: REPLY },
+    { type: "agent_text", text: reply },
   ];
   seedSession(
     home,
@@ -310,6 +335,76 @@ test("the local voices are listed with their license, and none on this device le
   await quit();
 });
 
+test("the word timing is fetched and deleted in the settings, and one that does not work leaves the estimate", async ({
+  launch,
+}) => {
+  test.skip(win && !process.env.CI, "Credential Manager is the user's own, whatever the home.");
+  const [home, tools, cloud] = [readingHome(MIXED), voiceTools(), await standIn()];
+  if (!win) tools.tool("curl", "echo 'curl: (6) Could not resolve host' >&2\nexit 6");
+  const model = join(home, ".agents", "models", "voices", "word-timing.gguf");
+  const { page, quit } = await launch(home, { ADE_VOICE_CLOUD: cloud.at, PATH: toolPath(tools.dir) });
+  await listen(page);
+  await follow(page);
+  const settings = await openVoicePage(page);
+  const section = settings.getByRole("region", { name: "Read aloud", exact: true });
+  const timing = section.getByRole("list", { name: "Word timing" });
+  // The system's voices give the app no sound to look in.
+  await expect(section.getByRole("button", { name: "Play preview", exact: true })).toBeVisible();
+  await expect(timing).toHaveCount(0);
+  await choose(page, "Read with", "Local voice");
+  await expect(timing).toContainText(/CC BY-NC 4\.0\s*2\d\d MB/);
+  await expect(timing).toContainText("for non-commercial use only");
+  const download = timing.getByRole("button", { name: "Download Word timing", exact: true });
+  await expect(download).toBeVisible();
+  if (!win) {
+    await download.click();
+    await expect(timing.getByRole("alert")).toContainText("Could not resolve host");
+    await expect(timing.getByRole("button", { name: /^(Download|Resume) Word timing$/ })).toBeVisible();
+    // The provider of the test is asked with the system's own.
+    rmSync(join(tools.dir, "curl"));
+  }
+
+  // Files of the right size with nothing in them: here, as far as the page knows, but it finds no words.
+  const library = { darwin: "libaudiocpp.0.1.0.dylib", win32: "audiocpp.dll" }[process.platform as string];
+  const engine = join(dirname(model), "engine-t3-2026.11.30", "libs", library ?? "libaudiocpp.so.0.1.0");
+  mkdirSync(dirname(engine), { recursive: true });
+  writeFileSync(engine, "no engine");
+  writeFileSync(model, "");
+  truncateSync(model, 205_171_744);
+  await leave(settings);
+  await expect(settings).toHaveCount(0);
+  await openVoicePage(page);
+  await expect(timing).toContainText("Installed");
+
+  Object.assign(cloud.answers, {
+    "/xai/v1/tts": [200, samples(4)],
+    "/xai/v1/tts/voices": [200, { voices: [{ voice_id: "eve", name: "Eve" }] }],
+  });
+  await choose(page, "Read with", "Grok TTS");
+  const own = section.locator('[data-read-aloud="xai"]');
+  await own.getByLabel("xAI API key", { exact: true }).fill("xai-test-key");
+  await own.getByRole("button", { name: "Save and use Grok TTS", exact: true }).click();
+  await expect(own).toHaveAttribute("data-active", "true");
+  await leave(settings);
+  await marked(page);
+  await readReply(page);
+  await expect(saidBy(barOf(page))).toHaveText("Reading aloud");
+  await expect(barOf(page)).toHaveCount(0, { timeout: 20_000 });
+  // Every word had its turn, in any alphabet.
+  expect((await marked(page)).map(({ word }) => word)).toEqual(MIXED_WORDS);
+
+  await openVoicePage(page);
+  await timing.getByRole("button", { name: "Delete Word timing", exact: true }).click();
+  expect(existsSync(model)).toBe(true);
+  await timing.getByRole("button", { name: "Delete for good? Word timing", exact: true }).click();
+  await expect(download).toBeVisible();
+  expect(existsSync(model)).toBe(false);
+  expect(existsSync(engine)).toBe(false);
+  await own.getByRole("button", { name: "Remove key", exact: true }).click();
+  await expect.poll(() => kept(home, "xai")).toBe(nothing);
+  await quit();
+});
+
 // Opt-in: the network, and a folder with kokoro.gguf, the file of the list. Downloads about 150 MB.
 const voices = process.env.ADE_E2E_VOICES;
 if (voices)
@@ -362,5 +457,91 @@ if (voices)
     expect(readFileSync(file("pocket-tts-small.gguf")).subarray(0, 4).toString()).toBe("GGUF");
     await leave(settings);
     await read();
+    await quit();
+  });
+
+if (voices)
+  test("the real word timing marks each word as it is heard, and estimates the ones not in Latin letters", async ({
+    launch,
+  }) => {
+    test.setTimeout(600_000);
+    const [home, tools] = [readingHome(MIXED), voiceTools()];
+    const { page, quit } = await launch(home, {
+      PATH: toolPath(tools.dir),
+      ADE_FAKE_PICKED_VOICE_MODEL: join(voices, "kokoro.gguf"),
+    });
+    await listen(page);
+    await follow(page);
+    const settings = await openVoicePage(page);
+    const section = settings.getByRole("region", { name: "Read aloud", exact: true });
+    await choose(page, "Read with", "Local voice");
+    await section.getByRole("button", { name: "Use existing", exact: true }).click();
+    const kokoro = section
+      .getByRole("list", { name: "Local voices" })
+      .getByRole("listitem")
+      .filter({ hasText: "Kokoro" });
+    await expect(kokoro.locator('[data-model-state="installed"]')).toBeVisible({ timeout: 120_000 });
+    await leave(settings);
+    const bar = barOf(page);
+    const read = async () => {
+      await marked(page);
+      await readReply(page);
+      await expect(saidBy(bar)).toHaveText("Reading aloud", { timeout: 60_000 });
+      await expect(bar).toHaveCount(0, { timeout: 60_000 });
+      const words = await marked(page);
+      console.log(words.map(({ word, at }) => `${word} ${at.toFixed(2)}`).join(", "));
+      return words;
+    };
+    const all = (words: Marked[]) => expect(words.map(({ word }) => word)).toEqual(MIXED_WORDS);
+    const guessed = await read();
+    all(guessed);
+
+    await openVoicePage(page);
+    const timing = section.getByRole("list", { name: "Word timing" });
+    await timing.getByRole("button", { name: "Download Word timing", exact: true }).click();
+    await expect(timing).toContainText(/Downloading \d+%/);
+    await expect(timing).toContainText("Installed", { timeout: 300_000 });
+    await leave(settings);
+    // The same sound, kept from before: only the times of its words are new. The model's very first load on a computer
+    // may outlast a reading, and times that come amid one move the mark.
+    const moves = (words: Marked[]) => words.some(({ at }, index) => Math.abs(at - guessed[index]!.at) > 0.3);
+    for (let tries = 0; tries < 6 && !moves(await read()); tries++);
+    const found = await read();
+    all(found);
+    const moved = found.filter(({ at }, index) => Math.abs(at - guessed[index]!.at) > 0.1);
+    expect(moved.length).toBeGreaterThan(2);
+
+    // A click on a word goes on right where it is heard.
+    await readReply(page);
+    await expect(saidBy(bar)).toHaveText("Reading aloud");
+    // In the second sound, before the word that is clicked; one short word alone may pass between two looks.
+    await expect(bar.locator("span[aria-hidden]")).toHaveText(/^(設定|was|read|from|25)$/, { timeout: 20_000 });
+    await marked(page);
+    const place = await page.evaluate(() => {
+      const chat = document.querySelector('[data-testid="chat"] [data-row="text"]')!;
+      const walk = document.createTreeWalker(chat, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        const at = (node as Text).data.indexOf("files");
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + 5);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      }
+      return null;
+    });
+    await page.mouse.click(place!.x, place!.y);
+    await expect(bar).toHaveCount(0, { timeout: 60_000 });
+    const [first] = (await marked(page)).filter(({ word }) => word === "files");
+    expect(Math.abs(first!.at - found.find(({ word }) => word === "files")!.at)).toBeLessThan(0.12);
+
+    await openVoicePage(page);
+    await timing.getByRole("button", { name: "Delete Word timing", exact: true }).click();
+    await timing.getByRole("button", { name: "Delete for good? Word timing", exact: true }).click();
+    await expect(timing.getByRole("button", { name: "Download Word timing", exact: true })).toBeVisible();
+    const file = (name: string) => join(home, ".agents", "models", "voices", name);
+    expect(existsSync(file("word-timing.gguf"))).toBe(false);
+    expect(existsSync(file("kokoro-82m.gguf"))).toBe(true);
     await quit();
   });

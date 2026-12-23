@@ -23,6 +23,13 @@ const model = (id: string, name: string, change: Partial<ReadingModel> = {}): Re
   ...change,
 });
 
+const timing = model("word-timing", "Word timing", {
+  bytes: 222_071_163,
+  voices: [],
+  languages: [],
+  license: "CC BY-NC 4.0",
+});
+
 function read(
   prefs: Partial<MediaPrefs>,
   answers: { key?: "none" | "saved" | "reference"; choices?: SpeechChoices; models?: ReadingModels } = {},
@@ -77,7 +84,7 @@ describe("what reads aloud", () => {
 
   test("local voices: none here, on its way, here, and a computer that runs none", () => {
     const page = (models: ReadingModel[], unavailable: string | null = null) =>
-      read({ readAloudEngine: "local" }, { models: { models, unavailable } });
+      read({ readAloudEngine: "local" }, { models: { models, word_timing: timing, unavailable } });
     const none = page([model("kokoro-82m", "Kokoro"), model("piper-lessac", "Piper", { license: "MIT" })]);
     expect(none).toContain("ALERT: There is no local voice yet.");
     expect(none).toContain("Its voice was made from recordings licensed for research only.");
@@ -90,5 +97,31 @@ describe("what reads aloud", () => {
     expect(here).not.toContain("ALERT");
     expect(here).toContain("In use");
     expect(page([], "Local voices need macOS.")).toContain("ALERT: Local voices need macOS.");
+  });
+
+  test("the word timing is there for a voice whose sound the app has, and says what it is and is not", () => {
+    const here = [model("kokoro-82m", "Kokoro", { state: "installed" })];
+    const page = (word: Partial<ReadingModel>, readAloudEngine: MediaPrefs["readAloudEngine"] = "local") =>
+      read(
+        { readAloudEngine },
+        {
+          key: "saved",
+          choices: { models: [], voices: [{ id: "eve", name: "Eve" }] },
+          models: { models: here, word_timing: { ...timing, ...word }, unavailable: null },
+        },
+      ).split("Play preview")[1]!;
+    const missing = page({});
+    expect(missing).toMatch(/Word timing CC BY-NC 4\.0 222 MB Download /);
+    expect(missing).toContain("as it always is for words outside the Latin alphabet");
+    expect(missing).toContain("non-commercial use only");
+    expect(page({ state: "downloading", received: 111_100_000 })).toContain("Downloading 50%");
+    const installed = page({ state: "installed" });
+    expect(installed).toContain("Installed Delete");
+    expect(installed).not.toContain("Use ");
+    expect(page({ problem: "The network is down." })).toContain("ALERT: The network is down.");
+    expect(page({}, "xai")).toContain("Word timing");
+    // The system's voices give no sound to look in, and "Off" reads nothing.
+    expect(page({}, "system")).not.toContain("Word timing");
+    expect(read({ readAloudEngine: "off" })).not.toContain("Word timing");
   });
 });

@@ -3,9 +3,10 @@
 // The next piece is asked for while one plays. The last ones are kept, so a jump back to a word, or another speed, is
 // neither waited nor paid for twice.
 import { msg } from "./internationalization";
-import { readAloudModels, readAloudSpeak, readAloudStop, voiceCloud } from "./media-ipc";
+import { readAloudModels, readAloudSpeak, readAloudStop, readAloudWords, voiceCloud } from "./media-ipc";
 import { loadPrefs, type ReadingChoice } from "./media-prefs";
 import type { SpeechEngine, SpeechEvents } from "./read-aloud";
+import { spelling, spokenWords, wordStarts, type SpokenWord, type WordTime } from "./read-aloud-words";
 
 /** The error of a voice that is not set up: the user is led to where it is, so the reader has nothing to say. */
 export const NOT_SET_UP = "not-set-up";
@@ -16,6 +17,8 @@ const SET_UP = msg("Set up reading aloud in Settings → Voice.");
 const KEPT = 24;
 /** How often the word that sounds is looked for. */
 const LOOK = 60;
+/** How long a reading that starts amid a piece waits for the places of its words, in milliseconds. */
+const PLACING = 3000;
 
 /** What makes the sound. */
 export type VoiceSource = {
@@ -25,6 +28,8 @@ export type VoiceSource = {
    * the user was led to Settings instead. */
   ready(): Promise<void>;
   say(reading: string, text: string): Promise<ArrayBuffer>;
+  /** When each of `words`, spelled for the word timing model, is heard in `sound`; null without that model. */
+  words(reading: string, words: string[], sound: Blob): Promise<readonly WordTime[] | null>;
   stop(reading: string): void;
 };
 
@@ -38,25 +43,15 @@ type Player = Pick<
   onerror: unknown;
 };
 
-type Sound = { reading: string; url?: string; made: Promise<string> };
-
-/** The words of `text`, and where each starts as a part of the whole sound: a voice takes longer over a longer word
- * and rests after a comma or a sentence. */
-export function spokenWords(text: string) {
-  const words: { index: number; length: number; start: number }[] = [];
-  if (typeof Intl.Segmenter !== "function") return words;
-  let weight = 0;
-  for (const { index, segment, isWordLike } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
-    if (isWordLike) {
-      words.push({ index, length: segment.length, start: weight });
-      weight += [...segment].length + 1;
-    } else if (/[.!?…。！？\n]/.test(segment)) weight += 6;
-    else if (/[,;:，；：—–]/.test(segment)) weight += 3;
-  }
-  // The rest after the last word is not part of the sound.
-  const spoken = words.length ? words.at(-1)!.start + words.at(-1)!.length + 1 : 1;
-  return words.map((word) => ({ ...word, start: word.start / Math.max(spoken, 1) }));
-}
+type Sound = {
+  url?: string;
+  made: Promise<string>;
+  wav?: Blob;
+  words: SpokenWord[];
+  /** When the words are heard, null for one that is estimated; missing until the word timing has told. */
+  times?: (WordTime | null)[];
+  placing?: Promise<void>;
+};
 
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -79,20 +74,24 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
   };
   const sound = (text: string) => {
     const at = key(text);
+    reading ||= crypto.randomUUID();
     const kept = sounds.get(at);
     if (kept) {
       sounds.delete(at);
       sounds.set(at, kept);
       return kept;
     }
-    reading ||= crypto.randomUUID();
     const mine = reading;
     ready ??= source.ready();
     const made: Sound = {
-      reading: mine,
+      words: spokenWords(text),
       made: ready
         .then(() => source.say(mine, text))
-        .then((wav) => (made.url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" })))),
+        .then((sound) => {
+          made.wav = new Blob([sound], { type: "audio/wav" });
+          if (mine === reading) void place(text, made);
+          return (made.url = URL.createObjectURL(made.wav));
+        }),
     };
     made.made.catch(() => {
       if (sounds.get(at) === made) sounds.delete(at);
@@ -100,6 +99,29 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
     sounds.set(at, made);
     for (const old of [...sounds.keys()].slice(0, -KEPT)) drop(old);
     return made;
+  };
+  /** Finds the words of `one`. What failed or had no model is asked again when the sound plays again: the model may
+   * have come since. */
+  const place = (text: string, one: Sound) => {
+    if (one.times || !one.wav) return Promise.resolve();
+    const spelled = one.words.map(({ index, length }) => spelling(text.slice(index, index + length)));
+    const asked = spelled.filter(Boolean);
+    if (!asked.length) return Promise.resolve();
+    if (one.placing) return one.placing;
+    const placing = source
+      .words(reading, asked, one.wav)
+      .then(
+        (found) => {
+          if (found?.length !== asked.length) return;
+          let next = 0;
+          one.times = spelled.map((word) => (word ? found[next++]! : null));
+        },
+        () => {},
+      )
+      .finally(() => {
+        if (one.placing === placing) one.placing = undefined;
+      });
+    return (one.placing = placing);
   };
   const quiet = () => {
     token++;
@@ -110,8 +132,11 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
     quiet();
     if (!reading) return;
     source.stop(reading);
-    // What was still being made comes to nothing.
-    for (const [at, one] of sounds) if (!one.url) sounds.delete(at);
+    // What was still being made, or its words found, comes to nothing: the next reading asks for its own.
+    for (const [at, one] of sounds) {
+      one.placing = undefined;
+      if (!one.url) sounds.delete(at);
+    }
     reading = "";
     ready = undefined;
   };
@@ -123,21 +148,22 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
   /** Tells a sound that is on its way of a new speed. */
   let live = (_rate: number) => {};
 
-  const play = (url: string, text: string, rate: number, events: SpeechEvents, from: number, mine: number) => {
+  const play = (url: string, one: Sound, rate: number, events: SpeechEvents, from: number, mine: number) => {
     const element = (audio ??= player());
-    const words = spokenWords(text);
+    const { words } = one;
     let at = -1;
+    // The times may come while it plays, and then the estimate gives way to them.
+    const starts = () => wordStarts(words, element.duration, one.times);
     const look = () => {
-      const part = element.currentTime / element.duration;
-      const next = words.findLastIndex((word) => word.start <= part);
+      const next = starts().findLastIndex((start) => start <= element.currentTime);
       if (next === at || next < 0) return;
       at = next;
       events.boundary(words[at].index, words[at].length);
     };
     element.onloadedmetadata = () => {
-      const first = words.findLast((word) => word.index <= from);
-      if (mine === token && from > 0 && first && Number.isFinite(element.duration))
-        element.currentTime = first.start * element.duration;
+      const first = words.findLastIndex((word) => word.index <= from);
+      if (mine === token && from > 0 && first >= 0 && Number.isFinite(element.duration))
+        element.currentTime = starts()[first]!;
     };
     element.onplaying = () => {
       if (mine !== token) return;
@@ -169,9 +195,13 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
       resume = () => {};
       let speed = rate;
       live = (next) => (speed = next);
-      sound(text).made.then(
-        (url) => {
-          if (mine === token) play(url, text, speed, events, from, mine);
+      const one = sound(text);
+      one.made.then(
+        async (url) => {
+          if (mine !== token) return;
+          const placed = place(text, one);
+          if (from > 0) await Promise.race([placed, new Promise((resolve) => setTimeout(resolve, PLACING))]);
+          if (mine === token) play(url, one, speed, events, from, mine);
         },
         (error: unknown) => {
           if (mine !== token) return;
@@ -226,6 +256,7 @@ export const appVoice: VoiceSource = {
     const { engine, model, voice } = chosen();
     return readAloudSpeak({ reading, engine, model: model ?? null, voice: voice ?? null, text });
   },
+  words: readAloudWords,
   stop: (reading) => void readAloudStop(reading).catch(() => {}),
 };
 

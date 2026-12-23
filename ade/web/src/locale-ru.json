@@ -495,5 +495,7 @@
   "What reads replies aloud. Saved on this device.": "Что читает ответы вслух. Сохраняется на этом устройстве.",
   "{company} no longer lists {name}. Choose another to read aloud.": "{company} больше не предлагает {name}. Выберите другой вариант для чтения вслух.",
   "{name} reads aloud once it is downloaded.": "{name} начнёт читать вслух после скачивания.",
-  "Runs the local voices, once one is downloaded.": "Запускает локальные голоса после скачивания одного из них."
+  "Runs the local voices, once one is downloaded.": "Запускает локальные голоса после скачивания одного из них.",
+  "Word timing": "Синхронизация слов",
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Отмечает каждое слово в момент, когда оно звучит, и начинает чтение точно с выбранного слова. Без этой модели отмеченное слово определяется приблизительно, как и всегда для слов не на латинице. Работает на этом устройстве, только для некоммерческого использования."
 }

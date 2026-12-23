@@ -226,6 +226,8 @@ Open **Settings → Voice → Read aloud** and pick a voice under **Read with**.
 
 If a cloud provider has no key, or the local voice is not on this device, **Read aloud** opens this page, which says what is missing. It does not read with another voice instead.
 
+The word being read is marked in the reply, and a click on a word goes on reading from there. For a voice whose sound Agent plays, a local or a cloud one, that word is an estimate unless you download **Word timing** (about 200 MB) on the same page. With it Agent finds each word in the sound, on this device, so the mark follows the voice and reading starts right at the word you pick. Words outside the Latin alphabet, and numbers, are still estimated between the ones it finds. Without a graphics processor finding them can take longer than the sentence lasts, and then its words stay estimated. The model is licensed for non-commercial use only (CC BY-NC 4.0). A system voice tells Agent itself which word it says, or the word is estimated.
+
 Before a download Agent looks for the same file in the Hugging Face cache. **Use existing** takes a `.gguf` file you already have, when its size and SHA-256 are those of a model in the list, and downloads only what it needs beside it. Voices are kept in `~/.agents/models/voices`, which can hold several gigabytes; **Delete** removes one that is not in use. Qwen3-TTS 1.7B needs a graphics processor and about 7 GB of free memory.
 
 ## Use Agent in another app

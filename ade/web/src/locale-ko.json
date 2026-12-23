@@ -495,5 +495,7 @@
   "What reads replies aloud. Saved on this device.": "답변을 읽는 음성입니다. 이 기기에 저장됩니다.",
   "{company} no longer lists {name}. Choose another to read aloud.": "{company} 목록에 {name}이(가) 더 이상 없습니다. 다른 항목을 선택하세요.",
   "{name} reads aloud once it is downloaded.": "{name}은(는) 다운로드가 끝나면 읽기 시작합니다.",
-  "Runs the local voices, once one is downloaded.": "다운로드한 로컬 음성을 실행합니다."
+  "Runs the local voices, once one is downloaded.": "다운로드한 로컬 음성을 실행합니다.",
+  "Word timing": "단어 타이밍",
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "들리는 순간의 단어를 표시하고 선택한 단어부터 바로 읽기 시작합니다. 이 모델이 없으면 표시되는 단어는 추정값이며, 라틴 문자가 아닌 단어는 항상 추정됩니다. 이 기기에서 실행되며 비상업적 용도로만 사용할 수 있습니다."
 }

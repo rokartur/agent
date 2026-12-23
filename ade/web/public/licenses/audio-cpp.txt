@@ -9,7 +9,10 @@ The voices are published under their own licenses:
 - Qwen3-TTS 0.6B imitates recordings of LibriTTS-R (Google), CC BY 4.0.
 - Piper: MIT, Copyright (c) 2022 Michael Hansen. Its voice was made from recordings that Lessac Technologies licenses
   for research.
+- Word timing, which finds the word that sounds: CC BY-NC 4.0, for non-commercial use only. It is the MMS-300M forced
+  aligner by Mahmoud Ashraf, based on Massively Multilingual Speech by Meta, converted to GGUF and quantized.
 CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+CC BY-NC 4.0: https://creativecommons.org/licenses/by-nc/4.0/
 
 == audio.cpp ==
 

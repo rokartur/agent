@@ -2,7 +2,7 @@
 // that is not set up does. The sound and the player are made up; the app's own source runs against a fake `invoke`.
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createReadAloud, speechPieces } from "./read-aloud";
-import { NOT_SET_UP, appVoice, soundSpeechEngine, spokenWords, type VoiceSource } from "./read-aloud-sound";
+import { NOT_SET_UP, appVoice, soundSpeechEngine, type VoiceSource } from "./read-aloud-sound";
 
 const TEXT = `First sentence here. ${Array.from({ length: 20 }, (_, at) => `Another ${at + 10} follows it now.`).join(" ")}`;
 
@@ -37,6 +37,7 @@ function setup(source: Partial<VoiceSource> = {}) {
             fail: (why) => reject(new Error(why)),
           }),
         ),
+      words: () => Promise.resolve(null),
       stop: (reading) => void stopped.push(reading),
       ...source,
     },
@@ -71,15 +72,6 @@ describe("the pieces a sound is made in", () => {
     expect(speechPieces("你好。世界很大！").map((piece) => piece.text)).toEqual(["你好。", "世界很大！"]);
     expect(speechPieces("---\n\n✓ → …\n")).toEqual([]);
     expect(speechPieces("Version 1.2 is out.")).toEqual([{ text: "Version 1.2 is out.", start: 0 }]);
-  });
-
-  test("words are placed by their length and the rests between them", () => {
-    const words = spokenWords("One, extraordinary two.");
-    expect(words.map((word) => word.index)).toEqual([0, 5, 19]);
-    expect(words[0]!.start).toBe(0);
-    expect(words[2]!.start - words[1]!.start).toBeGreaterThan(words[1]!.start - words[0]!.start);
-    expect(words[2]!.start).toBeLessThan(1);
-    expect(spokenWords("")).toEqual([]);
   });
 });
 
@@ -187,6 +179,130 @@ describe("a voice whose sound is made first", () => {
     reader.read("a", "One sentence.");
     await settle();
     expect(asked.length).toBe(3);
+  });
+
+  test("the words the timing finds are marked when they are heard, the others between them", async () => {
+    const words = vi.fn(() =>
+      Promise.resolve([
+        [0.5, 1],
+        [6, 6.5],
+      ] as [number, number][]),
+    );
+    const { asked, player, reader } = setup({ words });
+    const text = "Alpha 設定 Beta.";
+    reader.read("a", text);
+    await settle();
+    asked[0]!.answer();
+    await settle();
+    expect(words).toHaveBeenCalledExactlyOnceWith(asked[0]!.reading, ["alpha", "beta"], expect.any(Blob));
+    player.onplaying();
+    const at = async (seconds: number) => {
+      player.currentTime = seconds;
+      await vi.advanceTimersByTimeAsync(100);
+      return text.slice(reader.state().offset, reader.state().offset + reader.state().length);
+    };
+    expect(await at(0.6)).toBe("Alpha");
+    // Estimated, but only between the two words that were found.
+    expect(await at(1.1)).toBe("設定");
+    expect(await at(5.9)).toBe("設定");
+    expect(await at(6.1)).toBe("Beta");
+  });
+
+  test("a start amid a piece waits for the words' places, and starts at the one found", async () => {
+    let tell: (times: [number, number][] | null) => void = () => {};
+    const words = vi.fn(() => new Promise<[number, number][] | null>((resolve) => (tell = resolve)));
+    const { asked, player, reader } = setup({ words });
+    const text = "One two three.";
+    reader.read("a", text, { from: 8 });
+    await settle();
+    asked[0]!.answer();
+    await settle();
+    expect(player.src).toBe("");
+    expect(reader.state().status).toBe("loading");
+    tell([
+      [0, 1],
+      [1, 2],
+      [7.5, 8],
+    ]);
+    await settle();
+    player.onloadedmetadata();
+    expect(player.currentTime).toBe(7.5);
+    reader.stop();
+
+    // One that is slow to tell is not waited for: the reading starts at the estimate.
+    reader.read("a", "Four five six.", { from: 10 });
+    await settle();
+    asked[1]!.answer();
+    await vi.advanceTimersByTimeAsync(3100);
+    player.onloadedmetadata();
+    expect(player.currentTime).toBeGreaterThan(4);
+    expect(player.src).toMatch(/^blob:/);
+  });
+
+  test("a click on a word while its times are being found asks for them again and starts at the one found", async () => {
+    const tell: ((times: [number, number][] | null) => void)[] = [];
+    const words = vi.fn(() => new Promise<[number, number][] | null>((resolve) => void tell.push(resolve)));
+    const { asked, player, reader } = setup({ words });
+    reader.read("a", "One two three.");
+    await settle();
+    asked[0]!.answer();
+    await settle();
+    player.onplaying();
+    reader.read("a", "One two three.", { from: 8, plain: true });
+    await settle();
+    expect(words).toHaveBeenCalledTimes(2);
+    // The first reading was stopped, so its answer has nothing.
+    tell[0]!(null);
+    await settle();
+    expect(reader.state().status).toBe("loading");
+    tell[1]!([
+      [0, 1],
+      [1, 2],
+      [7.5, 8],
+    ]);
+    await settle();
+    player.onloadedmetadata();
+    expect(player.currentTime).toBe(7.5);
+    expect(asked.length).toBe(1);
+  });
+
+  test("without the timing, or when it fails, words are estimated, and a sound read again asks again", async () => {
+    const words = vi.fn(() => Promise.resolve(null as [number, number][] | null));
+    const { asked, player, reader } = setup({ words });
+    const once = async () => {
+      reader.read("a", "One two.");
+      await settle();
+      asked[0]!.answer();
+      await settle();
+      player.onplaying();
+      player.currentTime = 9;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(reader.state().offset).toBe(4);
+      player.onended();
+    };
+    await once();
+    const before = words.mock.calls.length;
+    words.mockImplementation(() => Promise.reject(new Error("the process ended")));
+    await once();
+    words.mockImplementation(() =>
+      Promise.resolve([
+        [0, 9.5],
+        [9.8, 10],
+      ]),
+    );
+    reader.read("a", "One two.");
+    await settle();
+    player.onplaying();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reader.state().offset).toBe(0);
+    expect(asked.length).toBe(1);
+    expect(words.mock.calls.length).toBeGreaterThan(before + 1);
+    // The places are kept with the sound.
+    const known = words.mock.calls.length;
+    reader.stop();
+    reader.read("a", "One two.");
+    await settle();
+    expect(words.mock.calls.length).toBe(known);
   });
 
   test("why it failed is told once, and the next try asks again", async () => {

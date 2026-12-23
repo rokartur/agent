@@ -93,11 +93,10 @@ export function meter(mark: number) {
 /** The languages of a model in a few words, and all of them; nothing for one that hears every language of whisper. */
 export function modelLanguages({ languages }: Hearing): { short: [string, { count: number }]; all: string } | null {
   if (languages.length === 0) return null;
-  const short = languages.join() === "en" ? msg("English only") : msg("{count} languages");
-  return {
-    short: [short, { count: languages.length }],
-    all: languages.map((code) => names.of(code) ?? code).join(", "),
-  };
+  const all = languages.map((code) => names.of(code) ?? code).join(", ");
+  const some = languages.length === 1 ? all : msg("{count} languages");
+  const short = languages.join() === "en" ? msg("English only") : some;
+  return { short: [short, { count: languages.length }], all };
 }
 
 /** How much of a model is on disk, in percent; never 100 before the app says it is whole. */
