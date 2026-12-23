@@ -386,9 +386,9 @@ With client access on, turn on **Network access** and read what it opens. Agent 
 The connection is plain HTTP. Others on the network can read your sessions and copy the key that keeps the device paired, so use this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.
 
 - Turning it on or off restarts the listener and disconnects the devices that are connected. Turning client access off turns network access off too.
-- Agent opens the port only on the networks you allowed. When this computer joins another one, the port stays closed there until you choose **Allow this network**.
-- It never listens on a public address, and on macOS and Linux not on a VPN or your tailnet either. On Windows, check the name beside each address before you allow it.
-- A device paired this way connects over the local network only. If your router gives this computer another address, pair the device again, or reserve an address for this computer in the router.
+- If this computer is on several networks, choose the ones to open. Public addresses, your tailnet and most VPNs are not listed. Some VPNs look like a network adapter, so check the name beside each address.
+- Agent opens the port only on the networks you allowed. It knows a network by its address range and its router. When this computer joins another one, or you replace the router, the port stays closed until you choose **Allow this network**. A network without a router is known by its range alone.
+- A device paired this way connects on that network only. If your router gives this computer another address, pair the device again, or reserve an address for this computer in the router.
 - Terminals, other apps (MCP) and linked computers do not work over it. They need HTTPS or this computer itself.
 
 If the page does not open, check that this computer's firewall lets Agent accept connections.
