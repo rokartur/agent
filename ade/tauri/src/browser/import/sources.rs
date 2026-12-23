@@ -507,7 +507,7 @@ mod tests {
         let places = places(home.path(), Os::Mac);
         std::fs::create_dir_all(places.roots(Id::Zen)[0].join("Profiles")).unwrap();
         assert_eq!(list(&places, None), []);
-        let profile = places.roots(Id::Zen)[0].join("Profiles/abc.Default (release)");
+        let profile = places.roots(Id::Zen)[0].join("Profiles").join("abc.Default (release)");
         made(&profile.join("cookies.sqlite"), "create table moz_cookies (originAttributes text); insert into moz_cookies values (''), (''), ('^userContextId=2')");
         let zen = BrowserImportSource {
             id: Id::Zen,
