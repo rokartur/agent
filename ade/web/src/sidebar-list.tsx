@@ -1,7 +1,7 @@
 // The sidebar's list: what `buildItems` or `buildProjectItems` lists, drawn by TanStack Virtual so a long inbox stays
 // cheap. The list owns no state of its own: the window passes what is open, picked, swept or dragged over, and the list
 // turns keys, drags and the settle sweep into calls (T3 Code 0.1.18, `Sidebar.tsx`, MIT).
-import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
+import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "./hover-card";
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,

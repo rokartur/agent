@@ -1,6 +1,6 @@
 // The faces of the bots' panel: a tile for each bot, the card beside it, what unfolds under it, and what a session is
 // carried on to a bot as. The bigger list and its keys are `bots-panel.tsx`'s.
-import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "@rokartur/ui/hover-card";
+import { HoverCardContent, HoverCardRoot, HoverCardTrigger } from "./hover-card";
 import { useEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Figure } from "./bots-figure";

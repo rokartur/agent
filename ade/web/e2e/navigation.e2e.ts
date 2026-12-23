@@ -507,3 +507,41 @@ echo '{"number":'$n',"url":"https://example.invalid/pr","statusCheckRollup":[{"c
   expect(branches()).toEqual(["topic", "review-again", "broken", "slow"]);
   await app.quit();
 });
+
+test("a card waiting to open stays away from the menu of a right-click", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "a", 1)]);
+  const app = await launch(home);
+  const { page } = app;
+  const card = page.locator('[data-card="a"]');
+  const covered = () => page.evaluate(() => document.documentElement.dataset.covered);
+  await page.evaluate(() => {
+    // A slow computer draws the menu later than half a second after the pointer came, when the card is due.
+    addEventListener(
+      "contextmenu",
+      () => {
+        for (const start = Date.now(); Date.now() < start + 700;);
+      },
+      true,
+    );
+    new MutationObserver(() => {
+      if (document.querySelector('[role="menu"]') && document.querySelector("[data-card]"))
+        document.documentElement.dataset.covered = "true";
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  for (const trigger of [page.locator('[data-session="a"] .sb-title'), page.locator(".thread-title-button h2")]) {
+    await trigger.click({ button: "right" });
+    const item = page.getByRole("menuitem", { name: /^Rename/ });
+    await item.hover();
+    expect(await covered()).toBeUndefined();
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(item).toHaveCount(0);
+    await page.mouse.move(1, 1);
+    await trigger.hover();
+    await expect(card).toBeVisible();
+    await page.mouse.move(1, 1);
+    await expect(card).toHaveCount(0);
+  }
+  await app.quit();
+});
