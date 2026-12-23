@@ -76,7 +76,16 @@ describe("host status", () => {
   test("a host known by its route only needs a check, then agent, then Tailscale", () => {
     const routed = host({ id: "ssh:box", name: null, kind: "ssh", route: { kind: "ssh", target: "box" } });
     expect(hostStatus(routed, true).label).toBe("Not checked");
-    const facts = { os: "Linux", arch: "x86_64", agent: "", service: "", tailscale: "", name: "", checked: 1 };
+    const facts = {
+      os: "Linux",
+      arch: "x86_64",
+      agent: "",
+      latest: null,
+      service: "",
+      tailscale: "",
+      name: "",
+      checked: 1,
+    };
     expect(hostStatus({ ...routed, facts }, true).label).toBe("No agent");
     expect(hostStatus({ ...routed, facts: { ...facts, agent: "agent 0.1.149" } }, true).label).toBe("No Tailscale");
   });

@@ -6,12 +6,13 @@ import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
 import type {
   Channel,
+  CliCheck_Serialize as CliCheck,
   CliUpdate_Serialize as CliUpdate,
   UpdateState_Serialize as UpdateState,
 } from "./update-bindings";
 import { newer } from "./update-model";
 
-export type { Channel, CliUpdate, UpdateState };
+export type { Channel, CliCheck, CliUpdate, UpdateState };
 
 export const STATE_EVENT = "update-state";
 export const CLI_EVENT = "update-cli";
@@ -27,6 +28,8 @@ export const cancelUpdate = () => invoke<UpdateState>("update_cancel");
 export const installUpdate = () => invoke<UpdateState>("update_install");
 export const setUpdateChannel = (channel: Channel) => invoke<UpdateState>("update_set_channel", { channel });
 export const cliUpdateState = () => invoke<CliUpdate>("update_cli_state");
+/** Whether the Agent CLI has a newer release; installs nothing. */
+export const checkCliUpdate = () => invoke<CliCheck>("update_cli_check");
 export const startCliUpdate = () => invoke<CliUpdate>("update_cli_start");
 export const cancelCliUpdate = () => invoke<CliUpdate>("update_cli_cancel");
 

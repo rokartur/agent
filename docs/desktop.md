@@ -14,6 +14,16 @@ Expand **Worked for** to see why auto mode allowed or denied a tool call. A comp
 
 For work on another computer, see [Remote sessions](remote-sessions.md).
 
+## Update everything at once
+
+Open **Settings → About** and choose **Update everything…**. Agent asks each part whether it has a newer version: the app, the Agent CLI, your provider CLIs, and Agent on the computers in **Settings → Environments** that you can reach. A computer that is only found on your tailnet is asked once you add it or its listener answers. The list shows what would change on each computer, and what it leaves out and why. Nothing changes until you choose **Update**.
+
+Computers update side by side. If one fails, the others go on, and **Try again** repeats only what failed. The app restarts last, after a five-second countdown. Choose **Later** to keep working and restart from the update button in the sidebar. Provider CLIs on other computers are not updated from here.
+
+A computer with more than 32 GiB of sessions that the new release has to convert is left alone. Agent shows the command to run in a terminal on that computer.
+
+The app never installs an older version. To go back, [choose a version](features.md#choose-a-version) of the CLI.
+
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.

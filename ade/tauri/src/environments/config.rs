@@ -190,6 +190,9 @@ pub struct Facts {
     /// `agent --version` there, empty when agent is not installed.
     #[serde(default)]
     pub agent: String,
+    /// The version `agent update` would install there: empty when agent has the newest, None when it could not say.
+    #[serde(default)]
+    pub latest: Option<String>,
     /// `agent service status` there, its first line.
     #[serde(default)]
     pub service: String,

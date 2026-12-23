@@ -84,6 +84,54 @@ pub fn version(program: &Path) -> Option<String> {
     out.trim().strip_prefix("agent ").map(|version| version.trim().to_string()).filter(|version| !version.is_empty())
 }
 
+/// What `agent update --check` said of the CLI on the app's PATH.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
+pub struct CliCheck {
+    /// The CLI that would be updated, empty when there is none on PATH.
+    pub current: String,
+    /// The version its channel offers: empty when it has the newest, None when it could not say.
+    pub latest: Option<String>,
+    /// Why there is no answer.
+    pub message: Option<String>,
+}
+
+/// How long the CLI may ask GitHub.
+const CHECK_LIMIT: Duration = Duration::from_secs(30);
+
+/// Installs nothing. A CLI from before `--check` refuses the argument, so it is offered without a version.
+pub fn check(program: Option<&Path>) -> CliCheck {
+    let Some(program) = program else {
+        return CliCheck { message: Some("Agent cannot find the agent CLI on its PATH.".into()), ..CliCheck::default() };
+    };
+    let Some(current) = version(program) else {
+        return CliCheck { message: Some(format!("{} does not answer --version.", program.display())), ..CliCheck::default() };
+    };
+    let answer = |latest, message| CliCheck { current: current.clone(), latest, message };
+    let spawned = Command::new(program).args(["update", "--check"]).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(error) => return answer(None, Some(format!("Cannot run {}: {error}", program.display()))),
+    };
+    let deadline = std::time::Instant::now() + CHECK_LIMIT;
+    while matches!(child.try_wait(), Ok(None)) {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return answer(None, Some("The agent CLI did not answer in time.".into()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    match child.wait_with_output() {
+        Ok(output) if output.status.success() => answer(crate::environments::ssh::offered(String::from_utf8_lossy(&output.stdout).trim()), None),
+        Ok(output) => {
+            let said = clean(String::from_utf8_lossy(&output.stderr).lines().rfind(|line| !line.trim().is_empty()).unwrap_or_default());
+            // Its words for "I know no --check".
+            answer(None, (!said.ends_with("Usage: agent update.")).then(|| said.trim_start_matches("error: ").to_string()))
+        }
+        Err(error) => answer(None, Some(error.to_string())),
+    }
+}
+
 /// Text a terminal would draw: escape sequences and carriage-return redraws dropped, secrets redacted.
 pub fn clean(line: &str) -> String {
     let line = line.rsplit('\r').find(|part| !part.trim().is_empty()).unwrap_or("");
@@ -381,7 +429,7 @@ mod tests {
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
 
-        use super::super::{CliJob, CliStatus, CliUpdate, find};
+        use super::super::{CliCheck, CliJob, CliStatus, CliUpdate, check, find};
 
         /// A stand-in `agent` that prints its version from a file, after `version-delay` seconds when that file says
         /// so, and on `update` does what `script` says.
@@ -462,6 +510,22 @@ mod tests {
             for program in [failing, slow] {
                 std::fs::remove_dir_all(folder(&program)).unwrap();
             }
+        }
+
+        #[test]
+        fn a_check_says_what_the_cli_said_and_offers_an_old_cli_without_a_version() {
+            let answer = |latest: Option<&str>, message: Option<&str>| CliCheck { current: "0.1.149".into(), latest: latest.map(Into::into), message: message.map(Into::into) };
+            for (name, script, expected) in [
+                ("newer", "echo 'agent v0.1.150 is available. Install it with agent update.'", answer(Some("0.1.150"), None)),
+                ("newest", "echo 'agent v0.1.149 is up to date.'", answer(Some(""), None)),
+                ("old", "echo 'error: Usage: agent update.' >&2; exit 1", answer(None, None)),
+                ("offline", "echo 'error: Cannot reach GitHub to check for updates.' >&2; exit 1", answer(None, Some("Cannot reach GitHub to check for updates."))),
+            ] {
+                let program = fake_agent(&format!("check-{name}"), script);
+                assert_eq!(check(Some(&program)), expected, "{name}");
+                std::fs::remove_dir_all(folder(&program)).unwrap();
+            }
+            assert_eq!(check(None).message.as_deref(), Some("Agent cannot find the agent CLI on its PATH."));
         }
 
         /// A CLI slow to say its version holds no command: the start answers at once, and a stop then keeps the

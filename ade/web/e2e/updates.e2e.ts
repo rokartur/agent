@@ -6,14 +6,16 @@
 //
 // A Windows or Linux package without a signed manifest updates itself in its copy all the same: the copy gets the two
 // files that make a folder an installation Agent updates (`stage::installation`), whose content Agent never reads. What
-// a download must carry stays Agent's own: its release key, its Developer ID.
+// a download must carry stays Agent's own: its release key, its Developer ID. Only a debug build takes the signer a test
+// names (ADE_TEST_UPDATE_SIGNER), so the tests past the signature check, down to the swap, run on one and skip a release.
 //
 // Every step a user takes goes through the button they would press: Check for updates in Settings → About, Download,
 // Try again and Dismiss in the pill, Update CLI and Stop. `invoke` only reads the state to compare, and asks for an
 // install of a refused download, which no button offers, to see the app refuse it too.
-import { execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, sign, verify } from "node:crypto";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -27,13 +29,17 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, relative } from "node:path";
+import { basename, delimiter, dirname, join, relative, sep } from "node:path";
+import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
+import { confirmPlan, finishJob, manage, openEnvironments, row, SSHD } from "./environment-machines";
+import { cliReleases, installedCli, nextCli, startHosts, stopHosts } from "./update-hosts";
 
 type State = {
   status: string;
@@ -446,6 +452,275 @@ test("a version that never opens its window is put back on its fourth start, and
   await app.quit();
 });
 
+test("a signed release waits behind Later, then Restart now puts it in place with the version it replaced aside", async ({
+  launch,
+}) => {
+  test.skip(!PACKAGE, NO_PACKAGE);
+  test.skip(!debugBuild(), RELEASE_BUILD);
+  const home = newHome();
+  const settings = seedData(home);
+  const feed = folder("feed");
+  const before = fingerprint();
+  const current = await versionOf(launch);
+  const next = newer(current);
+  const signer = testSigner();
+  publish(feed, next, undefined, { signer });
+  const app = await launch(home, {
+    ADE_UPDATE_FEED_DIR: feed,
+    ADE_TEST_UPDATE_SIGNER: signer.trust,
+    ...(WINDOWS ? { NODE_OPTIONS: standInOptions() } : {}),
+  });
+
+  // The application menu's item opens About and checks at once.
+  await invoke(app.page, "desktop_menu_action", { action: "check-for-updates" });
+  const about = app.page.getByRole("region", { name: "Settings" }).getByRole("region", { name: "About" });
+  await expect(about.getByTestId("update-status")).toHaveText(`Agent ${next} is available.`);
+  await closeSettings(app.page);
+
+  const pill = app.page.getByTestId("update-pill");
+  await pill.click();
+  const panel = app.page.getByRole("region", { name: "Agent update" });
+  await panel.getByRole("button", { name: "Download" }).click();
+  await expect(pill).toHaveText("Restart", { timeout: 30_000 });
+  await expect(panel).toContainText(`Restart to update to Agent ${next}`);
+  expect(fingerprint(), "a download installs nothing").toEqual(before);
+
+  const restart = panel.getByRole("button", { name: "Restart", exact: true });
+  await restart.click();
+  await expect(panel).toContainText(/Restarting in [1-5]s/);
+  await panel.getByRole("button", { name: "Later" }).click();
+  await expect(restart).toBeVisible();
+  // Past the countdown's five seconds the app still runs, on the version it was.
+  await app.page.waitForTimeout(6000);
+  await expect(pill).toHaveText("Restart");
+  expect(fingerprint()).toEqual(before);
+  expect(existsSync(backup())).toBe(false);
+  const waiting = (await invoke(app.page, "update_state")) as State & { downloaded_version: string };
+  expect([waiting.status, waiting.downloaded_version]).toEqual(["downloaded", next]);
+
+  await restart.click();
+  await panel.getByRole("button", { name: "Restart now" }).click();
+  await expect.poll(() => app.process.exitCode, { timeout: 30_000 }).toBe(0);
+  await app.browser.close();
+  // Windows swaps once the app has ended. The restart starts what is in place now, a stand-in that says it ran.
+  await expect.poll(() => existsSync(join(copy.app, "started")), { timeout: 60_000 }).toBe(true);
+  expect(fingerprint(backup())).toEqual(before);
+  const written = JSON.parse(readFileSync(join(home, ".agents", "app", "update-install.json"), "utf8"));
+  expect(written).toMatchObject({ from: current, target: next, launches: 0, app: copy.app });
+  expect(JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8"))).toMatchObject(settings);
+
+  // The stand-in goes and the copy returns to its place: it reads its record as an update that did not take.
+  rmSync(copy.app, { recursive: true, force: true, maxRetries: 10 });
+  renameSync(backup(), copy.app);
+  const again = await launch(home);
+  await expect(again.page.getByTestId("update-pill")).toHaveText("Not updated");
+  await expectData(again.page, home, settings);
+  await again.quit();
+});
+
+test("a signed package that is older, changed after signing or reaches outside its folder is refused and removed", async ({
+  launch,
+}) => {
+  test.skip(!PACKAGE, NO_PACKAGE);
+  test.skip(!debugBuild(), RELEASE_BUILD);
+  test.setTimeout(120_000);
+  const before = fingerprint();
+  const current = await versionOf(launch);
+  const next = newer(current);
+  const feed = folder("feed");
+  const signer = testSigner();
+  const app = await launch(newHome(), { ADE_UPDATE_FEED_DIR: feed, ADE_TEST_UPDATE_SIGNER: signer.trust });
+  const pill = app.page.getByTestId("update-pill");
+  const panel = app.page.getByRole("region", { name: "Agent update" });
+  const cases: [PackageOptions, RegExp][] = [
+    [{ signer, carries: "0.0.1" }, /Refused the update, its version 0\.0\.1 is not newer than /],
+    [
+      { signer, changed: true },
+      MAC ? /Refused the update, its signature is not Agent's/ : /Refused the update, .+ changed after signing\./,
+    ],
+    [{ signer, escapes: true }, /Refused the update, its archive reaches outside its folder\./],
+  ];
+  for (const [options, why] of cases) {
+    rmSync(join(feed, PACKAGE!.asset), { force: true });
+    publish(feed, next, undefined, options);
+    await checkFromAbout(app.page, `Agent ${next} is available.`);
+    if (!(await panel.isVisible())) await pill.click();
+    await panel.getByRole("button", { name: "Download" }).click();
+    await expect(pill).toHaveText("Refused", { timeout: 30_000 });
+    await expect(panel).toContainText(why);
+    await expect(panel).toContainText(`It was deleted; Agent ${current} keeps running.`);
+    await expect(panel.getByRole("button", { name: "Restart", exact: true })).toHaveCount(0);
+    expect(leftovers()).toEqual([]);
+    expect(existsSync(join(run, "outside.txt")), "nothing was written past the folder").toBe(false);
+    expect(fingerprint()).toEqual(before);
+  }
+  await app.quit();
+});
+
+test.describe("with other computers", () => {
+  test.skip(!MAC, "launchctl is simulated for macOS only");
+  test.skip(MAC && !existsSync(SSHD), "no sshd to start for the test");
+  test.setTimeout(240_000);
+  test.afterEach(stopHosts);
+
+  test("Update everything shows each computer, one that failed is tried again, and Later leaves the app as it runs", async ({
+    launch,
+  }) => {
+    test.skip(!PACKAGE, NO_PACKAGE);
+    test.skip(!debugBuild(), RELEASE_BUILD);
+    const before = fingerprint();
+    const current = await versionOf(launch);
+    const next = newer(current);
+    const signer = testSigner();
+    const feed = folder("feed");
+    publish(feed, next, undefined, { signer });
+    const releases = await cliReleases();
+    const { here, hosts } = await startHosts(["alpha", "beta"], releases);
+    const [alpha, beta] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
+    const [old, newest] = [installedCli(here), nextCli()];
+    const npm = oldGemini(here.home, here.bin);
+    const app = await launch(here.home, {
+      PATH: here.path,
+      SSH_AUTH_SOCK: "",
+      ADE_UPDATE_FEED_DIR: feed,
+      ADE_TEST_UPDATE_SIGNER: signer.trust,
+    });
+    for (const target of ["alpha", "beta"])
+      await invoke(app.page, "environment_add_route", { route: { kind: "ssh", target }, label: target });
+
+    const about = await openAbout(app.page);
+    await about.getByRole("button", { name: "Update everything…" }).click();
+    const dialog = app.page.getByRole("dialog");
+    await expect(dialog).toContainText("Checking for updates…");
+    // Each computer's unknown key is asked about here, one question at a time.
+    for (let asked = 0; asked < 2; asked++) {
+      await expect(dialog.getByText(/^Question from (alpha|beta)$/)).toBeVisible({ timeout: 30_000 });
+      const fingerprintShown = await dialog
+        .getByRole("region", { name: "Question from ssh" })
+        .locator("pre")
+        .innerText();
+      await dialog.getByRole("button", { name: "Trust this host" }).click();
+      if (asked === 0)
+        await expect(dialog.getByRole("region", { name: "Question from ssh" }).locator("pre")).not.toHaveText(
+          fingerprintShown,
+          { timeout: 30_000 },
+        );
+    }
+    await expect(dialog).toContainText("Update 3 computers?", { timeout: 60_000 });
+    expect(await dialog.locator("details li").allTextContents(), "nothing is left out").toEqual([]);
+    const updates = dialog.getByRole("list", { name: "Updates" });
+    const part = (machine: string, name: string) =>
+      updates.getByRole("listitem", { name: machine }).getByRole("group", { name, exact: true });
+    await expect(part("This computer", "@google/gemini-cli")).toContainText("1.0.0 → 2.0.0");
+    await expect(part("This computer", "Agent CLI")).toContainText(`${old} → ${newest}`);
+    await expect(part("This computer", "This app")).toContainText(`${current} → ${next} · restarts last`);
+    await expect(part("alpha", "Agent CLI")).toContainText(`${old} → ${newest}`);
+    await expect(part("beta", "Agent CLI")).toContainText(`${old} → ${newest}`);
+
+    // Closed here, it has changed nothing anywhere.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect([here, alpha, beta].map(installedCli)).toEqual([old, old, old]);
+    expect(npm.installs()).toEqual([]);
+    expect(leftovers()).toEqual([]);
+
+    // beta gets a download that is not what was published.
+    releases.broken.add("beta");
+    await about.getByRole("button", { name: "Update everything…" }).click();
+    await expect(dialog).toContainText("Update 3 computers?", { timeout: 60_000 });
+    await dialog.getByRole("button", { name: "Update", exact: true }).click();
+    await expect(dialog).toContainText("2 of 3 updated", { timeout: 120_000 });
+    await expect(part("beta", "Agent CLI")).toContainText("Failed");
+    await expect(part("beta", "Agent CLI").getByRole("alert")).toContainText("does not match its published SHA-256");
+    await expect(part("alpha", "Agent CLI")).toContainText(`Updated from agent ${old} to agent ${newest}.`);
+    await expect(part("This computer", "Agent CLI")).toContainText("Done");
+    await expect(part("This computer", "@google/gemini-cli")).toContainText("Done");
+    await expect(part("This computer", "This app")).toContainText("Ready. Restarts last.");
+    expect([here, alpha, beta].map(installedCli)).toEqual([newest, newest, old]);
+    expect(npm.installs()).toEqual(["@google/gemini-cli@2.0.0"]);
+    // With something to try again the app waits for the user.
+    await expect(dialog.getByText(/^Restarting in/)).toHaveCount(0);
+
+    releases.broken.delete("beta");
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(dialog).toContainText("3 of 3 updated", { timeout: 60_000 });
+    expect(installedCli(beta)).toBe(newest);
+    expect(npm.installs(), "what was done is not done again").toHaveLength(1);
+    await expect(dialog.getByText(/^Restarting in [1-5]s$/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Later" }).click();
+    await app.page.waitForTimeout(6000);
+    expect(fingerprint()).toEqual(before);
+    expect(existsSync(backup())).toBe(false);
+    await expect(dialog.getByRole("button", { name: "Restart now" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+    await closeSettings(app.page);
+    await expect(app.page.getByTestId("update-pill")).toHaveText("Restart");
+    await app.quit();
+    for (const name of leftovers()) rmSync(join(dirname(copy.app), name), { recursive: true, force: true });
+  });
+
+  test("Update agent brings another computer to the new release, and leaves large sessions for a terminal there", async ({
+    launch,
+  }) => {
+    const releases = await cliReleases();
+    const { here, hosts } = await startHosts(["alpha"], releases);
+    const alpha = hosts[0]!;
+    const [old, newest] = [installedCli(alpha), nextCli()];
+    // Sessions of 32 GiB and a byte in a format the new release has to convert. The file is sparse.
+    const sessions = join(alpha.home, ".agents", "sessions");
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(join(sessions, "large.jsonl"), "");
+    truncateSync(join(sessions, "large.jsonl"), 32 * 2 ** 30 + 1);
+    writeFileSync(join(alpha.home, ".agents", "store-format"), "0");
+
+    const app = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "" });
+    await invoke(app.page, "environment_add_route", { route: { kind: "ssh", target: "alpha" }, label: "alpha" });
+    await openEnvironments(app.page);
+    await manage(app.page, "alpha", "Check");
+    const checked = await finishJob(app.page, "Check alpha");
+    expect(checked, checked.output + checked.message).toMatchObject({ ok: true });
+    expect(checked.message).toContain(`agent ${old} (${newest} is available)`);
+    // The check learned that it is alpha-tailnet, so its row is a new one, closed.
+    await expect(row(app.page, "alpha")).toContainText("alpha-tailnet");
+    await row(app.page, "alpha").getByRole("button", { name: "Manage alpha" }).click();
+    await expect(row(app.page, "alpha")).toContainText(`${newest} is available`);
+
+    const title = "Update agent on alpha";
+    await manage(app.page, "alpha", "Update agent…");
+    expect((await confirmPlan(app.page, title)).join("\n")).toContain("never installs an older one");
+    const job = app.page.getByRole("dialog", { name: title });
+    await expect(job.getByRole("alert")).toContainText("run in a terminal there", { timeout: 60_000 });
+    await expect(job.getByText(`agent update ${newest} --yes`, { exact: true })).toBeVisible();
+    await job.getByRole("button", { name: "Copy command" }).click();
+    await expect(job.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await app.page.evaluate(() => navigator.clipboard.readText())).toBe(`agent update ${newest} --yes`);
+    await job.getByRole("button", { name: "Done", exact: true }).click();
+    expect(installedCli(alpha)).toBe(old);
+
+    // That command, in a terminal of that computer, is let through. This process also serves the release.
+    await promisify(execFile)(join(alpha.bin, "agent"), ["update", newest, "--yes"], {
+      env: { HOME: alpha.home, PATH: alpha.path },
+    });
+    expect(installedCli(alpha)).toBe(newest);
+
+    // With sessions in the format the release reads, the window's own update goes through and restarts the listener.
+    rmSync(join(alpha.home, ".agents", "store-format"));
+    alpha.reinstall();
+    execFileSync(join(alpha.bin, "agent"), ["service", "install"], { env: { HOME: alpha.home, PATH: alpha.path } });
+    await expect.poll(() => alpha.listener()).toBeGreaterThan(0);
+    const listener = alpha.listener();
+    await manage(app.page, "alpha", "Update agent…");
+    await confirmPlan(app.page, title);
+    const updated = await finishJob(app.page, title);
+    expect(updated, updated.output + updated.message).toMatchObject({ ok: true });
+    expect(updated.message).toContain(`Updated from agent ${old} to agent ${newest}.`);
+    expect(installedCli(alpha)).toBe(newest);
+    await expect.poll(() => alpha.listener()).not.toBe(listener);
+    await expect(row(app.page, "alpha")).toContainText(`agent ${newest}`);
+    await app.quit();
+  });
+});
+
 /** A private copy of the installation `exe` runs from, in `dir`. macOS clones the bundle. Windows links every file (a
  * copy across volumes). Linux links every entry but the binary, which Agent finds its installation by
  * (/proc/self/exe), so chrome-sandbox stays the setuid-root helper CI makes it. */
@@ -543,16 +818,43 @@ function plist(file: string, key: string) {
   return execFileSync("plutil", ["-extract", key, "raw", "-o", "-", file]).toString().trim();
 }
 
+/** Whether the package under test takes a test's signer: cargo's debug profile, by the folder it was built in. */
+const debugBuild = () => packaged!.split(sep).includes("debug");
+const RELEASE_BUILD = "Only a debug build takes the signer a test names; the unit tests cover the platform's own.";
+
+type Signer = { trust: string; key?: KeyObject };
+
+/** Who signs a test's release: an identifier of its own under an ad hoc signature on macOS, an Ed25519 key elsewhere. */
+function testSigner(): Signer {
+  if (MAC) return { trust: `identifier "${TRUSTED_ID}"` };
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const der = publicKey.export({ type: "spki", format: "der" });
+  return { trust: der.subarray(-32).toString("base64"), key: privateKey };
+}
+
 function newer(version: string) {
   const [major, minor, patch] = version.split("-")[0]!.split(".").map(Number);
   return `${major}.${minor}.${patch! + 1}`;
 }
 
+type PackageOptions = {
+  /** A link that leads out of the app, added after the seal. macOS only. */
+  link?: boolean;
+  /** Signs the package with what the launch was told to trust; its binary then says it was started. */
+  signer?: Signer;
+  /** The version the package carries when it is not the release's. */
+  carries?: string;
+  /** A file changed after the package was signed. */
+  changed?: boolean;
+  /** An entry that would land beside the folder the archive is unpacked to. */
+  escapes?: boolean;
+};
+
 /** Lists `version` in `feed` as GitHub lists a release, with a package no key of Agent's signed. `declared` turns the
- * package's size into the one the release states; `link` puts a link to /tmp in the package. */
-function publish(feed: string, version: string, declared = (size: number) => size, { link = false } = {}) {
+ * package's size into the one the release states. */
+function publish(feed: string, version: string, declared = (size: number) => size, options: PackageOptions = {}) {
   const asset = join(feed, PACKAGE!.asset);
-  if (!existsSync(asset)) packUnsigned(version, asset, link);
+  if (!existsSync(asset)) pack(options.carries ?? version, asset, options);
   writeFileSync(
     join(feed, "releases.json"),
     JSON.stringify([
@@ -567,27 +869,36 @@ function publish(feed: string, version: string, declared = (size: number) => siz
   );
 }
 
+const TRUSTED_ID = "com.rokartur.agent.e2e-trusted";
+
 /** A package of `version` at `asset` as a build Agent did not sign would ship it: whole and well formed, its one
  * fault the signature. macOS: an app with this app's identifier, sealed ad hoc instead of by the Developer ID. Windows
- * and Linux: the folder with a manifest of every file, signed by a key made here and dropped. `link` adds a link that
- * leads out of the app, after the seal, as an archive that reaches outside its folder carries it. */
-function packUnsigned(version: string, asset: string, link = false) {
+ * and Linux: the folder with a manifest of every file, signed by a key made here and dropped. `PackageOptions` say
+ * what differs. */
+function pack(
+  version: string,
+  asset: string,
+  { link = false, signer, changed = false, escapes = false }: PackageOptions,
+) {
   const build = folder("build");
   const exe = basename(copy.exe);
   if (MAC) {
     const app = join(build, "Agent.app");
-    const identifier = plist(join(copy.app, "Contents", "Info.plist"), "CFBundleIdentifier");
+    const identifier = signer ? TRUSTED_ID : plist(join(copy.app, "Contents", "Info.plist"), "CFBundleIdentifier");
     mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-    copyFileSync("/usr/bin/true", join(app, "Contents", "MacOS", exe));
+    if (signer) startedStandIn(join(app, "Contents", "MacOS", exe), "../../started");
+    else copyFileSync("/usr/bin/true", join(app, "Contents", "MacOS", exe));
     writeFileSync(
       join(app, "Contents", "Info.plist"),
-      `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>${exe}</string><key>CFBundleIdentifier</key><string>${identifier}</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`,
+      `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>${exe}</string><key>CFBundleIdentifier</key><string>${identifier}</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`,
     );
     execFileSync("codesign", ["--force", "--sign", "-", app]);
     // Sealed and named as this app: only the Developer ID Agent requires is missing.
     execFileSync("codesign", ["--verify", "--deep", "--strict", `-R=identifier "${identifier}"`, app]);
     if (link) symlinkSync("/tmp", join(app, "Contents", "escape"));
-    execFileSync("ditto", ["-c", "-k", "--keepParent", app, asset]);
+    if (changed) appendFileSync(join(app, "Contents", "MacOS", exe), "echo planted\n");
+    if (escapes) archiveEscaping(build, "Agent.app", asset);
+    else execFileSync("ditto", ["-c", "-k", "--keepParent", app, asset]);
     // The listing Agent reads shows the link by its type.
     if (link)
       expect(execFileSync("/usr/bin/zipinfo", [asset], { env: { PATH: "/usr/bin:/bin" } }).toString()).toMatch(
@@ -598,34 +909,86 @@ function packUnsigned(version: string, asset: string, link = false) {
   if (link) throw new Error("A package with a link is made for macOS only.");
   const dir = join(build, "ADE");
   mkdirSync(join(dir, "locales"), { recursive: true });
-  writeFileSync(join(dir, exe), "not Agent: a stand-in build from e2e/updates.e2e.ts\n");
+  const names = [exe, "locales/en-US.pak"];
+  if (!signer) writeFileSync(join(dir, exe), "not Agent: a stand-in build from e2e/updates.e2e.ts\n");
+  else if (WINDOWS) {
+    // A Node copy that stand-in.cjs knows by the file beside it, as in `previousVersion`.
+    copyFileSync(nodeBinary(), join(dir, exe));
+    writeFileSync(join(dir, "previous-version"), "");
+    names.push("previous-version");
+  } else startedStandIn(join(dir, exe), "started");
   writeFileSync(join(dir, "locales", "en-US.pak"), "strings\n");
-  const files = [exe, "locales/en-US.pak"].sort().map((path) => {
+  const files = names.sort().map((path) => {
     const bytes = readFileSync(join(dir, path));
     return `file ${createHash("sha256").update(bytes).digest("hex")} ${bytes.length} ${path}\n`;
   });
   const manifest = Buffer.from(
     `agent-update-manifest 1\nversion ${version}\ntarget ${PACKAGE!.target}\n${files.join("")}`,
   );
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const privateKey = signer?.key ?? generateKeyPairSync("ed25519").privateKey;
   const signature = sign(null, manifest, privateKey);
   // A sound Ed25519 signature of the whole manifest: only the key is not Agent's.
-  expect(verify(null, manifest, publicKey, signature)).toBe(true);
+  expect(verify(null, manifest, createPublicKey(privateKey), signature)).toBe(true);
   writeFileSync(join(dir, "update-manifest"), manifest);
   writeFileSync(join(dir, "update-manifest.sig"), signature);
+  if (changed) appendFileSync(join(dir, "locales", "en-US.pak"), "planted\n");
+  if (escapes) archiveEscaping(build, "ADE", asset);
   // Windows' own tar writes the zip Agent's tar reads back (`stage.rs`).
-  if (WINDOWS)
-    execFileSync(join(process.env.SystemRoot!, "System32", "tar.exe"), ["-a", "-c", "-f", asset, "ADE"], {
-      cwd: build,
-    });
+  else if (WINDOWS) execFileSync(systemTar(), ["-a", "-c", "-f", asset, "ADE"], { cwd: build });
   else execFileSync("tar", ["-C", build, "-czf", asset, "ADE"]);
 }
 
-/** The copy's binary and the file that names its version, as digests: an install changes both. */
-function fingerprint() {
-  return [copy.exe, MAC ? join(copy.app, "Contents", "Info.plist") : join(copy.app, "update-manifest")].map((file) =>
-    createHash("sha256").update(readFileSync(file)).digest("hex"),
+const systemTar = () => (WINDOWS ? join(process.env.SystemRoot!, "System32", "tar.exe") : "tar");
+
+/** `folder` of `build` with one entry more, `../outside.txt`, which an unchecked unpacking writes beside its folder. */
+function archiveEscaping(build: string, folder: string, asset: string) {
+  const outside = join(dirname(build), "outside.txt");
+  writeFileSync(outside, "planted\n");
+  execFileSync(systemTar(), ["-a", "-c", "-P", "-f", asset, folder, "../outside.txt"], { cwd: build });
+  const names = MAC
+    ? execFileSync("/usr/bin/zipinfo", ["-1", asset])
+    : execFileSync(systemTar(), ["-t", "-P", "-f", asset]);
+  expect(names.toString().split(/\r?\n/)).toContain("../outside.txt");
+  rmSync(outside);
+}
+
+/** A script at `program` that writes `marker`, a path from its own folder, and ends. */
+function startedStandIn(program: string, marker: string) {
+  writeFileSync(program, `#!/bin/sh\n: > "$(dirname "$0")/${marker}"\n`);
+  chmodSync(program, 0o755);
+}
+
+/** The copy's binary and the file that names its version, as digests: an install changes both. `app` is where it is. */
+function fingerprint(app = copy.app) {
+  const names = [relative(copy.app, copy.exe), MAC ? join("Contents", "Info.plist") : "update-manifest"];
+  return names.map((name) =>
+    createHash("sha256")
+      .update(readFileSync(join(app, name)))
+      .digest("hex"),
   );
+}
+
+/** `gemini` 1.0.0 as npm installed it globally, with an npm of the test's that knows 2.0.0 and reaches no registry. */
+function oldGemini(home: string, bin: string) {
+  const name = "@google/gemini-cli";
+  const dir = join(home, "packages", name);
+  const node = (path: string, body: string) => writeFileSync(path, `#!${nodeBinary()}\n${body}\n`, { mode: 0o755 });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0" }));
+  node(join(dir, "gemini"), 'console.log("1.0.0")');
+  symlinkSync(join(dir, "gemini"), join(bin, "gemini"));
+  const calls = join(home, "npm-installs");
+  node(
+    join(bin, "npm"),
+    `const fs = require("node:fs"), args = process.argv.slice(2);
+if (args[0] === "root") console.log(${JSON.stringify(join(home, "packages"))});
+else if (args[0] === "view") console.log(JSON.stringify({ version: "2.0.0", time: { "2.0.0": "2021-01-01T00:00:00Z" } }));
+else if (args[0] === "install" && args[1] === "--global" && args[2] === "${name}@2.0.0") {
+  fs.appendFileSync(${JSON.stringify(calls)}, args[2] + "\\n");
+  fs.writeFileSync(${JSON.stringify(join(dir, "package.json"))}, JSON.stringify({ name: "${name}", version: "2.0.0" }));
+} else process.exit(2);`,
+  );
+  return { installs: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []) };
 }
 
 /** Whatever sits beside the copy: a download, a staged update, a version kept aside or one that failed. */
@@ -684,6 +1047,10 @@ async function checkFromAbout(page: Page, expected: string) {
   const about = await openAbout(page);
   await about.getByRole("button", { name: "Check for updates" }).click();
   await expect(about.getByTestId("update-status")).toHaveText(expected);
+  await closeSettings(page);
+}
+
+async function closeSettings(page: Page) {
   const settings = page.getByRole("region", { name: "Settings" });
   const done = settings.getByRole("button", { name: "Done", exact: true });
   if (await done.isVisible()) await done.click();

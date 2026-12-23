@@ -7,6 +7,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
+import { openUpdateEverything } from "./update-everything-dialog";
 import {
   cancelUpdate,
   confirmLaunch,
@@ -153,6 +155,7 @@ export function UpdatePillFace(props: FaceProps) {
 
 /** The popover's content: what happens, the progress, the notes and the one action that fits. */
 export function UpdatePanel({ state, view, countdown, failure, pending, onAction }: FaceProps) {
+  const t = useTranslation();
   return (
     <section aria-label="Agent update" className="flex w-80 flex-col gap-2 p-1">
       <h2 className="text-sm font-medium">{view.title}</h2>
@@ -192,16 +195,23 @@ export function UpdatePanel({ state, view, countdown, failure, pending, onAction
             </Button>
           </>
         ) : (
-          view.primary && (
-            <Button
-              size="sm"
-              variant={view.primary === "cancel" || view.primary === "dismiss" ? "ghost" : undefined}
-              disabled={pending}
-              onClick={() => onAction(view.primary!)}
-            >
-              {ACTION_LABELS[view.primary]}
-            </Button>
-          )
+          <>
+            {view.primary === "download" && (
+              <Button size="sm" variant="ghost" disabled={pending} onClick={openUpdateEverything}>
+                {t("Update everything…")}
+              </Button>
+            )}
+            {view.primary && (
+              <Button
+                size="sm"
+                variant={view.primary === "cancel" || view.primary === "dismiss" ? "ghost" : undefined}
+                disabled={pending}
+                onClick={() => onAction(view.primary!)}
+              >
+                {ACTION_LABELS[view.primary]}
+              </Button>
+            )}
+          </>
         )}
       </div>
     </section>
