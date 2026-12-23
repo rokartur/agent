@@ -57,11 +57,14 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
   // oxlint-disable-next-line no-empty-pattern
   launch: async ({}, use) => {
     const launched: ChildProcess[] = [];
+    const pages: Page[] = [];
     await use(async (home, env, options) => {
       const app = await launch(home, options?.preferredPort, env, options);
       launched.push(app.process);
+      pages.push(app.page);
       return app;
     });
+    for (const page of pages) await explain(page);
     // CEF shuts down on SIGTERM and can hang there, leaving the port and profile held for the next run.
     for (const child of launched) child.kill("SIGKILL");
   },
@@ -99,6 +102,26 @@ export const test = base.extend<{ launch: Launch }, { app: Page; home: string }>
     { scope: "worker" },
   ],
 });
+
+/**
+ * After a failed test, leaves what the window shows where CI collects reports from: Playwright describes the pages of
+ * its own fixtures alone.
+ */
+async function explain(page: Page) {
+  const info = base.info();
+  if (info.status === info.expectedStatus || page.isClosed()) return;
+  const seen = page.evaluate(() => {
+    const { tagName, ariaLabel } = document.activeElement ?? document.body;
+    return `${innerWidth}×${innerHeight}, focus on ${tagName} ${ariaLabel ?? ""}`;
+  });
+  // A window that hangs is a finding too, and must not hold up the next test.
+  const parts = [seen, page.locator("body").ariaSnapshot({ timeout: 5_000 })].map((part) =>
+    Promise.race([part, delay(5_000, "No answer from the window.")]).catch(String),
+  );
+  const folder = info.outputPath(`window-${Date.now()}`);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "error-context.md"), `# ${info.title}\n\n${(await Promise.all(parts)).join("\n\n")}\n`);
+}
 
 // A CEF helper can recreate Library after the fixture's own cleanup. Only revisit paths made by this worker.
 const homes = new Set<string>();
@@ -280,6 +303,7 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     process: child,
     /** Quits the way cmd-q does, so the app closes CEF and its helpers before the next launch takes its profile. */
     async quit() {
+      await explain(page);
       // Started first and naming the step: a quit stuck in its first two ran into the test's own timeout without a word.
       let step = "answering the command";
       const stuck = setTimeout(() => {
