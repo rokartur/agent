@@ -66,13 +66,9 @@ impl Rpc {
         let env = super::secrets(env)?;
         #[cfg(target_os = "macos")]
         crate::prepare_spawn();
-        // `Command` finds only `codex.exe` for `codex`, and npm installs `codex.cmd`.
-        #[cfg(windows)]
-        let program = &{
-            let path = env.iter().rev().find(|(name, _)| name.eq_ignore_ascii_case("PATH")).map_or_else(super::path, |(_, path)| path.into());
-            super::find_program(program, &path).map_or_else(|| program.clone(), |found| found.to_string_lossy().into_owned())
-        };
-        let mut command_line = super::onepassword::child_command(program);
+        let start = super::how_to_start(program, &env);
+        let mut command_line = super::onepassword::child_command(&start.program);
+        command_line.args(start.args).envs(start.env.iter().copied());
         if args.first().is_some_and(|s| std::path::Path::new(s).file_name() == Some(std::ffi::OsStr::new("ade-muse.mjs"))) {
             command_line.env_remove("NODE_OPTIONS").env_remove("NODE_PATH").env_remove("META_API_KEY");
         }

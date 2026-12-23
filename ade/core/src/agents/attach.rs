@@ -680,7 +680,7 @@ pub fn isolated(program: &str) -> Command {
         command
     }
     #[cfg(windows)]
-    super::onepassword::child_command(program)
+    super::command(program)
 }
 
 /// sh starts the server in the background and exits, so the server is no child of the window and outlives it.

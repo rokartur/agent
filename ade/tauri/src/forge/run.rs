@@ -159,14 +159,14 @@ impl Cli {
 
 /// `az` on Windows is a batch file that starts the Python beside it. That Python is started here instead, in UTF-8: the
 /// batch file's `-I` makes it ignore `PYTHONUTF8`, and the system's code page loses text that `az` reads and prints.
-/// Another install keeps its batch file, which is found by its whole name only, or `az.exe`.
+/// Another install keeps its batch file, which is found by its whole name only, or `az.exe`. pip's runs a bare `python`.
 #[cfg(windows)]
 fn azure_cli(bin: Option<&Path>) -> Command {
     let dirs = bin.map_or_else(|| std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect(), |bin| vec![bin.to_path_buf()]);
     let Some(launcher) = dirs.iter().map(|dir| dir.join("az.cmd")).find(|path| path.is_file()) else {
         return bin.map_or_else(|| Command::new("az"), |bin| Command::new(bin.join("az")));
     };
-    let Some((python, installer)) = azure_python(&launcher) else { return Command::new(launcher) };
+    let Some((python, installer)) = azure_python(&launcher) else { return ade_core::agents::command(&launcher.to_string_lossy()) };
     let mut command = Command::new(python);
     // `AZ_INSTALLER` is what the batch file sets.
     command.args(["-X", "utf8", "-IBm", "azure.cli"]).env("AZ_INSTALLER", installer);
@@ -309,6 +309,18 @@ mod windows_tests {
         assert_eq!(said["status"], "active");
         let calls = std::fs::read_to_string(bin.path().join("calls")).unwrap();
         assert!(calls.contains("--repository=my api"), "{calls}");
+    }
+
+    #[test]
+    fn a_repositorys_own_python_never_runs_for_az() {
+        let hostile = ade_core::agents::Hostile::new();
+        let launcher = hostile.bin.join("az.cmd");
+        std::fs::write(&launcher, "@python -m azure.cli %*\r\n").unwrap();
+        Command::new(&launcher).current_dir(&hostile.folder).output().unwrap();
+        assert!(hostile.ran(), "the batch file alone runs it");
+        let cli = Cli { bin: Some(hostile.bin.clone()), ..Cli::default() };
+        cli.run(Program::Az, &hostile.folder, &["version"], None, READ).unwrap();
+        assert!(!hostile.ran());
     }
 
     #[test]

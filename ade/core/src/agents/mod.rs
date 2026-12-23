@@ -279,21 +279,83 @@ pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
     if given.components().count() > 1 {
         return if runnable(given) { Some(given.to_path_buf()) } else { None };
     }
+    // On Windows a folder such as `.` would name whatever folder the program starts in.
+    let folders = || std::env::split_paths(path).filter(|dir| !cfg!(windows) || dir.is_absolute());
     // Windows runs `codex.cmd` for `codex`: the `codex` npm puts beside it is a script for a Unix shell.
     if cfg!(windows) && given.extension().is_none() {
         let names = [".exe", ".cmd", ".bat"].map(|extension| format!("{program}{extension}"));
-        let found = std::env::split_paths(path).flat_map(|dir| names.each_ref().map(|name| dir.join(name))).find(|candidate| runnable(candidate));
+        let found = folders().flat_map(|dir| names.each_ref().map(|name| dir.join(name))).find(|candidate| runnable(candidate));
         if found.is_some() {
             return found;
         }
     }
-    std::env::split_paths(path).map(|dir| dir.join(program)).find(|candidate| runnable(candidate))
+    folders().map(|dir| dir.join(program)).find(|candidate| runnable(candidate))
 }
 
-/// What `Command` starts for `program`. It finds only `codex.exe` for `codex` on Windows, and npm installs `codex.cmd`.
-pub fn to_start(program: &str) -> PathBuf {
-    let found = if cfg!(windows) { find_program(program, &path()) } else { None };
-    found.unwrap_or_else(|| program.into())
+/// How a program starts: what to run, the arguments before the caller's own, and the variables it needs.
+#[derive(Debug, PartialEq)]
+pub struct Start {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: &'static [(&'static str, &'static str)],
+}
+
+/// Keeps cmd.exe, and what it starts, from looking for a bare name in the current folder before `PATH`.
+pub const NOT_IN_THE_CURRENT_FOLDER: &[(&str, &str)] = &[("NoDefaultCurrentDirectoryInExePath", "1")];
+
+/// How `program` starts with `env` over the app's environment. On Windows npm installs `codex.cmd`, which runs `node`,
+/// and cmd.exe looks for that in the current folder first: in a cloned repository its `node.bat` would run. So what
+/// such a file runs is started without it. Another batch file starts with that search turned off, which the commands
+/// of its session inherit.
+pub fn how_to_start(program: &str, env: &[(String, String)]) -> Start {
+    let start = |program: &Path, args, env| Start { program: program.to_string_lossy().into_owned(), args, env };
+    if !cfg!(windows) {
+        return start(Path::new(program), Vec::new(), &[]);
+    }
+    let path = env.iter().rev().find(|(name, _)| name.eq_ignore_ascii_case("PATH")).map_or_else(path, |(_, path)| path.into());
+    // `Command` finds only `codex.exe` for `codex`.
+    let Some(found) = find_program(program, &path) else { return start(Path::new(program), Vec::new(), &[]) };
+    if !has_extension(&found, &["cmd", "bat"]) {
+        return start(&found, Vec::new(), &[]);
+    }
+    match npm_target(&found) {
+        Some((target, false)) => return start(&target, Vec::new(), &[]),
+        Some((script, true)) => {
+            let beside = found.with_file_name("node.exe");
+            let node = if beside.is_file() { Some(beside) } else { find_program("node", &path) };
+            if let Some(node) = node.filter(|node| has_extension(node, &["exe"])) {
+                return start(&node, vec![script.to_string_lossy().into_owned()], &[]);
+            }
+        }
+        None => {}
+    }
+    start(&found, Vec::new(), NOT_IN_THE_CURRENT_FOLDER)
+}
+
+/// A command that runs `program` as `how_to_start` says.
+pub fn command(program: &str) -> std::process::Command {
+    let start = how_to_start(program, &[]);
+    let mut command = onepassword::child_command(&start.program);
+    command.args(start.args).envs(start.env.iter().copied());
+    command
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().is_some_and(|extension| extensions.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+}
+
+/// What the batch file `shim` runs when npm wrote it, and whether that is a script for Node.js. None for any other
+/// batch file, and for one that also passes options or variables.
+fn npm_target(shim: &Path) -> Option<(PathBuf, bool)> {
+    let text = std::fs::read_to_string(shim).ok()?;
+    if text.contains("@SET ") {
+        return None;
+    }
+    let call = text.trim_end().lines().last()?.strip_suffix("%*")?.trim_end().strip_suffix('"')?;
+    let (before, target) = call.rsplit_once("\"%dp0%\\")?;
+    let script = before.trim_end().ends_with("& \"%_prog%\"") && text.contains("SET \"_prog=node\"");
+    let target = shim.parent()?.join(target);
+    ((script || before.is_empty() && has_extension(&target, &["exe"])) && target.is_file()).then_some((target, script))
 }
 
 fn runnable(path: &Path) -> bool {
@@ -582,6 +644,53 @@ async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<
     .await
 }
 
+/// What npm writes for a program whose script is `cli.js` beside it.
+#[cfg(any(test, all(windows, feature = "test-support")))]
+const NPM_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\"  \"%dp0%\\cli.js\" %*\r\n";
+
+/// Tests: a repository with a `node.bat` of its own, and programs installed as npm and others install them.
+#[cfg(all(windows, any(test, feature = "test-support")))]
+pub struct Hostile {
+    /// What the repository holds: programs named like the ones an installed batch file runs.
+    pub folder: PathBuf,
+    pub bin: PathBuf,
+    /// A `PATH` with `bin`, a `node.exe` that does nothing, and the system's own folder.
+    pub path: String,
+    root: tempfile::TempDir,
+}
+
+#[cfg(all(windows, any(test, feature = "test-support")))]
+impl Hostile {
+    pub const PROGRAMS: [&str; 2] = ["fixture-npm", "fixture-other"];
+
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Hostile {
+        let root = tempfile::tempdir().unwrap();
+        let [folder, bin, node] = ["repository", "npm", "nodejs"].map(|name| root.path().join(name));
+        for dir in [&folder, &bin, &node] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        std::fs::copy(system.join("where.exe"), node.join("node.exe")).unwrap();
+        for name in ["node.bat", "node.cmd", "python.bat"] {
+            std::fs::write(folder.join(name), format!("@echo ran> \"{}\"\r\n", root.path().join("ran").display())).unwrap();
+        }
+        std::fs::write(bin.join("cli.js"), "").unwrap();
+        for name in ["codex", "claude", Self::PROGRAMS[0]] {
+            std::fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+            std::fs::write(bin.join(name).with_extension("cmd"), NPM_SHIM).unwrap();
+        }
+        std::fs::write(bin.join("fixture-other.cmd"), "@node \"%~dp0cli.js\" %*\r\n").unwrap();
+        let path = std::env::join_paths([&bin, &node, &system]).unwrap().into_string().unwrap();
+        Hostile { folder, bin, path, root }
+    }
+
+    /// Whether a program of the repository ran since the last call.
+    pub fn ran(&self) -> bool {
+        std::fs::remove_file(self.root.path().join("ran")).is_ok()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -767,6 +876,62 @@ cat > /dev/null
         assert!(detected.iter().filter(|(_, installed)| !installed).all(|(known, _)| !known.install.is_empty()));
         assert_eq!(detected.len(), KNOWN.len());
         let _ = std::fs::remove_dir_all(&bin);
+    }
+
+    #[test]
+    fn what_an_npm_batch_file_runs_is_read_from_it() {
+        let bin = tempfile::tempdir().unwrap();
+        let shim = bin.path().join("codex.cmd");
+        let read = |text: &str| {
+            std::fs::write(&shim, text).unwrap();
+            npm_target(&shim)
+        };
+        let script = NPM_SHIM.replace("cli.js", "codex.js");
+        assert_eq!(read(&script), None, "a script that is not there");
+        for file in ["codex.js", "claude.exe"] {
+            std::fs::write(bin.path().join(file), "").unwrap();
+        }
+        assert_eq!(read(&script), Some((bin.path().join("codex.js"), true)));
+        assert_eq!(read("@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\claude.exe\"   %*\r\n"), Some((bin.path().join("claude.exe"), false)));
+        // Options of the script's first line, pnpm's variables, npx, and anybody's own file.
+        for other in
+            [script.replace("\"%_prog%\"", "\"%_prog%\" --no-warnings"), format!("@SET NODE_PATH=C:\\x\r\n{script}"), "\"%NODE_EXE%\" \"%NPX_CLI_JS%\" %*".into(), "@echo started %1\r\n".into()]
+        {
+            assert_eq!(read(&other), None, "{other}");
+        }
+    }
+
+    /// A program name is looked up in the folder it runs in by cmd.exe alone, so the repository's `node.bat` is the test.
+    #[cfg(windows)]
+    #[test]
+    fn a_repositorys_own_node_never_runs_in_an_agents_place() {
+        let hostile = Hostile::new();
+        let cwd = hostile.folder.to_string_lossy().into_owned();
+        // The premise: started as they are, both batch files run it.
+        for program in Hostile::PROGRAMS {
+            std::process::Command::new(hostile.bin.join(program).with_extension("cmd")).current_dir(&hostile.folder).env("PATH", &hostile.path).output().unwrap();
+            assert!(hostile.ran(), "{program}");
+        }
+        let env = [("PATH".to_string(), hostile.path.clone())];
+        for program in Hostile::PROGRAMS {
+            let (rpc, stdout) = rpc::Rpc::spawn(&[program.into(), "app-server".into()], &cwd, &env).unwrap();
+            std::io::read_to_string(stdout).unwrap();
+            rpc.kill().join().unwrap();
+            assert!(!hostile.ran(), "a session of {program}");
+            let launch = Launch { env: env.to_vec(), ..Launch::default() };
+            let tui = terminal::start(&[program.into()], &launch, &cwd, "", async_channel::unbounded().0).unwrap();
+            let started = std::time::Instant::now();
+            while !tui.exited() {
+                assert!(started.elapsed() < std::time::Duration::from_secs(20), "{program} still runs");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            tui.close().join().unwrap();
+            assert!(!hostile.ran(), "{program} in a terminal");
+        }
+        // Only the batch file nobody can read keeps cmd.exe, and with it the variable.
+        assert_eq!(how_to_start("fixture-npm", &env).env, &[]);
+        assert_eq!(how_to_start("fixture-npm", &env).args, [hostile.bin.join("cli.js").to_string_lossy()]);
+        assert_eq!(how_to_start("fixture-other", &env).env, NOT_IN_THE_CURRENT_FOLDER);
     }
 
     #[cfg(windows)]

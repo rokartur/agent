@@ -111,6 +111,8 @@ fn shell(line: &str) -> Command {
         // As typed: `args` would escape the line's own quotes, which cmd does not undo. /S drops only the outer pair.
         let mut command = Command::new("cmd");
         command.raw_arg(format!("/D /S /C \"{line}\""));
+        // cmd would run an `npm.bat` of the folder the app was started in.
+        command.envs(ade_core::agents::NOT_IN_THE_CURRENT_FOLDER.iter().copied());
         command
     }
     #[cfg(not(windows))]

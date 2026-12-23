@@ -6,7 +6,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -311,7 +311,7 @@ fn claude_in(flow: &Flow, launch: &Launch, method: &str, dir: &Path, given: &Rec
     } else {
         env.push(("BROWSER".into(), "true".into()));
     }
-    let mut command = Command::new(&launch.program);
+    let mut command = ade_core::agents::command(&launch.program);
     command.args(["auth", "login", &format!("--{method}")]).current_dir(dir).envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child =
         process::spawn(&mut command).map_err(|error| format!("Could not start Claude Code sign-in ({error}). Nothing was changed; check that Claude Code is installed, then start again."))?;
@@ -323,7 +323,7 @@ fn claude_in(flow: &Flow, launch: &Launch, method: &str, dir: &Path, given: &Rec
 /// `agy acp --login`: it prints a Google link, reads the code the Antigravity page shows and keeps the sign-in in its
 /// account's profile. Its first start unpacks the runtime, so the link can take a while.
 fn antigravity(flow: &Flow, launch: &Launch, given: &Receiver<Given>, sending: impl FnMut() -> Result<(), String>, check: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    let mut command = Command::new(&launch.program);
+    let mut command = ade_core::agents::command(&launch.program);
     // Without a display it only prints the link, instead of opening a browser by itself.
     command.args(&launch.args).current_dir(std::env::temp_dir()).envs(launch.env.iter().cloned()).env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -492,7 +492,7 @@ fn claude_child(flow: &Flow, launch: &Launch, child: &mut Child, capturing: bool
 
 /// `claude auth status --json` says `loggedIn: true`.
 pub fn claude_signed_in(launch: &Launch) -> bool {
-    let mut command = Command::new(&launch.program);
+    let mut command = ade_core::agents::command(&launch.program);
     command.args(["auth", "status", "--json"]).current_dir(&launch.home).envs(launch.env.iter().cloned()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let Ok(mut child) = process::spawn(&mut command) else { return false };
     let stdout = child.stdout.take();
@@ -694,7 +694,7 @@ fn write_line(stdin: &Mutex<ChildStdin>, message: &Value) -> Result<(), String> 
 
 /// A short-lived `codex app-server` of the sign-in's own drives `account/login/*`, so Codex keeps owning its login.
 fn codex(flow: &Flow, launch: &Launch, method: &str, given: &Receiver<Given>) -> Result<(), String> {
-    let mut command = Command::new(&launch.program);
+    let mut command = ade_core::agents::command(&launch.program);
     command.arg("app-server").current_dir(&launch.home).envs(launch.env.iter().cloned()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = process::spawn(&mut command).map_err(|error| {
         let message = if error.kind() == std::io::ErrorKind::NotFound { "Codex is not installed. Install Codex, then sign in." } else { "Could not start Codex. Try again." };
