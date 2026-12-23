@@ -11,7 +11,7 @@ use crossterm::event;
 use crossterm::terminal;
 use serde_json::{Value, json};
 
-use super::wire;
+use super::{console, wire};
 use crate::image;
 
 /// How long the key reader waits for an event before it checks whether the session let go of this terminal.
@@ -90,7 +90,7 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
                 if paused.load(Ordering::Acquire) {
                     continue;
                 }
-                if !event::poll(INPUT_POLL).unwrap_or(false) {
+                if !console::poll(INPUT_POLL).unwrap_or(false) {
                     continue;
                 }
                 let Ok(burst) = read_burst() else { return };
@@ -466,7 +466,10 @@ fn parse_dsr_column(bytes: &[u8]) -> Option<u16> {
 /// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.
 /// Runs only between reads of the key reader, so the answer does not reach crossterm as keys.
 fn light_background() -> Option<bool> {
-    match terminal_colorsaurus::theme_mode(terminal_colorsaurus::QueryOptions::default()) {
+    let query = || terminal_colorsaurus::theme_mode(terminal_colorsaurus::QueryOptions::default());
+    #[cfg(windows)]
+    let query = || console::without_key_records(query);
+    match query() {
         Ok(mode) => Some(mode == terminal_colorsaurus::ThemeMode::Light),
         Err(_) => colorfgbg_light(&std::env::var("COLORFGBG").ok()?),
     }
@@ -481,9 +484,9 @@ fn colorfgbg_light(value: &str) -> Option<bool> {
 /// The next event and, while the last one is a typed character, the events already queued behind it, through the
 /// first that is not one.
 fn read_burst() -> std::io::Result<Vec<event::Event>> {
-    let mut burst = vec![event::read()?];
-    while burst.last().and_then(typed_char).is_some() && event::poll(Duration::ZERO).unwrap_or(false) {
-        match event::read()? {
+    let mut burst = vec![console::read()?];
+    while burst.last().and_then(typed_char).is_some() && console::poll(Duration::ZERO).unwrap_or(false) {
+        match console::read()? {
             // Windows reports each key's release too; the session ignores releases.
             event::Event::Key(key) if key.kind == event::KeyEventKind::Release => {}
             input => burst.push(input),
@@ -493,8 +496,8 @@ fn read_burst() -> std::io::Result<Vec<event::Event>> {
 }
 
 /// Typed keys that are a paste become that paste; any other burst passes unchanged. VS Code's terminal types a
-/// dropped file's path as keys (`sendPath` sends no bracketed paste), and a Windows console types every paste as keys,
-/// Enter for each line break, so keys queued behind a line break are a paste and must not send its first line.
+/// dropped file's path as keys (`sendPath` sends no bracketed paste), and a Windows console read without its raw
+/// input types every paste as keys, Enter for each line break, so keys queued behind a line break are a paste and must not send its first line.
 fn typed_paste(mut burst: Vec<event::Event>) -> Vec<event::Event> {
     let text: String = burst.iter().map_while(typed_char).collect();
     let line = text.trim_end_matches('\n');
@@ -549,6 +552,8 @@ fn serve_request(request: &Value) -> Option<Value> {
         let raw = request["raw_mouse"].as_bool()?;
         let mut out = std::io::stdout();
         let res = if raw { crossterm::execute!(out, crossterm::event::DisableMouseCapture) } else { crossterm::execute!(out, crossterm::event::EnableMouseCapture) };
+        #[cfg(windows)]
+        console::keep();
         return res.err().map(|error| json!({"failed": format!("Cannot toggle mouse capture: {error}")}));
     };
     done.err().map(|error| json!({"failed": error}))
@@ -626,7 +631,7 @@ pub fn notice(text: &str) -> Result<(), String> {
 pub fn confirm(question: &str) -> Result<bool, String> {
     notice(question)?;
     loop {
-        let event::Event::Key(key) = event::read().map_err(|e| format!("Cannot read the terminal: {e}"))? else { continue };
+        let event::Event::Key(key) = console::read().map_err(|e| format!("Cannot read the terminal: {e}"))? else { continue };
         if key.code == event::KeyCode::Char('c') && key.modifiers.contains(event::KeyModifiers::CONTROL) {
             return Ok(false);
         }
@@ -643,9 +648,9 @@ pub fn confirm(question: &str) -> Result<bool, String> {
 pub fn ctrl_c_within(wait: Duration) -> bool {
     let deadline = Instant::now() + wait;
     while let Some(left) = deadline.checked_duration_since(Instant::now())
-        && event::poll(left).unwrap_or(false)
+        && console::poll(left).unwrap_or(false)
     {
-        if let Ok(event::Event::Key(key)) = event::read()
+        if let Ok(event::Event::Key(key)) = console::read()
             && key.code == event::KeyCode::Char('c')
             && key.modifiers.contains(event::KeyModifiers::CONTROL)
         {
@@ -831,7 +836,7 @@ mod tests {
         let key = |ch, modifiers| event::Event::Key(event::KeyEvent::new(event::KeyCode::Char(ch), modifiers));
         let typed = |text: &str| text.chars().map(|ch| if ch == '\n' { enter() } else { key(ch, event::KeyModifiers::NONE) }).collect::<Vec<_>>();
         assert_eq!(typed_paste(typed("a\nb\n")), [event::Event::Paste("a\nb\n".into())]);
-        // A Windows console types `ą` from a paste as the AltGr key that makes it.
+        // A Windows console read without its raw input types `ą` from a paste as the AltGr key that makes it.
         let mut alt_gr = typed("x\n");
         alt_gr.push(key('ą', event::KeyModifiers::CONTROL | event::KeyModifiers::ALT));
         assert_eq!(typed_paste(alt_gr), [event::Event::Paste("x\ną".into())]);

@@ -5,6 +5,7 @@ mod client;
 mod cmux;
 mod commands;
 mod complete;
+mod console;
 mod controls;
 mod diff;
 mod editor;
@@ -889,7 +890,11 @@ fn enter(out: &mut Stdout) -> std::io::Result<()> {
     unsafe {
         libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH)
     };
-    setup_screen(out)
+    setup_screen(out)?;
+    // After the mouse capture, which sets the whole console mode.
+    #[cfg(windows)]
+    console::start();
+    Ok(())
 }
 
 fn setup_screen(out: &mut impl std::io::Write) -> std::io::Result<()> {
@@ -911,6 +916,8 @@ pub(crate) fn leave(out: &mut Stdout) {
     }
     #[cfg(unix)]
     let _ = execute!(out, PopKeyboardEnhancementFlags);
+    #[cfg(windows)]
+    console::stop();
     let _ = execute!(out, DisableMouseCapture, DisableFocusChange, DisableBracketedPaste, LeaveAlternateScreen);
     let _ = terminal::disable_raw_mode();
 }
