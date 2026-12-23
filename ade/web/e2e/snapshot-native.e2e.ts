@@ -43,13 +43,13 @@ async function bring(pid: number) {
 }
 
 /**
- * Presses `keys` in the app `pid`. Another program of the machine may come to the front in between and take them: then
- * they are pressed again. `then` is the app that may have come to the front because of the keys.
+ * Brings the app `pid` to the front and presses `keys` in it at once. Another program of the machine may come to the
+ * front in between and take them: then they are pressed again. `then` is the app that may have come to the front because
+ * of the keys.
  */
 async function chord(keys: string[], pid: number, then = pid) {
   await expect(async () => {
-    await bring(pid);
-    const { before, after } = JSON.parse(ask("chord", ...keys)) as { before: number; after: number };
+    const { before, after } = JSON.parse(ask("chord", String(pid), ...keys)) as { before: number; after: number };
     expect(before === pid && [pid, then].includes(after), `the keys reached ${pid}, not ${before} and ${after}`).toBe(
       true,
     );
@@ -223,6 +223,15 @@ test("VOX-12: the note is the element tree of the chosen window and never anothe
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(partial).toContain("Some elements were left out.");
     expect(partial).toContain('value="The slow fixture"');
+    // Also when single answers take a second or more, and the next capture does not wait for the ones that never came.
+    const slower = await app.open("g", "Slower", "The slower fixture", { x: 950, slow: 5, delay: 1000 });
+    listed([slower, "Slower"], [similar, "Snap notes 2"]);
+    started = Date.now();
+    const some = noteOf(await capture(slower));
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(some).toContain("Some elements were left out.");
+    expect(some).toContain('value="The slower fixture"');
+    expect(noteOf(await capture(slower))).toContain('value="The slower fixture"');
     listed([similar, "Snap notes 2"]);
     await app.tell({ op: "hang", seconds: 8 });
     await page.waitForTimeout(200);
@@ -280,9 +289,29 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
     // Another pair is not the shortcut.
     await quiet(OPTIONS, 1);
 
-    // Recording: the old pair pressed now becomes the new choice instead of a capture.
+    // Recording pauses the old pair. Agent gets no capture from keys pressed in itself, and a recording ends once Agent
+    // loses the front, so that end is held back: the pair then goes to the other app while the recording still runs.
     const settings = await openSettings(page);
     const record = settings.getByRole("button", { name: "Record snapshot shortcut" });
+    await page.evaluate(() => {
+      const hold = (event: Event) => event.stopImmediatePropagation();
+      globalThis.addEventListener("blur", hold, true);
+      globalThis.addEventListener("release-blur", () => globalThis.removeEventListener("blur", hold, true), {
+        once: true,
+      });
+    });
+    await record.click();
+    await expect(record).toHaveText("Recording shortcut…");
+    await chord(SHIFTS, app.pid);
+    await page.waitForTimeout(1_500);
+    expect(storedBlobs(home, ".png")).toHaveLength(1);
+    expect(ask("frontmost"), "Agent stays behind").not.toBe(String(agent.pid));
+    await expect(record).toHaveText("Recording shortcut…");
+    await bring(agent.pid!);
+    await page.evaluate(() => globalThis.dispatchEvent(new Event("release-blur")));
+    await page.keyboard.press("Escape");
+    await expect(record).toHaveText("⇧ ← + ⇧ →");
+    // Pressed in Agent, the old pair becomes the new choice.
     const press = async (keys: string[]) => {
       await record.click();
       await expect(record).toHaveText("Recording shortcut…");

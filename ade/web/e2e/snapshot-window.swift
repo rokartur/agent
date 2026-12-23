@@ -5,8 +5,10 @@
 //   snapshot-window window                   opens windows as the JSON lines on its input say, and answers each line
 //   snapshot-window front <pid>              brings an app to the front
 //   snapshot-window frontmost                prints the process id of the app in front
-//   snapshot-window chord <code> <code>      presses modifier keys together, for the whole session as a keyboard does, and
-//                                            prints which app was in front before the first key and with both down
+//   snapshot-window chord <pid> <code> <code>
+//                                            brings an app to the front and at once presses modifier keys together, for the
+//                                            whole session as a keyboard does; prints which app was in front before the
+//                                            first key and with both down
 //   snapshot-window pixel <png> <x> <y>      prints the red, green and blue of a pixel
 import AppKit
 
@@ -27,10 +29,11 @@ func say(_ answer: [String: Any]) {
 
 /// A row that takes its time to answer, as an app under load does.
 final class SlowRow: NSView {
+    var delay: UInt32 = 30
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
     override func accessibilityLabel() -> String? {
-        usleep(30_000)
+        usleep(delay * 1_000)
         return "Slow row"
     }
 }
@@ -96,7 +99,9 @@ func settled(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> [CGFloat]
         content.addSubview(box)
 
         for row in 0..<(line["slow"] as? Int ?? 0) {
-            content.addSubview(SlowRow(frame: NSRect(x: 0, y: CGFloat(row), width: 10, height: 1)))
+            let slow = SlowRow(frame: NSRect(x: 0, y: CGFloat(row), width: 10, height: 1))
+            if let delay = line["delay"] as? Int { slow.delay = UInt32(delay) }
+            content.addSubview(slow)
         }
         window.orderFrontRegardless()
         open[line["key"] as! String] = window
@@ -123,6 +128,12 @@ func settled(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> [CGFloat]
     }
 }
 
+/// macOS 14 lets an app come forward only when the frontmost one yields; the accessibility attribute has no such rule.
+func bring(_ pid: pid_t) {
+    let front = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    if front != .success { fail(4, "The app did not come to the front (\(front.rawValue)).") }
+}
+
 let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {
 case "probe":
@@ -145,16 +156,14 @@ case "window":
     app.run()
 case "front":
     guard arguments.count == 3, let pid = pid_t(arguments[2]) else { fail(64, "front needs a process id") }
-    // macOS 14 lets an app come forward only when the frontmost one yields; the accessibility attribute has no such rule.
-    let front = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-    if front != .success { fail(4, "The app did not come to the front (\(front.rawValue)).") }
+    bring(pid)
 case "frontmost":
     print(frontmost())
 case "chord":
     // The side of a modifier is in the low bits of the flags (IOLLEvent.h), beside the mask both sides share.
     let keys: [CGKeyCode: UInt64] = [56: 0x20002, 60: 0x20004, 59: 0x40001, 62: 0x42000, 58: 0x80020, 61: 0x80040]
-    let codes = arguments.dropFirst(2).compactMap { CGKeyCode($0) }
-    guard codes.count == 2, codes.allSatisfy({ keys[$0] != nil }) else { fail(64, "chord needs two modifier key codes") }
+    let codes = arguments.dropFirst(3).compactMap { CGKeyCode($0) }
+    guard arguments.count == 5, let pid = pid_t(arguments[2]), codes.count == 2, codes.allSatisfy({ keys[$0] != nil }) else { fail(64, "chord needs a process id and two modifier key codes") }
     let source = CGEventSource(stateID: .hidSystemState)
     var held: [CGKeyCode] = []
     func post(_ code: CGKeyCode, _ down: Bool) {
@@ -165,9 +174,10 @@ case "chord":
         event.post(tap: .cghidEventTap)
         usleep(60_000)
     }
-    // A person's pause after switching apps: the others hear of the switch only then.
-    usleep(300_000)
-    let before = frontmost()
+    // No pause after the switch: the shortcut must know the new app as soon as its keys go there.
+    bring(pid)
+    var before = frontmost()
+    for _ in 0..<25 where before != pid { before = frontmost() }
     for code in codes { post(code, true) }
     let after = frontmost()
     for code in codes.reversed() { post(code, false) }
@@ -179,5 +189,5 @@ case "pixel":
     else { fail(64, "pixel needs a picture and a place in it") }
     say(["rgb": [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }])
 default:
-    fail(64, "usage: snapshot-window probe | window | front <pid> | frontmost | chord <code> <code> | pixel <png> <x> <y>")
+    fail(64, "usage: snapshot-window probe | window | front <pid> | frontmost | chord <pid> <code> <code> | pixel <png> <x> <y>")
 }
