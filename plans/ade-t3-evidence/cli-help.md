@@ -5,6 +5,7 @@
 - Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
 - HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
+- Opis `update` w sekcji `agent --help` odnowiony 2026-12-23 z agent 0.1.159, sha256 `c49574cce5defd74…`, rewizja `5d5bdaa2`.
 
 ## agent --help
 
@@ -39,7 +40,11 @@ Commands:
                               when no name is given
   plugin remove <name>        Remove an installed plugin
   plugin list                 List bundled and installed plugins
-  update                      Check for a newer release now and install it
+  update [version]            Check for a newer release now and install it, or install that exact version.
+                              --channel latest|pre-release looks there this once, --allow-downgrade lets it be older
+                              than this one, --yes restarts the listener without asking. --unattended is --yes for
+                              a caller without a terminal: it refuses to convert very large saved sessions.
+                              --check only says whether there is a newer one
   doctor [--provider <p>]     Ping every saved account and show its limits; exits 1 if one fails
   eval-reviewer <cases.jsonl> Ask the auto-mode reviewer about saved tool calls and count the answers that match;
                               --runs <n> reviews per case (3), --model <id> another model; /eval-builder reviewer

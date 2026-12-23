@@ -227,6 +227,10 @@ pub enum Action {
     ServiceRestart {
         id: String,
     },
+    /// Updates agent on another computer, as `agent update` there does. This computer's is `update_cli_start`.
+    AgentUpdate {
+        id: String,
+    },
     /// Stops the listener and removes it from startup; here it also turns `serve_tailnet` off.
     ServiceUninstall {
         id: String,
@@ -236,7 +240,7 @@ pub enum Action {
 impl Action {
     fn id(&self) -> &str {
         match self {
-            Action::Check { id } | Action::ServiceInstall { id } | Action::ServiceRestart { id } | Action::ServiceUninstall { id } => id,
+            Action::Check { id } | Action::ServiceInstall { id } | Action::ServiceRestart { id } | Action::AgentUpdate { id } | Action::ServiceUninstall { id } => id,
         }
     }
 }
@@ -573,9 +577,12 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
     }
     Ok(match action {
         Action::Check { .. } if local => return Err("This computer is read by Refresh.".into()),
-        Action::Check { .. } => {
-            (format!("Check {label}"), vec![reach, "Reads its system, the agent version, the listener's state and its Tailscale name. Changes nothing there.".into()], false, false)
-        }
+        Action::Check { .. } => (
+            format!("Check {label}"),
+            vec![reach, "Reads its system, the agent version and whether there is a newer one, the listener's state and its Tailscale name. Changes nothing there.".into()],
+            false,
+            false,
+        ),
         Action::ServiceInstall { .. } if local => {
             let login = probed.map(|probed| probed.tailscale.login.as_str()).filter(|login| !login.is_empty()).unwrap_or("your Tailscale login");
             let admitted = probed.map(|probed| probed.tailscale.devices.iter().filter(|device| device.admitted).count());
@@ -608,6 +615,18 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
         Action::ServiceRestart { .. } => (
             if local { "Restart this computer's listener".into() } else { format!("Restart the listener on {label}") },
             vec![reach, "Restarts the listener. Terminals and windows attached through it reconnect once. Sessions keep running.".into()].into_iter().filter(|line| !line.is_empty()).collect(),
+            true,
+            false,
+        ),
+        Action::AgentUpdate { .. } if local => return Err("Update the Agent CLI of this computer in Settings, About. Nothing was changed.".into()),
+        Action::AgentUpdate { .. } => (
+            format!("Update agent on {label}"),
+            vec![
+                reach,
+                "Downloads the newest release of the channel that computer follows, checks it against its published SHA-256 and replaces agent there. It never installs an older one.".into(),
+                "Restarts its listener: terminals and windows attached through it reconnect once. Sessions keep running, on the release they started with.".into(),
+                "Changes nothing when the sessions saved there are too large to convert over this connection, and names the command to run on that computer.".into(),
+            ],
             true,
             false,
         ),
@@ -655,6 +674,11 @@ fn remote(job: &jobs::Job, home: &Path, via: &Via, script: &str, limit: Duration
 /// Reads a host over its route and keeps what it found; a route that learned the host's Tailscale name becomes that
 /// environment's route.
 fn check(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Result<String, String> {
+    read(job, home, root, id, via).map(|(summary, _)| summary)
+}
+
+/// `check`, with the facts it kept.
+fn read(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Result<(String, Facts), String> {
     let ran = remote(job, home, via, &ssh::check_script(), CHECK_LIMIT)?;
     let found = ssh::facts(&ran.out);
     if !ran.ok() || !found.contains_key("os") {
@@ -664,7 +688,8 @@ fn check(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resu
         ));
     }
     let fact = |name: &str| found.get(name).cloned().unwrap_or_default();
-    let facts = Facts { os: fact("os"), arch: fact("arch"), agent: fact("agent"), service: fact("service"), tailscale: fact("tailscale"), checked: store::now_ms() };
+    let (latest, update_problem) = (ssh::offered(&fact("update")), ssh::refused(&fact("update")));
+    let facts = Facts { os: fact("os"), arch: fact("arch"), agent: fact("agent"), latest, update_problem, service: fact("service"), tailscale: fact("tailscale"), checked: store::now_ms() };
     let _edit = DEVICE_EDIT.lock().unwrap();
     let mut device = Device::load(root)?;
     device.host(id).facts = Some(facts.clone());
@@ -679,7 +704,9 @@ fn check(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resu
     } else {
         format!("Tailscale name {}", facts.tailscale)
     };
-    Ok(format!("{} {}; {agent}; {listener}; {name}.", facts.os, facts.arch))
+    let newer = facts.latest.as_deref().filter(|latest| !latest.is_empty()).map(|latest| format!(" ({latest} is available)"));
+    let newer = newer.or_else(|| facts.update_problem.as_ref().map(|problem| format!(" (it cannot update itself now: {})", problem.trim_end_matches('.')))).unwrap_or_default();
+    Ok((format!("{} {}; {agent}{newer}; {listener}; {name}.", facts.os, facts.arch), facts))
 }
 
 fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result<String, String> {
@@ -705,6 +732,19 @@ fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result
         (Action::ServiceRestart { .. }, _) => {
             ran_ok(remote(job, home, &via, &ssh::service_script("restart"), SERVICE_LIMIT)?, "The restart", "The listener there is as it was.")?;
             Ok("Restarted the listener there.".into())
+        }
+        (Action::AgentUpdate { .. }, _) => {
+            let ran = remote(job, home, &via, &ssh::update_script(), INSTALL_LIMIT)?;
+            // Read again either way: an update whose listener did not restart has still replaced agent.
+            let now = read(job, home, root, id, &via).map(|(_, facts)| facts.agent);
+            let runs = now.as_ref().ok().filter(|now| !now.is_empty()).map_or("Check that computer to see what it has.".to_string(), |now| format!("That computer has {now}."));
+            let ran = ran_ok(ran, "The update", &runs)?;
+            let before = ssh::facts(&ran.out).remove("before").unwrap_or_default();
+            Ok(match now {
+                Ok(now) if now == before => format!("{now} there is up to date."),
+                Ok(now) => format!("Updated from {before} to {now}. Sessions there keep the release they started with until they are opened again."),
+                Err(error) => format!("The update ran. It could not be read afterwards: {error}"),
+            })
         }
         (Action::ServiceUninstall { .. }, Via::Local) => {
             ran_ok(job.run(agent(&["service", "uninstall"]), None, false, SERVICE_LIMIT)?, "agent service uninstall", "The listener may still run. Check `agent service status`, then retry.")?;
@@ -1220,6 +1260,11 @@ mod tests {
         assert_eq!(state.run(home.clone(), root.clone(), sink.clone(), &expired.ticket).unwrap_err(), "This confirmation expired. Open the action again. Nothing was changed.");
         assert!(state.jobs.list().is_empty());
 
+        let update = state.plan(&home, &root, Action::AgentUpdate { id: "ssh:me@box".into() }).unwrap();
+        assert!(update.confirm && !update.danger && update.title == "Update agent on me@box", "{update:?}");
+        assert!(update.effects.iter().any(|effect| effect.contains("never installs an older one")) && update.effects.iter().any(|effect| effect.contains("names the command to run on that computer")));
+        assert!(state.plan(&home, &root, Action::AgentUpdate { id: LOCAL.into() }).is_err());
+
         let plan = state.plan(&home, &root, Action::ServiceInstall { id: "ssh:me@box".into() }).unwrap();
         assert!(plan.confirm && !plan.danger);
         let text = plan.effects.join("\n");
@@ -1241,7 +1286,7 @@ mod tests {
         state.tickets.lock().unwrap().iter_mut().find(|ticket| ticket.id == stop.ticket).unwrap().expires = Instant::now() - Duration::from_secs(1);
         assert!(state.run(home.clone(), root.clone(), sink.clone(), &stop.ticket).unwrap_err().contains("expired"));
         assert!(state.run(home.clone(), root.clone(), sink.clone(), &stop.ticket).unwrap_err().contains("already used"));
-        assert_eq!(state.tickets.lock().unwrap().len(), 3);
+        assert_eq!(state.tickets.lock().unwrap().len(), 4);
         for _ in 0..TICKETS_KEPT + 3 {
             state.plan(&home, &root, Action::Check { id: "ssh:me@box".into() }).unwrap();
         }

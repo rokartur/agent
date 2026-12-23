@@ -136,6 +136,7 @@ import type { OpenFile } from "./files-tab";
 import { ShortcutSheet } from "./shortcuts";
 import { AddProjectToaster, notify } from "./add-project-toasts";
 import { Desktop, runDesktopCommand } from "./desktop-shell";
+import { UpdateEverything } from "./update-everything-dialog";
 import { checkForUpdates, errorText as updateError } from "./update-ipc";
 import { environmentLaunch, environmentPlace } from "./environment-ipc";
 import { Sidebar, type HeaderActions } from "./sidebar";
@@ -1483,6 +1484,7 @@ export function WorkspacePage() {
           );
         }}
       />
+      <UpdateEverything prepareRestart={prepareRestart} />
       <GitHubStarPrompt />
       <NewSessionProjectMenu
         open={choosing}

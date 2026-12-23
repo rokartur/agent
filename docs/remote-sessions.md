@@ -89,4 +89,4 @@ When the connection drops (Wi-Fi off, a network change, sleep), the session keep
 
 Several computers can attach to one session at once, as terminals on one computer can. `/model` lists the host's models. To change the host's settings or log in to a provider there, do it on the host.
 
-The two computers update separately. When their releases cannot talk to each other, the client names the computer to update and the version.
+The two computers update separately, or together from the Agent window: **Settings → Environments → Manage → Update agent…** updates one of them over SSH, and **Settings → About → Update everything…** all of them. When their releases cannot talk to each other, the client names the computer to update and the version.

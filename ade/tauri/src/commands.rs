@@ -353,6 +353,7 @@ macro_rules! all {
             updates::update_install,
             updates::update_set_channel,
             updates::update_cli_state,
+            updates::update_cli_check,
             updates::update_cli_start,
             updates::update_cli_cancel,
             usage::usage_access,

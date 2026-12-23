@@ -224,6 +224,11 @@ pub fn check_script() -> String {
   find_agent
   if [ -x "$bin" ]; then
     say agent "$("$bin" --version 2>/dev/null | head -n 1)"
+    # A release without --check would take it as an unknown word, so its help is read first.
+    # Its answer and its reason for having none are both the last line.
+    if "$bin" --help 2>/dev/null | grep -q -e "--check only says"; then
+      say update "$("$bin" update --check 2>&1 | grep . | tail -n 1)"
+    fi
     say service "$("$bin" service status 2>&1 | head -n 1)"
   else
     say agent ""
@@ -266,6 +271,45 @@ pub fn install_script() -> String {
 main </dev/null
 "#
     )
+}
+
+/// `agent update` on the host. A release that knows `--unattended` refuses, before it changes anything, sessions too
+/// large to convert while a connection waits; an older one updates as it always did. One from before `agent update`
+/// would take the word as a message and run an agent turn, so it is refused first.
+pub fn update_script() -> String {
+    format!(
+        r#"{FIND}main() {{
+  find_agent
+  if [ ! -x "$bin" ]; then
+    echo "agent is not installed here." >&2
+    exit 1
+  fi
+  printf '{FACT}before=%s\n' "$("$bin" --version 2>/dev/null | head -n 1)"
+  help=$("$bin" --help 2>/dev/null)
+  case "$help" in
+    *--unattended*) exec "$bin" update --unattended ;;
+    *"  update "*) exec "$bin" update ;;
+  esac
+  echo "$("$bin" --version) here has no agent update; install it again with curl -fsSL {INSTALLER} | sh" >&2
+  exit 1
+}}
+main </dev/null
+"#
+    )
+}
+
+/// The version `agent update --check` offers: empty when there is none, None when `answer` says neither.
+pub fn offered(answer: &str) -> Option<String> {
+    if answer.ends_with(" is up to date.") {
+        return Some(String::new());
+    }
+    answer.strip_prefix("agent v")?.split_once(" is available.").map(|(version, _)| version.to_string())
+}
+
+/// Why `answer` names no version, as `agent update --check` said it: None when it does, or when nothing was said.
+pub fn refused(answer: &str) -> Option<String> {
+    let reason = answer.trim().trim_start_matches("error: ");
+    (!reason.is_empty() && offered(answer).is_none()).then(|| ade_core::log::redact(reason))
 }
 
 /// `agent service <verb>` on the host, for `restart` and `uninstall`.
@@ -390,6 +434,59 @@ mod tests {
     }
 
     #[test]
+    fn the_answer_of_a_check_is_a_version_none_or_unknown() {
+        assert_eq!(offered("agent v0.2.0-beta.1 is available. Install it with agent update."), Some("0.2.0-beta.1".into()));
+        assert_eq!(offered("agent v0.1.159 is up to date."), Some(String::new()));
+        assert_eq!(offered("error: Only release builds update themselves."), None);
+        assert_eq!(offered(""), None);
+        assert_eq!(refused("error: Only release builds update themselves."), Some("Only release builds update themselves.".into()));
+        for answered in ["", "agent v0.1.159 is up to date.", "agent v0.1.160 is available. Install it with agent update."] {
+            assert_eq!(refused(answered), None, "{answered}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_reports_the_answer_of_agent_or_why_it_has_none() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let found = |help: &str, update: &str| {
+            let agent = bin.join("agent");
+            std::fs::write(&agent, format!("#!/bin/sh\ncase \"$1\" in --help) echo '{help}';; --version) echo 'agent 0.0.1';; update) {update};; *) echo 'Not installed.';; esac\n")).unwrap();
+            std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("/bin/sh").args(["-c", &check_script()]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", home.path()).env("SHELL", "/bin/sh").output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            facts(&String::from_utf8(out.stdout).unwrap())
+        };
+        let help = "  --check only says whether there is a newer one";
+        assert_eq!(found(help, "echo Checking >&2; echo 'agent v0.0.1 is up to date.'")["update"], "agent v0.0.1 is up to date.");
+        assert_eq!(found(help, "echo 'error: Cannot check for updates: GitHub answered 403.' >&2; exit 1")["update"], "error: Cannot check for updates: GitHub answered 403.");
+        // A release from before --check is not asked: it would install.
+        assert!(!found("  update  Install the newest release", "echo installed").contains_key("update"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_asks_the_hosts_agent_only_for_what_its_help_names() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let run = |help: &str| {
+            let agent = bin.join("agent");
+            std::fs::write(&agent, format!("#!/bin/sh\ncase \"$1\" in --help) echo '{help}';; --version) echo 'agent 0.0.1';; *) echo \"ran: $*\";; esac\n")).unwrap();
+            std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("/bin/sh").args(["-c", &update_script()]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", home.path()).env("SHELL", "/bin/sh").output().unwrap();
+            (out.status.success(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+        };
+        let before = "agent-env:before=agent 0.0.1\n";
+        assert_eq!(run("  update [version]  Check. --unattended is"), (true, format!("{before}ran: update --unattended\n"), String::new()));
+        assert_eq!(run("  update            Check for a newer release"), (true, format!("{before}ran: update\n"), String::new()));
+        let (ok, out, err) = run("  attach [id]");
+        assert!(!ok && out == before && err.contains("agent 0.0.1 here has no agent update"), "{out}{err}");
+    }
+
+    #[test]
     fn facts_are_read_from_marked_lines_only_and_failures_say_what_to_do() {
         let output = "Welcome to box\nos=fake\nagent-env:os=Linux\nagent-env:agent=agent 0.1.149\nagent-env:service=Running, pid 4.\nagent-env:tailscale=\n";
         let found = facts(output);
@@ -397,7 +494,7 @@ mod tests {
         assert!(failure("box", "Host key verification failed.").contains("was not confirmed"));
         assert!(failure("box", "me@box: Permission denied (publickey).").contains("refused the sign-in"));
         assert!(failure("box", "ssh: connect to host box port 22: Connection refused").contains("was not reached"));
-        for script in [check_script(), install_script(), service_script("restart")] {
+        for script in [check_script(), install_script(), update_script(), service_script("restart")] {
             assert!(script.ends_with("main </dev/null\n") && script.contains("find_agent"));
         }
         assert!(!check_script().contains("install") && install_script().contains(INSTALLER));

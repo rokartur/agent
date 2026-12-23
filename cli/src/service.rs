@@ -84,6 +84,16 @@ pub fn restart_if_installed(home: &Path) -> Result<bool, String> {
     Host::current(home).restart_after_update()
 }
 
+/// The listener still runs the release from before an update.
+pub fn restart_pending(home: &Path) -> bool {
+    Host::current(home).pending().exists()
+}
+
+/// After an update whose restart was put off, for `status` to say.
+pub fn leave_restart_pending(home: &Path) {
+    let _ = std::fs::write(Host::current(home).pending(), "");
+}
+
 pub fn installed(home: &Path) -> bool {
     Host::current(home).file().exists()
 }

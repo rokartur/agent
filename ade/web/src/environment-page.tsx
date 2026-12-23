@@ -426,6 +426,7 @@ function HostRow({
   makeDefault: (on: boolean) => void;
   describe: () => void;
 }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const status = hostStatus(host, checked);
   const route = host.route;
@@ -497,7 +498,10 @@ function HostRow({
                   {facts.os} {facts.arch}
                 </dd>
                 <dt className="text-secondary">agent</dt>
-                <dd className="truncate">{facts.agent || "not installed"}</dd>
+                <dd className="truncate">
+                  {facts.agent || "not installed"}
+                  {facts.latest && ` · ${t("{version} is available", { version: facts.latest })}`}
+                </dd>
                 <dt className="text-secondary">Listener</dt>
                 <dd className="truncate">{facts.service || "none"}</dd>
                 <dt className="text-secondary">Tailscale name</dt>
@@ -518,6 +522,14 @@ function HostRow({
               onClick={() => void run({ kind: "service_install", id: host.id })}
             >
               Set up…
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run({ kind: "agent_update", id: host.id })}
+            >
+              {t("Update agent…")}
             </Button>
             <Button
               size="sm"

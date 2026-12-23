@@ -21,6 +21,9 @@ import {
   type CliUpdate,
   type UpdateState,
 } from "./update-ipc";
+import { OfflineCommand } from "./environment-job";
+import { useTranslation } from "./internationalization";
+import { openUpdateEverything } from "./update-everything-dialog";
 import { CHANNELS, channelLabel, cliLine, statusLine, switchNotice } from "./update-model";
 
 /** Which of the section's commands run, the app's check or channel switch and the CLI's start or stop: their buttons
@@ -116,6 +119,7 @@ export function UpdateSettingsFace({
     state?.status === "installing";
   const cliView = cliLine(cli);
   const channels = policy?.channels;
+  const t = useTranslation();
   return (
     <section aria-label="About" className="flex flex-col gap-4">
       <div className="flex flex-col gap-0.5">
@@ -181,6 +185,7 @@ export function UpdateSettingsFace({
             {cliView.running ? "Stop" : "Update CLI"}
           </Button>
         </div>
+        {!cliView.running && <OfflineCommand message={cliView.text} />}
         {cli && cli.output.length > 0 && (
           <pre
             aria-label="agent update output"
@@ -189,6 +194,17 @@ export function UpdateSettingsFace({
             {cli.output.join("\n")}
           </pre>
         )}
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-sm font-medium">{t("Update everything")}</h2>
+          <p className="text-sm text-secondary">
+            {t("This app, the Agent CLI, provider CLIs and agent on your other computers.")}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={openUpdateEverything}>
+          {t("Update everything…")}
+        </Button>
       </div>
       {error && (
         <p role="alert" className="text-sm text-danger">

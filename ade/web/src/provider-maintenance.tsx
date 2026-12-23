@@ -71,7 +71,7 @@ export function ProviderMaintenance({ compact = false }: { compact?: boolean }) 
     onSuccess: (result) => {
       setConfirm(undefined);
       client.setQueryData(preferences, result);
-      if (!result.checks) client.removeQueries({ queryKey: releases });
+      if (!result.checks) void client.resetQueries({ queryKey: releases });
       void client.invalidateQueries({ queryKey: ["provider-status"] });
     },
   });

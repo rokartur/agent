@@ -7,6 +7,8 @@ export type Action =
   /**  Installs the listener, and agent when the host lacks it. `local` is this computer. */
   | { kind: "service_install"; id: string }
   | { kind: "service_restart"; id: string }
+  /**  Updates agent on another computer, as `agent update` there does. This computer's is `update_cli_start`. */
+  | { kind: "agent_update"; id: string }
   /**  Stops the listener and removes it from startup; here it also turns `serve_tailnet` off. */
   | { kind: "service_uninstall"; id: string };
 
@@ -95,6 +97,10 @@ export type Facts_Deserialize = {
   arch?: string;
   /**  `agent --version` there, empty when agent is not installed. */
   agent?: string;
+  /**  The version `agent update` would install there: empty when agent has the newest, None when it could not say. */
+  latest?: string | null;
+  /**  Why agent there named no version: a build from source, or GitHub refused it. None when it answered. */
+  update_problem?: string | null;
   /**  `agent service status` there, its first line. */
   service?: string;
   /**  The host's Tailscale machine name, empty when Tailscale is not running there. */
@@ -109,6 +115,10 @@ export type Facts_Serialize = {
   arch: string;
   /**  `agent --version` there, empty when agent is not installed. */
   agent: string;
+  /**  The version `agent update` would install there: empty when agent has the newest, None when it could not say. */
+  latest: string | null;
+  /**  Why agent there named no version: a build from source, or GitHub refused it. None when it answered. */
+  update_problem: string | null;
   /**  `agent service status` there, its first line. */
   service: string;
   /**  The host's Tailscale machine name, empty when Tailscale is not running there. */

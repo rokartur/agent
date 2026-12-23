@@ -24,7 +24,7 @@ On Windows:
 irm https://agent.rokartur.com/install.ps1 | iex
 ```
 
-macOS, Linux and Windows ([notes](docs/features.md#windows)). It updates itself (`agent update` to update now).
+macOS, Linux and Windows ([notes](docs/features.md#windows)). It updates itself (`agent update` to update now, [or to pick a version](docs/features.md#choose-a-version)).
 
 The installers check for Bun, ripgrep (`rg`) and `fd`, and on macOS and Linux for Git, Bash and grep too. Git for Windows is optional. They also try to install missing tools for PDFs, images and video, and on macOS and Linux for remote sessions. This can download large packages and request administrator privileges. [See the tool list and installation options](docs/features.md#installation-options).
 

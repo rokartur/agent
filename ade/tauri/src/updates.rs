@@ -29,7 +29,7 @@ use std::time::Duration;
 use ade_core::policy::{UpdateLimits, UpdateMode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-pub use cli::CliUpdate;
+pub use cli::{CliCheck, CliUpdate};
 use feed::{Offer, Platform, Source};
 use install::Launch;
 use stage::{Installation, Trust};
@@ -172,10 +172,11 @@ pub fn init(app: &AppHandle, root: &Path, automatic: bool) -> Updater {
         source: limits.feed_url.clone().map(Source::Mirror).unwrap_or_else(Source::from_env),
         limits,
         owner: policy.owner(),
-        trust: stage::requirement(&app.config().identifier).map(|requirement| Trust {
-            requirement,
-            key: manifest::Key::release(),
-            target: platform.map_or_else(String::new, |platform| platform.target.to_string()),
+        trust: stage::requirement(&app.config().identifier).map(|requirement| {
+            let release = Trust { requirement, key: manifest::Key::release(), target: platform.map_or_else(String::new, |platform| platform.target.to_string()) };
+            #[cfg(debug_assertions)]
+            let release = test_signer(release);
+            release
         }),
         automatic,
         relaunch: install::restart_after_exit,
@@ -190,6 +191,17 @@ pub fn init(app: &AppHandle, root: &Path, automatic: bool) -> Updater {
         std::thread::spawn(move || updater.run_automatic());
     }
     updater
+}
+
+/// The signer a test names, so the suite can run a whole update without Agent's release identity: a codesign
+/// requirement on macOS, an Ed25519 public key in base64 elsewhere. A release build does not contain this.
+#[cfg(debug_assertions)]
+fn test_signer(release: Trust) -> Trust {
+    match std::env::var("ADE_TEST_UPDATE_SIGNER") {
+        Ok(requirement) if cfg!(target_os = "macos") => Trust { requirement, ..release },
+        Ok(key) => Trust { key: manifest::Key::from_base64(&key), ..release },
+        Err(_) => release,
+    }
 }
 
 fn now_ms() -> f64 {
@@ -584,6 +596,15 @@ pub async fn update_set_channel(updater: State<'_, Updater>, channel: Channel) -
 #[tauri::command]
 pub fn update_cli_state(updater: State<'_, Updater>) -> CliUpdate {
     updater.cli_state()
+}
+
+/// Whether the CLI has a newer release, asked by the CLI itself on its own channel.
+#[tauri::command]
+pub async fn update_cli_check(updater: State<'_, Updater>) -> Result<CliCheck, String> {
+    if let Some(blocked) = updater.managed_cli() {
+        return Ok(CliCheck { message: blocked.message, ..CliCheck::default() });
+    }
+    blocking(|| Ok(cli::check(cli::find(&ade_core::agents::path()).as_deref()))).await
 }
 
 /// Answers at once: the job reads the CLI's version and runs the update on threads of its own.
