@@ -88,6 +88,9 @@ In Stats press Down, then Left or Right to switch between Overview and Models. P
 ## Theme
 
 Open `/theme` to pick the TUI's colors. `auto` asks each attached terminal for its background when it attaches and again when it regains focus, falling back to `COLORFGBG`, then dark. `light` and `dark` force one, `dark-daltonized` and `light-daltonized` show added and removed lines, ok and error as blue and orange instead of green and red, and `ansi` uses only the 16 colors of the Linux console and conhost. A set `NO_COLOR` turns colors off. Syntax theme picks the colors of code blocks and diffs: `auto` adapts OneHalfDark to the theme, a named one shows as its author made it.
+
+While a dialog such as `/model`, `/config` or a permission prompt is open, everything above it is dimmed. Turn off Dim behind dialogs in `/config` (`dim_behind_dialogs` in `settings.json`) to keep it at full brightness, or start `agent` with `AGENT_DIM_BEHIND_DIALOGS=0` to do so in one terminal. With `NO_COLOR` set, the terminal's faint text attribute does the dimming.
+
 ## Reasoning effort
 
 Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`, except for `max` selected on the slider, which lasts for this session only. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.

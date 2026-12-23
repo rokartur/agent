@@ -270,6 +270,12 @@ impl App {
             rows[row].push(span(format!("{} {glyph}", " ".repeat(pad)), DIM));
         }
         let (panel_top, panel_lines) = panel_view;
+        // Everything above an open dialog fades, so the eye lands on the dialog.
+        let dims = !show_composer && self.settings.dim_behind_dialogs;
+        if dims {
+            render::dim(&mut rows);
+            render::dim(&mut bottom[..panel_top]);
+        }
         self.layout = Layout {
             width,
             content_width,
@@ -334,6 +340,10 @@ impl App {
                     let tooltip_row = if hrow > 0 { hrow - 1 } else { 1 };
                     let tooltip = render::link_tooltip_line(&url, width.saturating_sub(2));
                     rows[tooltip_row] = render::overlay_at(&rows[tooltip_row], tooltip, hcol, width);
+                    // A link of the dialog itself keeps its tooltip bright.
+                    if dims && hrow.max(tooltip_row) < self.layout.panel_top {
+                        render::dim(&mut rows[tooltip_row..=tooltip_row]);
+                    }
                 }
             }
         }

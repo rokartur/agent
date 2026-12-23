@@ -61,6 +61,33 @@ pub fn color_code(color: Color, background: bool, palette: Palette) -> Option<St
     Some(if palette.truecolor { format!("{layer};2;{};{};{}", rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff) } else { format!("{layer};5;{}", nearest_256(rgb)) })
 }
 
+/// `color_code` for what is behind a dialog. Text fades to half its distance from the theme's background, but not past
+/// the faintest text the TUI draws (`DIM`), so it stays readable; a background always fades by half, so text stands
+/// out on it as before. The terminal's own colors are mixed from the values xterm gives them.
+pub fn dimmed_code(color: Color, background: bool, palette: Palette) -> Option<String> {
+    const FAINTEST: f32 = 0x6e as f32;
+    let light = matches!(palette.theme, Theme::Light | Theme::LightDaltonized);
+    let rgb = match color {
+        _ if palette.theme == Theme::NoColor => return None,
+        // The 16 colors have one gray, the one DIM gets.
+        _ if palette.theme == Theme::Ansi => return (!background).then(|| basic_code(8, false)),
+        Color::Default if background => return None,
+        Color::Default if light => 0,
+        Color::Default => 0xffffff,
+        Color::Ansi(n) if n < 16 => ansi_rgb(n),
+        Color::Ansi(n) => recolor(ansi_rgb(n), palette.theme),
+        Color::Rgb(rgb) => recolor(rgb, palette.theme),
+        Color::Exact(rgb) => rgb,
+    };
+    // On a light theme colors count from white, so the same fade goes toward it.
+    let flip = if light { 0xffffff } else { 0 };
+    let channels = [16, 8, 0].map(|shift| ((rgb ^ flip) >> shift & 0xff) as f32);
+    let brightness = 0.299 * channels[0] + 0.587 * channels[1] + 0.114 * channels[2];
+    let keep = if background { 0.5 } else { (FAINTEST / brightness).clamp(0.5, 1.0) };
+    let faded = channels.iter().fold(0, |rgb, channel| (rgb << 8) | (channel * keep).round() as u32) ^ flip;
+    color_code(Color::Exact(faded), background, palette)
+}
+
 fn recolor(rgb: u32, theme: Theme) -> u32 {
     match theme {
         Theme::Light => mirror(rgb),
@@ -235,6 +262,41 @@ mod tests {
         assert_eq!(color_code(Color::Ansi(237), true, ansi), None);
         let none = Palette { theme: Theme::NoColor, truecolor: true };
         assert_eq!(color_code(Color::Rgb(0xff5c57), false, none), None);
+    }
+
+    #[test]
+    fn dimmed_text_fades_toward_the_background_and_stays_readable() {
+        let rgb = |code: Option<String>| code.unwrap().split(';').skip(2).fold(0, |rgb, n| (rgb << 8) | n.parse::<u32>().unwrap());
+        // WCAG's contrast ratio, from 1 to 21.
+        let luminance = |rgb: u32| {
+            let [r, g, b] = [rgb >> 16, (rgb >> 8) & 0xff, rgb & 0xff].map(|channel| (channel as f32 / 255.0).powf(2.2));
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let contrast = |a: u32, b: u32| (luminance(a).max(luminance(b)) + 0.05) / (luminance(a).min(luminance(b)) + 0.05);
+        for (theme, screen) in [(Theme::Dark, 0x000000), (Theme::DarkDaltonized, 0x000000), (Theme::Light, 0xffffff), (Theme::LightDaltonized, 0xffffff)] {
+            let palette = Palette { theme, truecolor: true };
+            assert_eq!(rgb(dimmed_code(Color::Default, false, palette)), if screen == 0 { 0x808080 } else { 0x7f7f7f });
+            assert_eq!(dimmed_code(Color::Default, true, palette), None);
+            for color in [0xffffff, 0x9e9e9e, 0x6e6e6e, 0xff5c57, 0x34d77b, 0x58a6ff, 0xffd866].map(Color::Rgb) {
+                let full = contrast(rgb(color_code(color, false, palette)), screen);
+                let dimmed = contrast(rgb(dimmed_code(color, false, palette)), screen);
+                assert!(dimmed <= full && dimmed > full.min(3.0) * 0.95, "{theme:?} {color:?} {full} {dimmed}");
+            }
+            let on_prompt = contrast(rgb(dimmed_code(Color::Default, false, palette)), rgb(dimmed_code(Color::Ansi(237), true, palette)));
+            assert!(on_prompt >= 3.0, "{theme:?} {on_prompt}");
+        }
+    }
+
+    #[test]
+    fn dimming_keeps_to_the_colors_a_terminal_has() {
+        let dark = Palette::default();
+        assert_eq!(dimmed_code(Color::Ansi(255), false, dark).as_deref(), Some("38;5;243"));
+        assert_eq!(dimmed_code(Color::Ansi(237), true, dark).as_deref(), Some("48;5;234"));
+        assert_eq!(dimmed_code(Color::Exact(0xffffff), true, dark).as_deref(), Some("48;5;244"));
+        let ansi = Palette { theme: Theme::Ansi, truecolor: true };
+        assert_eq!(dimmed_code(Color::Rgb(0xff5c57), false, ansi).as_deref(), Some("90"));
+        assert_eq!(dimmed_code(Color::Ansi(22), true, ansi), None);
+        assert_eq!(dimmed_code(Color::Rgb(0xff5c57), false, Palette { theme: Theme::NoColor, truecolor: true }), None);
     }
 
     #[test]

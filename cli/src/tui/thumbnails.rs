@@ -52,11 +52,8 @@ pub fn fit_cells(dimensions: Option<(u32, u32)>, max_cols: usize, max_rows: usiz
 
 /// Whether the terminal supports inline Kitty graphics thumbnails and the user has not opted out.
 pub fn supports_kitty_graphics(env: impl Fn(&str) -> Option<String>, is_windows: bool) -> bool {
-    if let Some(opt) = env("AGENT_IMAGE_THUMBNAILS") {
-        let lower = opt.trim().to_ascii_lowercase();
-        if matches!(lower.as_str(), "0" | "false" | "off" | "no") {
-            return false;
-        }
+    if env("AGENT_IMAGE_THUMBNAILS").is_some_and(|value| super::notify::is_off(&value)) {
+        return false;
     }
     if env("TERM").is_some_and(|t| t == "dumb") {
         return false;
