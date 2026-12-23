@@ -683,10 +683,8 @@ for (const tool of [append, question]) {
     expect(model.requests).toHaveLength(2);
     expect(JSON.stringify(model.requests[1]!.messages.at(-1)?.content)).toContain(queued);
     const blocks = model.requests[1]!.messages.flatMap(({ content }) => (Array.isArray(content) ? content : []));
-    const result =
-      tool === append ? { is_error: true } : { is_error: false, content: "User declined to answer questions" };
     expect(blocks.filter((item) => item.type === "tool_result")).toEqual([
-      expect.objectContaining({ tool_use_id: tool.id, ...result }),
+      expect.objectContaining({ tool_use_id: tool.id, is_error: true }),
     ]);
     expect(existsSync(join(cwd, "receipt.txt"))).toBe(false);
   });
@@ -717,10 +715,7 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
     question: "Which colours?",
     header: "Colours",
     multiSelect: true,
-    options: [
-      ...question.input.questions[0]!.options,
-      { label: "Green", description: "neutral", preview: "<b>Green sample</b>" },
-    ],
+    options: [...question.input.questions[0]!.options, { label: "Green", description: "<b>neutral</b>" }],
   };
   const tool = { ...question, input: { questions: [colours] } };
   model.replies.push({ tool }, { text: "Three colours recorded." });
@@ -733,8 +728,7 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
   await expect.poll(terminal.screen).toContain(colours.question);
   const group = form.getByRole("group", { name: colours.question });
   const green = group.getByRole("button", { name: "Green" });
-  await expect(green).toContainText("neutral");
-  await expect(green).toContainText("<b>Green sample</b>");
+  await expect(green).toContainText("<b>neutral</b>");
   await expect(green.locator("b")).toHaveCount(0);
   expect(model.requests).toHaveLength(1);
   const red = group.getByRole("button", { name: "Red" });
@@ -795,13 +789,45 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
     pending[0]!.request!.id,
   ]);
   expect(model.requests).toHaveLength(2);
-  const result = '"Which colours?"="Red, Blue, Violet".';
+  const result = '"Which colours?"="Red, Blue, Violet"';
   for (const messages of [model.requests[1]!.messages, history()]) {
     const blocks = messages.flatMap(({ content }) => (Array.isArray(content) ? content : []));
     expect(blocks.filter((item) => item.type === "tool_result")).toEqual([
       expect.objectContaining({ tool_use_id: tool.id, content: expect.stringContaining(result) }),
     ]);
   }
+});
+
+test("TOOL-20 PKEY-05: Decline ends the turn, and a question with option previews is refused before it is shown", async ({
+  shared,
+}) => {
+  const { model } = shared;
+  const [asked] = question.input.questions;
+  const preview = { ...asked!, options: asked!.options.map((option) => ({ ...option, preview: "a sample" })) };
+  model.replies.push({ tool: { ...question, id: "previewed", input: { questions: [preview] } } }, { tool: question });
+  const { page } = await shared.open();
+  await startProject(page, shared.cwd);
+  const { observer } = await shared.attach();
+  await prompt(page, "Pick a colour.");
+  const form = chat(page).getByRole("region", { name: "Question from the agent" });
+  await expect(form).toBeVisible();
+  const result = (id: string) =>
+    model.requests
+      .at(-1)!
+      .messages.flatMap(({ content }) => (Array.isArray(content) ? content : []))
+      .find((part) => part.type === "tool_result" && part.tool_use_id === id);
+  // Only the question without previews was asked; the model reads why the first one was not.
+  expect(observer.lines.filter((line) => line.request)).toHaveLength(1);
+  expect(JSON.stringify(result("previewed"))).toContain("preview");
+  await form.getByRole("button", { name: "Decline", exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await expect.poll(() => observer.lines.find((line) => line.turn === "end")?.stopReason).toBe("cancelled");
+  expect(model.requests).toHaveLength(2);
+  await expect(chat(page).getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  model.replies.push({ text: "Nothing was picked." });
+  await prompt(page, "Go on without it.");
+  await expect(replies(page).last()).toContainText("Nothing was picked.");
+  expect(JSON.stringify(result(question.id))).toContain("STOP what you are doing");
 });
 
 test("WIN-59: an active CLI turn follows the detached chat and returns with one pending approval", async ({

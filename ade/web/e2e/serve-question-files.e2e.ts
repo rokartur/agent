@@ -246,7 +246,8 @@ test("CHAT-37: the terminal can answer while the window waits for a chunk, disca
   await expect.poll(() => answerFiles(shared, server.session)).toHaveLength(1);
   await expect.poll(server.terminal.screen).toContain(fruit.question);
   server.terminal.send({ input: { type: "key", char: " ", kind: "press", mods: 0, state: 0 } });
-  server.terminal.key("Enter");
+  // Past the second option and the typed answer is the row that submits.
+  for (const key of ["Down", "Down", "Down", "Enter"]) server.terminal.key(key);
   await expect(form).toHaveCount(0);
   await relay!.release();
   await expect(replies(page).last()).toContainText("Answer confirmed.");

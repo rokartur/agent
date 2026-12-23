@@ -7,7 +7,18 @@ async function waiting(shared: Shared) {
   const ask = {
     name: "AskUserQuestion",
     id: "packing-list",
-    input: { questions: [{ question: title, header: "Crate", options: [{ label: "Pears" }, { label: "Apples" }] }] },
+    input: {
+      questions: [
+        {
+          question: title,
+          header: "Crate",
+          options: [
+            { label: "Pears", description: "" },
+            { label: "Apples", description: "" },
+          ],
+        },
+      ],
+    },
   };
   shared.model.replies.push({ tool: ask }, { text: "The packing list is ready." });
   await submit(page, "Ask about the first crate.");
