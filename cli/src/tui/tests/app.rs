@@ -332,6 +332,30 @@ fn a_command_run_from_the_slash_menu_goes_to_history() {
 }
 
 #[test]
+fn enter_on_goal_shows_a_finished_goal_and_pause_leaves_it_finished() {
+    let home = std::env::temp_dir().join(format!("agent-tui-goal-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let mut goal = Goal::new("Deploy", None);
+    goal.mark_impossible_by_model(Some("No server.")).unwrap();
+    *app.goal.lock().unwrap() = Some(goal.clone());
+    app.editor.set("/goal");
+    app.key(KeyCode::Enter.into());
+    assert!(matches!(&app.entries.last().unwrap().item, Item::System { text, .. } if *text == goal.summary()));
+    app.submit("/goal pause".into(), false);
+    assert!(matches!(&app.entries.last().unwrap().item, Item::Error(text) if text == "The goal is already impossible."));
+    assert_eq!(app.goal.lock().unwrap().as_ref(), Some(&goal));
+    // Completing the name still leaves room for an objective.
+    for (typed, key) in [("/go", KeyCode::Enter), ("/goal", KeyCode::Tab)] {
+        app.editor.set(typed);
+        app.key(key.into());
+        assert_eq!(app.editor.text(), "/goal ");
+    }
+    app.submit("/goal resume".into(), false);
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(app.goal.lock().unwrap().as_ref(), Some(&Goal::new("Deploy", None)));
+}
+
+#[test]
 fn code_mode_and_the_parent_show_in_the_top_right_corner() {
     let home = std::env::temp_dir().join(format!("agent-tui-code-mode-{}", std::process::id()));
     let mut app = test_app(&home);

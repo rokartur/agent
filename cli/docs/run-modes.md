@@ -71,6 +71,7 @@ Each session server listens on `~/.agents/peers/<pid>.sock` and describes itself
 - **Impossible goals:** `Goal(action: "impossible", evidence: "...")` requires a non-empty explanation of the blocking condition, marks the goal `impossible`, and stops further re-prompting.
 - **User override:** `/goal done` marks the goal `complete` with decision source `user (/goal)`.
 - **Visibility & resume:** `Goal(action: "get")`, `/goal` (with no arguments), and resumed session journals show the `status`, `decision_source` (`acting model (self-reported)` or `user (/goal)`), and `evidence` (legacy completed entries without recorded evidence render as `unverified`).
+- **After the end:** a finished goal cannot be paused. `/goal resume` works on it again and clears its evidence; `/goal stop` removes it.
 - **Pausing & background work:** `Esc` or reaching `token_budget` pauses the goal (`paused`); running background shells or subagents put the goal in a waiting state until they report back.
 
 ## TUI

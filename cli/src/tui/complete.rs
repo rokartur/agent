@@ -193,12 +193,14 @@ impl App {
     pub(super) fn accept_slash(&mut self, run: bool) {
         let matches = self.menu_matches();
         let name = matches[self.menu_index.min(matches.len() - 1)].0.clone();
+        let text = self.editor.text();
         let takes_args = (!run && matches!(name.as_str(), "thinking" | "effort"))
-            || matches!(name.as_str(), "rename-title" | "btw" | "goal" | "import" | "workspace add" | "workspace remove")
+            || matches!(name.as_str(), "rename-title" | "btw" | "import" | "workspace add" | "workspace remove")
+            // Typed in full, it shows the goal. A space first would open its arguments, where Enter pauses it.
+            || (name == "goal" && !(run && text == "/goal"))
             || name.starts_with("prompt:")
             || name.starts_with("skill:")
             || self.saved_workflows.iter().any(|saved| saved.meta.name == name);
-        let text = self.editor.text();
         let rest = text[slash_query(&text, self.editor.before_cursor()).len()..].trim().to_string();
         if takes_args {
             self.editor.set(&format!("/{name} {rest}"));

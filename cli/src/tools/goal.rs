@@ -105,11 +105,25 @@ impl Goal {
 
     /// Marks the goal complete via user command (`/goal done`).
     pub fn complete_by_user(&mut self) {
+        // The reason it was impossible is no evidence that it is done.
+        let unproven = self.evidence.is_none() || self.status == Status::Impossible;
         self.status = Status::Complete;
         self.decision_source = Some(DecisionSource::User);
-        if self.evidence.is_none() {
+        if unproven {
             self.evidence = Some("Marked done by user via /goal done.".into());
         }
+    }
+
+    /// Whether it was reported complete or impossible.
+    pub fn finished(&self) -> bool {
+        matches!(self.status, Status::Complete | Status::Impossible)
+    }
+
+    /// Works on the goal again. Evidence of an earlier end no longer holds.
+    pub fn reopen(&mut self) {
+        self.status = Status::Active;
+        self.evidence = None;
+        self.decision_source = None;
     }
 
     /// What follows a finished turn; Esc and a spent budget pause the goal.
@@ -231,6 +245,9 @@ mod tests {
         assert_eq!(resumed_blocked.status, Status::Impossible);
         assert!(resumed_blocked.summary().contains("Goal (impossible): deploy to prod"));
         assert!(resumed_blocked.summary().contains("missing production credentials"));
+        // The user's decision does not turn the reason into evidence of completion.
+        blocked.complete_by_user();
+        assert_eq!((blocked.status, blocked.evidence.as_deref()), (Status::Complete, Some("Marked done by user via /goal done.")));
 
         // Legacy completed goal without recorded evidence surfaces as unverified.
         let legacy = Goal::from_entry(&json!({"type": "goal", "goal": {"objective": "old", "status": "complete"}})).unwrap();

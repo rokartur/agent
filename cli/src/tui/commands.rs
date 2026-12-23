@@ -719,12 +719,19 @@ impl App {
         }
         let change = match (args, slot.as_mut()) {
             ("pause" | "resume" | "stop" | "done", None) => None,
+            // A finished goal is not running, and a pause would hide how it ended.
+            ("pause", Some(goal)) if goal.finished() => {
+                let text = format!("The goal is already {}.", goal.status.as_str());
+                drop(slot);
+                self.push(Item::Error(text));
+                return;
+            }
             ("pause", Some(goal)) => {
                 goal.status = GoalStatus::Paused;
                 Some(("Goal paused.", false))
             }
             ("resume", Some(goal)) => {
-                goal.status = GoalStatus::Active;
+                goal.reopen();
                 Some(("Goal resumed.", true))
             }
             ("done", Some(goal)) => {
