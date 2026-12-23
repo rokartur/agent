@@ -12,6 +12,27 @@ use serde::Serialize;
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
 
+/// Has the main window open an empty page, for `show_app` to replace. A first page that takes over a second is loaded
+/// again by the runtime every 100 ms, five seconds long, and each attempt ends the one before it, so a slow start took
+/// longer still. The runtime leaves an empty page alone.
+#[cfg(windows)]
+pub fn open_empty(window: &mut tauri::utils::config::WindowConfig) {
+    window.url = WebviewUrl::External("about:blank".parse().unwrap());
+}
+
+/// Shows the app in the main window if it is still empty.
+#[cfg(windows)]
+pub fn show_app(page: &tauri::Webview) {
+    if page.label() != "main" {
+        return;
+    }
+    let app = page.config().build.dev_url.as_ref().filter(|_| tauri::is_dev()).map_or("http://tauri.localhost/", tauri::Url::as_str);
+    // Replaced, so that Back does not lead to the empty page.
+    if let Err(error) = page.eval(format!("if (location.href === 'about:blank') location.replace({app:?})")) {
+        eprintln!("ade: the window did not open its page: {error}");
+    }
+}
+
 /// What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle.
 #[derive(Debug, Serialize, specta::Type)]
 pub struct SessionInfo {
