@@ -162,19 +162,27 @@ test("SET-16–18, SET-27–29 and SET-51: compaction, response styles and old r
 });
 
 test("SET-31 and SET-32: shell environment and rtk save separately", async ({ launch }) => {
-  const { app, page, go, read } = await open(launch);
+  const { app, page, go, read, combo, choose } = await open(launch);
   await go("General");
-  const shell = page.getByRole("switch", { name: "Load login shell environment" });
+  // Windows has no login shell to read variables from: the page offers the shell of the commands in its place.
+  const windows = process.platform === "win32";
+  const login = page.getByRole("switch", { name: "Load login shell environment" });
+  const shell = windows ? combo("Windows command shell") : login;
   await expect(shell).toBeDisabled();
+  await expect(login).toHaveCount(windows ? 0 : 1);
   await page.getByRole("tab", { name: "This device" }).click();
-  await expect(shell).toBeChecked();
-  await shell.click();
-  await expect.poll(() => read().shell_snapshot).toBe(false);
+  if (windows) await choose("Windows command shell", "powershell");
+  else {
+    await expect(shell).toBeChecked();
+    await shell.click();
+  }
+  const saved = windows ? { shell: "powershell" } : { shell_snapshot: false };
+  await expect.poll(read).toMatchObject(saved);
   await go("Labs");
   const rtk = page.getByRole("switch", { name: "Reduce Bash output with rtk" });
   await expect(rtk).toBeChecked();
   await rtk.click();
-  await expect.poll(read).toMatchObject({ shell_snapshot: false, rtk: false });
+  await expect.poll(read).toMatchObject({ ...saved, rtk: false });
   await app.quit();
 });
 

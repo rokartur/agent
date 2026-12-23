@@ -275,7 +275,7 @@ test("every hard limit is refused by the app and explained on its page", async (
   const { profile } = (await invoke(page, "provider_profile", { id: "codex", account: "" })) as {
     profile: Record<string, unknown>;
   };
-  for (const change of [{ binaryPath: "/bin/echo" }, { launchArgs: ["--yolo"] }])
+  for (const change of [{ binaryPath: process.execPath }, { launchArgs: ["--yolo"] }])
     expect(
       await refused("provider_save_profile", { id: "codex", account: "", value: { ...profile, ...change } }),
     ).toContain(`${OWNER} limits the permission mode, which locks the program and launch arguments.`);

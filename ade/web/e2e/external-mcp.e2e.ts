@@ -8,7 +8,7 @@
 import { QUIET } from "./diagnostics-env";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { delimiter, join } from "node:path";
@@ -17,6 +17,7 @@ import type { ClientAccessView, PairingTicket_Serialize } from "../src/client-ac
 import type { Access, ExternalMcpView } from "../src/external-mcp-bindings";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
 import { test as served } from "./serve-fixture";
+import { standIn } from "./stand-in";
 
 /** The page's entry in the settings navigation (`settings-sections.ts`, id `access`). */
 const PAGE = "Sharing & access";
@@ -913,10 +914,13 @@ function homeWithAgent() {
   const home = newHome();
   const fake = ["agent", "acp"];
   mkdirSync(join(home, "bin"));
-  writeFileSync(join(home, "bin", "agent"), `#!/bin/sh\nexec "${process.env.ADE_APP}" --fake-agent\n`);
-  chmodSync(join(home, "bin", "agent"), 0o755);
+  standIn(join(home, "bin"), "agent", [process.env.ADE_APP!, "--fake-agent"]);
+  const system =
+    process.platform === "win32"
+      ? [join(process.env.SystemRoot!, "System32"), join(process.env.ProgramFiles!, "Git", "cmd")]
+      : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
   const env = {
-    PATH: [join(home, "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
+    PATH: [join(home, "bin"), ...system].join(delimiter),
     ADE_FAKE_CHUNKS: "3",
   };
   return { home, fake, env };
@@ -1673,7 +1677,7 @@ test("CFG-18: an outside agent publishes a theme, sets it and undoes it; reserve
 
     const reader = (await invoke(page, "external_mcp_pair", {
       label: "Reader",
-      scopes: [READ],
+      level: "read-only",
       address: null,
     })) as PairingTicket_Serialize;
     const asked = await askToSignIn(on.port, "Reader", READ);
