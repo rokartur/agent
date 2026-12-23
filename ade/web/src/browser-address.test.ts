@@ -101,6 +101,15 @@ describe("resolveAddress", () => {
     expect(resolveAddress("file://localhost/tmp/a.html")).toEqual({ kind: "file", path: "/tmp/a.html" });
   });
 
+  it("opens a file of a Windows drive by its path or file URL", () => {
+    const file = (path: string) => ({ kind: "file", path });
+    expect(resolveAddress("C:\\Users\\me\\My Site\\a.html")).toEqual(file("C:\\Users\\me\\My Site\\a.html"));
+    expect(resolveAddress("d:/site/a.html")).toEqual(file("d:/site/a.html"));
+    expect(resolveAddress("~\\site\\a.html")).toEqual(file("~\\site\\a.html"));
+    expect(resolveAddress("file:///C:/Users/me/My%20Site/a.html")).toEqual(file("C:/Users/me/My Site/a.html"));
+    expect(resolveAddress("c:8080")).toEqual(web("https://c:8080/"));
+  });
+
   it("searches with the chosen engine and still opens addresses directly", () => {
     const google = searchTemplate("google", "");
     expect(resolveAddress("how to center a div", google)).toEqual(
@@ -160,6 +169,8 @@ describe("normalizeWebUrl", () => {
 describe("shownAddress", () => {
   it("shows a local page by its file URL and a web page as it is", () => {
     expect(shownAddress({ kind: "file", path: "/Users/me/My Site/a.html" })).toBe("file:///Users/me/My%20Site/a.html");
+    for (const path of ["C:\\Users\\me\\My Site\\a.html", "C:/Users/me/My Site/a.html"])
+      expect(shownAddress({ kind: "file", path })).toBe("file:///C:/Users/me/My%20Site/a.html");
     expect(shownAddress({ kind: "web", url: "https://example.com/" })).toBe("https://example.com/");
   });
 });
