@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{Blocked, ForgeKind, ForgeScope, Provider, forgejo, place, pr};
+use super::{Blocked, ForgeKind, ForgeScope, Provider, place};
 
 const KEY: &str = "agent_issue_links";
 
@@ -92,11 +92,7 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, input: Value, linking: O
     let key = ("issue".to_owned(), n);
     let mut result = identity(n);
     let title = if linking && !meta.links.contains(&key) {
-        let item = if reach.provider == Provider::Forgejo {
-            forgejo::item(&reach, &location.dir, ForgeKind::Issues, n)?
-        } else {
-            pr::list_one(&reach.cli, &location.dir, reach.provider, ForgeKind::Issues, n)?
-        };
+        let item = reach.one(&location.dir, ForgeKind::Issues, n)?;
         if item["number"] != n || !item["url"].as_str().is_some_and(|url| url.trim_end_matches('/').eq_ignore_ascii_case(&format!("{prefix}{n}"))) {
             return Err("The tracker did not return the requested issue.".into());
         }

@@ -1034,7 +1034,7 @@ fn forgejo_checks_follow_the_latest_context_and_a_deleted_head_still_ends_the_wa
             Ok(match path {
                 "repos/me/api/pulls/7" => json!({"state":"open","head":{"sha":"abc","ref":"feature"},"base":{"ref":"main"},"mergeable":true}),
                 "repos/me/api/statuses/abc?sort=recentupdate&limit=50&page=1" => json!([{"status":status,"context":"lint"},{"status":"failure","context":"lint"}]),
-                "repos/me/api/issues/7/comments?limit=50&page=1" => json!([{"user":{"login":author}}]),
+                "repos/me/api/issues/7/comments" => json!([{"user":{"login":author}}]),
                 "repos/me/api/pulls/7/reviews?limit=50&page=1" => json!([{"state":"PENDING","user":{"login":"bob"}}]),
                 _ => panic!("{path}"),
             })

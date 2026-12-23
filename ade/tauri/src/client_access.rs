@@ -19,7 +19,7 @@ mod address;
 mod api;
 mod backend;
 mod extensions;
-mod http;
+pub(crate) mod http;
 mod hub;
 mod model;
 mod page;

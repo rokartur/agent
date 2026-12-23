@@ -87,12 +87,26 @@ pub(super) fn quoted(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
 }
 
-fn http(cli: &Cli, method: &str, url: &str, authorization: &str, body: Option<&Value>) -> Result<Value, String> {
+pub(super) fn http(cli: &Cli, method: &str, url: &str, authorization: &str, body: Option<&Value>) -> Result<Value, String> {
+    let text = fetch(cli, method, url, authorization, body)?;
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|error| format!("The reply was not JSON: {error}"))
+}
+
+/// The reply's text. A read follows a redirect, as Bitbucket answers with one to a diff; `curl` leaves the token out
+/// when it leads to another host.
+pub(super) fn fetch(cli: &Cli, method: &str, url: &str, authorization: &str, body: Option<&Value>) -> Result<String, String> {
     let mut config = format!("url = \"{}\"\nrequest = \"{method}\"\nheader = \"Authorization: {}\"\nheader = \"Accept: application/json\"\n", quoted(url), quoted(authorization));
     if let Some(body) = body {
         config.push_str(&format!("header = \"Content-Type: application/json\"\ndata = \"{}\"\n", quoted(&body.to_string())));
+    } else if method == "POST" {
+        config.push_str("header = \"Content-Length: 0\"\n");
+    } else if method == "GET" {
+        config.push_str("location\n");
     }
-    let args = ["--silent", "--show-error", "--fail-with-body", "--max-time", "30", "--proto", "=https", "--config", "-"];
+    let args = ["--silent", "--show-error", "--fail-with-body", "--max-time", "30", "--proto", "=https", "--proto-redir", "=https", "--config", "-"];
     let output = cli.run(Program::Curl, &std::env::temp_dir(), &args, Some(config.as_bytes()), WRITE)?;
     let text = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
@@ -100,10 +114,7 @@ fn http(cli: &Cli, method: &str, url: &str, authorization: &str, body: Option<&V
         let host = url.split('/').nth(2).unwrap_or("the tracker");
         return Err(format!("{host} refused the request: {} {}", String::from_utf8_lossy(&output.stderr).trim(), said.replace(authorization, "[secret]")).trim().to_string());
     }
-    if text.trim().is_empty() {
-        return Ok(Value::Null);
-    }
-    serde_json::from_str(&text).map_err(|error| format!("The tracker's reply was not JSON: {error}"))
+    Ok(text.into_owned())
 }
 
 fn linear(cli: &Cli, settings: &ForgeSettings, account: &str, query: &str, variables: Value) -> Result<Value, String> {

@@ -64,14 +64,24 @@ impl Provider {
                 "list",
                 "read",
                 "merge",
+                "squash",
+                "merge_commit",
+                "rebase",
                 "auto_merge",
+                "update_branch",
                 "close",
                 "reopen",
                 "draft",
                 "edit",
+                "base",
+                "reviewers",
+                "labels",
+                "comment",
+                "edit_comment",
                 "review",
                 "line_comments",
                 "reactions",
+                "reply",
                 "resolve",
                 "viewed",
                 "revert",
@@ -86,8 +96,65 @@ impl Provider {
                 "publish",
                 "create",
             ],
-            Provider::Gitlab => vec!["list", "read", "merge", "auto_merge", "close", "reopen", "draft", "edit", "review", "issues", "issue_write", "publish", "create"],
-            Provider::Forgejo => vec!["list", "read", "issues", "issue_write"],
+            Provider::Gitlab => vec![
+                "list",
+                "read",
+                "merge",
+                "squash",
+                "merge_commit",
+                "rebase",
+                "auto_merge",
+                "update_branch",
+                "close",
+                "reopen",
+                "draft",
+                "edit",
+                "base",
+                "reviewers",
+                "labels",
+                "comment",
+                "edit_comment",
+                "review",
+                "line_comments",
+                "reactions",
+                "reply",
+                "resolve",
+                "revert",
+                "maintainer_edits",
+                "delete_branch",
+                "issues",
+                "issue_write",
+                "publish",
+                "create",
+            ],
+            Provider::Forgejo => vec![
+                "list",
+                "read",
+                "merge",
+                "squash",
+                "merge_commit",
+                "rebase",
+                "auto_merge",
+                "update_branch",
+                "close",
+                "reopen",
+                "edit",
+                "reviewers",
+                "labels",
+                "comment",
+                "edit_comment",
+                "review",
+                "line_comments",
+                "reactions",
+                "issues",
+                "issue_write",
+            ],
+            // A declined pull request does not open again there.
+            Provider::Bitbucket => {
+                vec!["list", "read", "merge", "squash", "merge_commit", "rebase", "close", "edit", "reviewers", "comment", "edit_comment", "review", "line_comments", "reply", "resolve"]
+            }
+            // `az` writes no comments: the page leads to the host for them.
+            Provider::AzureDevops => vec!["list", "read", "merge", "squash", "merge_commit", "auto_merge", "close", "reopen", "draft", "edit", "reviewers"],
             _ => Vec::new(),
         }
     }
@@ -137,16 +204,27 @@ pub fn parse_remote(url: &str) -> Option<Remote> {
     }
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty() && *part != "_git").collect();
+    let host = host.to_lowercase();
+    let azure = [".azure.com", ".visualstudio.com"].iter().any(|end| host.ends_with(end));
+    let mut parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
     // Azure over SSH: `ssh.dev.azure.com:v3/org/project/repo`.
-    if parts.first() == Some(&"v3") && host.contains("azure") {
+    if azure && parts.first() == Some(&"v3") {
         parts.remove(0);
+    }
+    if let Some(at) = parts.iter().position(|part| *part == "_git") {
+        parts.remove(at);
+        // Azure leaves out the project of a repository of the same name: `org/_git/repo`.
+        if azure && at + 1 == parts.len() && at == usize::from(host == "dev.azure.com") {
+            parts.push(parts[at]);
+        }
     }
     if parts.len() < 2 {
         return None;
     }
-    let name = parts.pop()?.to_string();
-    Some(Remote { host: host.to_lowercase(), owner: parts.join("/"), name })
+    // Azure's projects and repositories may have spaces in their names.
+    let named = |part: &str| if azure { crate::client_access::http::percent_decode(part).unwrap_or_else(|| part.to_string()) } else { part.to_string() };
+    let name = named(parts.pop()?);
+    Some(Remote { host, owner: parts.into_iter().map(named).collect::<Vec<_>>().join("/"), name })
 }
 
 /// The host a remote is on: a host the user named in Settings first, then the hosts each provider is known by.

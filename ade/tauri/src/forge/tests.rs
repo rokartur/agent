@@ -61,6 +61,31 @@ impl Lab {
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
+    /// A fake `curl`: each answer is (the start of "METHOD URL", its reply, its exit status). What was sent is logged.
+    pub(super) fn curl(&self, answers: &[(&str, &str, i32)]) {
+        self.fake("curl", &[]);
+        let at = |name: &str| self.bin.join(name).display().to_string();
+        let mut script = format!(
+            "#!/bin/sh\nconfig=$(cat)\nof() {{ printf '%s\\n' \"$config\" | sed -n \"s/^$1 = \\\"\\(.*\\)\\\"\\$/\\1/p\"; }}\nasked=\"$(of request) $(of url)\"\nprintf '%s\\n' \"$asked\" >> '{}'\nprintf '%s\\n' \"$config\" >> '{}'\n",
+            at("curl.log"),
+            at("curl.log.stdin")
+        );
+        for (number, (asked, reply, status)) in answers.iter().enumerate() {
+            let file = at(&format!("curl-answer-{number}"));
+            std::fs::write(&file, reply).unwrap();
+            script.push_str(&format!("case \"$asked\" in '{asked}'*) cat '{file}'; exit {status};; esac\n"));
+        }
+        script.push_str("echo \"no answer for $asked\" >&2; exit 1\n");
+        std::fs::write(self.bin.join("curl.script"), script).unwrap();
+        assert!(std::process::Command::new("cp").args([at("curl.script"), at("curl")]).status().unwrap().success());
+    }
+
+    /// The JSON bodies `curl` was given, unescaped from its config.
+    pub(super) fn sent(&self) -> Vec<Value> {
+        let unquoted = |text: &str| text.replace("\\\"", "\"").replace("\\\\", "\\");
+        self.stdin("curl").lines().filter_map(|line| line.strip_prefix("data = \"")?.strip_suffix('"')).map(|data| serde_json::from_str(&unquoted(data)).unwrap()).collect()
+    }
+
     pub(super) fn calls(&self, program: &str) -> Vec<String> {
         std::fs::read_to_string(self.bin.join(format!("{program}.log"))).unwrap_or_default().lines().map(String::from).collect()
     }
@@ -119,6 +144,12 @@ fn a_remote_url_names_its_host_owner_and_repository() {
     assert_eq!(host::parse_remote("https://user:secret@bitbucket.org/team/api.git"), remote("bitbucket.org", "team", "api"));
     assert_eq!(host::parse_remote("https://dev.azure.com/org/project/_git/api"), remote("dev.azure.com", "org/project", "api"));
     assert_eq!(host::parse_remote("git@ssh.dev.azure.com:v3/org/project/api"), remote("ssh.dev.azure.com", "org/project", "api"));
+    // Azure leaves out a project named as its repository, writes spaces as %20 and has an older host.
+    assert_eq!(host::parse_remote("https://dev.azure.com/org/_git/api"), remote("dev.azure.com", "org/api", "api"));
+    assert_eq!(host::parse_remote("https://org@dev.azure.com/org/My%20Project/_git/My%20Repo"), remote("dev.azure.com", "org/My Project", "My Repo"));
+    assert_eq!(host::parse_remote("https://org.visualstudio.com/project/_git/api"), remote("org.visualstudio.com", "project", "api"));
+    assert_eq!(host::parse_remote("https://org.visualstudio.com/_git/api"), remote("org.visualstudio.com", "api", "api"));
+    assert_eq!(host::parse_remote("org@vs-ssh.visualstudio.com:v3/org/project/api"), remote("vs-ssh.visualstudio.com", "org/project", "api"));
     assert_eq!(host::parse_remote("/tmp/origin.git"), None);
     assert_eq!(host::parse_remote("not a url"), None);
 }
@@ -668,7 +699,7 @@ fn each_pull_request_action_runs_its_own_command() {
         ForgeAction::Resolve { thread: "T_1".into() },
         ForgeAction::Unresolve { thread: "T_1".into() },
         ForgeAction::Reply { thread: "T_1".into(), body: "ok".into() },
-        ForgeAction::React { comment: "C_1".into(), content: "rocket".into() },
+        ForgeAction::React { comment: "C_1".into(), content: "rocket".into(), remove: false },
         ForgeAction::Viewed { path: "src/a.rs".into(), viewed: true },
     ] {
         act(pull, action);
@@ -682,7 +713,7 @@ fn each_pull_request_action_runs_its_own_command() {
     assert_eq!(lab.calls("gh").last().unwrap(), "issue edit 7 --title=t");
     let refuse = |kind, action| act_in(&lab, Provider::Github, &settings, kind, 7, action, None).unwrap_err();
     assert!(refuse(ForgeKind::Issues, ForgeAction::Draft).contains("An issue has no draft state"));
-    assert!(refuse(pull, ForgeAction::React { comment: "C".into(), content: "party".into() }).contains("No reaction party"));
+    assert!(refuse(pull, ForgeAction::React { comment: "C".into(), content: "party".into(), remove: false }).contains("No reaction party"));
     assert!(refuse(pull, ForgeAction::Review { verdict: "dismiss".into(), body: String::new(), comments: vec![], head: String::new() }).contains("No review verdict"));
 }
 
@@ -763,15 +794,15 @@ fn gitlab_actions_go_through_glab_and_what_it_lacks_says_so() {
         confirmed(|confirm| act_in(&lab, Provider::Gitlab, &settings, kind, 7, clone_action(&action), confirm), |outcome: &super::ForgeOutcome| outcome_token(outcome).or(Some(String::new())))
     };
     act(ForgeKind::PullRequests, ForgeAction::Merge { method: "squash".into(), auto: true, head: "abc".into() });
-    assert_eq!(lab.calls("glab").last().unwrap(), "mr merge 7 --yes --squash --auto-merge --sha=abc");
+    assert_eq!(lab.calls("glab").last().unwrap(), "mr merge 7 --yes --auto-merge=true --squash --sha=abc");
     act(ForgeKind::PullRequests, ForgeAction::Comment { body: "hi".into() });
     assert_eq!(lab.calls("glab").last().unwrap(), "mr note 7 --message=hi");
     act(ForgeKind::Issues, ForgeAction::Close { reason: String::new() });
     assert_eq!(lab.calls("glab").last().unwrap(), "issue close 7");
-    let refused = act_in(&lab, Provider::Gitlab, &settings, ForgeKind::PullRequests, 7, ForgeAction::Revert, None).unwrap_err();
-    assert_eq!(refused, "GitLab cannot open a revert from Agent yet. Do it on the host.");
+    let refused = act_in(&lab, Provider::Gitlab, &settings, ForgeKind::PullRequests, 7, ForgeAction::ApproveWorkflows, None).unwrap_err();
+    assert_eq!(refused, "Agent cannot approve fork workflows on GitLab. Do it on the host.");
     let azure = act_in(&lab, Provider::AzureDevops, &settings, ForgeKind::PullRequests, 7, ForgeAction::Comment { body: "x".into() }, None).unwrap_err();
-    assert!(azure.contains("Azure DevOps") && azure.contains("on the host"), "{azure}");
+    assert_eq!(azure, "Agent cannot write a comment on Azure DevOps. Do it on the host.");
 }
 
 fn clone_action(action: &ForgeAction) -> ForgeAction {

@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::pr::{self, ForgeLineComment, ForgeQuery};
 use super::run::{Cli, Program, WRITE};
 use super::stack::{self, ForgeStackAction};
-use super::{Blocked, ForgeAction, ForgeGitAction, ForgeKind, ForgeScope, Place, Provider, Reach, WatchTarget, forgejo, git, guide, link, place, push_hooks, settings, watch};
+use super::{Blocked, ForgeAction, ForgeGitAction, ForgeKind, ForgeScope, Place, Provider, Reach, WatchTarget, git, guide, link, place, push_hooks, settings, watch};
 use crate::ipc::Sessions;
 use crate::ipc::app_approval::{self, Reply};
 
@@ -565,10 +565,7 @@ impl Desk {
     }
 
     fn full(&self, number: u64) -> Result<(Value, String), String> {
-        if self.reach.provider == Provider::Forgejo {
-            return Ok((forgejo::item(&self.reach, &self.place.dir, PRS, number)?, String::new()));
-        }
-        pr::read(self.cli(), &self.place.dir, self.reach.provider, PRS, number)
+        self.reach.read(&self.place.dir, PRS, number)
     }
 
     fn read(&self, number: u64, input: Read) -> Result<Value, String> {
@@ -638,8 +635,8 @@ impl Desk {
             fields.insert("conversation".into(), conversation(&item, &threads, (with_threads, with_comments, resolved), (&kind, offset, head)));
         }
         if asked("diff") {
-            if patch.is_empty() && self.reach.provider == Provider::Forgejo {
-                return Err("Agent cannot read a diff from Forgejo yet. Fetch the branch and use git diff.".into());
+            if let Some(error) = item["patchError"].as_str() {
+                return Err(error.into());
             }
             if offset > patch.len() || !patch.is_char_boundary(offset) {
                 return Err(BAD_CURSOR.into());
@@ -722,13 +719,18 @@ impl Desk {
 
     /// Does `action` for the agent. What the page confirms with a button, the agent's permission mode decided already.
     fn act(&self, number: u64, mut action: impl FnMut() -> ForgeAction) -> Result<String, String> {
-        let mut once =
-            |confirm: Option<&str>| pr::act(pr::Site { cli: self.cli(), dir: &self.place.dir, provider: self.reach.provider, settings: &self.reach.settings }, PRS, number, action(), confirm);
+        let mut once = |confirm: Option<&str>| self.reach.act(&self.place.dir, PRS, number, action(), confirm);
         let mut outcome = once(None)?;
         if let Some(confirm) = &outcome.confirm {
             outcome = once(Some(&confirm.token))?;
         }
-        if outcome.done { Ok(outcome.message) } else { Err("The PR changed while this ran. Read it again. Nothing was changed.".into()) }
+        if outcome.done {
+            Ok(outcome.message)
+        } else if outcome.posted > 0 {
+            Err(outcome.message)
+        } else {
+            Err("The PR changed while this ran. Read it again. Nothing was changed.".into())
+        }
     }
 
     fn update(&self, number: u64, edit: Edit) -> Result<Value, String> {
@@ -811,7 +813,7 @@ impl Desk {
 
     /// Refuses when the head is not the commit the agent read.
     fn at_head(&self, number: u64, seen: &str, undone: &str) -> Result<(), String> {
-        let now = pr::same_head(self.cli(), &self.place.dir, self.reach.provider, number, "", "")?;
+        let now = self.reach.same_head(&self.place.dir, number, "", "")?;
         let head = text(&now["headRefOid"]);
         if head.is_empty() {
             return Err(format!("The host did not report the PR's head. {undone}"));
@@ -877,7 +879,7 @@ impl Desk {
             let (method, head) = (&method, &input.expected_head_sha);
             self.act(number, || ForgeAction::Merge { method: method.clone(), auto: input.auto, head: head.clone() })?
         };
-        let now = pr::list_one(self.cli(), &self.place.dir, self.reach.provider, PRS, number).ok();
+        let now = self.reach.one(&self.place.dir, PRS, number).ok();
         let mut result = self.identity(number, &self.url(number)?);
         result["state"] = now.map_or(Value::Null, |now| json!(lower(&now["state"])));
         result["note"] = json!(note);
@@ -889,7 +891,7 @@ impl Desk {
             return Err("tailLines is for ci_logs.".into());
         }
         let tail = input.tail_lines.unwrap_or(200).clamp(1, 2000);
-        let now = if self.reach.provider == Provider::Forgejo { self.full(number)?.0 } else { pr::list_one(self.cli(), &self.place.dir, self.reach.provider, PRS, number)? };
+        let now = if self.reach.provider == Provider::Github { self.reach.one(&self.place.dir, PRS, number)? } else { self.full(number)?.0 };
         let rollup = now["statusCheckRollup"].as_array().cloned().unwrap_or_default();
         let picked: Vec<&Value> = match &input.check {
             Some(name) => rollup.iter().filter(|check| forge::check_name(check) == name).collect(),
@@ -954,8 +956,7 @@ impl Desk {
         let numbers: Vec<u64> = meta.links.iter().filter(|(kind, _)| kind == "pr").map(|(_, number)| *number).collect();
         let read = |number: u64| match self.reach.provider {
             Provider::Github => self.cli().json(Program::Gh, &self.place.dir, &["pr", "view", &number.to_string(), "--json", "number,title,state,url,headRefName,baseRefName,isDraft"]),
-            Provider::Forgejo => forgejo::item(&self.reach, &self.place.dir, PRS, number),
-            provider => pr::list_one(self.cli(), &self.place.dir, provider, PRS, number),
+            _ => self.reach.one(&self.place.dir, PRS, number),
         };
         let mut all = Vec::new();
         for some in numbers.chunks(8) {
@@ -1000,7 +1001,7 @@ impl Desk {
     }
 
     fn head(&self, number: u64) -> Result<String, String> {
-        let now = pr::same_head(self.cli(), &self.place.dir, self.reach.provider, number, "", "")?;
+        let now = self.reach.same_head(&self.place.dir, number, "", "")?;
         Some(text(&now["headRefOid"]).to_string()).filter(|head| !head.is_empty()).ok_or_else(|| "The host did not report the PR's head.".into())
     }
 

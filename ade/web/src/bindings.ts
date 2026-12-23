@@ -1518,8 +1518,13 @@ export type ForgeAction_Deserialize =
 { type: "disable_auto_merge" } | { type: "update_branch" } | { type: "comment"; body: string } | 
 /**  `verdict` is `approve`, `request-changes` or `comment`; `comments` are the line comments drafted on the page. */
 { type: "review"; verdict: string; body: string; comments?: ForgeLineComment_Deserialize[]; head?: string } | { type: "rename"; title: string } | { type: "set_body"; body: string } | { type: "set_base"; base: string } | { type: "add_reviewer"; login: string } | { type: "remove_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "remove_label"; name: string } | 
-/**  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. */
-{ type: "react"; comment: string; content?: string } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
+/**
+ *  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+ *  the viewer's own is taken back.
+ */
+{ type: "react"; comment: string; content?: string; remove?: boolean } | 
+/**  Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread. */
+{ type: "edit_comment"; comment: string; body: string; inline?: boolean } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
 /**  Marks a file of the pull request viewed, or not, on the host. */
 { type: "viewed"; path: string; viewed: boolean } | 
 /**  An issue's `reason` is `completed` or `not planned`. */
@@ -1542,8 +1547,13 @@ export type ForgeAction_Serialize =
 { type: "disable_auto_merge" } | { type: "update_branch" } | { type: "comment"; body: string } | 
 /**  `verdict` is `approve`, `request-changes` or `comment`; `comments` are the line comments drafted on the page. */
 { type: "review"; verdict: string; body: string; comments: ForgeLineComment_Serialize[]; head: string } | { type: "rename"; title: string } | { type: "set_body"; body: string } | { type: "set_base"; base: string } | { type: "add_reviewer"; login: string } | { type: "remove_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "remove_label"; name: string } | 
-/**  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. */
-{ type: "react"; comment: string; content: string } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
+/**
+ *  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+ *  the viewer's own is taken back.
+ */
+{ type: "react"; comment: string; content: string; remove: boolean } | 
+/**  Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread. */
+{ type: "edit_comment"; comment: string; body: string; inline: boolean } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
 /**  Marks a file of the pull request viewed, or not, on the host. */
 { type: "viewed"; path: string; viewed: boolean } | 
 /**  An issue's `reason` is `completed` or `not planned`. */
@@ -1998,6 +2008,11 @@ export type ForgeOutcome_Deserialize = {
 	message: string,
 	/**  The page of what was made: a pull request, an issue, a repository. */
 	url: string,
+	/**
+	 *  A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+	 *  and then its text.
+	 */
+	posted: number,
 };
 
 /**  What an action did. With `confirm` set it did nothing yet: the same call with `confirm.token` does it. */
@@ -2008,6 +2023,11 @@ export type ForgeOutcome_Serialize = {
 	message: string,
 	/**  The page of what was made: a pull request, an issue, a repository. */
 	url: string,
+	/**
+	 *  A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+	 *  and then its text.
+	 */
+	posted: number,
 };
 
 export type ForgePart = {

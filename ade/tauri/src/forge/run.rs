@@ -86,9 +86,11 @@ impl Cli {
 
     /// `program` in `dir`: it cannot prompt, and it ignores the repository of a hook the app was started from.
     pub fn command(&self, program: Program, dir: &Path) -> Command {
+        // On Windows `az` is a batch file, which is found by its whole name only.
+        let name = if cfg!(windows) && program == Program::Az { "az.cmd" } else { program.name() };
         let mut command = match &self.bin {
-            Some(bin) => Command::new(bin.join(program.name())),
-            None => Command::new(program.name()),
+            Some(bin) => Command::new(bin.join(name)),
+            None => Command::new(name),
         };
         if program != Program::Op {
             for key in ade_core::agents::onepassword::private_environment() {
@@ -231,4 +233,20 @@ pub fn git(cli: &Cli, dir: &Path, args: &[&str]) -> Result<String, String> {
 /// `git` in `dir` when it may fail without that being an error: `None` then.
 pub fn git_ok(cli: &Cli, dir: &Path, args: &[&str]) -> Option<String> {
     git(cli, dir, args).ok()
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn az_runs_as_the_batch_file_its_installer_puts_on_the_path() {
+        let bin = tempfile::tempdir().unwrap();
+        std::fs::write(bin.path().join("az.cmd"), "@echo off\r\necho %* > \"%~dp0calls\"\r\necho {\"status\":\"active\"}\r\n").unwrap();
+        let cli = Cli { bin: Some(bin.path().into()), ..Cli::default() };
+        let said = cli.json(Program::Az, bin.path(), &["repos", "pr", "list", "--repository=my api"]).unwrap();
+        assert_eq!(said["status"], "active");
+        let calls = std::fs::read_to_string(bin.path().join("calls")).unwrap();
+        assert!(calls.contains("--repository=my api"), "{calls}");
+    }
 }

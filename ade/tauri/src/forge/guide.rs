@@ -1,7 +1,7 @@
 //! Give review tools only regular files from the exact commit, without Git's checkout hooks,
 //! filters, submodules, links, user changes or project tool configuration.
 use super::{
-    ForgeKind, Place, Stop, ensure_pr_head, pr,
+    ForgeKind, Place, Stop, ensure_pr_head,
     run::{self, Cli, Program},
 };
 use std::{
@@ -108,9 +108,10 @@ fn reviewer(selection: &str) -> Result<Command, String> {
 }
 
 pub(super) fn write(place: &Place, number: u64, seen: Option<&str>) -> Result<Vec<Stop>, String> {
-    let (cli, provider, settings) = place.host()?;
+    let reach = place.reach().map_err(super::Blocked::message)?;
+    let settings = &reach.settings;
     let mut command = reviewer(settings.review_guide_model.trim())?;
-    let (item, patch) = pr::read(&cli, &place.dir, provider, ForgeKind::PullRequests, number)?;
+    let (item, patch) = reach.read(&place.dir, ForgeKind::PullRequests, number)?;
     let head = item["headRefOid"].as_str().unwrap_or_default();
     if seen.is_some_and(|seen| seen != head) {
         return Err("Load new commits before writing the guide.".into());
@@ -120,7 +121,7 @@ pub(super) fn write(place: &Place, number: u64, seen: Option<&str>) -> Result<Ve
     }
     let head = ensure_pr_head(&place.dir, head)?;
     // The host returns metadata and the diff in separate requests. Never mix revisions.
-    let latest = pr::same_head(&cli, &place.dir, provider, number, &head, "write the guide")?;
+    let latest = reach.same_head(&place.dir, number, &head, "write the guide")?;
     if latest["headRefOid"].as_str() != Some(head.as_str()) {
         return Err("The host did not confirm the PR revision.".into());
     }

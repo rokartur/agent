@@ -4,10 +4,13 @@
 //! Jira. Contract: `plans/ade-t3-evidence/forge.md`.
 
 pub(crate) mod agent;
+mod azure;
+mod bitbucket;
 mod confirm;
 mod forgejo;
 mod git;
 mod github_app;
+mod gitlab;
 mod guide;
 mod host;
 pub(crate) mod issue_links;
@@ -16,6 +19,8 @@ mod push_hooks;
 mod run;
 mod settings;
 pub(crate) use settings::remove_onepassword;
+#[cfg(all(test, unix))]
+mod host_tests;
 mod stack;
 #[cfg(all(test, unix))]
 mod tests;
@@ -191,11 +196,21 @@ pub enum ForgeAction {
     RemoveLabel {
         name: String,
     },
-    /// `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`.
+    /// `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+    /// the viewer's own is taken back.
     React {
         comment: String,
         #[serde(default)]
         content: String,
+        #[serde(default)]
+        remove: bool,
+    },
+    /// Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread.
+    EditComment {
+        comment: String,
+        body: String,
+        #[serde(default)]
+        inline: bool,
     },
     Resolve {
         thread: String,
@@ -337,8 +352,7 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
         let reach = place.reach().map_err(Blocked::message)?;
         let linked = meta.links.contains(&(link_kind(kind).to_string(), number))
             && (kind != ForgeKind::Issues || issue_links::saved(&meta, number).is_none_or(|entry| issue_links::matches_remote(entry, &reach.repo)));
-        let (item, patch) =
-            if reach.provider == Provider::Forgejo { (forgejo::item(&reach, &place.dir, kind, number)?, String::new()) } else { pr::read(&reach.cli, &place.dir, reach.provider, kind, number)? };
+        let (item, patch) = reach.read(&place.dir, kind, number)?;
         let Reach { cli, provider, settings, .. } = reach;
         let checks = item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect();
         let breakdown = parts(&item["files"]);
@@ -358,18 +372,13 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
             state: text(&item["state"]),
             provider: provider.id().to_string(),
             term: provider.review_term().to_string(),
-            can: {
-                let mut actions = provider.can();
-                if provider == Provider::Forgejo && kind == ForgeKind::Issues {
-                    actions.extend(["edit", "close", "reopen", "reactions"]);
-                }
-                actions.into_iter().map(String::from).collect()
-            },
+            can: provider.can().into_iter().map(String::from).collect(),
             timeline: pr::timeline(&item),
             viewed: item["viewed"].as_array().into_iter().flatten().map(text).collect(),
-            artifacts: pr::artifacts(&item),
+            // Agent reads the files themselves from GitHub alone.
+            artifacts: if provider == Provider::Github { pr::artifacts(&item) } else { Vec::new() },
             method: settings::merge_method(&settings, &repo),
-            auto_merge: !item["autoMergeRequest"].is_null(),
+            auto_merge: !item["autoMergeRequest"].is_null() || item["isInMergeQueue"] == true,
             watching: watch::states(&place.root).iter().any(|state| state.session == id && state.number == number),
             item,
         })
@@ -382,15 +391,12 @@ pub async fn forge_act(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKi
     let place = place(&store, &ForgeScope::Session(id))?;
     blocking(move || {
         let reach = place.reach().map_err(Blocked::message)?;
-        if reach.provider == Provider::Forgejo && kind == ForgeKind::Issues {
-            return forgejo::edit_issue(&reach, &place.dir, number, action, confirm.as_deref());
-        }
-        let Reach { cli, provider, mut settings, .. } = reach;
         let merged = match &action {
             ForgeAction::Merge { method, .. } => Some(method.clone()),
             _ => None,
         };
-        let outcome = pr::act(pr::Site { cli: &cli, dir: &place.dir, provider, settings: &settings }, kind, number, action, confirm.as_deref())?;
+        let outcome = reach.act(&place.dir, kind, number, action, confirm.as_deref())?;
+        let Reach { cli, mut settings, .. } = reach;
         // The method last used in the repository is what its menu starts on next time.
         if let (true, Some(method), Some(remote)) = (outcome.done, merged, host::remote_of(&cli, &place.dir)) {
             settings.merge_methods.insert(format!("{}/{}", remote.host, remote.slug()).to_lowercase(), method);
@@ -480,7 +486,7 @@ pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<V
                 }
                 let read = host.as_ref().map_err(Clone::clone).and_then(|reach| {
                     let kind = if kind == "pr" { ForgeKind::PullRequests } else { ForgeKind::Issues };
-                    if reach.provider == Provider::Forgejo { forgejo::item(reach, &place.dir, kind, number) } else { pr::link_item(&reach.cli, &place.dir, reach.provider, kind, number) }
+                    reach.link(&place.dir, kind, number)
                 });
                 match read {
                     Ok(item) => {
@@ -861,7 +867,58 @@ impl Blocked {
 
 impl Reach {
     fn list(&self, dir: &Path, kind: ForgeKind, query: &ForgeQuery) -> Result<Vec<Value>, String> {
-        if self.provider == Provider::Forgejo { forgejo::list(self, dir, kind, query) } else { pr::list(&self.cli, dir, self.provider, kind, query) }
+        match self.provider {
+            Provider::Forgejo => forgejo::list(self, dir, kind, query),
+            Provider::Bitbucket => bitbucket::list(self, kind, query),
+            Provider::AzureDevops => azure::list(self, dir, kind, query),
+            provider => pr::list(&self.cli, dir, provider, kind, query),
+        }
+    }
+
+    /// The pull request or issue with everything the page shows, and its unified diff.
+    fn read(&self, dir: &Path, kind: ForgeKind, number: u64) -> Result<(Value, String), String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::page(self, dir, kind, number),
+            Provider::Bitbucket => bitbucket::read(self, kind, number),
+            Provider::AzureDevops => azure::read(self, dir, kind, number),
+            provider => pr::read(&self.cli, dir, provider, kind, number),
+        }
+    }
+
+    /// Its title, state, page and, where the host gives them at once, its checks.
+    fn one(&self, dir: &Path, kind: ForgeKind, number: u64) -> Result<Value, String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::item(self, dir, kind, number),
+            Provider::Bitbucket => bitbucket::one(self, kind, number),
+            Provider::AzureDevops => azure::one(&self.cli, dir, kind, number),
+            provider => pr::list_one(&self.cli, dir, provider, kind, number),
+        }
+    }
+
+    /// `one` with what the thread details card adds.
+    fn link(&self, dir: &Path, kind: ForgeKind, number: u64) -> Result<Value, String> {
+        if self.provider == Provider::Github { pr::link_item(&self.cli, dir, self.provider, kind, number) } else { self.one(dir, kind, number) }
+    }
+
+    /// The pull request with its head now; refused when that is not `seen`, the one that was read.
+    fn same_head(&self, dir: &Path, number: u64, seen: &str, what: &str) -> Result<Value, String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::now(self, dir, number).and_then(|now| pr::unmoved(now, number, seen, what)),
+            Provider::Bitbucket => bitbucket::one(self, ForgeKind::PullRequests, number).and_then(|now| pr::unmoved(now, number, seen, what)),
+            Provider::AzureDevops => azure::same_head(&self.cli, dir, number, seen, what),
+            provider => pr::same_head(&self.cli, dir, provider, number, seen, what),
+        }
+    }
+
+    fn act(&self, dir: &Path, kind: ForgeKind, number: u64, action: ForgeAction, confirm: Option<&str>) -> Result<ForgeOutcome, String> {
+        pr::offered(self.provider, kind, &action)?;
+        match self.provider {
+            Provider::Forgejo if kind == ForgeKind::Issues => forgejo::edit_issue(self, dir, number, action, confirm),
+            Provider::Forgejo => forgejo::act(self, dir, number, action, confirm),
+            Provider::Bitbucket => bitbucket::act(self, dir, number, action, confirm),
+            Provider::AzureDevops => azure::act(&self.cli, dir, number, action, confirm),
+            provider => pr::act(pr::Site { cli: &self.cli, dir, provider, settings: &self.settings }, kind, number, action, confirm),
+        }
     }
 }
 
@@ -927,7 +984,7 @@ fn place_of(store: &Store, scope: &ForgeScope) -> Result<Place, String> {
 /// Fetching the object must not switch the user's checkout or update its tracking refs.
 pub(crate) async fn prepare_pr_head(store: &State<'_, Mutex<Store>>, project: &str, head: String) -> Result<String, String> {
     let dir = place(store, &ForgeScope::Project(project.to_owned()))?.dir;
-    blocking(move || ensure_pr_head(&dir, &head)).await
+    blocking(move || ensure_pr_head(&dir, &head).map_err(|error| format!("{error} No worktree was created."))).await
 }
 
 fn ensure_pr_head(dir: &Path, head: &str) -> Result<String, String> {
@@ -940,7 +997,7 @@ fn ensure_pr_head(dir: &Path, head: &str) -> Result<String, String> {
     let matches = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).as_deref() == Some(wanted.as_str());
     if !matches() {
         cli.text(run::Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", &wanted], run::TRANSFER)
-            .map_err(|error| format!("Could not fetch the pull request commit. No worktree was created. {error}"))?;
+            .map_err(|error| format!("Could not fetch the pull request commit. {error}"))?;
         if !matches() {
             return Err("The pull request commit is unavailable. Reload the pull request.".into());
         }
