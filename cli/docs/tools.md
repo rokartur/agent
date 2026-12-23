@@ -1,6 +1,6 @@
 # Tools
 
-Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `schemas` loads `tools/tools.json`, `run` dispatches by name). MCP tools arrive as `mcp__<server>__<tool>`, plugin tools as `<plugin>__<tool>`.
+Built-in tools are defined in `tools/mod.rs` (`FACTS` holds per-tool facts, `schemas` loads `tools/tools.json`, `run` dispatches by name). MCP tools arrive as `mcp__<server>__<tool>`, plugin tools as `<plugin>__<tool>`.
 
 | Group | Tools | Code |
 |---|---|---|
@@ -16,7 +16,7 @@ Built-in tools are defined in `tools/mod.rs` (`TOOLS` holds per-tool facts, `sch
 | Git | `EnterWorktree`, `ExitWorktree` | `worktree.rs` |
 | Scripts | `Code` | `agent/code.rs` |
 
-See `TOOLS` in `tools/mod.rs` and `tools/tools.json` for the live inventory and schemas. `--tools a,b` (print, json, headless, acp) and `--parent` (subagents) narrow the list; `Agent.only_tools` is the filter.
+See `FACTS` in `tools/mod.rs` and `tools/tools.json` for the live inventory and schemas. `--tools a,b` (print, json, headless, acp) and `--parent` (subagents) narrow the list; `Agent.only_tools` is the filter.
 
 ## WebSearch and WebFetch
 
@@ -120,7 +120,7 @@ After each edit the result carries two kinds of feedback: new diagnostics from a
 
 ## Tool compatibility and Claude Code migration
 
-`agent` shares tool names with Claude Code (`Read`, `Write`, `Edit`, `NotebookEdit`, `Grep`, `Glob`, `LSP`, `Bash`, `TaskOutput`, `TaskStop`, `WebSearch`, `WebFetch`, `Agent`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`), but several schemas, failure modes and runtime gates differ:
+`agent` shares tool names with Claude Code (`Read`, `Write`, `Edit`, `NotebookEdit`, `Grep`, `Glob`, `LSP`, `Bash`, `TaskOutput`, `TaskStop`, `WebSearch`, `WebFetch`, `Agent`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`), but several schemas, failure modes and runtime gates differ. A call with a parameter the tool does not have, such as `Grep`'s `head_limit` or `Agent`'s `subagent_type`, is refused with the parameter's name instead of ignoring it:
 
 | Area | `agent` behavior & inputs | Failure modes / gates | Replay & adapter notes |
 |---|---|---|---|
@@ -128,5 +128,5 @@ After each edit the result carries two kinds of feedback: new diagnostics from a
 | `Edit` / `ReplaceLines` / `InsertLines` | `Edit` accepts exact `old_string`/`new_string` (with optional `replace_all: true`), batched `edits`, or anchor-bounded `replace_from`/`replace_to`. | Rejects non-unique `old_string` (without `replace_all`), missing matches, or retired/unknown anchors when a file changed since the last `Read` (stale edit protection). | Stale edits fail loudly instead of overwriting; transcripts from Claude Code using `old_string`/`new_string` map directly, while `ReplaceLines`/`InsertLines` are `agent`-specific. |
 | `Grep` / `Glob` / `LSP` | `Grep` wraps `rg` (`pattern`, `path`, `glob`, `type`, `-i`, `-A`/`-B`/`-C`, `limit`, `hidden`, `multiline`); `Glob` matches file paths below `path` and lists the newest first; `LSP` queries configured language servers. | `Grep` validates required `pattern` and clamps context/match limits; `LSP` requires a configured language server for the file's extension. | `Grep` output includes 4-letter anchors per matching line. |
 | `Bash`, `TaskOutput`, `TaskStop` | `Bash` runs `sh -c` (or PowerShell/cmd on Windows) with optional `run_in_background: true` (returns `bt-N`), `rtk` rewrite, and `tools/guard.rs` safety refusals. `TaskOutput` polls/blocks (`timeout` ms); `TaskStop` terminates the process group. | Destructive `rm`, blind `sleep`, `sed -i` outside scratch dirs, and chained `gh pr merge` are refused before execution. Background results arrive asynchronously as follow-up messages. | Background task IDs (`bt-N`, `sa-N`) are ephemeral per process; a resumed session does not re-attach to exited background shells. |
-| Plans, questions, todos | `EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`, `Todo`, `Goal`. | Declining an `AskUserQuestion` ends the turn, as in Claude Code. It fails in non-interactive `-p`/`--json`/`--headless` modes (`Agent.interactive == false`); `StartSession`, `Cron*`, `ScheduleWakeup`, `PushNotification`, `Page` have `needs_ui: true` and are hidden in one-shot runs. | `Goal` requires non-empty `evidence` for `complete` and `impossible`. |
+| Plans, questions, todos | `EnterPlanMode`, `ExitPlanMode`, `AskUserQuestion`, `Todo`, `Goal`. | Declining an `AskUserQuestion` ends the turn, as in Claude Code. `-p`/`--json`/`--headless` runs have nobody to answer, so they do not offer it or `EnterPlanMode`, nor the tools with `needs_ui: true`: `StartSession`, `delegate_task`, `RequestHandoff`, `Cron*`, `ScheduleWakeup`, `PushNotification`, `Page`. | `Goal` requires non-empty `evidence` for `complete` and `impossible`. |
 | Web, media, pages, Code Mode | `WebSearch` (native provider search or SearXNG/DDG fallback), `WebFetch` (local fetch of any URL, with or without a WebSearch first), `GetSearchContent`, `Video`, `ImageGenerate`, `Page`, `Code`. | `ImageGenerate` is only offered when an account has an image model; `Code` requires `"code_mode": true` in global `settings.json`; `Page` requires a UI (`needs_ui: true`). | Scripts inside `Code` record only the outer `Code` call and its return value in the session journal, not each inner tool call. |
