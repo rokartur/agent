@@ -4,7 +4,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type RequestListener } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,7 +14,9 @@ import { expect } from "./app";
 
 /** A home for one app under `/tmp/ade-t3-6517-browser2-*`, as the Studio's shared /tmp asks. */
 export function browserHome() {
-  return mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "ade-t3-6517-browser2-"));
+  // Windows gives the 8.3 name of the temporary folder, which only the native call spells out.
+  const root = process.platform === "win32" ? realpathSync.native(tmpdir()) : "/tmp";
+  return mkdtempSync(join(root, "ade-t3-6517-browser2-"));
 }
 
 /** Removes a home once its app quit; CEF's helpers may hold it for a moment. */

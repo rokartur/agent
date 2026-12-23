@@ -1,23 +1,19 @@
 // The files tab's previews, explorer and "Open in" (plans/ade-t3-evidence/file-previews.md, T3-118..121). Every file
-// is synthetic and every editor is a stand-in: ADE_FAKE_EDITORS points at a folder of scripts that log their
+// is synthetic and every editor is a stand-in: ADE_FAKE_EDITORS points at a folder of programs that log their
 // arguments, so nothing real is ever started.
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
 
-/** A stand-in for each of `names` that appends its name and arguments, one per line, to `launches.log`. */
+/** A stand-in for each of `names` that appends its name and arguments, one launch per line, to `launches.log`. */
 function fakeEditors(home: string, names: string[]) {
   const folder = join(home, "fake-editors");
   mkdirSync(folder, { recursive: true });
-  const log = join(home, "launches.log");
-  for (const name of names) {
-    const script = join(folder, name);
-    writeFileSync(
-      script,
-      `#!/bin/sh\nprintf '%s' ${JSON.stringify(name)} >> '${log}'\nfor a in "$@"; do printf ' %s' "$a" >> '${log}'; done\necho >> '${log}'\n`,
-    );
-    chmodSync(script, 0o755);
-  }
+  const log = join(folder, "launches.log");
+  const editor = join(home, process.platform === "win32" ? "editor.exe" : "editor");
+  execFileSync("rustc", ["e2e/fixtures/editor.rs", "-o", editor]);
+  for (const name of names) copyFileSync(editor, join(folder, name));
   return { folder, launches: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []) };
 }
 

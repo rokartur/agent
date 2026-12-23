@@ -5,7 +5,7 @@
 //
 // A link only ever opens a session and fills a draft, so every test also reads what the session was sent: nothing.
 // Repositories are folders of the test's home whose remote is never contacted (git may read local files only, and `gh`
-// is a script), nothing is cloned, and no computer is added: the dialogs that would are answered with the other button,
+// is a stand-in), nothing is cloned, and no computer is added: the dialogs that would are answered with the other button,
 // but for the one test that links two of its own apps on this machine.
 
 import { execFileSync } from "node:child_process";
@@ -374,7 +374,8 @@ test("CHAT-83: a repository link opens its draft in the project that has the rep
   expect(scratch.cwd).not.toBe(widgets);
   expect(await sent(page, scratch.id)).toHaveLength(0);
   expect(await invoke(page, "project_clones"), "no clone was started").toEqual([]);
-  const asked = existsSync(join(home, "gh.log")) ? readFileSync(join(home, "gh.log"), "utf8") : "";
+  const calls = join(home, "bin", "calls");
+  const asked = existsSync(calls) ? readFileSync(calls, "utf8") : "";
   expect(asked).not.toContain("clone");
   await app.quit();
 });
