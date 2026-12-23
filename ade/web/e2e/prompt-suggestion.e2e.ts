@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { input, openSource, prompts, replies, submit } from "./serve-command-fixture";
+import { test as serve } from "./serve-fixture";
 
 // Both adapters use real stdio transports to isolated peers. Record only methods and sample metadata.
 function prepare(driver: "claude" | "codex", version = "0.165.0") {
@@ -136,3 +138,46 @@ for (const driver of ["codex", "claude"] as const) {
     }
   });
 }
+
+serve(
+  "SET-56 an Agent session's own small model suggests the next prompt; Tab takes it and Esc refuses it",
+  async ({ shared }) => {
+    const { page, server } = await openSource(shared);
+    const field = input(page);
+    // The first turn was typed in the terminal, which asks for its own line.
+    const asked = shared.model.suggestionRequests;
+    await expect.poll(() => asked.length).toBe(1);
+    shared.model.replies.push({ text: "Sorted the pears." }, { text: "Weighed the pears." });
+    shared.model.suggestionReplies.push({ text: '"Weigh the sorted pears"\nor not' }, { text: "Pack the pears" });
+    await submit(page, "Sort the pears.");
+    await expect(replies(page).last()).toContainText("Sorted the pears.");
+    await expect(field).toHaveAttribute("placeholder", "Weigh the sorted pears");
+    await expect(field).toHaveValue("");
+    await field.press("Tab");
+    await expect(field).toHaveValue("Weigh the sorted pears");
+    // Taking it sends nothing.
+    await expect(prompts(page)).toHaveCount(2);
+    await field.press("Enter");
+    await expect(replies(page).last()).toContainText("Weighed the pears.");
+    await expect(field).toHaveAttribute("placeholder", "Pack the pears");
+    await field.press("Escape");
+    await expect(field).not.toHaveAttribute("data-suggestion", "");
+    await expect(field).toHaveValue("");
+    expect(asked).toHaveLength(3);
+    expect(JSON.stringify(asked[1]?.messages)).toContain("Sorted the pears.");
+    expect(JSON.stringify(server.history())).not.toContain("Pack the pears");
+  },
+);
+
+serve("SET-56 prompt_suggestions off in Agent's settings asks no model for a suggestion", async ({ shared }) => {
+  const file = join(shared.home, ".agents", "settings.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), prompt_suggestions: false }));
+  const { page, id } = await openSource(shared);
+  shared.model.replies.push({ text: "Sorted the pears." });
+  await submit(page, "Sort the pears.");
+  await expect(replies(page).last()).toContainText("Sorted the pears.");
+  await expect(input(page)).toBeEnabled();
+  expect(await invoke(page, "prompt_suggestion", { id })).toBeNull();
+  await expect(input(page)).not.toHaveAttribute("data-suggestion", "");
+  expect(shared.model.suggestionRequests).toHaveLength(0);
+});

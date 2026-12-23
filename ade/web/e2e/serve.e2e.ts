@@ -1484,6 +1484,51 @@ for (const thinking of [true, false]) {
   });
 }
 
+for (const inline of [true, false]) {
+  test("SET-55: an edit's diff shows under its closed call with inline_diffs=" + inline, async ({ shared }) => {
+    const file = join(shared.home, ".agents", "settings.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), inline_diffs: inline }));
+    const pears = Array.from({ length: 20 }, (_, ix) => `pear ${ix}`).join("\n");
+    writeFileSync(join(shared.cwd, "pears.txt"), "none yet\n");
+    const { page } = await shared.open();
+    await startProject(page, shared.cwd);
+    await shared.attach();
+    shared.model.replies.push(
+      { tool: { id: "read", name: "Read", input: { file_path: "pears.txt" } } },
+      {
+        tool: {
+          id: "edit",
+          name: "Edit",
+          input: { file_path: "pears.txt", old_string: "none yet", new_string: pears },
+        },
+      },
+      { text: "Done." },
+    );
+    await prompt(page, "List the pears.");
+    await chat(page).getByRole("button", { name: "Allow once" }).click();
+    await expect(replies(page)).toHaveText([/Done/]);
+    await chat(page)
+      .getByRole("button", { name: /^Worked for/ })
+      .click();
+    const tools = chat(page).getByRole("button", { name: /^2 tool calls:/ });
+    await expect(tools).toHaveAttribute("aria-expanded", "false");
+    const diff = chat(page).locator("[data-inline-diff]");
+    if (!inline) {
+      await expect(diff).toHaveCount(0);
+      return;
+    }
+    await expect(diff).toContainText("pears.txt");
+    await expect(diff).toContainText("- none yet");
+    await expect(diff).toContainText("+ pear 12");
+    await expect(diff).not.toContainText("+ pear 13");
+    // The rest is in the open call, which shows the diff once.
+    await diff.getByRole("button", { name: /^\+\d+ lines$/ }).click();
+    await expect(diff).toHaveCount(0);
+    await expect(tools).toHaveAttribute("aria-expanded", "true");
+    await expect(chat(page).getByText(/pear 19/)).toHaveCount(1);
+  });
+}
+
 for (const auto of [true, false]) {
   test("KEY-16: selecting a word uses the window clipboard only with copy_on_select=" + auto, async ({ shared }) => {
     const file = join(shared.home, ".agents", "settings.json");

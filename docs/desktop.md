@@ -12,6 +12,10 @@ When you use `/compact`, the shared session shows the summary below the divider.
 
 Expand **Worked for** to see why auto mode allowed or denied a tool call. A completed foreground agent also reports its status, call count, elapsed time and token usage when available.
 
+A finished edit shows its diff under the call. Longer diffs end with **+N lines**, which opens the rest. Set `"inline_diffs": false` in `~/.agents/settings.json` to hide them in the terminal and the window.
+
+After a turn, an empty composer can suggest the next prompt in gray. Press Tab to take it, or type your own. The suggestion comes from the session's small model as a short request of its own. Set `"prompt_suggestions": false` in the same file to stop it.
+
 For work on another computer, see [Remote sessions](remote-sessions.md).
 
 ## Update everything at once
@@ -133,7 +137,7 @@ For GitHub, Agent checks merge queue membership separately from auto-merge. It i
 
 New threads run on Agent or Antigravity. A thread started earlier with another agent still opens. To offer every agent again, set `"providers": {"showAll": true}` in `~/.agents/app/settings.json`.
 
-In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. When one account hits its limit, Agent moves to the next. Antigravity keeps its own list of accounts and does the same.
+In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. A new thread starts on the first account of its provider, or on the one you choose in **Default account for** below the list; that account shows **Used first**. When one account hits its limit, Agent moves to the next. An OpenAI key goes under **OpenAI (Codex models)** to use it for the models of a ChatGPT subscription. Antigravity keeps its own list of accounts and does the same.
 
 The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
 

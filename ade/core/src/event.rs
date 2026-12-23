@@ -483,6 +483,9 @@ pub struct TranscriptPreferences {
     pub expand_tools: bool,
     pub expand_thinking: bool,
     pub copy_on_select: bool,
+    /// Older hosts do not say; their edits stay folded.
+    #[serde(default)]
+    pub inline_diffs: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

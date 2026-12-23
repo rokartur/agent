@@ -376,6 +376,12 @@ impl Attach {
         result.recv().await.map_err(|_| "Connection lost before confirmation. Check the session before trying again.".to_string())?
     }
 
+    /// The next prompt the session's own small model guesses. None while its `prompt_suggestions` setting is off and from
+    /// an older server.
+    pub async fn prompt_suggestion(&self) -> Option<String> {
+        self.control(json!({"method": "prompt_suggestion"})).await.ok()?["suggestion"].as_str().map(String::from)
+    }
+
     fn dispatch(&self, mut control: Value, reply: async_channel::Sender<Result<Value, String>>) -> Result<(), String> {
         let (id, mut writer) = {
             let mut state = self.state.lock().unwrap();

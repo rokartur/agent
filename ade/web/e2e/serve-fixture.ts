@@ -117,6 +117,8 @@ export async function provider() {
   const summaryRequests: ModelRequest[] = [];
   const sideReplies: Reply[] = [];
   const sideRequests: ModelRequest[] = [];
+  const suggestionReplies: Reply[] = [];
+  const suggestionRequests: ModelRequest[] = [];
   // A background agent and its caller may reach the local HTTP server in either order.
   const children = new Map<string, Reply[]>();
   // Check all fields sent to the model, including background title requests. Never retain HTTP headers.
@@ -147,6 +149,10 @@ export async function provider() {
     }
     if (!request.tools?.length && JSON.stringify(request.system ?? "").includes("You review tool calls")) {
       return stream(res, reviewReplies.shift() ?? { error: "Unexpected review request." });
+    }
+    if (!request.tools?.length && JSON.stringify(request.system ?? "").includes("Suggest one short")) {
+      suggestionRequests.push(request);
+      return stream(res, suggestionReplies.shift() ?? { error: "No suggestion scripted." });
     }
     // The title generator does not consume any of the user's scripted turns.
     if (!request.tools?.length) {
@@ -187,6 +193,8 @@ export async function provider() {
     summaryReplies,
     sideRequests,
     sideReplies,
+    suggestionRequests,
+    suggestionReplies,
     pause(reply: Reply) {
       let release!: () => void;
       const wait = new Promise<void>((ready) => (release = ready));

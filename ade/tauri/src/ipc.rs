@@ -1340,6 +1340,7 @@ pub async fn prompt_suggestion(app: AppHandle, id: String) -> Option<String> {
     let agent = live.agent.lock().unwrap().clone()?;
     let text = match &*agent {
         Agent::Codex(codex) => codex.prompt_suggestion().await?,
+        Agent::Attach(session) => session.prompt_suggestion().await?,
         Agent::Acp(acp) => {
             let receiver = acp.take_suggestion()?;
             tauri::async_runtime::spawn_blocking(move || receiver.recv_timeout(std::time::Duration::from_secs(12)).ok()).await.ok()??

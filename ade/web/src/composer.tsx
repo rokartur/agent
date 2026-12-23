@@ -507,7 +507,7 @@ export function Composer({
     await warmSession(id);
   };
   const [text, setText] = useState(draft);
-  const prediction = usePromptSuggestion(id, text);
+  const prediction = usePromptSuggestion(id, text, working);
   const sideQuestion = useServeSideQuestion(id, setText, report);
   const dictation = useRef<DictationHandle>(null);
   // A question answered in writing lends a place in its footer to the pickers and voice input. The form calls this
@@ -1022,7 +1022,7 @@ export function Composer({
           message,
           attached.map((file) => file.result as string),
         );
-        if (!served && !privateSession && reason === "end_turn" && active.current) predict(message);
+        if (!privateSession && reason === "end_turn" && active.current) predict(message);
         // Only a prompt the user sent counts, and a private session (`--no-session`) leaves no trace of it.
         if (!agent.includes("--no-session")) void recordPromptSent().catch(() => undefined);
       }

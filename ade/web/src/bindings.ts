@@ -1272,7 +1272,7 @@ tool?: Value } |
 /**  The answer to a Permission or Question with the same `request`; Null when it was cancelled. */
 { type: "answered"; request?: Value; answer?: Value } | { type: "usage"; used?: number; size?: number; 
 /**  The session's cost so far in dollars, when the agent prices its requests. */
-cost?: number | null } | { type: "commands"; commands?: Command_Deserialize[]; transcript?: TranscriptPreferences | null } | 
+cost?: number | null } | { type: "commands"; commands?: Command_Deserialize[]; transcript?: TranscriptPreferences_Deserialize | null } | 
 /**
  *  The account's usage limits, where the protocol reports them: Codex's `account/rateLimits/updated`, Claude Code's
  *  `_claude/rateLimit` in `usage_update`.
@@ -1387,7 +1387,7 @@ tool: Value } |
 /**  The answer to a Permission or Question with the same `request`; Null when it was cancelled. */
 { type: "answered"; request: Value; answer: Value } | { type: "usage"; used: number; size: number; 
 /**  The session's cost so far in dollars, when the agent prices its requests. */
-cost: number | null } | { type: "commands"; commands: Command_Serialize[]; transcript: TranscriptPreferences | null } | 
+cost: number | null } | { type: "commands"; commands: Command_Serialize[]; transcript: TranscriptPreferences_Serialize | null } | 
 /**
  *  The account's usage limits, where the protocol reports them: Codex's `account/rateLimits/updated`, Claude Code's
  *  `_claude/rateLimit` in `usage_update`.
@@ -5517,11 +5517,26 @@ export type ToolSettingsView_Serialize = {
 export type Transcript = Transcript_Serialize | Transcript_Deserialize;
 
 /**  Only display preferences from Agent's control snapshot. Older hosts omit the entire snapshot. */
-export type TranscriptPreferences = {
+export type TranscriptPreferences = TranscriptPreferences_Serialize | TranscriptPreferences_Deserialize;
+
+/**  Only display preferences from Agent's control snapshot. Older hosts omit the entire snapshot. */
+export type TranscriptPreferences_Deserialize = {
 	scroll_lines: number,
 	expand_tools: boolean,
 	expand_thinking: boolean,
 	copy_on_select: boolean,
+	/**  Older hosts do not say; their edits stay folded. */
+	inline_diffs?: boolean,
+};
+
+/**  Only display preferences from Agent's control snapshot. Older hosts omit the entire snapshot. */
+export type TranscriptPreferences_Serialize = {
+	scroll_lines: number,
+	expand_tools: boolean,
+	expand_thinking: boolean,
+	copy_on_select: boolean,
+	/**  Older hosts do not say; their edits stay folded. */
+	inline_diffs: boolean,
 };
 
 export type Transcript_Deserialize = {

@@ -56,6 +56,8 @@ import {
   type Row,
   type Thread,
   type TurnEnd,
+  diffLines,
+  outputDiff,
 } from "./thread";
 import { clickTarget, linkMenu, webUrl } from "./transcript-links";
 import { TranscriptMarkdown, type MarkdownOptions } from "./transcript-markdown";
@@ -107,6 +109,8 @@ export type { Citation, ForkRequest, TranscriptSettings } from "./transcript-mod
 const FOLD_AFTER = 12;
 const FOLDED_LINES = 8;
 const OUTPUT_TAIL = 40;
+/** The lines the terminal shows of an edit's diff under its closed call. */
+const INLINE_DIFF_LINES = 14;
 /** From the end, within which the list keeps following new output. */
 const FOLLOW_SLACK = 32;
 /** T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET: a prompt just sent stays this far below the top while its turn runs. */
@@ -800,6 +804,7 @@ export function ThreadView(props: Props) {
                       markdown={markdown}
                       openKeys={keysOf(open, row.id)}
                       expanded={expandedByDefault(row)}
+                      inlineDiffs={props.hostPreferences?.inline_diffs ?? false}
                       toggle={toggle}
                       folded={folded.has(row.id)}
                       onFold={toolCalls === "zen" || bareHead(rows, at, final) ? undefined : fold}
@@ -1284,6 +1289,7 @@ type RowProps = Pick<Props, "allowLocalImages" | "cwd" | "session" | "openBrowse
   streamingMode: StreamingMode;
   markdown: MarkdownOptions;
   expanded: boolean;
+  inlineDiffs: boolean;
   openKeys: string;
   questionPending: boolean;
   toggle: (key: string) => void;
@@ -1344,6 +1350,7 @@ const RowView = memo(function RowView({
   streamingMode,
   markdown,
   expanded,
+  inlineDiffs,
   openKeys,
   questionPending,
   toggle,
@@ -1413,6 +1420,7 @@ const RowView = memo(function RowView({
               calls={row.calls.filter((call) => !shellResult(call))}
               isOpen={isOpen}
               flip={flip}
+              inlineDiffs={inlineDiffs}
               onOpenDiff={onOpenDiff}
             />
           )}
@@ -1854,11 +1862,13 @@ function ToolsRow({
   calls,
   isOpen,
   flip,
+  inlineDiffs,
   onOpenDiff,
 }: {
   calls: Call[];
   isOpen: (part?: number) => boolean;
   flip: (part?: number) => void;
+  inlineDiffs: boolean;
   onOpenDiff?: (path: string, change: Diff) => void;
 }) {
   const failed = calls.filter((call) => call.status === "failed").length;
@@ -1866,6 +1876,19 @@ function ToolsRow({
   const now = useSecond(running);
   const last = calls[calls.length - 1];
   const count = calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`;
+  const inlineDiff = (call: Call, ix: number) =>
+    inlineDiffs &&
+    call.status === "completed" && (
+      <InlineDiffs
+        key={call.id}
+        call={call}
+        onOpenDiff={onOpenDiff}
+        onMore={() => {
+          if (!isOpen()) flip();
+          if (!isOpen(ix)) flip(ix);
+        }}
+      />
+    );
   const summary = failed > 0 ? `${count}, ${failed} failed: ${last.title}` : `${count}: ${last.title}`;
   return (
     <div className="flex flex-col gap-1">
@@ -1880,6 +1903,7 @@ function ToolsRow({
       {!isOpen() &&
         running &&
         calls.filter(isRunning).map((call) => <ToolProgress key={call.id} call={call} now={now} />)}
+      {!isOpen() && calls.map(inlineDiff)}
       {isOpen() &&
         calls.map((call, ix) => (
           <div
@@ -1899,11 +1923,66 @@ function ToolsRow({
               onClick={() => flip(ix)}
             />
             {isRunning(call) && <ToolProgress call={call} now={now} />}
-            {isOpen(ix) && <CallDetail call={call} onOpenDiff={onOpenDiff} />}
+            {isOpen(ix) ? <CallDetail call={call} onOpenDiff={onOpenDiff} /> : inlineDiff(call, ix)}
           </div>
         ))}
     </div>
   );
+}
+
+/** What a finished edit changed, under its closed call, as the terminal shows it with `inline_diffs`. */
+function InlineDiffs({
+  call,
+  onOpenDiff,
+  onMore,
+}: {
+  call: Call;
+  onOpenDiff?: (path: string, change: Diff) => void;
+  onMore: () => void;
+}) {
+  const recorded = call.content
+    .filter(isDiff)
+    .filter((diff) => diffLines(diff.oldText ?? "", diff.newText ?? "").length);
+  const diffs = recorded.length > 0 ? recorded.map((diff) => ({ diff, lines: undefined })) : editOutput(call);
+  if (diffs.length === 0) return null;
+  return (
+    <div data-inline-diff={call.id} className="flex flex-col gap-1 ps-5">
+      {diffs.map(({ diff, lines }, ix) => (
+        <DiffPreview
+          key={ix}
+          diff={diff}
+          lines={lines}
+          onOpen={onOpenDiff && diff.path ? () => onOpenDiff(diff.path!, diff) : undefined}
+          limit={INLINE_DIFF_LINES}
+          onMore={onMore}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** The diff in the answer of an edit in Agent's CLI, whose window gets no copy of the file. */
+function editOutput(call: Call) {
+  if (call.kind !== "edit") return [];
+  const lines = outputDiff(contentText(call));
+  const side = (left: string) => lines.flatMap(([mark, line]) => (mark === left ? [] : [line])).join("\n");
+  const path = (call.input as { file_path?: unknown } | null)?.file_path;
+  const diff: Diff = {
+    type: "diff",
+    path: typeof path === "string" ? path : undefined,
+    oldText: side("+"),
+    newText: side("-"),
+  };
+  return lines.length > 0 ? [{ diff, lines }] : [];
+}
+
+function contentText(call: Call) {
+  return call.content
+    .map((item) => {
+      const block = item as { type?: string; content?: { text?: string } };
+      return block.type === "content" ? (block.content?.text ?? "") : "";
+    })
+    .join("");
 }
 
 function kindIcon(kind: string): IconName {
@@ -1952,12 +2031,7 @@ function Disclosure({
 /** A call's command or input, its diffs, the last lines of its output and its exit code. A record Rust cut to fit
  * (mechanic 4) says so. */
 function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: string, change: Diff) => void }) {
-  const output = call.content
-    .map((item) => {
-      const block = item as { type?: string; content?: { text?: string } };
-      return block.type === "content" ? (block.content?.text ?? "") : "";
-    })
-    .join("");
+  const output = contentText(call);
   const lines = output.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   const tail = lines.slice(-OUTPUT_TAIL).join("\n");

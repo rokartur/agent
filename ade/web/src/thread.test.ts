@@ -11,6 +11,7 @@ import {
   foldLive,
   mentions,
   openRequest,
+  outputDiff,
   promptComments,
   singleChoice,
   storedThread,
@@ -374,6 +375,18 @@ test("a diff preview keeps the changed lines and two around them", () => {
     [" ", "6"],
   ]);
   expect(diffLines(old, old)).toEqual([]);
+});
+
+test("an edit's output is a diff only when every row has a mark and an anchor", () => {
+  const output = " ...\n aBcD│2\n-eFgH│3\n+iJkL│three\n ...\n\n[1 error in pears.ts]\n- fix it";
+  expect(outputDiff(output)).toEqual([
+    [" ", "..."],
+    [" ", "2"],
+    ["-", "3"],
+    ["+", "three"],
+    [" ", "..."],
+  ]);
+  for (const other of ["", "- one\n- two", " aBcD│2", "+aBcD│2\nWrote 1 line"]) expect(outputDiff(other)).toEqual([]);
 });
 
 test("mentions are files, skills and session links", () => {
