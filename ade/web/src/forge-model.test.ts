@@ -204,7 +204,13 @@ describe("a pull request", () => {
     };
     expect(
       lineComments([draft, { ...draft, id: "guide-0" }, { ...draft, id: "b", side: "new" as const, text: " " }]),
-    ).toEqual([{ path: "src/a.rs", line: 4, side: "old", body: "Why?" }]);
+    ).toEqual([{ path: "src/a.rs", line: 4, start_line: 2, side: "old", body: "Why?" }]);
+    // One line has no range, and neither has a range that starts on the other side.
+    const plain = [
+      { ...draft, lines: { start: 4, end: 4 } },
+      { ...draft, startSide: "new" as const },
+    ];
+    for (const comment of lineComments(plain)) expect(comment).not.toHaveProperty("start_line");
   });
 
   test("an HTML artifact previews in a sandbox that reaches no network, and its source is escaped", () => {

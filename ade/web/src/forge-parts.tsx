@@ -8,7 +8,7 @@ import type { ForgeConfirm } from "./forge-ipc";
 import { isWeb } from "./forge-model";
 import { openLink } from "./ipc";
 
-type Asked = { done: boolean; confirm: ForgeConfirm | null; message: string };
+type Asked = { done: boolean; confirm: ForgeConfirm | null; message: string; posted?: number };
 type Call<T extends Asked> = (token?: string) => Promise<T>;
 
 export type Confirmed = {
@@ -43,7 +43,9 @@ export function useConfirmed(): Confirmed {
       } else {
         pending.current = null;
         setAsk(null);
-        setMessage(outcome.message);
+        // What the host took only in part is still to be finished, so it reads as the failure it is.
+        if (outcome.posted) setError(outcome.message);
+        else setMessage(outcome.message);
         await waiting.after?.(outcome);
       }
     } catch (failure) {
@@ -114,7 +116,10 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
   );
 }
 
-/** A field whose text goes through `send` on its button; it empties after unless it started with `initial`. */
+/**
+ * A field whose text goes through `send` on its button. It empties once `send` says it was taken, unless it started
+ * with `initial`; a send that failed leaves the text to try again.
+ */
 export function Field({
   label,
   initial = "",
@@ -126,7 +131,7 @@ export function Field({
   initial?: string;
   action: string;
   busy: boolean;
-  send: (text: string) => void | Promise<void>;
+  send: (text: string, taken: () => void) => void | Promise<void>;
 }) {
   const [text, setText] = useState(initial);
   useEffect(() => setText(initial), [initial]);
@@ -137,8 +142,10 @@ export function Field({
         variant="secondary"
         disabled={busy || !text.trim()}
         onClick={() => {
-          if (!initial) setText("");
-          void send(text.trim());
+          const sent = text;
+          void send(text.trim(), () => {
+            if (!initial) setText((now) => (now === sent ? "" : now));
+          });
         }}
       >
         {action}

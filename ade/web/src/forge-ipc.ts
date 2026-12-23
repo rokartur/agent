@@ -18,7 +18,14 @@ export type Provider =
 
 export type ForgeConfirm = { token: string; title: string; detail: string };
 /** With `confirm` set nothing was done yet: the same call with `confirm.token` does it. */
-export type ForgeOutcome = { done: boolean; confirm: ForgeConfirm | null; message: string; url: string };
+export type ForgeOutcome = {
+  done: boolean;
+  confirm: ForgeConfirm | null;
+  message: string;
+  url: string;
+  /** A review the host took in part, with `done` unset: how many of its parts, line comments first and then its text. */
+  posted: number;
+};
 
 export type ForgeRow = {
   number: number;
@@ -64,7 +71,7 @@ export type ForgeItem = {
   watching: boolean;
 };
 
-export type ForgeLineComment = { path: string; line: number; side: string; body: string };
+export type ForgeLineComment = { path: string; line: number; start_line?: number; side: string; body: string };
 
 export type ForgeAction =
   | { type: "merge"; method: string; auto: boolean; head?: string }
@@ -79,7 +86,8 @@ export type ForgeAction =
   | { type: "remove_reviewer"; login: string }
   | { type: "add_label"; name: string }
   | { type: "remove_label"; name: string }
-  | { type: "react"; comment: string; content?: string }
+  | { type: "react"; comment: string; content?: string; remove?: boolean }
+  | { type: "edit_comment"; comment: string; body: string; inline?: boolean }
   | { type: "resolve"; thread: string }
   | { type: "unresolve"; thread: string }
   | { type: "reply"; thread: string; body: string }

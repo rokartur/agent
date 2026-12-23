@@ -154,7 +154,14 @@ export function checksSummary(checks: ForgeCheck[]) {
 export function lineComments(drafts: DiffComment[]): ForgeLineComment[] {
   return drafts
     .filter((draft) => !draft.id.startsWith("guide-") && draft.text.trim())
-    .map((draft) => ({ path: draft.path, line: draft.lines.end, side: draft.side, body: draft.text.trim() }));
+    .map((draft) => ({
+      path: draft.path,
+      line: draft.lines.end,
+      // A range that starts on the other side has no number on this one.
+      ...(draft.lines.start < draft.lines.end && draft.startSide === draft.side && { start_line: draft.lines.start }),
+      side: draft.side,
+      body: draft.text.trim(),
+    }));
 }
 
 const ARTIFACT_POLICY = [

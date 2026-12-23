@@ -31,15 +31,17 @@ import {
   type ForgeAction,
   type ForgeItem,
   type ForgeKind,
+  type ForgeOutcome,
   type ForgeRow,
   type ForgeSettings,
   type ForgeStackOutcome,
   type Stop,
 } from "./forge-ipc";
+import { useReviewDraft, type ReviewDraft } from "./forge-drafts";
 import { artifactDocument, checksSummary, isWeb, lineComments } from "./forge-model";
 import { Body, ConfirmBar, Field, KindTab, useConfirmed, type Confirmed } from "./forge-parts";
 import { notStarted, toggleWatch, useForgeWatches } from "./forge-watch";
-import { openLink } from "./ipc";
+import { openLink, type SessionInfo } from "./ipc";
 
 // The fields of the host's JSON the page reads; a host leaves out what a repository lacks.
 type Login = { login?: string };
@@ -47,14 +49,16 @@ type GhComment = {
   id?: string;
   author?: Login;
   body?: string;
-  reactionGroups?: { content: string; users?: { totalCount: number } }[];
+  reactionGroups?: { content: string; users?: { totalCount: number }; viewerHasReacted?: boolean }[] | null;
+  /** Only `false` says the viewer may not edit it: a host that does not tell refuses the edit itself. */
+  viewerCanUpdate?: boolean | null;
 };
 type GhThread = {
   id: string;
   isResolved: boolean;
   path: string;
   line: number | null;
-  comments?: { nodes?: { author?: Login; body: string }[] };
+  comments?: { nodes?: GhComment[] };
 };
 type GhItem = {
   number: number;
@@ -73,6 +77,9 @@ type GhItem = {
   threads?: GhThread[] | null;
   changedSinceViewed?: string[];
   files?: { path: string }[];
+  /** Why the comments or the diff are missing, when the rest was read. */
+  commentsError?: string;
+  patchError?: string;
 };
 
 export type PullRequestRef = {
@@ -83,19 +90,20 @@ export type PullRequestRef = {
   head: string;
   base: string;
 };
-type Act = (action: ForgeAction) => Promise<void>;
+/** Does `action`; `taken` runs once the host took it, in whole or in part, never when it failed or was not confirmed. */
+type Act = (action: ForgeAction, taken?: (outcome: ForgeOutcome) => void) => Promise<void>;
 type Tab = "summary" | "timeline" | "code" | "artifacts" | "guide";
 /** A host that names no state means an open one. */
 const isClosed = (shown: ForgeItem) => shown.state === "MERGED" || shown.state === "CLOSED";
-const REACTIONS: [content: string, shown: string][] = [
-  ["+1", "+1"],
-  ["-1", "-1"],
-  ["laugh", "Laugh"],
-  ["hooray", "Hooray"],
-  ["confused", "Confused"],
-  ["heart", "Heart"],
-  ["rocket", "Rocket"],
-  ["eyes", "Eyes"],
+const REACTIONS: [content: string, shown: string, group: string][] = [
+  ["+1", "+1", "THUMBS_UP"],
+  ["-1", "-1", "THUMBS_DOWN"],
+  ["laugh", "Laugh", "LAUGH"],
+  ["hooray", "Hooray", "HOORAY"],
+  ["confused", "Confused", "CONFUSED"],
+  ["heart", "Heart", "HEART"],
+  ["rocket", "Rocket", "ROCKET"],
+  ["eyes", "Eyes", "EYES"],
 ];
 
 export function Detail({
@@ -125,7 +133,9 @@ export function Detail({
   const client = useQueryClient();
   const [tab, setTab] = useState<Tab>("summary");
   const [shown, setShown] = useState<ForgeItem>();
-  const [drafts, setDrafts] = useState<DiffComment[]>([]);
+  const owner = client.getQueryData<SessionInfo[]>(["sessions"])?.find((row) => row.id === session);
+  const kept = owner !== undefined && !owner.private;
+  const review = useReviewDraft((shown?.item as GhItem | undefined)?.url || `${session}#${number}`, kept);
   const [tour, setTour] = useState<{ head: string; stops: Stop[] }>();
   const guide = tour?.stops ?? [];
   const [stop, setStop] = useState(0);
@@ -141,10 +151,16 @@ export function Detail({
       client.invalidateQueries({ queryKey: ["forge", session] }),
       client.invalidateQueries({ queryKey: ["forge-links", session] }),
     ]);
-  const act: Act = (action) =>
+  const act: Act = (action, taken) =>
     state.run(
-      (token) => forgeAct(session, kind, number, action, token),
-      async () => {
+      (token) =>
+        forgeAct(session, kind, number, action, token).catch((error: unknown) => {
+          // A refusal may be news, as a push that came in meanwhile: read it now, so "Load new commits" is there.
+          void client.invalidateQueries({ queryKey: key });
+          throw error;
+        }),
+      async (outcome) => {
+        if (outcome.done || outcome.posted > 0) taken?.(outcome);
         await refresh();
       },
     );
@@ -191,6 +207,7 @@ export function Detail({
         ? { label: "Ready for review", onSelect: () => void act({ type: "ready" }) }
         : { label: "Convert to draft", onSelect: () => void act({ type: "draft" }) }),
     kind === "pull_requests" &&
+      !closed &&
       shown.auto_merge &&
       can("auto_merge") && { label: "Remove from queue", onSelect: () => void act({ type: "disable_auto_merge" }) },
     kind === "pull_requests" &&
@@ -215,6 +232,7 @@ export function Detail({
     shown.state === "CLOSED" && can("reopen") && { label: "Reopen", onSelect: () => void act({ type: "reopen" }) },
     kind === "pull_requests" &&
       closed &&
+      !fields.isCrossRepository &&
       can("delete_branch") && { label: "Delete branch", onSelect: () => void act({ type: "delete_branch" }) },
     kind === "pull_requests" &&
       shown.state === "MERGED" &&
@@ -294,12 +312,17 @@ export function Detail({
             initial={fields.title ?? ""}
             action="Rename"
             busy={state.busy}
-            send={(title) => act({ type: "rename", title })}
+            send={(title, taken) => act({ type: "rename", title }, taken)}
           />
           <BodyEditor session={session} text={fields.body ?? ""} busy={state.busy} act={act} />
           <Labels labels={fields.labels ?? []} busy={state.busy} act={act} />
-          <Comments shown={shown} busy={state.busy} act={act} />
-          <Field label="Comment" action="Comment" busy={state.busy} send={(body) => act({ type: "comment", body })} />
+          <Comments session={session} shown={shown} busy={state.busy} act={act} />
+          <Field
+            label="Comment"
+            action="Comment"
+            busy={state.busy}
+            send={(body, taken) => act({ type: "comment", body }, taken)}
+          />
         </div>
       ) : (
         <>
@@ -328,17 +351,33 @@ export function Detail({
           {tab === "timeline" && (
             <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
               <Timeline shown={shown} />
-              <Comments shown={shown} busy={state.busy} act={act} />
-              <Threads shown={shown} busy={state.busy} act={act} />
-              <ReviewForm
-                busy={state.busy}
-                drafts={drafts}
-                send={async (action) => {
-                  await act(action);
-                  if (action.type === "review") setDrafts([]);
-                }}
-                head={shown.head}
-              />
+              {fields.commentsError && (
+                <p role="alert" className="text-sm whitespace-pre-wrap text-danger">
+                  {fields.commentsError}
+                </p>
+              )}
+              <Comments session={session} shown={shown} busy={state.busy} act={act} />
+              <Threads session={session} shown={shown} busy={state.busy} act={act} />
+              {can("comment") ? (
+                <ReviewForm
+                  busy={state.busy}
+                  draft={review.draft}
+                  change={review.change}
+                  send={(action, sent) =>
+                    act(action, (outcome) => review.sent(sent, outcome.done ? undefined : outcome.posted))
+                  }
+                  head={shown.head}
+                />
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-sm text-secondary">
+                  <span className="flex-1">Comments and reviews here are written on the host.</span>
+                  {isWeb(url) && (
+                    <Button variant="secondary" onClick={() => void openLink(session, url)}>
+                      Comment on the host
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
           {tab === "code" && (
@@ -346,8 +385,8 @@ export function Detail({
               session={session}
               number={number}
               shown={shown}
-              drafts={drafts}
-              setDrafts={setDrafts}
+              drafts={review.draft.comments}
+              setDrafts={(comments) => review.change({ comments })}
               guide={tour?.head === shown.head ? guide : []}
               setGuide={setGuide}
               at={stop}
@@ -397,14 +436,16 @@ function Summary({
   const pr = shown.item as GhItem;
   const number = pr.number;
   const busy = state.busy;
+  const can = (what: string) => shown.can.includes(what);
   const canMerge = shown.blocked === null && !isClosed(shown);
   const stack = rows.find((row) => row.number === number)?.stack ?? [number];
   const merge = (method: string, auto: boolean) => () => void act({ type: "merge", method, auto, head: shown.head });
-  const methods: [method: string, label: string][] = [
-    ["squash", "Squash and merge"],
-    ["merge", "Create a merge commit"],
-    ["rebase", "Rebase and merge"],
+  const known: [method: string, label: string, needs: string][] = [
+    ["squash", "Squash and merge", "squash"],
+    ["merge", "Create a merge commit", "merge_commit"],
+    ["rebase", "Rebase and merge", "rebase"],
   ];
+  const methods = known.filter(([, , needs]) => can(needs));
   // The method last used here, or the one Settings name, leads the menu.
   methods.sort((a, b) => Number(b[0] === shown.method) - Number(a[0] === shown.method));
   return (
@@ -417,15 +458,17 @@ function Summary({
         initial={pr.title ?? ""}
         action="Rename"
         busy={busy}
-        send={(title) => act({ type: "rename", title })}
+        send={(title, taken) => act({ type: "rename", title }, taken)}
       />
-      <Field
-        label="Base branch"
-        initial={pr.baseRefName ?? ""}
-        action="Change base"
-        busy={busy}
-        send={(base) => act({ type: "set_base", base })}
-      />
+      {can("base") && (
+        <Field
+          label="Base branch"
+          initial={pr.baseRefName ?? ""}
+          action="Change base"
+          busy={busy}
+          send={(base, taken) => act({ type: "set_base", base }, taken)}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {stack.length > 1 && (
           <StackMenu session={session} number={number} stack={stack} rows={rows} open={open} refresh={refresh} />
@@ -440,17 +483,25 @@ function Summary({
                 disabled: busy || !canMerge,
                 onSelect: merge(method, false),
               })),
-              {
-                label: "Update branch",
-                disabled: busy,
-                separatorBefore: true,
-                onSelect: () => void act({ type: "update_branch" }),
-              },
-              {
-                label: "Merge when ready (auto-merge)",
-                disabled: busy || canMerge || isClosed(shown) || !shown.can.includes("auto_merge"),
-                onSelect: merge(shown.method || "squash", true),
-              },
+              ...(can("update_branch")
+                ? [
+                    {
+                      label: "Update branch",
+                      disabled: busy || isClosed(shown),
+                      separatorBefore: true,
+                      onSelect: () => void act({ type: "update_branch" }),
+                    },
+                  ]
+                : []),
+              ...(can("auto_merge")
+                ? [
+                    {
+                      label: "Merge when ready (auto-merge)",
+                      disabled: busy || canMerge || isClosed(shown) || shown.auto_merge,
+                      onSelect: merge(methods[0]?.[0] ?? "squash", true),
+                    },
+                  ]
+                : []),
             ]}
           />
         </DropdownMenuRoot>
@@ -459,7 +510,9 @@ function Summary({
         {shown.state === "MERGED"
           ? "Merged."
           : shown.state === "CLOSED"
-            ? "Closed without merging."
+            ? shown.provider === "bitbucket"
+              ? "Closed without merging. Bitbucket does not reopen a declined pull request: open a new one from the same branch."
+              : "Closed without merging."
             : (shown.blocked ?? "Ready to merge.")}
       </p>
       <ul aria-label="Changes" className="flex flex-wrap gap-2">
@@ -478,10 +531,17 @@ function Summary({
         none="none requested"
         names={(pr.reviewRequests ?? []).map((reviewer) => reviewer.login ?? "").filter(Boolean)}
         busy={busy}
-        remove={(login) => act({ type: "remove_reviewer", login })}
+        remove={can("reviewers") ? (login) => act({ type: "remove_reviewer", login }) : undefined}
       />
-      <Field label="Reviewer" action="Add" busy={busy} send={(login) => act({ type: "add_reviewer", login })} />
-      <Labels labels={pr.labels ?? []} busy={busy} act={act} />
+      {can("reviewers") && (
+        <Field
+          label="Reviewer"
+          action="Add"
+          busy={busy}
+          send={(login, taken) => act({ type: "add_reviewer", login }, taken)}
+        />
+      )}
+      <Labels labels={pr.labels ?? []} busy={busy} act={can("labels") ? act : undefined} />
       <BodyEditor session={session} text={pr.body ?? ""} busy={busy} act={act} />
     </div>
   );
@@ -498,7 +558,8 @@ function Removable({
   none: string;
   names: string[];
   busy: boolean;
-  remove: (name: string) => void | Promise<void>;
+  /** Left out where the host does not change them. */
+  remove?: (name: string) => void | Promise<void>;
 }) {
   return (
     <p className="flex flex-wrap items-center gap-1 text-xs text-secondary">
@@ -506,16 +567,18 @@ function Removable({
       {names.map((name) => (
         <span key={name} className="flex items-center gap-1 rounded-md border border-border px-1">
           {name}
-          <button aria-label={`Remove ${name}`} disabled={busy} onClick={() => void remove(name)}>
-            ×
-          </button>
+          {remove && (
+            <button aria-label={`Remove ${name}`} disabled={busy} onClick={() => void remove(name)}>
+              ×
+            </button>
+          )}
         </span>
       ))}
     </p>
   );
 }
 
-function Labels({ labels, busy, act }: { labels: { name: string }[]; busy: boolean; act: Act }) {
+function Labels({ labels, busy, act }: { labels: { name: string }[]; busy: boolean; act?: Act }) {
   return (
     <>
       <Removable
@@ -523,9 +586,11 @@ function Labels({ labels, busy, act }: { labels: { name: string }[]; busy: boole
         none="none"
         names={labels.map((label) => label.name)}
         busy={busy}
-        remove={(name) => act({ type: "remove_label", name })}
+        remove={act && ((name) => act({ type: "remove_label", name }))}
       />
-      <Field label="Label" action="Add" busy={busy} send={(name) => act({ type: "add_label", name })} />
+      {act && (
+        <Field label="Label" action="Add" busy={busy} send={(name, taken) => act({ type: "add_label", name }, taken)} />
+      )}
     </>
   );
 }
@@ -560,10 +625,7 @@ function BodyEditor({ session, text, busy, act }: { session: string; text: strin
         <Button
           variant="secondary"
           disabled={busy}
-          onClick={() => {
-            setEditing(false);
-            void act({ type: "set_body", body: draft });
-          }}
+          onClick={() => void act({ type: "set_body", body: draft }, () => setEditing(false))}
         >
           Save description
         </Button>
@@ -734,54 +796,124 @@ function Timeline({ shown }: { shown: ForgeItem }) {
   );
 }
 
-function Comments({ shown, busy, act }: { shown: ForgeItem; busy: boolean; act: Act }) {
+type Talk = { session: string; shown: ForgeItem; busy: boolean; act: Act };
+
+function Comments({ session, shown, busy, act }: Talk) {
   const comments = (shown.item as GhItem).comments ?? [];
-  const reacts = shown.can.includes("reactions");
   return (
     <ul aria-label="Comments" className="flex flex-col gap-2">
-      {comments.map((comment, at) => {
-        const reactions = (comment.reactionGroups ?? [])
-          .map((group) => `${group.content} ${group.users?.totalCount ?? 0}`)
-          .join("  ");
-        return (
-          <li key={comment.id ?? at} className="flex flex-col gap-1 rounded-md border border-border p-2">
-            <span className="text-xs text-secondary">{comment.author?.login}</span>
+      {comments.map((comment, at) => (
+        <li key={comment.id ?? at} className="flex flex-col gap-1 rounded-md border border-border p-2">
+          <span className="text-xs text-secondary">{comment.author?.login}</span>
+          <Comment session={session} comment={comment} shown={shown} busy={busy} act={act}>
             <p className="text-sm whitespace-pre-wrap">{comment.body}</p>
-            {reacts && (
-              <span className="flex items-center gap-2 text-xs text-secondary">
-                {reactions}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy || !comment.id}
-                  onClick={() => void act({ type: "react", comment: comment.id! })}
-                >
-                  +1
-                </Button>
-                <select
-                  aria-label="React"
-                  value=""
-                  disabled={busy || !comment.id}
-                  onChange={(event) => void act({ type: "react", comment: comment.id!, content: event.target.value })}
-                >
-                  <option value="">React…</option>
-                  {REACTIONS.map(([content, label]) => (
-                    <option key={content} value={content}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </span>
-            )}
-          </li>
-        );
-      })}
+          </Comment>
+        </li>
+      ))}
     </ul>
   );
 }
 
-function Threads({ shown, busy, act }: { shown: ForgeItem; busy: boolean; act: Act }) {
+/** A comment's text (`children`) with its reactions and its editor; a host that takes no edits is a click away. */
+function Comment({
+  session,
+  comment,
+  inline = false,
+  shown,
+  busy,
+  act,
+  children,
+}: Talk & { comment: GhComment; inline?: boolean; children: React.ReactNode }) {
+  const [draft, setDraft] = useState<string>();
+  const can = (what: string) => shown.can.includes(what);
+  const url = (shown.item as GhItem).url ?? "";
+  const { id } = comment;
+  const given = REACTIONS.flatMap(([content, label, name]) => {
+    const group = comment.reactionGroups?.find((each) => each.content === name);
+    const count = group?.users?.totalCount ?? 0;
+    return count > 0 ? [{ content, label, count, mine: group?.viewerHasReacted === true }] : [];
+  });
+  const react = (content: string, remove = false) => {
+    if (id) void act({ type: "react", comment: id, content, remove });
+  };
+  if (draft !== undefined && id) {
+    return (
+      <div className="flex flex-col gap-2">
+        <Textarea label="Edit comment" rows={4} value={draft} onChange={(event) => setDraft(event.target.value)} />
+        <span className="flex gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || !draft.trim()}
+            onClick={() =>
+              void act({ type: "edit_comment", comment: id, body: draft, inline }, () => setDraft(undefined))
+            }
+          >
+            Save comment
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setDraft(undefined)}>
+            Cancel
+          </Button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <>
+      {children}
+      <span className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+        {given.map(({ content, label, count, mine }) =>
+          can("reactions") ? (
+            <Button
+              key={content}
+              variant={mine ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={mine}
+              disabled={busy || !id}
+              onClick={() => react(content, mine)}
+            >
+              {`${label} ${count}`}
+            </Button>
+          ) : (
+            <span key={content}>{`${label} ${count}`}</span>
+          ),
+        )}
+        {can("reactions") && (
+          <>
+            {!given.some((each) => each.content === "+1") && (
+              <Button variant="ghost" size="sm" disabled={busy || !id} onClick={() => react("+1")}>
+                +1
+              </Button>
+            )}
+            <select aria-label="React" value="" disabled={busy || !id} onChange={(event) => react(event.target.value)}>
+              <option value="">React…</option>
+              {REACTIONS.map(([content, label]) => (
+                <option key={content} value={content}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        {can("edit_comment")
+          ? comment.viewerCanUpdate !== false && (
+              <Button variant="ghost" size="sm" disabled={busy || !id} onClick={() => setDraft(comment.body ?? "")}>
+                Edit
+              </Button>
+            )
+          : isWeb(url) && (
+              <Button variant="ghost" size="sm" onClick={() => void openLink(session, url)}>
+                Edit on the host
+              </Button>
+            )}
+      </span>
+    </>
+  );
+}
+
+function Threads({ session, shown, busy, act }: Talk) {
   const threads = (shown.item as GhItem).threads ?? [];
+  const can = (what: string) => shown.can.includes(what);
   return (
     <ul aria-label="Review threads" className="flex flex-col gap-2">
       {threads.map((thread) => (
@@ -790,25 +922,41 @@ function Threads({ shown, busy, act }: { shown: ForgeItem; busy: boolean; act: A
           className={`flex flex-col gap-1 rounded-md border border-border p-2 ${thread.isResolved ? "opacity-60" : ""}`}
         >
           <span className="flex items-center gap-2 text-xs text-secondary">
-            <span className="flex-1">{`${thread.path}:${thread.line}`}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() => void act({ type: thread.isResolved ? "unresolve" : "resolve", thread: thread.id })}
-            >
-              {thread.isResolved ? "Unresolve" : "Resolve"}
-            </Button>
+            <span className="flex-1">{thread.line ? `${thread.path}:${thread.line}` : thread.path}</span>
+            {can("resolve") ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void act({ type: thread.isResolved ? "unresolve" : "resolve", thread: thread.id })}
+              >
+                {thread.isResolved ? "Unresolve" : "Resolve"}
+              </Button>
+            ) : (
+              thread.isResolved && <Badge>Resolved</Badge>
+            )}
           </span>
           {(thread.comments?.nodes ?? []).map((comment, at) => (
-            <p key={at} className="text-sm">{`${comment.author?.login}: ${comment.body}`}</p>
+            <Comment
+              key={comment.id ?? at}
+              session={session}
+              comment={comment}
+              inline
+              shown={shown}
+              busy={busy}
+              act={act}
+            >
+              <p className="text-sm">{`${comment.author?.login}: ${comment.body}`}</p>
+            </Comment>
           ))}
-          <Field
-            label={`Reply on ${thread.path}`}
-            action="Reply"
-            busy={busy}
-            send={(body) => act({ type: "reply", thread: thread.id, body })}
-          />
+          {can("reply") && (
+            <Field
+              label={`Reply on ${thread.path}`}
+              action="Reply"
+              busy={busy}
+              send={(body, taken) => act({ type: "reply", thread: thread.id, body }, taken)}
+            />
+          )}
         </li>
       ))}
     </ul>
@@ -818,25 +966,31 @@ function Threads({ shown, busy, act }: { shown: ForgeItem; busy: boolean; act: A
 /** The review: its text, its verdict, and the line comments drafted on the Code tab, which stay here until sent. */
 function ReviewForm({
   busy,
-  drafts,
+  draft,
+  change,
   head,
   send,
 }: {
   busy: boolean;
-  drafts: DiffComment[];
+  draft: ReviewDraft;
+  change: (change: Partial<ReviewDraft>) => void;
   head: string;
-  send: (action: ForgeAction) => Promise<void>;
+  /** `sent` is what leaves the draft once the host took `action`. */
+  send: (action: ForgeAction, sent: ReviewDraft) => Promise<void>;
 }) {
-  const [text, setText] = useState("");
+  const { text } = draft;
   const [field, setField] = useState<HTMLTextAreaElement | null>(null);
-  const comments = lineComments(drafts);
-  const review = (verdict: string) => {
-    void send({ type: "review", verdict, body: text, comments, head: comments.length > 0 ? head : "" });
-    setText("");
-  };
+  const comments = lineComments(draft.comments);
+  const review = (verdict: string) =>
+    void send({ type: "review", verdict, body: text, comments, head: comments.length > 0 ? head : "" }, draft);
   return (
     <div className="flex flex-col gap-2">
-      <Textarea ref={setField} label="Review comment" value={text} onChange={(event) => setText(event.target.value)} />
+      <Textarea
+        ref={setField}
+        label="Review comment"
+        value={text}
+        onChange={(event) => change({ text: event.target.value })}
+      />
       <CommentVoice field={field} />
       {comments.length > 0 && (
         <p className="text-xs text-secondary">
@@ -849,8 +1003,7 @@ function ReviewForm({
           disabled={busy || (!text.trim() && comments.length === 0)}
           onClick={() => {
             if (comments.length > 0) return review("comment");
-            void send({ type: "comment", body: text });
-            setText("");
+            void send({ type: "comment", body: text }, { comments: [], text });
           }}
         >
           Comment
@@ -972,6 +1125,11 @@ function Code({
             ))}
           </ul>
         </details>
+      )}
+      {(shown.item as GhItem).patchError && (
+        <p role="alert" className="text-sm whitespace-pre-wrap text-danger">
+          {(shown.item as GhItem).patchError}
+        </p>
       )}
       <DiffReviewRoot
         files={files}
