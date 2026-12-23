@@ -99,7 +99,7 @@ for (const command of ["/quit", "/exit"]) {
         await expect.poll(terminal.screen).toContain("Starting a review.");
       }
       terminal.prompt(command + " ");
-      await expect.poll(() => existsSync(join(shared.home, ".agents", "serve", pid + ".sock"))).toBe(false);
+      await expect.poll(() => shared.serving(pid)).toBe(false);
       await picker.getByRole("button", { name: "Refresh" }).click();
       if (command === "/quit") {
         await expect(row).toHaveCount(0);

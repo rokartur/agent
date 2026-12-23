@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { freeCliKeys } from "./app";
 import { input, openSource, replies } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
@@ -12,7 +10,7 @@ for (const shortcut of ["Control+c", "Control+d"]) {
     const { page, server, app } = await openSource(shared);
     const field = input(page);
     const hint = page.getByText("Press Ctrl+C again to exit", { exact: true });
-    const stillRunning = () => existsSync(join(shared.home, ".agents", "serve", server.pid + ".sock"));
+    const stillRunning = () => shared.serving(server.pid);
     const stop = async () => {
       if (shortcut === "Control+c") {
         await field.press(shortcut);
@@ -78,5 +76,5 @@ test("KEY-18/19: a stale local client, generation, session or PID cannot close t
   expect(stale.lines).toEqual([]);
   const stop = server.handshake(request);
   await expect.poll(() => stop.lines[0]).toEqual({ stopped: target });
-  await expect.poll(() => existsSync(join(shared.home, ".agents", "serve", server.pid + ".sock"))).toBe(false);
+  await expect.poll(() => shared.serving(server.pid)).toBe(false);
 });

@@ -346,7 +346,7 @@ test("the CLI picker rejects a stale row and drops a stopped server without any 
   const { page } = await shared.open();
   const { dialog, row } = await findExisting(page, session, "Running");
   await shared.stopServer();
-  expect(existsSync(join(shared.home, ".agents", "serve", pid + ".sock"))).toBe(false);
+  expect(shared.serving(pid)).toBe(false);
   const path = join(shared.home, ".agents", "sessions", session + ".jsonl");
   if (existsSync(path)) expect(history()).toEqual([]);
   await row.click();
@@ -705,7 +705,7 @@ for (const stage of ["streaming", "asking for permission"]) {
       release();
     }
     expect(existsSync(join(shared.cwd, "receipt.txt"))).toBe(false);
-    expect(existsSync(join(shared.home, ".agents", "serve", pid + ".sock"))).toBe(false);
+    expect(shared.serving(pid)).toBe(false);
   });
 }
 
