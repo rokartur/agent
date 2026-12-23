@@ -271,6 +271,10 @@ mod tests {
         assert_eq!(cfg.entries.len(), 1);
         assert!(cfg.entries[0].skipped_untrusted);
         assert_eq!(cfg.run("PreToolUse", Some("Bash"), &json!({}), &dir).blocked, None);
+        std::fs::create_dir_all(dir.join(".agents")).unwrap();
+        std::fs::rename(dir.join(".claude/settings.json"), dir.join(".agents/settings.json")).unwrap();
+        let active = |trusted| HookConfig::load(Path::new("/nonexistent"), &dir, trusted, &json!({})).has_active("PreToolUse");
+        assert_eq!([active(false), active(true)], [false, true]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

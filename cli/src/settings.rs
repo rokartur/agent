@@ -579,6 +579,10 @@ fn layered(home: &Path, cwd: &Path, trust: bool) -> Result<(Value, Vec<String>),
                     merged[key] = value;
                     continue;
                 }
+                // The hooks of the file at the project root run: `HookConfig::load` reads them there.
+                if key == "hooks" && name == "settings.json" && dir.parent() == Some(crate::agent::prompt::project_root(cwd).as_path()) {
+                    continue;
+                }
                 if key != "permissions" {
                     ignored.push(format!("{}: ignored \"{key}\", a project cannot set it", file.display()));
                     continue;
