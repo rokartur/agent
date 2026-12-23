@@ -61,6 +61,8 @@ test("TERM-02: split both ways, copy the terminal ID, split off a tab and confir
   expect(boxes[2].y).toBeGreaterThan(boxes[1].y);
   const last = tabs.last();
   const action = async (name: string) => {
+    // A shell on Windows titles its tab with its path, too long for the strip. Scrolling closes a menu, so scroll first.
+    await last.scrollIntoViewIfNeeded();
     await last.click({ button: "right" });
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
