@@ -117,6 +117,11 @@ export async function nativePages(browser: Browser) {
 
   return {
     targets,
+    /** How many processes render pages now, the window's own among them. */
+    renderers: async () => {
+      const { processInfo } = await devtools.send("SystemInfo.getProcessInfo");
+      return processInfo.filter((each) => each.type === "renderer").length;
+    },
     /** The titles of the open DevTools windows, which name the page each inspects. */
     inspectors: async () =>
       (await all()).filter((target) => target.url.startsWith("devtools://")).map((target) => target.title),
