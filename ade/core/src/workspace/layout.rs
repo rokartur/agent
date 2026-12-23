@@ -229,6 +229,8 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
         let names = layout.repos.iter().map(|entry| entry.rel.as_str()).collect::<Vec<_>>().join("\n");
         let folder = Path::new(&layout.root);
         let original = folder.canonicalize().map_err(|error| error.to_string())?;
+        let removing = Removing::begin(folder)?;
+        removing.vacate()?;
         custom::execute(&text, project, folder, &first.worktree.branch, &first.worktree.start_from, &names, None)?;
         if !folder.exists() {
             return Ok(Discard::Removed(None));
@@ -248,6 +250,7 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
                 return Err("The layout changed during removal. Review it before continuing.".into());
             }
         }
+        drop(removing);
         return discard_layout(root, &remaining, confirmed, layers);
     }
     discard_layout(root, layout, confirmed, layers)
@@ -360,6 +363,13 @@ pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers
     if risk.iter().any(|item| !confirmed.contains(item)) {
         return Ok(Discard::Confirm(risk));
     }
+    for repo in &layout.repos {
+        removal_commands(&Worktree::of(Path::new(&repo.worktree.path))?, None, root, layers)?;
+    }
+    let folder = Path::new(&layout.root);
+    // A session of several repositories runs in the layout's own folder.
+    let removing = Removing::begin(folder)?;
+    removing.vacate()?;
     let mut notice = None;
     for repo in layout.repos.iter().rev() {
         let worktree = Worktree::of(Path::new(&repo.worktree.path))?;
@@ -372,13 +382,16 @@ pub fn discard_layout(root: &Path, layout: &Layout, confirmed: &[String], layers
             Discard::Confirm(more) => return Ok(Discard::Confirm(more)),
         }
     }
-    let folder = Path::new(&layout.root);
     // Only links and the folders that held repositories are left: take them away, a link as itself.
-    remove_links(folder);
+    if let Err(error) = remove_links(folder) {
+        let left = format!("The worktrees were removed, but the folder {} is still there: {error}", folder.display());
+        notice = Some(notice.map_or_else(|| left.clone(), |notice| format!("{notice}\n{left}")));
+    }
     Ok(Discard::Removed(notice))
 }
 
-fn remove_links(dir: &Path) {
+/// An error says why `dir` itself stays, such as a file in it that is not a link.
+fn remove_links(dir: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
         match entry.file_type() {
@@ -388,12 +401,11 @@ fn remove_links(dir: &Path) {
                 #[cfg(windows)]
                 let _ = std::fs::remove_dir(&path).or_else(|_| std::fs::remove_file(&path));
             }
-            Ok(kind) if kind.is_dir() => remove_links(&path),
+            Ok(kind) if kind.is_dir() => drop(remove_links(&path)),
             _ => {}
         }
     }
-    // Empty now, or it holds something that is not a link and stays.
-    let _ = std::fs::remove_dir(dir);
+    std::fs::remove_dir(dir)
 }
 
 #[cfg(test)]
@@ -567,5 +579,36 @@ done"#;
         for repo in ["api", "web"] {
             assert!(!git(&folder.join(repo), &["branch", "--list"]).unwrap().contains("ade/s1"), "{repo}");
         }
+    }
+
+    #[test]
+    fn a_discarded_layout_says_that_its_folder_stays_for_a_file_in_it() {
+        let folder = folder_with_repos("wt-layout-stays", &["api", "web"]);
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        let note = Path::new(&layout.root).join("note.txt");
+        std::fs::write(&note, "mine").unwrap();
+        let Discard::Removed(Some(notice)) = discard_layout(&folder.join("app"), &layout, &[], &Layers::default()).unwrap() else { panic!("nothing said") };
+        assert!(notice.contains(&format!("the folder {} is still there", layout.root)), "{notice}");
+        assert!(note.exists() && !Path::new(&layout.root).join("api").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_layout_that_a_program_runs_in_keeps_its_worktrees_until_it_ends() {
+        let folder = folder_with_repos("wt-layout-held", &["api", "web"]);
+        let layout = make(&folder, &["api", "web"], "main", "s1").unwrap();
+        let root = Path::new(&layout.root);
+        assert!(!vacated(root));
+        let mut held = std::process::Command::new("ping").args(["-n", "120", "127.0.0.1"]).current_dir(root).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        // It opens its folder as it starts, before it prints.
+        std::io::Read::read_exact(held.stdout.as_mut().unwrap(), &mut [0]).unwrap();
+        let discard = || discard_layout(&folder.join("app"), &layout, &[], &Layers::default());
+        let error = discard().unwrap_err();
+        held.kill().unwrap();
+        held.wait().unwrap();
+        assert!(error.contains("Nothing was removed") && root.join("api/f").exists() && root.join("web/f").exists(), "{error}");
+        assert!(vacated(&super::super::canonicalize(root).unwrap()), "the app ends the sessions of the layout's folder");
+        assert_eq!(discard().unwrap(), Discard::Removed(None));
+        assert!(!root.exists());
     }
 }
