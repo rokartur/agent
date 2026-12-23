@@ -9,37 +9,48 @@ use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFNumber, CFRetain
 use super::elements::{Element, Reading, TEXT_LIMIT, matching_window, role_name, walk};
 use super::{Frame, Window};
 
+/// Why a window gave no elements at all.
+pub(super) enum Refusal {
+    Permission,
+    Silence,
+}
+
 /// One question for all of them: each question is a round trip to the other app.
 const ATTRIBUTES: [&str; 12] = ["AXRole", "AXSubrole", "AXTitle", "AXValue", "AXDescription", "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXSelected", "AXExpanded", "AXChildren"];
 
-/// The elements of `window`, which stands at `at`; None without the Accessibility permission, which this asks for. No
-/// elements when none of the app's windows is surely this one.
-pub(super) fn read(window: &Window, at: Frame, deadline: Instant) -> Option<Reading> {
+/// The elements of `window`, which stands at `at`. No elements when none of the app's windows is surely this one. Asks
+/// the user for the Accessibility permission when it is missing.
+pub(super) fn read(window: &Window, at: Frame, deadline: Instant) -> Result<Reading, Refusal> {
     // SAFETY: plain calls with a dictionary of the documented key and a boolean.
     if !unsafe { AXIsProcessTrusted() } {
         let options = CFDictionary::from_slices(&[unsafe { kAXTrustedCheckOptionPrompt }], &[CFBoolean::new(true)]);
         unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) };
-        return None;
+        return Err(Refusal::Permission);
     }
     // SAFETY: any pid makes an element; a gone process answers every attribute with an error.
     let app = unsafe { AXUIElement::new_application(window.pid) };
-    let mut windows = elements(attribute(&app, "AXWindows").as_deref());
-    let listed: Vec<_> = windows
-        .iter()
-        .map(|element| (attribute(element, "AXTitle").as_deref().and_then(string), frame(attribute(element, "AXPosition").as_deref(), attribute(element, "AXSize").as_deref())))
-        .collect();
-    let Some(index) = matching_window(&window.title, &window.owner, at, &listed) else { return Some(Reading::default()) };
+    // A busy app is not one without windows: macOS ends the question for it before our own limit does.
+    let ask = |element: &AXUIElement, name| match attribute(element, name) {
+        Err(AXError::CannotComplete) => Err(Refusal::Silence),
+        answer => Ok(answer.ok()),
+    };
+    let mut windows = elements(ask(&app, "AXWindows")?.as_deref());
+    let mut listed = Vec::new();
+    for element in &windows {
+        listed.push((ask(element, "AXTitle")?.as_deref().and_then(string), frame(ask(element, "AXPosition")?.as_deref(), ask(element, "AXSize")?.as_deref())));
+    }
+    let Some(index) = matching_window(&window.title, &window.owner, at, &listed) else { return Ok(Reading::default()) };
     let names = CFArray::from_retained_objects(&ATTRIBUTES.map(CFString::from_str));
-    Some(walk(windows.swap_remove(index), deadline, |element| describe(element, &names)))
+    let reading = walk(windows.swap_remove(index), deadline, |element| describe(element, &names));
+    if reading.elements.is_empty() { Err(Refusal::Silence) } else { Ok(reading) }
 }
 
-fn describe(element: &AXUIElement, names: &CFArray<CFString>) -> (Element, Vec<CFRetained<AXUIElement>>) {
+/// None when the element is gone or the app does not answer.
+fn describe(element: &AXUIElement, names: &CFArray<CFString>) -> Option<(Element, Vec<CFRetained<AXUIElement>>)> {
     let mut values: *const CFArray = std::ptr::null();
     // SAFETY: `values` receives a +1 reference on success, owned by the CFRetained below.
     let error = unsafe { element.copy_multiple_attribute_values(names.as_opaque(), AXCopyMultipleAttributeOptions(0), NonNull::from(&mut values)) };
-    let Some(values) = NonNull::new(values.cast_mut()).filter(|_| error == AXError::Success) else {
-        return (Element { role: role_name(""), ..Element::default() }, Vec::new());
-    };
+    let values = NonNull::new(values.cast_mut()).filter(|_| error == AXError::Success)?;
     // SAFETY: the array holds one CoreFoundation object per name; an attribute the element lacks holds an error value.
     let values = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(CFRetained::from_raw(values)) };
     let value = |name: &str| values.get(ATTRIBUTES.iter().position(|attribute| *attribute == name)?);
@@ -76,7 +87,7 @@ fn describe(element: &AXUIElement, names: &CFArray<CFString>) -> (Element, Vec<C
         }
     }
     let frame = frame(value("AXPosition").as_deref(), value("AXSize").as_deref());
-    (Element { depth: 0, role, name: text("AXTitle"), value: shown, description: text("AXDescription"), state, frame }, elements(value("AXChildren").as_deref()))
+    Some((Element { depth: 0, role, name: text("AXTitle"), value: shown, description: text("AXDescription"), state, frame }, elements(value("AXChildren").as_deref())))
 }
 
 /// What of a string a note can use. One past the limit, so a clipped string still reads as too long.
@@ -84,12 +95,12 @@ fn kept(text: &str) -> String {
     text.trim().chars().filter(|letter| *letter != '\0').take(TEXT_LIMIT + 1).collect()
 }
 
-pub(super) fn attribute(element: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
+pub(super) fn attribute(element: &AXUIElement, name: &str) -> Result<CFRetained<CFType>, AXError> {
     let mut value: *const CFType = std::ptr::null();
     // SAFETY: `value` receives a +1 reference on success, owned by the CFRetained below.
     let error = unsafe { element.copy_attribute_value(&CFString::from_str(name), NonNull::from(&mut value)) };
-    let value = NonNull::new(value.cast_mut()).filter(|_| error == AXError::Success)?;
-    Some(unsafe { CFRetained::from_raw(value) })
+    let value = NonNull::new(value.cast_mut()).filter(|_| error == AXError::Success).ok_or(error)?;
+    Ok(unsafe { CFRetained::from_raw(value) })
 }
 
 fn string(value: &CFType) -> Option<String> {

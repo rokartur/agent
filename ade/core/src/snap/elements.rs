@@ -61,8 +61,8 @@ pub(super) fn matching_window(title: &str, owner: &str, at: Frame, windows: &[(O
     index.filter(|_| single)
 }
 
-/// Walks `root` depth first until a limit or `deadline`. `read` answers for one element with its children.
-pub(super) fn walk<T>(root: T, deadline: Instant, mut read: impl FnMut(&T) -> (Element, Vec<T>)) -> Reading {
+/// Walks `root` depth first until a limit or `deadline`. `read` answers for one element with its children, or not at all.
+pub(super) fn walk<T>(root: T, deadline: Instant, mut read: impl FnMut(&T) -> Option<(Element, Vec<T>)>) -> Reading {
     let mut reading = Reading::default();
     let mut size = 0;
     let mut stack = vec![(0, root)];
@@ -71,7 +71,10 @@ pub(super) fn walk<T>(root: T, deadline: Instant, mut read: impl FnMut(&T) -> (E
             reading.cut = true;
             break;
         }
-        let (element, children) = read(&item);
+        let Some((element, children)) = read(&item) else {
+            reading.cut = true;
+            continue;
+        };
         size += texts(&element).map(|text| text.chars().count()).sum::<usize>();
         reading.elements.push(Element { depth, ..element });
         if depth < DEPTH_LIMIT {
@@ -274,22 +277,27 @@ mod tests {
     #[test]
     fn a_walk_keeps_the_order_and_ends_at_its_limits() {
         // Each number holds the numbers after it up to its square: 1 → 2, 3; 2 → 4, 5; and so on.
-        let tree = |item: &usize| (element(0, "group", &item.to_string()), if *item < 4 { vec![item * 2, item * 2 + 1] } else { Vec::new() });
+        let tree = |item: &usize| Some((element(0, "group", &item.to_string()), if *item < 4 { vec![item * 2, item * 2 + 1] } else { Vec::new() }));
         let reading = walk(1, soon(), tree);
         assert_eq!(reading.elements.iter().map(|element| (element.depth, element.name.as_str())).collect::<Vec<_>>(), [(0, "1"), (1, "2"), (2, "4"), (2, "5"), (1, "3"), (2, "6"), (2, "7")]);
         assert!(!reading.cut);
 
-        let endless = walk((), soon(), |()| (element(0, "group", ""), vec![(), ()]));
+        // An element that is gone leaves the others, and an app that says nothing leaves none.
+        let gone = walk(1, soon(), |item| if *item == 2 { None } else { tree(item) });
+        assert_eq!((gone.elements.iter().map(|element| element.name.as_str()).collect::<Vec<_>>(), gone.cut), (vec!["1", "3", "6", "7"], true));
+        assert_eq!(walk((), soon(), |()| None), Reading { elements: Vec::new(), cut: true });
+
+        let endless = walk((), soon(), |()| Some((element(0, "group", ""), vec![(), ()])));
         assert!(endless.cut && endless.elements.len() == NODE_LIMIT);
         assert!(endless.elements.iter().all(|element| element.depth <= DEPTH_LIMIT));
-        let deep = walk((), soon(), |()| (element(0, "group", ""), vec![()]));
+        let deep = walk((), soon(), |()| Some((element(0, "group", ""), vec![()])));
         assert!(deep.cut && deep.elements.len() == DEPTH_LIMIT + 1);
-        let long = walk((), soon(), |()| (element(0, "text", &"x".repeat(TEXT_LIMIT / 2)), vec![(), ()]));
+        let long = walk((), soon(), |()| Some((element(0, "text", &"x".repeat(TEXT_LIMIT / 2)), vec![(), ()])));
         assert!(long.cut && long.elements.len() == 3);
         // An app that answers each question slowly gives what it said until the deadline.
         let slow = walk((), Instant::now() + Duration::from_millis(40), |()| {
             std::thread::sleep(Duration::from_millis(15));
-            (element(0, "row", ""), vec![(), ()])
+            Some((element(0, "row", ""), vec![(), ()]))
         });
         assert!(slow.cut && (1..=3).contains(&slow.elements.len()), "{}", slow.elements.len());
     }

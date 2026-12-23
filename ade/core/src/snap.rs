@@ -134,19 +134,24 @@ fn png_size(head: &[u8]) -> Option<(u32, u32)> {
 fn bounded_note(window: &Window, at: Option<Frame>, picture: Option<Picture>) -> Option<String> {
     static BUSY: AtomicBool = AtomicBool::new(false);
     let source = window.clone();
-    bounded_read(&BUSY, ANSWERING, move || note_text(&source, content(&source, at, picture)))
+    bounded_read(&BUSY, ANSWERING, move || content(&source, at, picture).map(|content| note_text(&source, content))).flatten()
 }
 
-/// What the note says of the window's elements; None without the Accessibility permission.
+/// What the note says of the window's elements: nothing in it without the Accessibility permission, and no note at all
+/// from an app that does not answer.
 #[cfg(target_os = "macos")]
-fn content(window: &Window, at: Option<Frame>, picture: Option<Picture>) -> Option<String> {
-    let Some(at) = at else { return Some(String::new()) };
-    accessibility::read(window, at, Instant::now() + READING).map(|reading| elements::content(reading, picture))
+fn content(window: &Window, at: Option<Frame>, picture: Option<Picture>) -> Option<Option<String>> {
+    let Some(at) = at else { return Some(Some(String::new())) };
+    match accessibility::read(window, at, Instant::now() + READING) {
+        Ok(reading) => Some(Some(elements::content(reading, picture))),
+        Err(accessibility::Refusal::Permission) => Some(None),
+        Err(accessibility::Refusal::Silence) => None,
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn content(_: &Window, _: Option<Frame>, _: Option<Picture>) -> Option<String> {
-    None
+fn content(_: &Window, _: Option<Frame>, _: Option<Picture>) -> Option<Option<String>> {
+    Some(None)
 }
 
 /// Where the window `id` stands.
@@ -160,7 +165,7 @@ fn frame(_: u32) -> Option<Frame> {
     None
 }
 
-fn bounded_read(reading: &'static AtomicBool, timeout: Duration, read: impl FnOnce() -> String + Send + 'static) -> Option<String> {
+fn bounded_read<T: Send + 'static>(reading: &'static AtomicBool, timeout: Duration, read: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     // The worker, not the waiting caller, owns the slot until the request really ends.
     struct Slot(&'static AtomicBool);
     impl Drop for Slot {
@@ -322,8 +327,9 @@ mod tests {
                 let app = unsafe { AXUIElement::new_application(window.pid) };
                 // The new process has this window alone.
                 if let Some(button) = accessibility::attribute(&app, "AXFocusedWindow")
+                    .ok()
                     .and_then(|value| value.downcast::<AXUIElement>().ok())
-                    .and_then(|focused| accessibility::attribute(&focused, "AXCloseButton"))
+                    .and_then(|focused| accessibility::attribute(&focused, "AXCloseButton").ok())
                     .and_then(|value| value.downcast::<AXUIElement>().ok())
                 {
                     break (window, button);
