@@ -213,13 +213,12 @@ function filesWith(home: string, secret: string) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.name === "Keychains" || entry.name === "test-keyring") continue;
-      if (entry.isDirectory()) look(path);
-      else if (entry.isFile() && statSync(path).size < 64 * 1024 * 1024) {
-        try {
-          if (readFileSync(path).includes(secret)) found.push(path);
-        } catch {
-          // Removed since it was listed, or held by a helper of CEF.
-        }
+      try {
+        if (entry.isDirectory()) look(path);
+        else if (entry.isFile() && statSync(path).size < 64 * 1024 * 1024 && readFileSync(path).includes(secret))
+          found.push(path);
+      } catch {
+        // Removed since it was listed, or held by a helper of CEF.
       }
     }
   };
@@ -340,6 +339,7 @@ test("a cloud provider is used only with a key, which stays in the system keycha
     xai: "keychain:agent-voice-xai",
     elevenlabs: "keychain:agent-voice-elevenlabs",
   });
+  expect(filesWith(home, "keychain:agent-voice-xai"), "the search finds what is there").not.toEqual([]);
   for (const key of ["openai\\1", keys.xai, keys.elevenlabs]) expect(filesWith(home, key)).toEqual([]);
 
   // After a restart the choice and the key are still there, and a removed key is gone from the keychain too.
@@ -387,7 +387,6 @@ test("OpenRouter signs in with the browser or a code, and only a model without r
   expect(page.searchParams.get("code_challenge_method")).toBe("S256");
   const back = new URL(page.searchParams.get("callback_url")!);
   expect(back.origin).toMatch(/^http:\/\/localhost:\d+$/);
-  back.port = String(Number(back.port));
   const returned = async (state: string) => {
     back.search = new URLSearchParams({ code: "code-1", state }).toString();
     return (await fetch(back)).status;
