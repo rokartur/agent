@@ -261,3 +261,40 @@ Under **Device terminals**, end one shell or all of them. Ending a shell can los
 ## Use Agent in another app
 
 Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.
+
+## Manage Agent for an organization
+
+An administrator can lock settings and limit what Agent does on a computer. Agent reads one policy at its start, from one of these places:
+
+- **A file only an administrator can write.** `/Library/Application Support/Agent/policy.json` on macOS, `/etc/agent/policy.json` on Linux and `C:\ProgramData\Agent\policy.json` on Windows.
+- **Your management tool.** On macOS an MDM profile for the domain `com.rokartur.agent`, on Windows the registry value `Policy` in `HKLM\SOFTWARE\Policies\Rokartur\Agent`, which Group Policy sets. Both hold the same JSON as text.
+
+Agent does not start when both a file and a management tool give it a policy, or when the policy cannot be read, is not valid JSON, names a key twice or has a key Agent does not know. The reason goes to Agent's log and to the terminal it was started from.
+
+```json
+{
+  "schemaVersion": 1,
+  "organization": "Orchard",
+  "supportUrl": "https://example.org/agent-help",
+  "settings": {
+    "keep_awake": { "value": false, "locked": true },
+    "resume_on_start": { "value": true, "locked": false }
+  },
+  "limits": {
+    "maxRuntimeMode": "approval-required",
+    "clients": ["desktop"]
+  }
+}
+```
+
+A setting with `"locked": true` cannot be changed. Settings shows **Managed by Orchard** next to it with a link to `supportUrl`. With `"locked": false` the value is only a new default.
+
+| Limit | Effect |
+| --- | --- |
+| `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A session set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
+| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
+| `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
+| `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
+| `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
+
+The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.
