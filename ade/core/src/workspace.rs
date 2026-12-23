@@ -247,12 +247,21 @@ pub fn git_path(printed: &str) -> PathBuf {
     PathBuf::from(if cfg!(windows) { printed.replace('/', "\\") } else { printed.to_string() })
 }
 
-/// Windows spells a real path `\\?\C:\…`, which git does not take; a project's is `C:\…`.
+/// Windows spells a real path `\\?\C:\…`, which git does not take; a project's is `C:\…`, and a share's `\\server\…`.
 pub fn plain_path(real: PathBuf) -> PathBuf {
-    match real.to_str().and_then(|text| text.strip_prefix(r"\\?\")).filter(|rest| rest.as_bytes().get(1) == Some(&b':')) {
-        Some(plain) => PathBuf::from(plain),
+    let Some(text) = real.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else { return real };
+    match text.strip_prefix(r"UNC\") {
+        Some(share) => PathBuf::from(format!(r"\\{share}")),
+        None if text.as_bytes().get(1) == Some(&b':') => PathBuf::from(text),
         None => real,
     }
+}
+
+/// `std::fs::canonicalize` as every caller wants it: a path users read, git and other programs open, and that compares
+/// with the paths Agent keeps.
+#[allow(clippy::disallowed_methods)]
+pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain_path)
 }
 
 /// Runs `command` with `input` on stdin, in a session of its own so it has no terminal to prompt on, and kills its
@@ -499,8 +508,8 @@ pub(crate) fn worktrees_directory(setting: &str) -> Option<PathBuf> {
     if !path.is_absolute() || path.parent().is_none() || path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
         return None;
     }
-    match path.canonicalize() {
-        Ok(real) if real.parent().is_some() && real.is_dir() => Some(plain_path(real)),
+    match canonicalize(&path) {
+        Ok(real) if real.parent().is_some() && real.is_dir() => Some(real),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() => Some(path),
         _ => None,
     }
@@ -563,7 +572,7 @@ impl Worktree {
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
-    a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok().is_some_and(|b| a == b))
+    canonicalize(a).ok().is_some_and(|a| canonicalize(b).ok().is_some_and(|b| a == b))
 }
 
 /// `remote` and `name` when `reference` is `<remote>/<name>` of a configured remote.
@@ -613,7 +622,7 @@ struct Removing(PathBuf);
 
 impl Removing {
     fn begin(path: &Path) -> Result<Self, String> {
-        let path = path.canonicalize().map_err(|error| error.to_string())?;
+        let path = canonicalize(path).map_err(|error| error.to_string())?;
         let mut paths = REMOVING.lock().unwrap();
         if paths.contains(&path) {
             return Err("This worktree is already being removed.".into());
@@ -636,15 +645,15 @@ impl Drop for Removing {
     }
 }
 
-/// Whether the folder `cwd` is `folder`, a canonical path, or below it.
+/// Whether the folder `cwd` is `folder`, a path of `canonicalize`, or below it.
 #[cfg(windows)]
 pub fn inside(cwd: &str, folder: &Path) -> bool {
-    Path::new(cwd).canonicalize().is_ok_and(|dir| dir.starts_with(folder))
+    canonicalize(cwd).is_ok_and(|dir| dir.starts_with(folder))
 }
 
 /// A checkout being removed cannot take new threads, even in a subfolder.
 pub fn checkout_available(path: &Path) -> bool {
-    path.canonicalize().is_ok_and(|dir| dir.is_dir() && !REMOVING.lock().unwrap().iter().any(|root| dir.starts_with(root)))
+    canonicalize(path).is_ok_and(|dir| dir.is_dir() && !REMOVING.lock().unwrap().iter().any(|root| dir.starts_with(root)))
 }
 
 fn writing() -> MutexGuard<'static, ()> {
@@ -677,7 +686,7 @@ fn make_parent_inside(worktree: &Path, target: &Path) -> Result<(), String> {
     while existing.symlink_metadata().is_err() {
         existing = existing.parent().expect("the worktree itself exists");
     }
-    let inside = existing.canonicalize().ok().zip(worktree.canonicalize().ok()).is_some_and(|(existing, worktree)| existing.starts_with(worktree));
+    let inside = canonicalize(existing).ok().zip(canonicalize(worktree).ok()).is_some_and(|(existing, worktree)| existing.starts_with(worktree));
     if !inside {
         return Err(format!("{} leads outside the worktree through a link", parent.display()));
     }
@@ -1059,7 +1068,7 @@ pub fn removal_paths(worktree: &Worktree, merging: bool) -> Result<Vec<PathBuf>,
 }
 
 pub fn check_occupancy(used: &[PathBuf], busy: &[PathBuf]) -> Result<(), String> {
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     match used.iter().find(|path| busy.iter().any(|dir| canonical(dir).starts_with(canonical(path)))) {
         Some(path) => Err(format!("Another session's turn runs in {}; wait until it ends.", path.display())),
         None => Ok(()),
@@ -1418,7 +1427,7 @@ pub mod test_support {
         git(&repo, &["config", "--local", "user.email", "ade@localhost"]).unwrap();
         std::fs::write(repo.join("README.md"), "one\ntwo\n").unwrap();
         commit_all(&repo, "first");
-        repo.canonicalize().unwrap()
+        canonicalize(&repo).unwrap()
     }
 
     pub fn commit_all(dir: &Path, message: &str) {
@@ -1457,6 +1466,15 @@ mod tests {
 
     use super::test_support::*;
     use super::*;
+
+    #[test]
+    fn a_resolved_windows_path_loses_the_prefix_other_programs_do_not_read() {
+        for (real, plain) in [(r"\\?\C:\Users\ann", r"C:\Users\ann"), (r"\\?\UNC\nas\ann", r"\\nas\ann"), (r"\\?\Volume{1}\a", r"\\?\Volume{1}\a"), ("/home/ann", "/home/ann")] {
+            assert_eq!(plain_path(real.into()), PathBuf::from(plain));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!canonicalize(dir.path()).unwrap().to_string_lossy().starts_with(r"\\?\"));
+    }
 
     #[test]
     fn open_in_ade_links_the_https_page_github_keeps_as_a_link() {

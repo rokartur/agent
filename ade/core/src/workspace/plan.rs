@@ -298,7 +298,7 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Listed>, String> {
 }
 
 fn list_existing(root: &Path, repo: &Path, busy: &[PathBuf]) -> Vec<ExistingWorktree> {
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| crate::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut worktrees: Vec<ExistingWorktree> = list_worktrees(repo)
         .unwrap_or_default()
         .into_iter()
