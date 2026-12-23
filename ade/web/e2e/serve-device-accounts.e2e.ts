@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { existsSync, statSync, mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
 import { invoke } from "./app";
-import { chat, dialog, input, openSource, submit, checkPrivatePanel } from "./serve-command-fixture";
+import { chat, dialog, input, openSource, submit, checkPrivatePanel, holdFrames } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 test("PKEY-18: account priority, usage refresh, session selection and sign-out", async ({ shared }) => {
@@ -108,9 +108,20 @@ test("PLG-05, PLG-10 and PKEY-18: UsageFleet login, overwrite and rotation stay 
     await submit(page, "/login ");
     const login = dialog(page, "/login");
     await login.getByRole("button", { name: /UsageFleet \(Proxy\)/ }).click();
+    await expect(login.getByLabel("UsageFleet server")).toBeFocused();
     await login.getByLabel("UsageFleet server").fill(loopback);
     const cancelled = randomUUID();
     await login.getByLabel("UsageFleet device token").fill(cancelled);
+    await page.keyboard.press("Escape");
+    await expect(login).toHaveCount(0);
+    await expect(input(page)).toBeFocused();
+    // A late frame must not pull the keyboard back: the token would be typed into the server's readable field.
+    await submit(page, "/login ");
+    const release = await holdFrames(page);
+    await login.getByRole("button", { name: /UsageFleet \(Proxy\)/ }).press("Enter");
+    await login.getByLabel("UsageFleet device token").focus();
+    await release();
+    await expect(login.getByLabel("UsageFleet device token")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(login).toHaveCount(0);
     expect(existsSync(path) ? readFileSync(path, "utf8") : null).toBe(previous);

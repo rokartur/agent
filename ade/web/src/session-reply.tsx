@@ -138,8 +138,15 @@ export function SessionReplyDialog({
     const row = () => ref.current?.querySelector<HTMLButtonElement>(`[data-index="${index}"] > button`);
     if (row()) row()?.focus();
     else {
+      const from = document.activeElement;
       virtual.scrollToIndex(index, { align: "auto" });
-      requestAnimationFrame(() => row()?.focus());
+      requestAnimationFrame(() => {
+        // The frame can be late: a control the user went to meanwhile keeps the focus, and with it the next Enter.
+        const now = document.activeElement;
+        const moved =
+          now !== from && now instanceof HTMLElement && now.tabIndex >= 0 && !!dialog.current?.contains(now);
+        if (!moved) row()?.focus();
+      });
     }
   };
   // Only use paths returned by the preceding list in this dialog. The CLI

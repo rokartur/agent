@@ -56,6 +56,34 @@ export async function checkPrivatePanel(
   expect(persisted, "The private panel leaves no data in browser storage").toBe(false);
 }
 
+/** Holds the page's animation frames back, as a busy computer does. The returned function lets them run. */
+export async function holdFrames(page: Page) {
+  await page.evaluate(() => {
+    const now = window.requestAnimationFrame;
+    const cancel = window.cancelAnimationFrame;
+    const held = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    window.requestAnimationFrame = (run) => {
+      held.set(--id, run);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => (id < 0 ? void held.delete(id) : cancel.call(window, id));
+    Object.assign(window, {
+      releaseFrames: () => {
+        window.requestAnimationFrame = now;
+        return new Promise<void>((done) =>
+          now.call(window, (time) => {
+            for (const run of held.values()) run(time);
+            held.clear();
+            done();
+          }),
+        );
+      },
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { releaseFrames(): Promise<void> }).releaseFrames());
+}
+
 export async function openSource(
   shared: Shared,
   { trustProject = false, relayWindow = false, noSession = false, legacyAnswers = false } = {},

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dialog, openSource, submit } from "./serve-command-fixture";
+import { dialog, holdFrames, openSource, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 test("CMD-33: directory plugins share their settings and disabled state between the terminal and the window", async ({
@@ -153,18 +153,29 @@ test("PKEY-15 PLG-04: edit plugin preferences privately, update and remove only 
   await expect.poll(values).toMatchObject({ compact: true });
   await pick("Set compact to false").press("Enter");
   await expect.poll(values).toMatchObject({ compact: false });
+  // The setting is saved before the reply replaces the rows, which take no key until then.
+  await expect(pick("Set compact to true")).toBeEnabled();
   await pick("Edit fruit").press("Enter");
   const input = page.getByRole("textbox", { name: "fruit", exact: true });
   await expect(input).toHaveValue("pear");
   await input.fill("dropped");
+  // The list comes back and focuses its first row. A late frame must not do it once the user is on another row: Enter
+  // would change the wrong setting.
+  const release = await holdFrames(page);
   await input.press("Escape");
+  await expect(pick("Edit fruit")).toBeEnabled();
+  await pick("Edit fruit").focus();
+  await release();
+  await expect(pick("Edit fruit")).toBeFocused();
   await pick("Edit fruit").press("Enter");
   await expect(input).toHaveValue("pear");
   await input.fill('red "apple"');
   await input.press("Enter");
   await expect.poll(values).toMatchObject({ compact: false, fruit: 'red "apple"' });
+  await expect(pick("Back to plugins")).toBeEnabled();
   await pick("Back to plugins").press("Enter");
   writeFileSync(join(source, "plugin.json"), JSON.stringify({ ...manifest, version: "1.0.1" }));
+  await expect(pick("disable orchard")).toBeEnabled();
   await pick("disable orchard").press("u");
   await expect(pick("Update plugin")).toBeVisible();
   expect(JSON.parse(readFileSync(join(dir, "plugin.json"), "utf8")).version).toBe("1.0.0");
