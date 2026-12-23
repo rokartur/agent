@@ -217,7 +217,7 @@ esac
 dir=${0%/*}
 echo "loginctl $*" >> "$dir/calls.log"
 case "$1" in
-  enable-linger) echo yes > "$dir/linger" ;;
+  enable-linger) [ ! -f "$dir/refuses" ] || { echo "Could not enable linger: Access denied" >&2; exit 1; }; echo yes > "$dir/linger" ;;
   show-user) /bin/cat "$dir/linger" ;;
   *) exit 1 ;;
 esac
@@ -241,6 +241,18 @@ esac
     let status = out(&run("status"));
     assert!(status.contains("[user-manager-unavailable]") && status.contains("[linger-unavailable]"), "{status}");
     fs::remove_file(scratch.bin().join("offline")).unwrap();
+    // Where only root may turn lingering on, the listener still runs and the error says what is left to do.
+    fs::write(scratch.bin().join("refuses"), "").unwrap();
+    let refused = run("install");
+    assert!(refused.status.code() == Some(1) && !pending.exists());
+    assert!(
+        err(&refused).contains("Could not enable linger: Access denied")
+            && err(&refused).contains("The listener is installed and runs until your last logout")
+            && err(&refused).contains("run `sudo loginctl enable-linger \"$(id -un)\"`"),
+        "{}",
+        err(&refused)
+    );
+    fs::write(&pending, "").unwrap();
     assert!(run("restart").status.success() && !pending.exists());
     assert!(run("uninstall").status.success() && !unit.exists());
     assert!(scratch.calls().contains("systemctl --user disable --now agent-tailnet.service\nsystemctl --user daemon-reload"));
@@ -326,6 +338,89 @@ fn protect_is_refused_off_linux_and_changes_nothing() {
     }
     assert_eq!(tree(&scratch.home()), before);
     assert_eq!(scratch.calls(), calls, "no tool ran, sudo least of all");
+}
+
+/// The service under the computer's own launchd or systemd. It stays off computers that people use: cli.yml runs it on
+/// its throwaway runners, and a disposable systemd container will do.
+#[test]
+#[ignore = "installs a real user service; set AGENT_TEST_REAL_SERVICE=1 on a throwaway computer"]
+fn the_real_service_manager_keeps_the_listener_running() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    assert_eq!(std::env::var("AGENT_TEST_REAL_SERVICE").as_deref(), Ok("1"), "this installs a real service");
+
+    /// Uninstalls when an assertion fails halfway too.
+    struct Service<'a>(&'a dyn Fn(&str) -> Output);
+    impl Drop for Service<'_> {
+        fn drop(&mut self) {
+            (self.0)("uninstall");
+        }
+    }
+
+    let scratch = Scratch::new("real");
+    fs::remove_file(scratch.bin().join("launchctl")).unwrap();
+    // Both managers start the listener with the account's own home.
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let agents = home.join(".agents");
+    assert!(!agents.join("service.env").exists() && !agents.join("settings.json").exists(), "{} is in use", agents.display());
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    fs::create_dir_all(&agents).unwrap();
+    fs::write(agents.join("settings.json"), format!("{{\"tailnet_port\": {port}}}")).unwrap();
+    fs::write(agents.join("service.env"), "SERVICE_VALUE=\"two words $HOME\"\nPATH=/evil\nHOME=/evil\nAGENT_SERVICE_UNIT=evil\n").unwrap();
+    fs::set_permissions(agents.join("service.env"), fs::Permissions::from_mode(0o600)).unwrap();
+    // Stands in for a tailnet, and keeps the environment the listener runs it with.
+    scratch.tool(
+        "tailscale",
+        r#"#!/bin/sh
+/usr/bin/env > "${0%/*}/listener.env"
+echo '{"BackendState":"Running","Self":{"UserID":7,"TailscaleIPs":["127.0.0.1"]},"User":{"7":{"LoginName":"someone@example.com"}}}'
+"#,
+    );
+    let path = std::env::join_paths([scratch.bin()].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    let run = |action: &str| Command::new(env!("CARGO_BIN_EXE_agent")).args(["service", action]).env("HOME", &home).env("PATH", &path).output().unwrap();
+    // The answer the listener gives this computer itself.
+    let answers = || {
+        let mut text = String::new();
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok_and(|mut stream| stream.read_to_string(&mut text).is_ok()) && text.contains("takes its own sessions over local sockets")
+    };
+    let until = |what: &str, done: &dyn Fn() -> bool| {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(40), "no {what}: {}", out(&run("status")));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let pid = || out(&run("status")).strip_prefix("Running, pid ").and_then(|rest| rest.split('.').next()?.parse::<u32>().ok());
+    let not_installed = "The service is not installed; run agent service install.";
+    assert!(err(&run("restart")).contains(not_installed));
+
+    let installed = run("install");
+    let service = Service(&run);
+    assert!(installed.status.success(), "{}{}", out(&installed), err(&installed));
+    until("answer after the install", &answers);
+    let first = pid().expect("a running listener");
+    let settings = fs::read_to_string(agents.join("settings.json")).unwrap();
+    assert!(settings.contains("\"serve_tailnet\": true") && settings.contains(&port.to_string()), "{settings}");
+    let environment = fs::read_to_string(scratch.bin().join("listener.env")).unwrap();
+    let unit = if cfg!(target_os = "macos") { LABEL } else { "agent-tailnet.service" };
+    for line in ["SERVICE_VALUE=two words $HOME", &format!("PATH={}", path.to_str().unwrap()), &format!("HOME={}", home.display()), &format!("AGENT_SERVICE_UNIT={unit}")] {
+        assert!(environment.lines().any(|set| set == line), "{line}: {environment}");
+    }
+
+    assert!(Command::new("kill").args(["-9", &first.to_string()]).status().unwrap().success());
+    until("listener after a kill", &|| pid().is_some_and(|pid| pid != first) && answers());
+    let second = pid().unwrap();
+    let restarted = run("restart");
+    assert_eq!(out(&restarted), "Restarted the listener.\n", "{}", err(&restarted));
+    until("listener after a restart", &|| pid().is_some_and(|pid| pid != second) && answers());
+
+    drop(service);
+    until("end of the listener", &|| !answers());
+    assert_eq!(out(&run("status")), "Not installed. agent service install starts the listener at login.\n");
+    assert!(err(&run("restart")).contains(not_installed));
+    for file in ["settings.json", "service.env"] {
+        fs::remove_file(agents.join(file)).unwrap();
+    }
 }
 
 /// The test binary links no libc crate of its own; the id comes from the system's C library.
