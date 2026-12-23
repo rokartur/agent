@@ -275,6 +275,7 @@ dependencies = [
  "tempfile",
  "webpki-roots",
  "windows 0.62.2",
+ "windows-registry 0.101.0",
  "x11rb 0.14.0",
 ]
 

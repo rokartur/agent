@@ -2557,6 +2557,8 @@ pub fn show_thread(window: Window, store: State<Mutex<Store>>, sessions: State<S
         return Ok(());
     }
     sessions.shown.lock().unwrap().insert(owner, id.clone());
+    #[cfg(windows)]
+    crate::notice::close(&id);
     let mut store = store.lock().unwrap();
     match store.session(&id) {
         Some(meta) if meta.unread => store.save_session(SessionMeta { unread: false, ..meta }),
