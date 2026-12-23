@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { capture, chat, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 
@@ -175,4 +176,55 @@ test("TOOL-08: setting a continuing goal needs a choice and completion records e
   expect(history).toContain("Completion requires non-empty `evidence`");
   expect(history).toContain("Goal (complete): Check twelve invoices");
   expect(history).toContain("Evidence: Twelve matching receipts.");
+  await expect(chat(page).locator("[data-status-line]").filter({ hasText: "Goal complete" })).toContainText(
+    create.objective,
+  );
+});
+
+test("TOOL-38: a goal the agent reports impossible stops with its reason and stays stopped after a restart", async ({
+  shared,
+}) => {
+  const { app, page, id, server } = await openSource(shared);
+  const objective = "Deploy the orchard site.";
+  const reason = "No deploy credentials on this computer.";
+  const goal = (call: string, evidence: string) => ({
+    tool: { id: call, name: "Goal", input: { action: "impossible", evidence } },
+  });
+  shared.model.replies.push(goal("bare", " "), goal("blocked", reason), { text: "Stopped the deploy." });
+  await submit(page, "/goal " + objective);
+  await expect(replies(page).last()).toContainText("Stopped the deploy.");
+  const history = JSON.stringify(shared.model.requests.at(-1)?.messages);
+  expect(history).toContain(
+    "Marking a goal impossible requires non-empty `evidence` explaining the blocking condition.",
+  );
+  expect(history).toContain("Goal marked impossible (acting model, reason recorded).");
+  const line = (page: Page) => chat(page).locator("[data-status-line]").filter({ hasText: "Goal impossible" });
+  await expect(line(page)).toContainText(objective);
+  await capture(page, "goal-impossible");
+  const check = async (page: Page) => {
+    await submit(page, "/goal ");
+    const panel = page.getByRole("dialog", { name: "/goal", exact: true });
+    for (const text of [`Goal (impossible): ${objective}`, "acting model (self-reported)", `Evidence: ${reason}`])
+      await expect(panel.locator("pre")).toContainText(text);
+    await expect(panel.getByRole("button", { name: "resume", exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "pause", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+  };
+  await check(page);
+  server.terminal.prompt("/goal");
+  await expect.poll(server.terminal.screen).toContain("Goal (impossible): " + objective);
+  // A goal still active would have prompted the agent again after the turn.
+  expect(shared.model.requests).toHaveLength(4);
+
+  await app.quit();
+  await shared.stopServer();
+  const reopened = await shared.open();
+  await expect(chat(reopened.page)).toHaveAttribute("data-thread", id);
+  shared.model.replies.push({ text: "The site is still down." });
+  await submit(reopened.page, "Is the site up?");
+  await expect(replies(reopened.page).last()).toContainText("The site is still down.");
+  await expect(line(reopened.page)).toContainText(objective);
+  await check(reopened.page);
+  expect(shared.model.requests).toHaveLength(5);
 });
