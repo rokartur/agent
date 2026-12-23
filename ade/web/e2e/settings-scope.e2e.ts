@@ -199,9 +199,9 @@ test("CFG-04: a value set on this device is there when every computer is shown, 
   // Read once beside Studio's before it changes.
   await scope.selectOption({ label: "All computers" });
   const minutes = settings.getByLabel("Hibernate minutes", { exact: true });
-  await expect(minutes).toHaveAccessibleDescription(/Mixed.*This device: 120.*Studio: 90/);
+  await expect(minutes).toHaveAccessibleDescription(/Mixed.*This device: 30.*Studio: 90/);
   await scope.selectOption({ label: "This device" });
-  await expect(minutes).toHaveAttribute("placeholder", "120");
+  await expect(minutes).toHaveAttribute("placeholder", "30");
   await minutes.fill("45");
   await minutes.press("Enter");
   await expect.poll(() => stored(own.home).hibernate_minutes).toBe(45);
