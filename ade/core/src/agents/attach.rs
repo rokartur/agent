@@ -601,25 +601,50 @@ fn running(home: &Path, session: &str) -> Option<u32> {
     })
 }
 
-/// Asks the idle session servers that run in `folder` or below it to end. One in a turn is an error.
+/// Idle session servers of the app: the socket of each and what asks it to end.
+#[cfg(any(windows, test))]
+pub struct Servers(Vec<(PathBuf, Value)>);
+
+/// The app's session servers that run in `folder` or below it: `own` knows them by agent session and process id. One in
+/// a turn is an error, and so is a session the user started elsewhere: nothing here said that it would end.
 #[cfg(windows)]
-pub fn stop_in(folder: &Path) -> Result<(), String> {
-    let Some(home) = std::env::home_dir() else { return Ok(()) };
-    let cards = std::fs::read_dir(home.join(".agents/peers")).into_iter().flatten().flatten();
-    let cards = cards.filter_map(|card| serde_json::from_str::<Value>(&std::fs::read_to_string(card.path()).ok()?).ok());
-    let pid = |card: &Value| card["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| alive(*pid));
-    let held: Vec<_> = cards.filter(|card| pid(card).is_some() && card["cwd"].as_str().is_some_and(|cwd| crate::workspace::inside(cwd, folder))).collect();
-    if let Some(card) = held.iter().find(|card| card["busy"] == true) {
-        return Err(format!("The Agent CLI session {} works in this folder. Wait for its turn to end.", text(&card["session"])));
+pub fn servers_in(folder: &Path, own: impl Fn(&str, u32) -> bool) -> Result<Servers, String> {
+    servers_of(&std::env::home_dir().ok_or("No home directory.")?, folder, own)
+}
+
+#[cfg(any(windows, test))]
+fn servers_of(home: &Path, folder: &Path, own: impl Fn(&str, u32) -> bool) -> Result<Servers, String> {
+    let mut servers = Vec::new();
+    for card in std::fs::read_dir(home.join(".agents/peers")).into_iter().flatten().flatten() {
+        let Some(card) = std::fs::read_to_string(card.path()).ok().and_then(|card| serde_json::from_str::<Value>(&card).ok()) else { continue };
+        let Some(pid) = card["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| alive(*pid)) else { continue };
+        if !card["cwd"].as_str().is_some_and(|cwd| crate::workspace::inside(cwd, folder)) {
+            continue;
+        }
+        let (session, title) = (text(&card["session"]), text(&card["title"]));
+        let name = if title.is_empty() { &session } else { &title };
+        if card["busy"] == true {
+            return Err(format!("The Agent CLI session \"{name}\" works in this folder. Nothing was removed. Wait for its turn to end."));
+        }
+        if !own(&session, pid) {
+            return Err(format!("The Agent CLI session \"{name}\" is open in this folder outside this app. Nothing was removed. End it with /exit and try again."));
+        }
+        servers.push((socket(home, pid), json!({"protocol": PROTOCOL, "stop_session": {"session": session, "pid": pid}})));
     }
-    for card in held {
-        let Some(stream) = pid(&card).and_then(|pid| local_socket::connect(&socket(&home, pid)).ok()) else { continue };
-        let request = json!({"protocol": PROTOCOL, "stop_session": {"session": card["session"], "pid": card["pid"]}});
-        // The server answers right before it ends. Whoever deletes the folder waits for that.
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-        let _ = writeln!(&stream, "{request}").and_then(|()| BufReader::new(&stream).read_line(&mut String::new()));
+    Ok(Servers(servers))
+}
+
+#[cfg(windows)]
+impl Servers {
+    /// Asks each server to end.
+    pub fn stop(self) {
+        for (socket, request) in self.0 {
+            let Ok(stream) = local_socket::connect(&socket) else { continue };
+            // The server answers right before it ends. Whoever deletes the folder waits for that.
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = writeln!(&stream, "{request}").and_then(|()| BufReader::new(&stream).read_line(&mut String::new()));
+        }
     }
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -2018,6 +2043,29 @@ mod tests {
         assert!(matches!(&shown[..], [Event::AgentText { text }] if text == "ok"), "{shown:?}");
         assert_eq!(end.try_recv(), Ok(Ok("end_turn".to_string())));
         assert_eq!(state.seq, Some(7));
+    }
+
+    #[test]
+    fn a_folder_in_which_others_run_a_session_is_not_vacated() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("tree");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::create_dir_all(home.path().join(".agents/peers")).unwrap();
+        let folder = crate::workspace::canonicalize(folder).unwrap();
+        let card = |name: &str, card: Value| std::fs::write(home.path().join(".agents/peers").join(name), card.to_string()).unwrap();
+        let servers = |own: &[&str]| servers_of(home.path(), &folder, |session, _| own.contains(&session)).map(|servers| servers.0.len());
+        let mine = |busy: bool| json!({"pid": std::process::id(), "session": "s1", "title": "Mine", "cwd": folder, "busy": busy});
+        card("1.json", mine(false));
+        // One elsewhere and one whose process is gone ask nothing.
+        card("2.json", json!({"pid": std::process::id(), "session": "s2", "cwd": home.path(), "busy": true}));
+        card("3.json", json!({"pid": u32::MAX / 2, "session": "s3", "cwd": folder, "busy": true}));
+        assert_eq!(servers(&["s1"]), Ok(1));
+        card("1.json", mine(true));
+        assert!(servers(&["s1"]).unwrap_err().contains("\"Mine\" works in this folder"));
+        card("1.json", mine(false));
+        card("4.json", json!({"pid": std::process::id(), "session": "s4", "title": "", "cwd": folder.join("sub"), "busy": false}));
+        let refused = servers(&["s1"]).unwrap_err();
+        assert!(refused.contains("\"s4\" is open in this folder outside this app") && refused.contains("Nothing was removed"), "{refused}");
     }
 
     /// A session server with a four-line history: `hi`, `hello`. The first window's prompt gets one line, then the

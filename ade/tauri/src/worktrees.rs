@@ -507,21 +507,40 @@ fn close_removed(app: &AppHandle, folder: &Path) {
     }
 }
 
-/// Ends what the app and the Agent CLI run in `folder`, a canonical path, so that Windows deletes it.
+/// Whether a process runs under this app, as an agent in one of its terminals does, and the server of a session that was
+/// deleted since.
+#[cfg(any(windows, test))]
+fn started_here() -> impl Fn(u32) -> bool {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
+    let app = sysinfo::Pid::from_u32(std::process::id());
+    // Bounded: Windows reuses the id of a parent that ended, which can close a ring.
+    move |pid| std::iter::successors(Some(sysinfo::Pid::from_u32(pid)), |pid| system.process(*pid)?.parent()).take(64).any(|pid| pid == app)
+}
+
+/// Ends the app's sessions and terminals in `folder`, a canonical path, so that Windows deletes it. An Agent CLI session
+/// that is in a turn, or that somebody else runs there, is an error, and nothing ends.
 #[cfg(windows)]
 pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
-    let ids: Vec<_> = {
+    let sessions: Vec<_> = {
         let store = app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();
-        store.sessions().into_iter().filter(|meta| meta.remote_host().is_none() && !store.running().contains(&meta.id) && workspace::inside(&meta.cwd, folder)).map(|meta| meta.id).collect()
+        let sessions: Vec<_> = store.sessions().into_iter().filter(|meta| meta.remote_host().is_none() && workspace::inside(&meta.cwd, folder)).collect();
+        if sessions.iter().any(|meta| store.running().contains(&meta.id)) {
+            return Err("A turn runs in this folder. Nothing was removed. Wait for it to end.".into());
+        }
+        sessions
     };
-    for id in ids {
-        app.state::<crate::ipc::Sessions>().end(&id);
+    let started = started_here();
+    let servers = ade_core::agents::attach::servers_in(folder, |session, pid| sessions.iter().any(|meta| meta.agent_session == session) || started(pid))?;
+    for meta in sessions {
+        app.state::<crate::ipc::Sessions>().end(&meta.id);
     }
     app.state::<crate::term::Terminals>().close_in(folder);
     ade_core::terminal::close_in(folder);
     // Last: a session whose server ends under it would start another one.
-    ade_core::agents::attach::stop_in(folder)
+    servers.stop();
+    Ok(())
 }
 
 /// Removes an orphan or half-made worktree. Without `confirmed` covering everything it would lose it removes nothing
@@ -754,6 +773,17 @@ pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_under_this_one_was_started_here() {
+        let (program, args) = if cfg!(windows) { ("ping", &["-n", "120", "127.0.0.1"][..]) } else { ("sleep", &["120"][..]) };
+        let mut child = std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let system = if cfg!(windows) { 4 } else { 1 };
+        let answers = [child.id(), system].map(started_here());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(answers, [true, false]);
+    }
 
     fn job(id: &str) -> Job {
         Job { id: id.into(), project: "/p".into(), started: 0, control: Control::default(), recorded: Mutex::default() }
