@@ -73,6 +73,9 @@ const listen = (page: Page) =>
       return play.call(this);
     };
   });
+/** How long a sound may take to its end: the output without a device keeps time of its own, on a busy Mac ten times
+ * slower than the clock. */
+const PLAYED = { timeout: 60_000 };
 const played = (page: Page) => page.evaluate(() => (window as unknown as { __played: Played[] }).__played);
 
 /** Stops the output of `listen`, as a sound device that hangs does, or lets it go on. */
@@ -154,7 +157,7 @@ const PROVIDERS = {
 test("a cloud voice reads replies once it has a key, and without one the settings say so, not the reading", async ({
   launch,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(400_000);
   test.skip(win && !process.env.CI, "Credential Manager is the user's own, whatever the home.");
   const [home, tools, cloud] = [readingHome(), voiceTools(), await standIn()];
   const sound = samples(1.5);
@@ -226,7 +229,7 @@ test("a cloud voice reads replies once it has a key, and without one the setting
     cloud.asked.length = 0;
     await section.getByRole("button", { name: "Play preview", exact: true }).click();
     await expect(section.getByRole("button", { name: "Stop preview", exact: true })).toBeVisible();
-    await expect(section.getByRole("button", { name: "Play preview", exact: true })).toBeVisible();
+    await expect(section.getByRole("button", { name: "Play preview", exact: true })).toBeVisible(PLAYED);
     await expect.poll(() => section.getByRole("alert").allTextContents()).toEqual([]);
     expect(spoken().map(({ url }) => url.split("?")[0])).toEqual([path]);
     await leave(settings);
@@ -237,7 +240,7 @@ test("a cloud voice reads replies once it has a key, and without one the setting
     await readReply(page);
     await expect(saidBy(bar)).toHaveText("Reading aloud");
     await expect(bar.locator("span[aria-hidden]")).toHaveText(/\w+/);
-    await expect(bar).toHaveCount(0, { timeout: 20_000 });
+    await expect(bar).toHaveCount(0, PLAYED);
     const asked = spoken();
     expect(asked.map(({ url }) => url.split("?")[0])).toEqual([path, path]);
     const said = asked.map(({ body }) => JSON.parse(body.toString()) as Record<string, unknown>);
@@ -353,6 +356,7 @@ test("the local voices are listed with their license, and none on this device le
 test("a sound output that hangs ends the reading with the reason, and the reply can be read again", async ({
   launch,
 }) => {
+  test.setTimeout(150_000);
   test.skip(win && !process.env.CI, "Credential Manager is the user's own, whatever the home.");
   const [home, tools, cloud] = [readingHome(FIRST), voiceTools(), await standIn()];
   Object.assign(cloud.answers, {
@@ -381,7 +385,7 @@ test("a sound output that hangs ends the reading with the reason, and the reply 
   await hang(page, false);
   await readReply(page);
   await expect(bar.getByRole("status")).toHaveText("Reading aloud");
-  await expect(bar).toHaveCount(0);
+  await expect(bar).toHaveCount(0, PLAYED);
   await openVoicePage(page);
   await own.getByRole("button", { name: "Remove key", exact: true }).click();
   await expect.poll(() => kept(home, "xai")).toBe(nothing);
@@ -391,6 +395,7 @@ test("a sound output that hangs ends the reading with the reason, and the reply 
 test("the word timing is fetched and deleted in the settings, and one that does not work leaves the estimate", async ({
   launch,
 }) => {
+  test.setTimeout(150_000);
   test.skip(win && !process.env.CI, "Credential Manager is the user's own, whatever the home.");
   const [home, tools, cloud] = [readingHome(MIXED), voiceTools(), await standIn()];
   if (!win) tools.tool("curl", "echo 'curl: (6) Could not resolve host' >&2\nexit 6");
@@ -441,7 +446,7 @@ test("the word timing is fetched and deleted in the settings, and one that does 
   await marked(page);
   await readReply(page);
   await expect(saidBy(barOf(page))).toHaveText("Reading aloud");
-  await expect(barOf(page)).toHaveCount(0, { timeout: 20_000 });
+  await expect(barOf(page)).toHaveCount(0, PLAYED);
   // Every word had its turn, in any alphabet.
   expect((await marked(page)).map(({ word }) => word)).toEqual(MIXED_WORDS);
 

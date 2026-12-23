@@ -533,7 +533,10 @@ test("closing the terminal never submits an unfinished shell command", async ({ 
   await app.page.getByRole("button", { name: "New terminal" }).click();
   const terminal = app.page.locator("[data-terminal]");
   await terminal.click();
-  await app.page.keyboard.type("echo $$ > child.pid\necho unfinished > unintended.txt");
+  await app.page.keyboard.type("echo $$ > child.pid\n");
+  // Typed ahead of the prompt, the line would be echoed twice and broken where the search cannot join it.
+  await expect.poll(() => existsSync(join(cwd, "child.pid"))).toBe(true);
+  await app.page.keyboard.type("echo unfinished > unintended.txt");
   await app.page.keyboard.press(process.platform === "darwin" ? "Meta+f" : "Control+Shift+f");
   const field = app.page.getByRole("textbox", { name: "Find in terminal" });
   await field.fill("unintended.txt");
