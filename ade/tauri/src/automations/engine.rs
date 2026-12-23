@@ -1219,6 +1219,22 @@ impl Engine {
         })
     }
 
+    /// Goes on without an answer where a workflow's question has been open for as long as it may.
+    fn expire(&self, now: u64) -> Result<(), String> {
+        if !self.state.lock().unwrap().data.runs.iter().any(|run| durable::expired(run, now)) {
+            return Ok(());
+        }
+        self.write(|data| {
+            for run in data.runs.iter_mut().filter(|run| durable::expired(run, now)) {
+                durable::complete(run, serde_json::Value::Null);
+                if let Some(asked) = &mut run.question {
+                    (asked.answered_at, asked.reason) = (Some(now), Some("Timed out".into()));
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Makes the runs that are due and starts every run that may start. Safe to call at any time and from any thread.
     pub fn tick(&self, host: &dyn Host, now: u64) -> Result<(), String> {
         let _flow = self.flow.lock().unwrap();
@@ -1228,6 +1244,7 @@ impl Engine {
             self.session_event(host, SessionEvent::Deleted { session }, now)?;
         }
         self.collect(now)?;
+        self.expire(now)?;
         let (waiting, tasks, settings, mut busy): (Vec<Run>, Vec<Task>, Settings, HashMap<String, u32>) = {
             let state = self.state.lock().unwrap();
             let data = &state.data;
@@ -1291,6 +1308,11 @@ impl Engine {
                                             saved.question = None;
                                             saved.error = next["invalidSignal"].as_str().map(String::from);
                                         }
+                                    } else if let Some(after) = next["retry"]["afterMs"].as_u64() {
+                                        // The step asked for this retry itself, so it is not one of the engine's three.
+                                        saved.retry_at = Some(now.saturating_add(after));
+                                        saved.error = next["failure"].as_str().map(String::from);
+                                        saved.question = None;
                                     } else if let Some(Ok(question)) = &question {
                                         saved.status = RunStatus::Waiting;
                                         saved.question = Some(question.clone());
@@ -1420,7 +1442,8 @@ impl Engine {
         let due = data.tasks.iter().filter(|task| !matches!(task.trigger, Trigger::Opened { .. }) && task.enabled && blocked(task, &data.settings).is_none()).filter_map(due);
         let held = data.memory.held.iter().map(|held| held.fire_at);
         let retries = data.runs.iter().filter(|run| run.status == RunStatus::Queued).filter_map(|run| run.retry_at);
-        due.chain(held).chain(retries).min().map(|at| at.max(now))
+        let questions = data.runs.iter().filter_map(durable::deadline);
+        due.chain(held).chain(retries).chain(questions).min().map(|at| at.max(now))
     }
 
     /// Hears what happened to a run's turn or to a session. An event for a run that already ended changes nothing.

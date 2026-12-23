@@ -431,5 +431,6 @@
   "{time} observed CPU time": "観測された CPU 時間 {time}",
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
-  "{value}s": "{value}秒"
+  "{value}s": "{value}秒",
+  "Without an answer by {time}, the run goes on.": "{time} までに回答がなければ、実行は続行されます。"
 }

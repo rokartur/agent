@@ -431,5 +431,6 @@
   "{time} observed CPU time": "{time} de tempo de CPU observado",
   "{value}h": "{value}h",
   "{value}m": "{value}min",
-  "{value}s": "{value}s"
+  "{value}s": "{value}s",
+  "Without an answer by {time}, the run goes on.": "Sem resposta até {time}, a execução continua."
 }

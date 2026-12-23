@@ -431,5 +431,6 @@
   "{time} observed CPU time": "{time} observerad CPU-tid",
   "{value}h": "{value} h",
   "{value}m": "{value} min",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "Without an answer by {time}, the run goes on.": "Utan svar senast {time} fortsätter körningen."
 }

@@ -795,6 +795,8 @@ fn a_question_is_answered_once_through_the_host_and_checked_first() {
         field: Some("decision".into()),
         reason_field: Some("decision_typed".into()),
         asked_at: T0 + 1,
+        expires_at: None,
+        kind_label: None,
         answered_at: None,
         answer: None,
         reason: None,
@@ -819,6 +821,39 @@ fn a_question_is_answered_once_through_the_host_and_checked_first() {
     lab.engine.answer(&lab.host, &run.id, None, None, T0 + 8).unwrap();
     assert_eq!(lab.host.answers.lock().unwrap().last().unwrap().2, None);
     assert_eq!(lab.host.answers.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_workflow_question_closes_at_its_deadline_even_after_a_restart_and_an_answer_in_time_wins() {
+    let mut lab = Lab::new("expiry");
+    workflow(&lab);
+    let state = serde_json::json!({"name":"ship","history":{"notes":"kept"},"question":{"title":"Ship?","choices":["Ship","Hold"],"timeoutMs":2 * MINUTE,"kind":"gate","kindLabel":"Release gate"}});
+    let asked = durable::question(&state, T0).unwrap();
+    assert_eq!((asked.expires_at, asked.kind_label.as_deref()), (Some(T0 + 2 * MINUTE), Some("Release gate")));
+    let ids: Vec<String> = ["late", "answered"].iter().map(|key| lab.engine.start_workflow("triage.js", "", Some(key.to_string()), "", Vec::new(), T0).unwrap().id).collect();
+    lab.engine
+        .write(|data| {
+            for run in &mut data.runs {
+                (run.status, run.checkpoint, run.question) = (RunStatus::Waiting, Some(state.clone()), Some(asked.clone()));
+            }
+            Ok(())
+        })
+        .unwrap();
+    let find = |lab: &Lab, id: &str| lab.runs().into_iter().find(|run| run.id == id).unwrap();
+    assert_eq!(lab.engine.next_wake(T0), Some(T0 + 2 * MINUTE));
+    // The app is closed past the deadline of nothing yet, then opened again: the question is still open.
+    lab.reopen();
+    lab.tick(T0 + 2 * MINUTE - 1);
+    assert!(ids.iter().all(|id| find(&lab, id).status == RunStatus::Waiting));
+    lab.engine.answer(&lab.host, &ids[1], Some("Ship"), None, T0 + 2 * MINUTE).unwrap();
+    lab.tick(T0 + 2 * MINUTE);
+    let late = find(&lab, &ids[0]);
+    assert_eq!(late.checkpoint.unwrap()["history"], serde_json::json!({"notes":"kept","ship":null}));
+    let question = late.question.unwrap();
+    assert_eq!((question.answered_at, question.answer, question.reason.as_deref()), (Some(T0 + 2 * MINUTE), None, Some("Timed out")));
+    assert_eq!(late.status, RunStatus::Running, "the run went on in the same pass");
+    assert_eq!(find(&lab, &ids[1]).checkpoint.unwrap()["history"]["ship"]["choice"], "Ship");
+    assert!(lab.engine.answer(&lab.host, &ids[0], Some("Ship"), None, T0 + 3 * MINUTE).is_err(), "too late to answer");
 }
 
 #[test]

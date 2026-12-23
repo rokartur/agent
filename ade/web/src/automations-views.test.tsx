@@ -123,6 +123,8 @@ const question = (patch: Partial<Question> = {}): Question => ({
   field: "decision",
   reason_field: "decision_typed",
   asked_at: NOW - MINUTE,
+  expires_at: null,
+  kind_label: null,
   answered_at: null,
   answer: null,
   reason: null,
@@ -561,6 +563,17 @@ describe("the Workflows page", () => {
     expect(button(markup, "Stop run")).toBeDefined();
     expect(button(markup, "Open session")).toBeDefined();
     expect(read).toContain("pick an answer");
+  });
+
+  test("a question says what kind it is and when the run goes on without an answer", () => {
+    const timed = {
+      ...asked,
+      question: { ...asked.question!, kind_label: "Release gate", expires_at: NOW + MINUTE },
+    };
+    const read = text(page([timed], "needs", { selected: "asked" }));
+    expect(read).toContain("Release gate");
+    expect(read).toMatch(/Without an answer by .+, the run goes on\./);
+    expect(text(page([asked], "needs", { selected: "asked" }))).not.toContain("Without an answer by");
   });
 
   test("a choice that asks for a reason is sent only with one", () => {

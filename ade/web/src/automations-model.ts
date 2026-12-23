@@ -489,7 +489,8 @@ export function runDetail(run: Run, now: number): string {
       : "Waiting for a signal";
   }
   if (run.status === "queued" && run.retry_at)
-    return `Attempt ${run.attempts + 1} ${relativeTime(run.retry_at, now)}${run.error ? `. ${run.error}` : ""}`;
+    // A step's own retries are counted in its checkpoint, the engine's in the run.
+    return `Attempt ${run.attempts + (Object.values(run.checkpoint?.retry?.tries ?? {})[0] ?? 0) + 1} ${relativeTime(run.retry_at, now)}${run.error ? `. ${run.error}` : ""}`;
   if (run.error) return run.error;
   if (run.reason) return run.reason;
   if (run.status === "queued") return run.started_at ? "Waits behind the session's turn" : "Waits to start";

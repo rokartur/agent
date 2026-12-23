@@ -431,5 +431,6 @@
   "{time} observed CPU time": "已观测 CPU 时间 {time}",
   "{value}h": "{value} 小时",
   "{value}m": "{value} 分钟",
-  "{value}s": "{value} 秒"
+  "{value}s": "{value} 秒",
+  "Without an answer by {time}, the run goes on.": "如果在 {time} 之前没有回答，运行将继续。"
 }

@@ -559,6 +559,101 @@ test("AUTO-09 TypeScript checkpoints survive relaunch and a disabled interval, t
   }
 });
 
+test("AUTO-09 a step retries on its schedule, and a question nobody answers goes on without one after a relaunch", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  const env = { ...FAST, PATH: dirname(cli) };
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  type Run = {
+    workflow: string;
+    status: string;
+    attempts: number;
+    error: string | null;
+    checkpoint: {
+      history: Record<string, unknown>;
+      result?: unknown;
+      retry?: { tries: Record<string, number> };
+    } | null;
+    question: {
+      title: string;
+      asked_at: number;
+      expires_at: number;
+      answered_at: number;
+      answer: string | null;
+    } | null;
+  };
+  let app = await launch(home, env);
+  const read = async (workflow: string) =>
+    ((await invoke(app.page, "automation_runs", { task: null, workflows: true })) as Run[]).find(
+      (run) => run.workflow === workflow,
+    );
+  const start = async (name: string, options: string, body: string) => {
+    const file = `${name}.ts`;
+    const text = `const { workflow, step, ask, agent } = T3;
+export default workflow("${name}", { version: 1${options} }, Effect.fn(function* () {
+${body}
+}));`;
+    await invoke(app.page, "workflow_definition_save", { file, text, expected: null });
+    await invoke(app.page, "workflow_start", { file, input: "", key: null, project: home, command: fakeAgent() });
+    return file;
+  };
+  try {
+    await expect(app.page.getByTestId("chat")).toBeVisible();
+    await invoke(app.page, "automation_settings", { patch: { workflows: true } });
+    const timed = await start(
+      "timed",
+      `, asks: { gate: "Release gate" }`,
+      `  const from = yield* step("from", { returns: Schema.Number }, Effect.sync(() => Date.now()));
+  const flaky = yield* step("flaky", { returns: Schema.String, retry: { times: 20, schedule: Schedule.spaced("1 second") } },
+    Effect.sync(() => { if (Date.now() < from + 2500) throw new Error("not yet"); return "done"; }));
+  const answer = yield* ask("ship", { title: "Ship it?", kind: "gate", choices: ["Ship", "Hold"], timeout: "20 seconds" });
+  return flaky + ", " + (Option.isNone(answer) ? "no answer" : answer.value.choice);`,
+    );
+    const down = await start(
+      "down",
+      "",
+      `  yield* step("work", { returns: Schema.Number, retry: { times: 1, schedule: Schedule.spaced("1 second") } }, Effect.fail("always down"));`,
+    );
+    const model = await start("model", "", `  yield* agent("writer", { brief: "Write", model: "opus" });`);
+
+    // The step's own tries are not the run's attempts: those begin once the step has used its tries up.
+    await expect.poll(async () => (await read(timed))?.checkpoint?.retry?.tries.flaky ?? 0).toBeGreaterThan(0);
+    expect((await read(timed))!).toMatchObject({
+      attempts: 0,
+      status: "queued",
+      error: expect.stringContaining("not yet"),
+    });
+    await expect.poll(async () => (await read(timed))!.status, { timeout: 30_000 }).toBe("waiting");
+    const waiting = (await read(timed))!;
+    expect(waiting.checkpoint!.history).toMatchObject({ from: expect.any(Number), flaky: "done" });
+    expect(waiting.question!.expires_at - waiting.question!.asked_at).toBe(20_000);
+    await expect.poll(async () => (await read(down))!.attempts, { timeout: 30_000 }).toBe(1);
+    expect((await read(down))!.error).toContain("always down");
+    await expect.poll(async () => (await read(model))!.error).toContain('agent("writer") does not support model');
+
+    await openSettings(app.page, "Labs");
+    await app.page.getByRole("button", { name: "Open Workflows" }).click();
+    const question = app.page.getByRole("region", { name: "Workflows" }).getByRole("group", { name: "Question" });
+    await expect(question).toContainText("Release gate");
+    await expect(question).toContainText("Ship it?");
+    await expect(question).toContainText(/Without an answer by .+, the run goes on\./);
+
+    await app.quit();
+    await expect.poll(() => Date.now(), { timeout: 30_000 }).toBeGreaterThan(waiting.question!.expires_at);
+    app = await launch(home, env);
+    await expect(app.page.getByTestId("chat")).toBeVisible();
+    await expect.poll(async () => (await read(timed))!.status, { timeout: 30_000 }).toBe("succeeded");
+    const done = (await read(timed))!;
+    expect(done.checkpoint!.result).toBe("done, no answer");
+    expect(done.question!).toMatchObject({ answer: null, answered_at: expect.any(Number) });
+  } finally {
+    await app.quit();
+  }
+});
+
 test("AUTO-10 code failures wait five minutes, agent steps do not run, and reserved steps are rejected", async ({
   launch,
 }) => {

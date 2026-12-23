@@ -311,6 +311,12 @@ pub struct Question {
     #[serde(default)]
     pub reason_field: Option<String>,
     pub asked_at: u64,
+    /// When a workflow stops waiting for an answer and goes on without one.
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+    /// What the workflow calls questions of this `kind`.
+    #[serde(default)]
+    pub kind_label: Option<String>,
     #[serde(default)]
     pub answered_at: Option<u64>,
     #[serde(default)]

@@ -315,7 +315,21 @@ pub fn question_of(request: &Value, message: &str, schema: &Value, now: u64) -> 
         Some((field, choices, reason_field)) => (Some(field), choices, reason_field),
         None => (None, Vec::new(), None),
     };
-    Question { id: request.to_string(), title: message.trim().to_string(), choices, links: Vec::new(), kind: None, field, reason_field, asked_at: now, answered_at: None, answer: None, reason: None }
+    Question {
+        id: request.to_string(),
+        title: message.trim().to_string(),
+        choices,
+        links: Vec::new(),
+        kind: None,
+        field,
+        reason_field,
+        asked_at: now,
+        expires_at: None,
+        kind_label: None,
+        answered_at: None,
+        answer: None,
+        reason: None,
+    }
 }
 
 /// Where the reading of a session's records is: how many were read, and what the run's turn has done so far.

@@ -431,5 +431,6 @@
   "{time} observed CPU time": "{time} beobachtete CPU-Zeit",
   "{value}h": "{value} Std.",
   "{value}m": "{value} Min.",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "Without an answer by {time}, the run goes on.": "Ohne Antwort bis {time} läuft der Workflow weiter."
 }

@@ -135,6 +135,7 @@ pub fn advance(dir: &std::path::Path, run: &Run, file: &str, store: &std::collec
         "opened": run.cause == super::model::Cause::Opened,
         "scheduled": run.cause == super::model::Cause::Schedule,
         "store": store,
+        "tries": run.checkpoint.as_ref().map(|state| &state["retry"]["tries"]),
         "source": script.text,
         "payload": payload,
         "history": run.checkpoint.as_ref().map(|state| &state["history"])
@@ -173,6 +174,8 @@ pub fn question(state: &Value, now: u64) -> Result<Question, String> {
         field: Some("choice".into()),
         reason_field: Some("reason".into()),
         asked_at: now,
+        expires_at: ask["timeoutMs"].as_u64().map(|ms| now.saturating_add(ms)),
+        kind_label: ask["kindLabel"].as_str().map(String::from),
         answered_at: None,
         answer: None,
         reason: None,
@@ -192,6 +195,16 @@ pub fn complete(run: &mut Run, value: Value) {
         run.attempts = 0;
         run.retry_at = None;
     }
+}
+
+/// A workflow's question nobody answered in time, which its `ask` reads as no answer.
+pub fn expired(run: &Run, now: u64) -> bool {
+    deadline(run).is_some_and(|at| at <= now)
+}
+
+/// When the workflow's open question closes by itself.
+pub fn deadline(run: &Run) -> Option<u64> {
+    run.question.as_ref().filter(|asked| run.status == super::model::RunStatus::Waiting && asked.answered_at.is_none() && asking(run)).and_then(|asked| asked.expires_at)
 }
 
 pub fn available(runs: &[Run], run: &Run, state: &Value) -> bool {

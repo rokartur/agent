@@ -177,6 +177,10 @@ export type Question_Deserialize = {
 	field?: string | null,
 	reason_field?: string | null,
 	asked_at: number,
+	/**  When a workflow stops waiting for an answer and goes on without one. */
+	expires_at?: number | null,
+	/**  What the workflow calls questions of this `kind`. */
+	kind_label?: string | null,
 	answered_at?: number | null,
 	answer?: string | null,
 	reason?: string | null,
@@ -197,6 +201,10 @@ export type Question_Serialize = {
 	field: string | null,
 	reason_field: string | null,
 	asked_at: number,
+	/**  When a workflow stops waiting for an answer and goes on without one. */
+	expires_at: number | null,
+	/**  What the workflow calls questions of this `kind`. */
+	kind_label: string | null,
 	answered_at: number | null,
 	answer: string | null,
 	reason: string | null,

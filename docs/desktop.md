@@ -22,6 +22,44 @@ A webhook task runs when a program sends a POST request to its address. Turn on 
 
 An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting and blocks pending webhook runs. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
 
+## Write a workflow
+
+Turn on **Settings → Labs → Workflows**, open **Workflows** and choose **Definitions → New workflow**. A TypeScript workflow is a `.ts` file with one `export default T3.workflow(…)`. It is saved in `~/.agents/app/automations/workflows/`, and Agent picks up edits made in another editor. Turning Workflows off holds new work and keeps every saved step, so a run goes on from the same place when you turn it back on.
+
+```ts
+const { workflow, step, ask, agent } = T3;
+
+export default workflow("release", { version: 1, asks: { gate: "Release gate" } }, Effect.fn(function* () {
+  const notes = yield* step(
+    "notes",
+    { returns: Schema.String, retry: { times: 3, schedule: Schedule.exponential("30 seconds") } },
+    Effect.sync(() => "Notes for " + new Date().toDateString()),
+  );
+  const answer = yield* ask("ship", { title: notes, kind: "gate", choices: ["Ship", "Hold"], timeout: "2 days" });
+  if (Option.isNone(answer) || answer.value.choice !== "Ship") return "held";
+  return yield* agent("publish", { brief: "Publish the release." });
+}));
+```
+
+The API is a subset of T3 Code's. A file that uses a name or an option outside it stops with an error that names what is missing.
+
+| Call | Options |
+| --- | --- |
+| `workflow(name, options, body)` | `version`, `payload`, `returns`, `triggers`, `asks`, `concurrency` |
+| `step(name, options, effect)` | `returns`, `retry: { times, schedule }` |
+| `ask(name, options)` | `title`, `choices` (text, or `value`, `description` and `requireReason`), `kind`, `data`, `links` (`label`, `url`), `timeout` |
+| `agent(name, options)` | `brief`, `returns`, `title`, `project`, `thread` |
+| `within(pool, options, effect)` | `limit` |
+| `wait(name, options)` | `returns`, `channel` |
+| `stop(reason)`, `title(text)`, `subject(…)`, `tags(…)`, `store` | |
+| Triggers | `daily(time, { weekdays })`, `webhook(name)`, `issues.opened` and `pullRequests.opened` (`project`, `query`; `labels` for issues) |
+
+`Effect` has `fn`, `gen`, `succeed`, `fail`, `sync`, `all`, `map` and `flatMap`. `Option` has `none`, `some`, `isNone` and `isSome`. `Schema` has `Unknown`, `String`, `Boolean`, `Number`, `Int`, `Void`, `Literal`, `Literals`, `optional`, `Array` and `Struct`. Write a duration as a number of milliseconds, as text such as `"5 minutes"`, or with `Duration.minutes(5)`.
+
+- **Retry.** A step that fails runs again up to `times` more. Without a `schedule` it runs again at once. `Schedule.spaced(gap)` waits the same time before each try, and `Schedule.exponential(gap, factor)` waits longer each time. The waits survive a restart. When the tries are used up, the run fails and Agent tries the whole run again after 5, 20 and 80 minutes. A result that does not match `returns` is not tried again.
+- **Timeout.** When nobody answers a question before its `timeout`, `ask` returns `Option.none()` and the run goes on, also if Agent was closed at that moment. Without a `timeout` the question stays open.
+- **Not supported.** `sleep`, `skip`, `invoke`, `signal`, `start`, `runs`, `step.try`, `agent.try`, a `timeout` for `wait` or `agent`, a model or a workspace for `agent`, `onEnd` and `resumeAfter`. A step name that starts with `@pool:` is reserved and refused.
+
 ## Work with Forgejo issues
 
 Sign in with `gt` on the host named in the Git remote. Open **Issues** to create an issue or update its title, description and labels. Agent reads Markdown templates from `.forgejo/ISSUE_TEMPLATE` and `.gitea/ISSUE_TEMPLATE`. Choose labels that already exist in the repository.

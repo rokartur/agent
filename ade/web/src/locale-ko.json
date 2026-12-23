@@ -431,5 +431,6 @@
   "{time} observed CPU time": "관측된 CPU 시간 {time}",
   "{value}h": "{value}시간",
   "{value}m": "{value}분",
-  "{value}s": "{value}초"
+  "{value}s": "{value}초",
+  "Without an answer by {time}, the run goes on.": "{time}까지 답변이 없으면 실행이 계속됩니다."
 }
