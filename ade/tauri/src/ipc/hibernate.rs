@@ -59,7 +59,7 @@ fn sweep(store: &mut Store, sessions: &Sessions, project: Option<&str>, release:
     let mut active = store.running().clone();
     for (id, live) in all.iter() {
         let state = live.state.lock().unwrap();
-        if state.turn.open || !state.turn.requests().is_empty() || state.turn.gate().is_some() {
+        if state.turn.open || !state.turn.requests().is_empty() || state.turn.gate().is_some() || !state.agent_calls.is_empty() {
             active.insert(id.clone());
         }
     }

@@ -105,6 +105,11 @@ impl Run {
         self.state.lock().unwrap().elapsed.unwrap_or_else(|| self.started.elapsed())
     }
 
+    /// When it started, in milliseconds since the epoch.
+    pub fn started_ms(&self) -> u64 {
+        crate::process::now_ms().saturating_sub(self.started.elapsed().as_millis() as u64)
+    }
+
     pub fn stop(&self) {
         // SIGTERM, not SIGKILL: the child's handler then ends its own bash commands, terminals and servers.
         self.signal(crate::process::SIGTERM);
@@ -194,6 +199,8 @@ impl Worker {
 /// What a child needs from its parent.
 #[derive(Clone)]
 pub struct Launch {
+    /// The tool call that starts the child; a window lists the child under it.
+    pub call: String,
     pub label: String,
     pub task: String,
     pub cwd: PathBuf,
@@ -504,7 +511,7 @@ pub fn hand_over(runs: &Runs) -> Value {
             "tool_calls": state.tool_calls, "last_tool": state.last_tool, "session": state.session,
             "stop_requested": state.stop_requested,
             "launch": {
-                "label": launch.label, "task": launch.task, "cwd": launch.cwd, "model": launch.model, "thinking": launch.thinking,
+                "call": launch.call, "label": launch.label, "task": launch.task, "cwd": launch.cwd, "model": launch.model, "thinking": launch.thinking,
                 "mode": launch.mode.label(), "parent_session": launch.parent_session, "search_session":launch.search_session, "private": launch.private, "explore": launch.explore, "account": launch.account,
                 "extra_dirs": launch.extra_dirs, "trusted": launch.trusted, "web": launch.web, "client_mcp": launch.client_mcp,
                 "on": launch.on.as_ref().map(|(environment, _)| environment), "script": launch.script,
@@ -523,6 +530,7 @@ pub fn adopt(runs: &Arc<Mutex<Runs>>, handed: &Value, settings: &Settings, follo
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         let saved = &item["launch"];
         let launch = Launch {
+            call: text(&saved["call"]),
             label: text(&saved["label"]),
             task: text(&saved["task"]),
             cwd: PathBuf::from(text(&saved["cwd"])),
@@ -749,6 +757,7 @@ pub(crate) fn scan_run_on(environment: &str) -> Run {
 #[cfg(test)]
 pub fn test_launch() -> Launch {
     Launch {
+        call: "c1".into(),
         label: "next".into(),
         task: "look".into(),
         cwd: PathBuf::from("/nonexistent/agent-subagent-test"),

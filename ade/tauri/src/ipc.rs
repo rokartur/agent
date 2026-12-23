@@ -2844,6 +2844,11 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
         ends.sent();
         let _ = events.send_blocking(Event::TurnEnd { stop_reason: "aborted".into(), tokens: None });
     }
+    if !served {
+        for id in &state.agent_calls {
+            let _ = events.send_blocking(Event::Agents { id: id.clone(), name: String::new(), task: String::new(), status: "stopped".into(), phases: Vec::new(), agents: Vec::new() });
+        }
+    }
     let live = Arc::new(Live { starting_mode: Mutex::new(starting_mode), starting_model: Mutex::new(starting_model), ends, ..Live::new(&store.root, &meta, events, state, inbox) });
     let (app, session, weak) = (app.clone(), id.to_string(), Arc::downgrade(&live));
     std::thread::spawn(move || record_events(&app, &session, log.as_ref(), next, &weak, &prefix, &received));

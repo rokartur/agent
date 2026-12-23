@@ -13,6 +13,7 @@ pub mod condense;
 pub mod context;
 pub mod edit_hooks;
 pub mod hooks;
+pub mod lineage;
 pub mod lsp;
 pub mod modes;
 pub mod peers;

@@ -11,6 +11,9 @@ use super::controls::{Limit, Request};
 use super::server::Watcher;
 use crate::acp::Turn;
 use crate::agent::Event;
+use crate::agent::lineage::Lineage;
+use crate::agent::subagent::Run;
+use crate::agent::workflow::Workflow;
 use crate::tools::todo::Todos;
 
 fn send_update(watcher: &Watcher, update: &Value, revision: Option<String>, thread_limit: Option<Limit>) {
@@ -32,6 +35,7 @@ fn send_update(watcher: &Watcher, update: &Value, revision: Option<String>, thre
 
 pub struct Stream {
     turn: Turn,
+    lineage: Lineage,
     /// The last provider count, or the agent's estimate when loaded from disk. A catalog
     /// refresh can change the context window or the session price without another turn.
     usage: Option<(u64, u64, Option<f64>)>,
@@ -71,6 +75,7 @@ impl Stream {
     pub fn new(todos: Arc<Mutex<Todos>>) -> Stream {
         Stream {
             turn: Turn::default(),
+            lineage: Lineage::default(),
             usage: None,
             limits: Value::Null,
             todos,
@@ -233,6 +238,7 @@ impl Stream {
         self.waiting = None;
         self.question_form = None;
         self.turn = Turn::replaying(cwd, self.todos.clone(), 0);
+        self.lineage = Lineage::default();
         self.limits = Value::Null;
         self.usage = (!messages.is_empty() && context_tokens > 0).then_some((context_tokens, 0, None));
         let mut open = false;
@@ -489,6 +495,13 @@ impl Stream {
             line["background"] = json!(true);
         }
         self.push(line);
+    }
+
+    /// The agents of the calls the lines show, whatever turn or background run they are in.
+    pub fn agents_changed(&mut self, runs: &[Arc<Run>], workflows: &[Arc<Workflow>]) {
+        for update in self.lineage.changes(runs, workflows, |call| self.turn.shows(call)) {
+            self.push(json!({"update": update}));
+        }
     }
 
     /// The last job may have been stopped without starting another turn.

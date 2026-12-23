@@ -533,7 +533,7 @@ impl ThreadView {
             | Event::WorkspaceChanged { .. }
             | Event::TransferChanged { .. }
             | Event::PluginStatus { .. } => {}
-            Event::Commands { .. } | Event::Limits { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
+            Event::Agents { .. } | Event::Commands { .. } | Event::Limits { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }
     }
 

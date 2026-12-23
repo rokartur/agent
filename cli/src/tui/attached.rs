@@ -267,6 +267,13 @@ impl App {
         }
     }
 
+    /// Before `publish_shown`: the line that background work ended comes after the last change of its agents.
+    pub(super) fn publish_agents(&mut self) {
+        let runs = self.subagents.lock().unwrap().list.clone();
+        let workflows = self.workflows.lock().unwrap().clone();
+        self.stream.agents_changed(&runs, &workflows);
+    }
+
     /// What this session shows in the session lists of other computers, written when it changes.
     pub(super) fn publish_shown(&mut self) {
         let (state, detail) = match &self.panel {

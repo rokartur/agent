@@ -1,13 +1,36 @@
 // The transcript's rows, folded from a session's records the way the gpui ADE's `ThreadView::apply_one` folds them
 // (ade/src/ui/thread.rs). Which rows are open, and how far streamed text is revealed, live in the view.
 import { mentionRanges } from "./composer-tokens";
-import type { Command, ConfigOption, Event, PermissionOption, PlanEntry, SessionRecord, Tokens } from "./ipc";
+import type {
+  AgentMember,
+  AgentPhase,
+  Command,
+  ConfigOption,
+  Event,
+  PermissionOption,
+  PlanEntry,
+  SessionRecord,
+  Tokens,
+} from "./ipc";
 
 import { mcpAppsOfCall, mcpAppOfHtml, isMcpAppResource, type McpApp } from "./mcp-app";
 
 type Value = unknown;
 
+/** The agents a call started, for a workflow and for agents that outlive the call. */
+export type AgentGroup = {
+  name: string;
+  task: string;
+  status: string;
+  ended?: number;
+  phases: AgentPhase[];
+  agents: AgentMember[];
+};
+
 export type Call = {
+  /** The subagent call it runs under. */
+  parent?: string;
+  group?: AgentGroup;
   started?: number;
   /** When a subagent finished or failed. */
   ended?: number;
@@ -212,6 +235,38 @@ function callFrames(thread: Thread, call: Call) {
   }
 }
 
+export const callsOf = (row: Row): Call[] =>
+  row.kind === "tools" ? row.calls : row.kind === "subagent" ? [row.call, ...row.steps] : [];
+
+/** Changes the last call `id`. `agent acp` closes an edit hook's check with an update of no call; its permission card
+ * has the answer. */
+function updateCall(rows: Row[], id: string, update: (call: Call) => Call) {
+  for (let ix = rows.length - 1; ix >= 0; ix--) {
+    const row = rows[ix];
+    if (row.kind === "sent" && row.call.id === id) {
+      const call = update(row.call);
+      // A message the agent failed to send is a failed call again.
+      rows[ix] =
+        call.status === "failed"
+          ? { id: row.id, kind: "tools", calls: [call] }
+          : { ...row, call, text: sentText(call.input) ?? row.text };
+      return;
+    }
+    if (row.kind === "tools" && row.calls.some((call) => call.id === id)) {
+      rows[ix] = { ...row, calls: row.calls.map((call) => (call.id === id ? update(call) : call)) };
+      return;
+    }
+    if (row.kind === "subagent" && row.call.id === id) {
+      rows[ix] = { ...row, call: update(row.call) };
+      return;
+    }
+    if (row.kind === "subagent" && row.steps.some((call) => call.id === id)) {
+      rows[ix] = { ...row, steps: row.steps.map((call) => (call.id === id ? update(call) : call)) };
+      return;
+    }
+  }
+}
+
 function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
   const rows = thread.rows;
   // This notice is progress sent only to live clients. Once the CLI reports a result,
@@ -267,6 +322,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
           : undefined;
       const call: Call = {
         ...(script && { script: script.id }),
+        ...(event.parent && { parent: event.parent }),
         ...(event.status === "in_progress" && { started: at }),
         id: event.id,
         title: event.title,
@@ -301,23 +357,23 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
         callFrames(thread, updated);
         return updated;
       };
-      // `agent acp` closes an edit hook's check with an update of no call; its permission card has the answer.
-      for (let ix = rows.length - 1; ix >= 0; ix--) {
-        const row = rows[ix];
-        // A message the agent failed to send is a failed call again.
-        if (row.kind === "sent" && row.call.id === event.id) {
-          const call = update(row.call);
-          if (call.status === "failed") return replace(ix, { id: row.id, kind: "tools", calls: [call] });
-          return replace(ix, { ...row, call, text: sentText(call.input) ?? row.text });
-        }
-        if (row.kind === "tools" && row.calls.some((call) => call.id === event.id))
-          return replace(ix, { ...row, calls: row.calls.map((call) => (call.id === event.id ? update(call) : call)) });
-        if (row.kind === "subagent" && row.call.id === event.id) return replace(ix, { ...row, call: update(row.call) });
-        if (row.kind === "subagent" && row.steps.some((call) => call.id === event.id))
-          return replace(ix, { ...row, steps: row.steps.map((call) => (call.id === event.id ? update(call) : call)) });
-      }
-      return;
+      return updateCall(rows, event.id, update);
     }
+    case "agents":
+      return updateCall(rows, event.id, (call) => {
+        const old = call.group;
+        const agents = new Map(old?.agents.map((agent) => [agent.id, agent]));
+        for (const agent of event.agents) agents.set(agent.id, agent);
+        const group = {
+          name: event.name || (old?.name ?? ""),
+          task: event.task || (old?.task ?? ""),
+          status: event.status,
+          ended: event.status === "running" ? undefined : at,
+          phases: event.phases.length ? event.phases : (old?.phases ?? []),
+          agents: [...agents.values()],
+        };
+        return { ...call, group };
+      });
     case "plan": {
       const ix = rows.findIndex((row) => row.kind === "plan");
       if (ix >= 0) return replace(ix, { id: rows[ix].id, kind: "plan", entries: event.entries });
@@ -414,6 +470,10 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return;
     case "started":
       thread.agentVersion = event.version;
+      // What ran in the background ended with the agent's last process.
+      for (const call of rows.flatMap(callsOf))
+        if (call.group?.status === "running")
+          updateCall(rows, call.id, (old) => ({ ...old, group: { ...call.group!, status: "stopped", ended: at } }));
       if (event.resumed) push({ kind: "divider", text: "Resumed the agent's session" });
       return;
     case "usage":

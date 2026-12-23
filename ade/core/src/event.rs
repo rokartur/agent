@@ -99,6 +99,25 @@ pub enum Event {
         #[serde(default)]
         input: Option<Value>,
     },
+    /// The agents that call `id` started, for the ones that outlive it and for a workflow's. Only what changed: `agents`
+    /// merge by id, an empty `name` or `phases` says nothing new.
+    Agents {
+        #[serde(default)]
+        id: String,
+        /// The workflow's name; empty for plain subagents.
+        #[serde(default)]
+        name: String,
+        /// The id `/tasks stop agent` takes, when `agent serve` runs it.
+        #[serde(default)]
+        task: String,
+        /// `running`, `completed`, `failed` or `stopped`.
+        #[serde(default)]
+        status: String,
+        #[serde(default)]
+        phases: Vec<AgentPhase>,
+        #[serde(default)]
+        agents: Vec<AgentRun>,
+    },
     Plan {
         #[serde(default)]
         entries: Vec<PlanEntry>,
@@ -343,6 +362,43 @@ pub fn window(minutes: u64) -> String {
         minutes if minutes >= 60 && minutes % 60 == 0 => format!("{}h", minutes / 60),
         minutes => format!("{minutes}m"),
     }
+}
+
+/// A phase of a workflow.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentPhase {
+    #[serde(default)]
+    pub index: u64,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// An agent a call started. `status` is `queued` or one of `Event::Agents`; times are milliseconds since the epoch.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentRun {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    /// The `index` of its phase.
+    #[serde(default)]
+    pub phase: Option<u64>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub started: Option<u64>,
+    #[serde(default)]
+    pub ended: Option<u64>,
+    /// The tools it ran, known once it ended.
+    #[serde(default)]
+    pub steps: u64,
+    /// The start of its answer.
+    #[serde(default)]
+    pub result: String,
 }
 
 /// ACP's `usage` of a prompt answer.

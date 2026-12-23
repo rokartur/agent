@@ -69,6 +69,7 @@ impl Agent {
         }
         let provider = self.client.catalog().iter().find(|model| model.id == self.model).map(|model| model.provider.clone());
         let launch = Launch {
+            call: String::new(),
             label: "script".into(),
             task: code.into(),
             cwd: self.cwd.clone(),
