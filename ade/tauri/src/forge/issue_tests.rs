@@ -157,7 +157,7 @@ fn changes_of_an_azure_work_item_go_through_its_fields_and_the_comments_api() {
     let update = |rest: &str| format!("boards work-item update --id 8 {rest}");
     let changes: [(fn() -> ForgeAction, String); 9] = [
         (|| ForgeAction::Rename { title: "@home".into() }, update("--title=@-")),
-        (|| ForgeAction::SetBody { body: "New".into() }, update("--fields Microsoft.VSTS.TCM.ReproSteps=New")),
+        (|| ForgeAction::SetBody { body: "@/etc/passwd\nNew".into() }, update("--fields Microsoft.VSTS.TCM.ReproSteps=@-")),
         (|| ForgeAction::AddLabel { name: "api".into() }, update("--fields System.Tags=ui; urgent; api")),
         (|| ForgeAction::RemoveLabel { name: "UI".into() }, update("--fields System.Tags=urgent")),
         (|| ForgeAction::AddAssignee { login: "cat@example.com".into() }, update("--fields System.AssignedTo=cat@example.com")),
@@ -170,7 +170,7 @@ fn changes_of_an_azure_work_item_go_through_its_fields_and_the_comments_api() {
         assert!(act(&lab, &reach, 8, action).unwrap().done);
         assert_eq!(last(), call);
     }
-    assert_eq!(lab.stdin("az"), "@home", "text az would read as a file's name goes on stdin");
+    assert_eq!(lab.stdin("az"), "@home@/etc/passwd\nNew", "text az would read as a file's name goes on stdin");
     let asks = reach.act(&lab.repo, ISSUES, 8, ForgeAction::Close { reason: String::new() }, None).unwrap();
     assert!(asks.confirm.is_some_and(|confirm| confirm.title == "Close #8?") && last().starts_with("devops invoke"), "closing asks first");
 
@@ -188,14 +188,13 @@ fn changes_of_an_azure_work_item_go_through_its_fields_and_the_comments_api() {
 
     let writes = || lab.calls("az").iter().filter(|call| call.contains(" update ") || call.contains("--http-method")).count();
     let before = writes();
-    let refused: [(ForgeAction, &str); 9] = [
+    let refused: [(ForgeAction, &str); 8] = [
         (ForgeAction::React { comment: "11".into(), content: "rocket".into(), remove: false }, "no reaction rocket"),
         (ForgeAction::EditComment { comment: "11/x".into(), body: "x".into(), inline: false }, "no such comment"),
         (ForgeAction::AddLabel { name: "a; b".into() }, "is not a tag"),
         (ForgeAction::AddLabel { name: "@/etc/passwd".into() }, "starts with @"),
         (ForgeAction::AddAssignee { login: "@/etc/passwd".into() }, "starts with @"),
         (ForgeAction::RemoveAssignee { login: "cat@example.com".into() }, "is not assigned"),
-        (ForgeAction::SetBody { body: "@/etc/passwd".into() }, "start with @"),
         (ForgeAction::SetState { name: "Done".into() }, "A Bug has no state Done. Its states: New, Active, Shipped, Closed."),
         (ForgeAction::Draft, "An issue has no draft state."),
     ];
@@ -218,13 +217,13 @@ fn an_azure_issue_is_filed_as_the_first_type_the_project_has() {
     let lab = Lab::new();
     let reach = azure(&lab).reach;
     board(&lab, &[], &[]);
-    let input = ForgeIssueInput { title: "@tap".into(), body: "Twice".into(), labels: vec!["ui".into(), "urgent".into()], assignees: vec!["bob@example.com".into()] };
+    let input = ForgeIssueInput { title: "@tap".into(), body: "Twice\nin a row".into(), labels: vec!["ui".into(), "urgent".into()], assignees: vec!["bob@example.com".into()] };
     let made = reach.create_issue(&lab.repo, &input).unwrap();
     assert_eq!(made.url, format!("{BOARD}31"));
     let calls = asked(&lab);
     assert_eq!(calls[1], "boards work-item create --project my project --type Bug --title=@- --fields System.Tags=ui; urgent System.AssignedTo=bob@example.com");
-    assert_eq!(calls[2], "boards work-item update --id 31 --fields Microsoft.VSTS.TCM.ReproSteps=Twice", "a bug keeps its text in its steps to reproduce");
-    assert_eq!(lab.stdin("az"), "@tap");
+    assert_eq!(calls[2], "boards work-item update --id 31 --fields Microsoft.VSTS.TCM.ReproSteps=@-", "a bug keeps its text in its steps to reproduce");
+    assert_eq!(lab.stdin("az"), "@tapTwice\nin a row");
 
     // Filed without its text: said, with the page, so it is not filed twice.
     board(&lab, &[], &[("boards work-item update", "TF401320: rule error", 1)]);
