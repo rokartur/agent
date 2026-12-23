@@ -1668,11 +1668,12 @@ pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
 pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     let agent = agent(&live, &meta, &launch).await?;
-    set_on(&app, &meta, &live, &agent, option, value, confirmed).await
+    set_on(&app, &meta, &live, &agent, option, value, confirmed).await.map(|_| ())
 }
 
-/// `set_option` on the agent that runs in `live`, and on no later one of the session.
-async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Live, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
+/// `set_option` on the agent that runs in `live`, and on no later one of the session. The agent's pickers after it; none
+/// when it named none.
+async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Live, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<Vec<ConfigOption>, String> {
     if live.events.is_closed() {
         return Err("The active agent changed. Check the session and choose again.".into());
     }
@@ -1685,9 +1686,14 @@ async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Live, agent: &Agent,
     // A mode set through session/set_mode answers with nothing, so the picker shows the choice from here.
     let options = if options.is_empty() && option.via_mode && !matches!(agent, Agent::Attach(_)) { event::with_mode(&live.state.lock().unwrap().options, &value) } else { options };
     if !options.is_empty() {
-        let _ = live.events.send(Event::Config { options }).await;
+        let _ = live.events.send(Event::Config { options: options.clone() }).await;
     }
-    Ok(())
+    Ok(options)
+}
+
+/// Whether the agent stayed in another permission mode than the `wanted` one it was asked for.
+fn stayed(options: &[ConfigOption], wanted: &str) -> bool {
+    options.iter().any(|option| option.category == "mode" && option.current != wanted)
 }
 
 /// Puts the session's picker of `category` on `value`, named as the agent names it. Nothing changes when it is there
@@ -1717,7 +1723,11 @@ pub(crate) async fn choose(app: AppHandle, id: String, bot: &str, category: &str
     if shown.current == value {
         return Ok(());
     }
-    set_on(&app, &meta, &live, &agent, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))
+    let options = set_on(&app, &meta, &live, &agent, shown, value.clone(), Some(category == "mode")).await.map_err(|error| format!("The agent did not take the {word} {value}: {error}"))?;
+    if category == "mode" && stayed(&options, &value) {
+        return Err(format!("The agent did not take the {word} {value}: it stayed in another one."));
+    }
+    Ok(())
 }
 
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
@@ -3231,6 +3241,15 @@ fn coalesce(updates: &async_channel::Receiver<Update>, channel: &Channel<Vec<Upd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mode_counts_as_taken_unless_the_agent_names_another() {
+        let mode = |current: &str| ConfigOption { category: "mode".into(), current: current.into(), ..Default::default() };
+        let model = ConfigOption { category: "model".into(), current: "deep".into(), ..Default::default() };
+        assert!(stayed(&[model.clone(), mode("full-access")], "plan"));
+        assert!(!stayed(&[model, mode("plan")], "plan"));
+        assert!(!stayed(&[], "plan"), "an agent may answer with no pickers");
+    }
 
     #[test]
     fn host_pressure_omits_inactive_private_hidden_or_nonlocal_sessions() {

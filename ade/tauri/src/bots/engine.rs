@@ -136,8 +136,8 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
     let known = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).is_some();
     let owner = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).map(|meta| meta.bot);
     // A group conversation and a look for work go on in a new session when the last one is gone or belongs to someone
-    // else now, a look also when the user archived it.
-    let gone = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).is_none_or(|meta| meta.bot != bot.id || (job.look && meta.archived));
+    // else now, a look also when the user archived it or works in it, whose turn would lose the tools a look does not get.
+    let gone = |id: &str| (job.look && running(app, id)) || app.state::<Mutex<Store>>().lock().unwrap().session(id).is_none_or(|meta| meta.bot != bot.id || (job.look && meta.archived));
     let anew = job.session.is_empty() || ((job.look || !job.room.is_empty()) && gone(&job.session));
     let session = if anew {
         let id = session_id(&job.id, &bot.id);

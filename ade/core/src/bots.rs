@@ -933,11 +933,22 @@ impl Bots {
             }
             let last = own().rfind(|job| job.look);
             if last.is_none_or(|last| last.created + u64::from(bot.look_every) * HOUR <= now) {
-                due.push((bot.id.clone(), last.map(|last| last.session.clone()).unwrap_or_default()));
+                // What it read of another project must not lead to work in this one.
+                let session = last.filter(|last| last.project == bot.project).map(|last| last.session.clone()).unwrap_or_default();
+                due.push((bot.id.clone(), bot.project.clone(), session));
             }
         }
-        for (bot, session) in &due {
-            let job = Job { id: format!("look-{bot}-{now}"), bot: bot.clone(), title: "Look for work".into(), prompt: LOOK.into(), session: session.clone(), look: true, ..Job::default() };
+        for (bot, project, session) in &due {
+            let job = Job {
+                id: format!("look-{bot}-{now}"),
+                bot: bot.clone(),
+                title: "Look for work".into(),
+                prompt: LOOK.into(),
+                project: project.clone(),
+                session: session.clone(),
+                look: true,
+                ..Job::default()
+            };
             self.add_job(job, now)?;
         }
         Ok(!due.is_empty())
@@ -1913,7 +1924,10 @@ mod tests {
         bots.read(&second.id).unwrap();
         bots.job_mut(&second.id).unwrap().tokens = 100;
         assert!(!bots.look(DAY).unwrap(), "the day's tokens are used up");
+        bots.bot_mut("dan").unwrap().project = "/other".into();
         assert!(bots.look(2 * DAY).unwrap());
+        let moved = bots.job(&format!("look-dan-{}", 2 * DAY)).unwrap();
+        assert_eq!((moved.project.as_str(), moved.session.as_str()), ("/other", ""), "another project, another conversation");
         bots.cancel(&format!("look-dan-{}", 2 * DAY), 2 * DAY).unwrap();
         bots.set_state("dan", BotState::Paused, 2 * DAY).unwrap();
         assert!(!bots.look(3 * DAY).unwrap(), "a paused bot rests");
