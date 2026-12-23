@@ -314,9 +314,9 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // On Linux Chromium can start repopulating a removed profile while setup is
-    // deleting it. Sweep before starting CEF, after hand-off and store recovery.
-    #[cfg(target_os = "linux")]
+    // On Linux and Windows Chromium opens the last profile used as it starts, even a removed one, and holds or fills it
+    // while setup is deleting it. Sweep before starting CEF, after hand-off and store recovery.
+    #[cfg(any(target_os = "linux", windows))]
     if bench.is_none() {
         // Match tauri-runtime-cef's default and pass the same root explicitly to both consumers.
         let cache = debug_cache.unwrap_or_else(|| dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join(&context.config().identifier).join("cef"));
