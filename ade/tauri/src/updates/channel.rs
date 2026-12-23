@@ -57,7 +57,7 @@ fn private_options() -> std::fs::OpenOptions {
 
 /// As the CLI writes it: a private temp file renamed over the target, through a symlink to its real path.
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     let written = (|| {
         let mut out = private_options().write(true).create(true).truncate(true).open(&temp)?;

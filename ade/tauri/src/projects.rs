@@ -5,7 +5,6 @@ use std::sync::Mutex;
 
 use ade_core::projects::Form;
 use ade_core::store::Store;
-use ade_core::workspace::plain_path;
 use serde::Serialize;
 use tauri::State;
 
@@ -65,7 +64,7 @@ pub(super) fn check_parent(folder: &std::path::Path) -> Result<(), String> {
 /// Adds folder `path` as a project with no session; its path as stored, which the page then shows.
 #[tauri::command]
 pub async fn add_project(store: State<'_, Mutex<Store>>, path: String) -> Result<String, String> {
-    // Not canonicalize: on Windows it gives a \\?\ path, which matches no session's folder.
+    // Not canonicalize: the path of a link's target would match no session's folder.
     let folder = std::path::Path::new(path.trim());
     if !folder.is_absolute() || !folder.is_dir() {
         return Err(format!("{} is not a folder's full path", folder.display()));
@@ -146,7 +145,7 @@ fn workspace_json(source: &str) -> Result<serde_json::Value, String> {
 }
 
 fn attached(root: &std::path::Path, folder: &std::path::Path) -> Result<String, String> {
-    let path = plain_path(folder.canonicalize().map_err(|error| format!("{}: {error}", folder.display()))?);
+    let path = ade_core::workspace::canonicalize(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     if !path.is_dir() || path.parent().is_none() || root.starts_with(&path) || path.join(".git").is_file() {
         return Err(format!("{} is unavailable, an ancestor, a submodule or a linked checkout.", path.display()));
     }
@@ -155,7 +154,7 @@ fn attached(root: &std::path::Path, folder: &std::path::Path) -> Result<String, 
 
 fn inspect_folders(project: &str, previous: Vec<String>, preview: Option<String>, add: Option<Vec<String>>, remove: Option<String>) -> Result<Folders, String> {
     use std::{fs::File, io::Read, path::Path};
-    let root = plain_path(Path::new(project).canonicalize().map_err(|err| err.to_string())?);
+    let root = ade_core::workspace::canonicalize(project).map_err(|err| err.to_string())?;
     if !root.is_dir() {
         return Err("Choose an existing project.".into());
     }

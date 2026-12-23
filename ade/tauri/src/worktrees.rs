@@ -658,8 +658,8 @@ pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply
                         None
                     };
                     let ctx = context(&app, &project);
-                    let checkout = tree.path.canonicalize().map_err(|error| error.to_string())?;
-                    let mut owners = ctx.sessions.iter().filter(|s| Path::new(&s.cwd).canonicalize().is_ok_and(|p| p.starts_with(&checkout)));
+                    let checkout = ade_core::workspace::canonicalize(&tree.path).map_err(|error| error.to_string())?;
+                    let mut owners = ctx.sessions.iter().filter(|s| ade_core::workspace::canonicalize(&s.cwd).is_ok_and(|p| p.starts_with(&checkout)));
                     if cleanup::effective(&ctx.layers) != config {
                         return Err("Cleanup rules changed. Review the list again.".into());
                     }

@@ -298,7 +298,7 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Listed>, String> {
 }
 
 fn list_existing(root: &Path, repo: &Path, busy: &[PathBuf]) -> Vec<ExistingWorktree> {
-    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| crate::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut worktrees: Vec<ExistingWorktree> = list_worktrees(repo)
         .unwrap_or_default()
         .into_iter()
@@ -661,7 +661,7 @@ fn submodule_paths(repo: &Path) -> Vec<String> {
 /// Only locally attached, canonical directories can extend the project.
 /// A repository file or a swapped symlink cannot add a folder.
 pub(super) fn attached_folders(project: &Path, layers: &Layers) -> Vec<PathBuf> {
-    let root = plain_path(project.canonicalize().unwrap_or_else(|_| project.to_path_buf()));
+    let root = crate::workspace::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
     layers.project["attachedFolders"]
         .as_array()
         .into_iter()
@@ -670,7 +670,12 @@ pub(super) fn attached_folders(project: &Path, layers: &Layers) -> Vec<PathBuf> 
         .filter_map(Value::as_str)
         .map(PathBuf::from)
         .filter(|path| {
-            path.is_absolute() && path.parent().is_some() && !root.starts_with(path) && path.is_dir() && path.canonicalize().is_ok_and(|real| plain_path(real) == *path) && !path.join(".git").is_file()
+            path.is_absolute()
+                && path.parent().is_some()
+                && !root.starts_with(path)
+                && path.is_dir()
+                && crate::workspace::canonicalize(path).is_ok_and(|real| real == *path)
+                && !path.join(".git").is_file()
         })
         .collect()
 }

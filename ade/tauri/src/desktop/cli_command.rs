@@ -190,7 +190,7 @@ mod unix {
     }
 
     fn runs_our_launcher(context: &Context, candidate: &Path) -> bool {
-        let same = matches!((std::fs::canonicalize(candidate), std::fs::canonicalize(&context.launcher)), (Ok(resolved), Ok(ours)) if resolved == ours);
+        let same = matches!((ade_core::workspace::canonicalize(candidate), ade_core::workspace::canonicalize(&context.launcher)), (Ok(resolved), Ok(ours)) if resolved == ours);
         same && marked(candidate)
     }
 
@@ -408,7 +408,7 @@ mod unix {
         /// A home of its own with a bundled CLI; `path` names folders under it.
         fn fixture(path: &[&str]) -> Fixture {
             let temp = tempfile::tempdir().unwrap();
-            let home = std::fs::canonicalize(temp.path()).unwrap().join("home");
+            let home = ade_core::workspace::canonicalize(temp.path()).unwrap().join("home");
             std::fs::create_dir_all(&home).unwrap();
             let bundled = home.join("Agent.app/Contents/MacOS/agent");
             script(&bundled, "echo \"agent 9.9.9\"");

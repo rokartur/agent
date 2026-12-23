@@ -53,7 +53,7 @@ pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String>
         patch.push_str(&diff(&worktree.path, &["--no-index", "--", "/dev/null", name])?);
     }
     let truncated = cut(&mut patch)?;
-    let root = worktree.path.canonicalize().map_err(|error| format!("Cannot resolve {}: {error}", worktree.path.display()))?;
+    let root = crate::workspace::canonicalize(&worktree.path).map_err(|error| format!("Cannot resolve {}: {error}", worktree.path.display()))?;
     Ok(Changes { patch, truncated, agent_lines: agent_lines(wrote, &root), omitted })
 }
 
@@ -175,7 +175,7 @@ fn agent_lines(records: &[Record], root: &Path) -> HashMap<String, Vec<usize>> {
         let Event::Wrote { path, first, removed, added, hashes } = &record.event else { continue };
         let path = Path::new(path);
         // A checkout reached through a symlink or an ordinary Windows drive path can have a different canonical root.
-        let canonical = if path.is_absolute() && !path.starts_with(root) { path.canonicalize().ok() } else { None };
+        let canonical = if path.is_absolute() && !path.starts_with(root) { crate::workspace::canonicalize(path).ok() } else { None };
         let Ok(relative) = canonical.as_deref().unwrap_or(path).strip_prefix(root) else { continue };
         let lines = marks.entry(relative.to_string_lossy().into_owned()).or_default();
         if lines.len() < first + removed {
@@ -330,7 +330,7 @@ mod tests {
         let before = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, format!("agent\n{before}")).unwrap();
         let diff = format!("@@ -1 +1,2 @@\n+agent\n {}", before.lines().next().unwrap());
-        let root = worktree.path.canonicalize().unwrap();
+        let root = crate::workspace::canonicalize(&worktree.path).unwrap();
         let wrote: Vec<Record> = patched(&root.join("README.md"), &diff).into_iter().map(|event| Record { seq: 0, at: 0, event }).collect();
         assert_eq!(changes(&worktree, &wrote).unwrap().marked("README.md"), [1]);
     }

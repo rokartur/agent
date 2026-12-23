@@ -293,7 +293,7 @@ pub fn restore(store: &mut Store, previous: &[Previous]) -> Result<(), String> {
 
 /// Removes a draft attachment the store copied, and its folder once empty; nothing outside the store's blobs.
 fn remove_blob(blobs: &Path, path: &Path) {
-    let (Ok(file), Ok(root)) = (path.canonicalize(), blobs.canonicalize()) else { return };
+    let (Ok(file), Ok(root)) = (ade_core::workspace::canonicalize(path), ade_core::workspace::canonicalize(blobs)) else { return };
     if file == root || !file.starts_with(&root) {
         return;
     }
@@ -362,7 +362,7 @@ fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Opti
         ids.push(item.id);
     }
     let folder = if scratch {
-        let root = store.root.canonicalize().map_err(|e| e.to_string())?;
+        let root = ade_core::workspace::canonicalize(&store.root).map_err(|e| e.to_string())?;
         let scratch = workspace::scratch_root(&root);
         if root.ancestors().any(|dir| dir.join(".git").exists()) || scratch.join(".git").exists() || scratch.is_symlink() {
             return Err("Cannot start without a project inside a repository or a linked scratch folder.".into());

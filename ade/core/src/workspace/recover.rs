@@ -39,7 +39,7 @@ pub struct Entry {
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    crate::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn modified(path: &Path) -> u64 {

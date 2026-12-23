@@ -172,7 +172,7 @@ fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
 }
 
 fn stage(root: &Path, stopped: &dyn Fn() -> bool) -> Result<tempfile::TempDir, String> {
-    let canonical = root.canonicalize().map_err(|e| e.to_string())?;
+    let canonical = ade_core::workspace::canonicalize(root).map_err(|e| e.to_string())?;
     let disks = sysinfo::Disks::new_with_refreshed_list();
     if disks.list().iter().filter(|d| canonical.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().components().count()).is_some_and(|d| d.available_space() < MAX) {
         return Err("Free at least 1.25 GiB to install Antigravity.".into());

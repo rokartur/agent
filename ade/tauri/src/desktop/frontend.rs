@@ -426,7 +426,7 @@ fn open(selection: &Selection) -> Result<Opened, String> {
 
 /// `index.html`'s modification time and size, when it is a file inside `root`.
 fn index_version(root: &Path) -> Option<String> {
-    let index = std::fs::canonicalize(root.join("index.html")).ok()?;
+    let index = ade_core::workspace::canonicalize(root.join("index.html")).ok()?;
     if index == root || !index.starts_with(root) {
         return None;
     }
@@ -442,7 +442,7 @@ fn open_directory(directory: &Path) -> Option<Opened> {
     if !directory.is_absolute() {
         return None;
     }
-    let root = std::fs::canonicalize(directory).ok()?;
+    let root = ade_core::workspace::canonicalize(directory).ok()?;
     let loaded = index_version(&root)?;
     let selection = Selection::Directory { directory: root.to_str()?.to_string() };
     Some(Opened { source: Source::Directory { root: root.clone() }, selection, watch: Watch::Folder { root, loaded } })
@@ -593,7 +593,7 @@ fn serve_asset(root: &Path, request: &Request) -> Response {
     }
     let asset = root.join(&relative);
     let file = if (asset.extension().is_none() || request.wants_document()) && !asset.is_file() { root.join("index.html") } else { asset };
-    let Ok(resolved) = std::fs::canonicalize(&file) else { return Response::status(404) };
+    let Ok(resolved) = ade_core::workspace::canonicalize(&file) else { return Response::status(404) };
     if resolved == root || !resolved.starts_with(root) {
         return Response::status(404);
     }
@@ -917,7 +917,7 @@ pub mod tests {
     #[test]
     fn a_build_folder_is_checked_served_saved_and_reloaded_when_rebuilt() {
         let temp = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let home = ade_core::workspace::canonicalize(temp.path()).unwrap();
         let dist = home.join("dist");
         build(&dist, "one");
         std::fs::write(home.join("secret.txt"), "secret").unwrap();
@@ -994,7 +994,7 @@ pub mod tests {
     #[test]
     fn a_saved_folder_opens_at_start_only_where_the_user_approved_it() {
         let temp = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let home = ade_core::workspace::canonicalize(temp.path()).unwrap();
         build(&home.join("dist"), "one");
         let selection = Selection::Directory { directory: home.join("dist").to_str().unwrap().to_string() };
         let (started, _states, writes, _) = frontend(Some(selection.clone()));
@@ -1033,7 +1033,7 @@ pub mod tests {
     #[test]
     fn a_failed_save_leaves_the_bundled_frontend() {
         let temp = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let home = ade_core::workspace::canonicalize(temp.path()).unwrap();
         build(&home.join("dist"), "one");
         let (frontend, _states, _, writable) = frontend(None);
         writable.store(false, Ordering::Relaxed);

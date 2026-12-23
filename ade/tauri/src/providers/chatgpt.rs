@@ -63,7 +63,7 @@ pub(super) fn directory(store: &Store, account: &str) -> Result<PathBuf, String>
         return Err(PATH_ERROR.into());
     }
     accounts::ensure_dir(&path)?;
-    if path.canonicalize().map_err(|_| PATH_ERROR)?.parent() != Some(store.root.canonicalize().map_err(|_| PATH_ERROR)?.as_path()) {
+    if ade_core::workspace::canonicalize(&path).map_err(|_| PATH_ERROR)?.parent() != Some(ade_core::workspace::canonicalize(&store.root).map_err(|_| PATH_ERROR)?.as_path()) {
         return Err(PATH_ERROR.into());
     }
     Ok(path)

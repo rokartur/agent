@@ -166,7 +166,7 @@ mod tests {
     fn a_server_started_in_a_worktree_is_found_with_its_port() {
         let dir = std::env::temp_dir().join(format!("ade-ports-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
+        let dir = crate::workspace::canonicalize(&dir).unwrap();
         let (mut child, port) = serve_in(&dir);
         let found = listening(&dir);
         let elsewhere = listening(&dir.join("other"));

@@ -19,7 +19,7 @@ pub struct Located {
 /// symlink that leaves the folder are refused.
 pub fn locate(root: &Path, path: &str) -> Result<Located, String> {
     let outside = || format!("{path} is outside the session's folder.");
-    let root = root.canonicalize().map_err(|error| format!("Cannot read {}: {error}", root.display()))?;
+    let root = ade_core::workspace::canonicalize(root).map_err(|error| format!("Cannot read {}: {error}", root.display()))?;
     let given = Path::new(path);
     let joined = if given.is_absolute() {
         given.to_path_buf()
@@ -30,7 +30,7 @@ pub fn locate(root: &Path, path: &str) -> Result<Located, String> {
         }
         root.join(given)
     };
-    let absolute = joined.canonicalize().map_err(|error| match error.kind() {
+    let absolute = ade_core::workspace::canonicalize(&joined).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound if given.is_absolute() && !joined.starts_with(&root) => outside(),
         std::io::ErrorKind::NotFound => format!("{path} does not exist. It may have been moved or deleted."),
         _ => format!("Cannot open {path}: {error}"),
@@ -74,7 +74,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.rs"), "fn main() {}").unwrap();
-        dir.canonicalize().unwrap()
+        ade_core::workspace::canonicalize(&dir).unwrap()
     }
 
     #[test]

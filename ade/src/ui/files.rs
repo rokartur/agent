@@ -172,7 +172,7 @@ impl FilesView {
 
     /// One recursive native watcher on the folder; a canary write proves it delivers, else the folder is polled.
     fn watch(&mut self, cx: &mut Context<FilesView>) {
-        let Ok(root) = self.cwd(cx).canonicalize() else { return };
+        let Ok(root) = ade_core::workspace::canonicalize(self.cwd(cx)) else { return };
         let (sender, events) = async_channel::unbounded();
         let watcher = notify::recommended_watcher(move |event| {
             let _ = sender.send_blocking(event);

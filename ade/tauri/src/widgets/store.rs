@@ -332,7 +332,7 @@ fn private_file() -> std::fs::OpenOptions {
 fn save(path: &Path, store: &mut Value) -> Result<(), Error> {
     store["version"] = VERSION.into();
     // Renaming over a symlink would replace a dotfiles link with a plain file.
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     let written = (|| {
         let mut out = private_file().write(true).create(true).truncate(true).open(&temp)?;

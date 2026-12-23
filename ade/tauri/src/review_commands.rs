@@ -25,8 +25,8 @@ pub(crate) fn resolve_allowed_checkout(session_cwd: &Path, checkout: Option<&str
     let Some(requested) = checkout.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(session_cwd.to_path_buf());
     };
-    let requested_canon = Path::new(requested).canonicalize().map_err(|error| format!("Cannot resolve checkout '{requested}': {error}"))?;
-    let session_canon = session_cwd.canonicalize().ok();
+    let requested_canon = ade_core::workspace::canonicalize(requested).map_err(|error| format!("Cannot resolve checkout '{requested}': {error}"))?;
+    let session_canon = ade_core::workspace::canonicalize(session_cwd).ok();
     if session_canon.as_deref() == Some(requested_canon.as_path()) {
         return Ok(requested_canon);
     }
@@ -41,7 +41,7 @@ fn ensure_idle_for_mutation(store: &Store, id: &str, target: &Path, session_cwd:
     if !store.running().contains(id) {
         return Ok(());
     }
-    let same = match (target.canonicalize(), session_cwd.canonicalize()) {
+    let same = match (ade_core::workspace::canonicalize(target), ade_core::workspace::canonicalize(session_cwd)) {
         (Ok(a), Ok(b)) => a == b,
         _ => target == session_cwd,
     };
@@ -136,7 +136,7 @@ pub async fn review_stage_file(store: State<'_, Mutex<Store>>, id: String, check
     };
     tauri::async_runtime::spawn_blocking(move || {
         let dir = resolve_allowed_checkout(&session_cwd, checkout.as_deref())?;
-        if running && dir.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        if running && ade_core::workspace::canonicalize(&dir).ok() == ade_core::workspace::canonicalize(session_cwd).ok() {
             return Err("Wait for the agent's turn to finish before staging or unstaging files.".into());
         }
         git::stage_file(&dir, &path, staged)
@@ -155,7 +155,7 @@ pub async fn review_stage_all(store: State<'_, Mutex<Store>>, id: String, checko
     };
     tauri::async_runtime::spawn_blocking(move || {
         let dir = resolve_allowed_checkout(&session_cwd, checkout.as_deref())?;
-        if running && dir.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        if running && ade_core::workspace::canonicalize(&dir).ok() == ade_core::workspace::canonicalize(session_cwd).ok() {
             return Err("Wait for the agent's turn to finish before staging or unstaging files.".into());
         }
         git::stage_all(&dir, staged)
@@ -174,7 +174,7 @@ pub async fn review_discard_file(store: State<'_, Mutex<Store>>, id: String, che
     };
     tauri::async_runtime::spawn_blocking(move || {
         let dir = resolve_allowed_checkout(&session_cwd, checkout.as_deref())?;
-        if running && dir.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        if running && ade_core::workspace::canonicalize(&dir).ok() == ade_core::workspace::canonicalize(session_cwd).ok() {
             return Err("Wait for the agent's turn to finish before discarding file changes.".into());
         }
         git::discard_file(&dir, &path, untracked)
@@ -193,7 +193,7 @@ pub async fn review_apply_hunk(store: State<'_, Mutex<Store>>, id: String, check
     };
     tauri::async_runtime::spawn_blocking(move || {
         let dir = resolve_allowed_checkout(&session_cwd, checkout.as_deref())?;
-        if running && dir.canonicalize().ok() == session_cwd.canonicalize().ok() {
+        if running && ade_core::workspace::canonicalize(&dir).ok() == ade_core::workspace::canonicalize(session_cwd).ok() {
             return Err("Wait for the agent's turn to finish before modifying hunks.".into());
         }
         hunks::apply_hunk(&dir, &patch, action)
@@ -241,7 +241,7 @@ mod tests {
 
         let err = resolve_allowed_checkout(&root, Some(&outside.to_string_lossy())).unwrap_err();
         assert!(err.contains("outside this session's workspace repositories"), "{err}");
-        assert_eq!(resolve_allowed_checkout(&root, Some(&root.to_string_lossy())).unwrap(), root.canonicalize().unwrap());
+        assert_eq!(resolve_allowed_checkout(&root, Some(&root.to_string_lossy())).unwrap(), ade_core::workspace::canonicalize(&root).unwrap());
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);

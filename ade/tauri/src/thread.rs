@@ -97,8 +97,8 @@ pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result
 pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) -> Result<Option<String>, String> {
     let blobs = store.lock().unwrap().blobs();
     // Only the store's own attachments: a stored prompt must not read any file the page names.
-    let path = Path::new(&path).canonicalize().map_err(|error| error.to_string())?;
-    if !path.starts_with(blobs.canonicalize().map_err(|error| error.to_string())?) {
+    let path = ade_core::workspace::canonicalize(&path).map_err(|error| error.to_string())?;
+    if !path.starts_with(ade_core::workspace::canonicalize(&blobs).map_err(|error| error.to_string())?) {
         return Ok(None);
     }
     let Some(mime) = ade_core::prompt::image_mime(&path.to_string_lossy()) else { return Ok(None) };
@@ -237,9 +237,9 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
                 if meta.remote_host().is_some() {
                     return Err("Rewind files only in a local ACP workspace.".into());
                 }
-                let root = std::fs::canonicalize(&meta.cwd).map_err(|error| error.to_string())?;
+                let root = ade_core::workspace::canonicalize(&meta.cwd).map_err(|error| error.to_string())?;
                 for other in store.sessions().into_iter().filter(|s| s.id != id && s.remote_host().is_none() && (store.running().contains(&s.id) || sessions.has_live_agent(&s.id))) {
-                    if std::fs::canonicalize(&other.cwd).is_ok_and(|peer| peer.starts_with(&root) || root.starts_with(peer)) || shared_checkout(&meta.cwd, &[other.cwd]) {
+                    if ade_core::workspace::canonicalize(&other.cwd).is_ok_and(|peer| peer.starts_with(&root) || root.starts_with(peer)) || shared_checkout(&meta.cwd, &[other.cwd]) {
                         return Err("Another active session uses this worktree. Revert and keep changes instead.".into());
                     }
                 }
@@ -282,7 +282,7 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, files: bool,
 
 fn shared_checkout(cwd: &str, peers: &[String]) -> bool {
     let root = |path: &str| {
-        let path = std::fs::canonicalize(path).ok()?;
+        let path = ade_core::workspace::canonicalize(path).ok()?;
         path.ancestors().find(|dir| dir.join(".git").exists()).map(Path::to_owned)
     };
     root(cwd).is_some_and(|tree| peers.iter().any(|peer| root(peer).as_ref() == Some(&tree)))
