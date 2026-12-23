@@ -42,7 +42,7 @@ The first list applies to both sources. The second applies only to Claude instru
 | Tool | What to expect |
 | --- | --- |
 | Native web_search | The transcript identifies Anthropic or Codex. The optional positive integer `web_search_max_uses` applies to Anthropic requests, including compatible pool requests. A turn can make several requests. Without the setting the limit is eight. Set `native_web_search` to `false` to use only local search. |
-| Local WebSearch | SearXNG or DuckDuckGo. Up to eight queries per call, five results per query by default. Use `domainFilter` with `["example.org", "-old.example.org"]`, `recencyFilter` for day, week, month or year, and `includeContent` to fetch pages with permission. |
+| Local WebSearch | SearXNG or DuckDuckGo. Up to eight queries per call, five results per query by default. Use `domainFilter` with `["example.org", "-old.example.org"]`, `recencyFilter` for day, week, month or year, `category` (SearXNG only) for results such as news or science, and `includeContent` to fetch pages with permission. |
 | Local WebFetch | Can construct a URL such as `https://www.printables.com/search/models?q=tablet%20stand`. Permissions and destination checks still apply. HTTP redirects are checked at each hop. A login page or HTTP 401/403 can mean the page requires credentials. Agent does not use your browser login. |
 | GetSearchContent | Retrieves stored results by responseId without another HTTP request. Repeating an ordinary HTTP fetch makes another request. The session keeps the last 20 stored responses. |
 
