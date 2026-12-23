@@ -2232,6 +2232,10 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
         launch.codex_mcp_gateways.extend(pull_requests::server(app, live, meta));
     }
     // Only the ACP adapter on this machine consumes local stdio MCP servers.
+    // `agent serve` on this machine runs them for as long as this window stays attached.
+    if agents::attaches(&command) && agents::attach::host(&command).is_none() {
+        launch.mcp_servers.extend(pull_requests::server(app, live, meta));
+    }
     // Never pass a device capability to a remote relay or persist it in settings.
     if !agents::attaches(&command) && !agents::speaks_codex(&command) && !meta.private {
         launch.mcp_servers.extend(crate::visual_mcp::server());
@@ -2483,7 +2487,9 @@ pub fn child_approvals(store: State<Mutex<Store>>, sessions: State<Sessions>, pa
 #[tauri::command]
 pub async fn answer_child_approval(store: State<'_, Mutex<Store>>, sessions: State<'_, Sessions>, parent: String, child: String, token: String, option: String) -> Result<(), String> {
     let (live, agent, request, answer) = approvals::reserve(&store.lock().unwrap(), &sessions, &parent, &child, &token, option)?;
-    if let Agent::Attach(attach) = &*agent {
+    if let Agent::Attach(attach) = &*agent
+        && !app_approval::own(&request)
+    {
         let result = attach.answer_confirmed(&request, answer).await;
         if result.is_err() {
             live.state.lock().unwrap().retry(&request);
@@ -2531,7 +2537,8 @@ pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&st
 pub async fn answer(sessions: State<'_, Sessions>, id: String, request: Value, answer: Value) -> Result<(), String> {
     let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The agent that asked has ended.")?;
     let adapter = live.agent.lock().unwrap().clone();
-    if let Some(Agent::Attach(attach)) = adapter.as_deref() {
+    // The session server knows nothing of what Agent itself asked in its session.
+    if let Some(Agent::Attach(attach)) = adapter.as_deref().filter(|_| !app_approval::own(&request)) {
         live.state.lock().unwrap().start_answer(&request, &answer)?;
         let result = attach.answer_confirmed(&request, answer).await;
         if result.is_err() {

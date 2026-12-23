@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use serde_json::{Value, json};
 
 use super::tests::Lab;
-use super::{Desk, HOOKS_CHANGING, HOOKS_DECLINED, HOOKS_UNANSWERED, last_lines, parse, tools};
+use super::{Desk, HOOKS_CHANGING, HOOKS_DECLINED, HOOKS_SKIPPED, HOOKS_UNANSWERED, last_lines, parse, tools};
 use crate::forge::settings::ForgeSettings;
 use crate::forge::{Place, Provider, Reach};
 use crate::ipc::app_approval::Reply;
@@ -250,6 +250,26 @@ fn below_full_access_a_push_with_hooks_waits_for_a_yes() {
     assert_eq!(*shown.borrow(), [json!({"branch": "topic", "files": [".git/hooks/pre-push"], "commands": [{"name": "audit", "command": "check it"}]})]);
     assert_eq!((&opened["number"], &opened["created"], &opened["headBranch"]), (&json!(9), &json!(true), &json!("topic")));
     assert_eq!(std::fs::read_to_string(lab.repo.join("ran.txt")).unwrap(), "first\n");
+}
+
+#[test]
+fn where_nobody_can_be_asked_the_push_runs_no_hook_and_says_so() {
+    let lab = Lab::new();
+    branch(&lab);
+    lab.git(&["config", "hook.audit.command", "echo configured >> ran.txt"]);
+    lab.git(&["config", "hook.audit.event", "pre-push"]);
+    let opened = create(&lab, false, |_| Reply::Unavailable).unwrap();
+    assert_eq!((&opened["created"], &opened["note"]), (&json!(true), &json!(HOOKS_SKIPPED)));
+    assert!(!lab.repo.join("ran.txt").exists() && lab.git(&["branch", "-r", "--list", "origin/topic"]).contains("topic"));
+    assert_eq!(lab.git(&["config", "--get", "hook.audit.command"]).trim(), "echo configured >> ran.txt", "off for that push alone");
+
+    // `git -c` cannot name this one, so it could not be kept from running.
+    let lab = Lab::new();
+    branch(&lab);
+    lab.git(&["config", "hook.a=b.command", "echo configured >> ran.txt"]);
+    lab.git(&["config", "hook.a=b.event", "pre-push"]);
+    assert!(create(&lab, false, |_| Reply::Unavailable).unwrap_err().contains("Nothing was pushed"));
+    assert!(!lab.repo.join("ran.txt").exists() && lab.git(&["branch", "-r", "--list", "origin/topic"]).is_empty());
 }
 
 #[test]

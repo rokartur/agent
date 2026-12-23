@@ -26,6 +26,7 @@ const BODY: usize = 20_000;
 const BAD_CURSOR: &str = "This cursor is not from this tool. Pass a nextCursor from its last result.";
 const HOOKS_DECLINED: &str = "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
 const HOOKS_UNANSWERED: &str = "Agent has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
+const HOOKS_SKIPPED: &str = "The repository's push hooks were not run, because no turn was running for Agent to ask a person to approve them in.";
 const HOOKS_CHANGING: &str = "This repository's push hooks kept changing while approval was asked. Nothing was pushed.";
 const HOOKS_ASKED_AT_MOST: usize = 3;
 
@@ -1179,7 +1180,12 @@ fn worktree_of(cli: &Cli, dir: &std::path::Path, branch: &str) -> Result<PathBuf
 fn create(app: &AppHandle, meta: &SessionMeta, desk: &Desk, input: Create) -> Result<Value, String> {
     let sessions = app.state::<Sessions>();
     let full = app_approval::full_access(&sessions, &meta.id);
+    // Looked up once: a turn that ends from here on was stopped with the push still in it, and that pushes nothing.
+    let can_ask = app_approval::can_ask(&sessions, &meta.id);
     let ask = |details: Value| {
+        if !can_ask {
+            return Reply::Unavailable;
+        }
         app_approval::ask(&sessions, &meta.id, "Run this repository's push hooks?", json!({"title": "Push hooks approval", "kind": "execute", "_meta": {"ade": {"pushHooks": details}}}))
     };
     let on_push = |dir: &std::path::Path, branch: &str| super::record_push(app, &meta.id, dir, branch);
@@ -1192,7 +1198,8 @@ fn create(app: &AppHandle, meta: &SessionMeta, desk: &Desk, input: Create) -> Re
 
 impl Desk {
     /// Pushes the branch and opens its pull request, or finds the one that is open. Without full access `ask` is shown
-    /// the hooks the push would run, each time they are not the ones it was shown before.
+    /// the hooks the push would run, each time they are not the ones it was shown before. When nobody can be asked, the
+    /// push runs none of them and the result says so.
     fn create(&self, input: Create, full: bool, ask: impl Fn(Value) -> Reply, on_push: impl Fn(&std::path::Path, &str)) -> Result<Value, String> {
         let (cli, provider) = (self.cli(), self.reach.provider);
         if !matches!(provider, Provider::Github | Provider::Gitlab) {
@@ -1209,7 +1216,7 @@ impl Desk {
             git::branch_name(cli, &dir, &input.base)?;
         }
         let pushed = |branch: &str| on_push(&dir, branch);
-        let (mut token, mut asked) = (None::<String>, 0);
+        let (mut token, mut asked, mut notes) = (None::<String>, 0, Vec::new());
         let branch = loop {
             let now = git::status(cli, &dir, &self.reach.settings);
             git::ready_for_pr(&now)?;
@@ -1225,6 +1232,12 @@ impl Desk {
                 Reply::Allowed => Some(confirm.token),
                 Reply::Declined => return Err(HOOKS_DECLINED.into()),
                 Reply::Unanswered => return Err(HOOKS_UNANSWERED.into()),
+                Reply::Unavailable => {
+                    if git::push_without_hooks(cli, &dir, &now, &pushed)? {
+                        notes.push(HOOKS_SKIPPED.to_string());
+                    }
+                    break now.branch;
+                }
             };
         };
         let (number, url, created) = match self.of_branch(&branch, true)?.first() {
@@ -1245,7 +1258,10 @@ impl Desk {
         (result["headBranch"], result["created"]) = (json!(branch), json!(created));
         let refused: Vec<String> = input.labels.iter().filter_map(|name| self.act(number, || ForgeAction::AddLabel { name: name.clone() }).err()).collect();
         if let Some(why) = refused.first() {
-            result["note"] = json!(format!("It is open, but {} of its labels were not added: {why}", refused.len()));
+            notes.push(format!("It is open, but {} of its labels were not added: {why}", refused.len()));
+        }
+        if !notes.is_empty() {
+            result["note"] = json!(notes.join(" "));
         }
         Ok(result)
     }

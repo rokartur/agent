@@ -321,6 +321,11 @@ fn count(n: usize, what: &str) -> String {
 
 /// Pushes the current branch to `origin` under its own name; Cancel stops it. Never a force push.
 fn push_branch(cli: &Cli, dir: &Path, on_push: &dyn Fn(&str)) -> Result<String, String> {
+    push_branch_with(cli, dir, &[], on_push)
+}
+
+/// As [`push_branch`], with `config` given to Git for this push alone.
+fn push_branch_with(cli: &Cli, dir: &Path, config: &[String], on_push: &dyn Fn(&str)) -> Result<String, String> {
     let branch = git(cli, dir, &["branch", "--show-current"])?;
     let flag = Arc::new(AtomicBool::new(false));
     {
@@ -332,7 +337,9 @@ fn push_branch(cli: &Cli, dir: &Path, on_push: &dyn Fn(&str)) -> Result<String, 
     }
     let mut pushing = cli.clone();
     pushing.cancel = Some(flag);
-    let pushed = pushing.text(Program::Git, dir, &["push", "--set-upstream", "origin", &format!("refs/heads/{branch}:refs/heads/{branch}")], TRANSFER);
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let args: Vec<&str> = config.iter().map(String::as_str).chain(["push", "--set-upstream", "origin", &refspec]).collect();
+    let pushed = pushing.text(Program::Git, dir, &args, TRANSFER);
     pushes().lock().unwrap().remove(dir);
     pushed?;
     on_push(&branch);
@@ -397,6 +404,16 @@ pub(super) fn push_for_pr(cli: &Cli, dir: &Path, now: &ForgeGitStatus, confirm: 
         Err(error) if error == CANCELLED => Ok(Some(ForgeOutcome::done("Push cancelled, so no pull request was opened. Your commits are kept."))),
         Err(error) => Err(format!("The push failed, so no pull request was opened: {error}")),
     }
+}
+
+/// As [`push_for_pr`], with every hook off, so nothing needs a confirmation. Whether it pushed.
+pub(super) fn push_without_hooks(cli: &Cli, dir: &Path, now: &ForgeGitStatus, on_push: &dyn Fn(&str)) -> Result<bool, String> {
+    if !now.upstream.is_empty() && now.ahead == 0 {
+        return Ok(false);
+    }
+    let config = super::push_hooks::off(cli, dir)?;
+    push_branch_with(cli, dir, &config, on_push).map_err(|error| if error == CANCELLED { error } else { format!("The push failed, so no pull request was opened: {error}") })?;
+    Ok(true)
 }
 
 /// Why no pull request can come from the checkout as it is.

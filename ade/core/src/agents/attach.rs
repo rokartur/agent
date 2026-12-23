@@ -129,12 +129,15 @@ struct Client<'a> {
     mirror: bool,
     max_mode: &'a str,
     env: &'a [(String, String)],
+    /// MCP servers of the window that the session offers its model while this window is attached.
+    tools: &'a [Value],
 }
 
 struct Server {
     link: Link,
     panels: bool,
     max_mode: String,
+    tools: Vec<Value>,
 }
 
 /// Start a window that only draws events confirmed by the session server.
@@ -146,7 +149,7 @@ pub fn start_window(command: &[String], cwd: &str, resume: &str, events: async_c
         "bypassPermissions" => "full-access",
         other => other,
     };
-    start_in(home, command, cwd, resume, events, Client { mirror: true, max_mode, env: &launch.env })
+    start_in(home, command, cwd, resume, events, Client { mirror: true, max_mode, env: &launch.env, tools: &launch.mcp_servers })
 }
 
 fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>, client: Client<'_>) -> Result<Attach, String> {
@@ -164,14 +167,14 @@ fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: 
                 None if private_command(command) && !resume.is_empty() => return Err("The private session is no longer running. Start a new session. No conversation was saved.".into()),
                 None => launch(&home, command, cwd, resume, client.env)?,
             };
-            let connected = connect(&home, pid, None, client.max_mode, client.mirror)?;
+            let connected = connect(&home, pid, None, client.max_mode, client.mirror, client.tools)?;
             (Link::Here(home), connected)
         }
     };
     let panels = client.mirror && matches!(&link, Link::Here(_));
     let mut initial = State { mirror: client.mirror, panels, managed: !client.max_mode.is_empty(), ..State::default() };
     let (greeting, session) = handshake(&mut reader, resume, client.max_mode, private_command(command)).inspect_err(|_| writer.shutdown())?;
-    let server = Server { link, panels, max_mode: client.max_mode.to_string() };
+    let server = Server { link, panels, max_mode: client.max_mode.to_string(), tools: client.tools.to_vec() };
     apply(&mut initial, &greeting);
     for event in apply(&mut initial, &session) {
         events.send_blocking(event).map_err(|_| "The window has closed.")?;
@@ -688,15 +691,15 @@ fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, Strin
 }
 
 /// Says hello for events, resuming after `seq` of server `pid` when given.
-fn connect(home: &Path, pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool) -> Result<(Connection, Reader), String> {
+fn connect(home: &Path, pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool, tools: &[Value]) -> Result<(Connection, Reader), String> {
     let stream = local_socket::connect(&socket(home, pid)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
-    writeln!(&stream, "{}", hello(pid, cursor, max_mode, panels)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
+    writeln!(&stream, "{}", hello(pid, cursor, max_mode, panels, tools)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
     stream.set_read_timeout(Some(SILENCE)).map_err(|error| error.to_string())?;
     let reader: Reader = BufReader::new(Box::new(stream.try_clone().map_err(|error| error.to_string())?));
     Ok((Connection::Socket(stream), reader))
 }
 
-fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool) -> Value {
+fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool, tools: &[Value]) -> Value {
     let mut caps = vec!["events", "session_controls", "mode_guard", "workspace_paths", "workspace_files", "workspace_write", "thread_handoff", "previous_history", "question_attachments"];
     if !max_mode.is_empty() {
         caps.push("mode_limit");
@@ -707,7 +710,13 @@ fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool) -> Valu
             caps.extend(["plugin_status", "local_shell"]);
         }
     }
+    if !tools.is_empty() {
+        caps.push("client_tools");
+    }
     let mut hello = json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "capabilities":caps});
+    if !tools.is_empty() {
+        hello["mcp_servers"] = json!(tools);
+    }
     if !max_mode.is_empty() {
         hello["max_mode"] = json!(max_mode);
     }
@@ -734,7 +743,7 @@ fn relay(link: &Link, target: &[&str], resume: Option<(u32, Cursor)>, max_mode: 
         .map_err(|error| format!("Cannot start {program} connect: {error}"))?;
     let (pid, seq) = resume.map_or((0, None), |(pid, seq)| (pid, Some(seq)));
     let stdin = child.stdin.as_mut().expect("the relay's stdin is piped");
-    let _ = writeln!(stdin, "{}", hello(pid, seq, max_mode, false));
+    let _ = writeln!(stdin, "{}", hello(pid, seq, max_mode, false, &[]));
     let mut reader: Reader = BufReader::new(Box::new(child.stdout.take().expect("the relay's stdout is piped")));
     // An empty first read is a relay that could not reach the host; its stderr says why.
     if reader.fill_buf().map_or(true, |buffer| buffer.is_empty()) {
@@ -828,7 +837,7 @@ fn reconnect(server: &Server, pid: u32, seq: Option<Cursor>, state: &Mutex<State
     let link = &server.link;
     while Instant::now() < deadline && !state.lock().unwrap().closed {
         let connected = match link {
-            Link::Here(home) if alive(pid) => connect(home, pid, seq, &server.max_mode, server.panels),
+            Link::Here(home) if alive(pid) => connect(home, pid, seq, &server.max_mode, server.panels, &server.tools),
             Link::Here(_) => return None,
             // shortcut: a host whose server has stopped is retried until the deadline, as the relay's exit does not
             // tell a refusal from a dropped network; give `agent connect` an exit code for refusals if that wait bites.
@@ -1358,8 +1367,18 @@ mod tests {
     }
 
     #[test]
+    fn a_window_lends_tools_only_when_it_has_some() {
+        let tools = [json!({"name":"window","command":"/bin/true","args":[],"env":[]})];
+        let lent = hello(42, None, "", true, &tools);
+        assert!(lent["capabilities"].as_array().unwrap().contains(&json!("client_tools")));
+        assert_eq!(lent["mcp_servers"], json!(tools));
+        let plain = hello(42, None, "", true, &[]);
+        assert!(!plain.to_string().contains("client_tools") && plain.get("mcp_servers").is_none());
+    }
+
+    #[test]
     fn plugin_status_is_live_and_local_and_never_treated_as_an_acp_transcript_item() {
-        let offered = |mode: &str, local| hello(42, None, mode, local)["capabilities"].as_array().unwrap().iter().any(|name| name == "plugin_status");
+        let offered = |mode: &str, local| hello(42, None, mode, local, &[])["capabilities"].as_array().unwrap().iter().any(|name| name == "plugin_status");
         assert!(offered("", true));
         assert!(!offered("", false) && !offered("ask", true) && !offered("full-access", true));
         let greeting = json!({"server":42,"client":3,"capabilities":["events","session_controls","plugin_status"]});
@@ -1504,7 +1523,7 @@ mod tests {
         apply(&mut state, &json!({"live":true}));
         apply(&mut state, &json!({"seq":7,"session":"b","replay":false}));
         assert_eq!(state.session, "b");
-        let message = hello(42, state.cursor(), "ask", true);
+        let message = hello(42, state.cursor(), "ask", true, &[]);
         assert_eq!(message["resume"], json!({"server":42,"seq":7,"generation":81}));
         assert_eq!(
             message["capabilities"],
@@ -1529,14 +1548,14 @@ mod tests {
         apply(&mut state, &json!({"server":42,"client":1,"generation":82}));
         apply(&mut state, &json!({"session":"b","replay":true}));
         assert!(!apply(&mut state, &json!({"seq":1,"turn":"start"})).is_empty());
-        let greeting = hello(42, state.cursor(), "", false);
+        let greeting = hello(42, state.cursor(), "", false, &[]);
         assert_eq!(greeting["resume"], json!({"server":42,"seq":1,"generation":82}));
         assert_eq!(
             greeting["capabilities"],
             json!(["events", "session_controls", "mode_guard", "workspace_paths", "workspace_files", "workspace_write", "thread_handoff", "previous_history", "question_attachments"])
         );
         apply(&mut state, &json!({"server":42,"client":2}));
-        assert_eq!(hello(42, state.cursor(), "", false)["resume"], json!({"server":42,"seq":1}));
+        assert_eq!(hello(42, state.cursor(), "", false, &[])["resume"], json!({"server":42,"seq":1}));
     }
 
     #[test]
@@ -1817,7 +1836,7 @@ mod tests {
         std::fs::create_dir_all(address.parent().unwrap()).unwrap();
         let listener = UnixListener::bind(&address).unwrap();
         listener.set_nonblocking(true).unwrap();
-        let server = Server { link: Link::Here(home.clone()), panels: false, max_mode: String::new() };
+        let server = Server { link: Link::Here(home.clone()), panels: false, max_mode: String::new(), tools: Vec::new() };
         let (window, first) = UnixStream::pair().unwrap();
         first.set_read_timeout(Some(SILENCE)).unwrap();
         let mut first = BufReader::new(first);

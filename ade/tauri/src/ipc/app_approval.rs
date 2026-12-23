@@ -21,6 +21,8 @@ pub(crate) enum Reply {
     Declined,
     /// The turn ended, or nobody was asked: not an answer.
     Unanswered,
+    /// No turn ran when the agent called, so the session has nowhere to show a request.
+    Unavailable,
 }
 
 /// How a request of Agent's own ended.
@@ -38,6 +40,11 @@ type Take = Box<dyn FnMut(&Value) -> Result<(), String> + Send>;
 fn waiting() -> &'static Mutex<HashMap<String, Take>> {
     static WAITING: OnceLock<Mutex<HashMap<String, Take>>> = OnceLock::new();
     WAITING.get_or_init(Mutex::default)
+}
+
+/// Whether Agent asked `request` itself, so no agent waits for its answer.
+pub(super) fn own(request: &Value) -> bool {
+    request.as_str().is_some_and(|id| id.starts_with(PREFIX))
 }
 
 /// Hands `answer` to the tool waiting on `request`; None when the agent asked it.
@@ -59,6 +66,11 @@ pub(crate) fn full_access(sessions: &Sessions, id: &str) -> bool {
     let state = live.state.lock().unwrap();
     let full = |mode: &str| matches!(mode, "full-access" | "bypassPermissions");
     (state.max_mode.is_empty() || full(&state.max_mode)) && state.options.iter().any(|option| option.category == "mode" && full(&option.current))
+}
+
+/// Whether session `id` is in a turn, so a request can be shown in it.
+pub(crate) fn can_ask(sessions: &Sessions, id: &str) -> bool {
+    sessions.live.lock().unwrap().get(id).cloned().is_some_and(|live| live.state.lock().unwrap().turn.open)
 }
 
 /// Shows `title` in session `id` and waits for its answer, for as long as the turn that asked runs. There is no
