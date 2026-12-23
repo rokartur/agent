@@ -1,0 +1,38 @@
+# Wklejanie środkowym przyciskiem
+
+## WIN-08
+
+Wiersz: WIN-08
+Data: 2026-12-23
+Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c63f4497bc84dfa1154b872d9c23de0580ca7a3. ADE 0.1.138.
+
+- Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `d6846af6519f442e0db3aed0c43341015657cf26a290caf3818a044db19a3c36`.
+- macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app`. SHA-256 programu `ade-tauri`: `a3d5fe39de031cb9468a74d96acffd4b41df306184dd0c890398d389b06e0937`.
+
+Wynik: przeszło na Linuksie i macOS. Na Windows test jest napisany i nie był jeszcze uruchomiony.
+
+Test: `e2e/primary-paste.e2e.ts` na Linuksie, `e2e/desktop.e2e.ts -g WIN-08` na macOS.
+
+### Linux
+
+Osobny Xvfb i `xclip` jako właściciel zaznaczenia PRIMARY. Każdy test przeszedł 3/3.
+
+1. Bez ustawienia pulpitu aplikacja sama uznała wklejanie za włączone. Środkowy przycisk wstawił do kompozytora „Primary text ąę”. W terminalu wkleił polecenie, a po Enter powłoka zapisała plik kontrolny.
+2. Z `gtk-enable-primary-paste=false` w ustawieniach GNOME kompozytor przyjął tylko wpisany tekst, a powłoka wykonała tylko wpisane polecenie. Wartość czytał prawdziwy `gsettings` z pliku w katalogu testu. Wcześniejszy test wymuszał odpowiedź zmienną.
+
+### macOS
+
+Test przeszedł 1/1 w 2,8 s.
+
+1. W kompozytorze zaznaczono „selected words”, w schowku był tekst. Środkowy przycisk niczego nie wkleił i nie zmienił treści.
+2. W terminalu po środkowym przycisku wpisano `echo typed > typed-proof`. Plik zawiera samo `typed`, więc przed poleceniem nie stanął żaden wklejony tekst.
+
+Test nie zastępuje tekstu, który użytkownik ma w schowku.
+
+### Co było symulowane
+
+Kliknięcia i klawisze wysyła protokół CDP, nie fizyczna mysz. Na Linuksie zaznaczenie pochodzi z X11, a pulpit GNOME nie działał: użyto tylko jego schematu ustawień.
+
+### Pozostaje
+
+Windows: test „WIN-08: on macOS and Windows a middle click pastes neither the selection nor the clipboard, in the composer or the terminal” w tauri.yml. Od tej zmiany tauri.yml uruchamia też `primary-paste.e2e.ts` na Ubuntu, wcześniej pomijany w CI.

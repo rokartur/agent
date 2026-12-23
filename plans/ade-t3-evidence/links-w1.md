@@ -1,0 +1,61 @@
+# Linki agent:// otwierane przez system
+
+## WIN-20
+
+Wiersz: WIN-20
+Data: 2026-12-23
+Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c63f4497bc84dfa1154b872d9c23de0580ca7a3. ADE 0.1.138.
+
+- macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app` podpisany ad hoc. SHA-256 programu `ade-tauri`: `a3d5fe39de031cb9468a74d96acffd4b41df306184dd0c890398d389b06e0937`.
+- Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `d6846af6519f442e0db3aed0c43341015657cf26a290caf3818a044db19a3c36`.
+
+Wynik: przeszło na macOS i Linuksie. Na Windows test jest napisany i nie był jeszcze uruchomiony.
+
+Test: `e2e/os-links.e2e.ts` oraz `e2e/desktop-links.e2e.ts` w `ade/web`, `desktop::scheme::tests` i `desktop::tests::a_users_launch_registers_links_and_a_test_or_a_developers_build_does_not` w ade-tauri, `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` w ade-core.
+
+### Luka
+
+W kodzie sprzed zmiany aplikacja Tauri zgłaszała schemat tylko przez Info.plist na macOS. Na Windows i Linuksie nic nie wskazywało systemowi programu dla `agent://`. Link parowania z kodem jednorazowym pomijał kod i proponował dodanie komputera po nazwie Tailscale.
+
+### Link otwarty przez system
+
+Test uruchamia aplikację, a potem oddaje linki systemowi. Aplikacja działająca przejęła wszystkie i nie powstało drugie okno.
+
+1. `agent://threads/b` i `agent://threads/a` przełączyły rozmowę.
+2. `agent://new?prompt=…` utworzył sesję z tekstem w szkicu. Nic nie zostało wysłane.
+3. `agent://pair` z kodem pokazał pytanie „Link the computer at http://127.0.0.1:9?”. Test wybrał Cancel.
+4. Po zamknięciu aplikacji `agent://threads/b` uruchomił ją i otworzył sesję B, choć ostatnio na wierzchu była A.
+
+Na macOS linki dostarczał `open -a`, 2/2 przebiegi (15,3 s i 11,6 s). Na Linuksie `xdg-open` 1.1.3, 4/4 przebiegi (od 5,9 s do 8,3 s).
+
+macOS oddaje schemat aplikacji, która go deklaruje i była otwarta ostatnio, bez względu na `LSHandlerRank`. Sprawdziła to osobna próba na trzech pustych aplikacjach z własnym schematem. Kopia testowa ma więc własny identyfikator `com.rokartur.agent.e2e-links` i nie deklaruje schematu, a link trafia do niej po ścieżce. Deklarację `agent` test odczytuje z Info.plist właściwego pakietu. Domyślny program dla `agent://` po teście był ten sam co przed nim.
+
+### Rejestracja na Linuksie
+
+Zwykłe uruchomienie pakietu, bez portu testowego i z pustym HOME, zapisało `com.rokartur.agent.links.desktop` i ustawiło go jako domyślny dla `x-scheme-handler/agent`. Wcześniej `xdg-mime query default` nie zwracał nic. Program leżał w katalogu `My Apps`, więc ścieżka ze spacją jest w `Exec` w cudzysłowie. Druga próba z tą samą ścieżką otworzyła `agent://new?prompt=from+gio` przez `gio open`: w indeksie przybyła sesja i nadal działał jeden proces aplikacji.
+
+### Link parowania z kodem
+
+Obie strony to ta sama aplikacja na osobnych katalogach domowych i adresie 127.0.0.1. Test przeszedł na macOS w 11,7 s i na Linuksie w 12,4 s.
+
+1. Drugi komputer utworzył kod w Settings → Environments → Linked environments → Invite… i skopiował link przyciskiem Copy pairing link.
+2. Cancel nie zużył kodu i nie włączył połączonych środowisk na tym komputerze.
+3. Link computer włączył je, wymienił kod i zapisał połączenie z dostępem Ask. Druga strona pokazała jedno połączenie przychodzące i komunikat, że kod już nie działa.
+4. Ponowny ten sam link nic nie zrobił. Po przeładowaniu strony aplikacja zapytała jeszcze raz, a zużyty kod został odrzucony. Liczba połączeń się nie zmieniła.
+5. Nieczytelny kod i adres `http://192.168.1.20` odrzucono bez pytania.
+
+Połączenie powstaje wprost z adresem z linku. Agent nie ma usługi Connect i żaden krok do niej nie prowadził.
+
+### Pozostałe testy
+
+Pliki `desktop-links`, `desktop` i `linked-hosts` przeszły na macOS 27/27. Na Linuksie razem z `os-links` i `primary-paste` 29 testów przeszło, a jeden przeznaczony dla macOS i Windows został pominięty.
+
+### Co było symulowane
+
+- Sesje obsługuje wbudowany agent testowy, a schowek przy kopiowaniu linku jest w pamięci strony.
+- Rejestrację w testach e2e włącza `ADE_DESKTOP_REGISTER_LINKS=on`. Bez tej zmiennej aplikacja z portem testowym nie rusza ustawień systemu.
+- Drugi komputer to drugi proces na tej samej maszynie, nie osobny sprzęt.
+
+### Pozostaje
+
+Windows: `os-links.e2e.ts` w tauri.yml i `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` w ade.yml. Test e2e zapisuje klasę `agent` w rejestrze użytkownika, więc na Windows działa tylko w CI.
