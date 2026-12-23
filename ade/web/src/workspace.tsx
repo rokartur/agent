@@ -27,6 +27,7 @@ import { attachToComposer } from "./composer-attachments";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { flushSync } from "react-dom";
 import {
   lazy,
   Suspense,
@@ -295,6 +296,9 @@ export function WorkspacePage() {
   const [page, setPage] = useState<"settings" | "projects" | "activity" | "usage" | "workflows" | ForgeKind | null>(
     null,
   );
+  /** The pull request a link opened the view at; without one the view is the session's in front. */
+  const [pullRequest, setPullRequest] = useState<{ session: string; project: string; number: number }>();
+  if (pullRequest && page !== "pull_requests") setPullRequest(undefined);
   /** The bots' page over the panes, beside the panel (Settings → Bots). */
   const [botPlace, setBotPlace] = useState<BotPlace | null>(null);
   const botsOn = useDevicePreferences().showBots;
@@ -972,6 +976,37 @@ export function WorkspacePage() {
     }
     await newSession(path, true);
   };
+  const openBrowserTab = (url: string) => {
+    const next: Tab = { kind: "browser", instance: crypto.randomUUID() };
+    patchBrowser(tabKey(next), { location: url });
+    setWorkspace((old) => old && showTab(old, next));
+    requestAnimationFrame(() => focusTab(tabKey(next)));
+  };
+  // A page from another app, once Agent is the default browser: a tab beside the open one, else a session of its own.
+  const openWebPage = async (url: string) => {
+    const beside =
+      !!chat &&
+      !page &&
+      !botPlace &&
+      !!workspace &&
+      shownGroups(workspace).some((group) => group.tabs[group.active]?.kind === "browser");
+    if (!beside) await newSession("", true);
+    // Committed at once: the link after this one looks for the browser this one opened.
+    flushSync(() => {
+      openBrowserTab(url);
+      if (!beside) setExpandRight(true);
+    });
+  };
+  const openPullRequest = async (path: string, number: number) => {
+    const local = (session?: SessionInfo) => session?.project === path && localProject(session);
+    const session = local(chat) ? chat?.id : list.data?.find(local)?.id;
+    const owner = session ?? (await newSession(path, true));
+    if (!owner) return;
+    panel.closeMobile();
+    setBotPlace(null);
+    setPullRequest({ session: owner, project: path, number });
+    setPage("pull_requests");
+  };
   const startThread = async (here = false) => {
     try {
       const folders = await client.fetchQuery({ queryKey: ["projects"], queryFn: projects });
@@ -1358,6 +1393,8 @@ export function WorkspacePage() {
           if (!id) throw new Error("No session opened. Try opening the link again.");
           return id;
         }}
+        openWebPage={openWebPage}
+        openPullRequest={openPullRequest}
         save={prepareRestart}
         checkForUpdates={() => {
           settings("About");
@@ -1664,16 +1701,7 @@ export function WorkspacePage() {
                     mentionEnvironment={() => settings("Environments")}
                     providers={() => settings("Providers")}
                     openBrowser={openBrowser}
-                    openTerminalWeb={
-                      browserPrefs.openLinksIn === "builtin"
-                        ? (url) => {
-                            const next: Tab = { kind: "browser", instance: crypto.randomUUID() };
-                            patchBrowser(tabKey(next), { location: url });
-                            setWorkspace((old) => old && showTab(old, next));
-                            requestAnimationFrame(() => focusTab(tabKey(next)));
-                          }
-                        : undefined
-                    }
+                    openTerminalWeb={browserPrefs.openLinksIn === "builtin" ? openBrowserTab : undefined}
                     browserRequest={tabKey(tab) === "browser" ? browserRequest : undefined}
                     browserView={tab.kind === "browser" ? browsers[tabKey(tab)] : undefined}
                     patchBrowser={tab.kind === "browser" ? (fields) => patchBrowser(tabKey(tab), fields) : undefined}
@@ -1986,7 +2014,17 @@ export function WorkspacePage() {
               />
             )}
             {(page === "pull_requests" || page === "issues") &&
-              (chat ? (
+              (pullRequest ? (
+                <ForgePage
+                  key={`${pullRequest.session}#${pullRequest.number}`}
+                  session={pullRequest.session}
+                  project={pullRequest.project}
+                  openSession={setCurrent}
+                  kind={page}
+                  initialNumber={pullRequest.number}
+                  close={() => setPage(null)}
+                />
+              ) : chat ? (
                 <ForgePage
                   key={page + chat.id}
                   session={chat.id}

@@ -1,4 +1,4 @@
-// What an `agent://` link opens, after T3 Code's `apps/web/src/components/promptLinks/NewThreadLinkView.tsx`,
+// What a link opens (an `agent://` one, or a web page when Agent is the default browser), after T3 Code's `apps/web/src/components/promptLinks/NewThreadLinkView.tsx`,
 // `ThreadLinkPrompt.tsx` and `apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx` at 3f4e5a2. A link only
 // ever opens a session and fills its draft: nothing here sends, picks a permission mode or switches a branch.
 //
@@ -46,9 +46,33 @@ export type ReadLink =
   | { kind: "problem"; title: string; message: string }
   | { kind: "new"; link: NewThreadLink }
   | { kind: "thread"; session: string; prompt: LinkedPrompt | null; promptProblem: string | null }
-  | { kind: "pair"; url: string };
+  | { kind: "pair"; url: string }
+  | WebLink;
+
+/** A web page, or a file by its `file:` URL, which the OS handed to its default browser. */
+export type WebLink = { kind: "web"; url: string; pullRequest: WebPullRequest | null };
+export type WebPullRequest = { repository: Pick<PromptLinkRepository, "host" | "path">; number: number };
+
+// Any host is read: only a connected project's remote can match it. Azure's `_git` is not part of a remote's path.
+const PULL_REQUEST_PAGE = /^\/(.+?)\/(?:pulls?|-\/merge_requests|pull-requests|pullrequest)\/(\d+)(?:\/|$)/;
+
+function readWebLink(raw: string): WebLink | null {
+  const url = URL.canParse(raw) ? new URL(raw) : null;
+  if (url?.protocol === "file:") return { kind: "web", url: raw, pullRequest: null };
+  if (url?.protocol !== "http:" && url?.protocol !== "https:") return null;
+  const [, path, number] = PULL_REQUEST_PAGE.exec(url.pathname) ?? [];
+  const pullRequest = path
+    ? {
+        repository: { host: url.hostname.replace(/^www\./, ""), path: path.replace("_git/", "") },
+        number: Number(number),
+      }
+    : null;
+  return { kind: "web", url: raw, pullRequest };
+}
 
 export function readLink(raw: string, sessions: readonly LinkSession[]): ReadLink {
+  const web = readWebLink(raw);
+  if (web !== null) return web;
   const link = parseAppLink(raw);
   if (link === null) return { kind: "problem", title: LINK_FAILED, message: MALFORMED_LINK };
   if (link.kind === "pair") return { kind: "pair", url: link.url };
@@ -90,13 +114,13 @@ export type NewThreadDecision =
   /** A new session in the project. */
   | { kind: "draft"; project: LinkProject };
 
-const sameRepository = (remote: LinkRemote | null, repository: PromptLinkRepository) =>
+const sameRepository = (remote: LinkRemote | null, repository: WebPullRequest["repository"]) =>
   remote !== null &&
   remote.host.toLowerCase() === repository.host &&
   `${remote.owner}/${remote.name}`.toLowerCase() === repository.path.toLowerCase();
 
 /** The projects whose checkout is `repository`, the current session's first. */
-export async function projectsOf(repository: PromptLinkRepository, world: LinkWorld): Promise<LinkProject[]> {
+export async function projectsOf(repository: WebPullRequest["repository"], world: LinkWorld): Promise<LinkProject[]> {
   const listed = await world.projects();
   const remotes = await Promise.all(listed.map((project) => world.remoteOf(project.path).catch(() => null)));
   const found = listed.filter((_, index) => sameRepository(remotes[index] ?? null, repository));

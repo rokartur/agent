@@ -166,6 +166,12 @@ The recording includes visible page content, including text on the page. It has 
 
 Select **Stop recording** to save a WebM video in Downloads. **Copy path** copies its location and **Show in folder** opens the containing folder. Leaving the active tab also stops capture. ADE limits the video to 1920 × 1080 and stops near 60 MiB. Stopping before the first frame creates no file.
 
+## Use Agent as your default browser
+
+On macOS, choose **Agent** in **System Settings → Desktop & Dock → Default web browser**. Links from other apps and HTML files you open then show in Agent. You can switch back there at any time.
+
+If the browser is open in the current conversation, the link opens there in a new tab. Otherwise Agent starts a conversation without a project and gives the browser the whole panel area. A pull request link opens in the pull requests view when one of your projects has that repository. To open pull requests as web pages instead, turn off **Open pull request links in the app** in Settings.
+
 ## Inspect a page
 
 Choose **More browser actions → Open DevTools** to inspect the page of the current tab in a separate window.

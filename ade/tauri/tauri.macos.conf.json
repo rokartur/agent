@@ -3,7 +3,24 @@
   "build": {
     "beforeBuildCommand": { "script": "bash ../scripts/tauri-macos-icon.sh && bun run build", "cwd": "../web" }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": [
+        { "schemes": ["agent"] },
+        { "name": "Web site URL", "schemes": ["http", "https"], "role": "Viewer" }
+      ]
+    }
+  },
   "bundle": {
+    "fileAssociations": [
+      {
+        "name": "Web page",
+        "ext": ["html", "htm", "xhtml", "xhtm"],
+        "contentTypes": ["public.html", "public.xhtml"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
     "icon": ["icons/icon.png", "icons/macos/AppIcon.icns"],
     "macOS": {
       "files": { "Resources/Assets.car": "icons/macos/Assets.car" },

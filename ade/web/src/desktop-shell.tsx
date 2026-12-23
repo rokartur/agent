@@ -48,6 +48,7 @@ import {
   LINK_FAILED,
   makeSequence,
   pendingPrompts,
+  projectsOf,
   PROMPT_FAILED,
   providerNote,
   pullRequestName,
@@ -56,12 +57,13 @@ import {
   repositoryName,
   type LinkProject,
   type LinkWorld,
+  type WebLink,
 } from "./desktop-links";
 import { installPasteAsText, installPrimaryPasteGuard, makePasteArm, requestPasteAsText } from "./desktop-paste";
 import type { NewThreadLink, PromptLinkPullRequest, PromptLinkRepository } from "./desktop-prompt-link";
 import { environmentSave, environmentsView } from "./environment-ipc";
 import { nameProblem } from "./environment-model";
-import { forgeLinks, forgeRepo, linkSession } from "./forge-ipc";
+import { forgeLinks, forgeRepo, forgeSettings, linkSession } from "./forge-ipc";
 import { agentsOnPath, projects, sessions as readSessions, type SessionInfo } from "./ipc";
 import { isScratch } from "./navigation";
 import { addFolder, sourcesInfo, startClone } from "./project-sources-ipc";
@@ -185,6 +187,10 @@ export type DesktopProps = {
   openProject: (path: string) => Promise<void>;
   /** Starts a session in `project` ("" for none) with the agent `command` ([] for the default); resolves to its id. */
   newSession: (project: string, command: string[]) => Promise<string>;
+  /** Shows a web page or a local file in a browser tab: beside the session whose browser is open, else in a new one. */
+  openWebPage: (url: string) => Promise<void>;
+  /** Shows a pull request of the project at `path` in the pull requests view. */
+  openPullRequest: (path: string, number: number) => Promise<void>;
   /** Saves what the page holds (drafts, editor buffers, the layout) before a reload; rejects to stay. */
   save: () => Promise<void>;
   checkForUpdates: () => void;
@@ -372,14 +378,24 @@ export function Desktop(props: DesktopProps) {
     return resolveProjectPathForDispatch(typed, null, platform);
   };
 
+  const world: LinkWorld = {
+    sessions: props.sessions ?? [],
+    currentProject: props.current && !isScratch(props.current) ? props.current.project : null,
+    projects,
+    remoteOf: async (project) => (await forgeRepo({ project })).remote,
+    pullRequestsOf: async (session) => (await forgeLinks(session)).filter((linked) => linked.kind === "pr"),
+  };
+
+  /** A page the OS handed over: a connected project's pull request goes to its own view, unless Settings says not to. */
+  const openWeb = async ({ url, pullRequest }: WebLink) => {
+    if (pullRequest !== null && (await forgeSettings()).pr_links_open_in_app) {
+      const [project] = await projectsOf(pullRequest.repository, world);
+      if (project !== undefined) return props.openPullRequest(project.path, pullRequest.number);
+    }
+    await props.openWebPage(url);
+  };
+
   const openNew = async (link: NewThreadLink) => {
-    const world: LinkWorld = {
-      sessions: props.sessions ?? [],
-      currentProject: props.current && !isScratch(props.current) ? props.current.project : null,
-      projects,
-      remoteOf: async (project) => (await forgeRepo({ project })).remote,
-      pullRequestsOf: async (session) => (await forgeLinks(session)).filter((linked) => linked.kind === "pr"),
-    };
     const decision = await decideNewThreadLink(link, world);
     if (decision.kind === "session") {
       props.openSession(decision.session);
@@ -467,6 +483,7 @@ export function Desktop(props: DesktopProps) {
     try {
       const link = readLink(raw, props.sessions ?? []);
       if (link.kind === "problem") return notify({ type: "error", title: link.title, description: link.message });
+      if (link.kind === "web") return await openWeb(link);
       if (link.kind === "pair") return await pair(link.url);
       if (link.kind === "new") return await openNew(link.link);
       props.openSession(link.session);

@@ -1,11 +1,13 @@
 // `agent://` links, later launches and `agent app` in the built app (plans/ade-t3-evidence/desktop.md, WIN-17…22,
 // CHAT-83…85). A link reaches the app the way the OS hands one over on Windows and Linux: as an argument of a launch,
-// the first one or a later one that passes it to the running app and exits. No test asks the OS to open a link.
+// the first one or a later one that passes it to the running app and exits. One test on macOS asks the OS to open a page,
+// with a copy of the app that has an identifier of its own (WEB-08).
 //
 // A link only ever opens a session and fills a draft, so every test also reads what the session was sent: nothing.
 // Repositories are folders of the test's home whose remote is never contacted (git may read local files only, and `gh`
 // is a script), nothing is cloned, and no computer is added: the dialogs that would are answered with the other button.
 
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -18,7 +20,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import { pathToFileURL } from "node:url";
+import type { Browser, Page } from "@playwright/test";
 import { expect, invoke, launchAgain, pageTargets, readIndex, seedIndex, show, test } from "./app";
 import {
   added,
@@ -43,6 +46,7 @@ import {
   toasts,
   transcript,
 } from "./desktop-fixtures";
+import { listen, nativePages, openBrowser } from "./browser-helpers";
 
 // Each link is a launch of the app that hands it over and exits, and a test hands over up to a dozen.
 test.describe.configure({ timeout: 150_000 });
@@ -659,4 +663,229 @@ test("WIN-17, WIN-18: `agent app <folder>` reaches the window over a socket only
   await app.quit();
   await expect.poll(() => existsSync(socket)).toBe(false);
   rmSync(temp, { recursive: true, force: true });
+});
+
+/** A page for every address of a server on this computer, titled with its path. */
+const website = () =>
+  listen((request, response) => {
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(`<!doctype html><title>Page ${request.url}</title><h1>${request.url}</h1>`);
+  });
+const browserTabs = (page: Page) => page.locator("[data-browser-tab]");
+const frontTab = (page: Page) => page.locator("[data-browser-tab]:visible");
+/** The tab in front shows `url`, which a page of the app's own Chromium has open. */
+async function shows(app: { page: Page; browser: Browser }, url: string) {
+  await expect(frontTab(app.page)).toHaveAttribute("data-browser-location", url, SOON);
+  const pages = await nativePages(app.browser);
+  await expect.poll(() => pages.title(url), SOON).toBe(`Page ${new URL(url).pathname}`);
+  await pages.close();
+}
+const panelMode = (page: Page) => page.locator("[data-panel-mode]");
+
+test("WEB-08: a web page from another app opens beside the open browser, else in a new session without a project", async ({
+  launch,
+}) => {
+  const home = desktopHome();
+  const site = await website();
+  const url = (path: string) => `http://127.0.0.1:${site.port}${path}`;
+  const app = await launch(home, FAST);
+  const { page } = app;
+  try {
+    await front(page, "a");
+    await composer(page).fill("my own draft");
+
+    // No browser is open: the page gets a session of its own, and the browser the whole window.
+    await open(home, url("/one"));
+    const alone = await made(page, [{ id: "a" }]);
+    await front(page, alone.id);
+    expect(alone.cwd, "the session is in no project").not.toBe(home);
+    await expect(panelMode(page)).toHaveAttribute("data-panel-mode", "maximized");
+    await shows(app, url("/one"));
+    await expect(browserTabs(page)).toHaveCount(1);
+    expect(await sent(page, alone.id), "a link sends nothing").toHaveLength(0);
+    await expect.poll(async () => (await transcript(page, "a")).draft).toBe("my own draft");
+
+    // The browser is open now: more links, one after another or at once, are tabs of it.
+    await open(home, url("/two"));
+    await shows(app, url("/two"));
+    await open(home, url("/three"), url("/four"));
+    await shows(app, url("/four"));
+    await expect(browserTabs(page)).toHaveCount(4);
+    expect(await sessions(page)).toHaveLength(2);
+    await front(page, alone.id);
+
+    // An HTML file is a page as well, not a folder to add as a project.
+    const file = join(realpathSync(home), "My Page.html");
+    writeFileSync(file, "<!doctype html><title>A file</title>");
+    await open(home, pathToFileURL(file).href);
+    await expect(frontTab(page)).toHaveAttribute("data-browser-location", pathToFileURL(file).href, SOON);
+    await expect(browserTabs(page)).toHaveCount(5);
+    expect(await sessions(page)).toHaveLength(2);
+
+    // Under Settings the browser is out of sight, so the next page starts a session again.
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
+    await open(home, url("/five"));
+    await expect.poll(async () => (await sessions(page)).length, SOON).toBe(3);
+    await expect(page.getByRole("region", { name: "Settings" })).toHaveCount(0);
+    await shows(app, url("/five"));
+    await expect(panelMode(page)).toHaveAttribute("data-panel-mode", "maximized");
+  } finally {
+    await app.quit();
+    await site.close();
+  }
+});
+
+test("WEB-08: a page opens in the session in front when its browser is open, and leaves the panel's size alone", async ({
+  launch,
+}) => {
+  const home = desktopHome();
+  const site = await website();
+  const app = await launch(home, FAST);
+  const { page } = app;
+  try {
+    await front(page, "a");
+    await openBrowser(page);
+    const mode = await panelMode(page).getAttribute("data-panel-mode");
+    await open(home, `http://127.0.0.1:${site.port}/beside`);
+    await shows(app, `http://127.0.0.1:${site.port}/beside`);
+    await expect(browserTabs(page), "the tab that was there stays").toHaveCount(2);
+    await front(page, "a");
+    expect(await sessions(page)).toHaveLength(1);
+    await expect(panelMode(page)).toHaveAttribute("data-panel-mode", mode!);
+  } finally {
+    await app.quit();
+    await site.close();
+  }
+});
+
+test("WEB-08: pages a launch is started with share one session", async ({ launch }) => {
+  test.skip(process.platform === "win32", "the launch with arguments is a shell script; app.ts's launch takes none");
+  const home = desktopHome();
+  const site = await website();
+  const url = (path: string) => `http://127.0.0.1:${site.port}${path}`;
+  const app = await launchWith(launch, home, [url("/first"), url("/second")], FAST);
+  try {
+    await shows(app, url("/second"));
+    await expect(browserTabs(app.page)).toHaveCount(2);
+    expect(await added(app.page, [{ id: "a" }])).toHaveLength(1);
+  } finally {
+    await app.quit();
+    await site.close();
+  }
+});
+
+test("WEB-08: a connected project's pull request opens in the pull requests view, any other in the browser", async ({
+  launch,
+}) => {
+  const home = desktopHome([]);
+  const site = await website();
+  const widgets = join(home, "work", "widgets");
+  const local = join(home, "work", "local");
+  repository(widgets, "https://github.com/acme/widgets.git");
+  repository(local, "http://127.0.0.1/acme/local.git");
+  seedIndex(home, [
+    { id: "l", title: "Local", cwd: local, updated: 1, command: fakeAgent() },
+    { id: "w", title: "Widgets", cwd: widgets, updated: 2, command: fakeAgent() },
+    { id: "n", title: "Notes", cwd: home, updated: 3, command: fakeAgent() },
+  ]);
+  const app = await launch(home, { ...FAST, ...forgeSandbox(home) });
+  const { page } = app;
+  const view = page.getByRole("region", { name: "Pull requests and issues" });
+  try {
+    await front(page, "n");
+    await open(home, "https://github.com/acme/widgets/pull/7/files#diff");
+    await expect(view.getByRole("heading", { name: /Add widgets/ }).first()).toBeVisible(SOON);
+    expect(await sessions(page), "the project's own session reads it").toHaveLength(3);
+    await expect(browserTabs(page)).toHaveCount(0);
+
+    // No project has this repository, so it is a page like any other.
+    const other = `http://127.0.0.1:${site.port}/acme/other/pull/1`;
+    await open(home, other);
+    await shows(app, other);
+    await expect(view).toHaveCount(0);
+
+    // Settings → Source control can send a project's pull requests to the browser too.
+    const settings = (await invoke(page, "forge_settings")) as Record<string, unknown>;
+    await invoke(page, "forge_settings_save", { settings: { ...settings, pr_links_open_in_app: false } });
+    const own = `http://127.0.0.1:${site.port}/acme/local/pull/7`;
+    await open(home, own);
+    await shows(app, own);
+    await expect(view).toHaveCount(0);
+  } finally {
+    await app.quit();
+    await site.close();
+  }
+});
+
+test("WEB-08: macOS lists the app among its browsers and hands it a page and an HTML file", async ({
+  launch,
+}, testInfo) => {
+  test.skip(process.platform !== "darwin", "only macOS offers Agent as the default browser");
+  const home = desktopHome();
+  const site = await website();
+  // A copy under an identifier of its own: another Agent on this Mac must not get the page. Beside the test's results,
+  // since macOS lists no app that sits in a temporary folder.
+  mkdirSync(testInfo.outputDir, { recursive: true });
+  const bundle = join(realpathSync(testInfo.outputDir), "Agent Link Test.app");
+  const executable = process.env.ADE_APP!;
+  execFileSync("cp", ["-cR", join(executable, "..", "..", ".."), bundle]);
+  const plist = join(bundle, "Contents", "Info.plist");
+  execFileSync("plutil", [
+    "-replace",
+    "CFBundleIdentifier",
+    "-string",
+    `com.rokartur.agent.links${process.pid}`,
+    plist,
+  ]);
+  const entitlements = join(import.meta.dirname, "..", "..", "tauri", "entitlements.plist");
+  execFileSync("codesign", ["--force", "--sign", "-", "--entitlements", entitlements, bundle], { stdio: "pipe" });
+  const register =
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+  const workspace = (call: string) =>
+    JSON.parse(
+      execFileSync(
+        "osascript",
+        [
+          "-l",
+          "JavaScript",
+          "-e",
+          `ObjC.import("AppKit"); const web = $.NSURL.URLWithString("http://example.com"); ${call}`,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as string[];
+  const browsers = () =>
+    workspace(
+      "JSON.stringify(ObjC.unwrap($.NSWorkspace.sharedWorkspace.URLsForApplicationsToOpenURL(web)).map((app) => ObjC.unwrap(app.path)))",
+    );
+  const chosen = () =>
+    workspace("JSON.stringify([ObjC.unwrap($.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(web).path)])");
+  const before = chosen();
+  process.env.ADE_APP = join(bundle, "Contents", "MacOS", "ade-tauri");
+  const app = await launch(home, FAST).finally(() => {
+    process.env.ADE_APP = executable;
+  });
+  const { page } = app;
+  try {
+    execFileSync(register, ["-f", bundle]);
+    expect(browsers()).toContain(bundle);
+    await front(page, "a");
+    const url = `http://127.0.0.1:${site.port}/from-macos`;
+    execFileSync("open", ["-a", bundle, url]);
+    await expect.poll(async () => (await sessions(page)).length, SOON).toBe(2);
+    await expect(panelMode(page)).toHaveAttribute("data-panel-mode", "maximized");
+    await shows(app, url);
+    const file = join(realpathSync(home), "From Finder.html");
+    writeFileSync(file, "<!doctype html><title>A file</title>");
+    execFileSync("open", ["-a", bundle, file]);
+    await expect(frontTab(page)).toHaveAttribute("data-browser-location", pathToFileURL(file).href, SOON);
+    expect(await sessions(page)).toHaveLength(2);
+    expect(chosen(), "the Mac's default browser is as it was").toEqual(before);
+  } finally {
+    execFileSync(register, ["-u", bundle]);
+    await app.quit();
+    await site.close();
+    rmSync(bundle, { recursive: true, force: true });
+  }
 });
