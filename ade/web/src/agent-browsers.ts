@@ -16,6 +16,8 @@ export type AgentDialog = { type: string; message: string; defaultValue: string 
 export type AgentBrowser = {
   tab: string;
   session: string;
+  /** The user opened the tab beside the session's conversation, and its agent has looked at it. */
+  byUser: boolean;
   profile: string;
   /** The user has the tab: the agent may look but not act. */
   human: boolean;

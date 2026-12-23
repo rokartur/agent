@@ -10,6 +10,7 @@ export default function FloatingBrowser({
   session,
   url,
   agent,
+  agents,
   muted,
   onMutedChange,
   covered,
@@ -20,6 +21,7 @@ export default function FloatingBrowser({
   url: string;
   /** The tab an agent works in; without one the preview opens `url` in a tab of its own. */
   agent?: AgentBrowser;
+  agents: readonly AgentBrowser[];
   muted?: boolean;
   onMutedChange?: (muted: boolean) => void;
   covered: boolean;
@@ -70,7 +72,7 @@ export default function FloatingBrowser({
             onMutedChange={onMutedChange}
           />
         ) : (
-          <BrowserTab session={session} covered={covered} initialLocation={url} />
+          <BrowserTab session={session} covered={covered} initialLocation={url} agents={agents} />
         )}
       </div>
     </section>

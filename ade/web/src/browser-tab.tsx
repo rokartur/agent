@@ -133,6 +133,8 @@ export type BrowserTabProps = {
    * goes. The same tab for the component's whole life.
    */
   agent?: AgentBrowser;
+  /** The tabs agents work with. One of them may be this one, which the user opened: it then says who has it. */
+  agents?: readonly AgentBrowser[];
 };
 
 /** What a native view must not cover: the window's popups and dialogs. */
@@ -204,6 +206,7 @@ export function BrowserTab({
   onTitle,
   profile,
   agent,
+  agents,
 }: BrowserTabProps) {
   const front = active ?? true;
   const silent = muted ?? !!agent;
@@ -216,6 +219,8 @@ export function BrowserTab({
   const [initial] = useState(initialLocation ?? null);
   /** The tab opened a page, or tried to: where it started no longer matters. */
   const [begun, setBegun] = useState(!!agent);
+  /** What an agent that works with the tab made of it, whoever opened it. */
+  const shared = agent ?? agents?.find((other) => other.byUser && other.tab === id);
   const [state, setState] = useState<BrowserState | null>(null);
   const [address, setAddress] = useState("");
   const [error, setError] = useState("");
@@ -279,6 +284,8 @@ export function BrowserTab({
   const act = (action: BrowserAction) => enqueue(() => browserAction(id, action));
   const agentRef = useRef(agent);
   agentRef.current = agent;
+  const sharedRef = useRef(shared);
+  sharedRef.current = shared;
   // Beside the queue: a dialog holds whatever the queue waits for until it is answered.
   const agentAct = (action: AgentBrowserAction) =>
     void agentBrowserAction(id, action).catch((cause: unknown) => setError(message(cause)));
@@ -338,6 +345,7 @@ export function BrowserTab({
     }
     // The profile asked for, or this device's default when none is or the one asked for is gone.
     const inProfile = (profile !== undefined && findProfile(start, profile)?.id) || start.defaultProfileId;
+    const beside = sessionRef.current ?? null;
     enqueue(async () => {
       try {
         // A new view is silent before its page can play; an open one is made to agree with the panel again.
@@ -353,8 +361,9 @@ export function BrowserTab({
                 zoom: start.defaultZoom,
                 appearance: start.defaultAppearance,
                 profile: inProfile,
+                session: beside,
               }
-            : { remember, muted: quiet },
+            : { remember, muted: quiet, session: beside },
         );
         sound.current = quiet;
         if (fresh) setViewProfile(inProfile);
@@ -567,24 +576,27 @@ export function BrowserTab({
     };
   }, [id]);
   // The agent resized its tab, or the user did in the device toolbar.
-  const agentViewport = agent && viewportKey(agent.viewport);
+  const agentViewport = shared && viewportKey(shared.viewport);
   const saidViewport = useRef(agentViewport);
   useEffect(() => {
-    if (!agentRef.current || saidViewport.current === agentViewport) return;
+    if (!sharedRef.current) saidViewport.current = undefined;
+    // An agent that comes to the user's tab hears its size, below, before it says one.
+    if (saidViewport.current === undefined || saidViewport.current === agentViewport) return;
     saidViewport.current = agentViewport;
     // Out of sight the agent's own resize went straight to the view.
     emulated.current = "";
-    setViewport(agentRef.current.viewport);
+    setViewport(sharedRef.current!.viewport);
     setAspectRatio(null);
   }, [agentViewport]);
+  const isShared = !!shared;
   useEffect(() => {
     const key = viewportKey(viewport);
-    if (!agentRef.current || saidViewport.current === key) return;
+    if (!isShared || saidViewport.current === key) return;
     saidViewport.current = key;
     agentAct({ kind: "viewport", setting: viewport });
     // `agentAct` reads only the id and setters.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewport]);
+  }, [viewport, isShared]);
 
   // A new page starts a new search.
   const url = state?.url;
@@ -680,9 +692,9 @@ export function BrowserTab({
     // On narrow windows the dock itself is a dialog. Only tabs behind its sheet are inert.
     const behindSheet = stage.current?.closest("[data-tab-content][inert]");
     const rect = hidden || behindSheet || obscured ? null : (next?.bounds ?? null);
-    // A page without a place keeps the size it was last laid out at. So does an agent's out of sight, which the agent
+    // A page without a place keeps the size it was last laid out at. So does one an agent has out of sight, which the agent
     // may resize itself, and one a dialog holds, which answers nothing.
-    const measured = next && (!agent || (rect && !agent.dialog));
+    const measured = next && (!shared || (rect && !shared.dialog));
     const size = measured ? JSON.stringify(next.emulation) : (wanted.current?.size ?? emulated.current);
     const where = JSON.stringify(rect);
     // What the view is on its way to: the last asked of it, whether it got there yet or not.
@@ -994,7 +1006,7 @@ export function BrowserTab({
             onZoom={(step) => zoomTo(step === 0 ? 1 : stepZoom(zoom.current, step))}
           />
         </div>
-        {agent && <AgentStrip agent={agent} act={agentAct} />}
+        {shared && <AgentStrip agent={shared} act={agentAct} />}
         {recording.bar}
         {error && (
           <div

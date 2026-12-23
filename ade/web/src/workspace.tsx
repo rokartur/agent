@@ -539,7 +539,7 @@ export function WorkspacePage() {
   useEffect(() => {
     if (floating && floating.session !== chat?.id) setFloating(undefined);
   }, [floating, chat?.id]);
-  // The tabs agents opened (WEB-11). Each waits in the right panel until its agent wants it seen.
+  // The tabs agents opened (WEB-11). Each waits in the right panel of its conversation until its agent wants it seen.
   const shownWorkspace = useRef(workspace);
   shownWorkspace.current = workspace;
   const revealAgent = useCallback(({ tab, session, profile }: Revealed) => {
@@ -556,19 +556,25 @@ export function WorkspacePage() {
   });
   /** The user closed these; their views follow. */
   const closedAgents = useRef(new Set<string>());
+  /** The agent's tab each conversation showed when the user left it. */
+  const leftInFront = useRef(new Map<string, string>());
   const loaded = !!workspace;
   useEffect(() => {
     if (!loaded) return;
-    const tabs = agents.filter((agent) => !closedAgents.current.has(agent.tab));
-    setWorkspace(
-      (old) =>
-        old &&
-        followAgents(
-          old,
-          tabs.map((agent) => agentTab(agent.tab, agent.profile)),
-        ),
-    );
-  }, [agents, loaded]);
+    const open = agents.filter((agent) => !agent.byUser && !closedAgents.current.has(agent.tab));
+    for (const { tab, session, profile } of open)
+      if (session !== chat?.id && inFront(shownWorkspace.current!, tabKey(agentTab(tab, profile))))
+        leftInFront.current.set(session, tab);
+    const own = open.filter((agent) => agent.session === chat?.id);
+    const tabs = own.map((agent) => agentTab(agent.tab, agent.profile));
+    const back = tabs.find((tab) => agentTabId(tab) === leftInFront.current.get(chat?.id ?? ""));
+    if (chat) leftInFront.current.delete(chat.id);
+    setWorkspace((old) => {
+      const next = old && followAgents(old, tabs);
+      return next && back ? showTab(next, back) : next;
+    });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents, loaded, chat?.id]);
   useEffect(() => {
     const asked = chat && awaited.current.get(chat.id);
     if (!asked) return;
@@ -589,7 +595,7 @@ export function WorkspacePage() {
     if (!list.data) return;
     const now = new Set(list.data.map((session) => session.id));
     for (const agent of agents)
-      if (known.current.has(agent.session) && !now.has(agent.session))
+      if (!agent.byUser && known.current.has(agent.session) && !now.has(agent.session))
         void browserAction(agent.tab, { kind: "close" }).catch(() => undefined);
     for (const id of now) known.current.add(id);
   }, [agents, list.data]);
@@ -1047,6 +1053,7 @@ export function WorkspacePage() {
     setWorkspace((old) => old && showTab(old, next));
     requestAnimationFrame(() => focusTab(tabKey(next)));
   };
+  /** A session that starts on its own, once the one that is starting has. A link from another app cannot be asked again. */
   const sessionForLink = async (project: string) => {
     while (opening.current) await new Promise((resolve) => setTimeout(resolve, 50));
     return newSession(project, true);
@@ -1778,6 +1785,7 @@ export function WorkspacePage() {
                     browserRequest={tabKey(tab) === "browser" ? browserRequest : undefined}
                     browserView={tab.kind === "browser" ? browserView(browsers, tabKey(tab)) : undefined}
                     agentBrowser={agentBrowser}
+                    agentBrowsers={agents}
                     patchBrowser={tab.kind === "browser" ? (fields) => patchBrowser(tabKey(tab), fields) : undefined}
                     browserCovered={browserCovered || !!floating}
                     workspaceControls={workspaceControls(place(tab), visible)}
@@ -2231,6 +2239,7 @@ export function WorkspacePage() {
             key={floating.tab ?? floating.url}
             session={floating.session}
             url={floating.url}
+            agents={agents}
             {...(floatingAgent && {
               agent: floatingAgent,
               muted: browserView(browsers, tabKey(agentTab(floatingAgent.tab, ""))).muted,

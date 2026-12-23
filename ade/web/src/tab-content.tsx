@@ -129,6 +129,7 @@ type Props = Actions & {
   browserView?: BrowserView;
   /** The tab an agent opened, for a browser tab that shows one. */
   agentBrowser?: AgentBrowser;
+  agentBrowsers?: readonly AgentBrowser[];
   patchBrowser?: (fields: Partial<BrowserView>) => void;
   browserCovered?: boolean;
   chatInset?: number;
@@ -179,6 +180,7 @@ function TabBody({
   browserRequest,
   browserView,
   agentBrowser,
+  agentBrowsers,
   patchBrowser,
   browserCovered,
   chatInset,
@@ -294,6 +296,7 @@ function TabBody({
             key={tabKey(tab)}
             profile={tab.profile ?? undefined}
             agent={agentBrowser}
+            agents={agentBrowsers}
             session={session?.id}
             request={browserRequest}
             active={visible}

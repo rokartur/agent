@@ -4,7 +4,8 @@
 //!
 //! A tab an agent opened is a browser tab like the user's own, in the user's profile, that one session drives. The
 //! window's page shows it and lets the user take it: from then on the session may look and wait but not act, and what
-//! it knew of the page is stale. A session reaches its own tabs only, never the user's or another session's.
+//! it knew of the page is stale. A tab the user opened beside the session's conversation is the user's to begin with:
+//! the session may look at it, and acts there once the user lets it. No session reaches another one's tabs.
 
 mod act;
 mod dialogs;
@@ -60,7 +61,7 @@ const HEARD: [&str; 12] = [
     "Inspector.targetCrashed",
 ];
 
-/// The tabs agents opened, in the order they did, and what the user chose for new ones.
+/// The tabs a session may have to do with, in the order they opened, and what the user chose for new ones.
 #[derive(Default)]
 pub struct Agents {
     key: OnceLock<String>,
@@ -122,15 +123,19 @@ struct Recording {
     done: async_channel::Sender<Result<(String, u64), String>>,
 }
 
-/// A tab one session opened.
+/// A tab one session opened, or the user beside its conversation.
 pub struct AgentTab {
     id: String,
-    session: String,
+    /// The user opened it. No agent owns it, and none may close it.
+    by_user: bool,
     profile: String,
     inner: Mutex<Inner>,
 }
 
 struct Inner {
+    session: String,
+    /// The session's agent works with the tab. One the user opened is followed only once an agent looked at it.
+    followed: bool,
     /// The user has the tab.
     human: bool,
     /// Counts the times the tab changed hands.
@@ -161,6 +166,7 @@ struct Inner {
 pub struct AgentBrowser {
     tab: String,
     session: String,
+    by_user: bool,
     profile: String,
     human: bool,
     generation: u64,
@@ -192,9 +198,11 @@ impl AgentTab {
     pub(super) fn new(id: &str, session: &str, profile: &str, viewport: Value) -> AgentTab {
         AgentTab {
             id: id.into(),
-            session: session.into(),
+            by_user: false,
             profile: profile.into(),
             inner: Mutex::new(Inner {
+                session: session.into(),
+                followed: true,
                 human: false,
                 generation: 0,
                 seq: 0,
@@ -214,11 +222,20 @@ impl AgentTab {
         }
     }
 
+    /// The tab the user opened at `bounds` beside the conversation of `session`, or beside none.
+    pub(super) fn of_user(id: &str, session: Option<&str>, profile: &str, bounds: BrowserBounds) -> AgentTab {
+        let mut tab = AgentTab { by_user: true, ..AgentTab::new(id, session.unwrap_or_default(), profile, json!({ "kind": "fill" })) };
+        let inner = tab.inner.get_mut().unwrap();
+        (inner.human, inner.followed, inner.shown, inner.bounds) = (true, false, true, bounds);
+        tab
+    }
+
     fn view(&self) -> AgentBrowser {
         let inner = self.inner.lock().unwrap();
         AgentBrowser {
             tab: self.id.clone(),
-            session: self.session.clone(),
+            session: inner.session.clone(),
+            by_user: self.by_user,
             profile: self.profile.clone(),
             human: inner.human,
             generation: inner.generation,
@@ -234,10 +251,39 @@ impl AgentTab {
             return false;
         }
         inner.human = human;
-        inner.generation += 1;
-        inner.seq += 1;
-        inner.chooser = None;
+        inner.turn();
         true
+    }
+
+    /// The user went on in a tab of theirs beside `session`, whose agent may look at it from now on. Says whether that
+    /// changed anything.
+    pub(super) fn beside(&self, session: Option<&str>) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let session = session.unwrap_or_default();
+        if !self.by_user || inner.session == session {
+            return false;
+        }
+        inner.session = session.into();
+        inner.human = true;
+        inner.turn();
+        true
+    }
+
+    pub(super) fn by_user(&self) -> bool {
+        self.by_user
+    }
+
+    fn is_followed(&self) -> bool {
+        self.inner.lock().unwrap().followed
+    }
+
+    fn seq(&self) -> u64 {
+        self.inner.lock().unwrap().seq
+    }
+
+    /// Whether the tab is still in the hands it was in at `generation`.
+    fn still(&self, generation: u64) -> Result<(), String> {
+        if self.inner.lock().unwrap().generation == generation { Ok(()) } else { Err(INTERRUPTED.into()) }
     }
 
     /// What a session may do now: nothing while the user has the tab or a dialog holds the page.
@@ -258,20 +304,20 @@ impl AgentTab {
     }
 
     /// The window's page placed the tab, or took it off the screen: then it goes on out of sight, since a hidden view
-    /// draws nothing and the agent would see nothing.
-    pub(super) fn place(&self, bounds: Option<BrowserBounds>) -> BrowserBounds {
+    /// draws nothing and the agent would see nothing. None hides it: no agent looks at it.
+    pub(super) fn place(&self, bounds: Option<BrowserBounds>) -> Option<BrowserBounds> {
         let mut inner = self.inner.lock().unwrap();
         inner.shown = bounds.is_some();
         if let Some(bounds) = bounds {
             inner.bounds = bounds;
-            return bounds;
+            return Some(bounds);
         }
-        inner.bounds.out_of_sight()
+        inner.followed.then(|| inner.bounds.out_of_sight())
     }
 
     /// One of the tab's protocol events, on CEF's thread. Says whether the window's page has something new to show.
     pub(super) fn heard(&self, method: &str, params: &[u8], cdp: &Cdp) -> bool {
-        if !HEARD.contains(&method) {
+        if !HEARD.contains(&method) || !self.is_followed() {
             return false;
         }
         let Ok(params) = serde_json::from_slice::<Value>(params) else { return false };
@@ -312,7 +358,8 @@ impl AgentTab {
                 push(&mut inner.console, json!({ "level": entry["level"], "text": cut(&text(&entry["text"]), 2_000), "timestamp": now(), "source": entry["source"] }));
             }
             "Network.requestWillBeSent" => {
-                let entry = json!({ "url": cut(&text(&params["request"]["url"]), 2_000), "method": params["request"]["method"], "status": null, "failed": false, "timestamp": now() });
+                let url = super::agent_page::without_token(params["request"]["url"].as_str().unwrap_or_default());
+                let entry = json!({ "url": cut(&url, 2_000), "method": params["request"]["method"], "status": null, "failed": false, "timestamp": now() });
                 push(&mut inner.network, (text(&params["requestId"]), entry));
             }
             "Network.responseReceived" => {
@@ -341,6 +388,15 @@ impl AgentTab {
     }
 }
 
+impl Inner {
+    /// The tab changed hands: what a session knew of the page is stale.
+    fn turn(&mut self) {
+        self.generation += 1;
+        self.seq += 1;
+        self.chooser = None;
+    }
+}
+
 /// A console argument as the console prints it.
 fn spoken(argument: &Value) -> String {
     match &argument["value"] {
@@ -354,8 +410,13 @@ fn agents(app: &AppHandle) -> &Agents {
     &app.state::<Browsers>().inner().agents
 }
 
+/// The tabs an agent works with, as the window's page hears of them.
+fn followed(agents: &Agents) -> Vec<AgentBrowser> {
+    agents.tabs.lock().unwrap().iter().filter(|tab| tab.is_followed()).map(|tab| tab.view()).collect()
+}
+
 fn emit(app: &AppHandle) {
-    let all: Vec<AgentBrowser> = agents(app).tabs.lock().unwrap().iter().map(|tab| tab.view()).collect();
+    let all = followed(agents(app));
     let _ = app.emit_to(EventTarget::webview(WINDOW), TABS_EVENT, all);
 }
 
@@ -370,8 +431,35 @@ pub(super) fn closed(app: &AppHandle, id: &str) {
         let mut tabs = agents(app).tabs.lock().unwrap();
         tabs.iter().position(|tab| tab.id == id).map(|at| tabs.remove(at))
     };
-    if gone.is_some() {
+    if gone.is_some_and(|tab| tab.is_followed()) {
         emit(app);
+    }
+}
+
+/// The user opened a tab in the main window.
+pub(super) fn opened(app: &AppHandle, tab: Arc<AgentTab>) {
+    agents(app).tabs.lock().unwrap().push(tab);
+}
+
+/// The user went on in a tab of theirs beside another conversation.
+pub(super) async fn moved(app: &AppHandle, tab: &super::Tab, child: &Webview) -> Result<(), String> {
+    if !tab.agent.as_ref().is_some_and(|agent| agent.is_followed()) {
+        return Ok(());
+    }
+    tab.cdp.interrupt(INTERRUPTED);
+    emit(app);
+    pickers(tab, child).await
+}
+
+/// Has the page's file pickers wait for the agent, or be the system's own while the user has the tab. A page a dialog
+/// holds answers nothing; it is told once the dialog is gone.
+pub(super) async fn pickers(tab: &super::Tab, child: &Webview) -> Result<(), String> {
+    let Some(agent) = tab.agent.as_ref().filter(|agent| !agent.held()) else { return Ok(()) };
+    let human = agent.inner.lock().unwrap().human;
+    match tab.cdp.call(child, "Page.setInterceptFileChooserDialog", json!({ "enabled": !human })).await {
+        // Whoever changed the hands again, or the end of the dialog, tells it anew.
+        Err(error) if error == DIALOG || error == INTERRUPTED => Ok(()),
+        done => done.map(drop),
     }
 }
 
@@ -466,7 +554,7 @@ pub enum AgentBrowserAction {
 pub fn agent_browsers(webview: Webview, browsers: State<Browsers>, defaults: Defaults) -> Result<Vec<AgentBrowser>, String> {
     own_window(&webview)?;
     *browsers.agents.defaults.lock().unwrap() = defaults;
-    Ok(browsers.agents.tabs.lock().unwrap().iter().map(|tab| tab.view()).collect())
+    Ok(followed(&browsers.agents))
 }
 
 fn tab(browsers: &Browsers, id: &str) -> Result<Arc<AgentTab>, String> {
@@ -488,14 +576,13 @@ pub async fn agent_browser_action(webview: Webview, browsers: State<'_, Browsers
     let app = webview.app_handle();
     match action {
         AgentBrowserAction::Control { human } => {
-            if !agent.hand(human) {
-                return Ok(());
+            if agent.hand(human) {
+                // Whatever the session was doing stops here.
+                native.cdp.interrupt(INTERRUPTED);
             }
-            // Whatever the session was doing stops here.
-            native.cdp.interrupt(INTERRUPTED);
-            // While the user has the tab its file picker is the system's own.
-            let picker = json!({ "enabled": !human });
-            native.cdp.call(&child, "Page.setInterceptFileChooserDialog", picker).await?;
+            // Whoever has the tab has it now, whatever its page answers.
+            emit(app);
+            return pickers(&native, &child).await;
         }
         AgentBrowserAction::Dialog { accept, prompt_text } => {
             native.cdp.call(&child, "Page.handleJavaScriptDialog", json!({ "accept": accept, "promptText": prompt_text.unwrap_or_default() })).await?;
@@ -529,6 +616,10 @@ pub fn agent_browser_recorded(webview: Webview, browsers: State<Browsers>, reque
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bounds(width: u32) -> BrowserBounds {
+        serde_json::from_value(json!({ "x": 500, "y": 80, "width": width, "height": 480 })).unwrap()
+    }
 
     fn tab() -> AgentTab {
         AgentTab::new("t", "s", "default", json!({ "kind": "fill" }))
@@ -590,23 +681,52 @@ mod tests {
         hear(&tab, "Network.requestWillBeSent", json!({ "requestId": "1", "request": { "url": "https://a.test/", "method": "GET" } }));
         hear(&tab, "Network.responseReceived", json!({ "requestId": "1", "response": { "status": 404 } }));
         hear(&tab, "Network.requestWillBeSent", json!({ "requestId": "2", "request": { "url": "data:image/png;base64,AAAA", "method": "GET" } }));
+        let page = format!("http://127.0.0.1:41000/{}/1", "0123456789abcdef".repeat(2));
+        hear(&tab, "Network.requestWillBeSent", json!({ "requestId": "3", "request": { "url": page, "method": "GET" } }));
         hear(&tab, "Network.loadingFailed", json!({ "requestId": "2", "type": "Document", "errorText": "net::ERR_FAILED" }));
         let inner = tab.inner.lock().unwrap();
         assert_eq!((inner.console.len(), inner.console.back().unwrap()["text"].clone()), (MAX_ENTRIES, json!(format!("n {}", MAX_ENTRIES + 4))));
         assert_eq!((inner.network[0].1["status"].clone(), inner.network[0].1["failed"].clone()), (json!(404), json!(true)));
         assert_eq!(inner.network[1].1["url"], "data:image/png;base64");
+        assert_eq!(inner.network[2].1["url"], "http://127.0.0.1:41000/…/1", "the token of an agent's Page stays out");
         assert_eq!(inner.failure.as_deref(), Some("net::ERR_FAILED"));
     }
 
     #[test]
     fn a_tab_out_of_sight_keeps_the_size_it_was_shown_at() {
         let tab = tab();
-        let place: BrowserBounds = serde_json::from_value(json!({ "x": 500, "y": 80, "width": 640, "height": 480 })).unwrap();
-        tab.place(Some(place));
+        tab.place(Some(bounds(640)));
         assert!(tab.inner.lock().unwrap().shown);
         let away = format!("{:?}", tab.place(None));
         assert!(away.contains("width: 640") && away.contains("x: -10000"), "{away}");
         assert!(!tab.inner.lock().unwrap().shown);
+    }
+
+    #[test]
+    fn an_action_ends_with_the_hands_it_began_in_even_when_they_come_back() {
+        let tab = tab();
+        let began = tab.free().unwrap();
+        assert_eq!(tab.still(began), Ok(()));
+        tab.hand(true);
+        assert_eq!(tab.still(began), Err(INTERRUPTED.into()));
+        tab.hand(false);
+        assert_eq!(tab.still(began), Err(INTERRUPTED.into()));
+    }
+
+    #[test]
+    fn a_tab_the_user_opened_is_theirs_until_they_release_it_and_goes_unwatched_until_an_agent_looks() {
+        let tab = AgentTab::of_user("t", Some("s"), "work", bounds(640));
+        assert_eq!(tab.free(), Err(HUMAN.into()));
+        assert!(!hear(&tab, "Page.javascriptDialogOpening", json!({ "type": "alert", "message": "Hi" })) && !tab.held(), "the system shows it");
+        assert!(tab.place(None).is_none(), "a hidden view goes on as before");
+        tab.inner.lock().unwrap().followed = true;
+        assert!(format!("{:?}", tab.place(None)).contains("x: -10000"));
+        assert!(tab.hand(false) && tab.free().is_ok());
+        // The user goes on in it beside another conversation: it is theirs again, and the first session is out.
+        let began = tab.free().unwrap();
+        assert!(!tab.beside(Some("s")) && tab.beside(Some("other")));
+        assert_eq!((tab.view().session, tab.free(), tab.still(began)), ("other".into(), Err(HUMAN.into()), Err(INTERRUPTED.into())));
+        assert!(!self::tab().beside(Some("other")), "a session's own tab stays its own");
     }
 
     #[test]

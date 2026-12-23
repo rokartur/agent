@@ -15,6 +15,8 @@ pub(crate) struct Page<'a> {
     id: String,
     /// The world its functions run in, which the page's own scripts do not see.
     world: &'static str,
+    /// Why nothing may be done to the page any more, asked before each request.
+    guard: Option<Box<dyn Fn() -> Result<(), String> + 'a>>,
 }
 
 /// The modifier keys as `Input` counts them.
@@ -25,7 +27,16 @@ pub(crate) const SHIFT: u8 = 8;
 
 impl<'a> Page<'a> {
     pub(crate) fn new(app: &'a AppHandle, id: String, world: &'static str) -> Page<'a> {
-        Page { app, id, world }
+        Page { app, id, world, guard: None }
+    }
+
+    /// The same page for as long as `guard` lets it be driven.
+    pub(crate) fn guarded(self, guard: impl Fn() -> Result<(), String> + 'a) -> Page<'a> {
+        Page { guard: Some(Box::new(guard)), ..self }
+    }
+
+    pub(crate) fn allowed(&self) -> Result<(), String> {
+        self.guard.as_ref().map_or(Ok(()), |guard| guard())
     }
 
     pub(crate) fn id(&self) -> &str {
@@ -33,10 +44,17 @@ impl<'a> Page<'a> {
     }
 
     pub(crate) fn cdp(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.allowed()?;
+        self.settling(method, params)
+    }
+
+    /// `cdp` for what ends something begun in the page, which is due whoever has the tab by now.
+    pub(crate) fn settling(&self, method: &str, params: Value) -> Result<Value, String> {
         block_on(super::call_page(self.app, &self.id, method, params, super::cdp::TIMEOUT))
     }
 
     pub(crate) fn cdp_within(&self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
+        self.allowed()?;
         block_on(super::call_page(self.app, &self.id, method, params, limit))
     }
 
@@ -82,10 +100,28 @@ impl<'a> Page<'a> {
     }
 
     pub(crate) fn mouse(&self, kind: &str, at: &Value, button: &str, buttons: u8, clicks: u64) -> Result<(), String> {
+        self.cdp("Input.dispatchMouseEvent", self.pointer(kind, at, button, buttons, clicks)).map(drop)
+    }
+
+    /// Lets go of `button`.
+    pub(crate) fn release(&self, at: &Value, button: &str, clicks: u64) -> Result<(), String> {
+        self.settling("Input.dispatchMouseEvent", self.pointer("mouseReleased", at, button, 0, clicks)).map(drop)
+    }
+
+    fn pointer(&self, kind: &str, at: &Value, button: &str, buttons: u8, clicks: u64) -> Value {
         // DevTools counts the zoom in, but not that a device's size is drawn smaller.
         let drawn = super::drawn(self.app, &self.id);
         let place = |side: &str| at[side].as_f64().unwrap_or_default() * drawn;
-        self.cdp("Input.dispatchMouseEvent", json!({ "type": kind, "x": place("x"), "y": place("y"), "button": button, "buttons": buttons, "clickCount": clicks })).map(drop)
+        json!({ "type": kind, "x": place("x"), "y": place("y"), "button": button, "buttons": buttons, "clickCount": clicks })
+    }
+
+    /// What follows a press: letting go, unless a dialog of the page came of the press and holds it. A tab that
+    /// changed hands meanwhile is not left with a button or a key held.
+    pub(crate) fn let_go(&self, pressed: Result<(), String>, up: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        if pressed.is_ok() || self.allowed().is_err() {
+            return pressed.and(up());
+        }
+        pressed
     }
 
     pub(crate) fn click(&self, at: &Value, button: &str, clicks: u64) -> Result<(), String> {
@@ -96,8 +132,8 @@ impl<'a> Page<'a> {
         };
         self.hover(at)?;
         for click in 1..=clicks {
-            self.mouse("mousePressed", at, button, held, click)?;
-            self.mouse("mouseReleased", at, button, 0, click)?;
+            self.allowed()?;
+            self.let_go(self.mouse("mousePressed", at, button, held, click), || self.release(at, button, click))?;
         }
         Ok(())
     }
@@ -105,8 +141,8 @@ impl<'a> Page<'a> {
     /// Presses and lets go of `key`, by its `KeyboardEvent.key` name, with `modifiers` held.
     pub(crate) fn key(&self, key: &str, modifiers: u8) -> Result<(), String> {
         let [down, up] = strokes(key, modifiers).ok_or("This key cannot be pressed.")?;
-        self.cdp("Input.dispatchKeyEvent", down)?;
-        self.cdp("Input.dispatchKeyEvent", up).map(drop)
+        self.allowed()?;
+        self.let_go(self.cdp("Input.dispatchKeyEvent", down).map(drop), || self.settling("Input.dispatchKeyEvent", up).map(drop))
     }
 }
 

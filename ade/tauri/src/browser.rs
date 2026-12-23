@@ -88,7 +88,7 @@ struct Tab {
     profile: Profile,
     inner: Mutex<Inner>,
     cdp: Cdp,
-    /// The agent's session that opened the tab, and what it does there.
+    /// The agent's session that opened the tab or may look at it, and what it does there. None for a bot's.
     agent: Option<Arc<automation::AgentTab>>,
 }
 
@@ -346,6 +346,9 @@ pub struct BrowserOpening {
     /// for one that keeps nothing, the default profile for none. An open tab stays in the profile it opened in.
     #[serde(default)]
     pub profile: Option<String>,
+    /// The session whose conversation the user opened the page beside: its agent may look at the tab.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 /// The size a tab's page lays out at when that is not its view's own, as under the window's device toolbar.
@@ -383,7 +386,12 @@ fn store_root(app: &AppHandle) -> Option<PathBuf> {
 /// Opens tab `id` of the calling window at `address`, or sends the open tab there, as `opening` says.
 #[tauri::command]
 pub async fn browser_open(webview: Webview, id: String, address: BrowserAddress, bounds: BrowserBounds, opening: BrowserOpening) -> Result<(), String> {
-    open_tab(webview, id, address, bounds, opening, None).await
+    // Sessions work with the main window's tabs only.
+    let agent = (own_window(&webview)? == automation::WINDOW).then(|| {
+        let profile = opening.profile.as_deref().unwrap_or("default");
+        Arc::new(automation::AgentTab::of_user(&id, opening.session.as_deref(), profile, bounds))
+    });
+    open_tab(webview, id, address, bounds, opening, agent).await
 }
 
 /// The page an agent's tab starts at, before it goes anywhere.
@@ -392,14 +400,14 @@ const BLANK: &str = "about:blank";
 async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds: BrowserBounds, opening: BrowserOpening, agent: Option<Arc<automation::AgentTab>>) -> Result<(), String> {
     let app = webview.app_handle().clone();
     let (browsers, pages) = (app.state::<Browsers>(), app.state::<LocalPages>());
-    let BrowserOpening { remember, muted, zoom, appearance, profile } = opening;
+    let BrowserOpening { remember, muted, zoom, appearance, profile, session } = opening;
     let window = own_window(&webview)?;
     let label = policy::tab_label(&window, &id)?;
     let policy = Policy::of(&webview);
     let url = match address {
         BrowserAddress::Web { url } => {
             let url = Url::parse(url.trim()).map_err(|_| "This is not a web address.".to_string())?;
-            if !policy.allows(&url) && !(agent.is_some() && url.as_str() == BLANK) {
+            if !policy.allows(&url) && !(agent.as_ref().is_some_and(|agent| !agent.by_user()) && url.as_str() == BLANK) {
                 return Err(policy::refusal(&url));
             }
             url
@@ -411,6 +419,9 @@ async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds:
         let child = webview.get_webview(&label).ok_or("This tab has closed.")?;
         if let Some(muted) = muted {
             mute(webview.app_handle(), &tab, &child, muted).await?;
+        }
+        if tab.agent.as_ref().is_some_and(|agent| agent.beside(session.as_deref())) {
+            automation::moved(&app, &tab, &child).await?;
         }
         return child.navigate(url).map_err(|error| error.to_string());
     }
@@ -461,6 +472,9 @@ async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds:
     // Without these the page still shows; the window's keys and find in page do not reach it.
     if let Err(error) = prepare(&tab, &child).await {
         eprintln!("ade: the browser tab's keys and find in page are off: {error}");
+    }
+    if let Some(agent) = tab.agent.as_ref().filter(|agent| agent.by_user() && browsers.get(&label).is_some()) {
+        automation::opened(&app, agent.clone());
     }
     emit_state(&app, &tab);
     Ok(())
@@ -726,6 +740,9 @@ async fn follow(app: AppHandle, tab: Arc<Tab>, events: async_channel::Receiver<T
         {
             eprintln!("ade: the page's keys do not reach the browser tab: {error}");
         }
+        if released && let Err(error) = automation::pickers(&tab, &child).await {
+            eprintln!("ade: the browser tab's file picker is not whose the tab is: {error}");
+        }
     }
 }
 
@@ -918,8 +935,8 @@ pub(crate) async fn open_for_bot(app: &AppHandle, id: &str, url: String, profile
     let webview = app.get_webview("main").ok_or("The main window is closed. The browser needs it.")?;
     // Beside the window until the page places it: a hidden view draws nothing, and a picture of it would be empty.
     let bounds = BrowserBounds::beside();
-    let opening = BrowserOpening { remember: false, muted: Some(true), zoom: None, appearance: None, profile: Some(profile) };
-    browser_open(webview, id.into(), BrowserAddress::Web { url }, bounds, opening).await
+    let opening = BrowserOpening { remember: false, muted: Some(true), zoom: None, appearance: None, profile: Some(profile), session: None };
+    open_tab(webview, id.into(), BrowserAddress::Web { url }, bounds, opening, None).await
 }
 
 pub(crate) fn has_bot_tab(app: &AppHandle, id: &str) -> bool {
@@ -946,7 +963,7 @@ pub async fn browser_place(webview: Webview, browsers: State<'_, Browsers>, id: 
     let label = policy::tab_label(&window, &id)?;
     let Some(child) = webview.get_webview(&label) else { return Ok(()) };
     let agent = browsers.get(&label).and_then(|tab| tab.agent.clone());
-    match agent.map_or(bounds, |agent| Some(agent.place(bounds))) {
+    match agent.map_or(bounds, |agent| agent.place(bounds)) {
         Some(bounds) => child.set_bounds(bounds.rect()?).and_then(|()| child.show()),
         None => child.hide(),
     }

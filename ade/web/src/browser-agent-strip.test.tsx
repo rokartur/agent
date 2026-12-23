@@ -6,6 +6,7 @@ import { AgentStrip } from "./browser-agent-strip";
 const agent: AgentBrowser = {
   tab: "5f0c",
   session: "a",
+  byUser: false,
   profile: "default",
   human: false,
   generation: 0,

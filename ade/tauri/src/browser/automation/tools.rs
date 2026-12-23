@@ -103,7 +103,7 @@ pub fn listed() -> Vec<Value> {
         tool(
             "preview_status",
             "Get preview status",
-            "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: this session's tabs; `profiles`: logins. Read any of them; act while no human has control.",
+            "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: this session's tabs, the user's beside this conversation included; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
             of_tab(json!({}), &[]),
             Kind::Reads,
         ),
@@ -231,7 +231,7 @@ pub fn listed() -> Vec<Value> {
         tool(
             LIST,
             "List preview tabs",
-            "List this session's preview tabs.",
+            "List this session's preview tabs, the user's beside this conversation included.",
             schema(json!({ "cursor": { "type": "integer", "minimum": 0 }, "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 20." } }), &[]),
             Kind::Reads,
         ),

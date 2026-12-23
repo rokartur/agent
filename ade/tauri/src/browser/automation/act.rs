@@ -10,7 +10,9 @@ use tauri::async_runtime::block_on;
 use tauri::{AppHandle, Emitter as _, EventTarget, Manager as _, Url};
 
 use super::super::page::{self, Page};
-use super::super::{BLANK, BrowserAddress, BrowserAppearance, BrowserBounds, BrowserOpening, BrowserProblem, BrowserState, Browsers, Tab, appear, cdp, open_tab, policy, store_root, tab_of};
+use super::super::{
+    BLANK, BrowserAddress, BrowserAppearance, BrowserBounds, BrowserOpening, BrowserProblem, BrowserState, Browsers, Tab, agent_page, appear, cdp, open_tab, policy, store_root, tab_of,
+};
 use super::{AgentTab, CLOSED, DIALOG, INTERRUPTED, MAX_TABS, RECORD_EVENT, Recording, SHOW_EVENT, WINDOW, agents, now, push, tools};
 
 /// The functions the tools call in a page.
@@ -29,7 +31,8 @@ const SAVE: Duration = Duration::from_secs(120);
 const STALE: &str = "This element ref is stale. Navigation, handoffs, and new snapshots replace refs; take a fresh snapshot and use its refs.";
 const NO_TAB: &str = "No browser tab is open in this session. Call preview_open.";
 const REQUIRED: &str = "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
-const MISMATCH: &str = "This browser tab belongs to another agent session or a human. Open your own tab.";
+const MISMATCH: &str = "This browser tab belongs to another agent session. Open your own tab.";
+const UNCLAIMED: &str = "This tab has no agent owner. Ask the user to close it in the browser panel.";
 const LIMIT: &str = "Too many browser tabs are open. Close one with agent_preview_close, or reuse a tabId from preview_status tabs.";
 
 pub fn run(app: &AppHandle, session: &str, tool: &str, input: &Value) -> Result<Value, String> {
@@ -39,7 +42,10 @@ pub fn run(app: &AppHandle, session: &str, tool: &str, input: &Value) -> Result<
         "preview_status" => {
             // Without a tab, and without saying which of several, it is the one used last.
             return Ok(match target(app, session, input).or_else(|error| latest(app, session).filter(|_| input["tabId"].is_null()).ok_or(error)) {
-                Ok(tab) => status(app, &tab),
+                Ok(tab) => {
+                    follow(app, &tab)?;
+                    status(app, &tab)
+                }
                 Err(_) if input["tabId"].is_null() => {
                     json!({ "available": true, "visible": false, "tabId": null, "url": null, "title": null, "loading": false, "tabs": [], "profiles": profiles(app).0, "defaultProfileId": profiles(app).1 })
                 }
@@ -49,6 +55,10 @@ pub fn run(app: &AppHandle, session: &str, tool: &str, input: &Value) -> Result<
         _ => {}
     }
     let tab = target(app, session, input)?;
+    if tool == tools::CLOSE && tab.by_user {
+        return Err(UNCLAIMED.into());
+    }
+    follow(app, &tab)?;
     tab.inner.lock().unwrap().used = Instant::now();
     let hand = Hand { app, page: Page::new(app, tab.id.clone(), WORLD), tab, input };
     match tool {
@@ -74,24 +84,36 @@ pub fn run(app: &AppHandle, session: &str, tool: &str, input: &Value) -> Result<
     }
 }
 
+/// The tabs the session opened, and those the user opened beside its conversation.
 fn of_session(app: &AppHandle, session: &str) -> Vec<Arc<AgentTab>> {
-    agents(app).tabs.lock().unwrap().iter().filter(|tab| tab.session == session).cloned().collect()
+    agents(app).tabs.lock().unwrap().iter().filter(|tab| tab.inner.lock().unwrap().session == session).cloned().collect()
+}
+
+fn own(app: &AppHandle, session: &str) -> Vec<Arc<AgentTab>> {
+    of_session(app, session).into_iter().filter(|tab| !tab.by_user).collect()
 }
 
 fn latest(app: &AppHandle, session: &str) -> Option<Arc<AgentTab>> {
-    of_session(app, session).into_iter().max_by_key(|tab| tab.inner.lock().unwrap().used)
+    own(app, session).into_iter().max_by_key(|tab| tab.inner.lock().unwrap().used)
 }
 
-/// The tab a call means: the one it names, or the session's only one.
+/// The tab a call means: the one it names, or the session's only one. A session without a tab of its own means the
+/// user's, the one on screen first.
 fn target(app: &AppHandle, session: &str, input: &Value) -> Result<Arc<AgentTab>, String> {
     if let Some(id) = input["tabId"].as_str() {
         let mine = of_session(app, session).into_iter().find(|tab| tab.id == id);
         let others = || policy::tab_label(WINDOW, id).is_ok_and(|label| app.state::<Browsers>().get(&label).is_some());
         return mine.ok_or_else(|| if others() { MISMATCH.into() } else { CLOSED.into() });
     }
-    let mut mine = of_session(app, session);
+    let mut mine = own(app, session);
     match mine.len() {
-        0 => Err(NO_TAB.into()),
+        0 => {
+            let seen = |tab: &Arc<AgentTab>| {
+                let inner = tab.inner.lock().unwrap();
+                (inner.shown, inner.used)
+            };
+            of_session(app, session).into_iter().max_by_key(seen).ok_or_else(|| NO_TAB.into())
+        }
         1 => Ok(mine.remove(0)),
         _ => Err(REQUIRED.into()),
     }
@@ -126,29 +148,67 @@ fn profiles(app: &AppHandle) -> (Vec<Value>, String) {
 }
 
 fn owner(tab: &AgentTab) -> &'static str {
-    if tab.inner.lock().unwrap().human { "human" } else { "agent" }
+    match (tab.inner.lock().unwrap().human, tab.by_user) {
+        (true, _) => "human",
+        (false, true) => "unclaimed",
+        (false, false) => "agent",
+    }
+}
+
+/// An agent looks at a tab the user opened: from now on the tab says so and is followed as an agent's own.
+fn follow(app: &AppHandle, tab: &AgentTab) -> Result<(), String> {
+    if std::mem::replace(&mut tab.inner.lock().unwrap().followed, true) {
+        return Ok(());
+    }
+    let begun = native(app, &tab.id).and_then(|(native, child)| {
+        block_on(hear(&native, &child))?;
+        // A hidden view draws nothing.
+        let away = {
+            let inner = tab.inner.lock().unwrap();
+            (!inner.shown).then(|| inner.bounds.out_of_sight())
+        };
+        away.map_or(Ok(()), |away| child.set_bounds(away.rect()?).and_then(|()| child.show()).map_err(|error| error.to_string()))
+    });
+    if begun.is_err() {
+        tab.inner.lock().unwrap().followed = false;
+    }
+    super::emit(app);
+    begun
+}
+
+/// Turns on what an agent hears of a tab's page.
+async fn hear(tab: &Tab, child: &tauri::Webview) -> Result<(), String> {
+    super::dialogs::quiet(child)?;
+    for domain in ["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"] {
+        tab.cdp.call(child, domain, json!({})).await?;
+    }
+    Ok(())
 }
 
 fn status(app: &AppHandle, tab: &AgentTab) -> Value {
     let state = view(app, &tab.id);
-    let size = if tab.held() { None } else { Page::new(app, tab.id.clone(), WORLD).run(PAGE, &[json!(tab.inner.lock().unwrap().seq), json!("size")]).ok() };
+    // Read before the page is asked: its events take the same lock on the thread that sends the request.
+    let seq = tab.seq();
+    let size = if tab.held() { None } else { Page::new(app, tab.id.clone(), WORLD).run(PAGE, &[json!(seq), json!("size")]).ok() };
     let (named, default) = profiles(app);
-    let tabs: Vec<Value> = of_session(app, &tab.session)
+    let session = tab.inner.lock().unwrap().session.clone();
+    let tabs: Vec<Value> = of_session(app, &session)
         .iter()
         .map(|tab| {
-            let url = view(app, &tab.id).map(|state| state.url);
-            json!({ "tabId": tab.id, "url": url, "owner": owner(tab), "ownedByCaller": true, "visible": tab.inner.lock().unwrap().shown, "profileId": tab.profile })
+            let url = view(app, &tab.id).as_ref().map(address);
+            json!({ "tabId": tab.id, "url": url, "owner": owner(tab), "ownedByCaller": !tab.by_user, "visible": tab.inner.lock().unwrap().shown, "profileId": tab.profile })
         })
         .collect();
+    let owner = owner(tab);
     let inner = tab.inner.lock().unwrap();
     let mut status = json!({
         "available": true,
         "visible": inner.shown,
         "tabId": tab.id,
-        "url": state.as_ref().map(|state| &state.url),
+        "url": state.as_ref().map(address),
         "title": state.as_ref().map(|state| &state.title),
         "loading": state.as_ref().is_some_and(|state| state.loading),
-        "control": { "owner": if inner.human { "human" } else { "agent" }, "ownedByCaller": !inner.human, "generation": inner.generation },
+        "control": { "owner": owner, "ownedByCaller": !tab.by_user, "generation": inner.generation },
         "dialog": inner.dialog,
         "viewportSetting": inner.viewport,
         "fileChooser": inner.chooser.as_ref().map(|chooser| json!({ "multiple": chooser.multiple })),
@@ -166,6 +226,11 @@ fn status(app: &AppHandle, tab: &AgentTab) -> Value {
         status["loadError"] = error;
     }
     status
+}
+
+/// A page's address as an agent hears it: a file by its path, and no token of another agent's Page.
+fn address(state: &BrowserState) -> String {
+    agent_page::without_token(&state.shown)
 }
 
 fn load_error(state: &BrowserState, failure: Option<&str>) -> Option<Value> {
@@ -189,9 +254,9 @@ fn list(app: &AppHandle, session: &str, input: &Value) -> Result<Value, String> 
         .map(|tab| {
             let state = view(app, &tab.id);
             json!({
-                "threadId": tab.session,
+                "threadId": session,
                 "tabId": tab.id,
-                "url": state.as_ref().map(|state| &state.url),
+                "url": state.as_ref().map(address),
                 "title": state.as_ref().map(|state| &state.title),
                 "loading": state.as_ref().is_some_and(|state| state.loading),
                 "owner": owner(tab),
@@ -225,6 +290,7 @@ fn open(app: &AppHandle, session: &str, input: &Value) -> Result<Value, String> 
     };
     let tab = match existing {
         Some(tab) => {
+            follow(app, &tab)?;
             tab.free()?;
             tab
         }
@@ -233,7 +299,8 @@ fn open(app: &AppHandle, session: &str, input: &Value) -> Result<Value, String> 
     tab.inner.lock().unwrap().used = Instant::now();
     let hand = Hand { app, page: Page::new(app, tab.id.clone(), WORLD), tab: tab.clone(), input };
     let shown = input["open"].as_bool().or_else(|| input["show"].as_bool());
-    if shown != Some(false) {
+    // The user's own tab stays where the user put it.
+    if shown != Some(false) && !tab.by_user {
         let _ = app.emit_to(EventTarget::webview(WINDOW), SHOW_EVENT, json!({ "tab": tab.id, "session": session, "profile": tab.profile }));
     }
     if let Some(url) = address {
@@ -249,7 +316,7 @@ fn open(app: &AppHandle, session: &str, input: &Value) -> Result<Value, String> 
 /// A new tab at a blank page, which already follows its console, network, dialogs and file pickers when the first page
 /// arrives.
 fn create(app: &AppHandle, session: &str, profile: &str) -> Result<Arc<AgentTab>, String> {
-    if of_session(app, session).len() >= MAX_TABS {
+    if own(app, session).len() >= MAX_TABS {
         return Err(LIMIT.into());
     }
     let window = app.get_webview(WINDOW).ok_or("The main window is closed. The browser needs it.")?;
@@ -257,16 +324,13 @@ fn create(app: &AppHandle, session: &str, profile: &str) -> Result<Arc<AgentTab>
     let id = format!("{}-{}-{}-{}-{}", &random[..8], &random[8..12], &random[12..16], &random[16..20], &random[20..]);
     let defaults = agents(app).defaults.lock().unwrap().clone();
     let tab = Arc::new(AgentTab::new(&id, session, profile, defaults.viewport.clone()));
-    let opening = BrowserOpening { remember: false, muted: Some(true), zoom: Some(defaults.zoom), appearance: Some(defaults.appearance), profile: Some(profile.into()) };
+    let opening = BrowserOpening { remember: false, muted: Some(true), zoom: Some(defaults.zoom), appearance: Some(defaults.appearance), profile: Some(profile.into()), session: None };
     agents(app).tabs.lock().unwrap().push(tab.clone());
     let made = block_on(async {
         open_tab(window, id.clone(), BrowserAddress::Web { url: BLANK.into() }, BrowserBounds::beside(), opening, Some(tab.clone())).await?;
         let (native, child) = native(app, &id)?;
-        super::dialogs::quiet(&child)?;
-        for domain in ["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"] {
-            native.cdp.call(&child, domain, json!({})).await?;
-        }
-        native.cdp.call(&child, "Page.setInterceptFileChooserDialog", json!({ "enabled": true })).await?;
+        hear(&native, &child).await?;
+        super::pickers(&native, &child).await?;
         measure(&native, &child, &defaults.viewport).await
     });
     if let Err(error) = made {
@@ -317,13 +381,15 @@ impl Hand<'_> {
     }
 
     /// Runs what changes the tab, if the session may, and keeps it for the snapshots' timeline. A change of hands
-    /// while it ran ends it.
+    /// while it runs ends it: nothing more reaches the page, however long the work waited for it.
     fn logged(&self, action: &str, work: impl FnOnce(&Self) -> Result<Value, String>) -> Result<Value, String> {
         let generation = self.tab.free()?;
         let started = now();
         let id = crate::ipc::new_id();
         push(&mut self.tab.inner.lock().unwrap().actions, json!({ "id": id, "action": action, "status": "running", "startedAt": started }));
-        let result = work(self);
+        let tab = self.tab.clone();
+        let page = Page::new(self.app, tab.id.clone(), WORLD).guarded(move || tab.still(generation));
+        let result = work(&Hand { app: self.app, page, tab: self.tab.clone(), input: self.input });
         let mut inner = self.tab.inner.lock().unwrap();
         let result = if inner.generation == generation { result } else { Err(INTERRUPTED.into()) };
         if let Some(entry) = inner.actions.iter_mut().rev().find(|entry| entry["id"] == *id) {
@@ -341,7 +407,7 @@ impl Hand<'_> {
     }
 
     fn ask(&self, op: &str, arguments: Value) -> Result<Value, String> {
-        let seq = self.tab.inner.lock().unwrap().seq;
+        let seq = self.tab.seq();
         self.page.run(PAGE, &[json!(seq), json!(op), arguments])
     }
 
@@ -349,6 +415,7 @@ impl Hand<'_> {
     fn until(&self, limit: Duration, mut look: impl FnMut() -> Result<Result<Value, String>, String>) -> Result<Value, String> {
         let end = Instant::now() + limit;
         loop {
+            self.page.allowed()?;
             // A page on its way to another one answers nothing for a moment.
             let waiting = match look() {
                 Ok(Ok(done)) => return Ok(done),
@@ -438,6 +505,7 @@ impl Hand<'_> {
         }
         let before = self.tab.inner.lock().unwrap().seq;
         native.inner.lock().unwrap().view.problem = None;
+        self.page.allowed()?;
         child.navigate(url).map_err(|error| error.to_string())?;
         if readiness == "none" {
             return Ok(Value::Null);
@@ -545,7 +613,7 @@ impl Hand<'_> {
         let network: Vec<&Value> = inner.network.iter().map(|(_, entry)| entry).collect();
         let mut snapshot = json!({
             "tabId": self.tab.id,
-            "url": super::cut(seen["url"].as_str().unwrap_or_default(), 2_000),
+            "url": super::cut(&agent_page::without_token(seen["url"].as_str().unwrap_or_default()), 2_000),
             "title": seen["title"],
             "loading": state.loading,
             "visibleText": cut("text", MAX_TEXT),
@@ -687,7 +755,7 @@ impl Hand<'_> {
         self.page.cdp("Input.setInterceptDrags", json!({ "enabled": true }))?;
         self.tab.inner.lock().unwrap().drag = None;
         let dragged = self.carry(&from, &target);
-        let _ = self.page.cdp("Input.setInterceptDrags", json!({ "enabled": false }));
+        let _ = self.page.settling("Input.setInterceptDrags", json!({ "enabled": false }));
         dragged.map(|()| json!({}))
     }
 
@@ -697,7 +765,11 @@ impl Hand<'_> {
             json!({ "x": at("x"), "y": at("y") })
         };
         self.page.hover(from)?;
-        self.page.mouse("mousePressed", from, "left", 1, 1)?;
+        self.page.allowed()?;
+        let pressed = self.page.mouse("mousePressed", from, "left", 1, 1);
+        if pressed.is_err() {
+            return self.page.let_go(pressed, || self.page.release(from, "left", 1));
+        }
         let moved = (|| {
             let near = json!({ "x": from["x"].as_f64().unwrap_or_default() + 6., "y": from["y"].as_f64().unwrap_or_default() + 6. });
             self.page.mouse("mouseMoved", &near, "left", 1, 0)?;
@@ -706,17 +778,18 @@ impl Hand<'_> {
             for step in 1..=5 {
                 self.page.mouse("mouseMoved", &middle(from, &to, f64::from(step) / 5.), "left", 1, 0)?;
             }
-            Ok::<Value, String>(to)
-        })();
-        let to = moved.as_ref().unwrap_or(from).clone();
-        let data = self.tab.inner.lock().unwrap().drag.take();
-        if let (Some(data), Ok(_)) = (data, &moved) {
-            for kind in ["dragEnter", "dragOver", "drop"] {
+            let data = self.tab.inner.lock().unwrap().drag.take();
+            for kind in data.iter().flat_map(|_| ["dragEnter", "dragOver", "drop"]) {
                 self.page.cdp("Input.dispatchDragEvent", json!({ "type": kind, "x": to["x"], "y": to["y"], "data": data }))?;
             }
+            Ok::<Value, String>(to)
+        })();
+        // A page a dialog holds takes no more of the pointer.
+        if self.tab.held() {
+            return moved.map(drop);
         }
-        self.page.mouse("mouseReleased", &to, "left", 0, 1)?;
-        moved.map(drop)
+        let released = self.page.release(moved.as_ref().unwrap_or(from), "left", 1);
+        moved.map(drop).and(released)
     }
 
     fn upload(&self) -> Result<Value, String> {
@@ -730,7 +803,7 @@ impl Hand<'_> {
             }
         }
         if let Some(locator) = self.named()? {
-            let seq = self.tab.inner.lock().unwrap().seq;
+            let seq = self.tab.seq();
             let found = self.page.object(PAGE, &[json!(seq), json!("file"), json!({ "locator": locator })])?;
             let object = found.ok_or("This is not one <input type=file>. Click what opens the file picker instead, then answer it.")?;
             self.page.cdp("DOM.setFileInputFiles", json!({ "files": paths, "objectId": object }))?;
