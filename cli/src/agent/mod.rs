@@ -140,7 +140,7 @@ pub enum Event {
         reason: String,
         request: Request,
     },
-    /// One answer slot per question, plus the blocks the answers name. All None means declined.
+    /// One answer slot per question, plus the blocks the answers name. No slots at all means declined.
     Ask {
         questions: Vec<Question>,
         /// Only AskUserQuestion accepts attachments. A plan transition uses the same form without them.

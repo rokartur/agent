@@ -1,4 +1,5 @@
 use super::*;
+use crate::tools::ask;
 
 #[cfg(target_os = "macos")]
 pub(super) const CIRCLE: &str = "⏺";
@@ -247,6 +248,10 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
     if result.is_none() && edits_todos(name, input) {
         return vec![vec![span(CIRCLE, CLAUDE), span(" Update Todos", TOOL_NAME)]];
     }
+    // The question panel shows the call until it ends.
+    if result.is_none() && name == "AskUserQuestion" {
+        return Vec::new();
+    }
     let edits_lines = matches!(name, "ReplaceLines" | "Edit" | "InsertLines");
     // Collapsed, a multi-line success shows its first rows; one line fits the header, an edit has its diff stat, a failure its last line.
     let multi_line = result.is_some_and(|(output, is_error)| !is_error && output.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some());
@@ -256,8 +261,14 @@ fn render_tool_opts(name: &str, input: &Value, result: Option<&(String, bool)>, 
         Some((_, false)) => (CIRCLE, OK),
         Some((_, true)) => (CIRCLE, ERROR),
     };
-    if let Some(answers) = result.filter(|_| name == "AskUserQuestion").and_then(|(output, _)| crate::tools::ask::answered(input, output)) {
-        return answer_lines(icon, icon_style, &answers, width);
+    if let Some((output, _)) = result.filter(|_| name == "AskUserQuestion") {
+        if let Some(answers) = ask::answered(input, output) {
+            let rows = answers.iter().map(|(question, answer)| format!("{question} → {answer}")).collect();
+            return question_lines("Answered the agent's questions:", rows, width);
+        }
+        if output.starts_with(ask::REJECTED) {
+            return question_lines("Declined to answer the agent's questions:", asked(input), width);
+        }
     }
     let header = match skill_name(name, input) {
         Some(skill) => {
@@ -384,24 +395,28 @@ pub(super) fn running_seconds(started: Option<Instant>) -> Line {
     }
 }
 
-/// Each question, then its answer under a hook like an attached image's row.
-pub(super) fn answer_lines(icon: &str, icon_style: Style, answers: &[(String, String)], width: usize) -> Vec<Line> {
-    let mut lines = Vec::new();
-    for (index, (question, answer)) in answers.iter().enumerate() {
-        let mut spans = vec![span(question, TOOL_ARGS)];
+/// Claude Code's rows for a question call: what happened, then a row per question under a hook.
+fn question_lines(title: &str, questions: Vec<String>, width: usize) -> Vec<Line> {
+    let mut lines = wrap(&[span(title, PLAIN)], width, &vec![span("  ", PLAIN)]);
+    lines[0].splice(..1, [span(CIRCLE, MUTED), span(" ", PLAIN)]);
+    for (index, question) in questions.iter().enumerate() {
+        let mut rows = wrap(&[span(format!("· {question}"), MUTED)], width, &vec![span("     ", PLAIN)]);
         if index == 0 {
-            spans.splice(0..0, [span(icon, icon_style), span(" ", PLAIN), span("AskUserQuestion ", TOOL_NAME)]);
+            rows[0][0] = span("  ⎿  ", MUTED);
         }
-        let mut rows = wrap(&spans, width, &vec![span("  ", PLAIN)]);
-        if index == 0 {
-            rows[0].remove(0);
-        }
-        lines.extend(rows);
-        let mut rows = wrap(&[span(answer, PLAIN)], width, &vec![span("    ", PLAIN)]);
-        rows[0][0] = span("  ⎿ ", MUTED);
         lines.extend(rows);
     }
     lines
+}
+
+/// Each question with its options, as in `Which db? (pg / sqlite)`.
+fn asked(input: &Value) -> Vec<String> {
+    let mut rows = Vec::new();
+    for question in input["questions"].as_array().into_iter().flatten() {
+        let labels: Vec<&str> = question["options"].as_array().into_iter().flatten().filter_map(|option| option["label"].as_str()).collect();
+        rows.push(format!("{} ({})", question["question"].as_str().unwrap_or_default(), labels.join(" / ")));
+    }
+    rows
 }
 
 /// `mcp__vexdock__get_service` as (`vexdock`, `GetService`).

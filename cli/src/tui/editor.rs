@@ -102,6 +102,13 @@ impl Editor {
         self.lines.join("\n")
     }
 
+    /// The whole text with a `CURSOR` marker, for a field that shows every line.
+    pub fn text_with_cursor(&self) -> String {
+        let mut lines = self.lines.clone();
+        lines[self.row].insert(self.byte_at(self.col), CURSOR);
+        lines.join("\n")
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lines.len() == 1 && self.lines[0].is_empty()
     }

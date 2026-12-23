@@ -242,6 +242,12 @@ impl App {
     pub(super) fn panel_key(&mut self, key: KeyEvent) {
         let ctrl_c = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
         let key = if ctrl_c { KeyEvent::from(KeyCode::Esc) } else { key };
+        if let (KeyCode::PageUp | KeyCode::PageDown, Some(scroll)) = (key.code, self.layout.panel_scroll) {
+            // One row stays, so the reader keeps the place.
+            let page = scroll.page.saturating_sub(1).max(1) as isize;
+            self.scroll_panel(if key.code == KeyCode::PageUp { -page } else { page });
+            return;
+        }
         let Some(panel) = &self.panel else { return };
         match panel {
             Panel::Memory(_) => self.memory_key(key),
@@ -372,7 +378,7 @@ impl App {
             _ => Decision::Redirect(format!("The user denied this tool call and said what to do instead: {note}")),
         };
         match decision {
-            Decision::Deny | Decision::Redirect(_) => self.warn("permissions", format!("Denied {}", request.detail)),
+            Decision::Deny | Decision::Redirect(_) => self.warn("permissions", format!("Denied {}", request.brief())),
             _ if !note.is_empty() => self.steering.lock().unwrap().push((format!("Note on the tool call I approved: {note}"), Vec::new(), None)),
             _ => {}
         }
@@ -417,8 +423,32 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         if key.code == KeyCode::Char('v') && (ctrl || (cfg!(windows) && alt && !ctrl)) {
             self.ask_terminal(json!({"paste_image": true}));
-        } else if ask.key(key) {
-            self.panel = None;
+            return;
+        }
+        if key.code == KeyCode::Char('g')
+            && ctrl
+            && !alt
+            && let Some(text) = ask.typing()
+        {
+            self.editing_answer = true;
+            self.ask_terminal(json!({"edit": {"text": text}}));
+            return;
+        }
+        let hidden = self.panel_scroll.is_some() && self.layout.panel_scroll.is_some_and(|scroll| scroll.focus_hidden);
+        if hidden && (key.code == KeyCode::Enter || key.code == KeyCode::Char(' ') && ask.typing().is_none()) {
+            // Shows the focused option first, so nobody picks one they have not seen.
+            self.panel_scroll = None;
+            return;
+        }
+        let tab = ask.tab();
+        match ask.key(key) {
+            // A new tab is read from its top; within one, the view follows the focus.
+            ask::Outcome::Open => self.panel_scroll = (ask.tab() != tab).then_some(0),
+            ask::Outcome::Answered => self.panel = None,
+            ask::Outcome::Declined { typed, images } => {
+                self.panel = None;
+                self.keep_typed(&typed, images);
+            }
         }
     }
 
@@ -458,6 +488,21 @@ impl App {
         self.panel = None;
     }
 
+    pub(super) fn dialog(&self, panel: &Panel, width: usize, height: usize) -> Dialog {
+        match panel {
+            Panel::Permission { request, index, note, .. } => permission_lines(request, *index, note.as_ref(), width),
+            Panel::Ask(ask) => ask.render(width, !self.writing_past_question(), &self.keymap.keys_label(keybindings::Action::ChatStashDraft), &self.editor_name()),
+            _ => Dialog { lines: self.render_panel(panel, width, height), ..Dialog::default() },
+        }
+    }
+
+    /// Scrolls the open dialog by `rows`; negative goes up.
+    pub(super) fn scroll_panel(&mut self, rows: isize) {
+        if let Some(scroll) = self.layout.panel_scroll {
+            self.panel_scroll = Some(self.panel_scroll.unwrap_or(scroll.offset).saturating_add_signed(rows).min(scroll.max));
+        }
+    }
+
     pub(super) fn render_panel(&self, panel: &Panel, width: usize, height: usize) -> Vec<Line> {
         match panel {
             Panel::Memory(memory) => memory.render(self.settings.memory_mode, &self.home, &self.cwd, width, height),
@@ -475,8 +520,7 @@ impl App {
             Panel::Profiles { index, naming, confirm } => self.profiles_panel(index, naming, confirm, width),
             Panel::Environments { place, index, naming, confirm } => self.environments_panel(place, index, naming, confirm, width),
             Panel::ProfileSkills { profile, query, index } => self.profile_skills_panel(profile, query, index, width),
-            Panel::Permission { request, index, note, .. } => permission_lines(request, *index, note.as_ref(), width),
-            Panel::Ask(ask) => ask.render(width),
+            Panel::Permission { .. } | Panel::Ask(_) => self.dialog(panel, width, height).lines,
             Panel::Todos { index } => self.todos_panel(index, width),
             Panel::Permissions(panel) => self.permissions_panel(panel, width),
             Panel::Plugins { index, confirm } => self.plugins_panel(index, confirm, width),

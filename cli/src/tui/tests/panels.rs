@@ -414,11 +414,24 @@ fn effort_picker_cancels_previews_and_can_save_a_session_pick() {
     app.key(KeyCode::Enter.into());
     assert_eq!(settings::load(&home).unwrap().thinking, "low");
     app.settings.default_thinking = "medium".into();
-    app.submit("/effort max".into(), false);
-    assert_eq!(app.settings.thinking, "max");
-    assert_eq!(settings::load(&home).unwrap().thinking, "low");
+    app.submit("/effort".into(), false);
+    app.key(KeyCode::Char('5').into());
+    app.key(KeyCode::Char('s').into());
+    assert_eq!(app.settings.thinking, "high");
+    assert_eq!(settings::load(&home).unwrap().default_thinking, "");
     app.submit("/clear".into(), false);
     assert_eq!(app.settings.thinking, "medium");
+    app.submit("/effort".into(), false);
+    app.key(KeyCode::Char('7').into());
+    app.key(KeyCode::Enter.into());
+    let saved = settings::load(&home).unwrap();
+    assert_eq!((saved.default_thinking.as_str(), saved.thinking.as_str()), ("max", "low"));
+    app.submit("/clear".into(), false);
+    assert_eq!(app.settings.thinking, "max");
+    app.submit("/effort high".into(), false);
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
+    assert_eq!(app.settings.thinking, "xhigh");
+    assert_eq!(settings::load(&home).unwrap().default_thinking, "high");
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -538,13 +551,13 @@ fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() 
     app.key(KeyCode::Enter.into());
     assert!(app.ultracode);
     assert_eq!(app.settings.thinking, "max");
-    assert_eq!(settings::load(&home).unwrap().thinking, "high");
+    assert_eq!(settings::load(&home).unwrap().thinking, "max");
     app.submit("Check the parser".into(), false);
     assert!(recv.try_iter().any(|cmd| matches!(cmd,Command::Prompt(body,..) if body.contains(ULTRACODE_NOTE))));
     app.working = None;
     app.submit("/clear".into(), false);
     assert!(!app.ultracode);
-    assert_eq!(app.settings.thinking, "high");
+    assert_eq!(app.settings.thinking, "max");
     std::fs::remove_dir_all(home).unwrap();
 }
 

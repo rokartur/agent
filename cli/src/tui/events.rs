@@ -138,8 +138,18 @@ impl App {
                 if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
                     client.invalidate();
                 }
+                let for_answer = std::mem::take(&mut self.editing_answer);
                 if let Some(error) = error {
                     self.push(Item::Error(error));
+                } else if let Some(text) = text.as_ref().filter(|_| for_answer) {
+                    match &mut self.panel {
+                        Some(Panel::Ask(ask)) => {
+                            self.panel_scroll = None;
+                            ask.set_typed(text.trim_end());
+                        }
+                        // Answered elsewhere meanwhile: the prompt may hold a draft, so the text joins it.
+                        _ => self.editor.insert(text.trim_end()),
+                    }
                 } else if let Some(text) = text {
                     self.editor.set_from_external(&text);
                     if unchanged_fast {
@@ -471,8 +481,8 @@ impl App {
                     let _ = reply.send(Decision::Deny);
                     return;
                 }
-                Event::Ask { questions, reply, .. } => {
-                    let _ = reply.send((vec![None; questions.len()], Vec::new()));
+                Event::Ask { reply, .. } => {
+                    let _ = reply.send((Vec::new(), Vec::new()));
                     return;
                 }
                 _ => {}
@@ -599,7 +609,7 @@ impl App {
                 self.load_skills_and_prompts();
             }
             Event::Permission { request, reply, .. } => {
-                self.notify("Permission", &format!("{} {}", request.question, request.detail));
+                self.notify("Permission", &format!("{} {}", request.question, request.brief()));
                 self.open_agent_panel(Panel::Permission { request, reply, index: 0, opened: Instant::now(), note: None });
             }
             Event::Ask { questions, files, reply } => {
@@ -629,14 +639,21 @@ impl App {
 
     /// The agent thread blocks on this panel's reply, so it replaces any open one; a waiting /login loses its tokens.
     fn open_agent_panel(&mut self, panel: Panel) {
-        if matches!(self.panel, Some(Panel::Login(_))) {
+        if let Some(Panel::Login(login)) = &self.panel {
+            login.cancel();
             self.push(Item::Error("Login cancelled: the agent needs an answer first. Run /login again.".into()));
         }
-        self.replace_panel(panel);
+        self.panel_scroll = Some(0);
+        self.panel = Some(panel);
     }
 
     /// A reply opens its panel over any open one; a waiting /login it replaces frees its callback port.
     fn replace_panel(&mut self, panel: Panel) {
+        // Dropping a question would decline it and stop the turn.
+        if matches!(self.panel, Some(Panel::Ask(_))) {
+            self.hint = Some((ANSWER_FIRST.into(), Instant::now()));
+            return;
+        }
         if let Some(Panel::Login(login)) = &self.panel {
             login.cancel();
         }

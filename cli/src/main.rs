@@ -999,7 +999,7 @@ fn print_mode(agent: &mut Agent, prompt: &str, json: bool) -> Result<(), String>
         Event::EditHook { label, failure: Some(output) } => eprintln!("{}", terminal_safe(&agent::edit_hooks::failure(&label, &output))),
         Event::SubagentDone(run) => eprintln!("{}", terminal_safe(&run.summary())),
         Event::Permission { request, reply, .. } => {
-            eprintln!("Denied {}: {} (print mode cannot ask; use --auto or --full-access)", request.kind.label(), terminal_safe(&request.detail));
+            eprintln!("Denied {}: {} (print mode cannot ask; use --auto or --full-access)", request.kind.label(), terminal_safe(&request.brief()));
             let _ = reply.send(Decision::Deny);
         }
         Event::Reviewed { allowed, reason, .. } => eprintln!("auto {}: {}", if allowed { "allowed" } else { "denied" }, terminal_safe(&reason)),

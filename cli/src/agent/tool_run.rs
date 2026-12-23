@@ -421,7 +421,7 @@ impl Agent {
         let (reply, answer) = mpsc::channel();
         let asked = Instant::now();
         emit(Event::Permission { call: call.map(String::from), request: request.clone(), reply });
-        self.report_wait("approve a tool call", &request.detail, emit);
+        self.report_wait("approve a tool call", &request.brief(), emit);
         let decision = answer.recv().unwrap_or(Decision::Deny);
         self.waited_on_user += asked.elapsed();
         match decision {
@@ -445,7 +445,7 @@ impl Agent {
             None => (false, permissions::too_long_reason()),
         };
         emit(Event::Reviewed { allowed, reason: reason.clone(), request: request.clone() });
-        let entry = json!({"type": "review", "kind": request.kind.label(), "detail": request.detail, "allowed": allowed, "reason": reason});
+        let entry = json!({"type": "review", "kind": request.kind.label(), "detail": request.brief(), "allowed": allowed, "reason": reason});
         if let Err(error) = self.session.append(&entry) {
             return Some(format!("Denied: the review could not be saved: {error}."));
         }

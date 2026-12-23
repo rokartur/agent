@@ -47,7 +47,7 @@ impl App {
                 self.effort_command("status");
             }
             level if efforts.levels.contains(&level) => {
-                self.pick_effort(level, false, None);
+                self.save_effort(level);
                 self.effort_command("status");
             }
             _ => self.push(Item::Error(format!("Unknown thinking level {args}. Levels: {}", efforts.levels.join(", ")))),
@@ -109,6 +109,25 @@ impl App {
         self.hint = Some((format!("Effort: {level}{suffix}"), Instant::now()));
     }
 
+    /// An /effort pick moves `default_thinking` too. Option+T, /model and /settings stay temporary under it.
+    fn save_effort(&mut self, level: &str) {
+        if self.settings.default_thinking.is_empty() {
+            return self.pick_effort(level, false, None);
+        }
+        let old = self.apply_settings(|s| {
+            s.thinking = level.into();
+            s.default_thinking = level.into();
+        });
+        if let Err(error) = settings::save_change(&self.home, &old, &self.settings) {
+            self.settings.default_thinking = old.default_thinking;
+            self.push(Item::Error(error));
+            return self.pick_effort(level, true, None);
+        }
+        self.effort_source = "saved setting";
+        self.base_effort = (level.into(), self.effort_source);
+        self.hint = Some((format!("Effort: {level}"), Instant::now()));
+    }
+
     pub(super) fn effort_key(&mut self, key: KeyEvent) {
         if !key.modifiers.is_empty() {
             return;
@@ -129,7 +148,11 @@ impl App {
             KeyCode::Enter | KeyCode::Char('s') => {
                 self.ultracode = *ultracode;
                 self.panel = None;
-                self.pick_effort(efforts.current, efforts.current == "max" || key.code == KeyCode::Char('s'), None);
+                if key.code == KeyCode::Enter {
+                    self.save_effort(efforts.current);
+                } else {
+                    self.pick_effort(efforts.current, true, None);
+                }
             }
             _ => {}
         }
@@ -237,17 +260,12 @@ impl App {
         lines.extend(detail_rows.into_iter().map(center));
         lines.extend(std::iter::repeat_n(vec![], extra));
         lines.extend([vec![], vec![]]);
-        let hints = if selected == "max" || !self.settings.default_thinking.is_empty() {
-            "←/→ to adjust · enter to use this session only · esc to cancel"
-        } else {
-            "←/→ to adjust · s to use this session only · enter to save · esc to cancel"
-        };
+        let hints = "←/→ to adjust · enter to set as default · s to use this session only · esc to cancel";
         if width(hints) <= inner {
             lines.push(vec![span(format!("  {hints}"), MUTED.italic())]);
         } else {
-            let action = if selected == "max" || !self.settings.default_thinking.is_empty() { "enter session only" } else { "s session · enter save" };
             lines.push(center(vec![span("←/→ adjust · esc cancel", MUTED.italic())]));
-            lines.push(center(vec![span(action, MUTED.italic())]));
+            lines.push(center(vec![span("enter default · s session only", MUTED.italic())]));
         }
         if !color {
             for part in lines.iter_mut().flatten() {
