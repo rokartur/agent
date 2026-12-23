@@ -14,6 +14,9 @@ pub(super) enum Problem {
     RestartPending,
 }
 
+/// What root runs for a user who may not turn lingering on.
+pub(super) const LINGER: &str = "sudo loginctl enable-linger \"$(id -un)\"";
+
 impl Problem {
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -29,7 +32,6 @@ impl Problem {
 
     /// What happened, what was kept and how to go on.
     pub(super) fn advice(self, host: &Host) -> String {
-        const LINGER: &str = "sudo loginctl enable-linger \"$(id -un)\"";
         match (self, host.manager) {
             (Problem::Root, _) => {
                 "You are root, and agent service belongs to a normal user: this is root's own service, if any. Nothing was changed. Run agent service status as the user that runs the listener.".into()

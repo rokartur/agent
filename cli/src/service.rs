@@ -215,11 +215,15 @@ impl Host {
             self.run("systemctl", &["--user", "daemon-reload"])?;
             self.run("systemctl", &["--user", "enable", UNIT])?;
             self.run("systemctl", &["--user", "restart", UNIT])?;
-            // Lingering starts the user's units at boot, before anyone logs in, and keeps them after the last logout.
-            self.run("loginctl", &["enable-linger"])?;
         }
         // The listener that just started runs the release on disk.
         let _ = std::fs::remove_file(self.pending());
+        if !self.launchd() {
+            // Lingering starts the user's units at boot, before anyone logs in, and keeps them after the last logout.
+            // A computer without polkit, as a small server or a container, leaves that to root.
+            self.run("loginctl", &["enable-linger"])
+                .map_err(|e| format!("{e} The listener is installed and runs until your last logout; to keep it running after that and start it at boot, run `{}`.", health::LINGER))?;
+        }
         println!("Installed {}. The listener runs now and after every login; its log: {}.", file.display(), self.log());
         Ok(())
     }
