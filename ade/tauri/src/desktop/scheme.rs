@@ -53,11 +53,7 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
 #[cfg(any(target_os = "linux", test))]
 fn entry(program: &Path, args: &[String]) -> String {
     let plain = program.to_string_lossy();
-    let program = if plain.contains(|letter: char| letter.is_whitespace() || r#""'\><~|&;$*?#()`"#.contains(letter)) {
-        crate::background::stay::exec_word(program)
-    } else {
-        plain.replace('%', "%%")
-    };
+    let program = if plain.contains(|letter: char| letter.is_whitespace() || r#""'\><~|&;$*?#()`"#.contains(letter)) { crate::background::stay::exec_word(program) } else { plain.replace('%', "%%") };
     let args: String = args.iter().map(|arg| format!(" {arg}")).collect();
     format!("[Desktop Entry]\nType=Application\nName=Agent\nExec={program}{args} %U\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nMimeType=x-scheme-handler/agent;\n")
 }
