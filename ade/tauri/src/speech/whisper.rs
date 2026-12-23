@@ -167,15 +167,18 @@ impl Recorder {
         recording_failure(&std::fs::read_to_string(&self.log).unwrap_or_default())
     }
 
+    /// Whether a sound reached the file. ffmpeg that loses the sound server first leaves it empty, or with a header alone.
+    fn heard(&self) -> bool {
+        std::fs::read(&self.wav).map_or(true, |wav| !wav.is_empty() && pcm::layout(&wav).is_none_or(|layout| wav.len() > layout.data))
+    }
+
+    /// A new capture on the same device for one that ended by itself before any sound; None when cancelled meanwhile.
+    /// The cause is not asked for: ffmpeg reports PulseAudio's error numbers as the system's, so a server that is gone
+    /// reads "No such process" or "Generic error in an external library".
     fn recover(self, control: &Receiver<Control>) -> Result<Option<Self>, Failure> {
-        let said = std::fs::read_to_string(&self.log).unwrap_or_default();
-        let failure = recording_failure(&said);
+        let failure = self.failure();
         let Some((ffmpeg, device)) = &self.retry else { return Err(failure) };
-        let lower = said.to_ascii_lowercase();
-        if failure.code == "microphone-blocked"
-            || !self.wav.metadata().is_ok_and(|info| info.len() == 0)
-            || !["connection refused", "connection terminated", "input/output error", "no such device", "device or resource busy"].iter().any(|reason| lower.contains(reason))
-        {
+        if failure.code == "microphone-blocked" || self.heard() {
             return Err(failure);
         }
         let (ffmpeg, device, wav) = (ffmpeg.clone(), device.clone(), self.wav.clone());
@@ -229,7 +232,8 @@ fn wait(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
 fn recording_failure(said: &str) -> Failure {
     let lower = said.to_lowercase();
     let any = |words: &[&str]| words.iter().any(|word| lower.contains(word));
-    if any(&["permission", "not authorized", "denied", "privacy"]) {
+    // PulseAudio's "Access denied" is error 1, which ffmpeg words as EPERM.
+    if any(&["permission", "not permitted", "not authorized", "denied", "privacy"]) {
         return Failure::new(
             "microphone-blocked",
             if cfg!(target_os = "macos") {
@@ -647,6 +651,7 @@ mod tests {
     fn what_ffmpeg_said_names_the_failure() {
         assert_eq!(recording_failure("[avfoundation] Failed to create AV capture input device: Permission denied\n").code, "microphone-blocked");
         assert_eq!(recording_failure("This app is not authorized to capture audio\n").code, "microphone-blocked");
+        assert_eq!(recording_failure("[in#0 @ 0xaaaad0f36870] Error opening input: Operation not permitted\n").code, "microphone-blocked");
         assert_eq!(recording_failure(":default: Input/output error\n").code, "microphone-missing");
         assert_eq!(recording_failure("default: No such file or directory\n").code, "microphone-missing");
         assert_eq!(recording_failure("\n  pulse: Connection refused\n"), Failure::new("microphone-failed", "Recording failed: pulse: Connection refused"));
@@ -876,8 +881,9 @@ exec "$base/ffmpeg" "$@"
 
     #[test]
     fn pulse_respects_cancel_denial_recorded_bytes_and_one_retry_limit() {
-        for case in ["cancel", "denied", "partial", "offline"] {
+        for case in ["cancel", "denied", "partial", "offline", "header"] {
             let dir = short_dir();
+            std::fs::write(dir.path().join("header"), pcm::wav(&[], pcm::RATE)).unwrap();
             let binary = script(
                 dir.path(),
                 "capture",
@@ -886,6 +892,7 @@ exec "$base/ffmpeg" "$@"
 echo attempt >> "$(dirname "$0")/calls"
 for last; do :; done
 if [ "{case}" = partial ]; then echo data > "$last"; fi
+if [ "{case}" = header ]; then cat "$(dirname "$0")/header" > "$last"; echo "Generic error in an external library" >&2; exit 0; fi
 echo "pulse: Connection refused {case}" >&2
 exit 1
 "#
@@ -904,14 +911,195 @@ exit 1
                 Err(error) if case == "denied" => assert_eq!(error.code, "microphone-blocked"),
                 Err(_) => assert_eq!(case, "partial"),
                 Ok(Some(mut next)) => {
-                    assert_eq!(case, "offline");
+                    assert!(matches!(case, "offline" | "header"), "{case}");
                     next.child.wait().unwrap();
                     assert!(next.recover(&control).is_err());
                 }
             }
             assert!(!wav.exists() && !wav.with_extension("log").exists());
-            assert_eq!(std::fs::read_to_string(dir.path().join("calls")).unwrap().lines().count(), if case == "offline" { 2 } else { 1 });
+            assert_eq!(std::fs::read_to_string(dir.path().join("calls")).unwrap().lines().count(), if matches!(case, "offline" | "header") { 2 } else { 1 });
         }
+    }
+
+    /// A private PulseAudio with one source that hears what is written to `mic`, and a wrapper that sends the real
+    /// ffmpeg to it and notes each start.
+    #[cfg(target_os = "linux")]
+    struct Pulse {
+        dir: tempfile::TempDir,
+        server: Child,
+        ffmpeg: PathBuf,
+        address: String,
+        protocol: String,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Pulse {
+        fn start(refuse: bool) -> Pulse {
+            let dir = short_dir();
+            let path = dir.path().display();
+            // A client of the server's own user is always let in over its socket, so a refusal needs TCP and a wrong cookie.
+            let (address, protocol) = if refuse {
+                let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+                std::fs::write(dir.path().join("cookie"), [7; 256]).unwrap();
+                (format!("tcp:127.0.0.1:{port}"), format!("module-native-protocol-tcp port={port} listen=127.0.0.1 auth-cookie={path}/cookie"))
+            } else {
+                (format!("unix:{path}/pulse.sock"), format!("module-native-protocol-unix socket={path}/pulse.sock"))
+            };
+            std::fs::write(dir.path().join("other-cookie"), [8; 256]).unwrap();
+            let ffmpeg = script(
+                dir.path(),
+                "ffmpeg",
+                &format!("echo \"$@\" >> {path}/calls\nHOME={path} PULSE_COOKIE={path}/other-cookie PULSE_SERVER={address} PATH=/usr/local/bin:/usr/bin:/bin exec ffmpeg \"$@\"\n"),
+            );
+            let server = Self::serve(dir.path(), &protocol);
+            let pulse = Pulse { dir, server, ffmpeg, address, protocol };
+            pulse.until(|pulse| pulse.pactl(&["info"]).is_some() || refuse && pulse.listens());
+            pulse
+        }
+
+        fn serve(dir: &Path, protocol: &str) -> Child {
+            // PulseAudio makes its pipe anew and does not start over one a crash left behind.
+            let _ = std::fs::remove_file(dir.join("mic"));
+            Command::new("pulseaudio")
+                .args(["-n", "--daemonize=no", "--use-pid-file=no", "--exit-idle-time=-1", "-L", protocol, "-L"])
+                .arg(format!("module-pipe-source source_name=studio-input file={}/mic format=s16le rate=16000 channels=1", dir.display()))
+                .env("HOME", dir)
+                .env("XDG_RUNTIME_DIR", dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the test needs pulseaudio")
+        }
+
+        fn until(&self, ready: impl Fn(&Pulse) -> bool) {
+            let started = Instant::now();
+            while !ready(self) {
+                assert!(started.elapsed() < Duration::from_secs(20), "the sound server is not ready");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn listens(&self) -> bool {
+            self.address.strip_prefix("tcp:").is_some_and(|address| std::net::TcpStream::connect(address).is_ok())
+        }
+
+        fn pactl(&self, args: &[&str]) -> Option<String> {
+            let out = Command::new("pactl").args(args).env("PULSE_SERVER", &self.address).env("HOME", self.dir.path()).output().expect("the test needs pactl");
+            out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+
+        fn record(&self) -> (mpsc::Sender<Control>, mpsc::Receiver<DictationEvent>, Clip) {
+            let recorder = Recorder::start(&self.ffmpeg, self.dir.path().join("clip.wav"), Some("studio-input")).unwrap();
+            let (events, seen) = recorded();
+            let (ask, control) = mpsc::channel();
+            let clip = Clip::default();
+            let output = clip.clone();
+            std::thread::spawn(move || run(recorder, None, events, control, output));
+            (ask, seen, clip)
+        }
+
+        /// ffmpeg is recording from the source.
+        fn until_captured(&self) {
+            self.until(|pulse| pulse.pactl(&["list", "short", "source-outputs"]).is_some_and(|list| !list.trim().is_empty()));
+        }
+
+        fn crash(&mut self) {
+            self.server.kill().unwrap();
+            self.server.wait().unwrap();
+        }
+
+        /// A tone into the source until the returned end is dropped: ffmpeg only answers "q" between packets.
+        fn speak(&self) -> mpsc::Sender<()> {
+            let (stop, stopped) = mpsc::channel();
+            let mut mic = std::fs::OpenOptions::new().write(true).open(self.dir.path().join("mic")).unwrap();
+            std::thread::spawn(move || {
+                let tone = pcm::wav(&pcm::tone(0.1), pcm::RATE)[44..].to_vec();
+                while stopped.try_recv() != Err(TryRecvError::Disconnected) && mic.write_all(&tone).is_ok() {}
+            });
+            stop
+        }
+
+        fn calls(&self) -> usize {
+            let calls = std::fs::read_to_string(self.dir.path().join("calls")).unwrap();
+            assert!(calls.lines().all(|args| args.contains("-f pulse -i studio-input ")), "{calls}");
+            calls.lines().count()
+        }
+
+        /// The error a recording ended with, after `Started` and any levels.
+        fn failure(seen: &mpsc::Receiver<DictationEvent>) -> Option<String> {
+            let mut events = until_stopped(seen);
+            events.retain(|event| !matches!(event, DictationEvent::Started { .. } | DictationEvent::Level { .. }));
+            match events.as_slice() {
+                [DictationEvent::Error { code, .. }, DictationEvent::Stopped] => Some(code.clone()),
+                [DictationEvent::Stopped] => None,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Pulse {
+        fn drop(&mut self) {
+            let _ = self.server.kill();
+            let _ = self.server.wait();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pulseaudio_that_comes_back_before_any_sound_goes_on_recording_the_same_source() {
+        let mut pulse = Pulse::start(false);
+        let (ask, seen, clip) = pulse.record();
+        pulse.until_captured();
+        pulse.crash();
+        // systemd starts a crashed server again 100 ms later.
+        std::thread::sleep(Duration::from_millis(100));
+        pulse.server = Pulse::serve(pulse.dir.path(), &pulse.protocol);
+        pulse.until_captured();
+        let _voice = pulse.speak();
+        wait_for(&seen, |event| matches!(event, DictationEvent::Level { level } if *level > 0.3));
+        ask.send(Control::Stop).unwrap();
+        let mut ended = until_stopped(&seen);
+        ended.retain(|event| !matches!(event, DictationEvent::Level { .. }));
+        assert!(matches!(ended.as_slice(), [DictationEvent::Transcribing, DictationEvent::Audio { .. }, DictationEvent::Stopped]), "{ended:?}");
+        let wav = clip.lock().unwrap().take().unwrap();
+        assert!(pcm::seconds(&wav) > 0.0 && wav[pcm::layout(&wav).unwrap().data..].iter().any(|byte| *byte != 0));
+        assert_eq!(pulse.calls(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pulseaudio_that_stays_away_is_asked_once_more_and_not_after_a_cancel_or_a_sound() {
+        let mut away = Pulse::start(false);
+        let (_ask, seen, _) = away.record();
+        away.until_captured();
+        away.crash();
+        assert_eq!((Pulse::failure(&seen).as_deref(), away.calls()), (Some("microphone-missing"), 2));
+
+        let mut cancelled = Pulse::start(false);
+        let (ask, seen, _) = cancelled.record();
+        cancelled.until_captured();
+        cancelled.crash();
+        std::thread::sleep(Duration::from_millis(100));
+        ask.send(Control::Cancel).unwrap();
+        assert_eq!((Pulse::failure(&seen), cancelled.calls()), (None, 1));
+
+        let mut heard = Pulse::start(false);
+        let (_ask, seen, _) = heard.record();
+        heard.until_captured();
+        let _voice = heard.speak();
+        wait_for(&seen, |event| matches!(event, DictationEvent::Level { .. }));
+        heard.crash();
+        assert_eq!((Pulse::failure(&seen).as_deref(), heard.calls()), (Some("microphone-failed"), 1));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pulseaudio_that_refuses_the_app_says_how_to_allow_the_microphone() {
+        let pulse = Pulse::start(true);
+        let (_ask, seen, _) = pulse.record();
+        assert_eq!((Pulse::failure(&seen).as_deref(), pulse.calls()), (Some("microphone-blocked"), 1));
     }
 
     #[test]

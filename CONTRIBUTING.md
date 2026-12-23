@@ -39,6 +39,7 @@ bun run tauri build
 cd .. && cargo clippy -p ade-tauri --all-targets --locked -- -D warnings
 ```
 
+On Linux `cargo test -p ade-tauri --locked` records from a PulseAudio server of its own, so it needs `sudo apt-get install ffmpeg pulseaudio pulseaudio-utils`.
 
 On a Mac Studio with a logged-in desktop, BetterDisplay and macOS Accessibility permission for the test process, build and test the current checkout on a dedicated virtual display:
 
