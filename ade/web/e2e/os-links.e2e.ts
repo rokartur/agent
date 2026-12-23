@@ -129,7 +129,11 @@ function windowsSystem(home: string): System {
       expect(command()).toContain('"%1"');
     },
     open: (link) => {
-      execSync(`start "" "${link}"`, { env: sandboxEnv(home, { ...FAST, ...env }), timeout: 60_000 });
+      execSync(`start "" "${link}"`, {
+        env: sandboxEnv(home, { ...FAST, ...env }),
+        stdio: "ignore",
+        timeout: 60_000,
+      });
     },
     restore: async () => {
       if (command()) run("reg", ["delete", key, "/f"]);
