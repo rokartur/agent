@@ -70,7 +70,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Mysz | 4 | 1 | 3 | 0 | 0 | 0 |
 | Polecenia `agent <command>` | 16 | 1 | 15 | 0 | 0 | 0 |
 | Flagi i tryby nieinteraktywne | 17 | 1 | 16 | 0 | 0 | 0 |
-| Ustawienia (`~/.agents/settings.json`) | 58 | 6 | 52 | 0 | 0 | 0 |
+| Ustawienia (`~/.agents/settings.json`) | 59 | 7 | 52 | 0 | 0 | 0 |
 | Narzędzia modelu | 40 | 9 | 31 | 0 | 0 | 0 |
 | Zdarzenia agenta i transkrypt | 15 | 1 | 14 | 0 | 0 | 0 |
 | Dziennik sesji (`~/.agents/sessions/*.jsonl`) | 8 | 0 | 8 | 0 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 | 0 |
-| razem | 1012 | 129 | 857 | 13 | 3 | 10 |
+| razem | 1013 | 130 | 857 | 13 | 3 | 10 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -175,8 +175,8 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `uiblock` | elementy bloku ```ui | 16 |
 | `harness` | API skryptów Workflow i Code | 19 |
 | `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 110 |
-| `doc` | sekcje dokumentacji CLI | 135 |
-| razem | wszystkie klucze | 2297 |
+| `doc` | sekcje dokumentacji CLI | 136 |
+| razem | wszystkie klucze | 2298 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -528,6 +528,7 @@ Każdy wiersz obejmuje pole, jego pola zagnieżdżone i wartości wyliczeniowe. 
 | SET-56 | CLI: `setting:prompt_suggestions` | `prompt_suggestions` podpowiada następny prompt szarym tekstem; Tab go przyjmuje. | Kompozytor | do sprawdzenia | do uzupełnienia |
 | SET-57 | CLI: `settings-row:DefaultAccount` | Wiersz domyślnego konta dostawcy w `/settings`. | Ustawienia → Konta | do sprawdzenia | do uzupełnienia |
 | SET-58 | CLI: `setting:reduce_motion`, `setting:reduce_motion={auto,on,off}`, `settings-row:ReduceMotion`, `wire:hello.reduce_motion`, `env:{AGENT_REDUCE_MOTION,PREFERS_REDUCED_MOTION,REDUCE_MOTION}`, `doc:cli/docs/configuration.md#reduced-motion` | `reduce_motion` zatrzymuje animacje TUI: `on` zawsze, `off` nigdy, `auto` pyta przy podłączeniu komputer każdego terminala (zmienne, potem ustawienie systemu; przez ssh same zmienne). `AGENT_REDUCE_MOTION=1` lub `0` ma pierwszeństwo dla swojego terminala. Brzegowe: wspólny ekran stoi, gdy potrzebuje tego choć jeden podłączony terminal. | Tylko terminal | do sprawdzenia | do uzupełnienia |
+| SET-59 | CLI: `doc:docs/instructions-and-tools.md#load-order`, `cli/src/agent/prompt/rules.rs` | Pliki instrukcji wczytują się w kolejności Claude Code: zarządzany `CLAUDE.md`, globalne (`~/.claude/CLAUDE.md`, `~/.claude/rules/`, `~/.agents/AGENTS.md`), potem katalogi od góry do roboczego z `.claude/rules/` i `CLAUDE.local.md`. Brzegowe: reguła z `paths` wczytuje się dopiero przy pasującym pliku; plik wczytuje się raz, także gdy importuje go inny. | Ustawienia → Instrukcje i pamięć | do sprawdzenia | do uzupełnienia |
 
 ## Narzędzia modelu
 
