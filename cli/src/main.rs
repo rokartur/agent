@@ -714,7 +714,8 @@ fn run(options: Options) -> Result<(), String> {
     if let Some(root) = &trust_for_run {
         settings.trusted_projects.push(root.display().to_string());
     }
-    let sessions_dir = home.join(".agents/sessions");
+    // Joined by part: the model and the user read paths under it, and Windows keeps a `/` as it was given.
+    let sessions_dir = home.join(".agents").join("sessions");
     let (session, mut saved) = match &options.resume {
         Some(Resume::Id(id)) => Session::resume(&sessions_dir, id)?,
         Some(Resume::Latest) => Session::resume(&sessions_dir, &Session::latest(&sessions_dir, &cwd)?)?,

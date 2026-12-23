@@ -270,7 +270,7 @@ impl App {
                 }
                 "save" | "personal" => {
                     let personal = action == "personal";
-                    let dir = if personal { self.home.join(".agents/workflows") } else { workflow::project_save_dir(&self.cwd) };
+                    let dir = if personal { self.home.join(".agents").join("workflows") } else { workflow::project_save_dir(&self.cwd) };
                     let path = workflow::save(&run.script, &run.name, &dir, !personal)?;
                     self.load_skills_and_prompts();
                     return Ok(Reply(json!({"text":privacy::masked(&format!("Saved {}.",path.display()))})));
