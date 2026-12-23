@@ -60,8 +60,9 @@ pub use windows::{Stream, bind, connect};
 mod windows {
     use std::ffi::c_void;
     use std::io;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::io::{AsRawSocket, FromRawSocket, OwnedSocket, RawSocket};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     /// An AF_UNIX stream socket. Reads, writes, timeouts, shutdown and `try_clone` work on it as on TCP, which std
     /// does through the same Winsock calls; only addresses differ, and no caller asks for one.
@@ -100,6 +101,7 @@ mod windows {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, length: u32) -> u32;
     }
 
     pub fn bind(path: &Path) -> io::Result<Listener> {
@@ -156,14 +158,28 @@ mod windows {
     }
 
     fn address(path: &Path) -> io::Result<SockaddrUn> {
-        let bytes = path.to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path is not UTF-8"))?.as_bytes();
         let mut address = SockaddrUn { family: AF_UNIX as u16, path: [0; 108] };
         // One byte stays for the terminating NUL.
-        if bytes.len() >= address.path.len() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("socket path {} is longer than 107 bytes", path.display())));
+        let limit = address.path.len() - 1;
+        let short = if path.as_os_str().len() > limit { short_folder(path) } else { None };
+        let bytes = short.as_deref().unwrap_or(path).to_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path is not UTF-8"))?.as_bytes();
+        if bytes.len() > limit {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("socket path {} is longer than {limit} bytes", path.display())));
         }
         address.path[..bytes.len()].copy_from_slice(bytes);
         Ok(address)
+    }
+
+    /// `path` with its folder under its 8.3 name: the same file, so the end that binds and the one that connects still
+    /// meet. A volume without 8.3 names, as other volumes than the system's often are, answers with the long name.
+    fn short_folder(path: &Path) -> Option<PathBuf> {
+        let folder: Vec<u16> = path.parent()?.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = [0u16; 260];
+        // SAFETY: `folder` ends with a NUL, and the length of the live out buffer is passed with it.
+        let length = unsafe { GetShortPathNameW(folder.as_ptr(), short.as_mut_ptr(), short.len() as u32) } as usize;
+        // 0 is an error; a length past the buffer is the one it would need.
+        let short = short.get(..length).filter(|short| !short.is_empty())?;
+        Some(PathBuf::from(std::ffi::OsString::from_wide(short)).join(path.file_name()?))
     }
 
     fn last_error() -> io::Error {
@@ -212,6 +228,29 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(super::connect(&path).unwrap_err().kind(), std::io::ErrorKind::NotFound);
         std::fs::remove_dir(&base).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_past_the_limit_is_reached_through_its_folders_short_name() {
+        // The profile's volume keeps 8.3 names; a runner's temporary folder can sit on one that does not.
+        let base = std::env::home_dir().unwrap().join(format!("agent-long-socket-{}-{}", std::process::id(), "ę".repeat(60)));
+        std::fs::create_dir(&base).unwrap();
+        let path = base.join("instance.sock");
+        let listener = super::bind(&path).unwrap();
+        assert!(std::fs::symlink_metadata(&path).is_ok(), "the socket sits at the path asked for");
+        assert!(super::bind(&path).is_err(), "the address is taken");
+        let mut client = super::connect(&path).unwrap();
+        let server = listener.incoming().next().unwrap().unwrap();
+        client.write_all(b"message\n").unwrap();
+        assert_eq!(BufReader::new(server).lines().next().unwrap().unwrap(), "message");
+        drop((listener, client));
+        std::fs::remove_file(&path).unwrap();
+        assert!(super::connect(&path).is_err());
+        std::fs::remove_dir(&base).unwrap();
+        // Without its folder there is no short name to take, and the error names the path as it was given.
+        let error = super::bind(&path).err().unwrap().to_string();
+        assert!(error.contains(path.to_str().unwrap()) && error.contains("longer than 107 bytes"), "{error}");
     }
 
     #[test]
