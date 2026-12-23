@@ -179,8 +179,21 @@ pub fn start(app: &AppHandle) {
     }
     crate::ipc::hibernate::start(app);
     let _ = std::thread::Builder::new().name("ade-login-item".into()).spawn(stay::refresh);
-    let (resumed, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap());
+    let (resumed, served, report) = plan(&mut app.state::<Mutex<Store>>().lock().unwrap());
     *background.report.lock().unwrap() = report;
+    // A turn of a session server went on while the app was closed. Attached to it, the lists say how it stands, the
+    // question it may have open can be answered, and a message left for it goes when it ends.
+    for id in served {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            match crate::ipc::join(app.clone(), id.clone(), false).await {
+                Ok(true) => {}
+                // Its server is gone, and the turn with it.
+                Ok(false) => settle_idle(&app, &id),
+                Err(error) => eprintln!("ade: a running session was not attached: {}", ade_core::log::redact(&error)),
+            }
+        });
+    }
     for id in resumed {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
@@ -193,15 +206,17 @@ pub fn start(app: &AppHandle) {
     }
 }
 
-/// The sessions to resume, and what became of every session whose index record says a turn ran. One that does not
-/// resume stops reading as working, since nothing runs after a start; a session server's session is the server's.
-fn plan(store: &mut Store) -> (Vec<String>, resume::Report) {
-    let (mut resumed, mut report) = (Vec::new(), resume::Report::default());
+/// The sessions to resume, those whose turn a session server on this computer has, and what became of every session
+/// whose index record says a turn ran. One that does not resume stops reading as working, since nothing runs after a
+/// start; a session server's session is the server's.
+fn plan(store: &mut Store) -> (Vec<String>, Vec<String>, resume::Report) {
+    let (mut resumed, mut running, mut report) = (Vec::new(), Vec::new(), resume::Report::default());
     // A private session is kept in memory only, so a start finds none; the filter says so to whoever reads this.
     // The bots' engine carries its jobs on itself; prompted here too, a session would do its work twice.
     let bots = crate::bots::sessions_at_work(&store.root);
     for meta in store.sessions().into_iter().filter(|meta| meta.working && !meta.private && !bots.contains(&meta.id)) {
-        let served = ade_core::agents::attaches(&crate::ipc::launch_of(store, &meta).0);
+        let command = crate::ipc::launch_of(store, &meta).0;
+        let served = ade_core::agents::attaches(&command);
         let records = if served { Vec::new() } else { records(store, &meta.id) };
         let candidate =
             resume::Candidate { enabled: store.settings(Some(meta.project())).resume_on_start, archived: meta.archived, served, agent_session: !meta.agent_session.is_empty(), records: &records };
@@ -210,6 +225,7 @@ fn plan(store: &mut Store) -> (Vec<String>, resume::Report) {
                 report.resumed.push(resume::Entry { session: meta.id.clone(), title: meta.title.clone() });
                 resumed.push(meta.id);
             }
+            Err(resume::Skip::Served) if ade_core::agents::attach::host(&command).is_none() => running.push(meta.id),
             Err(resume::Skip::Served) => {}
             Err(reason) => {
                 report.skipped.push(resume::Skipped { session: meta.id.clone(), title: meta.title.clone(), reason });
@@ -217,7 +233,7 @@ fn plan(store: &mut Store) -> (Vec<String>, resume::Report) {
             }
         }
     }
-    (resumed, report)
+    (resumed, running, report)
 }
 
 /// The session's log as JSON. A log that cannot be read gives no records, so its session reads as finished.
@@ -246,14 +262,17 @@ fn failed(app: &AppHandle, id: &str) {
         let entry = report.resumed.remove(at);
         report.skipped.push(resume::Skipped { session: entry.session, title: entry.title, reason: resume::Skip::Failed });
     }
-    {
-        let store = app.state::<Mutex<Store>>();
-        let mut store = store.lock().unwrap();
-        if !store.running().contains(id)
-            && let Some(meta) = store.session(id).filter(|meta| meta.working)
-        {
-            settle(&mut store, meta);
-        }
-    }
+    settle_idle(app, id);
     publish(app);
+}
+
+/// The session stops reading as working unless a turn runs in it by now.
+fn settle_idle(app: &AppHandle, id: &str) {
+    let store = app.state::<Mutex<Store>>();
+    let mut store = store.lock().unwrap();
+    if !store.running().contains(id)
+        && let Some(meta) = store.session(id).filter(|meta| meta.working)
+    {
+        settle(&mut store, meta);
+    }
 }

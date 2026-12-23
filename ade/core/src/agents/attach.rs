@@ -342,6 +342,12 @@ impl Attach {
         self.state.lock().unwrap().closed
     }
 
+    /// Whether the history the server sent on connecting is over, so what comes now is new.
+    pub fn follows(&self) -> Result<bool, String> {
+        let state = self.state.lock().unwrap();
+        if state.offline || state.closed { Err(OFFLINE.into()) } else { Ok(!state.replaying) }
+    }
+
     /// This is a hint for the window. Dispatch checks the connection again after a reconnect.
     pub fn supports_handoff(&self) -> bool {
         let state = self.state.lock().unwrap();

@@ -122,6 +122,8 @@ struct Live {
     inbox: Mutex<peers::Inbox>,
     config_ready: std::sync::Condvar,
     plugins: Mutex<Vec<event::PluginStatus>>,
+    /// The connection to a session server whose history `join` saw to its end.
+    joined: Mutex<std::sync::Weak<Agent>>,
 }
 
 impl Live {
@@ -145,6 +147,7 @@ impl Live {
             inbox: Mutex::new(inbox),
             config_ready: std::sync::Condvar::new(),
             plugins: Mutex::new(Vec::new()),
+            joined: Default::default(),
         }
     }
 }
@@ -1681,6 +1684,66 @@ pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
         until_shown(&live, |state| !state.options.is_empty()).await?;
     }
     Ok(())
+}
+
+/// Attaches to the session server of session `id` and returns once this app knows what was said and asked there. A
+/// thread no window opened since the app started reads as empty and idle until then, though its server may hold a turn
+/// or a question open. With `start` a server is also started for a conversation that has none, as opening the thread
+/// does; without it only one that runs is joined, which on another computer means one that has started there. Whether
+/// the thread is attached now.
+pub(crate) async fn join(app: AppHandle, id: String, start: bool) -> Result<bool, String> {
+    if attached(&app, &id).is_none() {
+        let (command, session) = {
+            let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+            let Some(meta) = store.session(&id).filter(|meta| !meta.private && !meta.archived) else { return Ok(false) };
+            (launch_of(&store, &meta).0, meta.agent_session)
+        };
+        if !agents::attaches(&command) || session.is_empty() || !(start || agents::attach::serving(&command, &session)) {
+            return Ok(false);
+        }
+        warm_session(app.clone(), id.clone()).await?;
+    }
+    caught_up(app, id).await
+}
+
+/// The live session `id` and its connection to its session server, while that is open.
+fn attached(app: &AppHandle, id: &str) -> Option<(Arc<Live>, Arc<Agent>)> {
+    let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned()?;
+    let agent = live.agent.lock().unwrap().clone().filter(|agent| matches!(&**agent, Agent::Attach(attach) if !attach.closed()))?;
+    Some((live, agent))
+}
+
+/// Waits until this app has all of the history the session server of session `id` sent it. False when it is attached
+/// to none.
+pub(crate) async fn caught_up(app: AppHandle, id: String) -> Result<bool, String> {
+    let Some((live, agent)) = attached(&app, &id) else { return Ok(false) };
+    if std::ptr::eq(live.joined.lock().unwrap().as_ptr(), Arc::as_ptr(&agent)) {
+        return Ok(true);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let until = |ready: &dyn Fn() -> Result<bool, String>| {
+            while !ready()? {
+                if std::time::Instant::now() > deadline {
+                    return Err("Agent could not read this thread's session yet. Try again in a moment.".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        };
+        until(&|| if let Agent::Attach(attach) = &*agent { attach.follows() } else { Ok(true) })?;
+        // The recorder may still hold a part of the history. A record sent now comes after all of it.
+        let next = live.state.lock().unwrap().next_seq;
+        live.events.send_blocking(Event::Link { up: true }).map_err(|_| "The session closed.".to_string())?;
+        let marked = |history: &Vec<Record>| {
+            history.iter().rev().take_while(|record| record.seq >= next && !matches!(record.event, Event::Started { .. })).any(|record| matches!(record.event, Event::Link { up: true }))
+        };
+        until(&|| Ok(live.events.is_closed() || live.state.lock().unwrap().mirror.as_ref().is_none_or(marked)))?;
+        *live.joined.lock().unwrap() = Arc::downgrade(&agent);
+        Ok(true)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Waits until the recorder has applied what `shown` looks for, three seconds at most: an agent's start and a change of
