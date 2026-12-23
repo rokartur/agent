@@ -347,6 +347,30 @@ In **Settings → Devices**, enable **Use devices** to open the panel. To share 
 
 For local app automation, Agent can use an existing `agent-device` executable on its search path. Opening a device returns the executable path and arguments for that device and thread. It does not install or start the program. The CLI runs with the agent’s shell permissions. Turning off the device tools does not revoke shell access or stop an independently launched program. SSH devices use the built-in tools.
 
+## Set up another computer over SSH
+
+Sessions on another computer run over [Tailscale](remote-sessions.md). Agent uses SSH to set that computer up, check it, and start or stop its listener. Without Tailscale here, **Settings → Environments** shows what to install.
+
+1. Under **Settings → Environments**, choose **Add environment → SSH**. Pick a host from `~/.ssh/config`, or enter `user@host`.
+2. Confirm the host key. Compare the fingerprint with the one on that computer.
+3. If the host asks for a password or a verification code, type it in the window. Agent passes it to `ssh` and does not store it. **Decline** ends the attempt.
+4. Choose **Set up…** and review what it does. Agent installs the CLI if it is missing, then starts the listener.
+
+The host must run macOS or Linux on arm64 or x86_64. **Check** says when it does not, before anything is downloaded.
+
+**Stop listener…** ends access to that computer and leaves its running sessions alone. **Forget** only removes it from this device's list. If you open Agent on the host itself, its listener and sessions stay as they are. When the host runs a newer Agent CLI than this computer can talk to, the row names the version to update to.
+
+A host with a second factor asks for it on every action. To sign in once, let SSH share the connection in `~/.ssh/config`:
+
+```
+Host box
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 1h
+```
+
+A forwarded port cannot ask for a password or a code. For such a host it works while a shared connection is open, for example after `ssh box` in a terminal. SSH on Windows has no shared connections, so use a key there.
+
 ## Pair another device
 
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
@@ -417,7 +441,50 @@ You can also enter the address and the code by hand under **Link…**.
 
 ## Use Agent in another app
 
-Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.
+Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request.
+
+You choose one of five access levels for each app:
+
+| Level | What the app can do |
+| --- | --- |
+| **Read only** | Read projects and threads. |
+| **Supervised** | Also start, message and stop threads. They ask before commands and file changes. |
+| **Auto-accept edits** | The same, and file changes need no approval. |
+| **Auto** | The same, and threads work without asking, within the agent's own safety checks. |
+| **Full access** | Act on any thread, send an agent's commands, and change projects and Agent's defaults. |
+
+A thread the app starts keeps the level as its limit. You cannot raise its permission mode past that limit in Agent either. Below **Full access**, the app can message or change only threads that run within its level, so raising a thread's mode takes it out of the app's reach. No level lets an app approve what an agent asks to do.
+
+Access ends 30 days after the app signs in, even if the app is in use. To end it sooner, or to choose another level, revoke the app under **Authorized clients** and connect it again. A revoked app is refused from its next call.
+
+If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn or turning client access off pauses what waits. Choose **Send now** to go on, or remove the message.
+
+An app that repeats a launch or a message with the same `clientRequestId` gets the thread it already started, and the message is not sent twice, even after Agent restarts. An app can force stop a turn only if the agent runs for that thread alone. In a thread of Agent CLI it can only ask the turn to stop. With **Full access** an app can also add, rename, remove and clone projects and change the defaults for new threads. Removing a project takes it off the list and leaves its folder and threads in place.
+
+## Work with threads from a terminal
+
+With Agent running, use its desktop executable from a local terminal on macOS or Linux. Client access can stay off. The commands need the local Unix socket and reject SSH sessions. On Windows, use Agent's window.
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+"$ade" project add ~/work/shop --title "Shop"
+"$ade" thread start ~/work/shop "Fix the failing test" --wait
+git diff | "$ade" thread start ~/work/shop - --title "Review" --worktree main --provider Codex --wait --json
+"$ade" thread send THREAD "Now update the docs"
+"$ade" thread show THREAD --messages 5
+"$ade" thread configure THREAD --model MODEL --option ID=VALUE
+"$ade" thread list --project ~/work/shop
+"$ade" project rename ~/work/shop "Shop 2"
+"$ade" project remove ~/work/shop --force
+```
+
+Name a project by its ID or by a path inside its folder. `-` reads the message from standard input. `--worktree` takes the branch the new worktree starts from.
+
+The commands also work on a thread you have not opened since Agent started. `thread configure` without flags shows the thread's agent and options, and starts the agent if it needs to ask it.
+
+`thread send` answers the question a thread waits on. Otherwise it starts a turn, or waits for the one that runs. You can change a thread's model during a turn, but its provider only once the turn ends.
+
+`--wait` ends with the turn and prints the reply. Ctrl+C stops waiting and leaves the turn running. The exit code is 0 when the work is done, 1 when it failed and 2 when the thread waits for you. Add `--json` for machine-readable output. A private thread is not available here.
 
 ## Manage Agent for an organization
 

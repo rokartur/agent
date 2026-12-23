@@ -311,6 +311,10 @@ jobs:
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
+      # sidebar-devices.e2e.ts pairs a phone, which is a headless Chromium. The tests get a HOME of their own on Linux.
+      - run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
       # folder-chooser.e2e.ts picks a folder of a WSL distribution. WSL 1 needs no virtual machine, which a runner may
       # not start. Without the distribution only that test is skipped, which the run's page then says.
       - name: WSL distribution for the end to end tests

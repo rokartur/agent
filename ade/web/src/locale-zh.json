@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "更新 Agent CLI 的电脑会重启其监听服务：通过它连接的终端和窗口会重新连接一次。会话继续运行。",
   "What this does": "这会做什么",
   "Updates are available": "有可用更新",
-  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。"
+  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。",
+  "{count} waiting from outside": "外部等待中：{count}",
+  "Messages waiting from outside": "来自外部的等待消息",
+  "Paused": "已暂停",
+  "From {name}": "来自 {name}",
+  "Send now": "立即发送",
+  "Send the message from {name} now": "立即发送来自 {name} 的消息",
+  "Into the turn that runs, or as the next one": "发送到正在运行的轮次，或作为下一轮",
+  "Remove the message from {name}": "移除来自 {name} 的消息",
+  "Remove from queue": "从队列中移除",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "在这台电脑和其他电脑上从 tailscale.com/download 安装 Tailscale，全部登录同一个账户，然后刷新。没有它就无法连接其他电脑。",
+  "Unsupported system": "不支持的系统",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent 可在 arm64 或 x86_64 的 macOS 和 Linux 上运行，因此无法设置这台电脑。"
 }

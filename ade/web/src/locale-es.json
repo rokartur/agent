@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Donde se actualiza la CLI de Agent, su servicio de escucha se reinicia: los terminales y ventanas conectados a través de él se reconectan una vez. Las sesiones siguen en marcha.",
   "What this does": "Qué hace esto",
   "Updates are available": "Hay actualizaciones disponibles",
-  "For the CLIs here or agent on another computer.": "Para las CLI de este equipo o agent en otro ordenador."
+  "For the CLIs here or agent on another computer.": "Para las CLI de este equipo o agent en otro ordenador.",
+  "{count} waiting from outside": "{count} en espera desde fuera",
+  "Messages waiting from outside": "Mensajes en espera desde fuera",
+  "Paused": "En pausa",
+  "From {name}": "De {name}",
+  "Send now": "Enviar ahora",
+  "Send the message from {name} now": "Enviar ahora el mensaje de {name}",
+  "Into the turn that runs, or as the next one": "Al turno en curso o como el siguiente",
+  "Remove the message from {name}": "Quitar el mensaje de {name}",
+  "Remove from queue": "Quitar de la cola",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "Instala Tailscale desde tailscale.com/download en este ordenador y en los demás, inicia sesión con la misma cuenta en todos y luego actualiza. Sin él no se puede acceder a ningún otro ordenador.",
+  "Unsupported system": "Sistema no compatible",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent funciona en macOS y Linux con arm64 o x86_64, así que este ordenador no se puede configurar."
 }

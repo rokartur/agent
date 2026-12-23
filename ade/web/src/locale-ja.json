@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI を更新したコンピューターではリスナーが再起動し、接続中のターミナルとウィンドウは一度だけ再接続します。セッションは動き続けます。",
   "What this does": "実行される内容",
   "Updates are available": "アップデートがあります",
-  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。"
+  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。",
+  "{count} waiting from outside": "外部からの待機中: {count}",
+  "Messages waiting from outside": "外部から届いた待機中のメッセージ",
+  "Paused": "一時停止中",
+  "From {name}": "送信元: {name}",
+  "Send now": "今すぐ送信",
+  "Send the message from {name} now": "{name} からのメッセージを今すぐ送信",
+  "Into the turn that runs, or as the next one": "実行中のターンに、または次のターンとして送信",
+  "Remove the message from {name}": "{name} からのメッセージを削除",
+  "Remove from queue": "キューから削除",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "このコンピューターとほかのコンピューターに tailscale.com/download から Tailscale をインストールし、すべて同じアカウントでサインインしてから更新してください。Tailscale がないと、ほかのコンピューターには接続できません。",
+  "Unsupported system": "対応していないシステム",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent は arm64 または x86_64 の macOS と Linux で動作するため、このコンピューターは設定できません。"
 }

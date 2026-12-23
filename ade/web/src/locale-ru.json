@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Там, где обновляется Agent CLI, перезапустится его служба прослушивания: подключённые через неё терминалы и окна один раз переподключатся. Сеансы продолжат работу.",
   "What this does": "Что произойдёт",
   "Updates are available": "Доступны обновления",
-  "For the CLIs here or agent on another computer.": "Для CLI на этом компьютере или agent на другом компьютере."
+  "For the CLIs here or agent on another computer.": "Для CLI на этом компьютере или agent на другом компьютере.",
+  "{count} waiting from outside": "Ожидают извне: {count}",
+  "Messages waiting from outside": "Ожидающие сообщения извне",
+  "Paused": "Приостановлено",
+  "From {name}": "От: {name}",
+  "Send now": "Отправить сейчас",
+  "Send the message from {name} now": "Отправить сейчас сообщение от: {name}",
+  "Into the turn that runs, or as the next one": "В текущий ход или как следующий",
+  "Remove the message from {name}": "Удалить сообщение от: {name}",
+  "Remove from queue": "Удалить из очереди",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "Установите Tailscale с tailscale.com/download на этот компьютер и на остальные, войдите везде в одну и ту же учётную запись, затем обновите список. Без него подключиться к другому компьютеру нельзя.",
+  "Unsupported system": "Неподдерживаемая система",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent работает на macOS и Linux с arm64 или x86_64, поэтому настроить этот компьютер нельзя."
 }

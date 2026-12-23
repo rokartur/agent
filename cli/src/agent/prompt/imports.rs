@@ -147,7 +147,7 @@ fn an_import_never_looks_up_another_host() {
 #[test]
 fn import_diagnostics_cover_cycles_limits_and_missing_files() {
     use std::fs;
-    let root = std::env::temp_dir().join(format!("agent-import-diagnostics-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("agent-import-limits-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let path = root.join("CLAUDE.md");
     let text = "@cycle.md @cycle.md @oversize.md @missing.md @1.md";

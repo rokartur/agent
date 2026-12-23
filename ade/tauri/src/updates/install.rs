@@ -199,7 +199,10 @@ Start-Process -FilePath (Join-Path $app $env:ADE_UPDATE_EXE)
     if let Some((incoming, aside)) = pending_swap {
         command.env("ADE_UPDATE_INCOMING", incoming).env("ADE_UPDATE_ASIDE", aside);
     }
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0008 | 0x0000_0200);
+    // Not DETACHED_PROCESS: without a console Windows PowerShell exits with 0 and runs nothing.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     Ok(command)
 }
 

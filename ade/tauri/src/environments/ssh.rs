@@ -4,6 +4,8 @@
 //!
 //! Every run forbids forwarding and local commands, whatever `~/.ssh/config` says, so a route opens no tunnel. Host
 //! key checking is `ask`, never weaker: an unknown key is a question in the window and a changed key ends the run.
+//! Connection sharing is the user's own: a live `ControlMaster` from `~/.ssh/config` is used, so a host that asks for
+//! a second factor asks once, in the user's terminal.
 //! The script goes to the host's `sh` on stdin, so the user's login shell there, fish or another, never parses it.
 
 use std::path::{Path, PathBuf};
@@ -147,6 +149,8 @@ pub fn arguments(home: &Path, own: Option<&Path>, target: &str, asks: bool) -> V
         "ForwardAgent=no",
         "ForwardX11=no",
         "PermitLocalCommand=no",
+        // An alias's own command would take the place of the script.
+        "RemoteCommand=none",
         "RequestTTY=no",
         "ConnectTimeout=10",
         "ServerAliveInterval=5",
@@ -167,8 +171,9 @@ pub fn command(home: &Path, target: &str, asks: bool) -> Result<Command, String>
     Ok(command)
 }
 
-/// A preview is an explicit, separate action. No shell, configured forwards, interactive authentication or
-/// connection sharing. OpenSSH's stdio mode connects only to the loopback port selected by the owner.
+/// A preview is an explicit, separate action: no shell, configured forwards or interactive authentication. OpenSSH's
+/// stdio mode connects only to the loopback port selected by the owner. It goes over the user's live `ControlMaster`
+/// when there is one, the only way to a host that wants a password or a code, and never becomes one itself.
 pub(crate) fn preview(home: &Path, target: &str, port: u16) -> Result<Command, String> {
     valid_target(target)?;
     let mut command = attach::isolated("ssh");
@@ -176,11 +181,12 @@ pub(crate) fn preview(home: &Path, target: &str, port: u16) -> Result<Command, S
     for option in [
         "BatchMode=yes",
         "StrictHostKeyChecking=yes",
-        "ControlPath=none",
+        "ControlMaster=no",
         "ClearAllForwardings=yes",
         "ForwardAgent=no",
         "ForwardX11=no",
         "PermitLocalCommand=no",
+        "RemoteCommand=none",
         "ConnectTimeout=10",
         "ServerAliveInterval=10",
         "ServerAliveCountMax=2",
@@ -205,6 +211,32 @@ pub fn failure(target: &str, reason: &str) -> String {
     format!("ssh to {target} failed: {reason}. {advice}")
 }
 
+/// Why a preview got nothing from `port` on `target`, from what its `ssh` wrote.
+pub(crate) fn preview_failure(target: &str, port: u16, said: &str) -> String {
+    let reason = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("it wrote no reason");
+    // Over a shared connection ssh gives the second, shorter reason.
+    if said.contains("open failed") || said.contains("Session open refused by peer") {
+        return format!("Nothing answers on port {port} of {target}. Start the server there, then reload.");
+    }
+    if said.contains("Permission denied") {
+        return format!(
+            "ssh to {target} failed: {reason}. A forwarded port cannot ask for a password or a code. Add your key to the host, or set ControlMaster and ControlPath for it in ~/.ssh/config, sign in with `ssh {target}` in a terminal and keep it open, then reload."
+        );
+    }
+    failure(target, reason)
+}
+
+/// The systems `site/install.sh` has a release for. Both scripts ask it, so a check says what the setup would refuse.
+const PLATFORM: &str = r#"supported() {
+  os=$(uname -s 2>/dev/null)
+  arch=$(uname -m 2>/dev/null)
+  case "$os:$arch" in
+    Linux:x86_64|Linux:aarch64|Linux:arm64|Darwin:arm64|Darwin:aarch64|Darwin:x86_64) ;;
+    *) return 1 ;;
+  esac
+}
+"#;
+
 /// Finds agent as a login shell does, since a non-interactive `ssh` command gets a short PATH, then where the
 /// installer puts it.
 const FIND: &str = r#"find_agent() {
@@ -217,10 +249,11 @@ const FIND: &str = r#"find_agent() {
 /// Reads what the host is and runs; changes nothing there.
 pub fn check_script() -> String {
     format!(
-        r#"{FIND}main() {{
+        r#"{FIND}{PLATFORM}main() {{
   say() {{ printf '{FACT}%s=%s\n' "$1" "$2"; }}
-  say os "$(uname -s 2>/dev/null)"
-  say arch "$(uname -m 2>/dev/null)"
+  supported || say unsupported yes
+  say os "$os"
+  say arch "$arch"
   find_agent
   if [ -x "$bin" ]; then
     say agent "$("$bin" --version 2>/dev/null | head -n 1)"
@@ -248,13 +281,11 @@ main </dev/null
 /// `agent service`, then installs the listener from the login shell, whose PATH the sessions there get.
 pub fn install_script() -> String {
     format!(
-        r#"{FIND}main() {{
-  os=$(uname -s 2>/dev/null)
-  arch=$(uname -m 2>/dev/null)
-  case "$os:$arch" in
-    Linux:x86_64|Linux:aarch64|Linux:arm64|Darwin:arm64|Darwin:aarch64|Darwin:x86_64) ;;
-    *) echo "Unsupported Agent host ($os $arch). Choose macOS or Linux on arm64 or x86_64. Nothing was downloaded." >&2; exit 1 ;;
-  esac
+        r#"{FIND}{PLATFORM}main() {{
+  if ! supported; then
+    echo "Unsupported Agent host ($os $arch). Choose macOS or Linux on arm64 or x86_64. Nothing was downloaded." >&2
+    exit 1
+  fi
   find_agent
   if [ ! -x "$bin" ]; then
     echo "Installing agent..."
@@ -353,7 +384,7 @@ mod tests {
         let home = Path::new("/home/me");
         let args = arguments(home, Some(Path::new("/home/me/.ssh")), "me@box", true);
         let options: Vec<&str> = args.iter().map(String::as_str).collect();
-        for needed in ["StrictHostKeyChecking=ask", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "BatchMode=no"] {
+        for needed in ["StrictHostKeyChecking=ask", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "RemoteCommand=none", "BatchMode=no"] {
             assert!(options.contains(&needed), "{needed}");
         }
         assert_eq!(&options[options.len() - 3..], ["--", "me@box", "sh"]);
@@ -363,6 +394,21 @@ mod tests {
             assert!(!joined.contains(forbidden), "{forbidden}");
         }
         assert!(arguments(home, None, "box", false).contains(&"BatchMode=yes".to_string()));
+        // A live master of the user's own carries both kinds of run; neither turns that off.
+        assert!(!joined.contains("Control"));
+        let preview = format!("{:?}", preview(home, "box", 6789).unwrap());
+        assert!(preview.contains("ControlMaster=no") && !preview.contains("ControlPath") && preview.contains("BatchMode=yes"), "{preview}");
+    }
+
+    #[test]
+    fn a_preview_that_got_nothing_says_what_to_do_about_it() {
+        let closed = preview_failure("box", 6789, "channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\n");
+        assert_eq!(closed, "Nothing answers on port 6789 of box. Start the server there, then reload.");
+        assert_eq!(preview_failure("box", 6789, "Stdio forwarding request failed: Session open refused by peer\r\n"), closed);
+        let refused = preview_failure("me@box", 6789, "Authorized use only.\nme@box: Permission denied (password,keyboard-interactive).\n\n");
+        assert!(refused.contains("Permission denied (password,keyboard-interactive).") && refused.contains("`ssh me@box`") && refused.contains("ControlMaster"), "{refused}");
+        assert!(preview_failure("box", 1, "Host key verification failed.\n").contains("ssh-keygen -R"));
+        assert!(preview_failure("box", 1, "").contains("it wrote no reason"));
     }
 
     #[test]
@@ -429,6 +475,22 @@ mod tests {
             assert!(!out.status.success());
             assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("Unsupported Agent host ({os} {arch})")));
             assert!(!home.join("download").exists());
+            let check = |os: &str, arch: &str| {
+                let out = std::process::Command::new("/bin/sh")
+                    .args(["-c", &check_script()])
+                    .env_clear()
+                    .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+                    .env("HOME", &home)
+                    .env("SHELL", "/bin/false")
+                    .env("OS_TEST", os)
+                    .env("ARCH_TEST", arch)
+                    .output()
+                    .unwrap();
+                facts(&String::from_utf8_lossy(&out.stdout))
+            };
+            let found = check(os, arch);
+            assert_eq!((found["os"].as_str(), found["arch"].as_str(), found["unsupported"].as_str()), (os, arch, "yes"));
+            assert!(!check("Linux", "aarch64").contains_key("unsupported"));
         }
         std::fs::remove_dir_all(home).unwrap();
     }

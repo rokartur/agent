@@ -767,7 +767,9 @@ mod tests {
         std::fs::create_dir_all(dir(&home)).unwrap();
         let ready = home.join("ready");
         let mut server = crate::process::command("sh").args(["-c", "trap '' TERM; : > \"$0\"; while :; do sleep 0.1; done"]).arg(&ready).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !ready.exists() {
+            assert!(Instant::now() < deadline, "sh did not start");
             std::thread::sleep(Duration::from_millis(10));
         }
         let _listener = local_socket::bind(&socket(&home, server.id())).unwrap();
@@ -809,7 +811,7 @@ mod tests {
 
     #[test]
     fn stopping_a_server_whose_socket_is_a_leftover_signals_nothing() {
-        let home = std::env::temp_dir().join(format!("agent-serve-stop-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("agent-serve-leftover-{}", std::process::id()));
         std::fs::create_dir_all(dir(&home)).unwrap();
         // This test's own pid stands for a pid reused by an unrelated program: a signal would end the test run.
         let pid = std::process::id();

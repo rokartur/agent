@@ -295,8 +295,13 @@ export async function confirmPlan(app: Page, title: string, button = "Continue")
   return effects;
 }
 
-/** Answers what `ssh` asks in the job's dialog until the job ends; resolves with its last line. */
-export async function finishJob(app: Page, title: string, answer: { trust?: boolean; secret?: string } = {}) {
+/** Answers what `ssh` asks in the job's dialog until the job ends; resolves with its last line. `secret` as a function
+ *  gets each question's words and declines it with null. */
+export async function finishJob(
+  app: Page,
+  title: string,
+  answer: { trust?: boolean; secret?: string | ((question: string) => string | null) } = {},
+) {
   const dialog = app.getByRole("dialog", { name: title });
   const done = dialog.getByRole("button", { name: "Done", exact: true });
   const trust = dialog.getByRole("button", { name: "Trust this host" });
@@ -311,11 +316,25 @@ export async function finishJob(app: Page, title: string, answer: { trust?: bool
       await (answer.trust === false ? decline : trust).click();
       await expect(trust).toBeHidden();
     } else {
-      asked.push("secret");
       expect(await secret.getAttribute("type")).toBe("password");
-      await secret.fill(answer.secret ?? "");
-      await dialog.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(secret).toBeHidden();
+      await expect(secret).toHaveValue("");
+      let reply: string | null = null;
+      if (typeof answer.secret === "function") {
+        const question = (await dialog.locator("label").innerText()).trim();
+        asked.push(question);
+        reply = answer.secret(question);
+      } else {
+        asked.push("secret");
+        reply = answer.secret ?? "";
+      }
+      const field = await secret.elementHandle();
+      if (reply === null) await decline.click();
+      else {
+        await secret.fill(reply);
+        await dialog.getByRole("button", { name: "Send", exact: true }).click();
+      }
+      // The next question may be there before this one was seen to go.
+      await expect.poll(() => field!.evaluate((node) => node.isConnected)).toBe(false);
     }
   }
   const ok = (await dialog.getByRole("alert").count()) === 0;

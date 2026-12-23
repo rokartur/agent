@@ -19,6 +19,7 @@ mod file_preview;
 mod files;
 mod folder_dialog;
 mod forge;
+mod host_cli;
 mod ipc;
 mod keybindings;
 mod linked_hosts;
@@ -148,6 +149,10 @@ fn main() {
     #[cfg(target_os = "macos")]
     ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if let Some(code) = environments::askpass_helper(&args) {
+        std::process::exit(code);
+    }
     // A bare word such as `theme` is a command, not a flag, a link or a file.
     #[cfg(windows)]
     if args.get(1).is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_lowercase())) {
@@ -180,7 +185,9 @@ fn main() {
     if let Some(code) = linked_hosts::acp_bridge::cli(&args) {
         std::process::exit(code);
     }
-    if let Some(code) = desktop::auth_cli(&args).or_else(|| desktop::link_cli(&args)).or_else(|| desktop::workflow_cli(&args)).or_else(|| linked_hosts::name::cli(&args)) {
+    if let Some(code) =
+        desktop::auth_cli(&args).or_else(|| desktop::link_cli(&args)).or_else(|| desktop::workflow_cli(&args)).or_else(|| linked_hosts::name::cli(&args)).or_else(|| host_cli::cli(&args))
+    {
         std::process::exit(code);
     }
     if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {

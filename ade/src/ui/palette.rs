@@ -133,12 +133,17 @@ impl Palette {
             return;
         }
         let cwd = self.cwd.clone();
-        let sessions = (self.kind == Kind::Sessions).then(|| self.store.borrow().root.clone());
+        let sessions = (self.kind == Kind::Sessions).then(|| {
+            let store = self.store.borrow();
+            (store.root.clone(), ade_core::cli_journal::all(&store.sessions()))
+        });
         self._search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEARCH_DELAY).await;
             let found = match sessions {
                 _ if query.trim().is_empty() => Ok(Vec::new()),
-                Some(root) => Ok(cx.background_spawn(async move { crate::store::search_sessions(&root, &query) }).await.into_iter().map(|(id, text)| Found { path: id, line: 0, text }).collect()),
+                Some((root, journals)) => {
+                    Ok(cx.background_spawn(async move { crate::store::search_sessions(&root, &journals, &query) }).await.into_iter().map(|(id, text)| Found { path: id, line: 0, text }).collect())
+                }
                 None => cx.background_spawn(async move { grep(&cwd, &query) }).await,
             };
             let _ = this.update(cx, |this, cx| {

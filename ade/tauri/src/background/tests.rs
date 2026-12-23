@@ -129,6 +129,8 @@ fn cut_off(resume: bool) -> (tempfile::TempDir, Store) {
     store.save_session(SessionMeta { archived: true, ..old }).unwrap();
     let served = working(&mut store, home.path(), "served", Vec::new());
     store.save_session(SessionMeta { command: vec!["agent".into(), "serve".into()], ..served }).unwrap();
+    let far = working(&mut store, home.path(), "far", Vec::new());
+    store.save_session(SessionMeta { command: ["agent", "serve", "--on", "box"].map(String::from).into(), ..far }).unwrap();
     let idle = working(&mut store, home.path(), "idle", vec![user("later"), Event::TurnStart]);
     store.save_session(SessionMeta { working: false, ..idle }).unwrap();
     (home, store)
@@ -148,16 +150,17 @@ fn flag(store: &Store, id: &str) -> bool {
 fn a_start_resumes_nothing_unless_asked_and_settles_what_a_quit_cut_off() {
     // Off, as it is unless the user turns it on: nothing resumes, and nothing local reads as working after the start.
     let (_home, mut store) = cut_off(false);
-    let (resumed, report) = plan(&mut store);
+    let (resumed, running, report) = plan(&mut store);
     assert!(resumed.is_empty() && report.resumed.is_empty());
+    assert_eq!(running, ["served"], "the app attaches to what runs on this computer, and reaches for no other one");
     assert_eq!(
         reasons(&report),
         [("asks".to_string(), resume::Skip::Disabled), ("cut".to_string(), resume::Skip::Disabled), ("done".to_string(), resume::Skip::Disabled), ("old".to_string(), resume::Skip::Archived)]
     );
     assert!(!flag(&store, "cut") && !flag(&store, "asks") && !flag(&store, "done") && !flag(&store, "old") && !flag(&store, "idle"));
-    assert!(flag(&store, "served"), "a session server's session is the server's to mark");
+    assert!(flag(&store, "served") && flag(&store, "far"), "a session server's session is the server's to mark");
     // Planned again, nothing is left to decide: each session is judged once.
-    let (resumed, report) = plan(&mut store);
+    let (resumed, _, report) = plan(&mut store);
     assert!(resumed.is_empty() && report.skipped.is_empty());
 }
 
@@ -165,7 +168,7 @@ fn a_start_resumes_nothing_unless_asked_and_settles_what_a_quit_cut_off() {
 fn a_start_resumes_only_the_cut_off_turn_and_at_most_once() {
     // On: only the turn a quit cut off resumes; the one that waits on a person, the finished and the archived do not.
     let (_home, mut store) = cut_off(true);
-    let (resumed, report) = plan(&mut store);
+    let (resumed, _, report) = plan(&mut store);
     assert_eq!(resumed, ["cut"]);
     assert_eq!(report.resumed, [resume::Entry { session: "cut".into(), title: "Title of cut".into() }]);
     assert_eq!(reasons(&report), [("asks".to_string(), resume::Skip::Approval), ("done".to_string(), resume::Skip::Finished), ("old".to_string(), resume::Skip::Archived)]);
@@ -187,7 +190,7 @@ fn three_recoveries_cut_off_in_the_store_stop_the_fourth() {
         events.extend([end("aborted"), user(resume::PROMPT), Event::TurnStart]);
     }
     working(&mut store, home.path(), "loops", events);
-    let (resumed, report) = plan(&mut store);
+    let (resumed, _, report) = plan(&mut store);
     assert!(resumed.is_empty());
     assert_eq!(report.skipped, [resume::Skipped { session: "loops".into(), title: "Title of loops".into(), reason: resume::Skip::CrashLoop }]);
     assert!(!store.session("loops").unwrap().working);

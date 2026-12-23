@@ -2,7 +2,6 @@
 //! signs client registrations, and the owner's webhook switch with the origins it lists. Everything else lives in
 //! memory and ends with the app: sign-ins that wait, authorization codes, the feeds and the subscriptions.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -17,8 +16,6 @@ use super::webhooks::{Hooks, Transport};
 use super::{events, oauth, tools, webhooks};
 
 pub const FILE: &str = "external-mcp.json";
-/// Sessions a client launched under its own request id, kept to find them again.
-const LAUNCHES_KEPT: usize = 256;
 
 type Read = Box<dyn Fn(&Path) -> Result<Option<Value>, String> + Send + Sync>;
 type Write = Box<dyn Fn(&Path, &Value) -> Result<(), String> + Send + Sync>;
@@ -128,6 +125,8 @@ pub struct ToolView {
     pub title: String,
     /// The scope a client needs to see and call it.
     pub scope: String,
+    /// It changes this computer's projects or Agent's defaults, so only an app with full access gets it.
+    pub full: bool,
     pub read_only: bool,
     /// Client access lets an outside app call every method it needs. A tool without one is offered to no client.
     pub offered: bool,
@@ -145,6 +144,8 @@ pub struct ExternalMcpView {
     pub tools: Vec<ToolView>,
     /// The scope names an outside app may be given, in the order to offer them. No other is accepted.
     pub scopes: Vec<String>,
+    /// What the owner may choose for an app, the least first.
+    pub levels: Vec<oauth::LevelView>,
     pub events: Vec<String>,
     /// Clients whose milestone feed is open.
     pub feeds: u32,
@@ -167,8 +168,6 @@ pub struct Shared {
     pub(super) flows: oauth::Flows,
     pub(super) feeds: events::Feeds,
     pub(super) hooks: Hooks,
-    /// Client, the client's request id, session.
-    launches: Mutex<VecDeque<(String, String, String)>>,
     pub(super) streams: AtomicU32,
     /// Calls of `agent_thread_wait` that wait now.
     pub(super) waits: AtomicU32,
@@ -200,7 +199,6 @@ impl Shared {
             flows: oauth::Flows::default(),
             feeds: events::Feeds::default(),
             hooks: Hooks::default(),
-            launches: Mutex::default(),
             streams: AtomicU32::new(0),
             waits: AtomicU32::new(0),
             changed: RwLock::new(None),
@@ -365,28 +363,15 @@ impl Shared {
         Ok(())
     }
 
-    /// Remembers the session `client` launched under its own request id.
-    pub(super) fn launched(&self, client: &str, request: &str, session: &str) {
-        let mut launches = self.launches.lock().unwrap();
-        launches.retain(|(owner, known, _)| !(owner == client && known == request));
-        if launches.len() >= LAUNCHES_KEPT {
-            launches.pop_front();
-        }
-        launches.push_back((client.into(), request.into(), session.into()));
-    }
-
-    pub(super) fn launch_of(&self, client: &str, request: &str) -> Option<String> {
-        self.launches.lock().unwrap().iter().find(|(owner, known, _)| owner == client && known == request).map(|(_, _, session)| session.clone())
-    }
-
     /// What Settings shows when client access keeps no method from an outside app.
     #[cfg(test)]
     pub fn view(&self, now: u64) -> ExternalMcpView {
-        self.view_with(now, &|_| true)
+        self.view_with(now, &|_| true, "")
     }
 
-    /// What Settings shows. `offers` says whether client access lets an outside app call a method of its table.
-    pub fn view_with(&self, now: u64, offers: &dyn Fn(&str) -> bool) -> ExternalMcpView {
+    /// What Settings shows. `offers` says whether client access lets an outside app call a method of its table, and
+    /// `max_mode` is the managed policy's limit, empty for none.
+    pub fn view_with(&self, now: u64, offers: &dyn Fn(&str) -> bool, max_mode: &str) -> ExternalMcpView {
         let settings = self.settings.lock().unwrap().webhooks.clone();
         ExternalMcpView {
             problem: self.problem.clone(),
@@ -394,6 +379,7 @@ impl Shared {
             webhooks: WebhooksView { enabled: settings.enabled, origins: settings.origins, subscriptions: self.hooks.views(now), lease_minutes: (webhooks::MAX_TTL_MS / 60_000) as u32 },
             tools: tools::views(offers),
             scopes: oauth::GRANTABLE.iter().map(|scope| scope.name().to_string()).collect(),
+            levels: oauth::levels(max_mode),
             events: events::NAMES.iter().map(|name| name.to_string()).collect(),
             feeds: self.feeds.open(),
             streams: self.streams.load(Ordering::SeqCst),

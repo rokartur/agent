@@ -4,8 +4,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { MINUTE, NOW, access, device, ticket } from "./client-access-fixtures";
-import { OPERATE, OTHER_REQUEST, READ, mcp, pending, subscription, tool } from "./external-mcp-fixtures";
-import { MCP_APPS, accessLevels, reaches, toolGroups, type McpApp, type Reach } from "./external-mcp-model";
+import { LEVELS, OPERATE, OTHER_REQUEST, mcp, pending, subscription, tool } from "./external-mcp-fixtures";
+import { MCP_APPS, reaches, toolGroups, type McpApp, type Reach } from "./external-mcp-model";
 import {
   AccessStep,
   AppStep,
@@ -58,7 +58,6 @@ const app = (id: string): McpApp => {
   if (!found) throw new Error(`no app ${id}`);
   return found;
 };
-const LEVELS = accessLevels(mcp());
 const [READ_LEVEL, OPERATE_LEVEL] = LEVELS as [(typeof LEVELS)[number], (typeof LEVELS)[number]];
 const routed = access({ addresses: [{ origin: ROUTED, https: true }] });
 const reach = (view: ReturnType<typeof access>, origin: string): Reach => {
@@ -133,41 +132,43 @@ describe("which app", () => {
 
 describe("what the app may do", () => {
   const drawn = (level = READ_LEVEL, view = mcp()) =>
-    html(
-      <AccessStep heading="What can Claude do?" levels={accessLevels(view)} level={level} mcp={view} onLevel={noop} />,
-    );
+    html(<AccessStep heading="What can Claude do?" levels={view.levels} level={level} mcp={view} onLevel={noop} />);
 
-  test("both levels are offered with what each does and how many tools it gives", () => {
+  test("the five levels are offered with what each does and how many tools it gives, the least first", () => {
     const shown = text(drawn());
     expect(shown).toContain("What can Claude do?");
-    expect(shown).toContain("Read only Read projects and threads. Cannot start, message or change anything. 3 tools");
-    expect(shown).toContain("Operate tasks Also start, message, stop and file threads");
-    expect(shown).toContain("6 tools");
+    expect(shown).toContain("Read only What Read only lets an app do. 3 tools");
+    expect(shown).toContain("Supervised What Supervised lets an app do. 5 tools");
+    expect(shown).toContain("Full access What Full access lets an app do. 6 tools");
+    const order = ["Read only", "Supervised", "Auto-accept edits", "Auto", "Full access"];
+    expect(buttons(drawn()).map((option, at) => option.label.startsWith(`${order[at]} `))).toEqual(
+      order.map(() => true),
+    );
   });
 
   test("one level is checked, the one given", () => {
     const checked = (markup: string) =>
       buttons(markup)
         .filter((option) => option.attributes.includes('aria-checked="true"'))
-        .map((option) => option.label.split(" ").slice(0, 2).join(" "));
+        .map((option) => option.label.split(" What ")[0]);
     expect(checked(drawn(READ_LEVEL))).toEqual(["Read only"]);
-    expect(checked(drawn(OPERATE_LEVEL))).toEqual(["Operate tasks"]);
+    expect(checked(drawn(OPERATE_LEVEL))).toEqual(["Supervised"]);
   });
 
   test("it says what no level gives, and that a level is fixed at sign-in", () => {
     const shown = text(drawn());
     expect(shown).toContain(
-      "No level lets an app approve an action, change a permission mode, read your files or run a command.",
+      "A thread the app starts keeps the level's permission mode as its limit, and the app acts only on threads within it. No level lets an app approve an action.",
     );
     expect(shown).toContain("to change it, revoke the app and connect it again");
   });
 
   test("a level this computer does not give is not drawn, and one tool is one tool", () => {
-    const narrow = mcp({ scopes: [READ], tools: [tool()] });
+    const narrow = mcp({ levels: [READ_LEVEL], tools: [tool()] });
     const shown = text(drawn(READ_LEVEL, narrow));
     expect(shown).toContain("1 tool ");
     expect(shown).not.toContain("1 tools");
-    expect(shown).not.toContain("Operate tasks");
+    expect(shown).not.toContain("Supervised");
   });
 });
 
@@ -198,7 +199,7 @@ describe("the code that approves a sign-in", () => {
 
   test("no code exists until the owner asks for one", () => {
     const markup = drawn();
-    expect(text(markup)).toBe("Code to approve Operate tasks Get code");
+    expect(text(markup)).toBe("Code to approve Supervised Get code");
     expect(button(markup, "Get code").disabled).toBe(false);
   });
 
@@ -280,7 +281,7 @@ describe("handing the app the address", () => {
     const shown = text(drawn());
     expect(shown).toContain("The app opens a sign-in page of this computer.");
     expect(shown).toContain("Type the code there, or approve the sign-in in Agent, where it shows as waiting.");
-    expect(shown).toContain("Access through Operate tasks expires 30 days after sign-in. You can revoke it sooner.");
+    expect(shown).toContain("Access through Supervised expires 30 days after sign-in. You can revoke it sooner.");
     expect(text(drawn({ idleDays: 1 }))).toContain("expires 1 day after sign-in.");
     expect(text(drawn({ level: READ_LEVEL }))).toContain("Access through Read only expires");
   });
@@ -423,7 +424,7 @@ describe("a sign-in to answer", () => {
 
   test("what the app asked for is shown and not taken: nothing is chosen, and nothing can be approved", () => {
     const markup = drawn();
-    expect(text(markup)).toContain("It asked for Operate tasks · you decide below");
+    expect(text(markup)).toContain("It asked for Read and act on threads · you decide below");
     expect(markup).not.toContain('aria-checked="true"');
     expect(button(markup, "Choose what it may do").disabled).toBe(true);
     expect(button(markup, "Deny").disabled).toBe(false);
@@ -436,7 +437,7 @@ describe("a sign-in to answer", () => {
   test("the owner's choice names the button, and it works once the card has been on screen a moment", () => {
     const read = drawn({ level: READ_LEVEL });
     expect(button(read, "Approve Read only").disabled).toBe(false);
-    expect(button(drawn({ level: OPERATE_LEVEL }), "Approve Operate tasks").disabled).toBe(false);
+    expect(button(drawn({ level: OPERATE_LEVEL }), "Approve Supervised").disabled).toBe(false);
     const early = drawn({ level: READ_LEVEL, armed: false });
     expect(button(early, "Approve Read only").disabled).toBe(true);
     expect(button(early, "Deny").disabled).toBe(false);
@@ -449,7 +450,7 @@ describe("a sign-in to answer", () => {
     const denying = drawn({ level: READ_LEVEL, busy: "deny" });
     expect(button(denying, "Denying…").disabled).toBe(true);
     expect(button(denying, "Approve Read only").disabled).toBe(true);
-    expect(disabledCount(denying)).toBe(4);
+    expect(disabledCount(denying)).toBe(LEVELS.length + 2);
   });
 
   test("a refusal of the answer is said, and the card stays", () => {
@@ -460,11 +461,10 @@ describe("a sign-in to answer", () => {
   });
 
   test("a level this computer does not give cannot be chosen: it is not there", () => {
-    const narrow = accessLevels(mcp({ scopes: [READ] }));
+    const narrow = [READ_LEVEL];
     const markup = drawn({ levels: narrow });
     const options = buttons(markup).filter((found) => found.attributes.includes('role="radio"'));
     expect(options.map((found) => found.label.startsWith("Read only"))).toEqual([true]);
-    expect(text(markup)).toContain("It asked for Read only");
   });
 });
 
