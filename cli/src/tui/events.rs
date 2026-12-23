@@ -361,7 +361,12 @@ impl App {
                 let window = self.context_window();
                 self.push(Item::Lines(context_lines(split, &instructions, window, session, self.last_usage)));
             }
-            Msg::Retracted(point) => self.take_back(point),
+            Msg::Retracted(point) => {
+                self.retracting = false;
+                if let Some(point) = point {
+                    self.take_back(point);
+                }
+            }
             Msg::Rewound { messages, context_tokens, note, entry, scope } => {
                 if scope != RewindScope::Code {
                     self.window_sessions.reset();
@@ -650,7 +655,7 @@ impl App {
         }
         if std::mem::take(&mut self.retract) {
             match &result {
-                Ok(_) => _ = self.commands.send(Command::Retract),
+                Ok(_) => self.retracting = self.commands.send(Command::Retract).is_ok(),
                 // prompt() already dropped a prompt that got no reply; its pasted images went with it.
                 Err(_) => {
                     if let Some(Item::User(text)) = self.entries.iter().rev().map(|entry| &entry.item).find(|item| matches!(item, Item::User(_))) {

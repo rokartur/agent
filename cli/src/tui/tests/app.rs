@@ -1831,6 +1831,28 @@ fn an_empty_paste_asks_only_a_terminal_that_can_answer_and_only_for_the_main_pro
 }
 
 #[test]
+fn an_empty_paste_attaches_nothing_until_the_prompt_that_esc_took_back_is_there() {
+    let (mut app, asked) = silent_paste_app("silent-paste-retract");
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    let point = || RewindPoint { at: 0, text: "go".into(), images: Vec::new() };
+    for (answer, draft) in [(Some(point()), "go"), (None, "")] {
+        app.push(Item::User("go".into()));
+        app.working = Some(Instant::now());
+        press(&mut app, KeyCode::Esc);
+        app.handle(Msg::Done(Ok(String::new())));
+        assert!(sent.try_iter().any(|command| matches!(command, Command::Retract)));
+        paste(&mut app, "");
+        assert!(asked().is_empty(), "the image would take the place of the prompt");
+        app.handle(Msg::Retracted(answer));
+        assert_eq!(app.editor.text(), draft);
+        app.editor.set("");
+        paste(&mut app, "");
+        assert_eq!(asked().len(), 1);
+    }
+}
+
+#[test]
 fn a_panel_a_shell_command_or_a_sent_prompt_cancels_the_pending_clipboard_read() {
     let (mut app, asked) = silent_paste_app("silent-paste-cancel");
     type Cancel = (&'static str, fn(&mut App));

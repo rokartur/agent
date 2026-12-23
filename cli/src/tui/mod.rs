@@ -292,7 +292,8 @@ enum Msg {
     },
     RewindPoints(Vec<RewindPoint>),
     /// The unanswered prompt Esc took back, now gone from the session.
-    Retracted(RewindPoint),
+    /// The answer to every `Command::Retract`; None when the prompt stays in the conversation.
+    Retracted(Option<RewindPoint>),
     /// `entry` is where the rewound prompt sits on screen; None redraws from `messages`.
     Rewound {
         messages: Vec<Value>,
@@ -580,6 +581,8 @@ struct App {
     accepts_follow_ups: bool,
     /// Esc came before any answer, so the turn's end puts the prompt back into the editor.
     retract: bool,
+    /// The turn ended after such an Esc, and the worker has not yet said whether the prompt comes back.
+    retracting: bool,
     recording: Option<voice::Recording>,
     transcribing: Option<Instant>,
     /// Whisper models downloading, by name.
@@ -1052,6 +1055,7 @@ impl App {
             working: None,
             accepts_follow_ups: false,
             retract: false,
+            retracting: false,
             recording: None,
             transcribing: None,
             voice_downloads: HashMap::new(),
