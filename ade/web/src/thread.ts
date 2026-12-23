@@ -751,7 +751,7 @@ export function diffLines(old: string, next: string): [string, string][] {
 /** The diff Agent's CLI answers an edit with, ahead of its notes: rows of a mark, the line's anchor and "│", and " ..."
  * where unchanged lines are left out. Empty for any other text. */
 export function outputDiff(output: string): [string, string][] {
-  const rows = lines(output.split("\n\n")[0]!).map((row) => /^([-+ ])(?:[A-Za-z]{4}│|(?=\.\.\.$))(.*)$/.exec(row));
+  const rows = lines(output.split("\n\n")[0]!).map((row) => /^([-+ ])(?:[A-Za-z]{4}│|(?=\.\.\.$))(.*)$/s.exec(row));
   if (!rows.some((row) => row?.[1] === "+" || row?.[1] === "-")) return [];
   return rows.every((row) => row !== null) ? rows.map((row) => [row[1]!, row[2]!]) : [];
 }

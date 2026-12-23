@@ -386,6 +386,10 @@ test("an edit's output is a diff only when every row has a mark and an anchor", 
     ["+", "three"],
     [" ", "..."],
   ]);
+  expect(outputDiff("-aBcD│a\u2028b\n+eFgH│a\rb")).toEqual([
+    ["-", "a\u2028b"],
+    ["+", "a\rb"],
+  ]);
   for (const other of ["", "- one\n- two", " aBcD│2", "+aBcD│2\nWrote 1 line"]) expect(outputDiff(other)).toEqual([]);
 });
 
