@@ -30,10 +30,8 @@ test("a worktree server opens from the start page, navigates, finds, zooms and t
     try {
       const url = `http://localhost:${server.port}`;
       // BRW-09: the footer and the start page offer the worktree's server, found from its process.
-      if (process.platform !== "win32") {
-        const status = app.page.getByRole("button", { name: "Local servers in this worktree" });
-        await expect(status).toHaveText(`:${server.port}`, { timeout: 15_000 });
-      }
+      const status = app.page.getByRole("button", { name: "Local servers in this worktree" });
+      await expect(status).toHaveText(`:${server.port}`, { timeout: 15_000 });
       const tab = await openBrowser(app.page);
       const card = tab.getByRole("button", { name: new RegExp(`^localhost:${server.port} · `) });
       await expect(card).toBeVisible({ timeout: 15_000 });
