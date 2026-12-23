@@ -370,7 +370,7 @@ export function readSession(home: string, id: string) {
 }
 
 /** Reads a file the app may hold: a lock on Windows, unlike one elsewhere, also refuses other readers for its moment. */
-function readShared(path: string) {
+export function readShared(path: string) {
   for (let attempt = 0; ; attempt++) {
     try {
       return readFileSync(path);
