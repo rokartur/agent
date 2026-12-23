@@ -7,7 +7,7 @@
 | interactive | none | TUI in a session server, `tui::run` | ask in any attached terminal |
 | print | `-p` | the answer on stdout | fail: `Agent.interactive` is false |
 | json | `--json` | suppresses text streaming; prints one JSON summary (`Agent::summary`: `session_id`, `model`, `turns`, `tool_calls`, `usage`, `final_output`, or `{"error"}`) | fail |
-| headless | `--headless` | JSONL: `tool`, `session`, `usage`, `done`, `error` | fail |
+| headless | `--headless` | JSONL: `session`, `tool`, `progress`, `message`, `usage`, `done`, `error` | fail |
 | acp | `agent acp` | JSON-RPC 2.0 lines, `acp.rs` | forwarded to the editor |
 
 `-c` and `-r` resume in every mode, and in the interactive one attach to the session when its server still runs; `--no-session` skips the journal; `--tools` narrows the tool list; `--account` pins an account; `--trust` trusts the project for the run.
