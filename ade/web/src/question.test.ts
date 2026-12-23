@@ -10,6 +10,7 @@ import {
   problem,
   reply,
   restore,
+  summary,
   write,
   type Draft,
   type Question,
@@ -118,6 +119,8 @@ describe("the CLI's AskUserQuestion form", () => {
       action: "accept",
       content: { q0: "B", q1: ["X", "Y"], q1_typed: "Z", q2_typed: "mine" },
     });
+    // The review shows the same answers in words.
+    expect(questions.map((question) => summary(question, drafts[question.id]!))).toEqual(["B", "X, Y, Z", "mine", ""]);
   });
 
   test("every question can be skipped, and nothing answered is an accept of no content, which the CLI reads as declined", () => {
@@ -214,6 +217,7 @@ describe("Codex's questions, as ade-core folds them", () => {
       action: "accept",
       content: { token: " s3cret value ", pin_typed: "0042" },
     });
+    expect(questions.map((question) => summary(question, drafts[question.id]!))).toEqual(["", "Hidden", "Hidden"]);
     const short = { ...questions[1], minLength: 40 };
     expect(problem(short, drafts.token)).toBe("Use at least 40 characters.");
   });

@@ -24,7 +24,6 @@ import { answerFilePolicy, type AnswerFilePolicy } from "./question-files";
 import { AnswerFileButton, AnswerFiles, answerDropTarget, useQuestionUploads } from "./question-uploads";
 import {
   answerFailure,
-  answered,
   ask,
   CANCEL,
   DECLINE,
@@ -34,6 +33,7 @@ import {
   problem,
   reply,
   restore,
+  summary,
   write,
   type Asked,
   type Draft,
@@ -97,6 +97,10 @@ const ADVANCE_MS = 200;
 /** A secret question's draft holds this in place of what was typed, which stays in a ref. */
 const TYPED = "•";
 
+/** An option of a question, and of the review after the last one. */
+const OPTION = "flex w-full items-start gap-2.5 rounded-md py-1.5 ps-1.5 text-start transition-colors";
+const mac = () => /mac/i.test(navigator.platform);
+
 /** `text-danger` is 4.3:1 on the answer card's tint in the light theme; a little of the foreground clears 4.5:1 in
  * both themes. */
 const DANGER = "text-[color-mix(in_srgb,var(--danger)_85%,var(--foreground))]";
@@ -139,6 +143,7 @@ function Form({
   const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const timer = useRef<number | null>(null);
   const sending = useRef(false);
   const edited = useRef(false);
@@ -149,6 +154,8 @@ function Form({
   const panelId = useId();
 
   const question = questions[index] as Question | undefined;
+  /** Several questions end in a review of the answers, as in the CLI: it is sent or cancelled from there. */
+  const reviewing = questions.length > 1 && index === questions.length;
   const busy = status !== "open";
   const draftOf = (asked: Question) => drafts[asked.id] ?? emptyDraft(asked);
   /** A question's draft with what was really typed, for checks and for sending. */
@@ -235,13 +242,17 @@ function Form({
     setFollowing(false);
     const active = document.activeElement;
     focusNext.current = options.current?.contains(active) ? "options" : field.current === active ? "field" : null;
+    // The review takes Enter wherever the last answer was given from, short of a field outside the form.
+    if (to === questions.length && (active === document.body || root.current?.contains(active)))
+      focusNext.current = "options";
     edited.current = true;
     setCollapsed(false);
     setIndex(to);
   };
 
-  /** Moves past the shown question, or sends the form from its last one. A problem stays on its question. */
-  const advance = (keyboard = false) => {
+  /** Moves to the next question, or from the last of several to the review; `submit`, and a single question, send the
+   * form. A problem stays on its question. */
+  const advance = (submit = false) => {
     if (sending.current || incomplete) return;
     clearTimer();
     const { index, drafts } = latest.current;
@@ -256,16 +267,7 @@ function Form({
       focusNext.current = "field";
       return true;
     };
-    if (keyboard) {
-      if (stuck(index)) return;
-      for (let step = 1; step < questions.length; step++) {
-        const next = (index + step) % questions.length;
-        if (!answered(questions[next], at(questions[next]))) {
-          show(next);
-          return;
-        }
-      }
-    } else if (index < questions.length - 1) {
+    if (!submit && questions.length > 1 && index < questions.length) {
       if (!stuck(index)) show(index + 1);
       return;
     }
@@ -278,6 +280,12 @@ function Form({
     send(reply(questions, drawn), "Your answer was not sent.");
   };
 
+  /** What the review offers, in the CLI's order and words. */
+  const decide = (row: number) => {
+    if (row === 0) advance(true);
+    else send(CANCEL, "The question was not dismissed.");
+  };
+
   const change = (asked: Question, next: Draft) => {
     edited.current = true;
     setDrafts((drafts) => ({ ...drafts, [asked.id]: next }));
@@ -285,7 +293,7 @@ function Form({
     setFailure("");
   };
 
-  const choose = (asked: Question, value: string, keyboard = false) => {
+  const choose = (asked: Question, value: string) => {
     if (sending.current) return;
     const before = draftOf(asked);
     let next = pick(asked, before, value);
@@ -303,7 +311,7 @@ function Form({
     // The pick shows before the form moves on. The move reads the drafts of the render that follows this one.
     timer.current = window.setTimeout(() => {
       timer.current = null;
-      flushSync(() => advance(keyboard));
+      flushSync(() => advance());
     }, ADVANCE_MS);
   };
 
@@ -321,11 +329,14 @@ function Form({
     if (from === null) return;
     const pressed = options.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     const first = options.current?.querySelector<HTMLElement>("button");
-    const to = from === "options" ? (pressed ?? first ?? field.current) : field.current;
+    const to = from === "options" || reviewing ? (pressed ?? first ?? field.current) : field.current;
     (to ?? heading.current)?.focus();
-  }, [index, error]);
+  }, [index, error, reviewing]);
 
-  const shortcuts = question && answerable && !busy && !collapsed ? Math.min(question.choices.length, 9) : 0;
+  const rows = reviewing ? 2 : (question?.choices.length ?? 0);
+  const shortcuts = answerable && !busy && !collapsed ? Math.min(rows, 9) : 0;
+  /** The digit after the last option is the answer of the user's own, as in the CLI. */
+  const digits = shortcuts > 0 && question?.typed ? Math.min(shortcuts + 1, 9) : shortcuts;
   const inAnswerBox = useSyncExternalStore(
     subscribeToFocus,
     () => isAnswerBox(root.current, document.activeElement),
@@ -333,11 +344,13 @@ function Form({
   );
   const pressDigit = useRef<(digit: number) => void>(() => {});
   pressDigit.current = (digit) => {
+    if (reviewing) return decide(digit - 1);
     const choice = question?.choices[digit - 1];
     if (question && choice) choose(question, choice.value);
+    else field.current?.focus();
   };
   useEffect(() => {
-    if (shortcuts === 0) return;
+    if (digits === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const target = event.target instanceof Element ? event.target : null;
@@ -351,51 +364,73 @@ function Form({
         if (target?.closest(POPUPS) || !ownsKeys(root.current, target)) return;
         digit = Number.parseInt(event.key, 10);
       }
-      if (Number.isNaN(digit) || digit < 1 || digit > shortcuts) return;
+      if (Number.isNaN(digit) || digit < 1 || digit > digits) return;
       event.preventDefault();
       // A held key picks once.
       if (!event.repeat) pressDigit.current(digit);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [shortcuts]);
+  }, [digits]);
+  // A question taller than its box is read with the page keys from anywhere in the form, and with nothing focused.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const down = event.key === "PageDown";
+      if ((!down && event.key !== "PageUp") || event.defaultPrevented || event.isComposing) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const [form, box, target] = [root.current, viewport.current, event.target as Element | null];
+      if (!form || !box || box.scrollHeight <= box.clientHeight) return;
+      if (target === document.body ? !ownsKeys(form, target) : !form.contains(target)) return;
+      event.preventDefault();
+      box.scrollBy({ top: (down ? 1 : -1) * box.clientHeight * 0.875 });
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const onFieldKey = (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const mod = event.metaKey || event.ctrlKey;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const line = event.currentTarget instanceof HTMLTextAreaElement;
+    const breaks = event.key === "Enter" ? event.altKey : event.ctrlKey && event.key.toLowerCase() === "j";
+    if (breaks && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      // Typed through the browser, so undo takes it back and the field reports it.
+      if (line) document.execCommand("insertText", false, "\n");
+      return;
+    }
+    if (event.key !== "Enter") return;
+    const mod = event.metaKey || event.ctrlKey;
     if (event.shiftKey || event.altKey || (line && !enterSends && !mod)) return;
     event.preventDefault();
-    if (!event.repeat && question && !missing(question, full(question))) {
-      advance(true);
-    }
+    if (!event.repeat && question && !missing(question, full(question))) advance();
+  };
+
+  /** Moves the focus by one option; past either end it goes to the answer of the user's own. */
+  const step = (from: Element, by: 1 | -1) => {
+    const all = [...(options.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+    (all[all.indexOf(from as HTMLElement) + by] ?? field.current)?.focus();
   };
 
   const onOptionKey = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const press = event.key === "Enter" || event.key === " ";
     // A held Enter or Space would answer the next question with the option that lands under the focus.
-    if (event.repeat && (event.key === "Enter" || event.key === " ")) return event.preventDefault();
-    if (event.key === "Enter" && question?.kind === "multi") {
-      event.preventDefault();
-      if (!blocked && answered(question, full(question))) {
-        advance(true);
+    if (press && event.repeat) return event.preventDefault();
+    if (press) {
+      // Shows an option that was scrolled away first, so nobody picks one they do not see.
+      const [box, row] = [viewport.current?.getBoundingClientRect(), event.currentTarget.getBoundingClientRect()];
+      const line = row.top + Math.min(row.height, 32) / 2;
+      if (box && (line < box.top || line > box.bottom)) {
+        event.preventDefault();
+        event.currentTarget.scrollIntoView({ block: "nearest" });
       }
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const all = [...(options.current?.querySelectorAll<HTMLElement>("button") ?? [])];
-    const to = all[all.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)];
-    if (!to) {
-      if (event.key === "ArrowDown" && field.current) {
-        event.preventDefault();
-        field.current.focus();
-      }
-      return;
-    }
     event.preventDefault();
-    to.focus();
+    step(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
   };
 
-  const header = question?.header ?? (answerable ? "Confirm" : "Question");
+  const header = question?.header ?? (reviewing ? "Review" : answerable ? "Confirm" : "Question");
   const primary = busy
     ? status === "sent"
       ? "Sent"
@@ -437,14 +472,7 @@ function Form({
           if (!event.repeat) send(CANCEL, "The question was not dismissed.");
           return;
         }
-        if (
-          custom &&
-          event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey &&
-          event.key === "v" &&
-          /mac/i.test(navigator.platform)
-        ) {
+        if (custom && event.ctrlKey && !event.altKey && !event.metaKey && event.key === "v" && mac()) {
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
@@ -459,24 +487,61 @@ function Form({
           })().catch(() => setFailure("Could not paste the image. Check clipboard access and try again."));
           return;
         }
-        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (event.metaKey || event.altKey) return;
         const onField = event.target === field.current;
-        if (!onField && !options.current?.contains(event.target as Node)) return;
-        if (onField && field.current?.value) return;
-        if (event.key === "ArrowUp" && onField && options.current) {
-          const rows = options.current.querySelectorAll("button");
-          if (rows.length) {
-            event.preventDefault();
-            rows[rows.length - 1].focus();
-          }
-        } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        const onOption = options.current?.contains(event.target as Node) ?? false;
+        if (!onField && !onOption) return;
+        const move = (to: number) => {
           event.preventDefault();
-          const next = index + (event.key === "ArrowLeft" ? -1 : 1);
-          if (next >= 0 && next < questions.length) show(next);
+          event.stopPropagation();
+          if (to >= 0 && to <= (questions.length > 1 ? questions.length : 0)) show(to);
+        };
+        // The CLI's Ctrl+N and Ctrl+P. Elsewhere than on macOS they are the window's own shortcuts.
+        const letter = event.ctrlKey && mac() && !event.shiftKey ? event.key.toLowerCase() : "";
+        if (event.ctrlKey && letter !== "n" && letter !== "p") return;
+        if (onOption) {
+          if (letter) {
+            event.preventDefault();
+            event.stopPropagation();
+            step(event.target as Element, letter === "n" ? 1 : -1);
+            return;
+          }
+          // Tab goes through the questions from their options; the field and the review leave it to the window, so
+          // the buttons stay in reach. Before the first question Shift+Tab leaves the form.
+          if (event.key === "Tab" && (event.shiftKey ? index > 0 : question && questions.length > 1))
+            return move(index + (event.shiftKey ? -1 : 1));
+          // A character typed on an option starts the answer of the user's own: the focus moves before it lands.
+          const digit = Number.parseInt(event.key, 10);
+          if (event.key.length === 1 && event.key !== " " && !(digit >= 1 && digit <= digits)) {
+            const box = field.current;
+            box?.focus();
+            if (box instanceof HTMLTextAreaElement) box.setSelectionRange(box.value.length, box.value.length);
+            return;
+          }
+        }
+        if (event.shiftKey) return;
+        const box = onField ? field.current : null;
+        if ((event.key === "ArrowUp" || letter === "p") && box) {
+          // Inside typed text the arrow moves by lines, and leaves the field once it has nowhere to go.
+          const all = options.current?.querySelectorAll("button");
+          if (!all?.length) return;
+          const leave = () => all[all.length - 1].focus();
+          if (box.value && box.selectionEnd !== 0) {
+            const at = box.selectionEnd;
+            requestAnimationFrame(() => {
+              if (document.activeElement === box && box.selectionEnd === at) leave();
+            });
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          leave();
+        } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !box?.value) {
+          move(index + (event.key === "ArrowLeft" ? -1 : 1));
         }
       }}
       data-question-form=""
-      data-question={question?.id}
+      data-question={question?.id ?? (reviewing ? "review" : undefined)}
       data-question-editor={editor ? "" : undefined}
       data-custom-answer={custom ? "" : undefined}
       aria-label="Question from the agent"
@@ -512,7 +577,7 @@ function Form({
               </>
             )}
             <span className="flex-1" />
-            {questions.length > 1 && (
+            {questions.length > 1 && !reviewing && (
               <span className="min-w-6 flex-none text-center font-medium text-secondary tabular-nums">
                 {index + 1}/{questions.length}
               </span>
@@ -524,14 +589,19 @@ function Form({
         </div>
         {questions.length > 1 && (
           <span className="sr-only" aria-live="polite">
-            Question {index + 1} of {questions.length}
+            {reviewing ? "Review your answers" : `Question ${index + 1} of ${questions.length}`}
           </span>
         )}
         <div id={panelId} hidden={collapsed}>
           {/* A new question starts at the top, not at the last one's scroll offset. */}
-          <ScrollArea key={question?.id ?? ""} label="Question and its options" maxHeight="min(24rem, 40dvh)">
+          <ScrollArea
+            key={question?.id ?? ""}
+            viewportRef={viewport}
+            label="Question and its options"
+            maxHeight="min(24rem, 40dvh)"
+          >
             <div className="wrap-anywhere ps-[22px] pe-4 pb-1">
-              {context && question?.text !== context && (
+              {context && !reviewing && question?.text !== context && (
                 <div className={cn("pt-0.5", question ? "text-secondary" : "text-foreground/85")}>
                   <Markdown text={context} smooth={false} />
                 </div>
@@ -546,6 +616,54 @@ function Form({
                 >
                   <Markdown text={question.text} smooth={false} />
                 </div>
+              )}
+              {reviewing && (
+                <>
+                  <p ref={heading} id={textId} tabIndex={-1} className="pt-0.5 text-sm text-foreground/85 outline-none">
+                    Review your answers
+                  </p>
+                  <dl className="mt-1.5 flex flex-col gap-1.5 text-sm">
+                    {questions.map((asked, ix) => (
+                      <div key={asked.id}>
+                        <dt dir="auto" className="text-xs text-secondary">
+                          {asked.header}
+                        </dt>
+                        <dd dir="auto" className="whitespace-pre-wrap text-foreground/85">
+                          {[
+                            summary(asked, draftOf(asked)),
+                            ...files.filter((item) => item.question === ix).map((item) => item.file.name),
+                          ]
+                            .filter(Boolean)
+                            .join(", ") || "Not answered"}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div ref={options} role="group" aria-labelledby={textId} className="-ms-1.5 mt-1.5">
+                    {["Submit answers", "Cancel"].map((label, ix) => (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-keyshortcuts={shortcuts ? (inAnswerBox ? `Alt+${ix + 1}` : String(ix + 1)) : undefined}
+                        disabled={busy}
+                        onClick={() => decide(ix)}
+                        onKeyDown={onOptionKey}
+                        className={cn(
+                          OPTION,
+                          "text-foreground/70 hover:bg-surface-muted/60",
+                          busy ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                        )}
+                      >
+                        <span className="min-w-0 flex-1 text-sm font-medium">{label}</span>
+                        <Kbd
+                          className="question-shortcut"
+                          size="sm"
+                          keys={inAnswerBox && shortcuts > 0 ? `alt+${ix + 1}` : String(ix + 1)}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
               {!answerable && (
                 <p role="alert" className="pt-1.5 text-sm text-foreground/85">
@@ -572,10 +690,10 @@ function Form({
                           ix < shortcuts ? (inAnswerBox ? `Alt+${ix + 1}` : String(ix + 1)) : undefined
                         }
                         disabled={busy}
-                        onClick={(event) => choose(question, choice.value, event.detail === 0)}
+                        onClick={() => choose(question, choice.value)}
                         onKeyDown={onOptionKey}
                         className={cn(
-                          "flex w-full items-start gap-2.5 rounded-md py-1.5 ps-1.5 text-start transition-colors",
+                          OPTION,
                           selected ? "text-foreground" : "text-foreground/70 hover:bg-surface-muted/60",
                           busy ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                         )}
@@ -704,14 +822,14 @@ function Form({
               Previous
             </Button>
           )}
-          {answerable && (
+          {answerable && !reviewing && (
             <Button
               size="sm"
               variant="primary"
               aria-label={primary}
               className="question-submit"
               disabled={busy || blocked || incomplete}
-              onClick={() => advance()}
+              onClick={() => advance(last)}
             >
               {primary.startsWith("Submit answer") ? "Submit" : primary}
             </Button>
