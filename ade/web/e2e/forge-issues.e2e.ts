@@ -257,7 +257,7 @@ function checkout(host: Host) {
     env: { PATH: `${bin}${delimiter}${process.env.PATH}` },
     answer,
     calls: () => lines("calls"),
-    sent: () => readFileSync(join(bin, "last-input"), "utf8"),
+    inputs: () => lines("inputs"),
   };
 }
 
@@ -265,7 +265,7 @@ for (const host of HOSTS)
   test(`FORGE-14: ${host.name} issues are browsed, filtered, filed, edited, commented on, closed and linked`, async ({
     launch,
   }) => {
-    const { home, env, answer, calls, sent } = checkout(host);
+    const { home, env, answer, calls, inputs } = checkout(host);
     const app = await launch(home, env);
     const { page } = app;
     try {
@@ -298,7 +298,7 @@ for (const host of HOSTS)
       /** Runs `step` and checks the one write it makes. */
       const writes = async (what: keyof Host["writes"], step: () => Promise<void>, says: RegExp) => {
         const { call, sent: body } = host.writes[what];
-        const before = calls().length;
+        const [before, heard] = [calls().length, inputs().length];
         await step();
         await expect(region.getByRole("status").filter({ hasText: says })).toBeVisible();
         const made = calls().slice(before);
@@ -306,7 +306,10 @@ for (const host of HOSTS)
           made.filter((each) => call.test(each)),
           `${what}: ${made.join("\n")}`,
         ).toHaveLength(1);
-        if (body !== undefined) expect(typeof body === "string" ? sent() : JSON.parse(sent())).toEqual(body);
+        // The list may be read again meanwhile, and `az` takes the body of a read from a file as well.
+        const sent = inputs().slice(heard);
+        if (typeof body === "string") expect(sent).toContain(body);
+        else if (body !== undefined) expect(sent.map((each) => JSON.parse(each))).toContainEqual(body);
       };
 
       await region.getByRole("button", { name: "New issue" }).click();
