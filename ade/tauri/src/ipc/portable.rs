@@ -58,7 +58,7 @@ pub(super) fn prefix(app: &AppHandle, id: &str, before: u64, budget: usize) -> R
     }
     let path = app.state::<Mutex<Store>>().lock().unwrap().session_log(id);
     let records = event::retire(store::try_read_records(&path)?);
-    Ok(event::portable_history(id, records.iter().filter(|row| row.seq < before).map(|row| &row.event), budget))
+    Ok(event::portable_history(id, event::since_fresh(&records).iter().filter(|row| row.seq < before).map(|row| &row.event), budget))
 }
 
 pub(super) fn prepend(blocks: &mut Vec<Value>, history: String) {

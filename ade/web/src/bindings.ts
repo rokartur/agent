@@ -1313,7 +1313,11 @@ hashes?: number[] } |
 /**  Mechanic 5: the records from seq `from` up to this one are retired; the log keeps them. */
 { type: "rewind"; from?: number } | 
 /**  Mechanic 16: the session switched to another agent mid-thread; the next prompt carries the history. */
-{ type: "handoff"; from?: string; to?: string } | 
+{ type: "handoff"; from?: string; to?: string; 
+/**  `/clear`: the same agent starts anew and hears nothing of what came before. */
+fresh?: boolean } | 
+/**  What the MCP App of call `call` tells the agent with every prompt from now on; empty text takes it back. */
+{ type: "app_context"; call?: string; text?: string } | 
 /**  A child session's final reply, in its parent's log. */
 { type: "report"; session?: string; title?: string; text?: string } | 
 /**  A coordinator's task: a crew session runs `prompt` once each task in `after` has reported. */
@@ -1428,7 +1432,11 @@ hashes?: number[] } |
 /**  Mechanic 5: the records from seq `from` up to this one are retired; the log keeps them. */
 { type: "rewind"; from: number } | 
 /**  Mechanic 16: the session switched to another agent mid-thread; the next prompt carries the history. */
-{ type: "handoff"; from: string; to: string } | 
+{ type: "handoff"; from: string; to: string; 
+/**  `/clear`: the same agent starts anew and hears nothing of what came before. */
+fresh?: boolean } | 
+/**  What the MCP App of call `call` tells the agent with every prompt from now on; empty text takes it back. */
+{ type: "app_context"; call: string; text: string } | 
 /**  A child session's final reply, in its parent's log. */
 { type: "report"; session: string; title: string; text: string } | 
 /**  A coordinator's task: a crew session runs `prompt` once each task in `after` has reported. */

@@ -128,7 +128,7 @@ pub fn draft_of(quote: Option<String>) -> Result<String, String> {
 
 /// What a summary asks the source's agent, in GPUI's words. Empty when the conversation holds nothing to summarize.
 pub fn summary_ask(records: &[Record]) -> String {
-    let history = event::history(records.iter().map(|record| &record.event), SUMMARY_BUDGET);
+    let history = event::history(event::since_fresh(records).iter().map(|record| &record.event), SUMMARY_BUDGET);
     if history.is_empty() {
         return String::new();
     }

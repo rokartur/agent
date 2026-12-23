@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { expect, newHome, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
 
@@ -75,7 +75,7 @@ if(method==="mcpServer/resource/read")return answer({contents:[params.uri==="ui:
 if(method==="turn/start"){
  const turnId="t"+(++turn);
  answer({turn:{id:turnId,status:"inProgress"}});
- if(turn===1){
+ if(JSON.stringify(params.input).includes("Show it")){
   const item={type:"mcpToolCall",id:"c1",server:"demo",tool:"show",arguments:{q:1},status:"inProgress",mcpAppResourceUri:"ui://demo/app",mcpAppUi:{resourceUri:"ui://demo/app",preferredModelDisplayMode:"inline"}};
   send({method:"item/started",params:{threadId,turnId,item}});
   send({method:"item/completed",params:{threadId,turnId,item:{...item,status:"completed",error:null,result:{content:[{type:"text",text:"Sunny"}],structuredContent:{degrees:3}}}}});
@@ -230,6 +230,40 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
     expect(calls("mcpServer/resource/read")).toHaveLength(reads);
     await inside.locator("#look").click();
     await expect(inside.locator("#state")).toHaveText(/^(The app's thread is not running\.|\{.*ran look)/);
+
+    // The agent of the new window resumes the thread and still hears what the app told the one before it.
+    const { page } = app;
+    const input = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
+    const send = async (text: string) => {
+      const sent = calls("turn/start").length;
+      await input.fill(text);
+      await input.press("Enter");
+      await expect.poll(() => calls("turn/start").length).toBe(sent + 1);
+      return calls("turn/start").at(-1)!;
+    };
+    const kept = await send("After the restart");
+    expect(calls("thread/resume").at(-1)).toMatchObject({ threadId: "history" });
+    expect(kept.additionalContext).toEqual({ mcp_app_c1: { kind: "untrusted", value: "Row 2 is picked" } });
+    // So does one restarted with the conversation as its first message.
+    const started = calls("thread/start").length;
+    await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+    await invoke(page, "restart_provider", { id: "sample" });
+    const restarted = await send("After another agent");
+    expect(calls("thread/start")).toHaveLength(started + 1);
+    expect(JSON.stringify(restarted.input)).toContain("And now?");
+    expect(restarted.additionalContext).toEqual({ mcp_app_c1: { kind: "untrusted", value: "Row 2 is picked" } });
+
+    // /clear keeps the thread on the page and starts the agent anew, without the conversation and without the note.
+    await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+    await input.fill("/clear");
+    await input.press("Enter");
+    await expect(page.getByText("New session", { exact: true }).last()).toBeVisible();
+    await expect.poll(() => calls("thread/start").length).toBe(started + 2);
+    await expect(page.getByText("After another agent", { exact: true })).toBeVisible();
+    await expect(input).toHaveText("");
+    const cleared = await send("Something new");
+    expect(cleared.additionalContext).toBeUndefined();
+    expect(cleared.input).toEqual([expect.objectContaining({ text: "Something new" })]);
   } finally {
     await app.quit();
   }
@@ -371,6 +405,27 @@ args = ${JSON.stringify([server, log, html])}
     await input.fill("And now?");
     await input.press("Enter");
     await expect.poll(() => JSON.stringify(fake.requests.at(-1)?.input)).toContain("Row 2 is picked");
+
+    // A new process of the agent is told again, and after /clear none is.
+    const heard = async (text: string) => {
+      await input.fill(text);
+      await input.press("Enter");
+      const asked = () => fake.requests.findLast((request) => JSON.stringify(request.input).includes(text));
+      await expect.poll(asked, { timeout: 30_000 }).toBeDefined();
+      await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+      return JSON.stringify(asked()!.input);
+    };
+    await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
+    await invoke(page, "restart_provider", { id: "sample" });
+    const restarted = await heard("After the restart");
+    expect(restarted).toContain("Row 2 is picked");
+    expect(restarted).toContain("And now?");
+    await input.fill("/clear");
+    await input.press("Enter");
+    await expect(page.getByText("New session", { exact: true }).last()).toBeVisible();
+    const cleared = await heard("Something new");
+    expect(cleared).not.toContain("Row 2 is picked");
+    expect(cleared).not.toContain("And now?");
   } finally {
     await app.quit();
     fake.close();

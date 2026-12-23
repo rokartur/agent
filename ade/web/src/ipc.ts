@@ -134,8 +134,9 @@ export const sendPrompt = (id: string, text: string, attachments: string[] = [])
 /** The known agents on `PATH`, for the agent picker. */
 export const agentsOnPath = () => invoke<AgentChoice[]>("agents_on_path");
 
+/** Restarts session `id`'s agent with the conversation so far, or with nothing of it when `fresh`, as /clear does. */
+export const restartProvider = (id: string, fresh = false) => invoke("restart_provider", { id, fresh });
 /** Runs session `id` on `command` from its next start; after a prompt the next one carries the history. */
-export const restartProvider = (id: string) => invoke("restart_provider", { id });
 export const switchAgent = (id: string, command: string[]) => invoke("switch_agent", { id, command });
 
 /** An image attachment of the store as a data URL; null for any other file. */

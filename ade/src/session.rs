@@ -709,7 +709,7 @@ impl Session {
         if self.prompted() {
             let (from, to) = (agents::name(&command_of(&self.meta)).to_string(), agents::name(&command).to_string());
             self.meta.handoff = true;
-            self.push(vec![Event::Handoff { from, to }], cx);
+            self.push(vec![Event::Handoff { from, to, fresh: false }], cx);
         }
         self.meta.command = command;
         self.meta.account = self.agent_settings().account;
@@ -731,7 +731,7 @@ impl Session {
         if self.prompted() {
             let name = |account: &str| if account.is_empty() { "the default account".to_string() } else { account.to_string() };
             self.meta.handoff = true;
-            self.push(vec![Event::Handoff { from: name(&self.meta.account), to: name(&account) }], cx);
+            self.push(vec![Event::Handoff { from: name(&self.meta.account), to: name(&account), fresh: false }], cx);
         }
         self.meta.account = account;
         self.wanted_model = self.config.iter().find(|option| option.category == "model").map(|option| option.current.clone());

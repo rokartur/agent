@@ -650,19 +650,21 @@ pub async fn agents_on_path(store: State<'_, Mutex<Store>>) -> Result<Vec<AgentC
 /// carries over, so the next prompt carries the history (mechanic 16).
 #[tauri::command]
 pub fn switch_agent(app: AppHandle, id: String, command: Vec<String>) -> Result<(), String> {
-    change_agent(app, id, Some(command))
+    change_agent(app, id, Some(command), false)
 }
 
 /// Restart a local ACP or Codex session without asking for native resume.
 #[tauri::command]
-pub fn restart_provider(app: AppHandle, id: String, terminal: Option<String>) -> Result<(), String> {
+pub fn restart_provider(app: AppHandle, id: String, terminal: Option<String>, fresh: Option<bool>) -> Result<(), String> {
     if let Some(action) = terminal {
         return tui::restart(&app, &id, &action);
     }
-    change_agent(app, id, None)
+    change_agent(app, id, None, fresh == Some(true))
 }
 
-fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) -> Result<(), String> {
+/// Ends the session's agent; the next one is `replacement`, or the same agent again. It gets the conversation so far
+/// with the next prompt, unless `fresh`, which is `/clear`: the thread stays and its agent starts with nothing.
+fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>, fresh: bool) -> Result<(), String> {
     let store = app.state::<Mutex<Store>>().inner();
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
@@ -707,7 +709,7 @@ fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) ->
             }
         }
         let (from, to) = (agents::name(&old).to_string(), agents::name(&command).to_string());
-        snapshot.push(Record { seq: next, at: store::now_ms(), event: Event::Handoff { from, to } });
+        snapshot.push(Record { seq: next, at: store::now_ms(), event: Event::Handoff { from, to, fresh } });
         log.append(&snapshot)?;
         log.sync()?;
     }
@@ -717,7 +719,7 @@ fn change_agent(app: AppHandle, id: String, replacement: Option<Vec<String>>) ->
     }
     meta.command = command.clone();
     meta.agent_session.clear();
-    meta.handoff |= prompted;
+    meta.handoff = !fresh && (meta.handoff || prompted);
     crate::bots::account_chosen(&mut meta);
     store.save_session(meta)?;
     sessions.forget(&id);
@@ -3040,6 +3042,9 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
         // An earlier start may have advertised pickers already. Only this adapter's count.
         let before = live.state.lock().unwrap().config_version;
         let adapter = start_agent(live, meta, launch).await?;
+        if let Agent::Codex(codex) = &adapter {
+            codex.restore_app_context(live.state.lock().unwrap().app_notes.clone());
+        }
         let initial = live.starting_mode.lock().unwrap().clone();
         if let Some(mode) = initial {
             // Kiro has no intermediate automatic mode. A provider default must

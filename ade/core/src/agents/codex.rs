@@ -83,8 +83,7 @@ struct State {
     asked: Mutex<HashMap<String, (String, Value)>>,
     /// The tokens of every request of a turn, summed, by turn id.
     tokens: Mutex<HashMap<String, Tokens>>,
-    /// What the MCP Apps in the thread tell the agent, by app; None until one does, as Codex keeps the last set sent.
-    app_notes: Mutex<Option<Map<String, Value>>>,
+    app_notes: Mutex<apps::AppNotes>,
     /// The diffs of each file change item by item id, which its approval shows.
     changes: Mutex<HashMap<String, Vec<Value>>>,
     /// The turn of each running command by item id: Stop terminates the background terminals of its turn's commands.
@@ -223,7 +222,8 @@ async fn open(rpc: Arc<Rpc>, state: Arc<State>, ended: async_channel::Receiver<V
     let _ = events.send(Event::Config { options: integration::options(config_options(&models, &picked), supervised) }).await;
     let feedback =
         crate::event::Command { name: "feedback".into(), description: "Send this thread and Codex logs to OpenAI".into(), hint: "Describe the issue (optional)".into(), wait_for_turn: Some(true) };
-    let _ = events.send(Event::Commands { commands: vec![feedback], transcript: None }).await;
+    let clear = crate::event::Command { name: "clear".into(), description: "Start a fresh session in this thread".into(), wait_for_turn: Some(true), ..Default::default() };
+    let _ = events.send(Event::Commands { commands: vec![clear, feedback], transcript: None }).await;
     if supervised {
         let _ = events.send(Event::Notice { text: "Codex is supervised because your organization does not allow full access.".into() }).await;
     }

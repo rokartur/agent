@@ -282,6 +282,15 @@ test("a late input reaches its call, and the agent's own mode change gets a divi
   expect(shown(rows).slice(1)).toEqual(["divider: Mode: ask"]);
 });
 
+test("/clear puts New session where another handoff names its agents, and an app's note shows nothing", () => {
+  const rows = fold([
+    { type: "app_context", call: "c1", text: "Row 2 is picked" },
+    { type: "handoff", from: "Codex", to: "Codex" },
+    { type: "handoff", from: "Codex", to: "Codex", fresh: true },
+  ]);
+  expect(shown(rows)).toEqual(["divider: Handed off from Codex to Codex", "divider: New session"]);
+});
+
 test("the agent's replay replaces the prompts ADE typed into a TUI", () => {
   const rows = fold([
     { type: "user", text: "typed", attachments: [] },

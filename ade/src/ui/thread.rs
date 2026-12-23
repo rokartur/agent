@@ -502,7 +502,8 @@ impl ThreadView {
                 }
             }
             Event::Rewind { .. } => self.push(Row::Divider { text: "Rewound the conversation".into() }, cx),
-            Event::Handoff { from, to } => self.push(Row::Divider { text: format!("Handed off from {from} to {to}").into() }, cx),
+            Event::Handoff { fresh: true, .. } => self.push(Row::Divider { text: "New session".into() }, cx),
+            Event::Handoff { from, to, .. } => self.push(Row::Divider { text: format!("Handed off from {from} to {to}").into() }, cx),
             Event::Task { name, after, .. } if after.is_empty() => self.push(Row::Divider { text: format!("Task {name}").into() }, cx),
             Event::Task { name, after, .. } => self.push(Row::Divider { text: format!("Task {name}, after {}", after.join(", ")).into() }, cx),
             Event::Decided | Event::Link { .. } => {}
@@ -532,6 +533,7 @@ impl ThreadView {
             | Event::OpenPage { .. }
             | Event::WorkspaceChanged { .. }
             | Event::TransferChanged { .. }
+            | Event::AppContext { .. }
             | Event::PluginStatus { .. } => {}
             Event::Agents { .. } | Event::Commands { .. } | Event::Limits { .. } | Event::Title { .. } | Event::Started { .. } | Event::Wrote { .. } => {}
         }

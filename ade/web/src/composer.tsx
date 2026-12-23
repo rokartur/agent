@@ -1229,6 +1229,14 @@ export function Composer({
         setFeedback(message.trimStart().slice("/feedback".length).trim());
         return;
       }
+      if (!served && agent.includes("app-server") && message.trim() === "/clear") {
+        if (privateSession || busy || attached.length || preparing || cloneReason || queueOf(id).entries.length)
+          throw new Error("Use /clear in an idle, non-private Codex thread without attachments or queued messages.");
+        await restartProvider(id, true);
+        await onAgentSwitched();
+        await warmSession(id);
+        return;
+      }
       if (served && message.startsWith("!")) {
         if (!message.replace(/^!+/, "").trim() && !attached.length) return;
         if (attached.length || explicitShell.current?.trim() !== message.trim())

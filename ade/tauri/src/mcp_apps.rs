@@ -86,12 +86,12 @@ pub async fn mcp_app_read(app: AppHandle, id: String, server: String, uri: Strin
     codex.app_read(&server, &uri).await
 }
 
-/// Replaces what the app of call `call` tells the agent with the next message.
+/// Replaces what the app of call `call` tells the agent with each message from the next one on, until `/clear`.
 #[tauri::command]
 pub async fn mcp_app_context(app: AppHandle, id: String, call: String, text: String) -> Result<(), String> {
     let agent = crate::ipc::running_agent(&app, &id)?;
     let Agent::Codex(codex) = &*agent else { return Err(UNSUPPORTED.into()) };
-    codex.app_context(&call, &text)
+    codex.app_context(&call, &text).await
 }
 
 #[cfg(test)]

@@ -516,6 +516,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "rewind":
       return push({ kind: "divider", text: "Rewound the conversation" });
     case "handoff":
+      if (event.fresh) return push({ kind: "divider", text: "New session" });
       return push({ kind: "divider", text: `Handed off from ${event.from} to ${event.to}` });
     case "task":
       return push({
@@ -559,6 +560,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     }
     case "title":
     case "wrote":
+    case "app_context":
       return;
   }
 }

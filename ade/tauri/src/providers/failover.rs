@@ -141,7 +141,7 @@ fn leave_history(store: &Store, sessions: &crate::ipc::Sessions, meta: &mut Sess
     if prompted {
         let (mut log, stored) = store.open_session(&meta.id)?;
         let seq = stored.last().map_or(0, |record| record.seq + 1);
-        let record = Record { seq, at: store::now_ms(), event: Event::Handoff { from, to } };
+        let record = Record { seq, at: store::now_ms(), event: Event::Handoff { from, to, fresh: false } };
         log.append(std::slice::from_ref(&record))?;
         log.sync()?;
         // The recorder of the agent that starts next continues after it: an open thread learns of it only here.
@@ -479,7 +479,7 @@ mod tests {
         let limits = reached(&[(100.0, 0)]);
         let mut records = vec![record(0, Event::User { text: "one".into(), attachments: vec![] }), record(1, Event::Limits { limits: limits.clone() })];
         assert_eq!(latest_limits(&records), Some((1, NOW + 1, limits.clone())));
-        records.push(record(2, Event::Handoff { from: "work".into(), to: "personal".into() }));
+        records.push(record(2, Event::Handoff { from: "work".into(), to: "personal".into(), fresh: false }));
         assert_eq!(latest_limits(&records), None, "the limit was the work account's");
         records.push(record(3, Event::Limits { limits: limits.clone() }));
         assert_eq!(latest_limits(&records).map(|(seq, _, _)| seq), Some(3));
@@ -570,7 +570,7 @@ mod tests {
             mark_chatgpt(&mut meta, was);
             store.save_session(meta.clone()).unwrap();
             let (mut log, _) = store.open_session(id).unwrap();
-            log.append(&[record(0, user("one")), record(1, Event::Handoff { from: "Claude Code".into(), to: "Codex".into() })]).unwrap();
+            log.append(&[record(0, user("one")), record(1, Event::Handoff { from: "Claude Code".into(), to: "Codex".into(), fresh: false })]).unwrap();
             let moved = follow_codex_login(&mut store, &sessions, meta).unwrap();
             assert_eq!(sessions.records(&store, &moved).unwrap().len(), 2, "{id}: only the agent changed");
             assert!(moved.handoff, "{id}: its history still goes along");

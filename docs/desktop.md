@@ -213,6 +213,10 @@ Agent renders a closed `ui` code block as a report. A row of values stacks when 
 
 A report can also contain Markdown, a timeline, a sparkline or a chart. The first row of a chart names its series. While the block is arriving, you can read the source. If a node is invalid, you can copy the source and read the error below it.
 
+## Use the app of an MCP server in a reply
+
+A tool of a Codex session's MCP server can show an app under its call. The app asks before it runs a tool that changes something, sends a message, opens a link or saves a file. What it tells the agent goes with your next messages, also after the agent or Agent itself restarts. `/clear` in a Codex session ends that: the messages stay above a **New session** line, and Codex starts anew without them and without what the apps said.
+
 ## Check usage
 
 Open **Usage** with Cmd+U on macOS or Ctrl+U on Windows and Linux. Press **C** for cost, **T** for tokens or **L** for limits. In Cost or Tokens, use **[** and **]** to change the period. Choose **Usage access** to allow or stop reading another agent’s local history.
