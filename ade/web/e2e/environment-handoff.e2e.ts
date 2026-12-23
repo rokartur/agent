@@ -553,3 +553,64 @@ test("BAR-50: a manual handoff waits for the current turn and never moves withou
   await expect(replies(page).last()).toContainText("Ready.");
   expect(existsSync(receiptOf(shared, server.session))).toBe(false);
 });
+
+test("TOOL-16: TaskStop ends a session on the other computer and leaves its transcript and worktree there", async ({
+  shared,
+}) => {
+  await withReceiver(shared, async (peer) => {
+    const project = join(peer, "project");
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync("git", ["-c", "user.name=E2E", "-c", "user.email=e2e@example.invalid", ...args], {
+        cwd,
+        env: shared.env,
+        encoding: "utf8",
+      }).trim();
+    mkdirSync(project);
+    git(project, "init", "-q", "-b", "main");
+    git(project, "commit", "-q", "--allow-empty", "-m", "start");
+    const file = join(shared.home, ".agents", "settings.json");
+    const settings = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...settings, serve_tailnet: true, expand_tools: true }));
+    const prompt = "Watch the remote orchard.";
+    let release!: () => void;
+    const wait = new Promise<void>((ready) => (release = ready));
+    shared.model.scriptChild(prompt, { text: "Watching.", wait });
+    try {
+      const { page } = await openSource(shared, { trustProject: true });
+      const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+      const allowUntil = (answer: string) =>
+        expect(async () => {
+          if (await allow.isVisible()) await allow.click();
+          await expect(replies(page).last()).toContainText(answer, { timeout: 500 });
+        }).toPass({ timeout: 20000 });
+      const start = { title: "Orchard", prompt, worktree: "orchard", on: PEER, cwd: project };
+      shared.model.replies.push(
+        { tool: { id: "start", name: "StartSession", input: start } },
+        { text: "It runs over there." },
+      );
+      await submit(page, "Start a session on the other computer.");
+      await allowUntil("It runs over there.");
+      const sockets = () => readdirSync(join(peer, ".agents", "serve")).filter((name) => /^\d+\.sock$/.test(name));
+      expect(sockets()).toHaveLength(1);
+      const sent = JSON.stringify(shared.model.requests.map((request) => request.messages));
+      const session = sent.match(/Started session 127\.0\.0\.1:([0-9a-f]+)/)![1]!;
+      const address = PEER + ":" + session;
+      shared.model.replies.push(
+        { tool: { id: "stop", name: "TaskStop", input: { task_id: address } } },
+        { text: "It ended over there." },
+      );
+      await submit(page, "Stop that session.");
+      await allowUntil("It ended over there.");
+      const state = `Stopped session ${address}. It stays saved on ${PEER}, with its worktree and branch.`;
+      expect(shared.model.received(state)).toBe(true);
+      await expect(chat(page)).toContainText(state);
+      await capture(page, "task-stop-remote");
+      expect(sockets()).toEqual([]);
+      expect(readFileSync(join(peer, ".agents", "sessions", session + ".jsonl"), "utf8")).toContain(prompt);
+      const checkout = join(project, ".agents", "worktrees", "orchard");
+      expect(git(checkout, "branch", "--show-current")).toBe("worktree-orchard");
+    } finally {
+      release();
+    }
+  });
+});
