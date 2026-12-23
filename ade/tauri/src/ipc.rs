@@ -1945,7 +1945,8 @@ impl SessionReply {
                 matches!(task.kind.as_str(), "shell" | "agent" | "job" | "session")
                     && task.id == redact(&task.id)
                     && !task.id.is_empty()
-                    && task.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    // A session on another computer is `<computer>:<id>`.
+                    && task.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || (task.kind == "session" && matches!(b, b':' | b'.')))
             });
         }
         if self.document.as_ref().is_some_and(|doc| redact(&doc.content) != doc.content || redact(&doc.path) != doc.path) {
@@ -2231,11 +2232,11 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     if agents::speaks_codex(&command) {
         launch.codex_mcp_gateways.extend(pull_requests::server(app, live, meta));
     }
-    // Only the ACP adapter on this machine consumes local stdio MCP servers.
     // `agent serve` on this machine runs them for as long as this window stays attached.
     if agents::attaches(&command) && agents::attach::host(&command).is_none() {
         launch.mcp_servers.extend(pull_requests::server(app, live, meta));
     }
+    // Only the ACP adapter on this machine consumes local stdio MCP servers.
     // Never pass a device capability to a remote relay or persist it in settings.
     if !agents::attaches(&command) && !agents::speaks_codex(&command) && !meta.private {
         launch.mcp_servers.extend(crate::visual_mcp::server());
@@ -3416,6 +3417,13 @@ mod tests {
         assert!(workflow.phases[0].steps[0].agent.is_none());
         assert_eq!(workflow.phases[0].steps[1].agent.as_deref(), Some("sa-2"));
         assert!(!serde_json::to_string(&reply).unwrap().contains(token));
+    }
+
+    #[test]
+    fn a_task_keeps_its_place_only_with_an_id_a_command_can_name() {
+        let kept = |kind: &str, id: &str| !serde_json::from_value::<SessionReply>(json!({"tasks":[{"kind":kind,"id":id,"summary":"Pears"}]})).unwrap().redacted().tasks.unwrap().is_empty();
+        assert!(kept("session", "cafe1234") && kept("session", "studio.example:cafe1234") && kept("shell", "sh-2"));
+        assert!(!kept("shell", "studio:sh-2") && !kept("session", "cafe1234 /reload") && !kept("session", "") && !kept("other", "a"));
     }
 
     #[test]
