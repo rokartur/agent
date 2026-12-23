@@ -315,8 +315,9 @@ jobs:
       - run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
           PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
-      # folder-chooser.e2e.ts picks a folder of a WSL distribution. WSL 1 needs no virtual machine, which a runner may
-      # not start. Without the distribution only that test is skipped, which the run's page then says.
+      # folder-chooser.e2e.ts picks a folder of a WSL distribution and environments.e2e.ts sets one up. WSL 1 needs no
+      # virtual machine, which a runner may not start. Without the distribution those tests are skipped, which the run's
+      # page then says.
       - name: WSL distribution for the end to end tests
         id: wsl
         if: runner.os == 'Windows'
@@ -337,7 +338,27 @@ jobs:
           wsl.exe --distribution ade-e2e --exec uname -a
           echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
       - if: steps.wsl.outcome == 'failure'
-        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder, so this run does not prove it."
+        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder (PRJ-01) and environments.e2e.ts skips the WSL distribution (HOST-08), so this run proves neither."
+      # The window adds only a WSL 2 distribution by its button. It needs a virtual machine, which may hang where it
+      # cannot start.
+      - name: WSL 2 distribution for the end to end tests
+        id: wsl2
+        if: runner.os == 'Windows' && steps.wsl.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 6
+        working-directory: .
+        env:
+          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          export WSL_UTF8=1
+          timeout 150 wsl.exe --import ade-e2e-two "$(cygpath -w "$RUNNER_TEMP/ade-e2e-two")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 2
+          timeout 150 wsl.exe --distribution ade-e2e-two --exec uname -a
+          wsl.exe --list --verbose
+          echo ADE_TEST_WSL2=ade-e2e-two >> "$GITHUB_ENV"
+      - if: steps.wsl2.outcome == 'failure'
+        run: echo "::warning title=No WSL 2 distribution::environments.e2e.ts skips Add and check in the WSL tab (HOST-08), so this run does not prove that button."
       - name: End to end tests
         working-directory: ade
         run: |

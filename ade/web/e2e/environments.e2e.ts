@@ -151,14 +151,18 @@ test("the list is two local files: changes are checked, written for the CLI, and
   await quit();
 });
 
-test("HOST-08: a WSL distribution is listed, checked and set up by scripts that run inside it", async ({ launch }) => {
-  const distro = process.env.ADE_TEST_WSL ?? "";
-  test.skip(process.platform !== "win32" || !distro, "needs Windows with a WSL distribution named in ADE_TEST_WSL");
-  test.setTimeout(240_000);
-  const inside = (line: string) =>
-    execFileSync("wsl.exe", ["--distribution", distro, "--exec", "sh", "-c", line], { encoding: "utf8" });
-  // The agent of the distribution is a stand-in, which writes down what it was asked.
-  const stand = `#!/bin/sh
+for (const [variable, title] of [
+  ["ADE_TEST_WSL", "HOST-08: a WSL distribution is listed, checked and set up by scripts that run inside it"],
+  ["ADE_TEST_WSL2", "HOST-08: a WSL 2 distribution is added by its button, checked and set up"],
+] as const)
+  test(title, async ({ launch }) => {
+    const distro = process.env[variable] ?? "";
+    test.skip(process.platform !== "win32" || !distro, `needs Windows with a WSL distribution named in ${variable}`);
+    test.setTimeout(240_000);
+    const inside = (line: string) =>
+      execFileSync("wsl.exe", ["--distribution", distro, "--exec", "sh", "-c", line], { encoding: "utf8" });
+    // The agent of the distribution is a stand-in, which writes down what it was asked.
+    const stand = `#!/bin/sh
 echo "$*" >> "$HOME/agent.calls"
 case "$*" in
   --version) echo "agent 9.9.9" ;;
@@ -167,52 +171,57 @@ case "$*" in
   "service status") echo "Running, pid 7." ;;
 esac
 `;
-  const encoded = Buffer.from(stand).toString("base64");
-  inside(
-    `mkdir -p "$HOME/.local/bin" && echo ${encoded} | base64 -d > "$HOME/.local/bin/agent" && chmod +x "$HOME/.local/bin/agent" && rm -f "$HOME/agent.calls"`,
-  );
-  try {
-    // Someone who set it reads the same list.
-    const { page, quit } = await launch(newHome(), { WSL_UTF8: "1" });
-    await openEnvironments(page);
-    await page.getByRole("button", { name: "Add environment" }).click();
-    const add = page.getByRole("dialog", { name: "Add environment" });
-    await add.getByRole("tab", { name: "WSL" }).click();
-    const entry = add
-      .getByRole("list", { name: "WSL distributions" })
-      .getByRole("listitem")
-      .filter({ hasText: distro });
-    await expect(entry).toContainText(/WSL [12] · (Running|Stopped) · default/, { timeout: 60_000 });
-    const button = entry.getByRole("button", { name: "Add and check" });
-    // The runner's distribution is of WSL 1, which the dialog refuses for want of systemd; a script runs in both.
-    if ((await entry.textContent())!.includes("WSL 1 ")) {
-      await expect(button).toBeDisabled();
-      await expect(button).toHaveAttribute("title", "Tailscale and systemd need WSL 2.");
-      await page.keyboard.press("Escape");
-      await call<View>(page, "environment_add_route", { route: { kind: "wsl", distro }, label: "" });
-      await page.reload();
+    const encoded = Buffer.from(stand).toString("base64");
+    inside(
+      `mkdir -p "$HOME/.local/bin" && echo ${encoded} | base64 -d > "$HOME/.local/bin/agent" && chmod +x "$HOME/.local/bin/agent" && rm -f "$HOME/agent.calls"`,
+    );
+    try {
+      // Someone who set it reads the same list.
+      const { page, quit } = await launch(newHome(), { WSL_UTF8: "1" });
       await openEnvironments(page);
-      await manage(page, distro, "Check");
-    } else await button.click();
-    const checked = await finishJob(page, `Check ${distro}`);
-    expect(checked, checked.output + checked.message).toMatchObject({ ok: true });
-    expect(checked.message).toContain("Linux x86_64; agent 9.9.9; listener: Running, pid 7");
-    const host = (await call<View>(page, "environments_view")).hosts.find((each) => each.id === `wsl:${distro}`);
-    expect(host).toMatchObject({ kind: "wsl", route: { kind: "wsl", distro }, facts: { os: "Linux" } });
+      await page.getByRole("button", { name: "Add environment" }).click();
+      const add = page.getByRole("dialog", { name: "Add environment" });
+      await add.getByRole("tab", { name: "WSL" }).click();
+      const entry = add
+        .getByRole("list", { name: "WSL distributions" })
+        .getByRole("listitem")
+        .filter({ has: page.getByText(distro, { exact: true }) });
+      await expect(entry).toContainText(
+        variable === "ADE_TEST_WSL" ? /WSL [12] · (Running|Stopped) · default/ : /WSL 2 · /,
+        {
+          timeout: 60_000,
+        },
+      );
+      const button = entry.getByRole("button", { name: "Add and check" });
+      // The runner's default distribution is of WSL 1, which the dialog refuses for want of systemd; a script runs in both.
+      if ((await entry.textContent())!.includes("WSL 1 ")) {
+        await expect(button).toBeDisabled();
+        await expect(button).toHaveAttribute("title", "Tailscale and systemd need WSL 2.");
+        await page.keyboard.press("Escape");
+        await call<View>(page, "environment_add_route", { route: { kind: "wsl", distro }, label: "" });
+        await page.reload();
+        await openEnvironments(page);
+        await manage(page, distro, "Check");
+      } else await button.click();
+      const checked = await finishJob(page, `Check ${distro}`);
+      expect(checked, checked.output + checked.message).toMatchObject({ ok: true });
+      expect(checked.message).toContain("Linux x86_64; agent 9.9.9; listener: Running, pid 7");
+      const host = (await call<View>(page, "environments_view")).hosts.find((each) => each.id === `wsl:${distro}`);
+      expect(host).toMatchObject({ kind: "wsl", route: { kind: "wsl", distro }, facts: { os: "Linux" } });
 
-    await manage(page, distro, "Set up…");
-    const setUp = `Set up ${distro} as an environment`;
-    const effects = await confirmPlan(page, setUp);
-    expect(effects.join("\n")).toContain(`Runs in the WSL distribution ${distro} on this computer.`);
-    const installed = await finishJob(page, setUp);
-    expect(installed, installed.output + installed.message).toMatchObject({ ok: true });
-    expect(installed.output).toContain("Installed by the stand-in.");
-    expect(inside(`cat "$HOME/agent.calls"`).split("\n")).toContain("service install");
-    await quit();
-  } finally {
-    inside(`rm -f "$HOME/.local/bin/agent" "$HOME/agent.calls"`);
-  }
-});
+      await manage(page, distro, "Set up…");
+      const setUp = `Set up ${distro} as an environment`;
+      const effects = await confirmPlan(page, setUp);
+      expect(effects.join("\n")).toContain(`Runs in the WSL distribution ${distro} on this computer.`);
+      const installed = await finishJob(page, setUp);
+      expect(installed, installed.output + installed.message).toMatchObject({ ok: true });
+      expect(installed.output).toContain("Installed by the stand-in.");
+      expect(inside(`cat "$HOME/agent.calls"`).split("\n")).toContain("service install");
+      await quit();
+    } finally {
+      inside(`rm -f "$HOME/.local/bin/agent" "$HOME/agent.calls"`);
+    }
+  });
 
 test.describe("on a simulated tailnet", () => {
   test.skip(!mac, "the simulated launchd stands in for launchctl, which agent service uses on macOS only");
