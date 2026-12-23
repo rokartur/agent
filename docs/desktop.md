@@ -217,3 +217,26 @@ Access ends 30 days after the app signs in, even if the app is in use. To end it
 If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn pauses what waits. Choose **Send now** to go on, or remove the message.
 
 An app that repeats a launch with the same `clientRequestId` gets the thread it already started. With **Full access** an app can also add, rename, remove and clone projects and change the defaults for new threads. Removing a project takes it off the list and leaves its folder and threads in place.
+
+## Work with threads from a terminal
+
+With Agent running, use its desktop executable from a local terminal on macOS or Linux. Client access can stay off. The commands need the local Unix socket and reject SSH sessions. On Windows, use Agent's window.
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+"$ade" project add ~/work/shop --title "Shop"
+"$ade" thread start ~/work/shop "Fix the failing test" --wait
+git diff | "$ade" thread start ~/work/shop - --title "Review" --worktree main --provider Codex --wait --json
+"$ade" thread send THREAD "Now update the docs"
+"$ade" thread show THREAD --messages 5
+"$ade" thread configure THREAD --model MODEL --option ID=VALUE
+"$ade" thread list --project ~/work/shop
+"$ade" project rename ~/work/shop "Shop 2"
+"$ade" project remove ~/work/shop --force
+```
+
+Name a project by its ID or by a path inside its folder. `-` reads the message from standard input. `--worktree` takes the branch the new worktree starts from.
+
+`thread send` answers the question a thread waits on. Otherwise it starts a turn, or waits for the one that runs. You can change a thread's model during a turn, but its provider only once the turn ends.
+
+`--wait` ends with the turn and prints the reply. Ctrl+C stops waiting and leaves the turn running. The exit code is 0 when the work is done, 1 when it failed and 2 when the thread waits for you. Add `--json` for machine-readable output. A private thread is not available here.

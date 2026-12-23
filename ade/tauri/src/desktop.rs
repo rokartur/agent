@@ -7,7 +7,7 @@
 
 mod cli_command;
 mod control;
-pub use control::{auth_cli, link_cli, workflow_cli};
+pub use control::{auth_cli, link_cli, owner_tool, workflow_cli};
 mod frontend;
 mod hosts;
 mod http;
