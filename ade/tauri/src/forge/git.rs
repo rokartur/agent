@@ -503,8 +503,8 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draf
 /// Fast-forwards the checkout when automatic pull is on. A checkout with local changes, untracked files, commits of
 /// its own or no upstream is left alone, and says why.
 pub fn auto_pull(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> Result<ForgeOutcome, String> {
-    let root = git_ok(cli, dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
-    if !super::settings::auto_pull(settings, &root) && !super::settings::auto_pull(settings, &dir.to_string_lossy()) {
+    let root = ade_core::workspace::git_path(&git_ok(cli, dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default());
+    if !super::settings::auto_pull(settings, &root.to_string_lossy()) && !super::settings::auto_pull(settings, &dir.to_string_lossy()) {
         return Ok(ForgeOutcome { message: "Automatic pull is off.".to_string(), ..ForgeOutcome::default() });
     }
     let skipped = |why: &str| Ok(ForgeOutcome { message: format!("Not pulled: {why}."), ..ForgeOutcome::default() });

@@ -1184,7 +1184,7 @@ fn worktree_of(cli: &Cli, dir: &std::path::Path, branch: &str) -> Result<PathBuf
         .split("\n\n")
         .find(|entry| entry.lines().any(|line| line == wanted))
         .and_then(|entry| entry.lines().find_map(|line| line.strip_prefix("worktree ")))
-        .map(PathBuf::from)
+        .map(ade_core::workspace::git_path)
         .ok_or_else(|| format!("No worktree of this repository has {branch} checked out. Nothing was pushed."))
 }
 
