@@ -313,7 +313,6 @@ mod folder {
     use serde_json::json;
 
     use crate::updates::feed::{Platform, Source};
-    use crate::updates::manifest::Key;
     use crate::updates::manifest::tests::{sign_folder, test_key};
     use crate::updates::stage::{Installation, Trust};
     use crate::updates::state::{Status, Step};
@@ -370,6 +369,7 @@ mod folder {
         std::fs::write(root.join("home/.agents/app/sessions.json"), "user data").unwrap();
         let env = Env {
             limits: Default::default(),
+            owner: String::new(),
             home: root.join("home"),
             root: root.join("home/.agents/app"),
             current: "0.1.149".into(),
