@@ -6,7 +6,8 @@
 //   phone and an emulator image that is off. Starting the simulator or the image that is off lists it as running until
 //   it is powered off. A screen is a PNG the test made. A device keeps the appearance and network it was set to, so
 //   Tools reads back what it changed. The app's PATH holds the scripts and the system's own folders only, ANDROID_HOME
-//   names the test's SDK and ANDROID_AVD_HOME its images, so no SDK of the computer is found.
+//   names the test's SDK and ANDROID_AVD_HOME its images, so no SDK of the computer is found. On Windows a program
+//   named like the tool runs its script in the shell that Git for Windows has.
 // - The machine over SSH is `ssh`, a script too. It refuses every host but `lab`, and runs `lab`'s commands in a shell
 //   of this computer with an empty environment, a home of its own and fake tools first on its PATH: its `adb` lists one
 //   emulator of its own and its `xcrun` no simulator.
@@ -15,8 +16,8 @@
 //
 // The Device panel's test opens the panel with `openDevicePanel`: the one place that knows where the app mounts it.
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { deflateSync } from "node:zlib";
 import type { Locator, Page } from "@playwright/test";
@@ -27,11 +28,14 @@ import type {
   Screenshot_Serialize,
 } from "../src/device-bindings";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expectPrivate } from "./private-file";
+import { standIn } from "./stand-in";
 
 type DeviceState = DeviceState_Serialize;
 
 const mac = process.platform === "darwin";
-const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+const windows = process.platform === "win32";
+const SYSTEM_PATH = windows ? join(process.env.SystemRoot!, "System32") : "/usr/bin:/bin:/usr/sbin:/sbin";
 const UDID = "6F1E2B5C-0A6B-4E2D-9C8B-1D2E3F4A5B6C";
 /** A simulator that is off until the app starts it. */
 const OFF_UDID = "0D3C9A1E-5B7F-4C2A-8E6D-2F1A3B4C5D6E";
@@ -60,6 +64,9 @@ const configure = (app: Page, change: { enabled?: boolean; agent_access?: boolea
 function script(path: string, text: string) {
   writeFileSync(path, text);
   chmodSync(path, 0o755);
+  if (!windows) return;
+  const git = execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim();
+  standIn(dirname(path), basename(path), [join(git, "..", "..", "..", "usr", "bin", "sh.exe"), path]);
 }
 
 function crc32(bytes: Buffer) {
@@ -216,6 +223,9 @@ exit 0
   script(join(remoteBin, "xcrun"), `#!/bin/sh\necho "lab xcrun $*" >> '${log}'\necho '{"devices": {}}'\n`);
   script(join(remoteBin, "xcodebuild"), `#!/bin/sh\necho "lab xcodebuild $*" >> '${log}'\necho "Xcode 26.2"\n`);
   script(join(remoteBin, "axe"), `#!/bin/sh\necho "lab axe $*" >> '${log}'\nexit 0\n`);
+  // That shell says it runs on Windows, whose machines are no device hosts, and reads a PATH as Unix writes it.
+  if (windows) script(join(remoteBin, "uname"), "#!/bin/sh\necho Linux\n");
+  const remotePath = windows ? remoteBin.replace(/^(\w):/, "/$1").replaceAll("\\", "/") : remoteBin;
   script(
     join(bin, "ssh"),
     `#!/bin/sh
@@ -226,7 +236,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$target" in
-  lab) exec /usr/bin/env -i HOME='${remote}' PATH='${remoteBin}:/usr/bin:/bin' /bin/sh -s ;;
+  lab) exec /usr/bin/env -i HOME='${remote}' PATH='${remotePath}:/usr/bin:/bin' /bin/sh -s ;;
 esac
 echo "ssh: Could not resolve hostname $target: nodename nor servname provided, or not known" >&2
 exit 255
@@ -234,7 +244,7 @@ exit 255
   );
   return {
     env: {
-      PATH: `${bin}:${SYSTEM_PATH}`,
+      PATH: `${bin}${delimiter}${SYSTEM_PATH}`,
       // The phone options are set aside by default (phones-hidden.e2e.ts).
       AGENT_FEATURE_FLAGS: "phones",
       ANDROID_HOME: sdk,
@@ -452,7 +462,7 @@ test("no device tool runs until Use devices is on, and turning it on lists every
   expect([...new Set(fixture.calls())].sort()).toEqual([...LISTING].sort());
   const saved = JSON.parse(readFileSync(fixture.config, "utf8"));
   expect(saved).toMatchObject({ enabled: true, agent_access: false });
-  expect(statSync(fixture.config).mode & 0o777, "the settings file is the user's alone").toBe(0o600);
+  expectPrivate(fixture.config);
 
   // "Check versions" asks each tool for its version, and only that.
   await page.getByRole("button", { name: "Check versions" }).click();
@@ -534,15 +544,20 @@ test("an open device streams its screen and takes a tap; closing it keeps it run
     ]),
   );
 
-  // "Save screenshot" writes the screen as it is into Downloads.
+  // "Save screenshot" writes the screen as it is into Downloads, which Windows keeps for the account whatever its home.
   const shot = await call<Screenshot_Serialize>(app.page, "device_screenshot", {
     host: "local",
     device: "emulator-5554",
   });
   expect(shot).toMatchObject({ width: WIDTH, height: HEIGHT });
-  const downloads = join(home, "Downloads").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  expect(shot.path).toMatch(new RegExp(`^${downloads}/Pixel 9 \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.png$`));
+  const known = "(New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path";
+  const downloads = windows
+    ? execFileSync("powershell.exe", ["-NoProfile", "-Command", known], { encoding: "utf8" }).trim()
+    : join(home, "Downloads");
+  expect(dirname(shot.path!)).toBe(downloads);
+  expect(basename(shot.path!)).toMatch(/^Pixel 9 \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.png$/);
   expect(readFileSync(shot.path!).equals(fixture.screen)).toBe(true);
+  rmSync(shot.path!);
 
   // Closing the panel's device stops its stream and leaves the device running.
   await call(app.page, "device_stream_stop", { stream });
@@ -636,9 +651,17 @@ test("agents get the device tools only in sessions started while both switches a
 }) => {
   const home = newHome();
   const fixture = lab(home);
-  const cli = join(home, ".harness", "bin", "agent-device");
+  // npm installs a batch file on Windows, beside the script for a Unix shell.
+  const cli = join(home, ".harness", "bin", windows ? "agent-device.cmd" : "agent-device");
   const marker = join(home, ".harness", "agent-device-started");
-  script(cli, `#!/bin/sh\ntouch "${marker}"\nprintf "%s\\n" "$@"\n`);
+  writeFileSync(join(dirname(cli), "agent-device"), `#!/bin/sh\ntouch "${marker}"\nprintf "%s\\n" "$@"\n`, {
+    mode: 0o755,
+  });
+  if (windows)
+    writeFileSync(
+      cli,
+      `@echo off\r\ntype nul > "${marker}"\r\n:next\r\necho %1\r\nshift\r\nif not "%~1"=="" goto next\r\n`,
+    );
   const dump = join(home, ".harness", "agents");
   mkdirSync(dump, { recursive: true });
   const agent = [process.env.ADE_APP!, "--fake-agent"];
@@ -656,7 +679,7 @@ test("agents get the device tools only in sessions started while both switches a
   // Use devices on its own still gives agents nothing.
   await configure(app.page, { enabled: true });
   const socket = join(home, ".agents", "app", "devices.sock");
-  expect(statSync(socket).mode & 0o777, "only this user may reach the agents' socket").toBe(0o600);
+  expectPrivate(socket);
 
   await configure(app.page, { agent_access: true });
   await app.page.locator('[data-session="a"]').click();
@@ -706,9 +729,13 @@ test("agents get the device tools only in sessions started while both switches a
     target.session,
   ]);
   expect(
-    execFileSync(cli, [...target.targetArgs, "snapshot", "-i"], { encoding: "utf8", env: { PATH: SYSTEM_PATH } })
+    execFileSync(cli, [...target.targetArgs, "snapshot", "-i"], {
+      encoding: "utf8",
+      env: { PATH: SYSTEM_PATH },
+      shell: windows,
+    })
       .trim()
-      .split("\n"),
+      .split(/\r?\n/),
   ).toEqual([...target.targetArgs, "snapshot", "-i"]);
   expect(existsSync(marker)).toBe(true);
   // The user sees it: thread a has it open, opened by its agent.
