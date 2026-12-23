@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { dialog, openSource, replies, submit } from "./serve-command-fixture";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { capture, dialog, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 function configure(home: string, values: Record<string, unknown>) {
@@ -34,6 +35,102 @@ test("SET-27–29, SET-34: active style rules and only included instructions rea
   for (const marker of ["Excluded native marker 141", "Excluded import 145"])
     expect(shared.model.received(marker), marker).toBe(false);
   await expect.poll(server.terminal.screen).toMatch(/ponytail.{0,8}loaded, level full/i);
+});
+
+/** The file an organization deploys lies in a system folder, so only a computer of a CI gets one here. */
+const MANAGED =
+  {
+    darwin: "/Library/Application Support/ClaudeCode/CLAUDE.md",
+    win32: "C:\\Program Files\\ClaudeCode\\CLAUDE.md",
+  }[process.platform as string] ?? "/etc/claude-code/CLAUDE.md";
+
+function deploy(text: string) {
+  if (!process.env.CI || existsSync(MANAGED)) return;
+  if (process.platform === "win32") {
+    mkdirSync(dirname(MANAGED), { recursive: true });
+    writeFileSync(MANAGED, text);
+    return () => rmSync(MANAGED);
+  }
+  execFileSync("sudo", ["-n", "mkdir", "-p", dirname(MANAGED)]);
+  execFileSync("sudo", ["-n", "tee", MANAGED], { input: text, stdio: ["pipe", "ignore", "inherit"] });
+  return () => void execFileSync("sudo", ["-n", "rm", MANAGED]);
+}
+
+test("SET-59: instruction files load in Claude Code's order, once each, and a rule with paths waits for its file", async ({
+  shared,
+}) => {
+  const { cwd, home, model } = shared;
+  // Written in another order than they load in.
+  const files: [name: string, path: string, text: string][] = [
+    ["agents", join(cwd, "AGENTS.md"), "Order 59 agents"],
+    ["local", join(cwd, "CLAUDE.local.md"), "Order 59 local\n@shared.md"],
+    ["rule", join(cwd, ".claude", "rules", "style", "plain.md"), "Order 59 rule"],
+    ["nested", join(cwd, ".claude", "CLAUDE.md"), "Order 59 nested"],
+    ["project", join(cwd, "CLAUDE.md"), "Order 59 project\n@shared.md"],
+    ["own agents", join(home, ".agents", "AGENTS.md"), "Order 59 own agents"],
+    ["own rule", join(home, ".claude", "rules", "mine.md"), "Order 59 own rule"],
+    ["own", join(home, ".claude", "CLAUDE.md"), "Order 59 own memory"],
+  ];
+  const scoped = "Order 59 scoped rule";
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  for (const [, path, text] of files) write(path, text + "\n");
+  write(join(cwd, "shared.md"), "Order 59 shared import\n");
+  write(join(cwd, ".claude", "rules", "api.md"), `---\npaths:\n  - "src/api/**/*.ts"\n---\n${scoped}\n`);
+  write(join(cwd, "src", "api", "pears.ts"), "export const pears = 59;\n");
+  write(join(cwd, "src", "plums.ts"), "export const plums = 59;\n");
+  const remove = deploy("Order 59 managed\n");
+  try {
+    const { page } = await openSource(shared, { trustProject: true });
+    const system = () => JSON.stringify(model.requests.at(-1)!.system);
+    const order = [
+      ...(remove ? ["managed"] : []),
+      "own memory",
+      "own rule",
+      "own agents",
+      "project",
+      "shared import",
+      "nested",
+      "rule",
+      "local",
+      "agents",
+    ].map((name) => "Order 59 " + name);
+    expect(system().match(/Order 59 (own )?\w+( import)?/g)).toEqual(order);
+    // The second import of the same file stays as text.
+    expect(system()).toContain("Order 59 local\\n@shared.md");
+
+    const ask = async (file: string) => {
+      const id = "read-" + file;
+      model.replies.push({ tool: { id, name: "Read", input: { file_path: file } } }, { text: `Read ${file}.` });
+      await submit(page, `Read ${file} now.`);
+      await expect(replies(page).last()).toContainText(`Read ${file}.`);
+      return JSON.stringify(model.requests.at(-1)!.messages).split(scoped).length - 1;
+    };
+    expect(await ask("src/plums.ts")).toBe(0);
+    expect(await ask("src/api/pears.ts")).toBe(1);
+    expect(await ask("src/api/pears.ts")).toBe(1);
+
+    await submit(page, "/memory ");
+    const panel = dialog(page, "/memory");
+    const listed = (await panel.locator("pre").innerText()).split("\n").filter((line) => line.includes(" · "));
+    const at = (path: string) => listed.findIndex((line) => line.replaceAll("\\", "/").includes(path));
+    const places = [
+      "/.claude/CLAUDE.md",
+      "/.claude/rules/mine.md",
+      "/.agents/AGENTS.md",
+      "/shared.md",
+      "/.claude/rules/style/plain.md",
+      "/CLAUDE.local.md",
+      "/.claude/rules/api.md",
+    ].map(at);
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    await capture(page, "instructions-order");
+  } finally {
+    remove?.();
+  }
 });
 
 for (const failed of [false, true])
