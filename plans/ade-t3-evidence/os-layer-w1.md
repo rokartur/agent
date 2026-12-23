@@ -6,14 +6,16 @@ Paczka ADE działała na Mac Studio (macOS ARM64). Kod Windows zbudowano krzyżo
 
 Wiersz: OPS-17
 Data: 2026-12-23
-Rewizja: `330191cd`, ADE 0.1.138, Agent CLI 0.1.159. Paczka `Agent.app` zbudowana jako debug z podpisem lokalnym. SHA-256 programu ADE `634d3a066dd4d286cf8914b812671768786f938f880176f1edc8ddf5e9e80e13`, programu CLI `c9a02d4cc886f82c2ecd202bb9ef97abe848949dd9a01ad689abfd4fbe6f33ed`.
-Test: `bunx playwright test os-layer.e2e.ts app.e2e.ts terminal-activity.e2e.ts` w paczce, `windows::tests`, `local_socket::tests` i `accent::tests` w `ade-core`, `local_socket::tests` w `cli`.
+Rewizja: `df31be98`, ADE 0.1.138, Agent CLI 0.1.159. Paczka `Agent.app` zbudowana jako debug z podpisem lokalnym. SHA-256 programu ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, programu CLI `757af4e429572fc863d896a3f190af51fdf610f66af71dd1d20894f1dae88b56`. Paczka porównawcza sprzed poprawek zamykania: `330191cd`, ADE `634d3a066dd4d286cf8914b812671768786f938f880176f1edc8ddf5e9e80e13`.
+Test: `bunx playwright test os-layer.e2e.ts background.e2e.ts app.e2e.ts terminal-activity.e2e.ts teardown.e2e.ts` w paczce, `windows::tests`, `local_socket::tests` i `accent::tests` w `ade-core`, `local_socket::tests` w `cli`.
 Wynik: macOS przeszedł. Próba z zabitym oknem jest tylko dla Windows i została pominięta. Windows czeka na CI.
 
 Zamknięcie uchwytu Job Object:
 
 - W Wine `closing_the_job_handle_ends_the_child_and_the_process_it_started` przeszedł. Proces potomny uruchomił `ping`. Po zamknięciu uchwytu oba procesy znikły. Zadanie bez limitu `KILL_ON_JOB_CLOSE` zostawiło oba, jak ma to robić polecenie projektu.
-- W paczce na macOS agent, który ignoruje koniec wejścia, i jego proces potomny działały dalej po zwykłym zamknięciu ADE. Próba w paczce sprzed poprawki to pokazała (15 s, oba żywe). ADE wysyła teraz przy zamykaniu SIGTERM do grup procesów agentów na macOS i Linuksie. Ta sama próba przechodzi. Na Windows robi to Job Object.
+- W paczce na macOS agent, który ignoruje koniec wejścia, i jego proces potomny działały dalej po zwykłym zamknięciu ADE. Próba w paczce sprzed poprawki to pokazała (15 s, oba żywe). ADE wysyła teraz przy zamykaniu SIGTERM do grup procesów agentów na macOS i Linuksie, czeka do 300 ms i wysyła SIGKILL. Na Windows robi to Job Object. W próbie agent i jego proces ignorują też SIGTERM. Wersja z samym SIGTERM (`330191cd`) zostawiała agenta przy życiu, obecna kończy oba procesy. Trzy powtórzenia przeszły.
+- Pierwsza wersja tej poprawki psuła zamknięcie w trakcie tury: koniec agenta trafiał do dziennika sesji jako `error` i `turn_end` z powodem `error`. Próba `a quit during a running turn leaves it cut off…` z `background.e2e.ts` pokazała to w paczce `330191cd`. Teraz po rozpoczęciu zamykania ADE nie zapisuje już nic od agenta. Tura zostaje otwarta. Przy włączonym `resume_on_start` następny start ją wznawia. Przy wyłączonym nie wysyła niczego, a po następnej wiadomości przerwana tura ma opis `Interrupted: the app closed during this turn`. Trzy powtórzenia przeszły.
+- Do tej następnej wiadomości nagłówek przerwanej tury pokazuje `Working for …`, choć nic nie działa. To sposób pokazywania otwartej tury z dziennika, niezależny od tej zmiany. Nie zmieniono go tutaj.
 
 Gniazda:
 
@@ -27,6 +29,6 @@ Kolor akcentu:
 - W Wine wartość `0xffd47800` w rejestrze i kolor zwrócony przez kod są zgodne. Brak wartości daje brak koloru.
 - Próba okna na Windows porównuje teraz kolor z rejestrem. Wcześniej przechodziła też przy pustej wartości. Na macOS okno ma kolor `#rrggbb` inny niż zapasowy kolor dla Linuksa.
 
-Symulowane: agent testowy z `os-layer.e2e.ts`. ADE, CLI, gniazda i procesy były prawdziwe.
+Symulowane: agent testowy z `os-layer.e2e.ts` i wbudowany agent testowy ADE w `background.e2e.ts`. ADE, CLI, gniazda i procesy były prawdziwe.
 
-Test na `windows-latest`: `windows::tests`, `local_socket::tests` i `accent::tests` w `ade.yml`, `local_socket::tests` w `cli.yml`, `os-layer.e2e.ts`, `CLI-13` i próba akcentu z `app.e2e.ts` w `tauri.yml`.
+Test na `windows-latest`: `windows::tests`, `local_socket::tests` i `accent::tests` w `ade.yml`, `local_socket::tests` w `cli.yml`, `os-layer.e2e.ts`, `OPS-05, OPS-17` z `background.e2e.ts`, `CLI-13` i próba akcentu z `app.e2e.ts` w `tauri.yml`.

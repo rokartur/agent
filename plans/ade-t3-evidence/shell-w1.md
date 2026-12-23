@@ -10,6 +10,8 @@ Rewizja: `50257772`, ADE 0.1.138, Agent CLI 0.1.159. Paczka `Agent.app` zbudowan
 Test: `bunx playwright test e2e/serve-shell.e2e.ts e2e/serve-follow-ups.e2e.ts e2e/serve-dynamic.e2e.ts` na porcie 41000.
 Wynik: macOS przeszedł, 23 próby zaliczone, 5 pominiętych. Pominięte to warianty Windows z `serve-shell.e2e.ts`. Wynik dla Windows jest częściowy, opisany niżej.
 
+Te same trzy pliki przeszły ponownie na końcowej paczce gałęzi `df31be98` (ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, CLI `757af4e429572fc863d896a3f190af51fdf610f66af71dd1d20894f1dae88b56`): 23 próby zaliczone, 5 pominiętych.
+
 Na macOS potwierdzono:
 
 - `!polecenie` pokazuje przegląd, uruchamia polecenie po zatwierdzeniu, a jego wynik trafia do następnego promptu. `!!polecenie` pokazuje wynik tylko w oknie. Model nie dostał ani treści, ani nazwy pliku z drugiego polecenia.
