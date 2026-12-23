@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
+import { EXE } from "./agent-bridge";
 import { expect, invoke, newHome, seedIndex } from "./app";
 import { standIn } from "./stand-in";
 
@@ -75,10 +76,10 @@ let compiledGh: string | undefined;
 /** The recorded gh beside the scripted agent, for a repository with one issue and one pull request. */
 export function forge(bin: string, answers: [string, unknown][]) {
   if (!compiledGh) {
-    compiledGh = join(newHome(), "gh");
+    compiledGh = join(newHome(), "gh" + EXE);
     execFileSync("rustc", ["e2e/fixtures/forge-gh.rs", "-o", compiledGh]);
   }
-  copyFileSync(compiledGh, join(bin, "gh"));
+  copyFileSync(compiledGh, join(bin, "gh" + EXE));
   writeFileSync(join(bin, "commands"), answers.map(([prefix]) => prefix).join("\n"));
   for (const [index, [, reply]] of answers.entries())
     writeFileSync(join(bin, `answer-${index}`), typeof reply === "string" ? reply : JSON.stringify(reply));
