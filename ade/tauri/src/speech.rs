@@ -30,6 +30,9 @@ mod keys;
 mod models;
 mod native;
 mod pcm;
+// On macOS `ade-voice` runs it, and the app only talks to it.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod engine;
 pub mod reading;
 mod sign_in;
 pub mod speaker;

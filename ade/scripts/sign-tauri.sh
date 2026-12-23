@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Signs the Tauri app bundle inside out: CEF's libraries and framework, each helper app, then the app. The hardened
-# runtime blocks V8's JIT unless the helpers carry tauri/entitlements.plist too.
+# Signs the Tauri app bundle inside out: CEF's libraries and framework, each helper app and the voice engine, then the
+# app. The hardened runtime blocks V8's JIT unless the helpers carry tauri/entitlements.plist too.
 # Signs with ADE_SIGN_IDENTITY ("Developer ID Application: ..."); ad hoc without it.
 # Usage: sign-tauri.sh <Agent.app>
 set -euo pipefail
@@ -16,11 +16,8 @@ sign() { codesign --force "${flags[@]}" --sign "$identity" "$@"; }
 framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
 for library in "$framework"/Libraries/*.dylib; do sign "$library"; done
 sign "$framework"
-# Only the app itself loads another team's library (audio.cpp); the helpers, which run web pages, may not.
-helpers=$(mktemp)
-trap 'rm -f "$helpers"' EXIT
-grep -v disable-library-validation "$entitlements" >"$helpers"
-for helper in "$app"/Contents/Frameworks/*Helper*.app; do sign --entitlements "$helpers" "$helper"; done
+for helper in "$app"/Contents/Frameworks/*Helper*.app; do sign --entitlements "$entitlements" "$helper"; done
+sign --identifier com.rokartur.agent.voice --entitlements "$(dirname "$entitlements")/voice-entitlements.plist" "$app/Contents/MacOS/ade-voice"
 sign --entitlements "$entitlements" "$app"
 # The installed gpui updater checks this identifier when it accepts the signed replacement.
 requirement='identifier "com.rokartur.agent"'

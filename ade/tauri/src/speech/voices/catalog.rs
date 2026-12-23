@@ -1,13 +1,13 @@
-//! The local voices the app offers to read with, and audio.cpp, the library that runs them (speech/speaker.rs). The
-//! rows are those of T3 Code's apps/server/src/speech/LocalSpeechSynthesis.ts and packages/audio-cpp/src/runtime.ts at
-//! 3f4e5a218213c8885d9fe10f2c4478829385e5fc (Copyright 2026 T3 Tools Inc., MIT): Kokoro, Qwen3-TTS, Piper, Kitten TTS
-//! and Pocket TTS, each file with its published size and SHA-256.
+//! The local voices the app offers to read with. The rows are those of T3 Code's
+//! apps/server/src/speech/LocalSpeechSynthesis.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc (Copyright 2026
+//! T3 Tools Inc., MIT): Kokoro, Qwen3-TTS, Piper, Kitten TTS and Pocket TTS, each file with its published size and
+//! SHA-256.
 //!
 //! What each is published under, checked 2026-12-23: Kokoro, Qwen3-TTS and Kitten TTS Mini Apache-2.0; Pocket TTS and
 //! the voices of it listed here CC BY 4.0 (Kyutai; Alba MacKenna and the VCTK corpus); Piper MIT, its voice made from
 //! recordings that Lessac Technologies licenses for research; the recordings Qwen3-TTS 0.6B imitates CC BY 4.0
-//! (LibriTTS-R); audio.cpp Apache-2.0 with eSpeak NG in it, GPL-3.0 as this app is. Kitten TTS 2 is left out: its
-//! license ends for a company over a million dollars of revenue.
+//! (LibriTTS-R); audio.cpp, which runs them (speech/engine.rs), Apache-2.0 with eSpeak NG in it, GPL-3.0 as this app
+//! is. Kitten TTS 2 is left out: its license ends for a company over a million dollars of revenue.
 
 pub(in crate::speech) struct Voice {
     pub(in crate::speech) id: &'static str,
@@ -60,33 +60,6 @@ pub(super) const RELEASES: &str = "https://github.com/pingdotgg/audio.cpp/releas
 pub(super) const VERSION: &str = "t3-2026.11.30";
 pub(super) const RECORDINGS: &str = "t3-2026.11.17";
 pub(super) const ESPEAK: (u64, &str) = (18383744, "aff34e02fb5c437fe6d8c08ca20b1b1ee2899c40f575e7869681f4244c9fa135");
-
-/// A build of audio.cpp: its archive, and the library in it.
-#[derive(Clone, Copy)]
-pub(super) struct Runtime {
-    pub(super) archive: &'static str,
-    pub(super) bytes: u64,
-    pub(super) sha256: &'static str,
-    pub(super) library: &'static str,
-    pub(super) library_sha256: &'static str,
-    /// What it runs a model on when the computer has it; each can also run on the processor.
-    pub(super) backend: &'static str,
-}
-
-/// The build for this system and processor; None for one there is no build for.
-pub(super) fn runtime() -> Option<Runtime> {
-    RUNTIMES.iter().find(|(system, processor, _)| (*system, *processor) == (std::env::consts::OS, std::env::consts::ARCH)).map(|(.., runtime)| *runtime)
-}
-
-#[rustfmt::skip]
-static RUNTIMES: [(&str, &str, Runtime); 6] = [
-    ("macos", "aarch64", Runtime { archive: "macos-arm64-metal.tar.gz", bytes: 16899419, sha256: "0951913d94916b74bae1d192bfd1a5abf88cff6bf28eec00fd20116c1e26ae08", library: "libs/libaudiocpp.0.1.0.dylib", library_sha256: "a118dae02160960e9279a0e8167d5f6cbcd844fbb6d9dec8a9018628460a78af", backend: "metal" }),
-    ("macos", "x86_64", Runtime { archive: "macos-x64-cpu.tar.gz", bytes: 18015764, sha256: "90a2ce0cbd12fc5beeaf418a020b6a7aa97165f780c4052484b10a139c0f43f3", library: "libs/libaudiocpp.0.1.0.dylib", library_sha256: "7128a055f38f32d2e4ae61def1a318da2c50938036ee26f79f256bad10311f2b", backend: "cpu" }),
-    ("linux", "x86_64", Runtime { archive: "linux-x64-vulkan.tar.gz", bytes: 49079881, sha256: "9d692b5b190dc7da6cb7fbc01bbe9dea1c874e288751a91d392aebb11e3d109a", library: "libs/libaudiocpp.so.0.1.0", library_sha256: "a1376ae234fa2c0a1b4145e9191022e609449e1ea9b38e2c6c4ba2a70997fed4", backend: "vulkan" }),
-    ("linux", "aarch64", Runtime { archive: "linux-arm64-vulkan.tar.gz", bytes: 42474999, sha256: "0abd626817ef0bfed1496f27d0544053427e9168dc531d1d6a6813112fafa12c", library: "libs/libaudiocpp.so.0.1.0", library_sha256: "bfce08165263881e85a732e5a2fcb36ca0d811b9fdefcd732055a440f1e64019", backend: "vulkan" }),
-    ("windows", "x86_64", Runtime { archive: "windows-x64-vulkan.zip", bytes: 36031915, sha256: "c6f7e023d869d4d353bb7f42b7086ceda778ed5259adb1caccb723aa03a293ff", library: "libs/audiocpp.dll", library_sha256: "37633426dc12b2fb9ed186ada9cf867c81f6ac8e905073255b5eb5acd6e13209", backend: "vulkan" }),
-    ("windows", "aarch64", Runtime { archive: "windows-arm64-vulkan.zip", bytes: 36353028, sha256: "45786c59126358fa3d7539f27857585dde5d6ba1f94339e77e6742abe9a83c1e", library: "libs/audiocpp.dll", library_sha256: "ab7db4e39becd5396264f3666cba85bfbcf7f9390acb580c4e49902f1f1a25fb", backend: "vulkan" }),
-];
 
 #[rustfmt::skip]
 pub(super) static MODELS: [Model; 12] = [

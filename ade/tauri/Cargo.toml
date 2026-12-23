@@ -3,10 +3,19 @@ name = "ade-tauri"
 version.workspace = true
 edition.workspace = true
 publish = false
+default-run = "ade-tauri"
 
 [[bin]]
 name = "ade-tauri"
 path = "src/main.rs"
+
+# The engine of the local voices, a program of its own on macOS (src/speech/engine.rs). Tauri's bundler puts it beside the
+# app; package-tauri.sh leaves it out elsewhere.
+[[bin]]
+name = "ade-voice"
+path = "src/bin/ade-voice.rs"
+# The app's own tests hold the same modules.
+test = false
 
 [build-dependencies]
 tauri-build = { version = "=3.0.0-alpha.5", features = [] }
@@ -31,7 +40,7 @@ tauri = { version = "=3.0.0-alpha.7", features = ["unstable"] }
 # The Parakeet, Canary and Moonshine speech models, from source with CMake like CEF; ../.cargo/config.toml says for which
 # processors.
 transcribe-cpp = "=0.6.0"
-# Opens audio.cpp, the library of the local voices, which the user downloads (speech/speaker.rs).
+# Opens audio.cpp, the library of the local voices, which the user downloads (speech/engine.rs).
 libloading = "0.9"
 tauri-plugin-notification = "=3.0.0-alpha.3"
 # Depending on it selects the CEF runtime for tauri-build and the Tauri CLI as well (ADR 0008).

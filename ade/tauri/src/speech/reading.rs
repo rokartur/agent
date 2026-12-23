@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _, State};
 
 use super::cloud::{Body, Client, CloudModel, Provider, Request, Why, named};
-use super::speaker::{Ask, Engine, Span, Speaker};
+use super::engine::{Ask, DAMAGED, Span};
+use super::speaker::{self, Engine, Speaker};
 use super::voices::{self, ReadingModels};
 use super::{NO_HOME, Setup, Speech, keys, pcm};
 
@@ -96,7 +97,7 @@ impl Slot {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// `ask` of the process with `model`, loaded first when another one or none is.
+    /// `ask` of the process with `model`, which `app` starts, loaded first when another one or none is.
     fn asked<T>(&self, app: &Path, engine: &Engine, model: &Path, cancelled: &dyn Fn() -> bool, ask: &dyn Fn(&mut Speaker) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
         let mut loaded = self.lock();
         if cancelled() {
@@ -183,6 +184,17 @@ impl Reading {
         let key = keys::read(provider, reference().as_deref())?;
         *self.key.lock().unwrap() = Some(Key { reading: reading.into(), provider, key: key.clone() });
         Ok(key)
+    }
+
+    /// What to tell of `error`. An engine that is not the published one goes: every row that needs it then offers its
+    /// download again, which a model in use does not while its files look whole.
+    fn mended(&self, home: &Path, error: String) -> String {
+        if error != DAMAGED {
+            return error;
+        }
+        // Windows keeps a file a process has open.
+        drop((self.voice.lock().take(), self.word_timing.lock().take()));
+        voices::remove_engine(home).err().unwrap_or_else(|| "The voice engine on this device was damaged, so Agent removed it. Download the voice again in Settings → Voice.".into())
     }
 
     /// `ask` in the voice of `model`.
@@ -340,7 +352,7 @@ pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, m
         let said = if engine == "local" {
             let home = setup.home.as_deref().ok_or(NO_HOME)?;
             let (engine, path, ask) = voices::reading(home, model.as_deref().unwrap_or_default(), voice.as_deref(), &text)?;
-            own.local(setup.app.as_deref().ok_or("The app does not know where it is.")?, &engine, &path, &ask, &cancelled)?
+            own.local(&speaker::program(setup.app.as_deref().ok_or("The app does not know where it is.")?), &engine, &path, &ask, &cancelled).map_err(|error| own.mended(home, error))?
         } else {
             let provider = provider(&engine)?;
             let reference = || keys::reference(&app.state::<Mutex<Store>>().lock().unwrap(), provider);
@@ -365,11 +377,13 @@ pub async fn read_aloud_words(app: AppHandle, request: tauri::ipc::Request<'_>) 
         return Err("These are not words the timing can find.".into());
     }
     let setup = Setup::read();
-    let Some((engine, model)) = setup.home.as_deref().and_then(voices::word_timing) else { return Ok(None) };
+    let Some(home) = setup.home else { return Ok(None) };
+    let Some((engine, model)) = voices::word_timing(&home) else { return Ok(None) };
     let sound = sound.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let own = &app.state::<Speech>().reading;
-        own.words(setup.app.as_deref().ok_or("The app does not know where it is.")?, &engine, &model, &words, &sound, &|| own.stopped(&reading))
+        own.words(&speaker::program(setup.app.as_deref().ok_or("The app does not know where it is.")?), &engine, &model, &words, &sound, &|| own.stopped(&reading))
+            .map_err(|error| own.mended(&home, error))
             .inspect_err(|error| eprintln!("ade: word timing: {}", ade_core::log::redact(error)))
     })
     .await
@@ -599,15 +613,15 @@ mod tests {
         let dir = tempfile::Builder::new().prefix("ade-w2-voice-reading-").tempdir().unwrap();
         let app = dir.path().join("engine");
         let body = r#"#!/bin/sh
-echo "$4" >> "$(dirname "$0")/backends"
+echo "$3" >> "$(dirname "$0")/backends"
 echo '{"id":null,"error":null,"rate":0,"bytes":0}'
-[ "$4" = cpu ] || exit 1
+[ "$3" = cpu ] || exit 1
 id=0
 while read -r ask; do id=$((id + 1)); printf '{"id":%s,"error":null,"rate":24000,"bytes":4}\nabcd' "$id"; done
 "#;
         std::fs::write(&app, body).unwrap();
         std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let engine = Engine { library: "/lib/one".into(), sha256: "aa", backend: "metal", espeak: None };
+        let engine = Engine { library: "/lib/one".into(), backend: "metal", espeak: None };
         let own = Reading::default();
         let ask = Ask { text: "Hi.".into(), ..Ask::default() };
         for _ in 0..2 {
@@ -633,7 +647,7 @@ echo '{"id":2,"words":[[0.0,0.5]]}'; exec sleep 30
 "#;
         std::fs::write(&app, body).unwrap();
         std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let engine = Engine { library: "/lib/one".into(), sha256: "aa", backend: "cpu", espeak: None };
+        let engine = Engine { library: "/lib/one".into(), backend: "cpu", espeak: None };
         let own = Reading::default();
         let sound = pcm::wav(&[1, 2], 22_050);
         let words = |words: &str, cancelled: bool| own.words(&app, &engine, Path::new("/models/timing.gguf"), words, &sound, &|| cancelled);
@@ -650,12 +664,24 @@ echo '{"id":2,"words":[[0.0,0.5]]}'; exec sleep 30
         assert!(is_spelled("it's a word"));
     }
 
+    #[test]
+    fn a_damaged_engine_goes_and_any_other_failure_leaves_it() {
+        let dir = tempfile::Builder::new().prefix("ade-w2-voice-reading-").tempdir().unwrap();
+        let engine = dir.path().join(".agents/models/voices/engine-one");
+        std::fs::create_dir_all(engine.join("libs")).unwrap();
+        let own = Reading::default();
+        assert_eq!(own.mended(dir.path(), "The voice stopped.".into()), "The voice stopped.");
+        assert!(engine.exists());
+        assert!(own.mended(dir.path(), DAMAGED.into()).contains("Download the voice again in Settings → Voice."));
+        assert!(!engine.exists());
+    }
+
     /// Opt-in: a built app, a home with voices in it and their ids. tauri.yml runs it on Windows with the smallest one.
     #[test]
     #[ignore = "needs ADE_TEST_APP, ADE_TEST_VOICES_HOME and ADE_TEST_VOICES; run with --ignored"]
     fn a_built_app_reads_with_real_voices() {
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
-        let (app, home) = (PathBuf::from(var("ADE_TEST_APP")), PathBuf::from(var("ADE_TEST_VOICES_HOME")));
+        let (app, home) = (speaker::program(Path::new(&var("ADE_TEST_APP"))), PathBuf::from(var("ADE_TEST_VOICES_HOME")));
         let own = Reading::default();
         for id in var("ADE_TEST_VOICES").split(' ') {
             let known = voices::model(id).unwrap_or_else(|| panic!("{id} is listed"));
@@ -696,7 +722,7 @@ echo '{"id":2,"words":[[0.0,0.5]]}'; exec sleep 30
     #[ignore = "needs a built app and the network: ADE_TEST_APP, ADE_TEST_VOICES_HOME, ADE_TEST_VOICES"]
     fn a_built_app_finds_the_words_of_real_voices() {
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
-        let (app, home) = (PathBuf::from(var("ADE_TEST_APP")), PathBuf::from(var("ADE_TEST_VOICES_HOME")));
+        let (app, home) = (speaker::program(Path::new(&var("ADE_TEST_APP"))), PathBuf::from(var("ADE_TEST_VOICES_HOME")));
         let own = Reading::default();
         if voices::word_timing(&home).is_none() {
             fetch(&own, &home, "word-timing");

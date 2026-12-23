@@ -39,6 +39,10 @@ function samples(seconds: number) {
   return data;
 }
 
+/** The library of the local voices, in their folder. */
+const library = { darwin: "libaudiocpp.0.1.0.dylib", win32: "audiocpp.dll" }[process.platform as string];
+const ENGINE = join("engine-t3-2026.11.30", "libs", library ?? "libaudiocpp.so.0.1.0");
+
 type Played = { rate: number; seconds: number; level: number };
 
 /** Mutes the page's sounds and notes each that plays: how long it is and how loud its samples are. */
@@ -365,8 +369,7 @@ test("the word timing is fetched and deleted in the settings, and one that does 
   }
 
   // Files of the right size with nothing in them: here, as far as the page knows, but it finds no words.
-  const library = { darwin: "libaudiocpp.0.1.0.dylib", win32: "audiocpp.dll" }[process.platform as string];
-  const engine = join(dirname(model), "engine-t3-2026.11.30", "libs", library ?? "libaudiocpp.so.0.1.0");
+  const engine = join(dirname(model), ENGINE);
   mkdirSync(dirname(engine), { recursive: true });
   writeFileSync(engine, "no engine");
   writeFileSync(model, "");
@@ -393,13 +396,15 @@ test("the word timing is fetched and deleted in the settings, and one that does 
   // Every word had its turn, in any alphabet.
   expect((await marked(page)).map(({ word }) => word)).toEqual(MIXED_WORDS);
 
+  // The engine was not the published one, so it is gone and can be downloaded again without touching the model.
+  await expect.poll(() => existsSync(engine)).toBe(false);
   await openVoicePage(page);
+  await expect(timing.getByRole("button", { name: "Resume Word timing", exact: true })).toBeVisible();
   await timing.getByRole("button", { name: "Delete Word timing", exact: true }).click();
   expect(existsSync(model)).toBe(true);
   await timing.getByRole("button", { name: "Delete for good? Word timing", exact: true }).click();
   await expect(download).toBeVisible();
   expect(existsSync(model)).toBe(false);
-  expect(existsSync(engine)).toBe(false);
   await own.getByRole("button", { name: "Remove key", exact: true }).click();
   await expect.poll(() => kept(home, "xai")).toBe(nothing);
   await quit();
@@ -455,6 +460,20 @@ if (voices)
     const file = (name: string) => join(home, ".agents", "models", "voices", name);
     expect(existsSync(file("kokoro-82m.gguf"))).toBe(false);
     expect(readFileSync(file("pocket-tts-small.gguf")).subarray(0, 4).toString()).toBe("GGUF");
+    await leave(settings);
+    await read();
+
+    // An engine damaged on the disk is told of, removed, and back after a download of the voice in use.
+    await invoke(page, "voice_model_unload");
+    rmSync(file(ENGINE));
+    writeFileSync(file(ENGINE), "no engine");
+    await openVoicePage(page);
+    await expect(small).toContainText("In use");
+    await section.getByRole("button", { name: "Play preview", exact: true }).click();
+    await expect(section.getByRole("alert").filter({ hasText: "damaged" })).toContainText("Download the voice again");
+    expect(existsSync(file(ENGINE))).toBe(false);
+    await small.getByRole("button", { name: /^Resume / }).click();
+    await expect(small).toContainText("In use", { timeout: 120_000 });
     await leave(settings);
     await read();
     await quit();

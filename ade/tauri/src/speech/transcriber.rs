@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use transcribe_cpp::{Backend, CancelToken, Error, Feature, Model, ModelOptions, RunOptions, Session, SessionOptions, Task, TimestampKind, VadOptions, VadSession};
 
+use super::engine::end;
 use super::{Failure, pcm};
 
 /// Runs the app as the engine: `--transcriber <model> auto|cpu [<Silero VAD model>]`.
@@ -163,17 +164,6 @@ fn say(reply: &Reply) {
     if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
         end();
     }
-}
-
-/// Ends the process without the engine's own teardown, which crashes under a running inference.
-pub(super) fn end() -> ! {
-    #[cfg(unix)]
-    // SAFETY: ends the process and runs nothing of it.
-    unsafe {
-        libc::_exit(0)
-    }
-    #[cfg(not(unix))]
-    std::process::exit(0)
 }
 
 /// The app as the engine: loads the model, then answers what it is asked until its input ends.

@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
+use super::engine::{Ask, Runtime, runtime};
 use super::models::{self, Known, ModelState, existing};
-use super::speaker::{Ask, Engine};
-use catalog::{Model, Runtime};
+use super::speaker::Engine;
+use catalog::Model;
 
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct ReadingVoice {
@@ -178,7 +179,7 @@ impl Downloads {
     /// Starts fetching what `id` still needs, on a thread of its own.
     pub(super) fn start(&self, home: &Path, curl: Option<&Path>, id: &str) -> Result<(), String> {
         let model = known(id).ok_or_else(|| format!("{id} is not a voice Agent can download."))?;
-        let runtime = catalog::runtime().ok_or(NO_ENGINE)?;
+        let runtime = runtime().ok_or(NO_ENGINE)?;
         let curl = curl.ok_or("Downloading a voice needs curl, and this device has none.")?.to_path_buf();
         let cancel = {
             let mut inner = self.0.lock().unwrap();
@@ -270,9 +271,14 @@ fn remove_engines(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Removes the engine, which a download of any model then brings back.
+pub(super) fn remove_engine(home: &Path) -> Result<(), String> {
+    remove_engines(&dir(home))
+}
+
 pub(super) fn list(home: Option<&Path>, downloads: &Downloads) -> ReadingModels {
     let inner = downloads.0.lock().unwrap();
-    let (dir, runtime) = (home.map(dir), catalog::runtime());
+    let (dir, runtime) = (home.map(dir), runtime());
     let short = |bytes: u64| u32::try_from(bytes).unwrap_or(u32::MAX);
     let row = |model: &Model| {
         let parts = model.parts();
@@ -353,7 +359,7 @@ fn remove_files(dir: &Path, model: &Model) -> Result<(), String> {
     if !others.is_empty() {
         return Ok(());
     }
-    if let Some(runtime) = catalog::runtime() {
+    if let Some(runtime) = runtime() {
         let _ = std::fs::remove_file(models::part_of(&runtime.archive(dir)));
     }
     let _ = std::fs::remove_dir_all(dir.join("espeak"));
@@ -363,7 +369,7 @@ fn remove_files(dir: &Path, model: &Model) -> Result<(), String> {
 /// What reads `text` with `voice` of model `id`: the engine, the model's file and what to ask of it. A voice the model
 /// does not have is its first one.
 pub(super) fn reading(home: &Path, id: &str, voice: Option<&str>, text: &str) -> Result<(Engine, PathBuf, Ask), String> {
-    let runtime = catalog::runtime().ok_or(NO_ENGINE)?;
+    let runtime = runtime().ok_or(NO_ENGINE)?;
     let dir = dir(home);
     let model = model(id).filter(|model| installed(model, &dir, &runtime)).ok_or("The voice chosen in Settings → Voice is not on this device. Download it there.")?;
     let voice = model.voices.iter().find(|one| Some(one.id) == voice).unwrap_or(&model.voices[0]);
@@ -384,12 +390,12 @@ pub(super) fn reading(home: &Path, id: &str, voice: Option<&str>, text: &str) ->
 
 fn engine(model: &Model, dir: &Path, runtime: &Runtime) -> Engine {
     let espeak = model.espeak.then(|| (dir.join(ESPEAK_FILE), dir.join("espeak")));
-    Engine { library: runtime.library(dir), sha256: runtime.library_sha256, backend: runtime.backend, espeak }
+    Engine { library: runtime.library(dir), backend: runtime.backend, espeak }
 }
 
 /// What finds words in a sound; None until it is on this device.
 pub(super) fn word_timing(home: &Path) -> Option<(Engine, PathBuf)> {
-    let (dir, model, runtime) = (dir(home), &catalog::WORD_TIMING, catalog::runtime()?);
+    let (dir, model, runtime) = (dir(home), &catalog::WORD_TIMING, runtime()?);
     installed(model, &dir, &runtime).then(|| (engine(model, &dir, &runtime), dir.join(model.own().file)))
 }
 
@@ -413,7 +419,7 @@ mod tests {
         for part in known(id).unwrap().parts() {
             sized(&dir.join(part.file), part.bytes);
         }
-        sized(&catalog::runtime().unwrap().library(&dir), 1);
+        sized(&runtime().unwrap().library(&dir), 1);
     }
 
     fn row<'a>(models: &'a ReadingModels, id: &str) -> &'a ReadingModel {
@@ -441,7 +447,7 @@ mod tests {
         assert_eq!(voices[1].url, format!("https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/{}/PocketTTS-GGUF/german/embeddings/alba.safetensors", catalog::REVISION));
         let clips = model("qwen3-tts-0.6b").unwrap().parts();
         assert_eq!(clips[1].url, "https://github.com/pingdotgg/audio.cpp/releases/download/t3-2026.11.17/audio-t3-2026.11.17-voice-female-1.wav");
-        assert!(catalog::runtime().is_some(), "every system the tests run on has an engine");
+        assert!(runtime().is_some(), "every system the tests run on has an engine");
     }
 
     #[test]
@@ -488,10 +494,10 @@ mod tests {
         let listed = list(Some(home.path()), &downloads);
         let piper = row(&listed, "piper-lessac");
         assert_eq!((piper.state, piper.received), (ModelState::Installed, piper.bytes));
-        assert_eq!(u64::from(piper.bytes), 62_662_016 + catalog::ESPEAK.0 + catalog::runtime().unwrap().bytes);
+        assert_eq!(u64::from(piper.bytes), 62_662_016 + catalog::ESPEAK.0 + runtime().unwrap().bytes);
         assert_eq!(row(&listed, "kitten-tts-mini").state, ModelState::Downloading);
         let pocket = row(&listed, "pocket-tts-small");
-        assert_eq!((pocket.state, u64::from(pocket.received)), (ModelState::Partial, 1000 + catalog::runtime().unwrap().bytes));
+        assert_eq!((pocket.state, u64::from(pocket.received)), (ModelState::Partial, 1000 + runtime().unwrap().bytes));
         // What it shares with Piper is here, but nothing of its own.
         assert_eq!(row(&listed, "kokoro-82m").state, ModelState::Missing);
         // A file of another size is not the model.
@@ -529,7 +535,7 @@ mod tests {
         for id in ["piper-lessac", "kokoro-82m", "pocket-tts-small"] {
             place(home.path(), id);
         }
-        let engine = catalog::runtime().unwrap().library(&dir);
+        let engine = runtime().unwrap().library(&dir);
         delete(home.path(), "kokoro-82m", &downloads).unwrap();
         assert!(!dir.join("kokoro-82m.gguf").exists() && dir.join(ESPEAK_FILE).exists() && engine.exists());
         delete(home.path(), "piper-lessac", &downloads).unwrap();
@@ -540,6 +546,23 @@ mod tests {
         delete(home.path(), "pocket-tts-small", &downloads).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert!(delete(home.path(), "../base", &downloads).is_err());
+    }
+
+    #[test]
+    fn an_engine_taken_away_as_damaged_is_offered_again_with_the_model_that_stayed() {
+        let home = home();
+        let downloads = Downloads::default();
+        for id in ["kokoro-82m", "word-timing"] {
+            place(home.path(), id);
+        }
+        remove_engine(home.path()).unwrap();
+        let listed = list(Some(home.path()), &downloads);
+        for row in [row(&listed, "kokoro-82m"), &listed.word_timing] {
+            assert_eq!(row.state, ModelState::Partial, "{}", row.id);
+            assert_eq!(u64::from(row.bytes - row.received), runtime().unwrap().bytes, "only the engine is missing: {}", row.id);
+        }
+        assert!(reading(home.path(), "kokoro-82m", None, "Hi.").is_err() && word_timing(home.path()).is_none());
+        remove_engine(home.path()).unwrap();
     }
 
     #[test]
@@ -594,6 +617,6 @@ mod tests {
         // It writes what the engine's archive is not.
         let other = ends_with("while [ \"$1\" != --output ]; do shift; done; echo other > \"$2\"");
         assert!(other.problem.unwrap().contains("does not match its published size and SHA-256"));
-        assert!(!catalog::runtime().unwrap().here(&dir(home.path())));
+        assert!(!runtime().unwrap().here(&dir(home.path())));
     }
 }

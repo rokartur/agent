@@ -299,6 +299,11 @@ function useReadingModels() {
     retry: false,
     refetchInterval: (query) => (fetching(query.state.data) ? 1000 : false),
   });
+  // A reading that finds the engine damaged removes it, and the models then need a download.
+  const failed = useReadAloudState().status === "error";
+  useEffect(() => {
+    if (failed) void client.invalidateQueries({ queryKey: ["read-aloud-models"] });
+  }, [failed, client]);
   const apply = async (change: Promise<ReadingModels>) => {
     try {
       client.setQueryData(["read-aloud-models"], await change);
