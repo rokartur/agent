@@ -200,7 +200,9 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
     ]
 };
 pub(super) const PROVIDER_LISTS: [&[&str]; 2] = [&models::PROVIDERS, &crate::tools::web::SEARCH_PROVIDERS];
-pub(super) const CONTEXT_WINDOWS: [Option<u64>; 5] = [None, Some(200_000), Some(272_000), Some(400_000), Some(1_000_000)];
+// The steps of Claude Code's window slider.
+pub(super) const CONTEXT_WINDOWS: [Option<u64>; 11] =
+    [None, Some(100_000), Some(200_000), Some(300_000), Some(400_000), Some(500_000), Some(600_000), Some(700_000), Some(800_000), Some(900_000), Some(1_000_000)];
 pub(super) const RESERVE_TOKENS: [u64; 5] = [16_384, 32_768, 65_536, 100_000, 150_000];
 pub(super) const KEEP_RECENT_TOKENS: [u64; 4] = [10_000, 20_000, 40_000, 80_000];
 // 0 = never switch accounts.
