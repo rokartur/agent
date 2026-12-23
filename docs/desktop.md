@@ -158,6 +158,14 @@ Choose **Pick an element for the message** in the browser toolbar. Click an elem
 
 When an agent opens a page in the active conversation, the preview floats over it. Use the arrow to move it to the other side or expand it to fill the window. To open future pages in the browser panel instead, turn off **Settings → Browser → Floating browser preview** under **This device**.
 
+## Let agents use the browser
+
+An agent can open pages in the browser you see, read them, click, type and record the tab. Its tabs join the right panel of the conversation, start without sound and use your default browser profile, including your logins. An agent reaches only the tabs its own session opened.
+
+The bar under the address shows who has the tab. Choose **Take control** to stop the agent there: it can still look at the page but not change it. Choose **Release control** to hand the tab back. When a page of an agent asks a question, it appears under that bar. Only whoever has the tab can answer it. **Take control** does not block your own clicks before you use it, so take the tab first if the agent is still working in it.
+
+To keep agents out of the browser, turn off **Settings → Browser → Agent browser access**. A project can have its own choice: pick the project at the top of the page. The change applies when an agent's session next starts, so one that is running keeps the browser until then. With access off, Agent also stops turning on Claude in Chrome by itself. A `--chrome` launch argument you added for Claude still turns it on. Private chats, sessions on another computer and bots do not get this browser.
+
 ## Record a browser tab
 
 Open a page, then choose **More browser actions → Record tab…**. Choose 30 or 60 FPS and the cursor, click and browser shortcut overlays, then select **Start recording**. You can also change these defaults in **Settings → Browser → Tab recording**. The frame rate is a target. Complex pages and slower machines can produce fewer frames.
