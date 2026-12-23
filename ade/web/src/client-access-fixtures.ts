@@ -53,6 +53,7 @@ export const access = (over: Partial<ClientAccessView> = {}): ClientAccessView =
   local: "http://127.0.0.1:41234",
   problem: "",
   locked: false,
+  restricted: "",
   terminals: false,
   addresses: [],
   clients: [],

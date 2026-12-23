@@ -121,7 +121,12 @@ impl SessionState {
                     self.answering.clear();
                     self.approval_tokens.clear();
                 }
-                Event::Permission { request, .. } => {
+                Event::Permission { request, options, .. } => {
+                    // Claude Code leaves plan mode through options that name the next mode: one beyond the limit is
+                    // not offered, so it cannot be picked.
+                    if !self.max_mode.is_empty() {
+                        options.retain(|option| !event::mode_within(&option.id, "full-access") || event::mode_within(&option.id, &self.max_mode));
+                    }
                     use std::sync::atomic::{AtomicU64, Ordering};
                     static NEXT: AtomicU64 = AtomicU64::new(1);
                     self.approval_tokens.insert(request.to_string(), NEXT.fetch_add(1, Ordering::Relaxed).to_string());
@@ -332,5 +337,25 @@ mod tests {
         assert_eq!(state.select("safety", "ask", false).unwrap().choices.len(), 1);
         state.apply(&mut records(vec![Event::Mode { id: "ask".into() }]), true);
         assert!(state.check_mode().is_ok());
+    }
+
+    /// Approving a plan names the mode that follows: `bypassPermissions` there would step over the limit.
+    #[test]
+    fn a_permission_does_not_offer_a_mode_beyond_the_limit() {
+        let ids = ["bypassPermissions", "acceptEdits", "default", "allow_once", "reject"];
+        for (limit, kept) in [("ask", &ids[2..]), ("accept-edits", &ids[1..]), ("", &ids[..])] {
+            let mut state = SessionState::new(vec![], false, limit.into());
+            let options = ids.map(|id| PermissionOption { id: id.into(), ..Default::default() }).to_vec();
+            let request = json!(1);
+            let mut shown = records(vec![Event::TurnStart, Event::Permission { request: request.clone(), title: "Plan".into(), options, tool: Value::Null }]);
+            state.apply(&mut shown, true);
+            let Event::Permission { options, .. } = &shown[1].event else { panic!() };
+            assert_eq!(options.iter().map(|option| option.id.as_str()).collect::<Vec<_>>(), kept, "{limit}");
+            for id in ids {
+                let answer = json!({"outcome": {"outcome": "selected", "optionId": id}});
+                assert_eq!(state.start_answer(&request, &answer).is_ok(), kept.contains(&id), "{limit}: {id}");
+                state.retry(&request);
+            }
+        }
     }
 }
