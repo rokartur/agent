@@ -47,7 +47,7 @@ import {
   closeViews,
   reopenView,
   closable,
-  initialBrowser,
+  browserView,
   viewFilePath,
   type BrowserView,
   type BrowserViews,
@@ -110,6 +110,10 @@ import {
   tabKey,
   type Detached,
   type Workspace,
+  agentTab,
+  agentTabId,
+  followAgents,
+  inFront,
 } from "./layout";
 import { useBackgroundSpeech, type ReaderState } from "./turn-announcements";
 import { useSessionNotifications } from "./session-notifications";
@@ -136,6 +140,8 @@ import { checkForUpdates, errorText as updateError } from "./update-ipc";
 import { environmentLaunch, environmentPlace } from "./environment-ipc";
 import { Sidebar, type HeaderActions } from "./sidebar";
 import { ServersStatus } from "./browser-servers";
+import { browserAction } from "./browser-ipc";
+import { useAgentBrowsers, type Revealed } from "./agent-browsers";
 import type { BrowserRequest } from "./browser-tab";
 import type { DiffRequest } from "./diff-request";
 import { DevicePanel, TabContent, type ThreadActions } from "./tab-content";
@@ -216,7 +222,7 @@ export function WorkspacePage() {
   const [browsers, setBrowsers] = useState<BrowserViews>({});
   const patchBrowser = (key: string, fields: Partial<BrowserView>) =>
     setBrowsers((old) => {
-      const current = old[key] ?? initialBrowser;
+      const current = browserView(old, key);
       if ((Object.keys(fields) as (keyof BrowserView)[]).every((field) => current[field] === fields[field])) return old;
       return { ...old, [key]: { ...current, ...fields } };
     });
@@ -504,7 +510,7 @@ export function WorkspacePage() {
   };
   useSessionNotifications(feed.data, revealNotification, announce, chat?.id);
   const browserPrefs = useBrowserPreferences();
-  const [floating, setFloating] = useState<{ session: string; url: string }>();
+  const [floating, setFloating] = useState<{ session: string; url: string; tab?: string }>();
   const [browserRequest, setBrowserRequest] = useState<BrowserRequest>();
   const openBrowser = useCallback((url?: string, remember = false) => {
     setFloating(undefined);
@@ -533,6 +539,60 @@ export function WorkspacePage() {
   useEffect(() => {
     if (floating && floating.session !== chat?.id) setFloating(undefined);
   }, [floating, chat?.id]);
+  // The tabs agents opened (WEB-11). Each waits in the right panel until its agent wants it seen.
+  const shownWorkspace = useRef(workspace);
+  shownWorkspace.current = workspace;
+  const revealAgent = useCallback(({ tab, session, profile }: Revealed) => {
+    const shown = agentTab(tab, profile);
+    if (shownWorkspace.current && inFront(shownWorkspace.current, tabKey(shown))) return;
+    if (browserPreferences.get().browserAutoShowFloatingPreview) setFloating({ session, url: "", tab });
+    else setWorkspace((old) => old && showTab(old, shown));
+  }, []);
+  /** What the agents of other sessions wanted seen, until the user comes to them. */
+  const awaited = useRef(new Map<string, Revealed>());
+  const agents = useAgentBrowsers((asked) => {
+    if (asked.session === activeChat.current) revealAgent(asked);
+    else awaited.current.set(asked.session, asked);
+  });
+  /** The user closed these; their views follow. */
+  const closedAgents = useRef(new Set<string>());
+  const loaded = !!workspace;
+  useEffect(() => {
+    if (!loaded) return;
+    const tabs = agents.filter((agent) => !closedAgents.current.has(agent.tab));
+    setWorkspace(
+      (old) =>
+        old &&
+        followAgents(
+          old,
+          tabs.map((agent) => agentTab(agent.tab, agent.profile)),
+        ),
+    );
+  }, [agents, loaded]);
+  useEffect(() => {
+    const asked = chat && awaited.current.get(chat.id);
+    if (!asked) return;
+    awaited.current.delete(chat.id);
+    if (agents.some((agent) => agent.tab === asked.tab)) revealAgent(asked);
+    // Only on coming to the session.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat?.id]);
+  const floatingAgent = agents.find((agent) => agent.tab === floating?.tab);
+  useEffect(() => {
+    if (!floating?.tab) return;
+    const docked = !!workspace && inFront(workspace, tabKey(agentTab(floating.tab, "")));
+    if (docked || !floatingAgent) setFloating(undefined);
+  }, [floating, floatingAgent, workspace]);
+  // A session that was archived or deleted leaves no page behind. One this window has not listed yet is new.
+  const known = useRef(new Set<string>());
+  useEffect(() => {
+    if (!list.data) return;
+    const now = new Set(list.data.map((session) => session.id));
+    for (const agent of agents)
+      if (known.current.has(agent.session) && !now.has(agent.session))
+        void browserAction(agent.tab, { kind: "close" }).catch(() => undefined);
+    for (const id of now) known.current.add(id);
+  }, [agents, list.data]);
   const status = chat && jumpRows.get(chat.id)?.status;
   useKeyContextValues({
     usagePageOpen: page === "usage",
@@ -663,6 +723,11 @@ export function WorkspacePage() {
   const closeTabs = (tabs: Tab[]) => {
     if (!workspace || !tabs.length) return;
     for (const tab of tabs) {
+      const agent = agentTabId(tab);
+      if (agent) {
+        closedAgents.current.add(agent);
+        void browserAction(agent, { kind: "close" }).catch((failure) => setStartError(String(failure)));
+      }
       if (tab.kind !== "lane" || !list.data?.some((item) => item.id === tab.session && item.side_parent)) continue;
       void flushDrafts()
         .then(() => closeSideChat(client, tab.session))
@@ -1658,7 +1723,7 @@ export function WorkspacePage() {
               },
               browsers,
               duplicate: (key) => {
-                const source = browsers[key] ?? initialBrowser;
+                const source = browserView(browsers, key);
                 const previous = allTabs(workspace).find((item) => tabKey(item) === key);
                 const tab: Tab = {
                   kind: "browser",
@@ -1670,11 +1735,15 @@ export function WorkspacePage() {
                 setWorkspace((old) => old && insertAdjacent(old, key, tab));
                 requestAnimationFrame(() => focusTab(tabKey(tab)));
               },
-              mute: (key) => patchBrowser(key, { muted: !browsers[key]?.muted }),
+              mute: (key) => patchBrowser(key, { muted: !browserView(browsers, key).muted }),
             }}
             popOut={(tab) => void detach(tab)}
             content={(tab, visible) => {
               if (tab.kind === "chat" && chat && poppedOut.has(chat.id)) return null;
+              const agentId = agentTabId(tab);
+              const agentBrowser = agentId ? agents.find((agent) => agent.tab === agentId) : undefined;
+              // One place at a time shows an agent's page.
+              if (agentId && (!agentBrowser || floating?.tab === agentId)) return null;
               return (
                 <>
                   <TabContent
@@ -1703,7 +1772,8 @@ export function WorkspacePage() {
                     openBrowser={openBrowser}
                     openTerminalWeb={browserPrefs.openLinksIn === "builtin" ? openBrowserTab : undefined}
                     browserRequest={tabKey(tab) === "browser" ? browserRequest : undefined}
-                    browserView={tab.kind === "browser" ? browsers[tabKey(tab)] : undefined}
+                    browserView={tab.kind === "browser" ? browserView(browsers, tabKey(tab)) : undefined}
+                    agentBrowser={agentBrowser}
                     patchBrowser={tab.kind === "browser" ? (fields) => patchBrowser(tabKey(tab), fields) : undefined}
                     browserCovered={browserCovered || !!floating}
                     workspaceControls={workspaceControls(place(tab), visible)}
@@ -2151,12 +2221,19 @@ export function WorkspacePage() {
           />
         </Suspense>
       )}
-      {floating && floating.session === chat?.id && (
+      {floating && floating.session === chat?.id && (!floating.tab || floatingAgent) && (
         <Suspense fallback={null}>
           <FloatingBrowser
-            key={floating.url}
+            key={floating.tab ?? floating.url}
             session={floating.session}
             url={floating.url}
+            {...(floatingAgent && {
+              agent: floatingAgent,
+              muted: browserView(browsers, tabKey(agentTab(floatingAgent.tab, ""))).muted,
+              onMutedChange: (muted: boolean) => patchBrowser(tabKey(agentTab(floatingAgent.tab, "")), { muted }),
+              openInPanel: () =>
+                setWorkspace((old) => old && showTab(old, agentTab(floatingAgent.tab, floatingAgent.profile))),
+            })}
             covered={browserCovered || !!popupLabel}
             close={() => setFloating(undefined)}
           />

@@ -52,6 +52,7 @@ import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
 import { ForwardedPorts, loopbackLink } from "./preview-ports";
 import { useAppearance } from "./appearance";
+import type { AgentBrowser } from "./agent-browsers";
 import type { BrowserRequest } from "./browser-tab";
 import type { BrowserView } from "./panel-tabs";
 import { tabKey } from "./layout";
@@ -126,6 +127,8 @@ type Props = Actions & {
   visible?: boolean;
   browserRequest?: BrowserRequest;
   browserView?: BrowserView;
+  /** The tab an agent opened, for a browser tab that shows one. */
+  agentBrowser?: AgentBrowser;
   patchBrowser?: (fields: Partial<BrowserView>) => void;
   browserCovered?: boolean;
   chatInset?: number;
@@ -175,6 +178,7 @@ function TabBody({
   onClose,
   browserRequest,
   browserView,
+  agentBrowser,
   patchBrowser,
   browserCovered,
   chatInset,
@@ -289,6 +293,7 @@ function TabBody({
           <BrowserTab
             key={tabKey(tab)}
             profile={tab.profile ?? undefined}
+            agent={agentBrowser}
             session={session?.id}
             request={browserRequest}
             active={visible}

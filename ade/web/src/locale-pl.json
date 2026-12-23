@@ -1194,5 +1194,20 @@
   "Confirm permissions in the parent conversation first.": "Najpierw potwierdź uprawnienia w rozmowie nadrzędnej.",
   "Subagent task": "Zadanie subagenta",
   "Start subagent": "Uruchom subagenta",
-  "Review changes in plan mode": "Sprawdź zmiany w trybie planowania"
+  "Review changes in plan mode": "Sprawdź zmiany w trybie planowania",
+  "Browser dialog": "Okno dialogowe przeglądarki",
+  "Dialog response": "Odpowiedź okna dialogowego",
+  "Accept": "Zaakceptuj",
+  "Dismiss": "Odrzuć",
+  "Take control to respond.": "Przejmij kontrolę, aby odpowiedzieć.",
+  "Take control": "Przejmij kontrolę",
+  "Release control": "Zwolnij kontrolę",
+  "You have control": "Masz kontrolę",
+  "Agent has control": "Agent ma kontrolę",
+  "Open in right panel": "Otwórz w prawym panelu",
+  "Agent browser access": "Dostęp agentów do przeglądarki",
+  "Allow agents to use the shared browser. Projects can override it.": "Pozwól agentom korzystać z udostępnionej przeglądarki. Projekty mogą to nadpisać.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Pozwól agentom w tym projekcie korzystać z udostępnionej przeglądarki. Stosowane od następnego startu sesji agenta.",
+  "Agent browser": "Przeglądarka agenta",
+  "Changes on this page may not be saved.": "Zmiany na tej stronie mogą nie zostać zapisane."
 }

@@ -54,6 +54,8 @@ export function browserMenuEntries(tab: {
   deviceToolbar: boolean;
   /** The name of the profile the page's cookies and cache belong to. */
   profile?: string;
+  /** An agent opened the tab, which has no start page to go back to. */
+  agent?: boolean;
   mac: boolean;
 }): BrowserMenuEntry[] {
   const disabled = !tab.opened;
@@ -78,7 +80,7 @@ export function browserMenuEntries(tab: {
     item("clearCache", "Clear cache"),
     { kind: "separator" },
     item("clearHistory", "Clear history", false),
-    item("startPage", "Start page"),
+    ...(tab.agent ? [] : [item("startPage", "Start page")]),
   ];
 }
 

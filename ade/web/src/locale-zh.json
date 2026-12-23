@@ -431,5 +431,18 @@
   "{time} observed CPU time": "已观测 CPU 时间 {time}",
   "{value}h": "{value} 小时",
   "{value}m": "{value} 分钟",
-  "{value}s": "{value} 秒"
+  "{value}s": "{value} 秒",
+  "Browser dialog": "浏览器对话框",
+  "Dialog response": "对话框输入",
+  "Accept": "接受",
+  "Dismiss": "忽略",
+  "Take control to respond.": "接管控制后才能回应。",
+  "Take control": "接管控制",
+  "Release control": "释放控制",
+  "You have control": "你在操作",
+  "Agent has control": "智能体在操作",
+  "Open in right panel": "在右侧面板中打开",
+  "Agent browser access": "智能体浏览器访问",
+  "Allow agents to use the shared browser. Projects can override it.": "允许智能体使用共享浏览器。项目可以覆盖此设置。",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "允许此项目中的智能体使用共享浏览器。下次启动智能体会话时生效。"
 }

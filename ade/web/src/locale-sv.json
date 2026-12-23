@@ -431,5 +431,18 @@
   "{time} observed CPU time": "{time} observerad CPU-tid",
   "{value}h": "{value} h",
   "{value}m": "{value} min",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "Browser dialog": "Webbläsardialog",
+  "Dialog response": "Dialogsvar",
+  "Accept": "Acceptera",
+  "Dismiss": "Stäng",
+  "Take control to respond.": "Ta kontrollen för att svara.",
+  "Take control": "Ta kontrollen",
+  "Release control": "Släpp kontrollen",
+  "You have control": "Du har kontrollen",
+  "Agent has control": "Agenten har kontrollen",
+  "Open in right panel": "Öppna i högerpanelen",
+  "Agent browser access": "Agenters webbläsaråtkomst",
+  "Allow agents to use the shared browser. Projects can override it.": "Låt agenter använda den delade webbläsaren. Projekt kan åsidosätta det.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Låt agenter i det här projektet använda den delade webbläsaren. Gäller när agentsessionen startar nästa gång."
 }

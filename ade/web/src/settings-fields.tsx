@@ -15,7 +15,7 @@ import {
 } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
 import { useId, useState, type ReactNode } from "react";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import type { SettingField, SettingsView } from "./ipc";
 import { fieldInheritance, type FieldInheritance } from "./settings-inheritance";
 import { AdvancedSettings, SettingResetButton, SettingsGroup, SettingsRow } from "./settings-layout";
@@ -77,6 +77,15 @@ export function GeneratedFields(props: GeneratedFieldsProps) {
   );
 }
 
+/** T3 Code's words for a key, in place of its name: the title, and what it does at each scope. */
+const WORDS: Partial<Record<string, { title: string; device: string; project: string }>> = {
+  enableAgentBrowserAccess: {
+    title: msg("Agent browser access"),
+    device: msg("Allow agents to use the shared browser. Projects can override it."),
+    project: msg("Allow agents in this project to use the shared browser. Applies when the agent session next starts."),
+  },
+};
+
 function GeneratedRow({
   field,
   scope,
@@ -101,6 +110,8 @@ function GeneratedRow({
   openProject: (path?: string) => void;
 }) {
   const t = useTranslation();
+  const words = WORDS[field.path.join(".")];
+  const title = words ? t(words.title) : field.label;
   const titleId = useId();
   const statusId = useId();
   const inheritance = fieldInheritance({ scope, project: projectName, field, device, override, projects });
@@ -110,7 +121,7 @@ function GeneratedRow({
   if (field.kind === "switch")
     control = (
       <Switch
-        aria-label={field.label}
+        aria-label={title}
         aria-describedby={statusId}
         checked={field.value === true}
         disabled={field.locked}
@@ -139,8 +150,9 @@ function GeneratedRow({
   return (
     <SettingsRow
       id={fieldAnchor(field.path)}
-      title={field.label}
+      title={title}
       titleId={titleId}
+      description={words && t(words[scope])}
       status={field.marker}
       statusId={statusId}
       reset={

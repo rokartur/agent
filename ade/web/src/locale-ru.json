@@ -431,5 +431,18 @@
   "{time} observed CPU time": "{time} наблюдаемого времени CPU",
   "{value}h": "{value} ч",
   "{value}m": "{value} мин",
-  "{value}s": "{value} с"
+  "{value}s": "{value} с",
+  "Browser dialog": "Диалог браузера",
+  "Dialog response": "Ответ на диалог",
+  "Accept": "Принять",
+  "Dismiss": "Закрыть",
+  "Take control to respond.": "Возьмите управление, чтобы ответить.",
+  "Take control": "Взять управление",
+  "Release control": "Отдать управление",
+  "You have control": "Управление у вас",
+  "Agent has control": "Управление у агента",
+  "Open in right panel": "Открыть в правой панели",
+  "Agent browser access": "Доступ агентов к браузеру",
+  "Allow agents to use the shared browser. Projects can override it.": "Разрешить агентам использовать общий браузер. Проекты могут переопределить это.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Разрешить агентам в этом проекте использовать общий браузер. Применится при следующем запуске сеанса агента."
 }

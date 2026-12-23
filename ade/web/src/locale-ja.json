@@ -431,5 +431,18 @@
   "{time} observed CPU time": "観測された CPU 時間 {time}",
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
-  "{value}s": "{value}秒"
+  "{value}s": "{value}秒",
+  "Browser dialog": "ブラウザーのダイアログ",
+  "Dialog response": "ダイアログへの応答",
+  "Accept": "承諾",
+  "Dismiss": "閉じる",
+  "Take control to respond.": "応答するには操作権を取得してください。",
+  "Take control": "操作権を取得",
+  "Release control": "操作権を手放す",
+  "You have control": "あなたが操作中",
+  "Agent has control": "エージェントが操作中",
+  "Open in right panel": "右パネルで開く",
+  "Agent browser access": "エージェントのブラウザーアクセス",
+  "Allow agents to use the shared browser. Projects can override it.": "エージェントに共有ブラウザーの使用を許可します。プロジェクトごとに上書きできます。",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "このプロジェクトのエージェントに共有ブラウザーの使用を許可します。エージェントのセッションが次に開始したときに適用されます。"
 }

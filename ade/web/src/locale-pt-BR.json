@@ -431,5 +431,18 @@
   "{time} observed CPU time": "{time} de tempo de CPU observado",
   "{value}h": "{value}h",
   "{value}m": "{value}min",
-  "{value}s": "{value}s"
+  "{value}s": "{value}s",
+  "Browser dialog": "Caixa de diálogo do navegador",
+  "Dialog response": "Resposta da caixa de diálogo",
+  "Accept": "Aceitar",
+  "Dismiss": "Dispensar",
+  "Take control to respond.": "Assuma o controle para responder.",
+  "Take control": "Assumir o controle",
+  "Release control": "Liberar o controle",
+  "You have control": "Você tem o controle",
+  "Agent has control": "O agente tem o controle",
+  "Open in right panel": "Abrir no painel direito",
+  "Agent browser access": "Acesso dos agentes ao navegador",
+  "Allow agents to use the shared browser. Projects can override it.": "Permite que os agentes usem o navegador compartilhado. Os projetos podem substituir isso.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Permite que os agentes deste projeto usem o navegador compartilhado. Vale a partir do próximo início da sessão do agente."
 }
