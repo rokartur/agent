@@ -4,7 +4,7 @@
 // A debug build reads the policy from ADE_POLICY_FILE. A release build ignores that variable, so on GitHub's runners,
 // which are thrown away after the job, the policy goes to the system's own place: the file with sudo, or on Windows the
 // registry value a GPO sets. A developer's computer never gets one.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -22,11 +22,17 @@ const REGISTRY = "HKLM\\SOFTWARE\\Policies\\Rokartur\\Agent";
 const HELP = "https://example.org/help";
 const OWNER = `Orchard (${HELP})`;
 
-/** What a test has to put back on a runner. */
-const installed: (() => void)[] = [];
-test.afterEach(() => {
-  for (const undo of installed.splice(0)) undo();
-});
+/** Takes both sources off a runner, whichever of them a test installed. */
+function uninstall() {
+  if (!RUNNER) return;
+  if (WINDOWS) {
+    rmSync(SYSTEM, { force: true });
+    // It fails when there is no such key.
+    spawnSync("reg", ["delete", REGISTRY, "/f"]);
+    expect(spawnSync("reg", ["query", REGISTRY]).status).not.toBe(0);
+  } else execFileSync("sudo", ["rm", "-f", SYSTEM]);
+}
+test.afterEach(uninstall);
 
 /** Installs `text` as the policy file and returns what a launch needs to read it. */
 function policyFile(home: string, text: string): Record<string, string> {
@@ -36,12 +42,10 @@ function policyFile(home: string, text: string): Record<string, string> {
   if (WINDOWS) {
     mkdirSync(dirname(SYSTEM), { recursive: true });
     writeFileSync(SYSTEM, text);
-    installed.push(() => rmSync(SYSTEM, { force: true }));
   } else {
     execFileSync("sudo", ["mkdir", "-p", dirname(SYSTEM)]);
     execFileSync("sudo", ["cp", own, SYSTEM]);
     execFileSync("sudo", ["chmod", "644", SYSTEM]);
-    installed.push(() => execFileSync("sudo", ["rm", "-f", SYSTEM]));
   }
   return {};
 }
@@ -49,16 +53,15 @@ function policyFile(home: string, text: string): Record<string, string> {
 /** The value a GPO sets. Only on a runner. */
 function registryPolicy(text: string) {
   execFileSync("reg", ["add", REGISTRY, "/v", "Policy", "/t", "REG_SZ", "/d", text, "/f"]);
-  installed.push(() => execFileSync("reg", ["delete", REGISTRY, "/f"]));
 }
 
 const policy = (rest: Record<string, unknown>) =>
   JSON.stringify({ schemaVersion: 1, organization: "Orchard", supportUrl: HELP, ...rest });
 
 /** Starts the app until it exits, as a refused start does, with what it wrote. */
-function refusedStart(home: string, env: Record<string, string>) {
+function refusedStart(home: string, env: Record<string, string>, args = ["--remote-debugging-port=0"]) {
   return new Promise<{ code: number | null; errors: string }>((resolve, reject) => {
-    const app = spawn(process.env.ADE_APP!, ["--remote-debugging-port=0"], {
+    const app = spawn(process.env.ADE_APP!, args, {
       env: { ...process.env, HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home, ADE_ONBOARDING: "off", ...env },
       stdio: ["ignore", "ignore", "pipe"],
     });
@@ -165,17 +168,28 @@ test("a policy that does not read, or comes from two places, stops the start and
       expect(code).toBe(1);
     }
   } else if (WINDOWS) {
+    uninstall();
     registryPolicy("{");
-    rmSync(SYSTEM, { force: true });
     expect(await refusedStart(home, {})).toMatchObject({ code: 1, errors: expect.stringContaining("Registry Policy") });
     registryPolicy(policy({}));
     const both = await refusedStart(home, policyFile(home, policy({})));
     expect(both).toMatchObject({ code: 1, errors: expect.stringContaining("Choose one source") });
+    uninstall();
   }
-  // Without the desktop in `clients` there is no window to say it in.
-  const { code, errors } = await refusedStart(home, policyFile(home, policy({ limits: { clients: ["remote"] } })));
-  expect(errors).toContain(`${OWNER} does not allow the Agent desktop app on this computer.`);
-  expect(code).toBe(1);
+  // Without the desktop in `clients` there is no window to say it in. A start as the user makes it, without a
+  // debugging port, sends its output through the log as well.
+  const denial = `${OWNER} does not allow the Agent desktop app on this computer.`;
+  const env = policyFile(home, policy({ limits: { clients: ["remote"] } }));
+  for (const args of [["--remote-debugging-port=0"], []]) {
+    const { code, errors } = await refusedStart(home, env, args);
+    expect(errors).toContain(denial);
+    expect(code).toBe(1);
+  }
+  const broken = await refusedStart(home, policyFile(home, "{"), []);
+  expect(broken).toMatchObject({ code: 1, errors: expect.stringContaining("EOF") });
+  const log = readFileSync(join(home, ".agents", "app", "ade.log"), "utf8");
+  expect(log).toContain(denial);
+  expect(log).toContain("EOF");
 });
 
 test("every hard limit is refused by the app and explained on its page", async ({ launch }) => {
@@ -271,6 +285,18 @@ test("every hard limit is refused by the app and explained on its page", async (
   expect(await refused("start_session", { command: ["claude-agent-acp"], cwd: "" })).toContain(
     `${OWNER} does not allow this provider.`,
   );
+  // Each way to add or change a provider says who holds it.
+  const held: [string, Record<string, unknown>, string][] = [
+    [
+      "provider_acp_registry",
+      { request: { action: "install", id: "sample", version: "1.0.0", confirmed: true } },
+      "ACP agents",
+    ],
+    ["provider_chatgpt", { account: "", action: "connect" }, "Codex accounts"],
+    ["provider_opencode_update", { confirmed: true }, "OpenCode"],
+    ["provider_fx_update", { confirmed: true }, "fx"],
+  ];
+  for (const [command, args, what] of held) expect(await refused(command, args)).toContain(`${OWNER} manages ${what}.`);
   shown = await settings(page, "providers");
   await expect(shown).toContainText("The policy lets a session run in ask mode at most");
   await expect(shown.getByText("Managed by Orchard.").first()).toBeVisible();

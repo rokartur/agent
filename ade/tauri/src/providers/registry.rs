@@ -282,7 +282,7 @@ pub(crate) fn resolve(store: &Store, command: &[String]) -> Result<Vec<String>, 
 }
 fn unlocked(store: &Store) -> Result<(), String> {
     if !store.policy.allows_driver("acpRegistry") || store.locked(&["providers"]) || store.locked(&["agents"]) || !store.policy.max_mode.is_empty() {
-        return Err("Device policy locks ACP installation.".into());
+        return Err(store.policy.manages("ACP agents"));
     }
     Ok(())
 }

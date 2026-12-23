@@ -173,8 +173,9 @@ fn updater(path: &Path) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub fn provider_fx_update(store: State<Mutex<Store>>, confirmed: bool) -> Result<TerminalCommand, String> {
     let store = store.lock().unwrap();
-    if !confirmed || store.locked(&["providers"]) || store.locked(&["agents"]) || config::read(&store).disabled.iter().any(|v| v == "fx") {
-        return Err("Confirm an update for an enabled, unmanaged fx installation.".into());
+    config::changeable(&store, "fx", "fx")?;
+    if !confirmed {
+        return Err("Confirm the fx update.".into());
     }
     if store.sessions().iter().any(|s| s.command == ["fx", "acp"] && store.running().contains(&s.id)) {
         return Err("Finish running fx turns before updating.".into());

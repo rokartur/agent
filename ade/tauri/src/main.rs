@@ -267,7 +267,7 @@ fn main() {
     let store = match ade_core::store::Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("ade: {}", ade_core::log::redact(&error));
+            ade_core::log::last_words(&format!("ade: {error}"));
             if bench.is_none() && error.starts_with("Unrecognized or incomplete log ") {
                 // Do not initialise a replacement store, agents, integrations or
                 // the normal IPC surface when the index cannot be understood.
@@ -295,7 +295,7 @@ fn main() {
     }
     let desktop = desktop::Desktop::new(desktop::Env::detect(&root), &instance.args, &instance.cwd);
     if !store.policy.allows("desktop") {
-        eprintln!("ade: {} does not allow the Agent desktop app on this computer.", store.policy.owner());
+        ade_core::log::last_words(&format!("ade: {} does not allow the Agent desktop app on this computer.", store.policy.owner()));
         std::process::exit(1);
     }
     secret_provider::configure(&store);

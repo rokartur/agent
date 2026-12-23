@@ -10,22 +10,19 @@ use std::{path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{AppHandle, Manager};
 
 const SETTING: &str = "codexChatGptConnections";
-const UNAVAILABLE: &str = "Use an enabled, unmanaged Codex account.";
 const PATH_ERROR: &str = "Cannot open the private Codex home.";
-fn allowed(store: &Store, account: &str) -> bool {
-    store.policy.max_mode.is_empty()
-        && store.policy.allows_driver("codex")
-        && !store.locked(&[SETTING])
-        && !store.locked(&["providers"])
-        && !store.locked(&["agents"])
-        && !config::read(store).disabled.iter().any(|id| id == "codex")
-        && profile::identify(store, "codex", account).is_ok()
+fn check(store: &Store, account: &str) -> Result<(), String> {
+    if !store.policy.max_mode.is_empty() || store.locked(&[SETTING]) {
+        return Err(store.policy.manages("Codex accounts"));
+    }
+    config::changeable(store, "codex", "Codex")?;
+    profile::identify(store, "codex", account).map(drop)
 }
 fn key(account: &str) -> String {
     format!("account:{account}")
 }
 pub(crate) fn active(store: &Store, account: &str) -> bool {
-    allowed(store, account) && store.layers("").user[SETTING][key(account)] == true
+    check(store, account).is_ok() && store.layers("").user[SETTING][key(account)] == true
 }
 fn directory(store: &Store, account: &str) -> Result<PathBuf, String> {
     let hash = ring::digest::digest(&ring::digest::SHA256, account.as_bytes());
@@ -52,9 +49,7 @@ pub(super) fn configure(store: &Store, account: &str, command: &mut Vec<String>,
     }
 }
 pub(super) fn terminal(store: &Store, account: &str, action: AuthAction) -> Result<TerminalCommand, String> {
-    if !allowed(store, account) {
-        return Err(UNAVAILABLE.into());
-    }
+    check(store, account)?;
     let mut args = vec!["codex".into()];
     match action {
         AuthAction::Login => args.extend(["login".into(), "--device-auth".into()]),
@@ -78,13 +73,11 @@ pub async fn provider_chatgpt(app: AppHandle, account: String, action: String) -
     let profile = {
         let store = state.lock().unwrap();
         if action == "read" {
-            return Ok(json!({"active":active(&store,&account),"locked":!allowed(&store,&account)}));
+            return Ok(json!({"active":active(&store,&account),"locked":check(&store,&account).is_err()}));
         }
-        if !allowed(&store, &account) {
-            return Err(UNAVAILABLE.into());
-        }
+        check(&store, &account)?;
         match action.as_str() {
-            "connect" => return serde_json::to_value(terminal(&store, &account, AuthAction::Login)?).map_err(|_| UNAVAILABLE.into()),
+            "connect" => return serde_json::to_value(terminal(&store, &account, AuthAction::Login)?).map_err(|error| error.to_string()),
             "activate" => Some(Launch { env: environment(&store, &account)?, codex_chatgpt: true, ..Default::default() }),
             "existing" => None,
             _ => return Err("Unknown ChatGPT connection action.".into()),
@@ -98,9 +91,7 @@ pub async fn provider_chatgpt(app: AppHandle, account: String, action: String) -
         }
     }
     let mut store = state.lock().unwrap();
-    if !allowed(&store, &account) {
-        return Err(UNAVAILABLE.into());
-    }
+    check(&store, &account)?;
     if store.sessions().iter().any(|m| m.account == account && ade_core::agents::speaks_codex(&m.command) && store.running().contains(&m.id)) {
         return Err("Wait for active Codex turns to finish.".into());
     }
@@ -121,7 +112,11 @@ mod tests {
         assert_ne!(directory(&store, "").unwrap(), directory(&store, "red").unwrap());
         assert!(!active(&store, ""));
         assert!(terminal(&store, "unknown", AuthAction::Login).is_err());
+        store.policy.organization = "Orchard".into();
+        store.policy.max_mode = "ask".into();
+        assert!(terminal(&store, "", AuthAction::Login).is_err_and(|error| error == "Orchard manages Codex accounts."));
+        store.policy.max_mode.clear();
         store.policy.settings = json!({"providers":{"disabled":["codex"]}});
-        assert!(terminal(&store, "", AuthAction::Login).is_err());
+        assert!(terminal(&store, "", AuthAction::Login).is_err_and(|error| error == "Orchard manages Codex."));
     }
 }

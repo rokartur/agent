@@ -419,6 +419,10 @@ mod tests {
         assert!(enabled(&store, &["unknown".into()], "").is_err());
         assert!(change(&mut store, ProviderChange::SetEnv { id: "codex".into(), name: "TEST".into(), value: "value".into() }).is_err());
         assert!(change(&mut store, ProviderChange::AddCustom { name: "Test".into(), command: vec!["test".into()] }).is_err());
+        for id in ["opencode", "fx"] {
+            assert_eq!(config::changeable(&store, id, id).unwrap_err(), format!("Orchard manages {id}."));
+        }
+        assert!(config::changeable(&store, "codex", "Codex").is_ok());
         store.policy.allowed_drivers = Some(vec![]);
         assert!(enabled(&store, &codex, "").is_err());
         assert!(catalog::view(&store).providers.is_empty());
