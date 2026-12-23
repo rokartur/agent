@@ -117,7 +117,6 @@ printf 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Type: text/html\\r\\
 });
 
 test("WEB-13: worktree discovery can be disabled independently of forwarding", async ({ launch }) => {
-  test.skip(process.platform === "win32", "Worktree process discovery relies on lsof.");
   const home = newHome(),
     cwd = join(home, "worktree");
   mkdirSync(cwd);
