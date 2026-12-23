@@ -431,5 +431,6 @@
   "{time} observed CPU time": "観測された CPU 時間 {time}",
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
-  "{value}s": "{value}秒"
+  "{value}s": "{value}秒",
+  "Describe the captured window's elements and text in its note.": "キャプチャしたウィンドウの要素とテキストをメモに記述します。"
 }

@@ -152,6 +152,14 @@ Choose **Show window** to bring the detached chat to the front without moving it
 
 A terminal can move between windows without restarting its shell. Browser pages stay in the main window. Choose **Return to main window to view browser** to go back to the page.
 
+## Attach a window from another app
+
+On macOS, choose **Attach a window snapshot** in the composer's add menu and pick a window. The draft gets its picture and a note. The note lists the window's elements with their roles, nesting, state and place in the picture, read through macOS Accessibility. When a window has too many elements for the note, the note holds its text instead. An app that does not answer within three seconds gives the picture alone. ADE never adds text from another document: if the title and place do not identify exactly one window, the note says that no text could be read.
+
+To capture the front window of another app with a shortcut, open **Settings → SnapShots** and turn on **Enable SnapShots**. The default shortcut is both Shift keys together. Select it to record another pair of modifier keys. The old pair stays off while you record. ADE attaches the snapshot to the open local draft, or to a new one, and comes to the front. Nothing is sent.
+
+Pictures need the Screen Recording permission, and the note and shortcut need Accessibility. Turn off **Include accessibility text** to attach only the window's name with its picture.
+
 ## Comment on a page
 
 Choose **Pick an element for the message** in the browser toolbar. Click an element to attach its details immediately, or choose **Comment** before clicking to add a note and a screenshot. For a smaller image, choose **Select area** and drag across the part you want to share. Type your comment or use the microphone if dictation is available. **Attach to draft** adds the note and image without sending them. Press Escape to cancel.

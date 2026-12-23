@@ -222,7 +222,7 @@ function SnapshotSettings() {
         <SettingsRow
           id="snap-shot-accessibility"
           title={t("Include accessibility text")}
-          description={t("Include readable text from the captured window in its note.")}
+          description={t("Describe the captured window's elements and text in its note.")}
           control={
             <Switch
               aria-label={t("Include accessibility text")}

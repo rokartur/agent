@@ -36,7 +36,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
 # A window snap shot: the windows on screen, and the text of one through the accessibility API.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow", "CGGeometry"] }
-objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXError", "HIServices", "libc"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "AXUIElement", "AXValue", "AXError", "HIServices", "libc"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["settings", "inhibit", "async-io"] }

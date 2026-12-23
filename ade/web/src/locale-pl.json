@@ -82,7 +82,7 @@
   "Open System Settings manually and select Privacy & Security.": "Otwórz ręcznie Ustawienia systemowe i wybierz Prywatność i ochrona.",
   "SnapShots": "Zrzuty okien",
   "Include accessibility text": "Dołącz tekst z funkcji dostępności",
-  "Include readable text from the captured window in its note.": "Dodaj tekst odczytany z okna do notatki ze zrzutem.",
+  "Describe the captured window's elements and text in its note.": "Opisz elementy i tekst przechwyconego okna w notatce ze zrzutem.",
   "Snapshot sound": "Dźwięk zrzutu",
   "Choose the sound played when capture starts.": "Wybierz dźwięk odtwarzany na początku przechwytywania.",
   "Pop": "Pyknięcie",

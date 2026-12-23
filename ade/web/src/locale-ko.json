@@ -431,5 +431,6 @@
   "{time} observed CPU time": "관측된 CPU 시간 {time}",
   "{value}h": "{value}시간",
   "{value}m": "{value}분",
-  "{value}s": "{value}초"
+  "{value}s": "{value}초",
+  "Describe the captured window's elements and text in its note.": "캡처한 창의 요소와 텍스트를 메모에 설명합니다."
 }

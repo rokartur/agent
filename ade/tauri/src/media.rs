@@ -181,7 +181,8 @@ impl Tools {
         let listed: serde_json::Value = std::fs::read_to_string(fake.join("windows.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
         let window = |entry: &serde_json::Value| -> Option<ade_core::snap::Window> {
             let id = u32::try_from(entry["id"].as_u64()?).ok()?;
-            Some(ade_core::snap::Window { id, pid: 0, owner: entry["app"].as_str()?.to_string(), title: entry["title"].as_str().unwrap_or_default().to_string() })
+            let pid = entry["pid"].as_i64().and_then(|pid| i32::try_from(pid).ok()).unwrap_or_default();
+            Some(ade_core::snap::Window { id, pid, owner: entry["app"].as_str()?.to_string(), title: entry["title"].as_str().unwrap_or_default().to_string() })
         };
         listed.as_array().into_iter().flatten().filter_map(window).collect()
     }
@@ -324,24 +325,24 @@ fn capture_with_accessibility(tools: &Tools, source: &CaptureSource, include: bo
     let temp = tempfile::Builder::new().prefix("agent-capture-").tempdir().map_err(|error| error.to_string())?;
     let shot = temp.path().join("shot.png");
     match target(tools, source)? {
-        Target::Window(window) if tools.fake.is_none() => {
-            let files = ade_core::snap::take_with_accessibility(&window, temp.path(), &format!("snapshot-{stamp}"), include)?;
+        Target::Window(window) => {
+            let stem = format!("snapshot-{stamp}");
+            let files = if tools.fake.is_none() {
+                ade_core::snap::take_with_accessibility(&window, temp.path(), &stem, include)?
+            } else {
+                // The picture comes from the fake tool. A window of the fake has elements to read only when it names a process.
+                let shoot = |shot: &Path| {
+                    let asked = format!("-l{}", window.id);
+                    run(&tool(tools, "screencapture")?, &[OsStr::new("-x"), OsStr::new("-o"), OsStr::new(&asked), shot.as_os_str()], CAPTURING).map(|taken| taken.ok)
+                };
+                ade_core::snap::take_from(&window, temp.path(), &stem, include, shoot, || tools.windows())?
+            };
             let mut attached = Vec::new();
             for path in &files {
                 let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
                 attached.push(media_file(path.file_name().unwrap_or_default().to_string_lossy().into_owned(), mime_of(path), &bytes));
             }
             Ok(attached)
-        }
-        // The fake's window has no process to read text from: its picture comes from the fake tool, and its note
-        // is the one a window without readable text gets.
-        Target::Window(window) => {
-            let asked = format!("-l{}", window.id);
-            let taken = run(&tool(tools, "screencapture")?, &[OsStr::new("-x"), OsStr::new("-o"), OsStr::new(&asked), shot.as_os_str()], CAPTURING)?;
-            let note = if include { format!("Snap shot of the window {}.\n\nThe window has no text the accessibility API can read.\n", window.label()) } else { ade_core::snap::label_only(&window) };
-            let note = media_file(format!("snapshot-{stamp}.md"), "text/markdown", note.as_bytes());
-            let bytes = std::fs::read(&shot).unwrap_or_default();
-            Ok(if taken.ok && bytes.starts_with(PNG_MAGIC) { vec![media_file(format!("snapshot-{stamp}.png"), "image/png", &bytes), note] } else { vec![note] })
         }
         Target::Device(device) => {
             let (name, taken, bytes) = match device.kind {

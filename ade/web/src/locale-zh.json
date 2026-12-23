@@ -431,5 +431,6 @@
   "{time} observed CPU time": "已观测 CPU 时间 {time}",
   "{value}h": "{value} 小时",
   "{value}m": "{value} 分钟",
-  "{value}s": "{value} 秒"
+  "{value}s": "{value} 秒",
+  "Describe the captured window's elements and text in its note.": "在备注中描述所捕获窗口的元素和文本。"
 }

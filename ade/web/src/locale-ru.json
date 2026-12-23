@@ -431,5 +431,6 @@
   "{time} observed CPU time": "{time} наблюдаемого времени CPU",
   "{value}h": "{value} ч",
   "{value}m": "{value} мин",
-  "{value}s": "{value} с"
+  "{value}s": "{value} с",
+  "Describe the captured window's elements and text in its note.": "Описывать элементы и текст захваченного окна в его заметке."
 }
