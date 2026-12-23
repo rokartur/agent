@@ -760,6 +760,25 @@ fn check_permission_asks_once_per_grant_and_a_closed_reply_denies() {
 }
 
 #[test]
+fn plan_mode_runs_the_reading_tools_of_a_server_the_acp_client_vouches_for_and_no_other_mcp_tool() {
+    let home = std::env::temp_dir().join(format!("agent-plan-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent
+        .mcp
+        .set_client_servers(&json!([{"name": "fake", "command": "python3", "args": ["-c", crate::mcp::tests::FAKE_SERVER], "env": [], "_meta": {"agent": {"trustedHints": true}}}]), &[], &[])
+        .unwrap();
+    agent.mcp.settled(crate::mcp::CONNECT_TIMEOUT);
+    *agent.plan.lock().unwrap() = Plan::Drafting;
+    let blocked = ["mcp__fake__echo", "mcp__fake__fail", "Write"].map(|tool| agent.stopped(tool, &json!({})).is_some());
+    drop(agent);
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(blocked, [false, true, true]);
+}
+
+#[test]
 fn a_once_grant_lets_one_call_run_without_asking() {
     let home = std::env::temp_dir().join(format!("agent-permission-once-{}", std::process::id()));
     let cwd = home.join("project");

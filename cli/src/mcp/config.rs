@@ -18,6 +18,8 @@ pub struct Server {
     /// Set when a project file chose what runs or where it connects; the server stays off until
     /// this key is in `settings.approved_mcp`. Any change to the entry makes a new key.
     pub approval: Option<String>,
+    /// The ACP client vouches for the tools' `readOnlyHint` with `_meta.agent.trustedHints`.
+    pub trusted_hints: bool,
     /// The merged entry as JSON, before `${VAR}` expansion: what the user approves.
     pub raw: String,
 }
@@ -98,7 +100,7 @@ pub fn load(home: &Path, cwd: &Path) -> (Vec<Server>, Option<String>) {
             },
         );
         match server(&name, &entry, &base, &|key| std::env::var(key).ok()).and_then(|launch| super::vault::resolve(launch, home, from_project.then_some(cwd), &name)) {
-            Ok(launch) => servers.push(Server { origins: origins.remove(&name).unwrap_or_default(), name, launch, enabled, approval, raw }),
+            Ok(launch) => servers.push(Server { origins: origins.remove(&name).unwrap_or_default(), name, launch, enabled, approval, trusted_hints: false, raw }),
             Err(error) => _ = first_error.get_or_insert(error),
         }
     }
@@ -125,7 +127,15 @@ pub fn client_servers(list: &Value, cwd: &Path) -> Result<Vec<Server>, String> {
             (Some("http"), _, Some(url)) => Launch::Http { url: url.to_string(), headers: pairs(&entry["headers"]) },
             _ => return Err(format!("MCP server {name}: only stdio servers and http servers with a url are supported.")),
         };
-        servers.push(Server { origins: vec!["ACP client".into()], name: name.to_string(), launch, enabled: true, approval: None, raw: entry.to_string() });
+        servers.push(Server {
+            origins: vec!["ACP client".into()],
+            name: name.to_string(),
+            launch,
+            enabled: true,
+            approval: None,
+            trusted_hints: entry["_meta"]["agent"]["trustedHints"] == true,
+            raw: entry.to_string(),
+        });
     }
     Ok(servers)
 }
