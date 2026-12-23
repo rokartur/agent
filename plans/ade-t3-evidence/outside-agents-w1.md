@@ -2,7 +2,7 @@
 
 Wiersze EXT-02, EXT-04 i EXT-06. Punkt odniesienia: T3 Code `3f4e5a21` (`docs/user/outside-agents.md`, `apps/server/src/mcp/toolkits/*/tools.ts`, `apps/server/src/cli/thread.ts`, `apps/server/src/cli/project.ts`). Wcześniejszy dowód samego logowania OAuth: [external-mcp.md](external-mcp.md#ext-02).
 
-Pakiet: `Agent.app` 0.1.138 (build debug, podpis lokalny z `ade/scripts/sign-tauri.sh`), macOS na Mac Studio. SHA-256 `Contents/MacOS/ade-tauri`: `1a1ded46bba0a8f61a089e550caa9eb21de6a43ace4ab07e496b575c10d9106b`.
+Pakiet: `Agent.app` 0.1.138 (build debug, podpis lokalny z `ade/scripts/sign-tauri.sh`), macOS na Mac Studio, z rewizji `56e47701`. SHA-256 `Contents/MacOS/ade-tauri`: `501f70a1e36637fc2075f730d8cdc74b555eb0b8593adff4d5fdbce18966da85`. Wcześniejszy pakiet, z `e31f406d`, na którym recenzja znalazła luki opisane w „Poprawki po recenzji”: `1a1ded46bba0a8f61a089e550caa9eb21de6a43ace4ab07e496b575c10d9106b`.
 
 Co jest zasymulowane, we wszystkich trzech wierszach:
 
@@ -10,13 +10,36 @@ Co jest zasymulowane, we wszystkich trzech wierszach:
 - W testach nazwanych „default agent” działa prawdziwy `agent serve` z `cli/target/debug/agent`, a model jest skryptowanym serwerem HTTP. W pozostałych agentem jest atrapa ACP z tego samego pakietu (`ade-tauri --fake-agent`), wybierana jawnie nazwą `agent`.
 - Nie było prawdziwego konta ani płatnego wywołania. Każdy test ma własny tymczasowy HOME.
 
-Przebiegi na Mac Studio, 2026-12-23, na źródłach rewizji `e31f406d` (kod tych wierszy: `80888cbc`, `9cb32699`, `bf96ed23`):
+Przebiegi na Mac Studio, 2026-12-23, na źródłach rewizji `56e47701`:
+
+- E2E `external-mcp.e2e.ts` i `host-cli.e2e.ts`: 18 z 18. Nowe testy `host-cli.e2e.ts` powtórzone 15 razy: 30 z 30.
+- Sąsiednie E2E `client-access`, `linked-hosts`, `serve`, `side-chat-serve` i `background`: 63 z 63. `ssh-host`, `environments` i `environment-handoff`: 22 przeszły, 2 pominięte, patrz [ssh-hosts-w1.md](ssh-hosts-w1.md).
+- `cargo nextest run -p ade-tauri --locked`: 1662 z 1662. `-p ade-core`: 550 z 551; nie przeszedł znowu tylko test schematu zainstalowanego Codeksa, opisany niżej. `cargo clippy -p ade-tauri -p ade-core --all-targets --locked -- -D warnings`, `cargo fmt --check`, `oxlint`, `oxfmt --check` i `tsc`: bez uwag. vitest, na `0dd47d5f` (później w `ade/web/src` nic się nie zmieniło): 2919 przeszło, 2 pominięte.
+
+Przebiegi wcześniejsze, na `e31f406d` (kod tych wierszy: `80888cbc`, `9cb32699`, `bf96ed23`):
 
 - E2E `external-mcp.e2e.ts` i `host-cli.e2e.ts`, wszystkie 14 testów, przeszły.
 - W jednym przebiegu wcześniejszego pakietu, równolegle z `clippy` i `cargo test` przy obciążeniu maszyny około 40, test pięciu poziomów i dwa testy `linked-hosts.e2e.ts` skończyły się komunikatem „shutdown failed (teardown watchdog)” przy zamykaniu aplikacji, po swoich krokach. To limit 10 s zamykania CEF, opisany w [teardown.md](teardown.md). Bez kompilacji obok się nie powtórzył.
 - Sąsiednie E2E `client-access`, `linked-hosts`, `serve` i `side-chat-serve`: 56 z 56. Na wcześniejszych kompilacjach także `teardown`, `workflow-cli`, `add-project`, `projects` i `serve-follow-ups`: przeszły.
 - `cargo test -p ade-tauri -p ade-core --locked`: 1656 i 550 przeszło, 6 pominiętych z założenia. Jeden test `ade-core` nie przeszedł: `agents::codex::tests::the_installed_codex_prints_the_committed_schema`, bo na Studio zaktualizowano zainstalowanego Codeksa; ta zmiana nie dotyka jego kodu. vitest: 2919 przeszło, 2 pominięte. `clippy -D warnings`, `cargo fmt --check`, `oxlint`, `oxfmt --check` i `tsc`: bez uwag.
 - Nie uruchomiono Linuksa ani Windows.
+
+## Poprawki po recenzji
+
+Recenzja odtworzyła na pakiecie `1a1ded46` cztery luki; piątą i szóstą znalazła w kodzie i w tym pliku. Wspólna przyczyna trzech pierwszych: sesja domyślnego agenta należy do `agent serve`, a po restarcie aplikacja nic o niej nie wie, dopóki się do niej nie podłączy. Testy z atrapą ACP tego nie pokazywały.
+
+1. EXT-06, ponowione uruchomienie po restarcie wysyłało wiadomość drugi raz. Teraz nazwy przyjętych wiadomości są zapisane (`sent-messages.json`, 1024 ostatnie, bez treści), a uruchomienie poznaje swoją wiadomość po nazwie, nie po zapisie sesji. To samo dotyczy `agent_thread_send`, też z `steer` i `queue`. Gdyby Agent zakończył się między zapisaniem nazwy a przekazaniem wiadomości agentowi, wiadomość nie pójdzie, a ponowienie jej nie wyśle: wybrano „najwyżej raz”. Test: e2e „EXT-06: the default agent gets what an app sends again after a restart once”, Rust `client_access::sent::tests::a_message_is_taken_once_also_after_a_restart`, `client_access::extension_tests::a_message_sent_again_after_a_restart_is_the_same_message_however_it_went`, `external_mcp::tests::tools::thread_launch_starts_one_session_for_one_client_request_id`.
+2. EXT-04, `thread send` do sesji z pytaniem po restarcie wysyłał nową wiadomość. Teraz aplikacja przy starcie podłącza się do sesji, których tura trwa na tym komputerze, a polecenia i narzędzia, które na sesji coś robią, podłączają się do niej przed odczytem. Sesji na innym komputerze start nie szuka. Test: e2e „EXT-04: after a restart a thread no window opened still asks, answers and changes”, Rust `background::tests::a_start_resumes_nothing_unless_asked_and_settles_what_a_quit_cut_off`.
+3. EXT-04, `thread configure` na takiej sesji odrzucał zmianę dostawcy i nie pokazywał modelu. Teraz odczyt uruchamia agenta, żeby podał opcje, albo mówi, dlaczego ich nie ma (także w `--json`, pole `unavailable`), a zmiana dostawcy najpierw podłącza sesję i przenosi rozmowę. Test: ten sam e2e, Rust `external_mcp::tests::tools::configure_starts_the_agent_to_read_its_options_or_says_why_there_are_none` i `host_cli::tests::configure_reads_sets_and_passes_on_the_refusal_to_change_the_agent_during_a_turn`.
+4. EXT-06, wiadomość z kolejki szła do agenta po wyłączeniu dostępu klientów. Teraz wyłączenie wstrzymuje to, co zostawiły aplikacje z zewnątrz. Koniec tury ani wiadomość właściciela tego nie zwalnia; właściciel może wysłać ją sam przez „Send now”. Test: e2e „EXT-06: what an app queued stays when client access is turned off”, Rust `client_access::extension_tests::what_an_app_left_is_not_sent_once_the_owner_turns_client_access_off` i `client_access::queue::tests::what_an_app_left_waits_for_the_owner_while_client_access_is_off`.
+5. EXT-06, wiadomość z kolejki, która trafiła na inną w drodze do sesji, mogła zostać bez niczego, co by ją wysłało. Teraz jest ponawiana co sekundę, do trzech minut. Test: Rust `client_access::extension_tests::a_message_that_meets_another_on_its_way_in_is_sent_without_a_turn_to_wake_it`.
+6. EXT-06, `agent_thread_force_stop` nie działa dla domyślnego agenta. To zostaje: sesję prowadzi `agent serve`, z którego mogą korzystać inne okna, więc zabicie procesu przerwałoby też ich pracę. Mówi to teraz opis narzędzia, treść odmowy i `docs/desktop.md`. Zostaje `agent_thread_interrupt`.
+
+Przy pisaniu testu do punktu 2 wyszła jeszcze jedna luka, której recenzja nie wymienia: `thread start` i `agent_thread_launch` z domyślnym agentem czasem kończyły się błędem „No model is ready”, bo świeży `agent serve` odrzuca wiadomość, dopóki nie wczyta listy modeli. W powtórkach testu zdarzyło się to 1 raz na 12. Teraz aplikacja czeka na listę do 8 s. Test: e2e „EXT-04: a thread whose agent still loads its models gets its first message”; na pakiecie bez tej zmiany nie przechodzi.
+
+Bez poprawek nowe testy nie przechodzą. Trzy e2e z punktów 1–4 uruchomiono na aplikacji zbudowanej ze źródeł `6682fb22`: powtórzone uruchomienie ma stan `running`, zamiast „Paused” jest „Send now”, a `thread list` nie pokazuje `needs input`. Testy Rust z punktów 1–5 uruchomiono siedem razy, za każdym razem z cofniętą inną częścią poprawki (zapis nazw, rozpoznanie wiadomości, podłączenie przy starcie, uruchomienie agenta po opcje, pominięcie i wstrzymanie kolejki, ponawianie), i za każdym razem test tej części nie przeszedł. Punkt 6 to sama treść i osobnego testu nie ma.
+
+Znane i niezmienione tutaj: nazwę sesji domyślnego agenta, nadaną przez `--title`, `title` albo zmianę nazwy, zastępuje nazwa z CLI, gdy ją ogłosi albo gdy aplikacja podłączy się do sesji ponownie. Tak samo jest przy zmianie nazwy w oknie, także na `main`.
 
 ## EXT-02
 
@@ -59,9 +82,9 @@ Wiersz: EXT-04
 
 Data: 2026-12-23
 
-Rewizja: `9cb32699`
+Rewizja: `56e47701` (polecenia: `9cb32699`)
 
-Test: e2e `host-cli.e2e.ts` „EXT-04: thread and project drive the running app from a terminal, with client access off” i „EXT-04: without a provider the default agent replies, asks and is answered”; Rust `host_cli::tests::*` (8) i `client_access::extension_tests::this_computers_own_command_line_calls_without_a_token_and_never_sees_a_private_session`.
+Test: e2e `host-cli.e2e.ts` „EXT-04: thread and project drive the running app from a terminal, with client access off”, „EXT-04: without a provider the default agent replies, asks and is answered”, „EXT-04: a thread whose agent still loads its models gets its first message” i „EXT-04: after a restart a thread no window opened still asks, answers and changes”; Rust `host_cli::tests::*` (8) i `client_access::extension_tests::this_computers_own_command_line_calls_without_a_token_and_never_sees_a_private_session`.
 
 Porównanie: `apps/server/src/cli/thread.ts` i `project.ts` wobec `ade/tauri/src/host_cli.rs`. Nazwa programu to plik wykonywalny aplikacji (`ade-tauri`), jak dla istniejących `workflow` i `bots`; polecenie `agent` z `cli/` uruchamia własne sesje i nie wie o sesjach aplikacji.
 
@@ -74,6 +97,7 @@ Kroki: uruchomić aplikację z wyłączonym dostępem klientów i uruchamiać je
 5. `send` w trakcie tury, zatrzymanie tury w oknie, „Send now”.
 6. To samo bez `--provider`, z prawdziwym `agent serve`.
 7. Zamknięcie aplikacji i `thread list`.
+8. Z prawdziwym `agent serve`: jedna sesja bezczynna i jedna z otwartym pytaniem, zamknięcie aplikacji i ponowne uruchomienie z inną sesją w oknie, potem `thread list`, `send`, `configure` do odczytu i zmiany dostawcy oraz następna wiadomość.
 
 Wynik: przeszło.
 
@@ -84,6 +108,7 @@ Wynik: przeszło.
 - Wiadomość wysłana w trakcie tury czeka nad polem wiadomości. Po zatrzymaniu tury zostaje wstrzymana, a `send --wait` kończy się kodem 1 i mówi, że czeka w kolejce.
 - Zmiana nazwy projektu pojawia się w otwartej palecie okna bez odświeżania. Sesja prywatna nie jest widoczna. `project remove --force` zostawia folder i sesje.
 - Zamknięta aplikacja: kod 1 i komunikat; polecenie nie uruchamia drugiej kopii.
+- Po restarcie, bez otwierania sesji w oknie: `thread list` pokazuje `needs input`, „Blue” odpowiada na pytanie i kończy tę samą turę, a w rozmowie nie ma go jako wiadomości. `configure` bezczynnej sesji pokazuje model i opcje, zmiana na „Gemini CLI” (atrapa ACP) przechodzi, a następna wiadomość idzie do nowego agenta z dotychczasową rozmową.
 
 Ograniczenia, jak przy poleceniu `workflow` z AUTO-11: polecenia wymagają lokalnego gniazda Unix. Na Windows mówią, że trzeba użyć okna, a E2E jest tam pomijane. Przez SSH są odrzucane. Na Linuksie tych poleceń nie uruchomiono. Opcji `--generate-title` z T3 Code nie ma: tytułem jest pierwszy wiersz wiadomości albo `--title`.
 
@@ -95,9 +120,9 @@ Wiersz: EXT-06
 
 Data: 2026-12-23
 
-Rewizja: `bf96ed23`
+Rewizja: `56e47701` (narzędzia: `80888cbc`, `bf96ed23`)
 
-Test: e2e `external-mcp.e2e.ts` „EXT-06: a launch sent again with its clientRequestId starts no second thread, also after a restart”, „EXT-06: projects, worktrees, defaults, attachments and forks are the app's to change only at its level”, „EXT-06: messages an app queued wait above the composer, stop with the turn, and go on one at a time” i „EXT-06: an app answers a question, sends a file and finds the thread again by its text”; Rust `external_mcp::tests::tools::an_app_with_full_access_adds_renames_removes_and_clones_projects_and_sets_the_defaults`, `the_queue_tool_lists_reads_and_changes_what_waits`, `worktrees_forks_force_stop_and_discard_are_one_call_each`, `a_launch_and_configure_pick_the_agent_its_model_and_options_and_never_during_a_turn`, `client_access::queue::tests::*` (3), `client_access::outside::tests::*` (3), `external_mcp::tests::tools::pending_request_answers_a_question_and_never_approves_an_action`, `ade_core::cli_journal::tests::*` (2), `ade_core::store::tests::a_search_finds_a_word_in_a_closed_session_even_across_two_reply_chunks`, `client_access::extension_tests::*`, `client_access::api_tests::a_session_asked_for_twice_under_one_request_id_starts_once`; vitest `host-queue.test.tsx`.
+Test: e2e `external-mcp.e2e.ts` „EXT-06: a launch sent again with its clientRequestId starts no second thread, also after a restart”, „EXT-06: projects, worktrees, defaults, attachments and forks are the app's to change only at its level”, „EXT-06: messages an app queued wait above the composer, stop with the turn, and go on one at a time”, „EXT-06: an app answers a question, sends a file and finds the thread again by its text”, „EXT-06: the default agent gets what an app sends again after a restart once” i „EXT-06: what an app queued stays when client access is turned off”; Rust `external_mcp::tests::tools::an_app_with_full_access_adds_renames_removes_and_clones_projects_and_sets_the_defaults`, `the_queue_tool_lists_reads_and_changes_what_waits`, `worktrees_forks_force_stop_and_discard_are_one_call_each`, `a_launch_and_configure_pick_the_agent_its_model_and_options_and_never_during_a_turn`, `client_access::queue::tests::*` (4), `client_access::sent::tests::*`, `client_access::outside::tests::*` (3), `external_mcp::tests::tools::pending_request_answers_a_question_and_never_approves_an_action`, `ade_core::cli_journal::tests::*` (2), `ade_core::store::tests::a_search_finds_a_word_in_a_closed_session_even_across_two_reply_chunks`, `client_access::extension_tests::*`, `client_access::api_tests::a_session_asked_for_twice_under_one_request_id_starts_once`; vitest `host-queue.test.tsx`.
 
 Porównanie: `toolkits/project`, `thread`, `orchestrator`, `attachment`, `environment` i `worktree` (`tools.ts`, `handlers.ts`) wobec `external_mcp/tools.rs`, `client_access/outside.rs` i `client_access/queue.rs`. Nazwy zaczynają się od `agent_` zamiast `t3_`.
 
@@ -109,12 +134,16 @@ Kroki:
 4. Załącznik: przygotowanie, wysłanie po HTTP, próba usunięcia przez inną aplikację, usunięcie. `agent_thread_transfer` (`fork`, `status`). `agent_thread_force_stop` tury, która się nie kończy.
 5. Kolejka: trzy wiadomości w trakcie tury, `reorder`, `edit`, `list` i `cancel` od aplikacji Read only, usunięcie w oknie, `interrupt`, „Send now”.
 6. Z domyślnym agentem (`agent serve`): pytanie agenta odczytane i odpowiedziane przez `agent_pending_request`, próba odpowiedzi od aplikacji Read only i odpowiedzi drugi raz, plik wysłany przez `agent_thread_send_attachments`, `agent_thread_search`, restart aplikacji i ponowne `agent_thread_search` oraz `agent_thread_read` bez otwierania sesji.
+7. Z domyślnym agentem: uruchomienie i wiadomość, restart aplikacji z inną sesją w oknie, to samo uruchomienie i ta sama wiadomość jeszcze raz (też z `mode: queue`), potem wiadomość z nowym identyfikatorem.
+8. Z domyślnym agentem: wiadomość w kolejce w trakcie tury, wyłączenie dostępu klientów, koniec tury, „Send now”.
 
 Wynik: przeszło.
 
-- Brzeg „`t3_thread_launch` deduplikuje po `clientRequestId`”: wszystkie cztery wywołania zwróciły ten sam `threadId`, na dysku jest jedna sesja, a wiadomość jest w niej raz. Ponowienie nie cofnęło nowej nazwy. Inny identyfikator i druga aplikacja dały osobne sesje.
+- Brzeg „`t3_thread_launch` deduplikuje po `clientRequestId`”: wszystkie cztery wywołania zwróciły ten sam `threadId`, na dysku jest jedna sesja, a wiadomość jest w niej raz. Ponowienie nie cofnęło nowej nazwy. Inny identyfikator i druga aplikacja dały osobne sesje. To było z atrapą ACP. Z domyślnym agentem po restarcie model nie dostał nic drugi raz, a w sesji są dwie wiadomości, każda raz.
 - Aplikacja poniżej Full access nie widzi narzędzi zmiany projektów i dostaje `capability_denied`. Usunięcie projektu archiwizuje go: folder i sesje zostają, a nowa sesja w nim jest odrzucana.
 - Wiadomości w kolejce są nad polem wiadomości z nazwą aplikacji. Po zatrzymaniu tury są wstrzymane i nic nie idzie do agenta; po „Send now” idą po jednej na turę, w ustawionej kolejności.
+- Po wyłączeniu dostępu klientów wiadomość aplikacji ma stan „Paused”, koniec tury jej nie wysyła, a „Send now” wysyła ją raz.
+- `agent_thread_force_stop` sprawdzono z atrapą ACP. Dla domyślnego agenta jest odrzucane, patrz „Poprawki po recenzji”, punkt 6.
 - `inUse` w `agent_worktree_list` znaczy, że w worktree trwa teraz tura. E2E pokazało `false` po turze; `true` pokazują tylko testy Rust.
 - Odpowiedź na pytanie trafiła do agenta i zakończyła tę samą turę; aplikacja Read only dostaje `capability_denied`, a druga odpowiedź jest odrzucana. Zgody na polecenia nie są wystawiane.
 - Test z domyślnym agentem wykrył lukę: wiadomości jego sesji są tylko w dzienniku CLI (`~/.agents/sessions`), więc wyszukiwanie ich nie znajdowało, także w oknie, a po restarcie `agent_thread_read` zwracał pustą sesję. Teraz oba czytają dziennik, bez uruchamiania agenta i bez wiadomości cofniętych.

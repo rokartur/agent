@@ -10,6 +10,8 @@ Co jest zasymulowane we wszystkich trzech wierszach:
 - Na macOS `launchctl` jest skryptem, który uruchamia program z prawdziwego plist. W kontenerze systemd jest prawdziwy.
 - Nie było prawdziwego konta ani płatnego wywołania; model jest skryptowanym serwerem HTTP. Każdy test ma własny tymczasowy HOME.
 
+Powtórka po poprawkach z recenzji ([outside-agents-w1.md](outside-agents-w1.md#poprawki-po-recenzji)), 2026-12-23, na źródłach rewizji `56e47701`, pakiet macOS o SHA-256 `501f70a1e36637fc2075f730d8cdc74b555eb0b8593adff4d5fdbce18966da85`: `ssh-host.e2e.ts` 3 z 3 z nową linuksową kompilacją `cli/`, `environment-handoff` 11 z 11, `environments.e2e.ts` 8 przeszło i 2 pominięte (HOST-02 bez Tailscale i test dla Windows). Poprawki nie zmieniły kodu tych wierszy poza tym, że aplikacja podłącza się przy starcie do trwających sesji na tym komputerze i czeka na listę modeli przed pierwszą wiadomością. Kontenera z Ubuntu dla HOST-02 nie powtórzono.
+
 Przebiegi, 2026-12-23, na źródłach rewizji `e31f406d`:
 
 - `ssh-host.e2e.ts` 3 z 3, z linuksową kompilacją `cli/` w `ADE_E2E_LINUX_AGENT`. Ten plik wymaga Dockera, więc CI go pomija.
