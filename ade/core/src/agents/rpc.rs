@@ -12,6 +12,24 @@ use crate::event::Event;
 
 pub const METHOD_NOT_FOUND: i64 = -32601;
 
+/// The process groups of the agents running now. Only `end_group` reaps their leaders, so no new group can have the id
+/// of one listed here.
+#[cfg(unix)]
+static GROUPS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+#[cfg(unix)]
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Asks every agent still running to stop, and what it started, without waiting for any: the app is quitting. Most
+/// agents end with their input, but not one that ignores it, nor a server it started. Windows ends them with their jobs.
+#[cfg(unix)]
+pub fn terminate_all() {
+    QUITTING.store(true, Ordering::Relaxed);
+    for group in GROUPS.lock().unwrap().iter() {
+        // SAFETY: plain integers; the group is one `spawn` made.
+        unsafe { libc::kill(-group, libc::SIGTERM) };
+    }
+}
+
 pub struct Rpc {
     stdin: Mutex<ChildStdin>,
     child: Mutex<Child>,
@@ -69,6 +87,8 @@ impl Rpc {
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| format!("Cannot start {}: {error}", command.join(" ")))?;
+        #[cfg(unix)]
+        GROUPS.lock().unwrap().push(child.id() as i32);
         #[cfg(windows)]
         let job = crate::windows::Job::for_child(&child, true).map_err(|error| {
             let _ = child.kill();
@@ -133,8 +153,12 @@ impl Rpc {
         self.pending.lock().unwrap().clear();
     }
 
-    /// True once `kill` or `expect_exit` ran, so the agent's exit was asked for.
+    /// True once `kill`, `expect_exit` or `terminate_all` ran, so the agent's exit was asked for.
     pub fn killed(&self) -> bool {
+        #[cfg(unix)]
+        if QUITTING.load(Ordering::Relaxed) {
+            return true;
+        }
         self.killed.load(Ordering::Relaxed) || self.exit_expected.load(Ordering::Relaxed)
     }
 
@@ -208,6 +232,7 @@ fn end_group(pid: i32) {
     while !exited() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    GROUPS.lock().unwrap().retain(|group| *group != pid);
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
         libc::waitpid(pid, std::ptr::null_mut(), 0);
