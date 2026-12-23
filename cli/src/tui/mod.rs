@@ -458,7 +458,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
     (
         "Panels",
         &[
-            ("/effort", "Left/Right adjust · s session only · Tab toggle Ultracode"),
+            ("/effort", "Left/Right adjust · Enter set default · s session only · Tab toggle Ultracode"),
             ("/model", "Tab pin · Left/Right adjust effort"),
             ("/config", "Up/Down across tabs, search and settings · Left/Right tabs"),
             ("/git", "Enter open diff · Left/Right fold checkout · q close sidebar"),

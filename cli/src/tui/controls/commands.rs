@@ -240,7 +240,7 @@ impl App {
         }
         let save = save
             && level != "max"
-            && self.settings.default_thinking.is_empty()
+            && (args != "--cycle" || self.settings.default_thinking.is_empty())
             && self.stream.thread_limit().is_none()
             && self.stream.mode_limit(client).is_none_or(|limit| limit == Limit::FullAccess);
         let source = if save { "saved setting" } else { "session only" };

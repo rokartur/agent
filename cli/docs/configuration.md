@@ -113,7 +113,7 @@ Turn it off with **Show hidden characters** in `/config` (`show_hidden_character
 
 ## Reasoning effort
 
-Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter saves the level in `~/.agents/settings.json`, except for `max` selected on the slider, which lasts for this session only. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.
+Open `/effort` or `/thinking` to see the current level and the model's default when available. Move with the arrow keys or `h j k l`, or press a row number. Enter makes the level your default in `~/.agents/settings.json`. Press `s` to use it only until `/clear` or exit. Esc and Ctrl+C cancel. Press Tab in the slider to toggle Ultracode, then confirm with Enter or `s`. This asks the agent to run a dynamic workflow for each new ordinary prompt until you turn it off, clear the session or exit. Workflows can launch multiple subagents and use more tokens.
 
 In `/model`, use Left and Right to adjust the highlighted model's effort before pressing Enter.
 
@@ -121,7 +121,7 @@ In `/model`, use Left and Right to adjust the highlighted model's effort before 
 
 Shift+Tab cycles the permission mode: ask, accept edits, plan, auto, and back to ask. Full access joins the cycle only when the session started in it (`--yolo`). The modes row under the editor shows any mode other than ask. The change lasts for this session; `/permissions <mode>` saves one. A change during a turn applies from the next tool call. Where a terminal does not report Shift+Tab, Alt+M does the same. Alt+P opens the model picker and Alt+O steps the speed like `/fast`. On macOS with Option not sent as Meta, Option+T and Option+P type `†` and `π` on a US layout, and agent reads those characters as the shortcuts. Option+O and Option+M type letters other languages use (`ø`, `µ`), so they need Option as Meta.
 
-`/effort status` shows the effective level and its source. `/effort auto` uses the model's default for this session, falling back to the saved or launch level. Neither command changes the file. With `default_thinking` configured, even Enter and direct changes last only until `/clear`. Changes during a turn take effect on the next turn.
+`/effort status` shows the effective level and its source. `/effort auto` uses the model's default for this session, falling back to the saved or launch level. Neither command changes the file. With `default_thinking` configured, Enter and `/effort high` update it, while Alt+T, `/model` and `/settings` changes last only until `/clear`. Changes during a turn take effect on the next turn.
 
 Launch with `agent --effort low` or `agent --thinking low` to override the initial level for this run.
 

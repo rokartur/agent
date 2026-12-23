@@ -374,6 +374,9 @@ impl App {
                 }
                 if save {
                     self.base_effort = (level.clone(), source);
+                    if !self.settings.default_thinking.is_empty() {
+                        self.settings.default_thinking.clone_from(&level);
+                    }
                 }
                 self.settings.thinking = level;
                 self.effort_source = source;

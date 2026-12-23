@@ -1274,6 +1274,10 @@ fn a_model_pick_persists_unless_the_model_is_pinned_or_the_window_is_limited() {
         run(app, &lines, "/model --choose low openai-codex/a");
         assert_eq!(model(), "openai-codex/a");
         assert_eq!(crate::settings::load(&saved).unwrap().thinking, thinking);
+        run(app, &lines, "/effort low save off");
+        run(app, &lines, "/effort --cycle");
+        assert_ne!(app.settings.thinking, "low");
+        assert_eq!((app.settings.default_thinking.as_str(), crate::settings::load(&saved).unwrap().default_thinking.as_str()), ("low", "low"));
     });
     with_app("model-save-limited", |app| {
         let inbox = start_worker(app, vec![]);

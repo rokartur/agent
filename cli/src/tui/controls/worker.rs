@@ -179,6 +179,9 @@ impl Work {
                             let mut old = settings.clone();
                             if save_effort {
                                 old.thinking = before.thinking;
+                                if !settings.default_thinking.is_empty() {
+                                    settings.default_thinking.clone_from(&settings.thinking);
+                                }
                             }
                             if save_model {
                                 old.model = before.model;
