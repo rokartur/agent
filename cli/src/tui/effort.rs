@@ -139,7 +139,7 @@ impl App {
         let model = self.model();
         let efforts = Efforts::new(model.as_ref(), &self.settings.thinking);
         let selected = Efforts::new(model.as_ref(), level).current;
-        let tick = (opened.elapsed().as_millis() / 80) as usize;
+        let tick = if self.reduced_motion() { 0 } else { (opened.elapsed().as_millis() / 80) as usize };
         let color = std::env::var_os("NO_COLOR").is_none();
         let accent = match selected {
             "off" => BRIGHT,

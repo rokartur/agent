@@ -162,6 +162,8 @@ pub struct Settings {
     pub mid_turn: String,
     /// One of `WORKING_ANIMATIONS`: the glyph beside the working label and on a turn's done row.
     pub working_animation: String,
+    /// One of `REDUCE_MOTION`: whether the TUI holds its animations still; `auto` asks each terminal's computer.
+    pub reduce_motion: String,
     /// One of `THEMES`: the TUI's colors; `auto` follows each terminal's background.
     pub theme: String,
     /// One of `SYNTAX_THEMES`: code and diff highlighting; `auto` is OneHalfDark recolored by `theme`.
@@ -290,6 +292,7 @@ pub const SYNTAX_THEMES: [&str; 30] = [
     "zenburn",
 ];
 pub const WORKING_ANIMATIONS: [&str; 10] = ["star", "fill", "radar", "arc", "diamond", "flower", "scanner", "braille", "equalizer", "rainbow"];
+pub const REDUCE_MOTION: [&str; 3] = ["auto", "on", "off"];
 pub const GROUP_TOOLS: [&str; 2] = ["run", "turn"];
 /// "agent" on a phone keypad.
 pub const DEFAULT_TAILNET_PORT: u16 = 24368;
@@ -717,6 +720,7 @@ fn from_json(own: &Value) -> Settings {
         default_environment: own["default_environment"].as_str().filter(|name| !name.is_empty()).unwrap_or(crate::tailnet::LOCAL).to_string(),
         mid_turn: level(&own["mid_turn"], &MID_TURN, "steering"),
         working_animation: level(&own["working_animation"], &WORKING_ANIMATIONS, "flower"),
+        reduce_motion: level(&own["reduce_motion"], &REDUCE_MOTION, "auto"),
         theme: level(&own["theme"], &THEMES, "auto"),
         syntax_theme: level(&own["syntax_theme"], &SYNTAX_THEMES, "auto"),
         dim_behind_dialogs: own["dim_behind_dialogs"].as_bool().unwrap_or(true),
@@ -901,6 +905,7 @@ fn to_json(settings: &Settings) -> Value {
         "default_environment": settings.default_environment,
         "mid_turn": settings.mid_turn,
         "working_animation": settings.working_animation,
+        "reduce_motion": settings.reduce_motion,
         "theme": settings.theme,
         "syntax_theme": settings.syntax_theme,
         "dim_behind_dialogs": settings.dim_behind_dialogs,

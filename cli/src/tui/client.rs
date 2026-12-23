@@ -72,7 +72,7 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
     // The key reader and the answers to the server's requests both write lines.
     let sender = Arc::new(Mutex::new(sender));
     let clipboard = own_clipboard(cfg!(any(target_os = "macos", windows)), over_ssh(), std::env::var_os("WAYLAND_DISPLAY").is_some(), std::env::var("DISPLAY").ok().as_deref());
-    let hello = wire::hello(size, place, light_background(), measure_ambiguous_wide(), clipboard);
+    let hello = wire::hello(size, place, light_background(), measure_ambiguous_wide(), clipboard, super::motion::preferred());
     writeln!(sender.lock().unwrap(), "{hello}").map_err(|e| format!("Cannot reach the session: {e}"))?;
     // Stops with the session, so after /env or a reconnect the next reader is the only one taking keys from the terminal.
     let stop = Arc::new(AtomicBool::new(false));

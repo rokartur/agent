@@ -1,5 +1,5 @@
-/// Every variable `sequence`, `progress`, `palette::palette` and `Client::draw` read: a client sends them, since the session server's own came from whichever terminal started it.
-pub const TERMINAL_VARS: [&str; 21] = [
+/// Every variable `sequence`, `progress`, `palette::palette`, `Client::draw` and `Client::reduced_motion` read: a client sends them, since the session server's own came from whichever terminal started it.
+pub const TERMINAL_VARS: [&str; 22] = [
     "KITTY_WINDOW_ID",
     "TERM",
     "GHOSTTY_RESOURCES_DIR",
@@ -21,6 +21,7 @@ pub const TERMINAL_VARS: [&str; 21] = [
     "ALACRITTY_LOG",
     "SSH_CONNECTION",
     "SSH_TTY",
+    "AGENT_REDUCE_MOTION",
 ];
 
 /// Whether a variable that turns a feature off says so.

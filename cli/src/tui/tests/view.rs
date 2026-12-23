@@ -218,6 +218,96 @@ fn done_mark_flashes_bright_then_rests_gray() {
 }
 
 #[test]
+fn reduced_motion_rests_every_working_animation_beside_a_steady_label() {
+    for animation in WORKING_ANIMATIONS {
+        let line = still_line(WORKING, animation);
+        assert_eq!(line[1], done_mark(animation, DONE_FLASH));
+        assert_eq!((line.len(), line[3].style), (4, MUTED));
+    }
+    assert_eq!(text(&still_line(WORKING, "flower")), " ✻ Working…");
+}
+
+#[test]
+fn reduced_motion_holds_the_frame_still_between_seconds_and_snaps_the_token_count() {
+    let home = std::env::temp_dir().join(format!("agent-tui-still-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (client, _) = server::Client::fake(1);
+    app.add_client(client);
+    app.prompt_usage.output = 4000;
+    let frames = |app: &mut App| -> Vec<Vec<Line>> {
+        [0, 160, 240, 500]
+            .map(|ms| {
+                // Through a turn's first half second, a running tool and the flash of its done row.
+                let at = Instant::now() - Duration::from_millis(ms);
+                (app.working, app.turn_ended) = (Some(at), Some(at));
+                app.entries.clear();
+                app.push(Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: None, started: Some(at), calls: Vec::new() });
+                app.push(Item::Done { took: Duration::from_secs(1), usage: Usage::default(), total: Duration::from_secs(1) });
+                app.shown_output = 0;
+                app.frame(80, 24).0
+            })
+            .to_vec()
+    };
+    app.settings.reduce_motion = "on".into();
+    let still = frames(&mut app);
+    assert!(still.iter().all(|frame| *frame == still[0]), "{still:?}");
+    assert!(still[0].iter().any(|line| text(line).contains("✻ Working… (0s · ↓ 4k tokens)")), "{:?}", still[0]);
+    app.settings.reduce_motion = "off".into();
+    let moving = frames(&mut app);
+    assert!(moving.iter().skip(1).all(|frame| *frame != moving[0]));
+    assert!(!moving[0].iter().any(|line| text(line).contains("4k tokens")), "the count plays from 0");
+}
+
+#[test]
+fn reduced_motion_wakes_a_working_session_once_a_second() {
+    let home = std::env::temp_dir().join(format!("agent-tui-still-ticks-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    for id in [1, 2] {
+        let (client, _) = server::Client::fake(id);
+        app.add_client(client);
+    }
+    let started = Instant::now();
+    app.working = Some(started);
+    assert_eq!(app.next_frame(Instant::now()), ANIMATION_TICK);
+    app.clients[1].reduce_motion = true;
+    assert!(app.reduced_motion(), "one terminal is enough");
+    // The next frame lands on the second the elapsed time changes at.
+    let wait = app.next_frame(Instant::now());
+    let left = Duration::from_secs(1) - Duration::from_nanos(started.elapsed().subsec_nanos().into());
+    assert!(wait <= Duration::from_secs(1) && wait >= left, "{wait:?}, {left:?}");
+    let tool = Instant::now() - Duration::from_millis(600);
+    app.push(Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: None, started: Some(tool), calls: Vec::new() });
+    assert!(app.next_frame(Instant::now()) <= Duration::from_millis(400) || tool.elapsed() > Duration::from_secs(1), "a tool's seconds count on their own");
+    app.entries.clear();
+    app.panel = Some(Panel::Effort { level: "max", ultracode: true, opened: started });
+    app.transcribing = Some(started);
+    assert!(app.next_frame(Instant::now()) > ANIMATION_TICK || started.elapsed() > Duration::from_millis(900));
+    app.working = None;
+    app.turn_ended = Some(Instant::now());
+    assert_eq!(app.next_frame(Instant::now()), Duration::from_secs(1));
+    app.hint = Some(("copied".into(), Instant::now() - HINT_LIFETIME));
+    assert_eq!(app.next_frame(Instant::now()), Duration::from_millis(1), "a hint still leaves on time");
+}
+
+#[test]
+fn reduced_motion_draws_again_at_once_when_a_second_passed_while_drawing() {
+    let home = std::env::temp_dir().join(format!("agent-tui-still-late-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (client, _) = server::Client::fake(1);
+    app.add_client(client);
+    app.settings.reduce_motion = "on".into();
+    // The frame showed the tool's 0 seconds, and its first one passed before the wait began.
+    let drawn = Instant::now() - Duration::from_millis(10);
+    app.working = Some(drawn);
+    let tool = drawn - Duration::from_millis(995);
+    app.push(Item::Tool { id: String::new(), name: "Bash".into(), input: json!({"command": "ls"}), result: None, progress: None, started: Some(tool), calls: Vec::new() });
+    assert_eq!(app.next_frame(drawn), Duration::ZERO);
+}
+
+#[test]
 fn done_rows_follow_the_working_animation_setting() {
     let home = std::env::temp_dir().join(format!("agent-tui-done-mark-{}", std::process::id()));
     let mut app = test_app(&home);
