@@ -5,13 +5,20 @@
 //   snapshot-window window                   opens windows as the JSON lines on its input say, and answers each line
 //   snapshot-window front <pid>              brings an app to the front
 //   snapshot-window frontmost                prints the process id of the app in front
-//   snapshot-window chord <code> <code>      presses modifier keys together, for the whole session as a keyboard does
+//   snapshot-window chord <code> <code>      presses modifier keys together, for the whole session as a keyboard does, and
+//                                            prints which app was in front before the first key and with both down
 //   snapshot-window pixel <png> <x> <y>      prints the red, green and blue of a pixel
 import AppKit
 
 func fail(_ code: Int32, _ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(code)
+}
+
+/// The app in front now: a process learns of a change only while its run loop runs.
+func frontmost() -> pid_t {
+    RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
 }
 
 func say(_ answer: [String: Any]) {
@@ -38,12 +45,26 @@ final class RedSquare: NSView {
     override func accessibilityLabel() -> String? { "Red square" }
 }
 
+/// The size of the window once the window server shows it at rest: a new window may still move or grow into its place.
+func settled(_ id: CGWindowID, _ width: CGFloat, _ height: CGFloat) -> [CGFloat] {
+    var last: CGRect?
+    for _ in 0..<60 {
+        usleep(50_000)
+        let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
+        let bounds = (info?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+        if let bounds, bounds == last, bounds.size == CGSize(width: width, height: height) { break }
+        last = bounds
+    }
+    return last.map { [$0.width, $0.height] } ?? []
+}
+
 @MainActor final class Windows {
     var open: [String: NSWindow] = [:]
 
     func make(_ line: [String: Any]) -> [String: Any] {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         window.title = line["title"] as? String ?? ""
         let screen = NSScreen.screens[0].visibleFrame
         window.setFrameOrigin(NSPoint(x: screen.minX + (line["x"] as? CGFloat ?? 40), y: screen.minY + 60))
@@ -113,7 +134,11 @@ case "window":
     Thread.detachNewThread {
         while let line = readLine() {
             guard let asked = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
-            DispatchQueue.main.sync { MainActor.assumeIsolated { say(windows.answer(asked)) } }
+            var answer = DispatchQueue.main.sync { MainActor.assumeIsolated { windows.answer(asked) } }
+            if let id = answer["id"] as? Int, let width = answer["width"] as? CGFloat, let height = answer["height"] as? CGFloat {
+                answer["settled"] = settled(CGWindowID(id), width, height)
+            }
+            say(answer)
         }
         exit(0)
     }
@@ -124,7 +149,7 @@ case "front":
     let front = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
     if front != .success { fail(4, "The app did not come to the front (\(front.rawValue)).") }
 case "frontmost":
-    print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+    print(frontmost())
 case "chord":
     // The side of a modifier is in the low bits of the flags (IOLLEvent.h), beside the mask both sides share.
     let keys: [CGKeyCode: UInt64] = [56: 0x20002, 60: 0x20004, 59: 0x40001, 62: 0x42000, 58: 0x80020, 61: 0x80040]
@@ -140,8 +165,13 @@ case "chord":
         event.post(tap: .cghidEventTap)
         usleep(60_000)
     }
+    // A person's pause after switching apps: the others hear of the switch only then.
+    usleep(300_000)
+    let before = frontmost()
     for code in codes { post(code, true) }
+    let after = frontmost()
     for code in codes.reversed() { post(code, false) }
+    say(["before": Int(before), "after": Int(after)])
 case "pixel":
     guard arguments.count == 5, let x = Int(arguments[3]), let y = Int(arguments[4]),
           let image = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: arguments[2]))) ?? Data()),

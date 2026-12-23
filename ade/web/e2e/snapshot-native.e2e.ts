@@ -32,6 +32,30 @@ const helper = () => join(folder, "snapshot-window");
 const ask = (...args: string[]) => execFileSync(helper(), args, { encoding: "utf8", timeout: 10_000 }).trim();
 const permissions = () => JSON.parse(ask("probe")) as Permissions;
 
+/** Brings an app to the front of the session. */
+async function bring(pid: number) {
+  await expect
+    .poll(() => {
+      ask("front", String(pid));
+      return ask("frontmost");
+    })
+    .toBe(String(pid));
+}
+
+/**
+ * Presses `keys` in the app `pid`. Another program of the machine may come to the front in between and take them: then
+ * they are pressed again. `then` is the app that may have come to the front because of the keys.
+ */
+async function chord(keys: string[], pid: number, then = pid) {
+  await expect(async () => {
+    await bring(pid);
+    const { before, after } = JSON.parse(ask("chord", ...keys)) as { before: number; after: number };
+    expect(before === pid && [pid, then].includes(after), `the keys reached ${pid}, not ${before} and ${after}`).toBe(
+      true,
+    );
+  }).toPass({ timeout: 20_000 });
+}
+
 test.beforeAll(() => {
   test.setTimeout(180_000);
   folder = realpathSync.native(mkdtempSync(join(tmpdir(), "ade-w2-snap-native-")));
@@ -68,15 +92,10 @@ function fixture() {
   return {
     pid: child.pid!,
     tell,
-    open: (key: string, title: string, text: string, more: Record<string, unknown> = {}) =>
-      tell<Opened>({ op: "open", key, title, text, ...more }),
-    async front() {
-      await expect
-        .poll(() => {
-          ask("front", String(child.pid));
-          return ask("frontmost");
-        })
-        .toBe(String(child.pid));
+    async open(key: string, title: string, text: string, more: Record<string, unknown> = {}) {
+      const opened = await tell<Opened & { settled: number[] }>({ op: "open", key, title, text, ...more });
+      expect(opened.settled, `the size of the window ${key} at rest`).toEqual([opened.width, opened.height]);
+      return opened;
     },
   };
 }
@@ -208,7 +227,9 @@ test("VOX-12: the note is the element tree of the chosen window and never anothe
     await app.tell({ op: "hang", seconds: 8 });
     await page.waitForTimeout(200);
     started = Date.now();
-    expect((await capture(similar)).map((file) => file.mime)).toEqual(["image/png"]);
+    const silent = await capture(similar);
+    expect(noteOf(silent), "no note").toBeUndefined();
+    expect(silent.map((file) => file.mime)).toEqual(["image/png"]);
     expect(Date.now() - started).toBeLessThan(5_000);
 
     // A window that closes leaves the list, and is not captured.
@@ -235,16 +256,13 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
   seedIndex(home, [session(home)]);
   const { page, quit, process: agent } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
   const pictures = attached(page, /snapshot-\d+\.png/);
-  const chord = async (keys: string[]) => {
-    await app.front();
-    ask("chord", ...keys);
-  };
+  const capture = (keys: string[]) => chord(keys, app.pid, agent.pid);
   /** Presses keys that must do nothing, and gives a capture the time it would take. */
   const quiet = async (keys: string[], count: number) => {
-    await chord(keys);
+    await chord(keys, app.pid);
     await page.waitForTimeout(1_500);
     await expect(pictures).toHaveCount(count);
-    expect(ask("frontmost"), "the app stays behind").toBe(String(app.pid));
+    expect(ask("frontmost"), "Agent stays behind").not.toBe(String(agent.pid));
   };
   const front = () =>
     expect.poll(() => ask("frontmost"), { message: "Agent comes to the front" }).toBe(String(agent.pid));
@@ -254,7 +272,7 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
     await prompt.fill("leave this unsent");
     await quiet(SHIFTS, 0);
     await enable(page);
-    await chord(SHIFTS);
+    await capture(SHIFTS);
     await expect(pictures).toHaveCount(1);
     await front();
     await expect.poll(() => notes(home)).toEqual([expect.stringContaining('value="The first fixture"')]);
@@ -266,11 +284,9 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
     const settings = await openSettings(page);
     const record = settings.getByRole("button", { name: "Record snapshot shortcut" });
     const press = async (keys: string[]) => {
-      ask("front", String(agent.pid));
-      await front();
       await record.click();
       await expect(record).toHaveText("Recording shortcut…");
-      ask("chord", ...keys);
+      await chord(keys, agent.pid!);
     };
     await press(SHIFTS);
     await expect(record).toHaveText("⇧ ← + ⇧ →");
@@ -281,7 +297,7 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
     await settings.getByRole("button", { name: "Done", exact: true }).click();
     // The new pair works at once, and the old one no longer does.
     await quiet(SHIFTS, 1);
-    await chord(OPTIONS);
+    await capture(OPTIONS);
     await expect(pictures).toHaveCount(2);
     await front();
 
@@ -290,10 +306,10 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
       "screencapture",
       `here="$(dirname "$0")"\nfor last; do :; done\ncp "$here/window.png" "$last"\necho '[]' > "$here/windows.json"\n`,
     );
-    await chord(OPTIONS);
+    await capture(OPTIONS);
     await expect(page.getByText("The captured window changed or closed. Try again.").first()).toBeVisible();
     await expect(pictures).toHaveCount(2);
-    await chord(OPTIONS);
+    await capture(OPTIONS);
     await expect(page.getByText("No visible window in the active application.").first()).toBeVisible();
 
     // Turned off, the keys are the other app's alone.
@@ -331,9 +347,8 @@ test("VOX-12, VOX-13: both Shift keys attach the real picture and elements of th
     const prompt = page.locator('textarea[data-slot="prompt-input-textarea"]').first();
     await prompt.fill("leave this unsent");
     await enable(page);
-    await app.front();
     await app.tell({ op: "front", key: "a" });
-    ask("chord", ...SHIFTS);
+    await chord(SHIFTS, app.pid, agent.pid);
     await expect(attached(page, /snapshot-\d+\.png/)).toHaveCount(1, { timeout: 15_000 });
     await expect(attached(page, /snapshot-\d+\.md/)).toHaveCount(1);
     await expect.poll(() => ask("frontmost"), { message: "Agent comes to the front" }).toBe(String(agent.pid));
