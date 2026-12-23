@@ -482,6 +482,7 @@
   "Runs the local speech models.": "ローカルの音声モデルを実行します。",
   "Choose a voice": "音声を選択",
   "Could not read aloud.": "読み上げできませんでした。",
+  "The sound does not play. Check the sound output of this computer and try again.": "音声が再生されません。このコンピュータのサウンド出力を確認して、もう一度お試しください。",
   "Its voice was made from recordings licensed for research only.": "この音声は研究目的に限り許諾された録音から作られています。",
   "Loading voices…": "音声を読み込み中…",
   "Local voice": "ローカル音声",

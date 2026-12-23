@@ -482,6 +482,7 @@
   "Runs the local speech models.": "运行本地语音模型。",
   "Choose a voice": "选择语音",
   "Could not read aloud.": "无法朗读。",
+  "The sound does not play. Check the sound output of this computer and try again.": "声音无法播放。请检查此电脑的声音输出，然后重试。",
   "Its voice was made from recordings licensed for research only.": "此语音由仅授权用于研究的录音制成。",
   "Loading voices…": "正在加载语音…",
   "Local voice": "本地语音",

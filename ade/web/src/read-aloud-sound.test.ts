@@ -49,6 +49,7 @@ const settle = () => vi.advanceTimersByTimeAsync(1);
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -206,6 +207,39 @@ describe("a voice whose sound is made first", () => {
     expect(await at(1.1)).toBe("設定");
     expect(await at(5.9)).toBe("設定");
     expect(await at(6.1)).toBe("Beta");
+  });
+
+  test("a sound that stands still ends the reading and says so, and one that is paused or slow does not", async () => {
+    const { asked, player, reader } = setup();
+    reader.read("a", "One sentence.");
+    await settle();
+    asked[0]!.answer();
+    await settle();
+    player.onplaying();
+    for (let second = 1; second <= 30; second++) {
+      player.currentTime = Math.floor(second / 5) / 10;
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(reader.state().status).toBe("playing");
+    reader.pause();
+    await vi.advanceTimersByTimeAsync(60_000);
+    reader.resume();
+    player.onplaying();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(reader.state().status).toBe("playing");
+    // The computer sleeps: one look comes an hour late.
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + 3_600_000);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reader.state().status).toBe("playing");
+    player.log.length = 0;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reader.state()).toMatchObject({
+      status: "error",
+      owner: null,
+      error: "The sound does not play. Check the sound output of this computer and try again.",
+    });
+    expect(player.log).toEqual(["pause"]);
   });
 
   test("a start amid a piece waits for the words' places, and starts at the one found", async () => {

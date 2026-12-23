@@ -13,10 +13,14 @@ export const NOT_SET_UP = "not-set-up";
 /** What a device reads with once local voices are chosen, until another is. */
 export const DEFAULT_LOCAL_VOICE = "kokoro-82m";
 const SET_UP = msg("Set up reading aloud in Settings → Voice.");
+const NO_SOUND = msg("The sound does not play. Check the sound output of this computer and try again.");
 /** Pieces kept; one is a few sentences, under 2 MB. */
 const KEPT = 24;
 /** How often the word that sounds is looked for. */
 const LOOK = 60;
+/** How long a sound that plays may stay at one place, in milliseconds. Opening the output of a computer without a
+ * working sound device can hang for minutes, and Chromium says nothing of it. */
+const STUCK = 10_000;
 /** How long a reading that starts amid a piece waits for the places of its words, in milliseconds. */
 const PLACING = 3000;
 
@@ -154,7 +158,12 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
     let at = -1;
     // The times may come while it plays, and then the estimate gives way to them.
     const starts = () => wordStarts(words, element.duration, one.times);
+    let [seen, place, still] = [0, 0, 0];
     const look = () => {
+      // One look counts at most a second: a computer that slept has not waited for the sound.
+      still = element.currentTime === place ? still + Math.min(performance.now() - seen, 1_000) : 0;
+      [seen, place] = [performance.now(), element.currentTime];
+      if (still >= STUCK) return events.error("audio", NO_SOUND);
       const next = starts().findLastIndex((start) => start <= element.currentTime);
       if (next === at || next < 0) return;
       at = next;
@@ -168,6 +177,7 @@ export function soundSpeechEngine(source: VoiceSource, player: () => Player = ()
     element.onplaying = () => {
       if (mine !== token) return;
       events.start();
+      [seen, place, still] = [performance.now(), element.currentTime, 0];
       clearInterval(timer);
       timer = setInterval(look, LOOK);
     };

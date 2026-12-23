@@ -1,7 +1,7 @@
 // What reads replies aloud beside the system's voices (VOX-10, plans/ade-t3-evidence/read-aloud-engines-w2.md): Grok
 // TTS, OpenRouter and ElevenLabs, answered by a server of the test as each one's API documents, and the local models.
 // And the word that is marked meanwhile (VOX-11, plans/ade-t3-evidence/word-timing-w2.md).
-// The app plays what it gets; the page is muted and only notes what plays, so no spec is heard.
+// The app plays what it gets, into an output of the test that keeps time and makes no sound.
 import { existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -45,11 +45,14 @@ const ENGINE = join("engine-t3-2026.11.30", "libs", library ?? "libaudiocpp.so.0
 
 type Played = { rate: number; seconds: number; level: number };
 
-/** Mutes the page's sounds and notes each that plays: how long it is and how loud its samples are. */
+/** Sends the page's sounds to an output without a device and notes each that plays: how long it is and how loud its
+ * samples are. A computer of a CI has no sound device, or one whose output opens after minutes. */
 const listen = (page: Page) =>
   page.evaluate(() => {
     const played: Played[] = [];
-    Object.assign(window, { __played: played });
+    const output = new AudioContext({ sinkId: { type: "none" } } as AudioContextOptions);
+    const connected = new WeakSet<HTMLMediaElement>();
+    Object.assign(window, { __played: played, __output: output });
     // The page may not fetch a blob, so each is kept as it is made.
     const made = new Map<string, Blob>();
     const create = URL.createObjectURL.bind(URL);
@@ -60,7 +63,8 @@ const listen = (page: Page) =>
     };
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = async function (this: HTMLMediaElement) {
-      this.muted = true;
+      if (!connected.has(this)) output.createMediaElementSource(this).connect(output.destination);
+      connected.add(this);
       const wav = await made.get(this.src)!.arrayBuffer();
       const sound = new Int16Array(wav, 44, Math.floor((wav.byteLength - 44) / 2));
       const seconds = sound.length / new DataView(wav).getUint32(24, true);
@@ -70,6 +74,13 @@ const listen = (page: Page) =>
     };
   });
 const played = (page: Page) => page.evaluate(() => (window as unknown as { __played: Played[] }).__played);
+
+/** Stops the output of `listen`, as a sound device that hangs does, or lets it go on. */
+const hang = (page: Page, still: boolean) =>
+  page.evaluate((still) => {
+    const { __output: output } = window as unknown as { __output: AudioContext };
+    return still ? output.suspend() : output.resume();
+  }, still);
 
 const prefs = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem("agent.media.prefs.v1") ?? "{}") as Record<string, unknown>);
@@ -336,6 +347,44 @@ test("the local voices are listed with their license, and none on this device le
     await expect(piper).toContainText("In use, but not on this device");
     expect(await prefs(page)).toMatchObject({ readAloudChoices: { local: { model: "piper-lessac" } } });
   }
+  await quit();
+});
+
+test("a sound output that hangs ends the reading with the reason, and the reply can be read again", async ({
+  launch,
+}) => {
+  test.skip(win && !process.env.CI, "Credential Manager is the user's own, whatever the home.");
+  const [home, tools, cloud] = [readingHome(FIRST), voiceTools(), await standIn()];
+  Object.assign(cloud.answers, {
+    "/xai/v1/tts": [200, samples(1.5)],
+    "/xai/v1/tts/voices": [200, { voices: [{ voice_id: "eve", name: "Eve" }] }],
+  });
+  const { page, quit } = await launch(home, { ADE_VOICE_CLOUD: cloud.at, PATH: toolPath(tools.dir) });
+  await listen(page);
+  const settings = await openVoicePage(page);
+  await choose(page, "Read with", "Grok TTS");
+  const own = settings.locator('[data-read-aloud="xai"]');
+  await own.getByLabel("xAI API key", { exact: true }).fill("xai-test-key");
+  await own.getByRole("button", { name: "Save and use Grok TTS", exact: true }).click();
+  await expect(own).toHaveAttribute("data-active", "true");
+  await leave(settings);
+  const bar = barOf(page);
+
+  await hang(page, true);
+  await readReply(page);
+  await expect(bar.getByRole("status")).toHaveText("Reading aloud");
+  // The app gives the sound 10 seconds to move.
+  await expect(bar.getByRole("alert")).toContainText("The sound does not play. Check the sound output", {
+    timeout: 20_000,
+  });
+
+  await hang(page, false);
+  await readReply(page);
+  await expect(bar.getByRole("status")).toHaveText("Reading aloud");
+  await expect(bar).toHaveCount(0);
+  await openVoicePage(page);
+  await own.getByRole("button", { name: "Remove key", exact: true }).click();
+  await expect.poll(() => kept(home, "xai")).toBe(nothing);
   await quit();
 });
 

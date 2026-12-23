@@ -482,6 +482,7 @@
   "Runs the local speech models.": "Kör de lokala talmodellerna.",
   "Choose a voice": "Välj en röst",
   "Could not read aloud.": "Det gick inte att läsa upp.",
+  "The sound does not play. Check the sound output of this computer and try again.": "Ljudet spelas inte upp. Kontrollera datorns ljudutgång och försök igen.",
   "Its voice was made from recordings licensed for research only.": "Rösten bygger på inspelningar som bara är licensierade för forskning.",
   "Loading voices…": "Läser in röster…",
   "Local voice": "Lokal röst",

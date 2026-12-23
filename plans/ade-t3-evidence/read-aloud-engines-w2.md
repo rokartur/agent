@@ -81,7 +81,7 @@ Kokoro, Qwen3-TTS i Kitten TTS Mini: Apache-2.0. Pocket TTS i jego głosy: CC BY
 
 - Grok TTS, OpenRouter i ElevenLabs: lokalny serwer zgodny z ich dokumentacją, podstawiony przez `ADE_VOICE_CLOUD`. Zwracał ton zamiast mowy.
 - Systemowe okno wyboru pliku: ścieżkę podaje `ADE_FAKE_PICKED_VOICE_MODEL`.
-- Strona była wyciszona. Testy sprawdzają długość i poziom dźwięku, nie to, czy brzmi dobrze.
+- Dźwięk szedł do cichego wyjścia bez urządzenia, które samo odmierza czas, bo runner macOS w CI nie ma działającego wyjścia dźwięku. Testy sprawdzają długość i poziom dźwięku, nie to, czy brzmi dobrze. Zatrzymane wyjście udaje urządzenie, które się zawiesiło: po 10 s bez ruchu dźwięku czytanie kończy się powodem w pasku.
 - Na Linuksie prawdziwe modele dostał sam silnik paczki, bez okna aplikacji.
 
 ### Czego nie sprawdzono
@@ -90,4 +90,5 @@ Kokoro, Qwen3-TTS i Kitten TTS Mini: Apache-2.0. Pocket TTS i jego głosy: CC BY
 - Paczki podpisanej certyfikatem i notaryzowanej. Hardened runtime sprawdzono na samym `ade-voice` z podpisem ad hoc.
 - Windows: testy są przygotowane, ale nie zostały uruchomione. Potwierdzono tylko, że `ade-voice.rs`, `engine.rs` i `pcm.rs` przechodzą `clippy -D warnings` dla `x86_64-pc-windows-msvc` w małym osobnym crate z zaślepką `ring`. Krok „Voices of the packaged app” w `tauri.yml` czyta prawdziwym Piperem i Pocket TTS, a `read-aloud-voices.e2e.ts` sprawdza stronę.
 - Głosu systemowego na Linuksie: kontener go nie ma.
+- Głosu systemowego przy wyjściu dźwięku, które się zawiesiło: dla niego aplikacja nie ma tego limitu 10 s.
 - Procesorów x86-64 i karty graficznej na Linuksie.

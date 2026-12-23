@@ -482,6 +482,7 @@
   "Runs the local speech models.": "Ejecuta los modelos de voz locales.",
   "Choose a voice": "Elegir una voz",
   "Could not read aloud.": "No se pudo leer en voz alta.",
+  "The sound does not play. Check the sound output of this computer and try again.": "El sonido no se reproduce. Comprueba la salida de sonido de este equipo e inténtalo de nuevo.",
   "Its voice was made from recordings licensed for research only.": "Su voz se creó con grabaciones con licencia solo para investigación.",
   "Loading voices…": "Cargando voces…",
   "Local voice": "Voz local",

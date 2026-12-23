@@ -1249,6 +1249,7 @@
   "Runs the local speech models.": "Uruchamia lokalne modele mowy.",
   "Choose a voice": "Wybierz głos",
   "Could not read aloud.": "Nie udało się przeczytać na głos.",
+  "The sound does not play. Check the sound output of this computer and try again.": "Dźwięk się nie odtwarza. Sprawdź wyjście dźwięku tego komputera i spróbuj ponownie.",
   "Its voice was made from recordings licensed for research only.": "Jego głos powstał z nagrań z licencją tylko do badań.",
   "Loading voices…": "Wczytywanie głosów…",
   "Local voice": "Głos lokalny",

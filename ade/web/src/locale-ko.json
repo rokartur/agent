@@ -482,6 +482,7 @@
   "Runs the local speech models.": "로컬 음성 모델을 실행합니다.",
   "Choose a voice": "음성 선택",
   "Could not read aloud.": "소리 내어 읽을 수 없습니다.",
+  "The sound does not play. Check the sound output of this computer and try again.": "소리가 재생되지 않습니다. 이 컴퓨터의 사운드 출력을 확인한 후 다시 시도하세요.",
   "Its voice was made from recordings licensed for research only.": "이 음성은 연구용으로만 허가된 녹음으로 만들었습니다.",
   "Loading voices…": "음성 불러오는 중…",
   "Local voice": "로컬 음성",

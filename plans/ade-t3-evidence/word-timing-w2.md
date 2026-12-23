@@ -78,7 +78,7 @@ Na Linuksie po zmianie sprawdzono stronę i estymację, a prawdziwego modelu Wor
 
 - Systemowe okno wyboru pliku z modelem Kokoro.
 - W teście niedziałającego modułu: serwer xAI, który zwracał ton, oraz puste pliki modelu i silnika.
-- Strona była wyciszona. Czas słów porównano z ciszą między zdaniami i z estymacją, nie ze słuchem.
+- Dźwięk szedł do cichego wyjścia. Czas słów porównano z ciszą między zdaniami i z estymacją, nie ze słuchem.
 
 ### Czego nie sprawdzono
 

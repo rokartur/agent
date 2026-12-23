@@ -482,6 +482,7 @@
   "Runs the local speech models.": "Запускает локальные речевые модели.",
   "Choose a voice": "Выбрать голос",
   "Could not read aloud.": "Не удалось прочитать вслух.",
+  "The sound does not play. Check the sound output of this computer and try again.": "Звук не воспроизводится. Проверьте вывод звука на этом компьютере и повторите попытку.",
   "Its voice was made from recordings licensed for research only.": "Голос создан из записей с лицензией только для исследований.",
   "Loading voices…": "Загрузка голосов…",
   "Local voice": "Локальный голос",
