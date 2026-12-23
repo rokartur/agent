@@ -77,10 +77,10 @@ pub(super) fn problems(host: &Host, listener: Listener) -> Vec<Problem> {
             if !manager {
                 found.push(Problem::UserManagerUnavailable);
             }
-            match host.run("loginctl", &["show-user", &host.uid.to_string(), "--property=Linger", "--value"]).as_deref().map(str::trim) {
-                Ok("yes") => {}
-                Ok("no") => found.push(Problem::LingerDisabled),
-                _ => found.push(Problem::LingerUnavailable),
+            match host.lingers() {
+                Some(true) => {}
+                Some(false) => found.push(Problem::LingerDisabled),
+                None => found.push(Problem::LingerUnavailable),
             }
             // A manager that does not answer cannot say either; its own line is the one to act on.
             if manager {

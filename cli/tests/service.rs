@@ -229,7 +229,8 @@ esac
     assert!(text.contains(" serve --tailnet\n") && text.contains("AGENT_SERVICE_UNIT=agent-tailnet.service") && text.contains("KillMode=process"));
     let settings: serde_json::Value = serde_json::from_slice(&fs::read(scratch.home().join(".agents/settings.json")).unwrap()).unwrap();
     assert_eq!(settings["serve_tailnet"], true);
-    assert!(scratch.calls().contains("systemctl --user enable agent-tailnet.service\nsystemctl --user restart agent-tailnet.service\nloginctl enable-linger"));
+    assert!(scratch.calls().contains("systemctl --user enable agent-tailnet.service\nsystemctl --user restart agent-tailnet.service\nloginctl show-user"));
+    assert!(scratch.calls().ends_with("loginctl enable-linger\n"), "{}", scratch.calls());
     assert!(out(&run("status")).starts_with("Running, pid 4242."));
     let pending = scratch.home().join(".agents/service-restart-pending");
     fs::write(&pending, "").unwrap();
@@ -252,6 +253,10 @@ esac
         "{}",
         err(&refused)
     );
+    // Once root did what the error says, the same install ends well: logind would still refuse this user.
+    fs::write(scratch.bin().join("linger"), "yes").unwrap();
+    let again = run("install");
+    assert!(again.status.success(), "{}", err(&again));
     fs::write(&pending, "").unwrap();
     assert!(run("restart").status.success() && !pending.exists());
     assert!(run("uninstall").status.success() && !unit.exists());
