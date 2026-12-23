@@ -154,7 +154,7 @@ A terminal can move between windows without restarting its shell. Browser pages 
 
 ## Attach a window from another app
 
-On macOS, choose **Attach a window snapshot** in the composer's add menu and pick a window. The draft gets its picture and a note. The note lists the window's elements with their roles, nesting, state and place in the picture, read through macOS Accessibility. When a window has too many elements for the note, the note holds its text instead. An app that does not answer within three seconds gives the picture alone. ADE never adds text from another document: if the title and place do not identify exactly one window, the note says that no text could be read.
+On macOS, choose **Attach a window snapshot** in the composer's add menu and pick a window. The draft gets its picture and a note. The note lists the window's elements with their roles, nesting, state and place in the picture, read through macOS Accessibility. When a window has too many elements for the note, the note holds its text instead. Reading ends after about three seconds: a slow app gives the elements read until then, and one that does not answer gives the picture alone. ADE never adds text from another document: if the title and place do not identify exactly one window, the note says that no text could be read.
 
 To capture the front window of another app with a shortcut, open **Settings → SnapShots** and turn on **Enable SnapShots**. The default shortcut is both Shift keys together. Select it to record another pair of modifier keys. The old pair stays off while you record. ADE attaches the snapshot to the open local draft, or to a new one, and comes to the front. Nothing is sent.
 

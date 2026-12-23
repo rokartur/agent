@@ -29,10 +29,13 @@ pub(super) fn read(window: &Window, at: Frame, deadline: Instant) -> Result<Read
     }
     // SAFETY: any pid makes an element; a gone process answers every attribute with an error.
     let app = unsafe { AXUIElement::new_application(window.pid) };
-    // A busy app is not one without windows: macOS ends the question for it before our own limit does.
-    let ask = |element: &AXUIElement, name| match attribute(element, name) {
-        Err(AXError::CannotComplete) => Err(Refusal::Silence),
-        answer => Ok(answer.ok()),
+    // A busy app is not one without windows: its question ends without an answer.
+    let ask = |element: &AXUIElement, name| {
+        limit(element, deadline);
+        match attribute(element, name) {
+            Err(AXError::CannotComplete) => Err(Refusal::Silence),
+            answer => Ok(answer.ok()),
+        }
     };
     let mut windows = elements(ask(&app, "AXWindows")?.as_deref());
     let mut listed = Vec::new();
@@ -41,12 +44,25 @@ pub(super) fn read(window: &Window, at: Frame, deadline: Instant) -> Result<Read
     }
     let Some(index) = matching_window(&window.title, &window.owner, at, &listed) else { return Ok(Reading::default()) };
     let names = CFArray::from_retained_objects(&ATTRIBUTES.map(CFString::from_str));
-    let reading = walk(windows.swap_remove(index), deadline, |element| describe(element, &names));
+    let reading = walk(windows.swap_remove(index), deadline, |element| describe(element, &names, deadline));
     if reading.elements.is_empty() { Err(Refusal::Silence) } else { Ok(reading) }
 }
 
-/// None when the element is gone or the app does not answer.
-fn describe(element: &AXUIElement, names: &CFArray<CFString>) -> Option<(Element, Vec<CFRetained<AXUIElement>>)> {
+/// Ends the next questions to `element` at `deadline`: by itself macOS waits for an answer longer than a read may take,
+/// and what was read before would be lost.
+fn limit(element: &AXUIElement, deadline: Instant) {
+    // SAFETY: a plain call. It fails for a gone element alone, whose questions fail as well.
+    unsafe { element.set_messaging_timeout(seconds_left(deadline, Instant::now())) };
+}
+
+/// Never 0, which stands for the system's own limit.
+fn seconds_left(deadline: Instant, now: Instant) -> f32 {
+    deadline.saturating_duration_since(now).as_secs_f32().max(0.001)
+}
+
+/// None when the element is gone or the app does not answer before `deadline`.
+fn describe(element: &AXUIElement, names: &CFArray<CFString>, deadline: Instant) -> Option<(Element, Vec<CFRetained<AXUIElement>>)> {
+    limit(element, deadline);
     let mut values: *const CFArray = std::ptr::null();
     // SAFETY: `values` receives a +1 reference on success, owned by the CFRetained below.
     let error = unsafe { element.copy_multiple_attribute_values(names.as_opaque(), AXCopyMultipleAttributeOptions(0), NonNull::from(&mut values)) };
@@ -121,4 +137,18 @@ fn frame(position: Option<&CFType>, size: Option<&CFType>) -> Option<Frame> {
             && size?.downcast_ref::<AXValue>()?.value(AXValueType::CGSize, NonNull::from(&mut extent).cast())
     };
     read.then_some(Frame { x: origin.x, y: origin.y, width: extent.width, height: extent.height })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_question_ends_with_the_read_and_never_falls_back_to_the_systems_limit() {
+        let now = Instant::now();
+        assert_eq!(seconds_left(now + Duration::from_millis(1_500), now), 1.5);
+        assert_eq!(seconds_left(now, now), 0.001);
+        assert_eq!(seconds_left(now, now + Duration::from_secs(1)), 0.001);
+    }
 }

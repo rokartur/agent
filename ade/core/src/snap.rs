@@ -17,8 +17,9 @@ use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::time::Instant;
 
-/// How long a window may take to tell its elements, as in T3 Code. After `READING` the elements read so far are the
-/// note's; an app that does not answer at all until `ANSWERING` gives the picture alone.
+/// How long a window may take to tell its elements, as in T3 Code. No question to the app outlasts `READING`, and the
+/// elements read until then are the note's; an app that told none gives the picture alone. `ANSWERING` ends the wait for
+/// a read that is stuck elsewhere.
 #[cfg(target_os = "macos")]
 const READING: Duration = Duration::from_millis(2_500);
 const ANSWERING: Duration = Duration::from_secs(3);
