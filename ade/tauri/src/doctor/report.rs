@@ -343,7 +343,7 @@ pub fn repairs(inspection: &Inspection) -> Vec<Repair> {
                     bytes(index.seen.len),
                     bytes(after)
                 ),
-                index.index.readable() > 4 * index.index.live() || freed >= GIB,
+                reclaim_recommended(index.index.readable(), index.index.live(), freed),
                 true,
             ));
         }
@@ -365,6 +365,11 @@ pub fn repairs(inspection: &Inspection) -> Vec<Repair> {
         ));
     }
     offered
+}
+
+/// `--fix` rewrites the index only when Agent's own threshold did not, or for a gibibyte, as T3 Code's doctor does.
+fn reclaim_recommended(readable: usize, live: usize, freed: u64) -> bool {
+    readable > 4 * live || freed >= GIB
 }
 
 pub fn report(inspection: &Inspection, command: &str) -> Report {
@@ -415,6 +420,14 @@ pub fn offer_text(repair: &Repair) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reclaim_is_recommended_from_a_gibibyte_or_past_four_records_for_each_listed_one() {
+        assert!(!reclaim_recommended(2, 1, GIB - 1));
+        assert!(reclaim_recommended(2, 1, GIB));
+        assert!(!reclaim_recommended(12, 3, 0));
+        assert!(reclaim_recommended(13, 3, 0));
+    }
 
     #[test]
     fn bytes_read_as_t3_formats_them() {
