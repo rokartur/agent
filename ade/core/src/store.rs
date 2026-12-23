@@ -334,22 +334,31 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> (Vec<T>, Vec<Unknown>, usize) {
 }
 
 /// Each session under `root` whose prompts or replies hold `query`, case aside, with the first line that does. A scan of
-/// every `sessions/<id>.log`, read only: its cost is in "Baseline" of `plans/ade.md`.
-pub fn search_sessions(root: &Path, query: &str) -> Vec<(String, String)> {
+/// every `sessions/<id>.log`, read only: its cost is in "Baseline" of `plans/ade.md`. `journals` are the sessions whose
+/// messages the Agent CLI keeps, each with its file (`cli_journal`).
+pub fn search_sessions(root: &Path, journals: &[(String, PathBuf)], query: &str) -> Vec<(String, String)> {
     settle();
     let query = query.trim().to_lowercase();
     let mut hits = Vec::new();
     if query.is_empty() {
         return hits;
     }
-    let Ok(entries) = fs::read_dir(root.join("sessions")) else { return hits };
-    for entry in entries.flatten() {
+    let logs = fs::read_dir(root.join("sessions"));
+    for entry in logs.into_iter().flatten().flatten() {
         let path = entry.path();
         let Some(id) = path.file_name().and_then(|name| name.to_str()?.strip_suffix(".log")) else { continue };
         // A session deleted during the scan is no longer there to find.
         let Ok(bytes) = fs::read(&path) else { continue };
         if let Some(line) = first_line_holding(&crate::event::retire(parse::<Record>(&bytes).0), &query) {
             hits.push((id.to_string(), line));
+        }
+    }
+    for (id, path) in journals {
+        if !hits.iter().any(|(found, _)| found == id)
+            && let Ok(said) = crate::cli_journal::said(path)
+            && let Some(line) = first_line_holding(&said, &query)
+        {
+            hits.push((id.clone(), line));
         }
     }
     hits
@@ -2216,12 +2225,16 @@ mod tests {
         write("other", &[user(0, "nothing here")]);
         write("retired", &[user(0, "flaky test"), text(1, "flaky test"), Record { seq: 2, at: 0, event: Event::Rewind { from: 0 } }]);
         fs::write(root.join("sessions/broken.log"), b"broken flaky test").unwrap();
-        assert!(search_sessions(&root, "  ").is_empty());
-        let mut hits = search_sessions(&root, " FLAKY TEST ");
+        // The CLI keeps the messages of a session it serves, one journal for each.
+        let journal = root.join("cli.jsonl");
+        fs::write(&journal, "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Hm.\\nA flaky test, served.\"}]}}\n").unwrap();
+        let journals = [("served".to_string(), journal.clone()), ("asked".into(), journal), ("gone".into(), root.join("gone.jsonl"))];
+        assert!(search_sessions(&root, &[], "  ").is_empty());
+        let mut hits = search_sessions(&root, &journals, " FLAKY TEST ");
         hits.sort();
-        assert_eq!(hits, [("asked".into(), "why does the Flaky test fail".into()), ("replied".into(), "the flaky test is fixed".into())]);
-        assert!(search_sessions(&root, "absent").is_empty());
-        assert!(search_sessions(&temp_dir("search-empty"), "flaky").is_empty(), "no sessions folder yet");
+        assert_eq!(hits, [("asked".into(), "why does the Flaky test fail".into()), ("replied".into(), "the flaky test is fixed".into()), ("served".into(), "A flaky test, served.".into())]);
+        assert!(search_sessions(&root, &journals, "absent").is_empty());
+        assert!(search_sessions(&temp_dir("search-empty"), &[], "flaky").is_empty(), "no sessions folder yet");
     }
 
     fn text(seq: u64, text: &str) -> Record {

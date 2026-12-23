@@ -1178,7 +1178,10 @@ function SessionThread({
       )}
       {!detached && !moveBlock && offline && (
         <p role="status" className="mx-auto flex items-center gap-3 p-4 text-sm">
-          Disconnected. This thread is read-only. Your draft is saved here.
+          <span className="min-w-0 break-words">
+            Disconnected. This thread is read-only. Your draft is saved here.
+            {warm.isError && ` ${String(warm.error)}`}
+          </span>
           <Button variant="ghost" size="sm" disabled={warm.isFetching} onClick={() => void warm.refetch()}>
             Reconnect
           </Button>

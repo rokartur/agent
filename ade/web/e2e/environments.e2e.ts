@@ -14,12 +14,15 @@
 // everywhere.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { relay, otherAddress } from "./machine-loopback";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { HandoffView, JobEvent, Plan } from "../src/environment-bindings";
 import { expect, newHome, seedIndex, test } from "./app";
+import { chat, replies, submit } from "./serve-command-fixture";
+import { provider } from "./serve-fixture";
 import {
   mac,
   cli,
@@ -156,7 +159,7 @@ test.describe("on a simulated tailnet", () => {
 
   const before = mac ? realListener() : "";
   const started: Machine[] = [];
-  const cleanup: (() => void)[] = [];
+  const cleanup: (() => unknown)[] = [];
   test.afterEach(() => {
     started.splice(0).forEach(reap);
     cleanup.splice(0).forEach((stop) => stop());
@@ -621,6 +624,231 @@ echo agent-env:arch=aarch64
     await delay(100);
     await quit();
   });
+
+  test("HOST-07: the desktop app on a host set up over ssh leaves its listener, session and clients alone, and a newer listener stays with the way to update", async ({
+    launch,
+  }) => {
+    test.skip(!existsSync(SSHD), "no sshd to start for the test");
+    const source = await otherAddress();
+    test.skip(!source, "no second local address to connect from, so the listener would see its own");
+    const model = await provider();
+    cleanup.push(model.close);
+    const [clientPort, boxPort] = [await freePort(), await freePort()];
+    const boxHome = newHome();
+    const here = machine(newHome(), "laptop", clientPort, [{ name: "localhost" }], {}, source!);
+    const project = join(here.home, "project");
+    mkdirSync(project);
+    const box = machine(boxHome, "localhost", boxPort, [], {
+      model: "fixture/first",
+      small_model: "fixture/first",
+      custom_providers: [
+        {
+          name: "fixture",
+          base_url: model.url,
+          api: "anthropic",
+          models: [{ id: "first", context_window: 200000, max_tokens: 8192 }],
+        },
+      ],
+      trusted_projects: [project],
+      shell_snapshot: false,
+      update_channel: "off",
+      notifications: false,
+    });
+    started.push(box, here);
+    cleanup.push(relay(clientPort, boxPort, source!));
+    const dotSsh = join(here.home, ".ssh");
+    mkdirSync(dotSsh, { mode: 0o700 });
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dotSsh, "id_test")]);
+    const sshd = await startSshd(
+      join(boxHome, ".harness", "sshd"),
+      box,
+      readFileSync(join(dotSsh, "id_test.pub"), "utf8"),
+    );
+    cleanup.push(sshd.stop);
+    writeFileSync(
+      join(dotSsh, "config"),
+      `Host box\n  HostName 127.0.0.1\n  Port ${sshd.port}\n  User ${userInfo().username}\n  IdentityFile ${join(dotSsh, "id_test")}\n  IdentitiesOnly yes\n  IdentityAgent none\n`,
+    );
+    seedIndex(here.home, [{ id: "local", title: "Local work", cwd: project, updated: 1, command: ["agent", "serve"] }]);
+    const laptop = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "" });
+    const app = laptop.page;
+
+    // Set the host up from the laptop, over ssh.
+    await openEnvironments(app);
+    await app.getByRole("button", { name: "Add environment" }).click();
+    const add = app.getByRole("dialog", { name: "Add environment" });
+    await add.getByRole("tab", { name: "SSH" }).click();
+    await add.getByRole("list", { name: "Hosts in ~/.ssh/config" }).getByRole("button", { name: "box" }).click();
+    await add.getByRole("button", { name: "Add and check" }).click();
+    const checked = await finishJob(app, "Check box");
+    expect(checked, checked.output + checked.message).toMatchObject({ ok: true });
+    await manage(app, "localhost", "Set up…");
+    await confirmPlan(app, "Set up localhost as an environment");
+    const installed = await finishJob(app, "Set up localhost as an environment");
+    expect(installed, installed.output + installed.message).toMatchObject({ ok: true });
+    const listener = listenerPid(box);
+    expect(alive(listener)).toBe(true);
+
+    // A session of the laptop runs there.
+    await app.getByRole("region", { name: "Settings" }).getByRole("button", { name: "Done", exact: true }).click();
+    await expect(chat(app)).toHaveAttribute("data-thread", "local");
+    await app.keyboard.press("ControlOrMeta+k");
+    await app.keyboard.type("Start a session on another environment");
+    await app.keyboard.press("Enter");
+    const picker = app.getByRole("dialog", { name: "Start a session on" });
+    await expect(picker.getByRole("button", { name: /localhost/ })).toContainText("Ready", { timeout: 30_000 });
+    await picker.getByRole("button", { name: /localhost/ }).click();
+    await expect(chat(app)).not.toHaveAttribute("data-thread", "local");
+    model.replies.push({ text: "Pears are ripe." });
+    await submit(app, "Are the pears ripe?");
+    await expect(replies(app).last()).toContainText("Pears are ripe.", { timeout: 60_000 });
+
+    // The desktop app starts on the host itself, on the same home. It finds the listener and the session running
+    // there; it starts no second one, and the laptop stays connected to both.
+    type Listed = { session: string; pid: number | null; running: boolean };
+    const desktop = await launch(boxHome, { PATH: box.path, SSH_AUTH_SOCK: "" });
+    const running = async () =>
+      (await call<Listed[]>(desktop.page, "cli_sessions", { host: null })).filter((entry) => entry.running);
+    const [session, ...others] = await running();
+    expect(session?.pid).toBeGreaterThan(1);
+    expect(others).toEqual([]);
+    cleanup.push(() => alive(session!.pid!) && process.kill(session!.pid!));
+    await openEnvironments(desktop.page);
+    await refresh(desktop.page);
+    expect((await call<View>(desktop.page, "environments_view")).local).toMatchObject({
+      name: "localhost",
+      listening: true,
+      serve_tailnet: true,
+      service: { kind: "running" },
+    });
+    model.replies.push({ text: "Plums need a week." });
+    await submit(app, "And the plums?");
+    await expect(replies(app).last()).toContainText("Plums need a week.", { timeout: 60_000 });
+    expect(await running()).toMatchObject([{ session: session!.session, pid: session!.pid }]);
+    await desktop.quit();
+    expect(listenerPid(box)).toBe(listener);
+    expect(alive(listener)).toBe(true);
+    expect(alive(session!.pid!)).toBe(true);
+    model.replies.push({ text: "Figs are done." });
+    await submit(app, "And the figs?");
+    await expect(replies(app).last()).toContainText("Figs are done.", { timeout: 60_000 });
+
+    // Another release of the listener, which speaks a newer protocol: the window stops nothing there and says what
+    // to update. The listener is a stand-in that answers as one does.
+    const calls = lines(join(box.state, "launchctl.calls")).length;
+    const commands = lines(join(sshd.dir, "commands")).length;
+    reap(box);
+    await expect.poll(() => answers(boxPort)).toBe(false);
+    const newer = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () =>
+        socket.end(JSON.stringify({ error: "Another protocol.", protocol: 999, version: "9.0.0" }) + "\n"),
+      );
+    });
+    await new Promise<void>((done) => newer.listen(boxPort, "127.0.0.1", done));
+    cleanup.push(() => newer.close());
+    await openEnvironments(app);
+    await refresh(app);
+    await expect(row(app, "localhost")).toContainText("Update this computer to v9.0.0 with `agent update`.");
+    expect(lines(join(box.state, "launchctl.calls"))).toHaveLength(calls);
+    expect(lines(join(sshd.dir, "commands"))).toHaveLength(commands);
+
+    await laptop.quit();
+  });
+});
+
+test("HOST-02: without Tailscale both pages say how to install it instead of showing an empty list or address", async ({
+  launch,
+}) => {
+  test.skip(
+    existsSync("/Applications/Tailscale.app"),
+    "Tailscale is installed here, and the app finds it off PATH too",
+  );
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
+  // Windows keeps its PATH: a runner has no Tailscale, and CEF needs the system's folders.
+  const { page: app, quit } = await launch(home, process.platform === "win32" ? {} : { PATH: "/usr/bin:/bin" });
+  await openEnvironments(app);
+  await refresh(app);
+  await expect(app.getByText("Tailscale not installed", { exact: true })).toBeVisible();
+  await expect(app.getByText(/^Install Tailscale from tailscale\.com\/download on this computer/)).toBeVisible();
+  await expect(app.getByRole("list", { name: "Environments" })).toHaveCount(0);
+  await expect(app.getByText("No other computer yet.")).toHaveCount(0);
+
+  const pages = app.getByRole("navigation", { name: "Settings pages" });
+  await pages.getByRole("button", { name: "Sharing & access", exact: true }).click();
+  const access = app.getByRole("region", { name: "Client access", exact: true });
+  await access.getByRole("button", { name: "Find Tailscale HTTPS address" }).click();
+  await expect(access.getByRole("alert")).toContainText(
+    "Install Tailscale on this computer and sign in to use MagicDNS.",
+  );
+  await expect(access.getByLabel("Address", { exact: true })).toHaveValue("");
+  await quit();
+});
+
+test("HOST-07: on Windows the window answers its ssh, and HOST-06: a system without a release is named by the check", async ({
+  launch,
+}) => {
+  test.skip(process.platform !== "win32", "Windows' own ssh and sshd; the tailnet tests above cover the others");
+  const openssh = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "OpenSSH");
+  const sshd = join(openssh, "sshd.exe");
+  // Windows Server 2025 has it. A runner without it must not pass for one that was tested.
+  test.skip(!existsSync(sshd) && !process.env.CI, "no sshd to start for the test");
+  const home = newHome();
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
+  const dotSsh = join(home, ".ssh");
+  mkdirSync(dotSsh);
+  const keygen = (file: string, passphrase: string) =>
+    execFileSync(join(openssh, "ssh-keygen.exe"), ["-q", "-t", "ed25519", "-N", passphrase, "-f", file]);
+  keygen(join(dotSsh, "id_test"), PASSPHRASE);
+  keygen(join(home, "host_key"), "");
+  const port = await freePort();
+  const slashes = (path: string) => path.replaceAll("\\", "/");
+  writeFileSync(
+    join(home, "sshd_config"),
+    [
+      `Port ${port}`,
+      "ListenAddress 127.0.0.1",
+      `HostKey ${slashes(join(home, "host_key"))}`,
+      `PidFile ${slashes(join(home, "sshd.pid"))}`,
+      `AuthorizedKeysFile ${slashes(join(dotSsh, "id_test.pub"))}`,
+      "StrictModes no",
+      "PasswordAuthentication no",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(dotSsh, "config"),
+    `Host box\n  HostName 127.0.0.1\n  Port ${port}\n  User ${userInfo().username}\n  IdentityFile ${slashes(join(dotSsh, "id_test"))}\n  IdentitiesOnly yes\n  IdentityAgent none\n`,
+  );
+  const server = spawn(sshd, ["-D", "-e", "-f", join(home, "sshd_config")], { stdio: ["ignore", "ignore", "pipe"] });
+  let log = "";
+  server.stderr.on("data", (chunk) => (log += chunk));
+  try {
+    await expect.poll(() => answers(port), { message: "the test's sshd listens" }).toBe(true);
+    const { page: app, quit } = await launch(home, { PATH: `${openssh};${process.env.PATH}`, SSH_AUTH_SOCK: "" });
+    await openEnvironments(app);
+    await app.getByRole("button", { name: "Add environment" }).click();
+    const add = app.getByRole("dialog", { name: "Add environment" });
+    await add.getByRole("tab", { name: "SSH" }).click();
+    await add.getByRole("list", { name: "Hosts in ~/.ssh/config" }).getByRole("button", { name: "box" }).click();
+    await add.getByRole("button", { name: "Add and check" }).click();
+    const declined = await finishJob(app, "Check box", { trust: false });
+    expect(declined.asked[0], declined.message + log).toContain("ED25519 key fingerprint is");
+    expect(declined.message).toContain("Nothing was run there");
+    expect(existsSync(join(dotSsh, "known_hosts"))).toBe(false);
+
+    await manage(app, "box", "Check");
+    const checked = await finishJob(app, "Check box", { secret: PASSPHRASE });
+    expect(checked.asked, checked.message + log).toEqual([expect.stringContaining("fingerprint"), "secret"]);
+    // The host is this computer, whose `sh` is Git's: Agent has no installer for it.
+    expect(checked.output + checked.message, log).toContain("agent has no release for this system");
+    await expect(row(app, "box")).toContainText("Unsupported system");
+    await quit();
+  } finally {
+    server.kill();
+  }
+  for (const file of files(join(home, ".agents"))) expect(readFileSync(file).includes(PASSPHRASE), file).toBe(false);
 });
 
 test("PKEY-17: /env keeps the current host, adds by name and forgets only on two deliberate D presses", async ({

@@ -446,7 +446,7 @@ fn serve(mut stream: Stream, broker: &Broker, announce: &Announce) {
         Ok(None) => return,
         Err(answer) => answer,
         #[cfg(unix)]
-        Ok(Some(value)) if matches!(value["type"].as_str(), Some("client-access" | "workflow" | "link-environments" | "usage")) => {
+        Ok(Some(value)) if matches!(value["type"].as_str(), Some("client-access" | "workflow" | "link-environments" | "tool" | "usage")) => {
             let app = broker.0.lock().unwrap().owner.clone();
             owner::answer(app.as_ref(), value)
         }
@@ -612,6 +612,9 @@ mod owner {
         Access { command: OwnerRequest },
         #[serde(rename = "link-environments")]
         Link { text: String, access: crate::linked_hosts::Access },
+        /// A tool an outside app gets, for `thread …` and `project …`.
+        #[serde(rename = "tool")]
+        Tool { name: String, arguments: Value },
         #[serde(rename = "usage")]
         Usage { args: Vec<String> },
         #[serde(rename = "workflow")]
@@ -631,6 +634,7 @@ mod owner {
         let result = match serde_json::from_value(value) {
             Ok(Command::Link { text, access }) => crate::linked_hosts::owner_link(app, &text, access),
             Ok(Command::Access { command }) => crate::client_access::owner_request(app, command),
+            Ok(Command::Tool { name, arguments }) => crate::external_mcp::owner_tool(app, &name, &arguments),
             Ok(Command::Usage { args }) => crate::usage::cli::read(app, &args),
             Ok(Command::Workflow { args }) => crate::automations::workflow_request(app, &args),
             Err(_) => Err("Invalid owner request.".into()),
@@ -655,10 +659,11 @@ mod owner {
     pub(super) fn run_at(command: Command, root: Option<std::path::PathBuf>) -> Result<Value, String> {
         require_local()?;
         // A batch can wait on several rounds of independent network timeouts.
-        let timeout = if matches!(&command, Command::Link { .. }) { Duration::from_secs(600) } else { client::RESPONSE_TIMEOUT };
+        // A tool may start an agent and make a worktree.
+        let timeout = if matches!(&command, Command::Link { .. } | Command::Tool { .. }) { Duration::from_secs(600) } else { client::RESPONSE_TIMEOUT };
         let limit = match &command {
             Command::Access { .. } | Command::Link { .. } => MAX_LINE_BYTES,
-            Command::Workflow { .. } | Command::Usage { .. } => 4 << 20,
+            Command::Tool { .. } | Command::Workflow { .. } | Command::Usage { .. } => 4 << 20,
         };
         let request_id = crate::ipc::new_id();
         let mut request = serde_json::to_value(command).map_err(|e| e.to_string())?;
@@ -682,6 +687,23 @@ mod owner {
             return Err(reply["message"].as_str().unwrap_or("The command failed.").into());
         }
         Ok(reply["data"].clone())
+    }
+}
+
+/// Calls a tool of the running app as this computer's own command line.
+pub fn owner_tool(name: &str, arguments: Value) -> Result<Value, crate::host_cli::Failure> {
+    use crate::host_cli::Failure;
+    #[cfg(unix)]
+    let answer = owner::run(owner::Command::Tool { name: name.into(), arguments });
+    #[cfg(not(unix))]
+    let answer: Result<Value, String> = {
+        let _ = (name, arguments);
+        Err("Work with threads and projects in Agent's window on this platform.".into())
+    };
+    let answer = answer.map_err(|reason| Failure::new("unreachable", reason))?;
+    match answer.get("error") {
+        Some(error) => Err(Failure::new(error["code"].as_str().unwrap_or_default(), error["message"].as_str().unwrap_or("The command failed."))),
+        None => Ok(answer["result"].clone()),
     }
 }
 

@@ -32,9 +32,10 @@ mod tools;
 mod webhooks;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ade_core::store::Store;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -42,6 +43,7 @@ pub use state::ExternalMcpView;
 
 use crate::client_access::{self, ClientAccess, PairingTicket};
 use crate::diagnostics::{self, Diagnostics};
+use crate::linked_hosts::Access as Level;
 
 /// The window event that says the settings' view changed: a sign-in waits or is over, a subscription came or went.
 pub const CHANGED: &str = "external-mcp";
@@ -70,8 +72,21 @@ impl ExternalMcp {
     /// What Settings shows. Which tools an outside app is let to call is client access's to say: its table, the
     /// owner's settings and the policy, the same three that refuse the call itself.
     fn view(&self, app: &AppHandle) -> ExternalMcpView {
-        self.shared.view_with(ade_core::store::now_ms(), &|method| client_access::offers_as(app, gate::KIND, method))
+        self.shared.view_with(ade_core::store::now_ms(), &|method| client_access::offers_as(app, gate::KIND, method), &policy_limit(app))
     }
+}
+
+/// The managed policy's `max_mode`; empty for none.
+fn policy_limit(app: &AppHandle) -> String {
+    app.state::<Mutex<Store>>().lock().unwrap().policy.max_mode.clone()
+}
+
+/// A code for `level`, unless the policy keeps this computer's sessions tighter than it.
+fn code_for(app: &AppHandle, label: &str, level: Level, address: Option<String>) -> Result<PairingTicket, String> {
+    if !oauth::levels(&policy_limit(app)).iter().any(|offered| offered.level == level) {
+        return Err(format!("The managed policy of this computer does not allow {}. Choose a level below it. Nothing was made.", level.title()));
+    }
+    client_access::pair_app(app, label, level, address)
 }
 
 /// The app's own feedback tool for an outside client, when the app's diagnostics run. The call is diagnostics' own:
@@ -99,6 +114,13 @@ pub fn start(app: &AppHandle) {
     client_access::mount(app, Arc::new(gate::Mounted::new(state.shared.clone(), feedback(app))));
 }
 
+/// Calls a tool as this computer's own command line, which works with client access off: `{"result"}`, or `{"error"}`
+/// with the tool's own code and words.
+pub fn owner_tool(app: &AppHandle, name: &str, arguments: &Value) -> Result<Value, String> {
+    let shared = app.try_state::<ExternalMcp>().ok_or("Agent is still starting. Try again shortly.")?.shared.clone();
+    client_access::as_owner(app, |gate, client| gate::owner_call(&shared, gate, client, name, arguments))
+}
+
 /// Ends the feeds, the event streams and the webhook deliveries as the app quits.
 pub fn stop(app: &AppHandle) {
     if let Some(state) = app.try_state::<ExternalMcp>() {
@@ -111,22 +133,22 @@ pub async fn external_mcp_view(app: AppHandle, state: State<'_, ExternalMcp>) ->
     Ok(state.view(&app))
 }
 
-/// Makes a one-time pairing code for an outside app with `scopes`, for the person to type on the sign-in page. It is
+/// Makes a one-time pairing code for an outside app at `level`, for the person to type on the sign-in page. It is
 /// a code of kind `agent`: a code made for a device does not sign an app in, and this one pairs no device.
 #[tauri::command]
-pub async fn external_mcp_pair(app: AppHandle, label: String, scopes: Vec<String>, address: Option<String>) -> Result<PairingTicket, String> {
-    client_access::pair(&app, gate::KIND, &label, oauth::grantable(&scopes)?, address)
+pub async fn external_mcp_pair(app: AppHandle, label: String, level: Level, address: Option<String>) -> Result<PairingTicket, String> {
+    code_for(&app, &label, level, address)
 }
 
-/// The owner approves sign-in `request` in Agent's own window, with the `scopes` they chose. A pairing code is made
+/// The owner approves sign-in `request` in Agent's own window, with the `level` they chose. A pairing code is made
 /// for exactly this and kept here; nothing is paired until the browser that asked comes back for it.
 #[tauri::command]
-pub async fn external_mcp_approve(app: AppHandle, state: State<'_, ExternalMcp>, request: String, scopes: Vec<String>) -> Result<ExternalMcpView, String> {
+pub async fn external_mcp_approve(app: AppHandle, state: State<'_, ExternalMcp>, request: String, level: Level) -> Result<ExternalMcpView, String> {
     let now = ade_core::store::now_ms();
     let Some(pending) = state.shared.pending(now).into_iter().find(|pending| pending.id == request) else {
         return Err("This sign-in is over or has expired. Start it again in the app that asked. Nothing was approved.".into());
     };
-    let ticket = client_access::pair(&app, gate::KIND, &pending.app, oauth::grantable(&scopes)?, None)?;
+    let ticket = code_for(&app, &pending.app, level, None)?;
     if let Err(reason) = state.shared.approve(&request, &ticket.code, now) {
         // The sign-in ended meanwhile: the code made for it does not stay behind.
         let _ = client_access::client_access_cancel_pairing(app.clone(), app.state::<ClientAccess>(), ticket.id).await;

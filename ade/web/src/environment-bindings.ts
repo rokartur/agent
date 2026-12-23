@@ -105,6 +105,8 @@ export type Facts_Deserialize = {
 	tailscale?: string,
 	/**  Unix milliseconds. */
 	checked?: number,
+	/**  agent has no release for its system. */
+	unsupported?: boolean,
 };
 
 /**  What the last check over a route found on a host. */
@@ -123,6 +125,8 @@ export type Facts_Serialize = {
 	tailscale: string,
 	/**  Unix milliseconds. */
 	checked: number,
+	/**  agent has no release for its system. */
+	unsupported: boolean,
 };
 
 export type HandoffTarget = {

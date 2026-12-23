@@ -85,6 +85,7 @@ describe("host status", () => {
       service: "",
       tailscale: "",
       name: "",
+      unsupported: false,
       checked: 1,
     };
     expect(hostStatus({ ...routed, facts }, true).label).toBe("No agent");

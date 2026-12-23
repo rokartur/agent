@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI를 업데이트하는 컴퓨터에서는 리스너가 다시 시작되며, 연결된 터미널과 창은 한 번 다시 연결됩니다. 세션은 계속 실행됩니다.",
   "What this does": "수행되는 작업",
   "Updates are available": "업데이트가 있습니다",
-  "For the CLIs here or agent on another computer.": "이 컴퓨터의 CLI 또는 다른 컴퓨터의 agent용입니다."
+  "For the CLIs here or agent on another computer.": "이 컴퓨터의 CLI 또는 다른 컴퓨터의 agent용입니다.",
+  "{count} waiting from outside": "외부에서 온 대기 {count}개",
+  "Messages waiting from outside": "외부에서 온 대기 중인 메시지",
+  "Paused": "일시 중지됨",
+  "From {name}": "보낸 곳: {name}",
+  "Send now": "지금 보내기",
+  "Send the message from {name} now": "{name}의 메시지 지금 보내기",
+  "Into the turn that runs, or as the next one": "실행 중인 턴에 또는 다음 턴으로 보내기",
+  "Remove the message from {name}": "{name}의 메시지 제거",
+  "Remove from queue": "대기열에서 제거",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "이 컴퓨터와 다른 컴퓨터에 tailscale.com/download에서 Tailscale을 설치하고 모두 같은 계정으로 로그인한 다음 새로 고치세요. Tailscale이 없으면 다른 컴퓨터에 연결할 수 없습니다.",
+  "Unsupported system": "지원되지 않는 시스템",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent는 arm64 또는 x86_64의 macOS와 Linux에서 실행되므로 이 컴퓨터는 설정할 수 없습니다."
 }

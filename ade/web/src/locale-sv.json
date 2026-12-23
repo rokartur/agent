@@ -628,5 +628,17 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Där Agent CLI uppdateras startar dess lyssnare om: terminaler och fönster som är anslutna via den återansluter en gång. Sessioner fortsätter att köras.",
   "What this does": "Vad detta gör",
   "Updates are available": "Uppdateringar finns",
-  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator."
+  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator.",
+  "{count} waiting from outside": "{count} väntar utifrån",
+  "Messages waiting from outside": "Meddelanden som väntar utifrån",
+  "Paused": "Pausad",
+  "From {name}": "Från {name}",
+  "Send now": "Skicka nu",
+  "Send the message from {name} now": "Skicka meddelandet från {name} nu",
+  "Into the turn that runs, or as the next one": "In i den pågående turen eller som nästa",
+  "Remove the message from {name}": "Ta bort meddelandet från {name}",
+  "Remove from queue": "Ta bort från kön",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "Installera Tailscale från tailscale.com/download på den här datorn och på dina andra, logga in på samma konto överallt och uppdatera sedan. Utan det går det inte att nå någon annan dator.",
+  "Unsupported system": "Systemet stöds inte",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent körs på macOS och Linux med arm64 eller x86_64, så den här datorn kan inte konfigureras."
 }

@@ -1,0 +1,7 @@
+auth required pam_unix.so
+auth [success=ignore default=1] pam_succeed_if.so quiet user = grove
+auth required pam_google_authenticator.so
+account required pam_unix.so
+session required pam_limits.so
+session required pam_unix.so
+session optional pam_systemd.so

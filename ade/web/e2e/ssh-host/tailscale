@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "$*" >> /tmp/tailscale.calls
+case "$1" in
+  status) exec cat /etc/tailscale-status.json ;;
+  whois) exec cat /etc/tailscale-whois.json ;;
+esac
+echo "the test's tailscale does not $1" >&2
+exit 64

@@ -1,13 +1,15 @@
 //! The tools an outside client gets. Each is one call, or a few, of client access's closed table, made as the client:
 //! the gate checks the scope and the sessions named, and this module adds nothing the table lacks. A tool whose
 //! method the table does not have is not offered, and three things a paired device may do are left out on purpose:
-//! approving an agent's action, changing its permission mode, and sending a session command.
+//! approving an agent's action, changing its permission mode, and sending a session command. What changes the
+//! computer's projects or Agent's defaults is offered only to an app with full access (`Access::full`).
 //!
 //! The names are Agent's, as its own tools are named (`agent_thread_read`); a session is called a thread here because
 //! that is the word the clients of T3 Code's tools already know.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
@@ -15,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::access::Access;
 use super::rpc::{self, Fail};
 use super::state::{Shared, ToolView, plain};
-use crate::client_access::{Client, Scope};
+use crate::client_access::{Client, FULL, Scope};
 use crate::widgets::mcp as widgets;
 
 type Args = Map<String, Value>;
@@ -33,6 +35,10 @@ const WAIT_MAX_MS: u64 = 45_000;
 /// Waits that run at once: each holds one of the listener's threads until its turn ends or its time is up.
 const MAX_WAITS: u32 = 8;
 const MAX_ATTACHMENTS: usize = 8;
+/// Characters of a waiting message in a list, and when it is read.
+const QUEUE_LIST_CHARS: usize = 500;
+const QUEUE_READ_CHARS: usize = 16_000;
+const MAX_OPTIONS: usize = 16;
 /// More than an id of a widget is long. What an id looks like is the widget methods' to say.
 const MAX_WIDGET_ID_CHARS: usize = 200;
 const SEARCH_RESULTS: usize = 10;
@@ -126,7 +132,7 @@ pub const TOOLS: &[Tool] = &[
         "agent_thread_list",
         "List threads",
         "List the threads (agent sessions) of this computer, or of one project: id, title, status, agent and where each is filed. A page at a time.",
-        &["sidebar"],
+        &["sidebar", "prompt_status"],
         "sessions sidebar status find",
         thread_list_schema,
         thread_list,
@@ -172,14 +178,14 @@ pub const TOOLS: &[Tool] = &[
         )
     },
     Tool {
-        acting: &["set_option"],
+        acting: &["agents_on_path", "set_option", "switch_agent", "warm_session"],
         read_only: false,
         ..reads(
             "agent_thread_configure",
-            "Read or set a thread's options",
-            "Read the options a thread's agent offers, such as its model, and set one. The permission mode is read only: its owner chooses it in Agent.",
+            "Read or set a thread's agent and options",
+            "Read a thread's agent and the options it offers, such as its model, or set them. The agent changes only between turns. The permission mode is read only: its owner chooses it in Agent.",
             &["session_records"],
-            "model effort settings options session",
+            "model effort settings options session provider switch",
             thread_configure_schema,
             thread_configure,
         )
@@ -193,21 +199,65 @@ pub const TOOLS: &[Tool] = &[
         project_list_schema,
         project_list,
     ),
-    reads("agent_project_read", "Read a project", "Read one project of this computer by its id.", &["projects"], "folder repository workspace", project_read_schema, project_read),
+    reads(
+        "agent_project_read",
+        "Read a project",
+        "Read one project of this computer by its id, and how its clone stands while its repository is being fetched.",
+        &["projects", "project_clones"],
+        "folder repository workspace clone progress",
+        project_read_schema,
+        project_read,
+    ),
+    reads(
+        "agent_worktree_list",
+        "List a project's worktrees",
+        "List the worktrees of a project's repository and the branches a new one can start from.",
+        &["worktrees"],
+        "git branch ref checkout",
+        worktree_list_schema,
+        worktree_list,
+    ),
+    Tool {
+        acting: &["queue_edit", "queue_cancel", "queue_move", "queue_send"],
+        read_only: false,
+        destructive: true,
+        ..reads(
+            "agent_queue",
+            "Manage a thread's queue",
+            "The messages that wait for a thread's turn to end. list: in the order they go. read: one, up to 16,000 characters. edit: replace its text. cancel. reorder: before beforeRunId, or last without it. promote_to_steer: send it now, into the turn that runs. A change fails once the message has left the queue.",
+            &["queue_list"],
+            "queued waiting message steer cancel edit reorder session",
+            queue_schema,
+            queue,
+        )
+    },
+    Tool {
+        acting: &["fork_session"],
+        read_only: false,
+        ..reads(
+            "agent_thread_transfer",
+            "Fork a thread",
+            "fork: copy a thread's conversation into a new thread with the same agent and folder; no turn runs yet. status: the threads this one was copied from and to.",
+            &["session_relations"],
+            "copy branch context session",
+            thread_transfer_schema,
+            thread_transfer,
+        )
+    },
     reads(
         "agent_environment_read",
         "Read this computer's setup",
-        "Read what this computer offers: the agents installed, Agent's version, the permissions this client holds and the events it can follow.",
-        &["agents_on_path"],
-        "providers agents version capabilities scopes",
+        "Read what this computer offers: the agents installed, Agent's version and its defaults for new threads, the permissions this client holds and the events it can follow.",
+        &["agents_on_path", "preferences_read"],
+        "providers agents version capabilities scopes preferences",
         environment_read_schema,
         environment_read,
     ),
     operates(
         "agent_thread_launch",
         "Start a thread",
-        "Start a new thread in a project, or in a scratch folder of its own, with a title and optionally a first message for its agent. The same clientRequestId starts one thread however often it is sent.",
-        &["projects", "agents_on_path", "start_session", "rename_session", "send_prompt"],
+        "Start a new thread in a project, or in a scratch folder of its own, with a title and optionally a first message for its agent, its model and the worktree it works in. The same clientRequestId starts one thread and sends its message once, however often it is sent.",
+        &["projects", "agents_on_path", "start_session", "prompt_status", "session_records", "warm_session", "set_option", "send_prompt"],
         "create new session start spawn",
         thread_launch_schema,
         thread_launch,
@@ -215,8 +265,8 @@ pub const TOOLS: &[Tool] = &[
     operates(
         "agent_thread_send",
         "Send a message to a thread",
-        "Send a message to a thread's agent. It starts a turn; if one is running it steers that turn, or with `mode: queue` waits for it to end. The same clientRequestId is one message however often it is sent.",
-        &["send_prompt", "session_action"],
+        "Send a message to a thread's agent. It starts a turn. If one is running it goes into that turn, or waits for it to end when the agent takes no message then; `mode: queue` always waits. The same clientRequestId is one message however often it is sent.",
+        &["send_prompt", "session_action", "queue_add"],
         "prompt message steer queue continue session",
         thread_send_schema,
         thread_send,
@@ -230,6 +280,18 @@ pub const TOOLS: &[Tool] = &[
         thread_only_schema,
         thread_interrupt,
     ),
+    Tool {
+        destructive: true,
+        ..operates(
+            "agent_thread_force_stop",
+            "Force stop a thread's turn",
+            "End a turn that ignored agent_thread_interrupt, with its agent's process. Only when the user asks to force a stop. Without runId it stops nothing and names the turn that runs; give that name to stop it. It works for an agent this computer runs for the thread alone; a thread of Agent CLI runs in a session server other windows may share, so there only agent_thread_interrupt stops a turn.",
+            &["force_stop"],
+            "kill hang stuck abort session",
+            force_stop_schema,
+            force_stop,
+        )
+    },
     operates("agent_thread_update", "Rename a thread", "Give a thread a new title.", &["rename_session"], "rename title session", thread_update_schema, thread_update),
     operates(
         "agent_thread_organize",
@@ -259,28 +321,57 @@ pub const TOOLS: &[Tool] = &[
         send_attachments_schema,
         send_attachments,
     ),
-    operates("agent_project_create", "Add a project", "Add a folder of this computer to Agent's projects.", &["add_project"], "folder repository workspace new", project_create_schema, project_create),
-    operates("agent_project_update", "Change a project", "Pin or hide a project in Agent's list.", &["set_project"], "folder pin hide", project_update_schema, project_update),
+    Tool {
+        destructive: true,
+        ..operates(
+            "agent_attachment_discard",
+            "Discard an uploaded file",
+            "Delete a file this client uploaded and has not sent.",
+            &["discard_attachment"],
+            "file image upload attach delete remove",
+            attachment_discard_schema,
+            attachment_discard,
+        )
+    },
+    operates(
+        "agent_project_create",
+        "Add a project",
+        "Add a folder of this computer to Agent's projects, or with only a title make a new folder and Git repository for it.",
+        &["add_project", "create_project"],
+        "folder repository workspace new",
+        project_create_schema,
+        project_create,
+    ),
+    operates("agent_project_update", "Change a project", "Rename, pin or hide a project in Agent's list.", &["set_project"], "folder title rename pin hide", project_update_schema, project_update),
     Tool {
         destructive: true,
         ..operates(
             "agent_project_delete",
             "Remove a project",
-            "Take a project off Agent's list. Its folder and its threads stay.",
+            "Take a project off Agent's list. Its folder and its threads stay. One that has threads needs force.",
             &["remove_project"],
             "folder remove forget",
-            project_only_schema,
+            project_delete_schema,
             project_delete,
         )
     },
     operates(
         "agent_project_clone",
         "Clone a repository",
-        "Clone a repository into a folder of this computer and add it to Agent's projects.",
+        "Clone a repository into a folder of this computer and add it to Agent's projects. It answers at once; agent_project_read says how the clone stands.",
         &["project_clone_start"],
         "git repository checkout download",
         project_clone_schema,
         project_clone,
+    ),
+    operates(
+        "agent_environment_preferences_update",
+        "Change Agent's defaults",
+        "Change Agent's defaults on this computer: where new threads work, where new worktrees start, background activity, and how commits and pull requests are written. What is left out stays.",
+        &["preferences_set"],
+        "settings worktree background commit writing style",
+        preferences_schema,
+        preferences_update,
     ),
     // Home Screen widgets: their words and schemas are the widget module's, and so are the three methods, which
     // client access has for an outside app only while the owner's `home_widgets` flag is on. An app sets widgets of
@@ -355,6 +446,16 @@ fn offered(access: &dyn Access, tool: &Tool) -> bool {
     tool.uses.iter().all(|method| access.offers(method))
 }
 
+/// Whether only an app with full access may call `tool`: it changes this computer's projects or Agent's defaults.
+fn full(tool: &Tool) -> bool {
+    tool.uses.iter().any(|method| FULL.contains(method))
+}
+
+/// Whether `client` is given `tool`: it holds the scope, its level reaches it, and client access has its methods.
+fn given_to(access: &dyn Access, client: &Client, tool: &Tool) -> bool {
+    client.allows(tool.scope) && offered(access, tool) && (!full(tool) || access.full(client))
+}
+
 /// Every method of client access's table a tool here may call.
 #[cfg(test)]
 fn methods() -> Vec<&'static str> {
@@ -394,7 +495,7 @@ fn feedback_shown(access: &dyn Access) -> Option<Shown> {
 
 /// The tools `client` may call, as it holds the scope of each: this endpoint's own, then the app's.
 fn callable(access: &dyn Access, client: &Client) -> Vec<Shown> {
-    let mut shown: Vec<Shown> = TOOLS.iter().filter(|tool| client.allows(tool.scope) && offered(access, tool)).map(Shown::of).collect();
+    let mut shown: Vec<Shown> = TOOLS.iter().filter(|tool| given_to(access, client, tool)).map(Shown::of).collect();
     if client.allows(FEEDBACK_SCOPE) {
         shown.extend(feedback_shown(access));
     }
@@ -409,6 +510,7 @@ pub fn views(offers: &dyn Fn(&str) -> bool) -> Vec<ToolView> {
             name: tool.name.into(),
             title: tool.title.into(),
             scope: tool.scope.name().into(),
+            full: full(tool),
             read_only: tool.read_only,
             offered: tool.uses.iter().all(|method| offers(method)),
             limited: !tool.acting.iter().all(|method| offers(method)),
@@ -475,6 +577,9 @@ fn run(call: &Call, name: &str, arguments: &Args, direct: bool) -> Result<Value,
     };
     // Before the arguments are read and before the app hears anything.
     require(call.client, tool.scope)?;
+    if full(tool) && !call.access.full(call.client) {
+        return Err(Fail::tool("capability_denied", "Only an app with Full access changes projects or Agent's defaults. The person at the computer can connect this app again with more access."));
+    }
     check(&(tool.schema)(), arguments)?;
     (tool.run)(call, arguments)
 }
@@ -583,21 +688,27 @@ fn ask(call: &Call, method: &str, params: Value) -> Result<Value, Fail> {
     rpc::gate(call.access, call.client, method, params).map_err(rpc::Refused::for_tool)
 }
 
+/// What a call that acts on a thread reads of it. For a client that may operate the app attaches to the session first,
+/// so a turn or a question left open before the app started is there.
+fn current(call: &Call, id: &str) -> Value {
+    json!({"id": id, "current": call.client.allows(Scope::Operate)})
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The name a prompt or a new session goes to client access under. One made of the client's own request id is the
-/// same each time, so the gate takes a repeat for the same request; without one it is new.
+/// same each time, so the gate takes a repeat for the same request, and no other client's; without one it is new.
 fn request_key(call: &Call, arguments: &Args, parts: &[&str]) -> Result<String, Fail> {
     match bounded(arguments, "clientRequestId", MAX_REQUEST_CHARS)? {
-        Some(request) => Ok(key_of(request, parts)),
+        Some(request) => Ok(key_of(call.client, request, parts)),
         None => Ok(format!("mcp-{}", hex(&call.shared.random(20).map_err(|reason| Fail::tool("orchestration_error", reason))?))),
     }
 }
 
-fn key_of(request: &str, parts: &[&str]) -> String {
-    let named = std::iter::once(request).chain(parts.iter().copied()).collect::<Vec<_>>().join("\0");
+fn key_of(client: &Client, request: &str, parts: &[&str]) -> String {
+    let named = [client.id.as_str(), request].into_iter().chain(parts.iter().copied()).collect::<Vec<_>>().join("\0");
     format!("mcp-{}", &hex(ring::digest::digest(&ring::digest::SHA256, named.as_bytes()).as_ref())[..40])
 }
 
@@ -664,8 +775,8 @@ fn thread_list(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let empty = || json!({"projectId": project, "threads": [], "nextCursor": null, "total": 0});
     let launched = match bounded(arguments, "clientRequestId", MAX_REQUEST_CHARS)? {
         None => None,
-        Some(request) => match call.shared.launch_of(&call.client.id, &key_of(request, &["launch"])) {
-            Some(session) => Some(session),
+        Some(request) => match ask(call, "prompt_status", json!({"key": key_of(call.client, request, &["launch"])}))?["session"].as_str() {
+            Some(session) => Some(session.to_string()),
             None => return Ok(empty()),
         },
     };
@@ -841,7 +952,7 @@ fn thread_read(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     if one.is_none() && offset > 0 {
         return Err(bad("`textOffset` continues the text of one item: give its `itemId`."));
     }
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
+    let transcript = ask(call, "session_records", json!({"id": id, "saved": true}))?;
     let row = rpc::rows(call.access, call.client, json!({"show_archived": true}), true).map_err(rpc::Refused::for_tool)?.into_iter().find(|row| row["id"] == json!(id)).unwrap_or(Value::Null);
     let all = items_of(&transcript["records"]);
     let listed: Vec<&Item> = all.iter().filter(|item| !messages || matches!(item.kind, "user" | "assistant")).collect();
@@ -922,7 +1033,11 @@ impl Seen {
                     self.approvals.retain(|known| *known != request);
                 }
                 "turn_start" => self.stop = None,
-                "turn_end" => self.stop = Some(event["stop_reason"].as_str().unwrap_or_default().to_string()),
+                "turn_end" => {
+                    self.stop = Some(event["stop_reason"].as_str().unwrap_or_default().to_string());
+                    self.questions.clear();
+                    self.approvals.clear();
+                }
                 _ => {}
             }
         }
@@ -976,11 +1091,18 @@ fn thread_wait(call: &Call, arguments: &Args) -> Result<Value, Fail> {
                     return Ok(result);
                 }
                 Some("running") => running = true,
+                // It stopped waiting for a turn: someone sends it on, or it stays.
+                Some("queued") if status["held"] == true => {
+                    let mut result = seen.result(id, Some(run), "queued", false);
+                    result["held"] = json!(true);
+                    return Ok(result);
+                }
+                Some("queued") => running = true,
                 // A prompt this computer no longer remembers: the session itself says how it stands.
                 _ => {}
             }
         }
-        let mut asked = json!({"id": id});
+        let mut asked = current(call, id);
         if let Some(last) = seen.last {
             asked["after"] = json!(last);
         }
@@ -1019,6 +1141,8 @@ fn open_questions(records: &Value) -> Vec<(String, Value, Value, Value)> {
         match event["type"].as_str().unwrap_or_default() {
             "question" => open.push((request_text(&event["request"]), event["request"].clone(), event["message"].clone(), event["schema"].clone())),
             "answered" => open.retain(|(id, ..)| *id != request_text(&event["request"])),
+            // Nobody listens for the answer to a question of a turn that is over.
+            "turn_end" => open.clear(),
             _ => {}
         }
     }
@@ -1040,7 +1164,7 @@ fn pending_request(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     if answers.is_some_and(|answers| !answers.is_object()) {
         return Err(bad("`answers` is an object."));
     }
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
+    let transcript = ask(call, "session_records", current(call, id))?;
     let open = open_questions(&transcript["records"]);
     if action == "list" {
         return Ok(json!({"requestIds": open.iter().map(|(id, ..)| id).collect::<Vec<_>>()}));
@@ -1057,65 +1181,211 @@ fn pending_request(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     Ok(json!({"requestId": request, "status": "answered"}))
 }
 
+/// Several options of an agent, each by its id with one of its choices.
+fn options_property(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "maxItems": MAX_OPTIONS,
+        "items": option_property("The option's id and one of its choices."),
+        "description": description,
+    })
+}
+
+fn option_property(description: &str) -> Value {
+    json!({"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string"}, "value": {"type": "string"}}, "required": ["id", "value"], "description": description})
+}
+
 fn thread_configure_schema() -> Value {
     object(
         json!({
             "threadId": thread_property(),
-            "option": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {"id": {"type": "string"}, "value": {"type": "string"}},
-                "required": ["id", "value"],
-                "description": "Leave out to read the options. To set one: its id and one of its choices.",
-            },
+            "agent": {"type": "string", "description": "Another agent for the thread, from agent_environment_read. It reads the conversation so far. Refused while a turn runs."},
+            "model": {"type": "string", "description": "The model to use: one of the choices of the option whose category is model."},
+            "option": option_property("One option to set. Leave everything out to read the options."),
+            "options": options_property("Several options to set, in order."),
         }),
         &["threadId"],
     )
 }
 
-fn thread_configure(call: &Call, arguments: &Args) -> Result<Value, Fail> {
-    let id = session(arguments, "threadId")?;
-    let wanted = match given(arguments, "option") {
-        None => None,
-        Some(option) => {
+/// What a call asks an agent to be set to: a model, and options by id.
+#[derive(Default)]
+struct Setup<'a> {
+    model: Option<&'a str>,
+    options: Vec<(&'a str, &'a str)>,
+}
+
+impl Setup<'_> {
+    fn of(arguments: &Args) -> Result<Setup<'_>, Fail> {
+        fn pair(option: &Value) -> Result<(&str, &str), Fail> {
             let read = |key: &str| option.get(key).and_then(Value::as_str);
-            let pair = read("id").zip(read("value")).filter(|_| option.as_object().is_some_and(|fields| fields.len() == 2));
-            Some(pair.ok_or_else(|| bad("`option` is the option's id and the value to set: {id, value}."))?)
+            read("id").zip(read("value")).filter(|_| option.as_object().is_some_and(|fields| fields.len() == 2)).ok_or_else(|| bad("An option is its id and the value to set: {id, value}."))
         }
-    };
-    if wanted.is_some() {
-        require(call.client, Scope::Operate)?;
-        needs(call, "set_option")?;
+        let mut options = Vec::new();
+        if let Some(option) = given(arguments, "option") {
+            options.push(pair(option)?);
+        }
+        if let Some(several) = given(arguments, "options") {
+            for option in several.as_array().filter(|several| several.len() <= MAX_OPTIONS).ok_or_else(|| bad(format!("`options` lists up to {MAX_OPTIONS} options.")))? {
+                options.push(pair(option)?);
+            }
+        }
+        if let Some((id, _)) = options.iter().enumerate().find(|(at, (id, _))| options[..*at].iter().any(|(known, _)| known == id)).map(|(_, option)| option) {
+            return Err(bad(format!("The option `{}` is given more than once.", plain(id, 40))));
+        }
+        Ok(Setup { model: opt_text(arguments, "model")?, options })
     }
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
-    // The latest list the agent reported.
-    let options: Vec<Value> = transcript["records"]
+
+    fn is_empty(&self) -> bool {
+        self.model.is_none() && self.options.is_empty()
+    }
+}
+
+/// How long an agent that has just started, or just changed, is given to name the option asked for: two seconds.
+const OPTION_TRIES: u32 = 40;
+const OPTION_STEP: Duration = Duration::from_millis(50);
+
+/// The latest options the thread's present agent reported; none before it ran.
+fn options_of(transcript: &Value) -> Vec<Value> {
+    transcript["records"]
         .as_array()
         .into_iter()
         .flatten()
         .rev()
+        .take_while(|record| record["event"]["type"] != "handoff")
         .find(|record| record["event"]["type"] == "config")
         .and_then(|record| record["event"]["options"].as_array().cloned())
-        .unwrap_or_default();
-    let settable = |option: &Value| option["category"] != "mode" && option["via_mode"] != true;
-    let choices = |option: &Value| option["choices"].as_array().into_iter().flatten().filter_map(|choice| choice["id"].as_str()).map(str::to_string).collect::<Vec<_>>();
-    let Some((wanted, value)) = wanted else {
+        .unwrap_or_default()
+}
+
+/// An option that is not the permission mode, which is its owner's to choose.
+fn settable(option: &Value) -> bool {
+    option["category"] != "mode" && option["via_mode"] != true
+}
+
+fn choices(option: &Value) -> Vec<&str> {
+    option["choices"].as_array().into_iter().flatten().filter_map(|choice| choice["value"].as_str()).collect()
+}
+
+/// Sets what `setup` asks for. An agent names its options once it runs, and a model may bring options of its own, so
+/// the model goes first and the options are read again after it. What a start or a change brought is on record a moment
+/// later, so an option not there yet is looked for again; an agent that has been running offers what it offers.
+fn set_up(call: &Call, id: &str, setup: &Setup) -> Result<Vec<Value>, Fail> {
+    let mut wanted: Vec<(Option<&str>, &str)> = setup.model.map(|model| (None, model)).into_iter().collect();
+    wanted.extend(setup.options.iter().map(|(option, value)| (Some(*option), *value)));
+    let read = || Ok(options_of(&ask(call, "session_records", current(call, id))?));
+    let mut options: Vec<Value> = read()?;
+    let mut changed = options.is_empty();
+    if changed {
+        ask(call, "warm_session", json!({"id": id}))?;
+        options = read()?;
+    }
+    let mut set = Vec::new();
+    for (named, value) in wanted {
+        let asked = |option: &&Value| named.map_or_else(|| option["category"] == "model", |named| option["id"] == json!(named));
+        for _ in 0..if changed { OPTION_TRIES } else { 0 } {
+            if options.iter().any(|option| asked(&option)) {
+                break;
+            }
+            std::thread::sleep(OPTION_STEP);
+            options = read()?;
+        }
+        let option = options.iter().find(asked).ok_or_else(|| {
+            bad(match named {
+                Some(named) => format!("This thread's agent offers no option `{}`. Read the options first.", plain(named, 40)),
+                None => "This thread's agent offers no choice of a model.".into(),
+            })
+        })?;
+        if !settable(option) {
+            return Err(bad("The permission mode is its owner's to choose, in Agent. It is not set from outside."));
+        }
+        let known = choices(option);
+        if !known.contains(&value) {
+            let listed = known.iter().take(20).copied().collect::<Vec<_>>().join(", ");
+            return Err(bad(format!("`{}` is not a value of `{}`. It takes: {listed}.", plain(value, 60), option["id"].as_str().unwrap_or_default())));
+        }
+        set.push(json!({"id": option["id"], "value": value}));
+        if option["current"] == json!(value) {
+            continue;
+        }
+        // Nothing is confirmed on the owner's behalf: what the app asks its user to confirm, it refuses here.
+        ask(call, "set_option", json!({"id": id, "option": option, "value": value}))?;
+        options = read()?;
+        changed = true;
+    }
+    Ok(set)
+}
+
+/// The command line of an agent of this computer, by its name.
+fn agent_command(call: &Call, name: &str) -> Result<Value, Fail> {
+    let agents = ask(call, "agents_on_path", json!({}))?;
+    let found = agents.as_array().into_iter().flatten().find(|agent| agent["name"].as_str().is_some_and(|known| known.eq_ignore_ascii_case(name))).map(|agent| agent["command"].clone());
+    found.ok_or_else(|| Fail::tool("provider_unavailable", "No agent of that name is installed on this computer. agent_environment_read names the ones that are."))
+}
+
+/// The options of a thread whose agent has not run since Agent started: the agent is started to name them, as opening
+/// the thread does. Without options, why there are none.
+fn offered_options(call: &Call, id: &str) -> Result<(Vec<Value>, Option<String>), Fail> {
+    if !call.client.allows(Scope::Operate) || needs(call, "warm_session").is_err() {
+        return Ok((Vec::new(), Some("The thread's agent is not running, and this client may not start it. Open the thread in Agent to see its options.".into())));
+    }
+    if let Err(refused) = rpc::gate(call.access, call.client, "warm_session", json!({"id": id})) {
+        return match refused.for_tool() {
+            Fail::Tool { message, .. } => Ok((Vec::new(), Some(message))),
+            other => Err(other),
+        };
+    }
+    for _ in 0..OPTION_TRIES {
+        let options = options_of(&ask(call, "session_records", current(call, id))?);
+        if !options.is_empty() {
+            return Ok((options, None));
+        }
+        std::thread::sleep(OPTION_STEP);
+    }
+    Ok((Vec::new(), Some("The thread's agent named no options.".into())))
+}
+
+fn thread_configure(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let id = session(arguments, "threadId")?;
+    let (agent, setup) = (opt_text(arguments, "agent")?, Setup::of(arguments)?);
+    if agent.is_some() || !setup.is_empty() {
+        require(call.client, Scope::Operate)?;
+        for method in ["agents_on_path", "set_option", "switch_agent", "warm_session"] {
+            needs(call, method)?;
+        }
+    }
+    let transcript = ask(call, "session_records", current(call, id))?;
+    if agent.is_none() && setup.is_empty() {
+        let (options, unavailable) = match options_of(&transcript) {
+            none if none.is_empty() => offered_options(call, id)?,
+            known => (known, None),
+        };
         let described: Vec<Value> = options
             .iter()
             .map(|option| json!({"id": option["id"], "name": option["name"], "category": option["category"], "current": option["current"], "choices": choices(option), "settable": settable(option)}))
             .collect();
-        return Ok(json!({"command": transcript["command"], "options": described}));
-    };
-    let option = options.iter().find(|option| option["id"] == json!(wanted)).ok_or_else(|| bad("This thread's agent offers no such option. Read the options first."))?;
-    if !settable(option) {
-        return Err(bad("The permission mode is its owner's to choose, in Agent. It is not set from outside."));
+        let mut read = json!({"command": transcript["command"], "options": described});
+        if let Some(reason) = unavailable {
+            read["unavailable"] = json!(reason);
+        }
+        return Ok(read);
     }
-    if !choices(option).iter().any(|choice| choice == value) {
-        return Err(bad("That is not a value this setting takes. Read its choices first."));
+    let mut fresh = false;
+    if let Some(name) = agent {
+        let command = agent_command(call, name)?;
+        if command != transcript["command"] {
+            if transcript["working"] == true {
+                return Err(Fail::tool("thread_busy", "A turn is running in this thread. Its agent can be changed once the turn ends. Nothing was changed."));
+            }
+            ask(call, "switch_agent", json!({"id": id, "command": command}))?;
+            fresh = true;
+        }
     }
-    // Nothing is confirmed on the owner's behalf: what the app asks its user to confirm, it refuses here.
-    ask(call, "set_option", json!({"id": id, "option": option, "value": value}))?;
-    Ok(json!({"threadId": id, "option": {"id": wanted, "value": value}, "status": "requested"}))
+    if fresh && !setup.is_empty() {
+        ask(call, "warm_session", json!({"id": id}))?;
+    }
+    let set = if setup.is_empty() { Vec::new() } else { set_up(call, id, &setup)? };
+    Ok(json!({"threadId": id, "agent": agent, "options": set, "status": "requested"}))
 }
 
 fn project_list_schema() -> Value {
@@ -1160,9 +1430,85 @@ fn project_list(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     Ok(json!({"projects": page, "nextCursor": next}))
 }
 
+/// A clone as a client reads it: how far it is, and why it failed.
+fn clone_state(clone: &Value) -> Value {
+    json!({"status": clone["phase"], "stage": clone["stage"], "percent": clone["percent"], "error": clone["error"], "remoteUrl": clone["remote_url"]})
+}
+
 fn project_read(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let id = text(arguments, "projectId")?;
-    projects(call)?.into_iter().find(|project| project["projectId"] == json!(id)).ok_or_else(no_project)
+    let mut project = projects(call)?.into_iter().find(|project| project["projectId"] == json!(id)).ok_or_else(no_project)?;
+    let clones = ask(call, "project_clones", json!({}))?;
+    if let Some(clone) = clones.as_array().into_iter().flatten().find(|clone| clone["path"] == json!(id)) {
+        project["clone"] = clone_state(clone);
+    }
+    Ok(project)
+}
+
+fn worktree_list_schema() -> Value {
+    object(
+        json!({
+            "projectId": project_property(),
+            "query": {"type": "string", "description": "Only branches whose name has this text."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": PAGE_MAX, "description": "Branches to return; 50 unless given."},
+        }),
+        &["projectId"],
+    )
+}
+
+fn worktree_list(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let (id, query, limit) = (text(arguments, "projectId")?, opt_text(arguments, "query")?.unwrap_or_default().to_lowercase(), limit_of(arguments, LIST_DEFAULT)?);
+    if !projects(call)?.iter().any(|project| project["projectId"] == json!(id)) {
+        return Err(no_project());
+    }
+    let found = ask(call, "worktrees", json!({"project": id}))?;
+    let refs: Vec<&Value> = found["refs"].as_array().into_iter().flatten().filter(|branch| branch["name"].as_str().is_some_and(|name| name.to_lowercase().contains(&query))).collect();
+    let worktrees: Vec<Value> = found["worktrees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tree| json!({"path": tree["path"], "branch": tree["branch"], "madeByAgent": tree["made_by_agent"], "changedFiles": tree["dirty"], "inUse": tree["in_use"], "missing": tree["prunable"]}))
+        .collect();
+    Ok(json!({
+        "projectId": id,
+        "repository": found["repository"],
+        "unavailable": found["unavailable"],
+        "defaultBaseRef": found["start_from"],
+        "worktrees": worktrees,
+        "refs": refs.iter().take(limit).collect::<Vec<_>>(),
+        "totalRefs": refs.len(),
+    }))
+}
+
+const PREFERENCES: [(&str, &str); 4] = [
+    ("defaultThreadEnvMode", "default_thread_env_mode"),
+    ("newWorktreesStartFromOrigin", "new_worktrees_start_from_origin"),
+    ("backgroundActivity", "background_activity"),
+    ("sourceControlWritingStyle", "writing_style"),
+];
+
+fn preferences_schema() -> Value {
+    object(
+        json!({
+            "defaultThreadEnvMode": {"type": "string", "enum": ["local", "worktree"], "description": "Where a new thread works unless told: the project's folder, or a new worktree."},
+            "newWorktreesStartFromOrigin": {"type": "boolean", "description": "New worktrees start from the remote's branch instead of the local one."},
+            "backgroundActivity": {"type": "string", "enum": ["balanced", "performance", "battery-saver"]},
+            "sourceControlWritingStyle": {"type": "string", "enum": ["repo_conventions", "conventional_commits"], "description": "How Agent writes commit messages and pull requests."},
+        }),
+        &[],
+    )
+}
+
+fn preferences(read: &Value) -> Value {
+    Value::Object(PREFERENCES.iter().map(|(name, key)| (name.to_string(), read[key].clone())).collect())
+}
+
+fn preferences_update(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let change: Args = PREFERENCES.iter().filter_map(|(name, key)| given(arguments, name).map(|value| (key.to_string(), value.clone()))).collect();
+    if change.is_empty() {
+        return Err(bad("Say what to change."));
+    }
+    Ok(preferences(&ask(call, "preferences_set", Value::Object(change))?))
 }
 
 fn environment_read_schema() -> Value {
@@ -1178,6 +1524,8 @@ fn environment_read(call: &Call, _arguments: &Args) -> Result<Value, Fail> {
         "platform": std::env::consts::OS,
         "agents": names,
         "scopes": call.client.scopes,
+        "access": call.client.level(),
+        "preferences": preferences(&ask(call, "preferences_read", json!({}))?),
         "protocolVersions": rpc::VERSIONS,
         "events": {"names": super::events::NAMES, "delivery": if call.shared.webhooks_enabled() { vec!["poll", "push", "webhook"] } else { vec!["poll", "push"] }},
     }))
@@ -1188,24 +1536,53 @@ fn thread_launch_schema() -> Value {
         json!({
             "projectId": {"type": "string", "description": "The project to work in, from agent_project_list. Or give scratch."},
             "scratch": {"type": "boolean", "description": "true: a new folder of the thread's own, in no project."},
+            "workspaceStrategy": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "type": {"type": "string", "enum": ["root", "existing_worktree", "create_worktree"]},
+                    "worktreePath": {"type": "string", "description": "For existing_worktree: its folder, from agent_worktree_list."},
+                    "baseRef": {"type": "string", "description": "For create_worktree: the branch it starts from; the project's default unless given."},
+                },
+                "required": ["type"],
+                "description": "Where in the project the thread works: its folder, a worktree that is there, or a new one. Without it, as Agent's defaults say.",
+            },
             "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "The thread's title."},
             "message": {"type": "string", "maxLength": MAX_MESSAGE_CHARS, "description": "The first message for the agent. Without it the thread waits."},
             "agent": {"type": "string", "description": "An agent of agent_environment_read. Without it, the one this computer starts by default."},
+            "model": {"type": "string", "description": "The model to use, by the value its agent gives it."},
+            "options": options_property("Other options of the agent, such as its effort."),
             "clientRequestId": request_property(),
         }),
         &["title"],
     )
 }
 
+/// `workspaceStrategy` as the gate's `start_session` takes it.
+fn workspace_of(arguments: &Args) -> Result<Option<Value>, Fail> {
+    let Some(strategy) = given(arguments, "workspaceStrategy") else { return Ok(None) };
+    let wrong = || bad("`workspaceStrategy` is {type: root}, {type: existing_worktree, worktreePath} or {type: create_worktree, baseRef}.");
+    let fields = strategy.as_object().ok_or_else(wrong)?;
+    let more: Vec<&str> = fields.iter().filter(|(key, value)| *key != "type" && !value.is_null()).map(|(key, _)| key.as_str()).collect();
+    let (path, base) = (opt_text(fields, "worktreePath")?, opt_text(fields, "baseRef")?);
+    match (opt_text(fields, "type")?, more.as_slice(), path, base) {
+        (Some("root"), [], ..) => Ok(Some(json!({"mode": "root"}))),
+        (Some("existing_worktree"), ["worktreePath"], Some(path), _) => Ok(Some(json!({"mode": "existing", "path": path}))),
+        (Some("create_worktree"), [] | ["baseRef"], _, base) => Ok(Some(json!({"mode": "new", "start_from": base}))),
+        _ => Err(wrong()),
+    }
+}
+
 fn thread_launch(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let title = bounded(arguments, "title", MAX_TITLE_CHARS)?.ok_or_else(|| bad("`title` is required."))?.trim();
     let (project, scratch) = (opt_text(arguments, "projectId")?, opt_bool(arguments, "scratch")? == Some(true));
     let message = bounded(arguments, "message", MAX_MESSAGE_CHARS)?;
-    let agent = opt_text(arguments, "agent")?;
+    let (agent, setup, workspace) = (opt_text(arguments, "agent")?, Setup::of(arguments)?, workspace_of(arguments)?);
     let key = request_key(call, arguments, &["launch"])?;
     match (project, scratch) {
         (Some(_), true) => return Err(bad("Give `projectId` or `scratch`, not both.")),
         (None, false) => return Err(Fail::tool("target_required", "Say where the thread works: `projectId` for a project of agent_project_list, or `scratch: true` for a folder of its own.")),
+        (None, true) if workspace.is_some() => return Err(bad("`workspaceStrategy` is a choice of a project: a scratch folder has no worktrees.")),
         _ => {}
     }
     // The gate refuses a folder that is no project and a command that is no agent's. Asking first says which it was.
@@ -1216,24 +1593,35 @@ fn thread_launch(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     }
     let command = match agent {
         None => json!([]),
-        Some(name) => {
-            let agents = ask(call, "agents_on_path", json!({}))?;
-            let found = agents.as_array().into_iter().flatten().find(|agent| agent["name"] == json!(name)).map(|agent| agent["command"].clone());
-            found.ok_or_else(|| Fail::tool("provider_unavailable", "No agent of that name is installed on this computer. agent_environment_read names the ones that are."))?
-        }
+        Some(name) => agent_command(call, name)?,
     };
-    let started = ask(call, "start_session", json!({"command": command, "cwd": project.unwrap_or_default(), "requestId": key}))?;
+    let mut start = json!({"command": command, "cwd": project.unwrap_or_default(), "requestId": key, "title": title});
+    if let Some(workspace) = workspace {
+        start["workspace"] = workspace;
+    }
+    let started = ask(call, "start_session", start)?;
     let id = started.as_str().ok_or_else(|| Fail::tool("orchestration_error", "This computer did not say which thread it started."))?;
-    call.shared.launched(&call.client.id, &key, id);
-    ask(call, "rename_session", json!({"id": id, "title": title}))?;
-    let run = match message {
-        Some(message) => {
-            ask(call, "send_prompt", json!({"id": id, "text": message, "key": key}))?;
-            Some(key)
-        }
-        None => None,
+    let answer = |working: bool, run: Option<&String>| json!({"threadId": id, "projectId": project, "status": if working { "running" } else { "idle" }, "runId": run});
+    // The same request again: the thread is there, and its message is not sent a second time. The message is known by
+    // its name, also after Agent restarted; a session's records are not here before the app is attached to it.
+    let sent = ask(call, "prompt_status", json!({"key": key}))?["state"].as_str().is_some_and(|state| !matches!(state, "unknown" | "started"));
+    let transcript = ask(call, "session_records", json!({"id": id, "saved": true}))?;
+    if sent || transcript["records"].as_array().into_iter().flatten().any(|record| record["event"]["type"] == "user") {
+        return Ok(answer(transcript["working"] == true, message.is_some().then_some(&key)));
+    }
+    // From here on the thread is there whatever happens next, and the same request goes on where this one stopped.
+    let there = |fail: Fail| match fail {
+        Fail::Tool { code, message } => Fail::Tool { code, message: format!("{message} The thread {id} was started and has no message yet.") },
+        other => other,
     };
-    Ok(json!({"threadId": id, "projectId": project, "status": if run.is_some() { "running" } else { "idle" }, "runId": run}))
+    if !setup.is_empty() {
+        set_up(call, id, &setup).map_err(there)?;
+    }
+    if let Some(message) = message {
+        ask(call, "send_prompt", json!({"id": id, "text": message, "key": key})).map_err(there)?;
+        return Ok(answer(true, Some(&key)));
+    }
+    Ok(answer(false, None))
 }
 
 fn thread_send_schema() -> Value {
@@ -1241,7 +1629,7 @@ fn thread_send_schema() -> Value {
         json!({
             "threadId": thread_property(),
             "message": {"type": "string", "maxLength": MAX_MESSAGE_CHARS, "description": "What to tell the agent."},
-            "mode": {"type": "string", "enum": ["auto", "queue", "steer"], "description": "auto: start a turn, or steer the one running. queue: after the turn that runs. steer: into the turn that runs."},
+            "mode": {"type": "string", "enum": ["auto", "queue", "steer"], "description": "auto: start a turn, or join the one running. queue: after the turn that runs. steer: into the turn that runs."},
             "clientRequestId": request_property(),
         }),
         &["threadId", "message"],
@@ -1250,24 +1638,144 @@ fn thread_send_schema() -> Value {
 
 /// Sends `text` to a session: a new turn, into the running one, or after it.
 fn deliver(call: &Call, id: &str, text: &str, attachments: Option<&[&str]>, mode: &str, key: String) -> Result<Value, Fail> {
-    let act = |action: &str| ask(call, "session_action", json!({"id": id, "action": action, "text": text}));
-    let (delivery, run) = match mode {
-        "queue" => (act("queue").map(|_| "queued")?, None),
-        "steer" => (act("steer").map(|_| "steered")?, None),
-        _ => {
-            let mut prompt = json!({"id": id, "text": text, "key": key});
-            if let Some(attachments) = attachments {
-                prompt["attachments"] = json!(attachments);
-            }
-            match rpc::gate(call.access, call.client, "send_prompt", prompt) {
-                Ok(_) => ("started", Some(key)),
-                // A turn runs: the message joins it, as it does when typed into the app.
-                Err(refused) if refused.status == 409 && refused.code == "busy" && attachments.is_none() => (act("steer").map(|_| "steered")?, None),
-                Err(refused) => return Err(refused.for_tool()),
-            }
-        }
+    let steer = || rpc::gate(call.access, call.client, "session_action", json!({"id": id, "action": "steer", "text": text, "key": key}));
+    let sent = |delivery: &str, status: &str, run: Option<&str>| Ok(json!({"threadId": id, "runId": run, "delivery": delivery, "status": status}));
+    // The queue is the computer's own: the message goes when the turn ends, whether or not anyone watches.
+    let queue = || {
+        let queued = ask(call, "queue_add", json!({"id": id, "message": key, "text": text}))?;
+        if queued["state"] == "queued" { sent("queued", "queued", Some(&key)) } else { sent("started", "running", Some(&key)) }
     };
-    Ok(json!({"threadId": id, "runId": run, "delivery": delivery, "status": "running"}))
+    match mode {
+        "queue" => return queue(),
+        "steer" => {
+            steer().map_err(rpc::Refused::for_tool)?;
+            return sent("steered", "running", None);
+        }
+        _ => {}
+    }
+    let mut prompt = json!({"id": id, "text": text, "key": key});
+    if let Some(attachments) = attachments {
+        prompt["attachments"] = json!(attachments);
+    }
+    match rpc::gate(call.access, call.client, "send_prompt", prompt) {
+        Ok(_) => sent("started", "running", Some(&key)),
+        // A turn runs: the message joins it, as it does when typed into the app. An agent that takes none while it
+        // works gets it after the turn.
+        Err(refused) if refused.status == 409 && refused.code == "busy" && attachments.is_none() => match steer() {
+            Ok(_) => sent("steered", "running", None),
+            Err(refused) if refused.status == 409 => queue(),
+            Err(refused) => Err(refused.for_tool()),
+        },
+        Err(refused) => Err(refused.for_tool()),
+    }
+}
+
+fn queue_schema() -> Value {
+    object(
+        json!({
+            "threadId": thread_property(),
+            "action": {"type": "string", "enum": ["list", "read", "edit", "cancel", "reorder", "promote_to_steer"]},
+            "queuedRunId": {"type": "string", "description": "The message: the runId agent_thread_send returned, or one the list names. For everything but list."},
+            "text": {"type": "string", "maxLength": MAX_MESSAGE_CHARS, "description": "For edit: the new text."},
+            "beforeRunId": {"type": "string", "description": "For reorder: the message it goes before. Without it, it goes last."},
+            "cursor": {"type": "integer", "minimum": 0, "description": "For list: nextCursor of the page before."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": PAGE_MAX, "description": "For list: messages in a page; 20 unless given."},
+        }),
+        &["threadId", "action"],
+    )
+}
+
+fn waiting(entry: &Value, chars: usize) -> Value {
+    let text = entry["text"].as_str().unwrap_or_default();
+    json!({"queuedRunId": entry["id"], "text": text.chars().take(chars).collect::<String>(), "truncated": text.chars().count() > chars, "held": entry["held"], "error": entry["error"]})
+}
+
+fn queue(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let (id, action) = (session(arguments, "threadId")?, text(arguments, "action")?);
+    let method = match action {
+        "list" | "read" => None,
+        "edit" => Some("queue_edit"),
+        "cancel" => Some("queue_cancel"),
+        "reorder" => Some("queue_move"),
+        "promote_to_steer" => Some("queue_send"),
+        _ => return Err(bad("`action` is list, read, edit, cancel, reorder or promote_to_steer.")),
+    };
+    let Some(method) = method else {
+        let entries = ask(call, "queue_list", json!({"id": id}))?.as_array().cloned().unwrap_or_default();
+        if action == "read" {
+            let wanted = text(arguments, "queuedRunId")?;
+            let entry = entries.iter().find(|entry| entry["id"] == json!(wanted)).ok_or_else(|| Fail::tool("conflict", "That message is no longer in this thread's queue."))?;
+            return Ok(waiting(entry, QUEUE_READ_CHARS));
+        }
+        let (limit, cursor) = (limit_of(arguments, READ_DEFAULT)?, opt_whole(arguments, "cursor")?.unwrap_or(0) as usize);
+        let page: Vec<Value> = entries.iter().skip(cursor).take(limit).map(|entry| waiting(entry, QUEUE_LIST_CHARS)).collect();
+        let next = (cursor + page.len() < entries.len()).then_some(cursor + page.len());
+        return Ok(json!({"items": page, "nextCursor": next}));
+    };
+    require(call.client, Scope::Operate)?;
+    needs(call, method)?;
+    let message = text(arguments, "queuedRunId")?;
+    let mut change = json!({"id": id, "message": message});
+    match action {
+        "edit" => change["text"] = json!(bounded(arguments, "text", MAX_MESSAGE_CHARS)?.ok_or_else(|| bad("`text` is the message's new text."))?),
+        "reorder" => change["before"] = json!(opt_text(arguments, "beforeRunId")?),
+        _ => {}
+    }
+    let answer = ask(call, method, change)?;
+    let status = match action {
+        "promote_to_steer" if answer["steered"] == true => "steered",
+        "promote_to_steer" => "sent",
+        _ => "done",
+    };
+    Ok(json!({"threadId": id, "queuedRunId": message, "action": action, "status": status}))
+}
+
+fn thread_transfer_schema() -> Value {
+    object(
+        json!({
+            "threadId": thread_property(),
+            "action": {"type": "string", "enum": ["fork", "status"]},
+            "turns": {"type": "integer", "minimum": 1, "description": "For fork: copy only this many turns from the start; all of them unless given."},
+            "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "For fork: the new thread's title."},
+        }),
+        &["threadId", "action"],
+    )
+}
+
+fn thread_transfer(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let (id, action) = (session(arguments, "threadId")?, text(arguments, "action")?);
+    match action {
+        "status" => {
+            let related = ask(call, "session_relations", json!({"id": id}))?;
+            let named = |thread: &Value, source: Value, target: Value| json!({"sourceThreadId": source, "targetThreadId": target, "kind": thread["kind"], "title": thread["title"], "archived": thread["archived"], "missing": thread["missing"]});
+            let mut transfers: Vec<Value> = Some(&related["context"]).filter(|from| from["id"].is_string()).map(|from| named(from, from["id"].clone(), json!(id))).into_iter().collect();
+            for list in ["forks", "side_chats"] {
+                transfers.extend(related[list].as_array().into_iter().flatten().filter(|thread| thread["id"].is_string()).map(|thread| named(thread, json!(id), thread["id"].clone())));
+            }
+            Ok(json!({"transfers": transfers}))
+        }
+        "fork" => {
+            require(call.client, Scope::Operate)?;
+            needs(call, "fork_session")?;
+            let turns = match opt_whole(arguments, "turns")? {
+                Some(turns) => Some(u32::try_from(turns).ok().filter(|turns| *turns > 0).ok_or_else(|| bad("`turns` is 1 or more."))?),
+                None => None,
+            };
+            let fork = ask(call, "fork_session", json!({"id": id, "turns": turns, "title": bounded(arguments, "title", MAX_TITLE_CHARS)?}))?;
+            Ok(json!({"sourceThreadId": id, "targetThreadId": fork["id"], "title": fork["title"], "turns": fork["turns"], "worktreePath": fork["worktree"], "note": fork["note"], "status": "idle"}))
+        }
+        _ => Err(bad("`action` is fork or status.")),
+    }
+}
+
+fn force_stop_schema() -> Value {
+    object(json!({"threadId": thread_property(), "runId": {"type": "string", "maxLength": 128, "description": "The turn to stop, as a call without it names the one that runs."}}), &["threadId"])
+}
+
+fn force_stop(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let (id, run) = (session(arguments, "threadId")?, bounded(arguments, "runId", 128)?);
+    let stopped = ask(call, "force_stop", json!({"id": id, "turn": run}))?;
+    Ok(json!({"threadId": id, "runId": stopped["turn"], "status": if run.is_some() { "stopped" } else { "running" }}))
 }
 
 fn thread_send(call: &Call, arguments: &Args) -> Result<Value, Fail> {
@@ -1376,38 +1884,76 @@ fn send_attachments(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     deliver(call, id, message, Some(&paths), "auto", key)
 }
 
+fn attachment_discard_schema() -> Value {
+    object(json!({"attachment": {"type": "string", "description": "The path the upload answered with."}}), &["attachment"])
+}
+
+fn attachment_discard(call: &Call, arguments: &Args) -> Result<Value, Fail> {
+    let path = bounded(arguments, "attachment", 4096)?.ok_or_else(|| bad("`attachment` is required."))?;
+    ask(call, "discard_attachment", json!({"path": path}))?;
+    Ok(json!({"attachment": path, "status": "discarded"}))
+}
+
 fn project_create_schema() -> Value {
-    object(json!({"workspaceRoot": {"type": "string", "description": "The folder on this computer, as a full path."}}), &["workspaceRoot"])
+    object(
+        json!({
+            "workspaceRoot": {"type": "string", "description": "The folder on this computer, as a full path. Without it a new one is made from the title."},
+            "createWorkspaceRootIfMissing": {"type": "boolean", "description": "Make workspaceRoot when it is not there."},
+            "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "The project's title; the folder's name unless given."},
+        }),
+        &[],
+    )
 }
 
 fn project_create(call: &Call, arguments: &Args) -> Result<Value, Fail> {
-    let root = bounded(arguments, "workspaceRoot", 4096)?.ok_or_else(|| bad("`workspaceRoot` is required."))?;
-    let added = ask(call, "add_project", json!({"path": root}))?;
-    Ok(json!({"projectId": added.as_str().unwrap_or(root), "workspaceRoot": added.as_str().unwrap_or(root)}))
+    let title = bounded(arguments, "title", MAX_TITLE_CHARS)?.map(str::trim);
+    let create = opt_bool(arguments, "createWorkspaceRootIfMissing")? == Some(true);
+    let Some(root) = bounded(arguments, "workspaceRoot", 4096)? else {
+        let title = title.ok_or_else(|| bad("Give `workspaceRoot` for a folder that is there, or `title` for a new one."))?;
+        let made = ask(call, "create_project", json!({"title": title}))?;
+        return Ok(json!({"projectId": made["path"], "workspaceRoot": made["path"], "created": true, "commitError": made["commit_error"]}));
+    };
+    let added = ask(call, "add_project", json!({"path": root, "create": create, "title": title}))?;
+    Ok(json!({"projectId": added["path"], "workspaceRoot": added["path"], "created": added["created"]}))
 }
 
 fn project_update_schema() -> Value {
-    object(json!({"projectId": project_property(), "pinned": {"type": "boolean"}, "hidden": {"type": "boolean"}}), &["projectId"])
+    object(
+        json!({"projectId": project_property(), "title": {"type": "string", "maxLength": MAX_TITLE_CHARS, "description": "The new title. The folder keeps its name."}, "pinned": {"type": "boolean"}, "hidden": {"type": "boolean"}}),
+        &["projectId"],
+    )
 }
 
 fn project_update(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let id = text(arguments, "projectId")?;
     let mut change = json!({"path": id});
+    if let Some(title) = bounded(arguments, "title", MAX_TITLE_CHARS)? {
+        change["title"] = json!(title.trim());
+    }
     for key in ["pinned", "hidden"] {
         if let Some(value) = opt_bool(arguments, key)? {
             change[key] = json!(value);
         }
     }
     if change.as_object().is_some_and(|fields| fields.len() == 1) {
-        return Err(bad("Say what to change: `pinned` or `hidden`."));
+        return Err(bad("Say what to change: `title`, `pinned` or `hidden`."));
     }
-    ask(call, "set_project", change)?;
+    rpc::gate(call.access, call.client, "set_project", change).map_err(project_refused)?;
     Ok(json!({"projectId": id, "status": "done"}))
 }
 
+/// A refusal about a project: the gate's 404 is about its id, not about a thread's.
+fn project_refused(refused: rpc::Refused) -> Fail {
+    if refused.status == 404 && refused.code == "not_found" { no_project() } else { refused.for_tool() }
+}
+
+fn project_delete_schema() -> Value {
+    object(json!({"projectId": project_property(), "force": {"type": "boolean", "description": "Also when it has threads. They stay."}}), &["projectId"])
+}
+
 fn project_delete(call: &Call, arguments: &Args) -> Result<Value, Fail> {
-    let id = text(arguments, "projectId")?;
-    ask(call, "remove_project", json!({"path": id}))?;
+    let (id, force) = (text(arguments, "projectId")?, opt_bool(arguments, "force")? == Some(true));
+    rpc::gate(call.access, call.client, "remove_project", json!({"path": id, "force": force})).map_err(project_refused)?;
     Ok(json!({"projectId": id, "status": "removed"}))
 }
 
@@ -1422,7 +1968,7 @@ fn project_clone(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let (remote, destination) =
         (bounded(arguments, "remoteUrl", 2048)?.ok_or_else(|| bad("`remoteUrl` is required."))?, bounded(arguments, "destination", 4096)?.ok_or_else(|| bad("`destination` is required."))?);
     let started = ask(call, "project_clone_start", json!({"remote_url": remote, "destination": destination}))?;
-    Ok(json!({"destination": destination, "status": "started", "clone": started}))
+    Ok(json!({"projectId": started["path"], "workspaceRoot": started["path"], "clone": clone_state(&started)}))
 }
 
 fn widget_list(call: &Call, _: &Args) -> Result<Value, Fail> {
@@ -1469,7 +2015,7 @@ fn search(call: &Call, query: &str) -> Result<Value, Fail> {
         return Err(bad(format!("`query` holds up to {SEARCH_QUERY_CHARS} characters.")));
     }
     let asked = words(query);
-    let mut candidates: Vec<(Shown, &str)> = TOOLS.iter().filter(|tool| call.client.allows(tool.scope) && offered(call.access, tool)).map(|tool| (Shown::of(tool), tool.words)).collect();
+    let mut candidates: Vec<(Shown, &str)> = TOOLS.iter().filter(|tool| given_to(call.access, call.client, tool)).map(|tool| (Shown::of(tool), tool.words)).collect();
     if call.client.allows(FEEDBACK_SCOPE) {
         candidates.extend(feedback_shown(call.access).map(|shown| (shown, "feedback report bug problem")));
     }
@@ -1546,26 +2092,43 @@ mod tests {
                 "agents_on_path",
                 "answer",
                 "cancel_turn",
+                "create_project",
+                "discard_attachment",
                 "file_sessions",
+                "force_stop",
+                "fork_session",
+                "preferences_read",
+                "preferences_set",
                 "project_clone_start",
+                "project_clones",
                 "projects",
                 "prompt_status",
+                "queue_add",
+                "queue_cancel",
+                "queue_edit",
+                "queue_list",
+                "queue_move",
+                "queue_send",
                 "remove_project",
                 "rename_session",
                 "search_sessions",
                 "send_prompt",
                 "session_action",
                 "session_records",
+                "session_relations",
                 "set_option",
                 "set_project",
                 "set_unread",
                 "sidebar",
                 "start_session",
+                "switch_agent",
                 "theme_read",
                 "theme_set",
+                "warm_session",
                 "widget_delete",
                 "widget_set",
                 "widgets_list",
+                "worktrees",
             ]
         );
         // Negative: nothing here approves an action, changes a permission mode's owner, reads a file or runs a command.
@@ -1576,14 +2139,16 @@ mod tests {
 
     #[test]
     fn a_key_made_of_a_request_id_is_the_same_each_time_and_fits_the_gate() {
-        let key = key_of("launch-2026-12-20/1 with spaces and żółć", &["launch"]);
-        assert_eq!(key, key_of("launch-2026-12-20/1 with spaces and żółć", &["launch"]));
+        let (app, other) = (Client { id: "client-1".into(), ..Client::default() }, Client { id: "client-2".into(), ..Client::default() });
+        let key = key_of(&app, "launch-2026-12-20/1 with spaces and żółć", &["launch"]);
+        assert_eq!(key, key_of(&app, "launch-2026-12-20/1 with spaces and żółć", &["launch"]));
         assert!(key.len() == 44 && key.starts_with("mcp-") && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
         // Negative: another request, another kind of request, and the same id for another thread are other keys.
-        assert_ne!(key, key_of("launch-2026-12-20/2", &["launch"]));
-        assert_ne!(key_of("a", &["launch"]), key_of("a", &["send", "s1"]));
-        assert_ne!(key_of("a", &["send", "s1"]), key_of("a", &["send", "s2"]));
-        assert_ne!(key_of("a\0send", &["s1"]), key_of("a", &["send", "s1x"]));
+        assert_ne!(key, key_of(&app, "launch-2026-12-20/2", &["launch"]));
+        assert_ne!(key_of(&app, "a", &["launch"]), key_of(&app, "a", &["send", "s1"]));
+        assert_ne!(key_of(&app, "a", &["send", "s1"]), key_of(&other, "a", &["send", "s1"]), "another client's");
+        assert_ne!(key_of(&app, "a", &["send", "s1"]), key_of(&app, "a", &["send", "s2"]));
+        assert_ne!(key_of(&app, "a\0send", &["s1"]), key_of(&app, "a", &["send", "s1x"]));
     }
 
     #[test]

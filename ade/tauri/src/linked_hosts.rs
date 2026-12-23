@@ -13,7 +13,7 @@
 //! An agent of this computer gets the link tools through `ade --linked-hosts-mcp` (`mcp.rs`), with a token for its
 //! own session; a session a link started gets none, so links do not chain.
 
-mod access;
+pub(crate) mod access;
 pub(crate) mod acp_bridge;
 mod address;
 mod batch;
