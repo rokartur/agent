@@ -2,7 +2,9 @@
 // (packages/shared/src/preview.ts), so both address bars read the same text the same way; ADE adds files on this
 // computer, which the preview server in ade/tauri/src/local_page.rs shows.
 
-/** A web page, or a file on this computer: an absolute path, `~/` for the home folder, or a `file:` URL. */
+import { isWindowsDrivePath } from "./project-sources-model";
+
+/** A web page, or a file on this computer: an absolute path (`/…` or `C:\…`), `~/` for the home folder, or a `file:` URL. */
 export type Address = { kind: "web"; url: string } | { kind: "file"; path: string };
 
 export type SearchEngine = "duckduckgo" | "google" | "bing" | "brave" | "kagi" | "ecosia" | "custom";
@@ -132,7 +134,7 @@ export function normalizeWebUrl(raw: string): string {
 }
 
 function fileAddress(trimmed: string, inputLength: number): Address | undefined {
-  if (trimmed.startsWith("~/") || (trimmed.startsWith("/") && !trimmed.startsWith("//")))
+  if (/^~[/\\]/.test(trimmed) || isWindowsDrivePath(trimmed) || (trimmed.startsWith("/") && !trimmed.startsWith("//")))
     return { kind: "file", path: trimmed };
   if (protocolOf(trimmed) !== "file:") return undefined;
   let url: URL;
@@ -150,7 +152,8 @@ function fileAddress(trimmed: string, inputLength: number): Address | undefined 
   } catch {
     throw new AddressError("parse", inputLength, "file:");
   }
-  return { kind: "file", path };
+  // `file:///C:/site/a.html` names `C:/site/a.html`.
+  return { kind: "file", path: isWindowsDrivePath(path.slice(1)) ? path.slice(1) : path };
 }
 
 /** What the address bar opens for `input`: a page, a file, or a search with `template`. */
@@ -200,5 +203,8 @@ export function resolveAddress(input: string, template: string = DEFAULT_TEMPLAT
 /** The address bar's text for an address: a file by its `file:` URL. */
 export function shownAddress(address: Address): string {
   if (address.kind === "web") return address.url;
-  return `file://${address.path.split("/").map(encodeURIComponent).join("/")}`;
+  const { path } = address;
+  const encoded = (names: string[]) => names.map(encodeURIComponent).join("/");
+  if (!isWindowsDrivePath(path)) return `file://${encoded(path.split("/"))}`;
+  return `file:///${path.slice(0, 2)}${encoded(path.slice(2).split(/[/\\]/))}`;
 }

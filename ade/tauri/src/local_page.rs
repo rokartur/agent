@@ -5,7 +5,7 @@
 mod app_document;
 mod server;
 
-use std::path::PathBuf;
+use std::path::{PathBuf, is_separator};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -87,9 +87,9 @@ impl LocalPages {
 /// The folder to serve and the file's name in it.
 fn local_file(path: &str) -> Result<(PathBuf, String), String> {
     let expanded = match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+        Some(rest) if rest.is_empty() || rest.starts_with(is_separator) => {
             let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Open the file by its full path.")?;
-            home.join(rest.trim_start_matches('/'))
+            home.join(rest.trim_start_matches(is_separator))
         }
         _ => PathBuf::from(path),
     };
