@@ -409,7 +409,7 @@ fn timeline(rows: &Value, width: usize) -> Result<Vec<Line>, String> {
 /// Appends `glyph`, into the last span when it has the same style.
 fn push_glyph(line: &mut Line, glyph: char, style: Style) {
     match line.last_mut() {
-        Some(last) if last.style == style => last.text.push(glyph),
+        Some(last) if last.style == style => last.text.push_str(&span(glyph.to_string(), style).text),
         _ => line.push(span(glyph.to_string(), style)),
     }
 }

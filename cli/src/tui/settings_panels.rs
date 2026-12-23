@@ -604,7 +604,7 @@ impl App {
         let mut options: Vec<String> = Vec::new();
         loop {
             let line = self.value_line(&candidate, row);
-            let option = line[0].text.trim_end_matches(" ›").to_string();
+            let option = without_arrow(&line[0].text);
             if option.eq_ignore_ascii_case(wanted) {
                 self.update_settings(|s| *s = candidate);
                 return self.system("config", format!("{} set to {option}", row.name()));
@@ -1355,6 +1355,11 @@ pub(super) fn choices(options: impl IntoIterator<Item = String>, current: &str) 
 
 fn choice(value: impl std::fmt::Display) -> Line {
     vec![span(format!("{value} ›"), MUTED)]
+}
+
+/// The value `choice` drew, also where `glyphs: ascii` turned its arrow into ">".
+pub(super) fn without_arrow(text: &str) -> String {
+    text.trim_end_matches([' ', '›', '>']).to_string()
 }
 
 fn on_off(on: bool) -> Line {

@@ -29,7 +29,7 @@ pub struct ThumbnailAsset {
 /// The image attached under the tag that `row` shows after its `⎿`, where hidden characters in a file name are codes.
 pub fn attached_in<'a>(images: &'a HashMap<String, ThumbnailAsset>, row: &super::render::Line) -> Option<(&'a String, &'a ThumbnailAsset)> {
     let row: String = row.iter().map(|s| s.text.as_str()).collect();
-    let shown = row.trim().strip_prefix("⎿ ")?;
+    let shown = row.trim().strip_prefix(super::render::span("⎿ ", super::render::PLAIN).text.as_str())?;
     images.iter().find(|(tag, _)| super::render::span(tag.as_str(), super::render::PLAIN).text == shown)
 }
 

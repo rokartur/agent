@@ -69,18 +69,18 @@ pub fn to_ascii_glyphs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
-            '•' | '⏺' | '●' | '○' | '◌' | '◎' | '◉' | '◦' | '◐' | '◜'..='◟' | '■' | '◆' | '◇' | '◈' | '∴' | '✢'..='✽' | '⬛' => out.push('*'),
+            '•' | '⏺' | '●' | '○' | '◌' | '◎' | '◉' | '◦' | '◐' | '◜'..='◟' | '■' | '◆' | '◇' | '◈' | '⋄' | '★' | '∴' | '✢'..='✽' | '⬛' => out.push('*'),
             '✓' | '✔' => out.push('v'),
-            '✗' | '✘' | '✕' => out.push('x'),
-            '❯' | '▸' | '▶' | '⏵' => out.push('>'),
+            '✗' | '✘' | '✕' | '×' => out.push('x'),
+            '❯' | '›' | '▸' | '▶' | '⏵' => out.push('>'),
             '└' => out.push_str("\\-"),
             '├' => out.push_str("|-"),
             '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '┘' | '┤' | '┬' | '┴' | '┼' => out.push('+'),
             '⎿' => out.push('\\'),
             '│' | '┃' | '╵' | '╷' | '▏' | '▎' | '▍' | '▌' | '▋' | '▊' | '▉' => out.push('|'),
-            '─' | '━' | '═' => out.push('-'),
+            '─' | '━' | '═' | '–' | '—' | '−' => out.push('-'),
             '…' => out.push_str("..."),
-            '↑' | '▲' => out.push('^'),
+            '↑' | '↗' | '▲' => out.push('^'),
             '↓' | '▾' | '⬇' => out.push('v'),
             '⏸' => out.push('='),
             '⌕' => out.push('?'),
@@ -88,6 +88,8 @@ pub fn to_ascii_glyphs(text: &str) -> String {
             '→' => out.push_str("->"),
             '←' => out.push_str("<-"),
             '·' => out.push('.'),
+            '’' => out.push('\''),
+            '\u{a0}' => out.push(' '),
             '▁'..='▇' | '░' | '▒' | '▓' | '█' => out.push('#'),
             '\u{2800}'..='\u{28FF}' => out.push('*'),
             _ => out.push(ch),
@@ -376,6 +378,12 @@ fn push_span(line: &mut Line, piece: Span) {
     }
 }
 
+/// "…" as this frame draws it, or dots when it does not fit `max` columns.
+fn cut_mark(max: usize) -> String {
+    let mark = span("…", PLAIN).text;
+    if drawn_width(&mark) <= max { mark } else { ".".repeat(max) }
+}
+
 /// Cuts a line to `max` columns, ending with "…" when it had to cut.
 pub fn truncate(line: &Line, max: usize) -> Line {
     if max == 0 {
@@ -384,15 +392,17 @@ pub fn truncate(line: &Line, max: usize) -> Line {
     if line_width(line) <= max {
         return line.clone();
     }
+    let mark = cut_mark(max);
+    let room = max - drawn_width(&mark);
     let mut out = Vec::new();
     let mut used = 0;
     for s in line {
         let mut text = String::new();
         for part in unbroken(&s.text, max) {
             let w = drawn_width(part);
-            if used + w + 1 > max {
+            if used + w > room {
                 out.push(Span { text, ..s.clone() });
-                out.push(Span { text: "…".into(), ..s.clone() });
+                out.push(Span { text: mark, ..s.clone() });
                 return out;
             }
             used += w;

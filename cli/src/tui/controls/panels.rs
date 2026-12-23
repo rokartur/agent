@@ -120,7 +120,7 @@ impl App {
     }
 
     fn config_label(&self, row: Setting) -> String {
-        lines_text(&[self.setting_value(row)]).trim_end_matches(" ›").to_string()
+        without_arrow(&lines_text(&[self.setting_value(row)]))
     }
 
     pub(super) fn window_setting_error(&self, before: usize) -> Result<(), String> {
