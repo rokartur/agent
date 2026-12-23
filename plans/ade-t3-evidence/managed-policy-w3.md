@@ -36,7 +36,7 @@ Przypadki brzegowe wiersza, na tej samej paczce:
 
 Wiersz: HOST-08
 Data: 2026-12-23
-Rewizja: commit `aa7371b0` na bazie `32d7a042`.
+Rewizja: commit `aa7371b0` na bazie `32d7a042`, przygotowanie testów Windows w `4ac73cad`.
 Test: „HOST-08: a managed computer lists, adds, checks and sets up no WSL distribution” w `managed-policy.e2e.ts`, „HOST-08: a WSL distribution is listed, checked and set up by scripts that run inside it” w `environments.e2e.ts`, `environments::wsl::tests` w `ade-tauri`.
 Wynik: odmowa polityki przeszła na macOS. Lista dystrybucji i skrypty w środku czekają na `windows-latest`.
 
@@ -49,4 +49,6 @@ Każda polityka zarządzana wyłącza WSL, tak jak w T3 Code (`apps/desktop/src/
 - `environments.json` zostaje bez zmian;
 - w oknie „Add environment” na macOS nie ma karty WSL. Na Windows karta ma pokazać ten sam komunikat i pustą listę.
 
-Czego macOS nie pokaże i co sprawdzi `windows-latest`: prawdziwe `wsl.exe` z dystrybucją z `ADE_TEST_WSL` (`tauri.yml` importuje ją jako WSL 1), jej listę także przy ustawionym `WSL_UTF8`, sprawdzenie i instalację przez skrypty działające w środku oraz komunikat polityki w karcie WSL. Projekt z WSL otwiera „Open WSL folder”, test w `folder-chooser.e2e.ts`. Agent w dystrybucji jest w teście skryptem zastępczym.
+Czego macOS nie pokaże i co sprawdzi `windows-latest`: prawdziwe `wsl.exe` z dystrybucją z `ADE_TEST_WSL` (`tauri.yml` importuje ją jako WSL 1, a drugą, z `ADE_TEST_WSL2`, próbuje jako WSL 2), jej listę także przy ustawionym `WSL_UTF8`, sprawdzenie i instalację przez skrypty działające w środku oraz komunikat polityki w karcie WSL. Projekt z WSL otwiera „Open WSL folder”, test w `folder-chooser.e2e.ts`. Agent w dystrybucji jest w teście skryptem zastępczym.
+
+Okno pozwala dodać przyciskiem „Add and check” tylko dystrybucję WSL 2. Ten przycisk sprawdza osobny test „HOST-08: a WSL 2 distribution is added by its button, checked and set up”. Jeśli komputer GitHub nie uruchomi maszyny wirtualnej, test jest pominięty, a przebieg pokazuje ostrzeżenie „No WSL 2 distribution”. Bez pierwszej dystrybucji ostrzeżenie „No WSL distribution” wymienia HOST-08. Oba testy wymagają sprawdzenia w dzienniku, że nie zostały pominięte.

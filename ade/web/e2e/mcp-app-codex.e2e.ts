@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
 
@@ -74,20 +74,25 @@ if(method==="mcpServer/resource/read")return answer({contents:[params.uri==="ui:
  :{uri:params.uri,mimeType:"text/plain",text:"the data"}]});
 if(method==="turn/start"){
  const turnId="t"+(++turn);
+ // The last block is the message; one before it may hold the conversation so far.
+ const said=params.input.at(-1).text;
  answer({turn:{id:turnId,status:"inProgress"}});
- if(JSON.stringify(params.input).includes("Show it")){
+ if(said==="Show it"){
   const item={type:"mcpToolCall",id:"c1",server:"demo",tool:"show",arguments:{q:1},status:"inProgress",mcpAppResourceUri:"ui://demo/app",mcpAppUi:{resourceUri:"ui://demo/app",preferredModelDisplayMode:"inline"}};
   send({method:"item/started",params:{threadId,turnId,item}});
   send({method:"item/completed",params:{threadId,turnId,item:{...item,status:"completed",error:null,result:{content:[{type:"text",text:"Sunny"}],structuredContent:{degrees:3}}}}});
  }
+ if(said==="Hold it")return;
  return send({method:"turn/completed",params:{threadId,turn:{id:turnId,status:"completed"}}});
 }
 answer({});
+if(method==="turn/interrupt")send({method:"turn/completed",params:{threadId,turn:{id:params.turnId,status:"interrupted"}}});
 });`;
 
 test("CHAT-76: a Codex server's app is read whole, works with its server and asks before it changes or saves", async ({
   launch,
 }) => {
+  test.setTimeout(120_000);
   const home = newHome();
   const bin = join(home, "bin");
   const [program, log, html] = ["driver.cjs", "calls.jsonl", "app.html"].map((name) => join(home, name));
@@ -253,17 +258,78 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
     expect(JSON.stringify(restarted.input)).toContain("And now?");
     expect(restarted.additionalContext).toEqual({ mcp_app_c1: { kind: "untrusted", value: "Row 2 is picked" } });
 
+    // /clear waits for an idle thread: not during a turn, over a queued message or with an attachment.
+    const chat = page.getByTestId("chat");
+    const stop = chat.getByRole("button", { name: "Stop", exact: true });
+    const refusal = chat.getByText("Use /clear in an idle, non-private Codex thread", { exact: false });
+    const refused = async () => {
+      await input.fill("/clear");
+      await input.press("Enter");
+      await expect(refusal).toBeVisible();
+      await expect(input).toHaveValue(/^\/clear\s*$/);
+    };
+    await expect(stop).toHaveCount(0);
+    await send("Hold it");
+    await expect(stop).toBeVisible();
+    await refused();
+    await input.fill("Later");
+    await input.press("Enter");
+    await expect(chat.getByRole("list", { name: "Queued messages" })).toHaveText(/Later/);
+    await expect(refusal).toHaveCount(0);
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await refused();
+    await chat.getByRole("button", { name: "Remove from queue" }).click();
+    await input.fill("");
+    await chat
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("content") });
+    const file = chat.locator('[data-slot="attachment"][data-state="done"]');
+    await expect(file).toHaveCount(1);
+    await refused();
+    await chat.getByRole("button", { name: "Remove notes.md" }).click();
+    await expect(file).toHaveCount(0);
+    expect(calls("thread/start")).toHaveLength(started + 1);
+
     // /clear keeps the thread on the page and starts the agent anew, without the conversation and without the note.
-    await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
     await input.fill("/clear");
     await input.press("Enter");
     await expect(page.getByText("New session", { exact: true }).last()).toBeVisible();
     await expect.poll(() => calls("thread/start").length).toBe(started + 2);
     await expect(page.getByText("After another agent", { exact: true })).toBeVisible();
-    await expect(input).toHaveText("");
+    await expect(input).toHaveValue("");
     const cleared = await send("Something new");
     expect(cleared.additionalContext).toBeUndefined();
     expect(cleared.input).toEqual([expect.objectContaining({ text: "Something new" })]);
+
+    // The app above the line is still on the page, but nothing it says reaches the new agent.
+    await expect(async () => {
+      if ((await page.locator('iframe[title="demo app"]').count()) === 0) {
+        await chat.hover({ timeout: 2_000 });
+        await page.mouse.wheel(0, -2_000);
+      }
+      // A frame out of view draws nothing, and a real click waits for its button to stand still.
+      await inside.locator("#note").dispatchEvent("click", {}, { timeout: 2_000 });
+      await expect(inside.locator("#state")).toContainText("started anew", { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await expect(stop).toHaveCount(0);
+    expect((await send("Still new")).additionalContext).toBeUndefined();
+    await expect(stop).toHaveCount(0);
+
+    // A fork from the last reply above the line goes on with that conversation and what its app said.
+    const events = readSession(home, "sample").map((record) => record.event as { type: string; fresh?: boolean });
+    const above = events.slice(
+      0,
+      events.findIndex((event) => event.fresh),
+    );
+    const turns = above.filter((event) => event.type === "user").length;
+    const request = { source: "sample", id: "above", turns, expected: "Hold it", summary: false };
+    await invoke(page, "branch_fork", { request });
+    await invoke(page, "send_prompt", { id: "above", text: "Go on", attachments: [] });
+    const forked = calls("turn/start").at(-1)!;
+    expect(JSON.stringify(forked.input)).toContain("And now?");
+    expect(JSON.stringify(forked.input)).not.toContain("Something new");
+    expect(forked.additionalContext).toEqual(kept.additionalContext);
   } finally {
     await app.quit();
   }
@@ -299,6 +365,7 @@ type Request = { input: { type: string }[]; tools?: { type: string; name?: strin
 
 /** A model that calls the server's `show` once, then answers with text. */
 const model = async () => {
+  let called = false;
   const requests: Request[] = [];
   const server = createServer((request, response) => {
     let body = "";
@@ -310,7 +377,6 @@ const model = async () => {
       requests.push(asked);
       const space = asked.tools?.find((tool) => tool.tools?.some(({ name }) => name === "show"));
       const plain = asked.tools?.find((tool) => tool.name?.endsWith("__show"));
-      const called = asked.input.some((item) => item.type === "function_call_output");
       const item =
         !called && (space || plain)
           ? {
@@ -322,6 +388,7 @@ const model = async () => {
               namespace: space?.name,
             }
           : { type: "message", id: "m1", role: "assistant", content: [{ type: "output_text", text: "Done." }] };
+      if (item.type === "function_call") called = true;
       const usage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 };
       response.writeHead(200, { "content-type": "text/event-stream" });
       for (const event of [
@@ -426,6 +493,11 @@ args = ${JSON.stringify([server, log, html])}
     const cleared = await heard("Something new");
     expect(cleared).not.toContain("Row 2 is picked");
     expect(cleared).not.toContain("And now?");
+    await expect(async () => {
+      await inside.locator("#note").dispatchEvent("click", {}, { timeout: 2_000 });
+      await expect(state).toContainText("started anew", { timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    expect(await heard("Still new")).not.toContain("Row 2 is picked");
   } finally {
     await app.quit();
     fake.close();
