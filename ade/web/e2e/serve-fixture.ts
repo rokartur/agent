@@ -8,7 +8,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
@@ -360,6 +360,7 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
   let removeRelay: (() => Promise<void>) | undefined;
   const clients: ReturnType<typeof socketClient>[] = [];
   const serveDir = join(home, ".agents", "serve");
+  // Listed, not looked up: on Windows Node cannot stat a socket file, so `existsSync` is false and `rmSync` fails.
   const sockets = () => (existsSync(serveDir) ? readdirSync(serveDir).filter((file) => /^\d+\.sock$/.test(file)) : []);
   const connect = (path: string, hello: object) => {
     const client = socketClient(bridge, path, hello, env);
@@ -457,7 +458,7 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
           removeRelay = async () => {
             relay.kill();
             await closed;
-            rmSync(path, { force: true });
+            if (sockets().includes(file)) unlinkSync(path);
             renameSync(target, path);
             direct = path;
           };
@@ -472,7 +473,7 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
             else if (event.heartbeat) heartbeats++;
             else greetings.push(event);
           });
-          await expect.poll(() => existsSync(path), { message: "window relay listening" }).toBe(true);
+          await expect.poll(sockets, { message: "window relay listening" }).toContain(file);
           return {
             greetings,
             answers: () => answers,
