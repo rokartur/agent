@@ -1,10 +1,12 @@
-use super::render::{CURSOR, Line, PLAIN, Style, select, span, split_link, width as display_width};
+use super::hidden::steps;
+use super::render::{CURSOR, Line, PLAIN, Style, drawn_width, select, span, split_link, width as display_width};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 const PROMPT: Style = Style::rgb(0x58a6ff).bold();
 const SHELL_PROMPT: Style = Style::rgb(0xff5fb4).bold();
+/// Zero-width non-joiner and joiner.
+const JOINERS: [char; 2] = ['\u{200C}', '\u{200D}'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum VimMode {
@@ -601,19 +603,33 @@ impl Editor {
         }
     }
 
-    /// Chars from the cursor back over one `[Image #n]` or paste tag ending there, else over one grapheme.
+    /// Chars from the cursor back over one `[Image #n]` or paste tag ending there, else over one step.
     fn step_back(&self) -> usize {
         let before = &self.lines[self.row][..self.byte_at(self.col)];
         let tag = before.strip_suffix(']').and_then(|rest| rest.rfind('[')).map(|at| &before[at..]);
         match tag {
             Some(tag) if !self.document && is_tag(tag) => tag.chars().count(),
-            _ => before.graphemes(true).next_back().map_or(1, |grapheme| grapheme.chars().count()),
+            _ => self.step_at(self.col - 1).0,
         }
     }
 
-    /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else over one grapheme.
+    /// Chars from the cursor forward over one `[Image #n]` or paste tag starting there, else over one step.
     fn step_forward(&self) -> usize {
-        self.tag_ahead().unwrap_or_else(|| self.lines[self.row][self.byte_at(self.col)..].graphemes(true).next().map_or(1, |grapheme| grapheme.chars().count()))
+        self.tag_ahead().unwrap_or_else(|| self.step_at(self.col).1)
+    }
+
+    /// Chars from the cursor back to the start of the step that holds the char at `col`, and on to its end. The whole
+    /// line is cut into steps: a joiner cut off from the letter it joins would count as a hidden character.
+    fn step_at(&self, col: usize) -> (usize, usize) {
+        let mut start = 0;
+        for (step, _) in steps(&self.lines[self.row]) {
+            let end = start + step.chars().count();
+            if col < end {
+                return (self.col - start, end.saturating_sub(self.col));
+            }
+            start = end;
+        }
+        (1, 1)
     }
 
     /// Chars of the `[Image #n]` or paste tag starting at the cursor.
@@ -839,19 +855,25 @@ impl Editor {
             && let Some(first_line) = lines.first_mut()
         {
             let room = width.saturating_sub(display_width(first)).max(1);
-            let mut shown = String::new();
+            // Each code in a span of its own: next to other text than in the whole suggestion a joiner could pass for a joining one.
+            let mut shown: Vec<(String, bool)> = Vec::new();
             let mut used = 0;
-            for ch in ghost.chars() {
-                let w = super::render::char_width(ch);
+            for (step, hidden) in steps(ghost) {
+                let w = step_width(step, hidden);
                 if used + w > room {
+                    // As in `wrap`: without its next letter a joiner would show as a code.
+                    if let Some((text, false)) = shown.last_mut() {
+                        text.truncate(text.trim_end_matches(JOINERS).len());
+                    }
                     break;
                 }
                 used += w;
-                shown.push(ch);
+                match shown.last_mut() {
+                    Some((text, false)) if !hidden => text.push_str(step),
+                    _ => shown.push((step.into(), hidden)),
+                }
             }
-            if !shown.is_empty() {
-                first_line.push(span(shown, super::render::DIM));
-            }
+            first_line.extend(shown.into_iter().filter(|(text, _)| !text.is_empty()).map(|(text, _)| span(text, super::render::DIM)));
         }
         if let Some(tag_length) = self.tag_ahead() {
             let tag_end = self.col + tag_length;
@@ -889,12 +911,15 @@ impl Editor {
             // Byte length, spot count and width of `current` right after its last space.
             let mut after_space: Option<(usize, usize, usize)> = None;
             let mut col = 0;
-            // By grapheme: an emoji of several code points, like 👨‍👩‍👧, is one glyph two columns wide.
-            for grapheme in line.graphemes(true) {
-                let w = display_width(grapheme);
-                if used + w > room {
+            // An emoji of several code points, like 👨‍👩‍👧, is one step two columns wide.
+            let mut ahead = steps(line).into_iter().peekable();
+            while let Some((step, hidden)) = ahead.next() {
+                let w = step_width(step, hidden);
+                // A joiner goes to the next row with the letter it joins: alone at the end of this one it would show as a code.
+                let joined = if !hidden && used > 0 && step.ends_with(JOINERS) { ahead.peek().map_or(0, |&(next, hidden)| step_width(next, hidden)) } else { 0 };
+                if used + w + joined > room {
                     match after_space.take() {
-                        Some((bytes, spot_count, width)) if grapheme != " " => {
+                        Some((bytes, spot_count, width)) if step != " " => {
                             let word = current.split_off(bytes);
                             rows.push((line_index, std::mem::replace(&mut current, word)));
                             used -= width;
@@ -910,7 +935,7 @@ impl Editor {
                     }
                 }
                 let first = col;
-                for _ in grapheme.chars() {
+                for _ in step.chars() {
                     spots.push(Spot { line: line_index, col, x: prefix + used, row: rows.len() });
                     col += 1;
                 }
@@ -918,9 +943,9 @@ impl Editor {
                 if shell && line_index == 0 && first == 0 {
                     continue;
                 }
-                current.push_str(grapheme);
+                current.push_str(step);
                 used += w;
-                if grapheme == " " {
+                if step == " " {
                     after_space = Some((current.len(), spots.len(), used));
                 }
             }
@@ -945,6 +970,11 @@ impl Editor {
         self.col = target.col;
         true
     }
+}
+
+/// Columns of a step: the code of a hidden character, else the glyph. A joiner the text needs is no code, though alone it would be.
+fn step_width(step: &str, hidden: bool) -> usize {
+    if hidden { display_width(step) } else { drawn_width(step) }
 }
 
 /// `row` as spans with its URLs underlined, plus the URL `row` ends inside so the next row keeps underlining it.
@@ -1066,9 +1096,9 @@ mod tests {
         field.edit_key(key(KeyCode::Backspace, KeyModifiers::ALT));
         assert_eq!(field.text(), "one two ");
         field.edit_key(key(KeyCode::Left, KeyModifiers::ALT));
-        assert_eq!(field.field(None), "one \u{E0001}two ");
+        assert_eq!(field.field(None), format!("one {CURSOR}two "));
         field.edit_key(key(KeyCode::Backspace, KeyModifiers::SUPER));
-        assert_eq!(field.field(Some('•')), "\u{E0001}••••");
+        assert_eq!(field.field(Some('•')), format!("{CURSOR}••••"));
     }
 
     #[test]
@@ -1101,6 +1131,70 @@ mod tests {
         assert_eq!(editor.text(), "👨‍👩‍👧x");
         editor.delete();
         assert_eq!(editor.text(), "x");
+    }
+
+    #[test]
+    fn a_hidden_character_takes_its_code_on_screen_and_one_step_in_the_text() {
+        let mut editor = Editor::new();
+        editor.paste("ab\u{200B}cd\u{E0041}");
+        let shown = |editor: &Editor, width| {
+            let (lines, cursor) = editor.render(width);
+            assert!(lines.iter().all(|line| super::super::render::line_width(line) <= width), "{lines:?}");
+            (lines.iter().map(|line| super::super::render::text_in(line, 0, usize::MAX)).collect::<Vec<_>>(), cursor)
+        };
+        assert_eq!(shown(&editor, 40), (vec!["❯ abU+200BcdU+E0041".to_string()], (19, 0)));
+        // A row breaks around a code, not in it.
+        assert_eq!(shown(&editor, 10), (vec!["❯ abU+200B".to_string(), "  cd".to_string(), "  U+E0041".to_string()], (9, 2)));
+        editor.left();
+        assert_eq!(editor.render(40).1, (12, 0));
+        editor.click(40, 0, 9);
+        assert_eq!((editor.col, editor.render(40).1), (3, (10, 0)), "a click on a code lands on its nearer side");
+        editor.backspace();
+        assert_eq!(editor.text(), "abcd\u{E0041}");
+        editor.undo();
+        assert_eq!(editor.take(), "ab\u{200B}cd\u{E0041}", "what is sent is what was pasted");
+
+        // The one-row field and the document view place the cursor the same way.
+        let mut editor = Editor::from_text("x\u{202E}y");
+        editor.left();
+        let mut field = vec![vec![span(editor.field(None), PLAIN)]];
+        assert_eq!(super::super::render::take_cursor(&mut field), Some((7, 0)));
+        assert_eq!(super::super::render::take_cursor(&mut editor.document_rows(20, 3)), Some((7, 0)));
+    }
+
+    #[test]
+    fn the_cursor_counts_no_columns_for_a_joiner_that_stays_hidden() {
+        for (word, columns) in [("CPU\u{200C}ها", 5), ("ᠨ\u{180E}ᠠ", 2)] {
+            let mut editor = Editor::from_text(word);
+            assert_eq!(editor.render(40).1, (2 + columns, 0), "{word}");
+            editor.left();
+            assert_eq!(super::super::render::take_cursor(&mut [vec![span(editor.field(None), PLAIN)]]).map(|(x, _)| x), Some(editor.render(40).1.0 - 2));
+        }
+    }
+
+    #[test]
+    fn a_joiner_keeps_its_place_in_the_word_for_the_arrows_and_a_row_break() {
+        let mut editor = Editor::from_text("CPU\u{200C}ها");
+        let mut stops = Vec::new();
+        while editor.col > 0 {
+            editor.left();
+            stops.push(editor.col);
+        }
+        assert_eq!(stops, [5, 4, 2, 1, 0]);
+        while editor.col < 6 {
+            editor.right();
+            stops.push(editor.col);
+        }
+        assert_eq!(stops[5..], [1, 2, 4, 5, 6]);
+        let rows = |lines: &[Line]| lines.iter().map(|line| super::super::render::text_in(line, 0, usize::MAX)).collect::<Vec<_>>();
+        assert_eq!(rows(&editor.render(5).0), ["❯ CP", "  U\u{200C}ها", "  "], "the last row is the cursor's");
+        let mut empty = Editor::new();
+        empty.ghost = Some("CPU\u{200C}ها".into());
+        assert_eq!(rows(&empty.render(5).0), ["❯ CPU"]);
+        empty.ghost = Some("a\u{200C}b".into());
+        assert_eq!(rows(&empty.render(9).0), ["❯ aU+200C"], "one that joins nothing keeps its code");
+        empty.ghost = Some("ب\u{200C}\u{200C}b".into());
+        assert_eq!(rows(&empty.render(9).0), ["❯ بU+200C"], "also when the cut leaves it behind a letter");
     }
 
     #[test]

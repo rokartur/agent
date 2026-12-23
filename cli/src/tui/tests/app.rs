@@ -544,6 +544,80 @@ fn cmd_c_copies_the_selection_when_copy_on_select_is_off() {
 }
 
 #[test]
+fn hidden_characters_are_shown_and_copied_as_codes_until_the_setting_or_a_terminal_turns_them_off() {
+    let home = std::env::temp_dir().join(format!("agent-tui-hidden-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    let reply = "run\u{200B}it \u{E0041}👩‍💻";
+    app.push(Item::Assistant { text: reply.into(), thinking: String::new() });
+    app.push(Item::Tool {
+        id: "1".into(),
+        name: "Bash".into(),
+        input: json!({"command": "ls \u{202E}x"}),
+        result: Some(("\u{FEFF}a\nb".into(), false)),
+        progress: None,
+        started: None,
+        calls: Vec::new(),
+    });
+    app.push(Item::Assistant { text: "```rust\nlet a = 1; // \u{2060}\n```".into(), thinking: String::new() });
+    let drawn = |app: &mut App| app.frame(80, 30).0.iter().map(|row| text_in(row, 0, usize::MAX)).collect::<Vec<_>>();
+    let rows = drawn(&mut app);
+    for shown in ["runU+200Bit U+E0041👩‍💻", "ls U+202Ex", "U+FEFFa", "// U+2060"] {
+        assert!(rows.iter().any(|row| row.contains(shown)), "{shown}: {rows:#?}");
+    }
+
+    let row = rows.iter().position(|row| row.contains("U+200B")).unwrap() as u16;
+    let mouse = |kind, column| MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE };
+    let copied = |app: &mut App| {
+        while sent.try_recv().is_ok() {}
+        app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2));
+        app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 70));
+        app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 70));
+        sent.try_iter().filter_map(|line| serde_json::from_str::<Value>(&line).unwrap()["copy"].as_str().map(String::from)).next().unwrap()
+    };
+    assert_eq!(copied(&mut app), "runU+200Bit U+E0041👩‍💻");
+
+    app.change_setting(Setting::ShowHiddenCharacters, true);
+    assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
+    assert_eq!(copied(&mut app), reply);
+    app.change_setting(Setting::ShowHiddenCharacters, true);
+    assert!(drawn(&mut app).iter().any(|row| row.contains("U+200B")));
+
+    // An open diff keeps its drawn lines, and a terminal that opts out can attach behind it.
+    let file = FileChange { path: "a.rs".into(), diff: "@@ -0,0 +1 @@\n+a\u{200B}b\n".into() };
+    app.panel = Some(Panel::Diff { lines: diff::diff_lines(&file), files: vec![file], index: 0, scroll: 0 });
+    assert!(drawn(&mut app).iter().any(|row| row.contains("U+200B")));
+    app.clients[0].env.insert(hidden::ENV.into(), "0".into());
+    assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
+    app.panel = None;
+    assert!(drawn(&mut app).iter().all(|row| !row.contains("U+")));
+    assert_eq!(text(&app.setting_value(Setting::ShowHiddenCharacters)), "on  off while AGENT_SHOW_HIDDEN_CHARACTERS=0 is set");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_preview() {
+    let home = std::env::temp_dir().join(format!("agent-tui-hidden-image-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let tag = "[Image #1] /tmp/\u{200E}Whats\u{2}App.png".to_string();
+    let asset = thumbnails::ThumbnailAsset { id: 7, path: None, png_base64: Some(String::new()), dimensions: Some((8, 8)) };
+    app.attached_images.insert(tag.clone(), asset);
+    // Moves the row below the status column in the corner.
+    app.push(Item::Assistant { text: "line\n\n".repeat(8), thinking: String::new() });
+    app.push(Item::Images(vec![tag.clone()]));
+    let (rows, _) = app.frame(80, 30);
+    let row = rows.iter().position(|row| text_in(row, 0, usize::MAX).contains("U+200EWhatsApp")).unwrap();
+    assert_eq!(app.kitty_placements.iter().map(|image| (image.id, image.row)).collect::<Vec<_>>(), [(7, row)]);
+    for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+        app.mouse(MouseEvent { kind, column: 6, row: row as u16, modifiers: KeyModifiers::NONE });
+    }
+    assert!(matches!(&app.panel, Some(Panel::ImagePreview { tag: shown }) if *shown == tag));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn ctrl_c_on_context_windows_goes_back_to_its_settings_row() {
     let home = std::env::temp_dir().join(format!("agent-tui-ctrl-c-{}", std::process::id()));
     let mut app = test_app(&home);
@@ -1257,12 +1331,12 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
     let change = |diff: &str| FileChange { path: "src/main.rs".into(), diff: diff.into() };
-    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+b\n"), Vec::new());
+    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+b\n"), Vec::new(), true);
     assert!(matches!(&app.panel, Some(Panel::Diff { files, .. }) if files[0].path == "src/main.rs"));
     if let Some(Panel::Diff { scroll, .. }) = app.panel.as_mut() {
         *scroll = 1;
     }
-    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+c\n"), Vec::new());
+    app.git_diff_drawn(home.clone(), change("@@ -1 +1 @@\n-a\n+c\n"), Vec::new(), true);
     assert!(matches!(&app.panel, Some(Panel::Diff { files, scroll: 1, .. }) if files[0].diff.contains("+c")), "a refresh keeps the scroll");
     let other = git_sidebar::Changed { path: "README.md".into(), status: "??".into(), lines: None };
     app.git_sidebar_read(vec![checkout("main", vec![other, file.clone()]), checkout("feat", Vec::new())]);

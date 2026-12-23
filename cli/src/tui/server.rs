@@ -55,16 +55,16 @@ pub struct Client {
     pub light: Option<bool>,
     /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
     pub ambiguous_wide: bool,
-    /// Whether this terminal's computer asks for still animations; false from a client too old to say.
-    pub reduce_motion: bool,
     /// Whether an empty paste may read this terminal's clipboard; false for a client older than the silent request,
     /// which would report an empty clipboard as an error.
     pub silent_paste: bool,
+    /// Whether this terminal's computer asks for still animations; false from a client too old to say.
+    pub reduce_motion: bool,
     /// Whether an OSC 22 hand pointer cursor is currently active on this terminal.
     pointer_active: bool,
     /// Active Kitty graphics protocol thumbnail placements on this terminal.
     kitty: super::thumbnails::KittyState,
-    env: HashMap<String, String>,
+    pub env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
     pending: String,
@@ -249,8 +249,8 @@ impl Client {
             place: wire::place(&json!({})),
             light: None,
             ambiguous_wide: false,
-            reduce_motion: false,
             silent_paste: false,
+            reduce_motion: false,
             pointer_active: false,
             kitty: super::thumbnails::KittyState::default(),
             env: HashMap::new(),
@@ -439,8 +439,8 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
         ambiguous_wide: hello["ambiguous_wide"] == true,
-        reduce_motion: hello["reduce_motion"] == true,
         silent_paste: hello["silent_paste"] == true,
+        reduce_motion: hello["reduce_motion"] == true,
         pointer_active: false,
         kitty: super::thumbnails::KittyState::default(),
         env,

@@ -26,6 +26,13 @@ pub struct ThumbnailAsset {
     pub dimensions: Option<(u32, u32)>,
 }
 
+/// The image attached under the tag that `row` shows after its `⎿`, where hidden characters in a file name are codes.
+pub fn attached_in<'a>(images: &'a HashMap<String, ThumbnailAsset>, row: &super::render::Line) -> Option<(&'a String, &'a ThumbnailAsset)> {
+    let row: String = row.iter().map(|s| s.text.as_str()).collect();
+    let shown = row.trim().strip_prefix("⎿ ")?;
+    images.iter().find(|(tag, _)| super::render::span(tag.as_str(), super::render::PLAIN).text == shown)
+}
+
 /// One Kitty graphics placement to draw on the current frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KittyPlacement {

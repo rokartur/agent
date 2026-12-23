@@ -1,4 +1,5 @@
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Which vertical zone of `/config` currently holds keyboard focus.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -60,6 +61,7 @@ pub(super) enum Setting {
     SyntaxTheme,
     DimBehindDialogs,
     GroupTools,
+    ShowHiddenCharacters,
     MessageThreads,
     SmallModel,
     OutputStyle,
@@ -120,6 +122,7 @@ impl Setting {
             Setting::SyntaxTheme => "Syntax theme",
             Setting::DimBehindDialogs => "Dim behind dialogs",
             Setting::GroupTools => "Group tool calls",
+            Setting::ShowHiddenCharacters => "Show hidden characters",
             Setting::MessageThreads => "Message threads",
             Setting::SmallModel => "Small model",
             Setting::OutputStyle => "Output style",
@@ -179,6 +182,7 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         ExpandTools,
         ExpandThinking,
         GroupTools,
+        ShowHiddenCharacters,
         FooterCost,
         FooterAccount,
         ProgressBar,
@@ -386,8 +390,8 @@ impl App {
                 let before = input.before_cursor();
                 let mut start = before.len();
                 let mut room = width.saturating_sub(6);
-                for (i, c) in before.char_indices().rev() {
-                    let Some(left) = room.checked_sub(unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)) else { break };
+                for (i, grapheme) in before.grapheme_indices(true).rev() {
+                    let Some(left) = room.checked_sub(render::width(grapheme)) else { break };
                     room = left;
                     start = i;
                 }
@@ -694,6 +698,13 @@ impl App {
             Setting::SyntaxTheme => choice(&s.syntax_theme),
             Setting::DimBehindDialogs => on_off(s.dim_behind_dialogs),
             Setting::GroupTools => choice(&s.group_tools),
+            Setting::ShowHiddenCharacters => {
+                let mut line = on_off(s.show_hidden_characters);
+                if s.show_hidden_characters && self.hides_hidden_characters() {
+                    line.push(span(format!("  off while {}=0 is set", hidden::ENV), MUTED));
+                }
+                line
+            }
             Setting::MessageThreads => {
                 if s.message_threads && !self.client.message_threads() {
                     [on_off(true), vec![span("  unused behind headroom or ANTHROPIC_BASE_URL", MUTED)]].concat()
@@ -1263,6 +1274,7 @@ fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
         SyntaxTheme => s.syntax_theme = step(&settings::SYNTAX_THEMES, &s.syntax_theme.as_str(), forward).to_string(),
         DimBehindDialogs => s.dim_behind_dialogs = !s.dim_behind_dialogs,
         GroupTools => s.group_tools = step(&GROUP_TOOLS, &s.group_tools.as_str(), forward).to_string(),
+        ShowHiddenCharacters => s.show_hidden_characters = !s.show_hidden_characters,
         MessageThreads => s.message_threads = !s.message_threads,
         OutputStyle => s.output_style = step(&OUTPUT_STYLES, &s.output_style.as_str(), forward).to_string(),
         MaxSubagents => s.max_subagents = step(&MAX_SUBAGENTS, &s.max_subagents, forward),
