@@ -105,7 +105,9 @@ impl Local {
                 return Some(own);
             }
         }
-        self.path.iter().map(|dir| dir.join(format!("{program}{EXE}"))).find(|file| file.is_file())
+        // npm installs a batch file on Windows.
+        let endings: &[&str] = if cfg!(windows) { &[EXE, ".cmd"] } else { &[EXE] };
+        endings.iter().find_map(|ending| self.path.iter().map(|dir| dir.join(format!("{program}{ending}"))).find(|file| file.is_file()))
     }
 
     fn child_path(&self) -> OsString {
@@ -191,9 +193,10 @@ impl Remote {
                 .iter()
                 .map(|arg| arg.to_string())
                 .collect();
+        // A forward from the user's config would hold its port, on a kept connection for as long as that stays open.
+        args.extend(["-o".into(), "ClearAllForwardings=yes".into()]);
         if let Some(dir) = &self.control {
-            // A forward from the user's config would bind on the kept connection; this one only runs commands.
-            for option in ["ControlMaster=auto".to_string(), "ControlPersist=120".into(), format!("ControlPath={}", dir.join("%C").display()), "ClearAllForwardings=yes".into()] {
+            for option in ["ControlMaster=auto".to_string(), "ControlPersist=120".into(), format!("ControlPath={}", dir.join("%C").display())] {
                 args.extend(["-o".into(), option]);
             }
         }
