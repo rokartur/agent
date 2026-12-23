@@ -23,7 +23,7 @@ aliases it, and every ID that sessions.md or window-ui.md defines needs a row wi
 A verified row links to an evidence file in plans/ade-t3-evidence/, optionally to a section of it (`file.md#anchor`);
 that file or section declares the row (`Wiersz: ID`), the date, the revision, the result and the test or visual
 comparison (§10). An excluded row names the T3 Connect code it depends on, and can never be a row of a feature the
-plan keeps in scope (SSH, Tailscale/tailnet, LAN, the browser).
+plan keeps in scope (SSH, Tailscale/tailnet, LAN, the browser). A row the owner took out of scope carries the date.
 
     python3 ade/scripts/parity.py --release       # the release gate: also fails while any row is not verified or excluded
     python3 ade/scripts/parity.py --full --t3-root DIR   # plus t3-coverage.py and ade-coverage.py on the main table
@@ -65,13 +65,15 @@ ROOT = Path(__file__).resolve().parents[2]
 TABLE = "plans/ade-t3-parity.md"
 EVIDENCE = "plans/ade-t3-evidence"
 HEADER = ["ID", "Źródło", "Czynność i oczekiwany wynik", "Miejsce w Agencie", "Stan", "Dowód"]
-STATES = ["do sprawdzenia", "zweryfikowane", "wyłączone ze względu na T3 Connect", "zablokowane"]
+STATES = ["do sprawdzenia", "zweryfikowane", "wyłączone ze względu na T3 Connect", "wyłączone decyzją właściciela", "zablokowane"]
 REQUIRED_IDS = ["SES-01", "GIT-01"]
 PLACEHOLDERS = {"", "-", "—", "do uzupełnienia", "todo", "tbd", "brak"}
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,}$")
 # Paths in backticks that must exist: this repository's own top-level directories.
 REPO_PATH_RE = re.compile(r"^(?:cli|ade|docs|plugins|plans|site|\.github)/[^\s`]*$")
-VERIFIED, EXCLUDED, BLOCKED = "zweryfikowane", "wyłączone ze względu na T3 Connect", "zablokowane"
+VERIFIED, EXCLUDED, DECLINED, BLOCKED = "zweryfikowane", "wyłączone ze względu na T3 Connect", "wyłączone decyzją właściciela", "zablokowane"
+# The states a release accepts.
+SETTLED = (VERIFIED, EXCLUDED, DECLINED)
 # Audit registers: frozen inputs whose IDs every main-table row keeps as aliases.
 REGISTERS = {"T3": f"{EVIDENCE}/t3-actions.md", "ADE": f"{EVIDENCE}/ade-actions.md"}
 ALIAS_RE = re.compile(r"^(?:(?P<reg>T3|ADE)-\d{3}|(?P<doc>[\w.-]+\.md):(?P<id>[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,}))$")
@@ -1809,8 +1811,10 @@ def check_rows(rows: list[Row], surfaces: dict[str, Surface], root: Path, errors
                 errors.append(f"{at}: {row.id} jest zweryfikowany bez dowodu")
             else:
                 check_evidence(row, root, errors)
-        elif row.state in ("wyłączone ze względu na T3 Connect", "zablokowane") and placeholder:
+        elif row.state in (EXCLUDED, DECLINED, BLOCKED) and placeholder:
             errors.append(f"{at}: {row.id} w stanie {row.state!r} wymaga uzasadnienia w kolumnie Dowód")
+        if row.state == DECLINED and not re.search(r"\bdecyzja właściciela z \d{4}-\d{2}-\d{2}\b", evidence, re.I):
+            errors.append(f"{at}: {row.id} wyłączony bez daty decyzji w kolumnie Dowód („Decyzja właściciela z RRRR-MM-DD”)")
         if row.state == EXCLUDED and "connect" not in (row.action + row.evidence).lower():
             errors.append(f"{at}: {row.id} wyłączony bez wskazania zależności od T3 Connect")
         if row.state == EXCLUDED and not any("/" in tok or re.search(r"\.\w{1,5}(?::[\d,-]+)?$", tok) for tok in backticked(row.evidence)):
@@ -2076,8 +2080,8 @@ def check_summary(text: str, rows: list[Row], errors: list[str]) -> None:
 
 def release_errors(rows: list[Row]) -> list[str]:
     """§10: the release gate holds while any row is neither verified nor excluded."""
-    return [f"{TABLE}:{row.line}: {row.id} ma stan {row.state!r}; wydanie wymaga `{VERIFIED}` albo `{EXCLUDED}`"
-            for row in rows if row.state not in (VERIFIED, EXCLUDED)]
+    return [f"{TABLE}:{row.line}: {row.id} ma stan {row.state!r}; wydanie wymaga `{VERIFIED}`, `{EXCLUDED}` albo `{DECLINED}`"
+            for row in rows if row.state not in SETTLED]
 
 
 def run_coverage(script: str, argv: list[str]) -> int:

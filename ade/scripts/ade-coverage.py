@@ -57,6 +57,7 @@ VALID_STATES = {
     "do sprawdzenia",
     "zweryfikowane",
     "wyłączone ze względu na T3 Connect",
+    "wyłączone decyzją właściciela",
     "zablokowane",
 }
 
@@ -835,7 +836,7 @@ def validate_rows(
         if row.state == "zweryfikowane" and row.evidence.strip().lower() in PLACEHOLDERS:
             errors.append(f"Line {row.line_no} ({row.row_id}): state 'zweryfikowane' requires concrete evidence")
 
-        if row.state in {"wyłączone ze względu na T3 Connect", "zablokowane"}:
+        if row.state in {"wyłączone ze względu na T3 Connect", "wyłączone decyzją właściciela", "zablokowane"}:
             if row.evidence.strip().lower() in PLACEHOLDERS:
                 errors.append(f"Line {row.line_no} ({row.row_id}): state '{row.state}' requires justification in Dowód")
 

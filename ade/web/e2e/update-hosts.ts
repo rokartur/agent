@@ -55,8 +55,7 @@ export async function cliReleases(): Promise<CliReleases> {
     const path = rest.join("/");
     while (path === `download/v${next}/${ASSET}` && held.has(name)) await new Promise((later) => setTimeout(later, 50));
     if (path === "latest" && refused.has(name)) response.writeHead(403).end();
-    else if (path === "latest")
-      response.writeHead(302, { location: `/${name}/releases/tag/v${next}` }).end();
+    else if (path === "latest") response.writeHead(302, { location: `/${name}/releases/tag/v${next}` }).end();
     else if (path === `tag/v${next}`) response.end();
     else if (path === `download/v${next}/${ASSET}`) response.end(release);
     else if (path === `download/v${next}/SHA256SUMS`)
