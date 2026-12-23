@@ -628,5 +628,8 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI を更新したコンピューターではリスナーが再起動し、接続中のターミナルとウィンドウは一度だけ再接続します。セッションは動き続けます。",
   "What this does": "実行される内容",
   "Updates are available": "アップデートがあります",
-  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。"
+  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。",
+  "Pasted text": "貼り付けたテキスト",
+  "… {count} more lines": "… 残り {count} 行",
+  "Paste again or double-click the tag to expand": "もう一度貼り付けるか、タグをダブルクリックすると展開します"
 }

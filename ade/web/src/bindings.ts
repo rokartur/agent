@@ -4654,7 +4654,11 @@ export type Selection_Serialize = {
 	appearanceSetAt: number,
 };
 
-export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups";
+export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups" | 
+/**  Ctrl+Enter: the message and everything waiting reach the model at once. */
+"send_now" | 
+/**  Ctrl+B: the running foreground command or subagent goes on in the background. */
+"background";
 
 export type SessionBehavior = {
 	footer_cost: boolean,

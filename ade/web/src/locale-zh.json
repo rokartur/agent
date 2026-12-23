@@ -628,5 +628,8 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "更新 Agent CLI 的电脑会重启其监听服务：通过它连接的终端和窗口会重新连接一次。会话继续运行。",
   "What this does": "这会做什么",
   "Updates are available": "有可用更新",
-  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。"
+  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。",
+  "Pasted text": "粘贴的文本",
+  "… {count} more lines": "… 还有 {count} 行",
+  "Paste again or double-click the tag to expand": "再次粘贴或双击标签即可展开"
 }

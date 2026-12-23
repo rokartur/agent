@@ -628,5 +628,8 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Wo die Agent-CLI aktualisiert wird, startet ihr Listener neu: Damit verbundene Terminals und Fenster verbinden sich einmal neu. Sitzungen laufen weiter.",
   "What this does": "Was dabei passiert",
   "Updates are available": "Updates sind verfügbar",
-  "For the CLIs here or agent on another computer.": "Für die CLIs hier oder agent auf einem anderen Computer."
+  "For the CLIs here or agent on another computer.": "Für die CLIs hier oder agent auf einem anderen Computer.",
+  "Pasted text": "Eingefügter Text",
+  "… {count} more lines": "… {count} weitere Zeilen",
+  "Paste again or double-click the tag to expand": "Erneut einfügen oder auf die Markierung doppelklicken, um den Text auszuklappen"
 }

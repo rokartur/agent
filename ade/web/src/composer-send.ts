@@ -33,6 +33,7 @@ type Key = {
  * - `background`: sent from a new session, which stays in the background while another draft opens;
  * - `new`: sent, then a new session opens; `next`: sent, then the next session of the list opens;
  * - `steer-queued`: the oldest queued message goes now;
+ * - `now`: the draft and everything that waits go into the running turn at once, the CLI's Ctrl+Enter;
  * - `newline`: a line break; `swallow`: nothing, for a held sending chord;
  * - null: not the composer's key, the field does what it does.
  */
@@ -43,6 +44,7 @@ export type EnterIntent =
   | "new"
   | "next"
   | "steer-queued"
+  | "now"
   | "newline"
   | "swallow"
   | null;
@@ -61,6 +63,8 @@ export function enterIntent(
     mac: boolean;
     /** Messages waiting in the window's queue. */
     queued: number;
+    /** A served session's turn runs and asks nothing: messages can be sent into it at once. */
+    live?: boolean;
   },
 ): EnterIntent {
   if (key.isComposing || key.keyCode === 229) return null;
@@ -81,6 +85,7 @@ function pressed(key: Key, state: Parameters<typeof enterIntent>[1]): EnterInten
     if (key.shiftKey) return "newline";
     return requiresModifier(state.shortcut, state.prompt) || state.coarse ? "newline" : "send";
   }
+  if (macCtrl && !key.altKey && !key.shiftKey && state.live) return "now";
   if (macCtrl && !key.altKey && !key.shiftKey && state.queued > 0) return "steer-queued";
   // Off macOS ctrl+Enter is the composer's own chord, so it sends the queued message only from an empty composer.
   if (!state.mac && !key.altKey && !key.shiftKey && state.queued > 0 && empty) return "steer-queued";
@@ -178,9 +183,9 @@ export function isEditQueuedKey(key: Key) {
   return key.key === "ArrowUp" && key.altKey && !key.shiftKey && !key.metaKey && !key.ctrlKey && plain(key);
 }
 
-/** composer.stash: mod+S, by the physical key where the layout types another letter. */
+/** composer.stash: mod+S and the CLI's Ctrl+S, by the physical key where the layout types another letter. */
 export function isStashKey(key: Key, mac: boolean) {
   const letter = /^[a-z]$/iu.test(key.key) ? key.key.toLowerCase() === "s" : key.code === "KeyS";
-  const mod = mac ? key.metaKey && !key.ctrlKey : key.ctrlKey && !key.metaKey;
+  const mod = mac ? key.metaKey !== key.ctrlKey : key.ctrlKey && !key.metaKey;
   return letter && mod && !key.altKey && !key.shiftKey && plain(key);
 }

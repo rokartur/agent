@@ -628,5 +628,8 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Där Agent CLI uppdateras startar dess lyssnare om: terminaler och fönster som är anslutna via den återansluter en gång. Sessioner fortsätter att köras.",
   "What this does": "Vad detta gör",
   "Updates are available": "Uppdateringar finns",
-  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator."
+  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator.",
+  "Pasted text": "Inklistrad text",
+  "… {count} more lines": "… {count} rader till",
+  "Paste again or double-click the tag to expand": "Klistra in igen eller dubbelklicka på taggen för att visa allt"
 }

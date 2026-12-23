@@ -319,3 +319,67 @@ test("DYN-02: command tickets stay on the original connection and expire on reco
     await second.disconnect();
   }
 });
+
+for (const chord of [["Control+Enter"], ["Control+x", "Control+s"]])
+  test(`KEY-43: ${chord.join(" ")} sends the draft and everything waiting into the running turn at once`, async ({
+    shared,
+  }) => {
+    test.skip(
+      chord.length === 1 && process.platform !== "darwin",
+      "Off macOS Ctrl+Enter is the window's other follow-up, and the chord sends now.",
+    );
+    const { page, server } = await openSource(shared);
+    const field = input(page);
+    const release = shared.model.pause({ text: "Sorting receipts." });
+    shared.model.replies.push({ text: "Read all three." });
+    try {
+      await submit(page, "Sort the receipts.");
+      await expect(replies(page).last()).toContainText("Sorting receipts.");
+      await field.fill("List pears.");
+      await field.press("Alt+Enter");
+      await expect.poll(server.terminal.screen).toContain("List pears.");
+      await field.fill("List plums.");
+      await field.press("Alt+Enter");
+      await expect.poll(server.terminal.screen).toContain("List plums.");
+      await field.fill("Use initials.");
+      for (const stroke of chord) await field.press(stroke);
+      await expect(field).toHaveValue("");
+      // The model still holds its answer: nothing but the key ended the wait.
+      await expect(replies(page).last()).toContainText("Read all three.");
+    } finally {
+      release();
+    }
+    expect(shared.model.requests).toHaveLength(3);
+    const sent = JSON.stringify(shared.model.requests[2]!.messages);
+    for (const text of ["List pears.", "List plums.", "Use initials."]) expect(sent).toContain(text);
+    await expect(chat(page).locator("[data-prompt-stash-badge]")).toHaveCount(0);
+  });
+
+test("KEY-31: Ctrl+B moves the running command to the background and says when nothing runs", async ({ shared }) => {
+  test.skip(process.platform === "win32", "The command is a POSIX one.");
+  const { page } = await openSource(shared);
+  const field = input(page);
+  const notice = chat(page).locator("[data-composer-notice]");
+  const command = "while [ ! -f go ]; do sleep 0.1; done; echo pears counted";
+  const release = shared.model.pause({
+    text: "Counting pears.",
+    tool: { id: "count", name: "Bash", input: { command, description: "Count pears" } },
+  });
+  shared.model.replies.push({ text: "It counts on behind us." }, { text: "The count is in." });
+  await submit(page, "Count the pears.");
+  await expect(replies(page).last()).toContainText("Counting pears.");
+  await field.fill("Keep this draft");
+  await field.press("Control+b");
+  await expect(notice).toContainText("No command or subagent runs in the foreground");
+  release();
+  await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(async () => {
+    await field.press("Control+b");
+    await expect(notice).toContainText("Moving running job to background", { timeout: 500 });
+  }).toPass();
+  await expect(replies(page).last()).toContainText("It counts on behind us.");
+  await expect(field).toHaveValue("Keep this draft");
+  writeFileSync(join(shared.cwd, "go"), "");
+  await expect(replies(page).last()).toContainText("The count is in.");
+  expect(JSON.stringify(shared.model.requests.at(-1)!.messages)).toContain("pears counted");
+});

@@ -99,6 +99,16 @@ describe("the keys of the history (CMD-40)", () => {
     expect(historyDirection(key({ key: "a" }))).toBeNull();
   });
 
+  test("KEY-33: Ctrl+P and Ctrl+N step as the arrows do, on another layout too", () => {
+    expect(historyDirection(key({ key: "p", code: "KeyP", ctrlKey: true }))).toBe("backward");
+    expect(historyDirection(key({ key: "n", code: "KeyN", ctrlKey: true }))).toBe("forward");
+    expect(historyDirection(key({ key: "з", code: "KeyP", ctrlKey: true }))).toBe("backward");
+    expect(historyDirection(key({ key: "p", code: "KeyP", metaKey: true, ctrlKey: true }))).toBeNull();
+    expect(historyDirection(key({ key: "p", code: "KeyP", ctrlKey: true, altKey: true }))).toBeNull();
+    expect(historyDirection(key({ key: "p", code: "KeyP" }))).toBeNull();
+    expect(historyDirection(key({ key: "ArrowUp", ctrlKey: true }))).toBeNull();
+  });
+
   test("Ctrl+R opens the search once per press and a held key is swallowed", () => {
     expect(historySearchKey(key({ ctrlKey: true }))).toBe("run");
     expect(historySearchKey(key({ ctrlKey: true, key: "R" }))).toBe("run");

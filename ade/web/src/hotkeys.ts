@@ -148,6 +148,16 @@ export function definitions(
               matchesKeyboardEvent(press, "Mod+Shift+B")
             )
               return false;
+            // During a turn of the CLI its message field has Ctrl+B: the running command goes to the background.
+            if (
+              press &&
+              rule.command === "ade::ToggleSidebar" &&
+              typeof HTMLTextAreaElement !== "undefined" &&
+              press.target instanceof HTMLTextAreaElement &&
+              press.target.closest("[data-cli-turn]") &&
+              matchesKeyboardEvent(press, "Control+B")
+            )
+              return false;
             // The focused model row owns Mod+D. Let the event reach its star, or a voice model's delete,
             // instead of opening the review tab during the capture phase.
             if (

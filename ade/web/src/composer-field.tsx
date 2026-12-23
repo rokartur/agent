@@ -2,7 +2,7 @@
 // 3f4e5a2: Enter by the send key in effect, Markdown as it is typed, the prompt history on the arrows, the stash and
 // the queue on their keys, a predicted prompt as ghost text, and a large paste as a text attachment.
 import { usePromptInput } from "@rokartur/ui/prompt-input";
-import { useRef, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { CodeLanguagePicker } from "./composer-code-language";
 import { ComposerEditor, applyEdit, caretOnEdge, insertAt } from "./composer-editor";
 import {
@@ -12,7 +12,7 @@ import {
   type HistoryPosition,
   type PromptHistory,
 } from "./composer-history";
-import { lineEdit } from "./composer-line-keys";
+import { createKillRing, isUndoKey, lineEdit, yankEdit } from "./composer-line-keys";
 import { PASTE_REJECTED, pasteDisposition, pastedFileName } from "./composer-limits";
 import {
   continueBlock,
@@ -24,10 +24,15 @@ import {
   surround,
 } from "./composer-markdown";
 import type { KnownMentions } from "./composer-mentions";
+import { expandPastes, pasteAt, pasteEdit, pasteKey, type Pastes } from "./composer-pastes";
+import { PastePreview } from "./composer-paste-preview";
 import { enterIntent, isEditQueuedKey, isStashKey, type EnterIntent, type SendShortcut } from "./composer-send";
 
 /** The ways Enter sends: as the setting says, the other follow-up, or with what happens to the window after. */
-export type SendIntent = Extract<NonNullable<EnterIntent>, "send" | "alternate" | "background" | "new" | "next">;
+export type SendIntent = Extract<
+  NonNullable<EnterIntent>,
+  "send" | "alternate" | "background" | "new" | "next" | "now"
+>;
 
 type Props = {
   /** Whether Markdown is styled and edited as it is typed. */
@@ -43,6 +48,8 @@ type Props = {
   pristine: boolean;
   /** Messages waiting in the window's queue. */
   queued: number;
+  /** What the `[Pasted text]` tags of the field stand for. */
+  pastes: Pastes;
   /** A queued message is open in the field. */
   editing: boolean;
   /** The agent waits for an answer. */
@@ -77,6 +84,15 @@ const keyOf = (event: globalThis.KeyboardEvent, repeat = event.repeat) => ({
   repeat,
 });
 
+/** A chord's second key comes within this time, as in `cli/src/tui/keybindings.rs`. */
+const CHORD_MS = 1000;
+const plainControl = (event: globalThis.KeyboardEvent, code: string, key: string) =>
+  event.ctrlKey &&
+  !event.shiftKey &&
+  !event.altKey &&
+  !event.metaKey &&
+  (/^[a-z]$/iu.test(event.key) ? event.key.toLowerCase() === key : event.code === code);
+
 export function ComposerField({
   rich,
   known,
@@ -87,6 +103,7 @@ export function ComposerField({
   served,
   pristine,
   queued,
+  pastes,
   editing,
   request,
   suggestion,
@@ -106,6 +123,11 @@ export function ComposerField({
   // The predicted prompt shows only in a composer at rest: empty, with no turn running and nothing being edited.
   const ghost = suggestion && !text && files.length === 0 && !working && !editing && !request ? suggestion : null;
   const fence = rich ? fenceAt(text, Math.min(caret, text.length)) : null;
+
+  const paste = pasteAt(text, Math.min(caret, text.length), Math.min(caret, text.length), pastes);
+  const [kills] = useState(createKillRing);
+  // Until when Ctrl+S after Ctrl+X means "send now", as in the CLI.
+  const chord = useRef(0);
 
   // Where the arrows are in the thread's prompts. It holds only while the field shows the prompt it was given.
   const position = useRef<HistoryPosition | null>(null);
@@ -172,10 +194,43 @@ export function ComposerField({
     const { value, selectionStart: start, selectionEnd: end } = field;
     const take = () => event.preventDefault();
 
+    const live = !!served && working && !request && !editing;
+    const armed = performance.now() < chord.current;
+    if (native.key !== "Control") chord.current = 0;
+    if (live && plainControl(native, "KeyX", "x")) {
+      // With a selection it is the platform's Cut, and starts nothing.
+      if (start === end) chord.current = performance.now() + CHORD_MS;
+      return;
+    }
+    if (armed && plainControl(native, "KeyS", "s")) {
+      take();
+      onSend("now");
+      return;
+    }
+
+    const atTag = pasteKey(native, value, start, end, pastes);
+    if (atTag) {
+      if (!atTag.keep) take();
+      if (atTag.text === value) field.setSelectionRange(atTag.start, atTag.end);
+      else applyEdit(field, atTag);
+      return;
+    }
     const editLine = lineEdit(native, value, start, end);
     if (editLine) {
       take();
+      kills.push(editLine.killed ?? "");
       applyEdit(field, editLine);
+      return;
+    }
+    const yanked = yankEdit(native, kills, value, start, end);
+    if (yanked) {
+      take();
+      applyEdit(field, yanked);
+      return;
+    }
+    if (isUndoKey(native)) {
+      take();
+      document.execCommand("undo");
       return;
     }
 
@@ -213,6 +268,12 @@ export function ComposerField({
         return;
       }
     }
+    if (direction && native.ctrlKey) {
+      // Away from the edge, or with nothing to recall, they move the caret by a row as the arrows do.
+      take();
+      getSelection()?.modify("move", direction, "line");
+      return;
+    }
 
     if (direction === "forward" && !value && !files.length && !request && !editing && onBackground) {
       take();
@@ -228,6 +289,7 @@ export function ComposerField({
       coarse: typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches,
       mac,
       queued,
+      live,
     });
     if (intent === "swallow") {
       take();
@@ -296,13 +358,21 @@ export function ComposerField({
     if (data.files.length > 0) return;
     const plain = data.getData("text/plain");
     const field = event.currentTarget;
+    const { value, selectionStart: start, selectionEnd: end } = field;
+    const length = (part: string) => expandPastes(part, pastes).length;
     const disposition = pasteDisposition({
       text: plain,
-      valueLength: field.value.length,
-      selection: { start: field.selectionStart, end: field.selectionEnd },
+      valueLength: length(value),
+      selection: { start: length(value.slice(0, start)), end: length(value.slice(0, end)) },
       attachments: files.length,
     });
-    if (disposition === "inline") return;
+    if (disposition === "inline") {
+      const edit = pasteEdit({ text: value, start, end }, plain, pastes);
+      if (!edit) return;
+      event.preventDefault();
+      insertAt(field, edit.insert, edit.start, edit.end);
+      return;
+    }
     event.preventDefault();
     if (disposition === "reject") {
       report(`${PASTE_REJECTED.title}. ${PASTE_REJECTED.description}`);
@@ -312,47 +382,57 @@ export function ComposerField({
     prompt.addFiles([new File([plain], name, { type: "text/plain;charset=utf-8" })], { pasted: plain });
   };
 
+  const onDoubleClick = (event: MouseEvent<HTMLTextAreaElement>) => {
+    const field = event.currentTarget;
+    const at = pasteAt(field.value, field.selectionStart, field.selectionEnd, pastes);
+    if (at) insertAt(field, at.text, at.start, at.end);
+  };
+
   return (
-    <ComposerEditor
-      rich={rich}
-      known={known}
-      placeholder={ghost ?? placeholder}
-      data-suggestion={ghost ? "" : undefined}
-      onKeyDown={onKeyDown}
-      onPaste={onPaste}
-    >
-      {fence && (
-        <div className="composer-code-language-slot">
-          <CodeLanguagePicker
-            language={languageOfInfo(fence.info)}
-            disabled={prompt.disabled}
-            onChange={(language) => {
-              const field = textareaRef.current;
-              if (!field) return;
-              const edit = setFenceLanguage(field.value, Math.min(caret, field.value.length), language);
-              if (edit) applyEdit(field, edit);
-            }}
-          />
-        </div>
-      )}
-      {ghost && (
-        // The field's placeholder says the same words to a screen reader; these are the ones that are painted, so
-        // the key can follow them.
-        <div className="composer-suggestion" dir="auto">
-          <span aria-hidden="true">{ghost}</span>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Use suggested prompt"
-            // The field keeps the focus: the click only fills it.
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={accept}
-          >
-            <kbd aria-hidden="true">⇥ Tab</kbd>
-          </button>
-        </div>
-      )}
-      {children}
-    </ComposerEditor>
+    <>
+      {paste && <PastePreview text={paste.text} />}
+      <ComposerEditor
+        rich={rich}
+        known={known}
+        placeholder={ghost ?? placeholder}
+        data-suggestion={ghost ? "" : undefined}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+        onDoubleClick={onDoubleClick}
+      >
+        {fence && (
+          <div className="composer-code-language-slot">
+            <CodeLanguagePicker
+              language={languageOfInfo(fence.info)}
+              disabled={prompt.disabled}
+              onChange={(language) => {
+                const field = textareaRef.current;
+                if (!field) return;
+                const edit = setFenceLanguage(field.value, Math.min(caret, field.value.length), language);
+                if (edit) applyEdit(field, edit);
+              }}
+            />
+          </div>
+        )}
+        {ghost && (
+          // The field's placeholder says the same words to a screen reader; these are the ones that are painted, so
+          // the key can follow them.
+          <div className="composer-suggestion" dir="auto">
+            <span aria-hidden="true">{ghost}</span>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Use suggested prompt"
+              // The field keeps the focus: the click only fills it.
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={accept}
+            >
+              <kbd aria-hidden="true">⇥ Tab</kbd>
+            </button>
+          </div>
+        )}
+        {children}
+      </ComposerEditor>
+    </>
   );
 }

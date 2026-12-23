@@ -14,6 +14,33 @@ Expand **Worked for** to see why auto mode allowed or denied a tool call. A comp
 
 For work on another computer, see [Remote sessions](remote-sessions.md).
 
+## Edit a message with the terminal's keys
+
+The message field knows the keys of `agent` in a terminal:
+
+| Keys | What they do |
+| --- | --- |
+| Ctrl+P, Ctrl+N | The previous and the next prompt of this conversation. In a longer draft they move between its lines. |
+| Ctrl+S | Sets the draft aside. In an empty field it brings the draft back. |
+| Ctrl+Y, then Option+Y (Alt+Y) | Puts back the text you removed last with Ctrl+W, Ctrl+U, Ctrl+K or a word deletion, then the ones before it. |
+| Option+D (Alt+D), Ctrl+Delete | Removes the next word. |
+| Ctrl+_ | Undoes the last edit. |
+
+In a session of `agent`, these work too:
+
+| Keys | What they do |
+| --- | --- |
+| Option+T (Alt+T) | The next effort level |
+| Option+P (Alt+P) | The model picker |
+| Option+Shift+P (Alt+Shift+P) | The next pinned model |
+| Option+O (Alt+O) | The next speed, as `/fast` |
+| Ctrl+B during a turn | The running command or subagent goes on in the background. |
+| Ctrl+X Ctrl+S during a turn, on macOS also Ctrl+Enter | The draft and every waiting message reach the model at once. A message with files, or a waiting command, ends the turn first. |
+
+On Windows and Linux the window's own shortcuts come first: Ctrl+P opens a file and Ctrl+N starts a session. To use them in the message field, remove those shortcuts in **Settings → Keyboard shortcuts**. Ctrl+B belongs to the field during a turn and toggles the sidebar otherwise.
+
+A paste of more than 3 lines shows as one tag, `[Pasted text #1 +12 lines]`, and the message carries the whole text. With the caret at the tag, a box over the field shows the first lines. Paste the same text again or double-click the tag to put it all in the field. **Paste as Text** never makes a tag.
+
 ## Update everything at once
 
 Open **Settings → About** and choose **Update everything…**. The update button in the sidebar offers it too: when an app update waits, and when a check of the last day found an update for another computer or a provider CLI. Agent asks each part whether it has a newer version: the app, the Agent CLI, your provider CLIs, and Agent on the computers in **Settings → Environments** that you can reach. A computer that is only found on your tailnet is asked once you add it or its listener answers. The list shows what would change on each computer, and what it leaves out and why. It also says what else happens: npm packages of provider CLIs may run installation scripts, and updating the Agent CLI restarts its listener. Nothing changes until you choose **Update**.

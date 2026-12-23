@@ -64,9 +64,12 @@ import { applyEdit } from "./composer-editor";
 import { ComposerBackground, backgroundRows, type BackgroundTarget } from "./composer-background";
 import { ComposerField, type SendIntent } from "./composer-field";
 import { historySearch, type PromptHistory } from "./composer-history";
+import { isSpeedKey } from "./composer-line-keys";
 import { indentLines } from "./composer-markdown";
+import { runModelCommand } from "./model-picker";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useComposerHotkeys } from "./composer-hotkeys";
+import { dropPastes, expandPastes, foldPastes, pastesOf, type Pastes } from "./composer-pastes";
 import { NARROW_VIEW, collapsesComposer, compactFooter, showsContextRow } from "./composer-layout";
 import { MAX_ATTACHMENTS, lengthProblem } from "./composer-limits";
 import { useBotsToAsk } from "./bots-session";
@@ -504,7 +507,8 @@ export function Composer({
     // The new agent starts now, so its pickers show before the next prompt.
     await warmSession(id);
   };
-  const [text, setText] = useState(draft);
+  const pastes = pastesOf(id);
+  const [text, setText] = useState(() => foldPastes(draft, pastes));
   const prediction = usePromptSuggestion(id, text);
   const sideQuestion = useServeSideQuestion(id, setText, report);
   const dictation = useRef<DictationHandle>(null);
@@ -919,7 +923,7 @@ export function Composer({
   const explicitShell = useRef<string | null>(null);
   const armShell = () => {
     if (!served || !text.startsWith("!")) return;
-    explicitShell.current = text;
+    explicitShell.current = expandPastes(text, pastes);
     window.setTimeout(() => {
       explicitShell.current = null;
     });
@@ -1142,6 +1146,7 @@ export function Composer({
       moveOn();
       return;
     }
+    if (intent === "now" && (await sendAllNow(message, attached))) return;
     // A slash command is a private control: it waits for the turn and is never steered into it.
     if (command || (served && (message.trimStart().startsWith("!") || queueOf<PromptFile>(id).entries.length > 0))) {
       enqueue(message, attached);
@@ -1199,7 +1204,8 @@ export function Composer({
     setNotice,
   );
   /** What the form does with a submitted message. A rejection puts the message and its uploads back in the field. */
-  const deliver = async ({ text: message, files: attached }: PromptMessage) => {
+  const deliver = async ({ text: shown, files: attached }: PromptMessage) => {
+    const message = expandPastes(shown, pastes);
     const intent = sendIntent.current;
     sendIntent.current = null;
     setProblem("");
@@ -1252,6 +1258,7 @@ export function Composer({
         return;
       }
       await route(message, attached, intent);
+      dropPastes(shown, pastes);
     } catch (error) {
       report(error);
       // PromptInput restores rejected messages and their uploads. A completed turn never rejects here.
@@ -1475,6 +1482,35 @@ export function Composer({
     // An agent that cannot be steered ends its turn for this message; the rest of the queue follows it.
     if (busy) void cancelTurn(id, true).catch(report);
   };
+  const sendingNow = useRef(false);
+  /**
+   * The CLI's Ctrl+Enter: the draft and everything that waits go into the running turn at once; a command or subagent
+   * goes on in the background. False for a shell or slash command, which only joins the queue, as in the CLI.
+   */
+  const sendAllNow = async (message: string, attached: PromptFile[]) => {
+    const waiting = queueOf<PromptFile>(id).entries;
+    const command = message.trimStart().startsWith("!") || (isCommand(message) && !attached.length);
+    if (command) return false;
+    if (sendingNow.current) throw new Error("The waiting messages are already on their way.");
+    if (attached.length || !waiting.every(steerable)) {
+      // Files and commands need a turn of their own: this one ends for them, and the queue goes on.
+      if (message.trim() || attached.length) enqueue(message, attached);
+      dispatch({ type: "resume" });
+      await cancelTurn(id, true);
+      return true;
+    }
+    sendingNow.current = true;
+    try {
+      for (const entry of waiting) {
+        await sessionAction(id, "queue", entry.text);
+        dispatchQueue<PromptFile>(id, { type: "remove", id: entry.id });
+      }
+      await sessionAction(id, "send_now", message);
+    } finally {
+      sendingNow.current = false;
+    }
+    return true;
+  };
   const steerQueued = () => {
     const first = queue.entries[0];
     if (first) sendEntryNow(first);
@@ -1544,7 +1580,7 @@ export function Composer({
   const saveEdit = () => {
     const editing = queue.editing;
     if (!editing) return;
-    const value = (messageField()?.value ?? text).trim();
+    const value = expandPastes(messageField()?.value ?? text, pastes).trim();
     const over = lengthProblem(value);
     if (over) {
       report(over);
@@ -1575,7 +1611,12 @@ export function Composer({
       saveEdit();
       return;
     }
-    const over = lengthProblem(input.text);
+    if (intent === "now" && !input.text.trim() && !input.files.length) {
+      setProblem("");
+      void sendAllNow("", []).catch(report);
+      return;
+    }
+    const over = lengthProblem(expandPastes(input.text, pastes));
     if (over) {
       input.announce(over);
       return;
@@ -1619,7 +1660,7 @@ export function Composer({
     if (!taken) return;
     setStashOpen(false);
     setNotice("");
-    const next = restoreInto(input.text, taken.entry.text);
+    const next = restoreInto(input.text, foldPastes(taken.entry.text, pastes));
     flushSync(() => setText(next));
     withField((field) => {
       field.focus();
@@ -1654,7 +1695,7 @@ export function Composer({
       return;
     }
     const refused = stash.add({
-      text: input.text,
+      text: expandPastes(input.text, pastes),
       files: input.files.map((file) => file.file),
       session: id,
       environment: stashEnvironment,
@@ -1706,6 +1747,8 @@ export function Composer({
       });
   };
 
+  // The CLI's keys for a running turn: it is this session's, it takes messages and asks for nothing.
+  const live = served && busy && !request && !queue.editing && !offline;
   useComposerHotkeys({
     root,
     working: busy,
@@ -1713,6 +1756,7 @@ export function Composer({
     mac,
     onStop: stopTurn,
     onSteerQueued: steerQueued,
+    onSendNow: live ? () => send("now") : undefined,
   });
 
   // The pickers fold into one menu in a narrow composer. It measures itself: a narrow pane of a wide window folds too.
@@ -1740,7 +1784,7 @@ export function Composer({
   // why it did not go out.
   const hidden = offline && request?.kind !== "question";
   const shortcut = sendShortcutOf(sendShortcut, enterSends);
-  const over = lengthProblem(text);
+  const over = lengthProblem(expandPastes(text, pastes));
 
   return (
     <div
@@ -1939,7 +1983,7 @@ export function Composer({
       <QueueList
         state={queue}
         sendNowTitle={sendNowTitle}
-        shortcut={mac ? "ctrl+enter" : "ctrl+shift+enter"}
+        shortcut={mac ? (live ? "mod+shift+enter" : "ctrl+enter") : "ctrl+shift+enter"}
         onSendNow={sendEntryNow}
         onEdit={editEntry}
         onCancelEdit={cancelEdit}
@@ -1956,6 +2000,7 @@ export function Composer({
       <PromptInput
         aria-label="Composer"
         data-cli-worktree={served && commands.some((c) => c.name === "worktree") ? "" : undefined}
+        data-cli-turn={live ? "" : undefined}
         disabled={!!fresh.held}
         value={text}
         onValueChange={(value) => {
@@ -2004,20 +2049,44 @@ export function Composer({
             if (!event.repeat) void recallFollowUps();
             return;
           }
+          if (live && matchesKeyboardEvent(key, "Control+B")) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (key.repeat) return;
+            setProblem("");
+            void sessionAction(id, "background", "")
+              .then((reply) => setNotice(reply.text))
+              .catch((error: unknown) => setNotice(error instanceof Error ? error.message : String(error)));
+            return;
+          }
+          if (matchesKeyboardEvent(key, "Alt+P")) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!key.repeat) runModelCommand("ade::PickModel", id);
+            return;
+          }
           const action =
             key.key === "?" && !key.ctrlKey && !key.metaKey && !key.altKey && !event.target.value
               ? "hotkeys"
               : matchesKeyboardEvent(key, "Mod+Shift+B")
                 ? "worktree"
-                : matchesKeyboardEvent(key, "Control+P")
+                : matchesKeyboardEvent(key, "Alt+Shift+P")
                   ? "model"
-                  : matchesKeyboardEvent(key, "Shift+Tab") &&
-                      !(
-                        richText &&
-                        indentLines(event.target.value, event.target.selectionStart, event.target.selectionEnd, true)
-                      )
-                    ? "effort"
-                    : null;
+                  : isSpeedKey(key, mac)
+                    ? "fast"
+                    : matchesKeyboardEvent(key, "Alt+T") ||
+                        (matchesKeyboardEvent(key, "Shift+Tab") &&
+                          !(
+                            richText &&
+                            indentLines(
+                              event.target.value,
+                              event.target.selectionStart,
+                              event.target.selectionEnd,
+                              true,
+                            )
+                          ))
+                      ? "effort"
+                      : null;
           if (!action || !commands.some((c) => c.name === action)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -2026,7 +2095,7 @@ export function Composer({
             void runCommand("/" + action).catch(report);
             return;
           }
-          void sessionAction(id, "command", "/" + action + " --cycle")
+          void sessionAction(id, "command", "/" + action + (action === "fast" ? "" : " --cycle"))
             .then((reply) => {
               if (reply.text) prompt.current?.announce(reply.text);
             })
@@ -2074,8 +2143,8 @@ export function Composer({
             sending={sending}
             commands={commands}
             busy={waiting}
-            run={runCommand}
-            wait={waitForTurn}
+            run={(command) => runCommand(expandPastes(command, pastes))}
+            wait={(command) => waitForTurn(expandPastes(command, pastes))}
             report={report}
             working={working}
             occupied={busy}
@@ -2110,6 +2179,7 @@ export function Composer({
           }
           id={id}
           served={served}
+          pastes={pastes}
           working={working}
           busy={busy}
           cloneReason={cloneReason}
@@ -2217,6 +2287,7 @@ type SurfaceProps = {
   acceptsAudio: boolean;
   id: string;
   served: boolean;
+  pastes: Pastes;
   /** A turn runs. */
   working: boolean;
   /** A turn runs, or a message is on its way. */
@@ -2281,6 +2352,7 @@ function Surface({
   acceptsAudio,
   id,
   served,
+  pastes,
   working,
   busy,
   cloneReason,
@@ -2496,6 +2568,7 @@ function Surface({
           working={busy}
           pristine={pristine}
           queued={queued}
+          pastes={pastes}
           editing={editing}
           request={request}
           suggestion={suggestion}

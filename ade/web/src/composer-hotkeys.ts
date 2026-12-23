@@ -58,6 +58,7 @@ export function useComposerHotkeys({
   mac,
   onStop,
   onSteerQueued,
+  onSendNow,
 }: {
   root: RefObject<HTMLElement | null>;
   /** A turn runs: Escape stops it. */
@@ -67,6 +68,8 @@ export function useComposerHotkeys({
   mac: boolean;
   onStop: () => void;
   onSteerQueued: () => void;
+  /** Sends the draft and everything waiting into the running turn; only for a session that can take them. */
+  onSendNow?: () => void;
 }) {
   const mine = (event: KeyboardEvent) =>
     !event.repeat &&
@@ -90,5 +93,13 @@ export function useComposerHotkeys({
   };
   useHotkey("Mod+Shift+Enter", steer, { ...passive, enabled: queued > 0, ignoreInputs: false });
   // On macOS ctrl+Enter is the key of its own T3 Code gives this; elsewhere it is mod+Enter, which sends.
-  useHotkey("Control+Enter", steer, { ...passive, enabled: mac && queued > 0, ignoreInputs: false });
+  useHotkey(
+    "Control+Enter",
+    (event) => {
+      if (!mine(event)) return;
+      event.preventDefault();
+      (onSendNow ?? onSteerQueued)();
+    },
+    { ...passive, enabled: mac && (queued > 0 || !!onSendNow), ignoreInputs: false },
+  );
 }

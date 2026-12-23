@@ -180,3 +180,22 @@ test("mod+z undoes a thread action only while the sidebar offers it, and first o
   down(z());
   expect(live(undo!, composer, z())).toBe(false);
 });
+
+test("KEY-31: Ctrl+B in the message field of a running CLI turn is the field's, elsewhere the sidebar's", () => {
+  class Field {
+    constructor(readonly marks: string) {}
+    closest = (selector: string) => (this.marks.includes(selector) ? this : null);
+  }
+  vi.stubGlobal("HTMLTextAreaElement", Field);
+  const { rules } = keyState("[]", RULE_CONTEXT);
+  const [toggle] = of(
+    definitions(rules, () => {}),
+    "ade::ToggleSidebar",
+  );
+  const takes = (marks: string) => {
+    const field = new Field(marks);
+    return live(toggle!, field, { ...press("KeyB", "b", { ctrl: true }), target: field });
+  };
+  expect(takes("[data-cli-turn]")).toBe(false);
+  expect(takes("")).toBe(true);
+});

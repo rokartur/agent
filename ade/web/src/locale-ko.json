@@ -628,5 +628,8 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI를 업데이트하는 컴퓨터에서는 리스너가 다시 시작되며, 연결된 터미널과 창은 한 번 다시 연결됩니다. 세션은 계속 실행됩니다.",
   "What this does": "수행되는 작업",
   "Updates are available": "업데이트가 있습니다",
-  "For the CLIs here or agent on another computer.": "이 컴퓨터의 CLI 또는 다른 컴퓨터의 agent용입니다."
+  "For the CLIs here or agent on another computer.": "이 컴퓨터의 CLI 또는 다른 컴퓨터의 agent용입니다.",
+  "Pasted text": "붙여넣은 텍스트",
+  "… {count} more lines": "… {count}줄 더 있음",
+  "Paste again or double-click the tag to expand": "다시 붙여넣거나 태그를 두 번 클릭하면 펼쳐집니다"
 }

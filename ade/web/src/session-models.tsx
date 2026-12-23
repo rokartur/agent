@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { isMac } from "./browser-keys";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -159,7 +160,11 @@ export function SessionModels({
           ))}
       </div>
       <p className="text-secondary" role="status">
-        {saving ? "Saving…" : "Tab pins or unpins for Ctrl+P. ← and → change effort. Enter selects. Esc cancels."}
+        {saving
+          ? "Saving…"
+          : "Tab pins or unpins for " +
+            (isMac() ? "Option" : "Alt") +
+            "+Shift+P. ← and → change effort. Enter selects. Esc cancels."}
       </p>
       {error && <p role="alert">{error}</p>}
     </>

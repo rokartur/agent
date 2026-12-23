@@ -1,11 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
-import { freeCliKeys } from "./app";
 import { expect, test } from "./serve-fixture";
 
-test("PKEY-08 and KEY-24: model filter, pins, effort and Ctrl+P reach the running agent", async ({ shared }) => {
-  freeCliKeys(shared.home, "ade::QuickOpen");
+test("PKEY-08 and KEY-24: model filter, pins, effort and Alt+Shift+P reach the running agent", async ({ shared }) => {
   const { page } = await openSource(shared);
   const settings = () => JSON.parse(readFileSync(join(shared.home, ".agents", "settings.json"), "utf8"));
   const model = (name: string) => chat(page).getByRole("button", { name: "Model: fixture/" + name, exact: true });
@@ -56,7 +54,7 @@ test("PKEY-08 and KEY-24: model filter, pins, effort and Ctrl+P reach the runnin
   expect(settings().thinking).toBe("medium");
   await input(page).fill("Keep this draft");
   for (const name of ["first", "second"]) {
-    await input(page).press("Control+p");
+    await input(page).press("Alt+Shift+P");
     await expect(model(name)).toBeVisible();
     await expect(input(page)).toHaveValue("Keep this draft");
   }
@@ -64,7 +62,7 @@ test("PKEY-08 and KEY-24: model filter, pins, effort and Ctrl+P reach the runnin
   await pin("second", pins.slice(1));
   await pin("first", []);
   await key("Escape");
-  await input(page).press("Control+p");
+  await input(page).press("Alt+Shift+P");
   shared.model.replies.push({ text: "Last selection acknowledged." });
   await submit(page, "Report the final selection.");
   await expect(replies(page).last()).toContainText("Last selection acknowledged.");
@@ -124,6 +122,32 @@ test("KEY-20 KEY-23: question mark toggles help only on an empty field and Shift
   await field.press("Shift+Tab");
   await expect.poll(() => settings().thinking).toBe("off");
   await expect(field).toHaveValue("why?");
+  expect(shared.model.requests).toHaveLength(1);
+});
+
+test("KEY-38 KEY-39 KEY-40: Alt+T cycles effort, Alt+P opens the model picker and Alt+O changes the speed", async ({
+  shared,
+}) => {
+  const { page } = await openSource(shared);
+  const field = input(page);
+  const settings = () => JSON.parse(readFileSync(join(shared.home, ".agents", "settings.json"), "utf8"));
+  await field.fill("Keep this draft");
+  const effort = chat(page).getByRole("button", { name: /^Effort: / });
+  await field.press("Alt+t");
+  await expect(effort).toHaveAttribute("aria-label", /xhigh/i);
+  await expect.poll(() => settings().thinking).toBe("xhigh");
+  await field.press("Alt+t");
+  await expect(effort).toHaveAttribute("aria-label", /max/i);
+  const picker = page.locator("[data-model-picker-content]");
+  await field.press("Alt+p");
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  for (const speed of ["fast", "ultrafast", "standard"]) {
+    await field.press("Alt+o");
+    await expect.poll(() => settings().speed ?? "standard").toBe(speed);
+  }
+  await expect(field).toHaveValue("Keep this draft");
   expect(shared.model.requests).toHaveLength(1);
 });
 

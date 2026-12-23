@@ -628,5 +628,8 @@
   "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Там, где обновляется Agent CLI, перезапустится его служба прослушивания: подключённые через неё терминалы и окна один раз переподключатся. Сеансы продолжат работу.",
   "What this does": "Что произойдёт",
   "Updates are available": "Доступны обновления",
-  "For the CLIs here or agent on another computer.": "Для CLI на этом компьютере или agent на другом компьютере."
+  "For the CLIs here or agent on another computer.": "Для CLI на этом компьютере или agent на другом компьютере.",
+  "Pasted text": "Вставленный текст",
+  "… {count} more lines": "… ещё строк: {count}",
+  "Paste again or double-click the tag to expand": "Вставьте ещё раз или дважды щёлкните метку, чтобы развернуть"
 }
