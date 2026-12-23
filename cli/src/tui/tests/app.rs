@@ -1643,6 +1643,25 @@ fn a_paste_tag_previews_its_text_and_a_double_click_expands_it() {
     assert!(preview.iter().all(|row| render::width(row) == render::width(&preview[0])), "{preview:#?}");
     assert!(screen(&mut app, 30).iter().all(|row| render::width(row) <= 30));
 
+    // A terminal that draws "│", "─" and "╭" two columns wide.
+    let (mut wide, _lines) = server::Client::fake(1);
+    wide.ambiguous_wide = true;
+    app.add_client(wide);
+    let rows = screen(&mut app, 80);
+    let boxed: Vec<_> = rows.iter().filter(|row| ["╭─", "│ ", "╰─"].iter().any(|start| row.trim_start().starts_with(start))).collect();
+    assert!(boxed.len() >= 9 && boxed.iter().any(|row| row.contains("paste again")), "{rows:#?}");
+    let preview = &boxed[boxed.len() - 9..];
+    assert!(preview.iter().all(|row| render::width(row.trim()) == render::width(preview[0].trim())), "{preview:#?}");
+    assert!(rows.iter().all(|row| render::width(row) <= 80), "{rows:#?}");
+    app.settings.glyphs = "unicode".into();
+    assert!(screen(&mut app, 80)[app.layout.input_top - 1].contains("╰─ paste again or double-click the tag to expand ─╯"));
+    app.settings.glyphs = "ascii".into();
+    let rows = screen(&mut app, 80);
+    assert!(rows[app.layout.input_top - 1].contains("+- paste again or double-click the tag to expand -+"), "{rows:#?}");
+    assert!(rows.iter().all(|row| row.is_ascii()), "{rows:#?}");
+    app.settings.glyphs = "auto".into();
+    app.clients.clear();
+
     app.editor.insert(" then");
     assert!(!screen(&mut app, 80).iter().any(|row| row.contains("paste again")), "the preview goes once typing moves on");
 

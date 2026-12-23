@@ -337,14 +337,17 @@ pub(super) fn shortcuts_rows(width: usize) -> Vec<Line> {
 
 /// `rows` in a rounded border, every row padded to the widest so the floating corner covers text under it evenly.
 pub(super) fn framed(rows: Vec<Line>, width: usize) -> Vec<Line> {
-    let inner = rows.iter().map(line_width).max().unwrap_or(0).min(width.saturating_sub(4));
-    let mut boxed = vec![vec![span(format!("╭{}╮", "─".repeat(inner + 2)), PROMPT_BORDER)]];
+    // Two borders and a space on each side; whole "─" have to fill the rest, also where one takes two columns.
+    let border = render::width("│");
+    let inner = rows.iter().map(line_width).max().unwrap_or(0).next_multiple_of(border).min(width.saturating_sub(2 + 2 * border) / border * border);
+    let rule = render::rule(inner + 2);
+    let mut boxed = vec![vec![span(format!("╭{rule}╮"), PROMPT_BORDER)]];
     for row in rows {
         let row = truncate(&row, inner);
         let pad = " ".repeat(inner - line_width(&row));
         boxed.push([vec![span("│ ", PROMPT_BORDER)], row, vec![span(format!("{pad} "), PLAIN), span("│", PROMPT_BORDER)]].concat());
     }
-    boxed.push(vec![span(format!("╰{}╯", "─".repeat(inner + 2)), PROMPT_BORDER)]);
+    boxed.push(vec![span(format!("╰{rule}╯"), PROMPT_BORDER)]);
     boxed
 }
 

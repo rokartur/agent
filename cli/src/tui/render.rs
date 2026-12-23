@@ -58,9 +58,10 @@ pub fn set_file_link_mode(mode: FileLinkMode) {
     FILE_LINK_MODE.with(|cell| *cell.borrow_mut() = mode);
 }
 
-/// Sets how glyphs are rendered and measured for the current frame.
-pub fn set_glyph_mode(ascii: bool, ambiguous_wide: bool) {
-    GLYPH_MODE.with(|mode| mode.set((ascii, !ascii && ambiguous_wide)));
+/// Sets how glyphs are rendered and measured for the current frame, and says whether that changed.
+pub fn set_glyph_mode(ascii: bool, ambiguous_wide: bool) -> bool {
+    let next = (ascii, !ascii && ambiguous_wide);
+    GLYPH_MODE.with(|mode| mode.replace(next)) != next
 }
 
 /// Replaces Unicode UI decoration glyphs with ASCII equivalents when `glyphs: "ascii"` is active.
@@ -68,21 +69,26 @@ pub fn to_ascii_glyphs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
-            '•' | '⏺' | '●' | '○' | '◌' => out.push('*'),
+            '•' | '⏺' | '●' | '○' | '◌' | '◎' | '◉' | '◦' | '◐' | '◜'..='◟' | '■' | '◆' | '◇' | '◈' | '∴' | '✢'..='✽' | '⬛' => out.push('*'),
             '✓' | '✔' => out.push('v'),
             '✗' | '✘' | '✕' => out.push('x'),
             '❯' | '▸' | '▶' | '⏵' => out.push('>'),
             '└' => out.push_str("\\-"),
             '├' => out.push_str("|-"),
-            '│' | '┃' | '▏' | '▎' | '▍' | '▌' | '▋' | '▊' | '▉' => out.push('|'),
+            '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '┘' | '┤' | '┬' | '┴' | '┼' => out.push('+'),
+            '⎿' => out.push('\\'),
+            '│' | '┃' | '╵' | '╷' | '▏' | '▎' | '▍' | '▌' | '▋' | '▊' | '▉' => out.push('|'),
             '─' | '━' | '═' => out.push('-'),
             '…' => out.push_str("..."),
-            '↑' => out.push('^'),
-            '↓' => out.push('v'),
+            '↑' | '▲' => out.push('^'),
+            '↓' | '▾' | '⬇' => out.push('v'),
+            '⏸' => out.push('='),
+            '⌕' => out.push('?'),
+            'ℹ' => out.push('i'),
             '→' => out.push_str("->"),
             '←' => out.push_str("<-"),
             '·' => out.push('.'),
-            '░' | '▒' | '▓' | '█' => out.push('#'),
+            '▁'..='▇' | '░' | '▒' | '▓' | '█' => out.push('#'),
             '\u{2800}'..='\u{28FF}' => out.push('*'),
             _ => out.push(ch),
         }
@@ -220,6 +226,11 @@ pub fn drawn_width(text: &str) -> usize {
     let measure = if GLYPH_MODE.with(|mode| mode.get().1) { UnicodeWidthStr::width_cjk } else { UnicodeWidthStr::width };
     // `to_ansi` drops control characters, which unicode-width counts as one column.
     text.split(char::is_control).map(measure).sum()
+}
+
+/// A horizontal line over `cells` columns, in a terminal that draws "─" two columns wide with half as many.
+pub fn rule(cells: usize) -> String {
+    "─".repeat(cells / drawn_width("─"))
 }
 
 pub fn line_width(line: &Line) -> usize {
