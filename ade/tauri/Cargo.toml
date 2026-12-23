@@ -28,6 +28,9 @@ serde_json = "1"
 jiff = "0.2"
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
 tauri = { version = "=3.0.0-alpha.7", features = ["unstable"] }
+# The Parakeet, Canary and Moonshine speech models, from source with CMake like CEF; ../.cargo/config.toml says for which
+# processors.
+transcribe-cpp = "=0.6.0"
 tauri-plugin-notification = "=3.0.0-alpha.3"
 # Depending on it selects the CEF runtime for tauri-build and the Tauri CLI as well (ADR 0008).
 tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["unstable"] }

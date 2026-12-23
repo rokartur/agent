@@ -1,10 +1,12 @@
-//! The whisper models of the CLI's `/voice settings`: which of them this device has, and fetching one.
+//! The local models: the whisper ones of the CLI's `/voice settings` and the others (models/gguf.rs) this app runs by
+//! itself. Which of them this device has, and fetching one.
 //!
-//! A model is fetched by `curl` from the address the CLI uses into `ggml-<name>.bin.part` beside its place, and moved
+//! A whisper model is fetched by `curl` from the address the CLI uses into `ggml-<name>.bin.part` beside its place, and moved
 //! into place only when its size and SHA-256 are the published ones, so a cut or tampered transfer never becomes the
 //! model. A cut transfer keeps its part, and the next try, here or in the CLI, goes on from it.
 
 pub(super) mod existing;
+mod gguf;
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+pub(super) use gguf::{Gguf, gguf};
+
 /// Where the CLI fetches its models (cli/src/tools/video.rs, `WHISPER_MODELS_URL`).
 const MODELS_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
 /// How often a running download looks at whether it was cancelled.
@@ -22,7 +26,10 @@ const TICK: Duration = Duration::from_millis(200);
 /// curl's exit code for a server that cannot go on from a byte: the part is then of no use to the next try.
 const CANNOT_RESUME: i32 = 33;
 
-/// A model the CLI lists (cli/src/tui/voice_models.rs, `WHISPER_MODELS`): its size and SHA-256 as published, and the
+/// Keeps a model that has arrived as the one in use.
+type Use = Box<dyn FnOnce(&str) -> Result<(), String> + Send>;
+
+/// A model the CLI lists (cli/src/tui/voice_models.rs, `WHISPER_MODELS`) or one of gguf.rs: its size and SHA-256 as published, and the
 /// CLI's own marks for speed and accuracy, 1 to 5.
 pub(super) struct Known {
     pub name: &'static str,
@@ -30,6 +37,11 @@ pub(super) struct Known {
     pub sha256: &'static str,
     pub speed: u8,
     pub accuracy: u8,
+}
+
+/// Every model the page lists: the CLI's in its order, then the others.
+fn every() -> impl Iterator<Item = &'static Known> {
+    KNOWN.iter().chain(gguf::GGUF.iter().map(|gguf| &gguf.model))
 }
 
 #[rustfmt::skip]
@@ -85,7 +97,7 @@ pub struct VoiceModel {
     pub name: String,
     /// Its size when complete; of a model the list does not know, the size of its file.
     pub bytes: u32,
-    /// The CLI's marks, 1 to 5; 0 for a model the list does not know.
+    /// Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know.
     pub speed: u8,
     pub accuracy: u8,
     /// Whether the list knows it, and so can fetch it.
@@ -95,16 +107,40 @@ pub struct VoiceModel {
     pub received: u32,
     /// Why its last download ended without the model, until the next try.
     pub problem: Option<String>,
+    /// The languages it hears; none stands for every language of whisper.
+    pub languages: Vec<String>,
+    /// It tells the language by itself.
+    pub detects: bool,
+    /// It can translate what it hears to English.
+    pub translates: bool,
+    /// What the model is published under; empty for a model the list does not know.
+    pub license: String,
+}
+
+/// The file model `name` is published and kept as.
+fn file_name(name: &str) -> String {
+    gguf(name).map_or_else(|| format!("ggml-{name}.bin"), Gguf::file_name)
 }
 
 /// Where model `name` sits, as in the CLI.
 pub(super) fn file(home: &Path, name: &str) -> PathBuf {
-    home.join(".agents/models").join(format!("ggml-{name}.bin"))
+    home.join(".agents/models").join(file_name(name))
 }
 
 /// Where a download of the model at `path` is kept until it is whole: the CLI's own name, so either resumes the other's.
 fn part_of(path: &Path) -> PathBuf {
-    path.with_extension("bin.part")
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    part.into()
+}
+
+/// Whisper hears every language, except by a model made for English alone.
+fn whisper_languages(name: &str) -> Vec<String> {
+    if name.contains(".en") { vec!["en".into()] } else { Vec::new() }
+}
+
+pub(super) fn whisper_translates(name: &str) -> bool {
+    !name.contains(".en") && !name.contains("turbo")
 }
 
 /// The downloads that run, and why the last try of a model ended without it.
@@ -119,10 +155,10 @@ struct Inner {
 }
 
 impl Downloads {
-    /// Starts fetching `name` on a thread of its own, unless it is here already or on its way. Once here it becomes
-    /// the model in use, as in the CLI.
-    pub(super) fn start(&self, home: &Path, curl: Option<&Path>, name: &str) -> Result<(), String> {
-        let model = KNOWN.iter().find(|model| model.name == name).ok_or_else(|| format!("{name} is not a model Agent can download."))?;
+    /// Starts fetching `name` on a thread of its own, unless it is here already or on its way. Once here `chosen` makes
+    /// it the model in use, as the CLI does.
+    pub(super) fn start(&self, home: &Path, curl: Option<&Path>, name: &str, chosen: Use) -> Result<(), String> {
+        let model = every().find(|model| model.name == name).ok_or_else(|| format!("{name} is not a model Agent can download."))?;
         let path = file(home, model.name);
         if path.is_file() {
             return Ok(());
@@ -142,7 +178,7 @@ impl Downloads {
             inner.problems.remove(model.name);
         }
         let (downloads, home) = (self.clone(), home.to_path_buf());
-        let url = format!("{MODELS_URL}/ggml-{}.bin", model.name);
+        let url = gguf(model.name).map_or_else(|| format!("{MODELS_URL}/{}", file_name(model.name)), Gguf::url);
         std::thread::spawn(move || {
             let install = || -> Result<(), String> {
                 for source in cached {
@@ -159,7 +195,7 @@ impl Downloads {
                 let curl = curl.as_deref().ok_or("Could not verify the cached model. Install curl to download a fresh copy.")?;
                 download(curl, &url, &path, model, &cancel)
             };
-            let result = install().and_then(|()| super::set_voice(&home, None, Some(model.name)));
+            let result = install().and_then(|()| chosen(model.name));
             let mut inner = downloads.0.lock().unwrap();
             inner.running.remove(model.name);
             // A cancel is what the user asked for, not a problem to show.
@@ -184,14 +220,15 @@ impl Downloads {
     }
 }
 
-/// The models for the page: the CLI's list in its order, then the files of the models folder the list does not know,
+/// The models for the page: the CLI's list in its order, the others, then the files of the models folder the list does not know,
 /// and last the model in use if it is neither.
 pub(super) fn list(home: Option<&Path>, chosen: &str, downloads: &Downloads) -> Vec<VoiceModel> {
     let inner = downloads.0.lock().unwrap();
     let size = |path: &Path| std::fs::metadata(path).ok().filter(|meta| meta.is_file()).map(|meta| meta.len());
     let short = |bytes: u64| u32::try_from(bytes).unwrap_or(u32::MAX);
     let mut models = Vec::new();
-    for model in &KNOWN {
+    for model in every() {
+        let gguf = gguf(model.name);
         let path = home.map(|home| file(home, model.name));
         let installed = path.as_deref().and_then(size).is_some();
         let received = path.as_deref().and_then(|path| size(&part_of(path))).unwrap_or(0);
@@ -213,16 +250,33 @@ pub(super) fn list(home: Option<&Path>, chosen: &str, downloads: &Downloads) -> 
             state,
             received: if installed { 0 } else { short(received) },
             problem: inner.problems.get(model.name).cloned(),
+            languages: gguf.map(|gguf| gguf.languages.split(' ').map(str::to_string).collect()).unwrap_or_else(|| whisper_languages(model.name)),
+            detects: gguf.map_or(!model.name.contains(".en"), |gguf| gguf.detects),
+            translates: gguf.map_or_else(|| whisper_translates(model.name), |gguf| gguf.translates),
+            license: gguf.map_or("MIT", |gguf| gguf.license).to_string(),
         });
     }
-    let unknown = |name: String, bytes: u64, state: ModelState| VoiceModel { name, bytes: short(bytes), speed: 0, accuracy: 0, known: false, state, received: 0, problem: None };
+    let unknown = |name: String, bytes: u64, state: ModelState| VoiceModel {
+        languages: whisper_languages(&name),
+        detects: !name.contains(".en"),
+        translates: whisper_translates(&name),
+        name,
+        bytes: short(bytes),
+        speed: 0,
+        accuracy: 0,
+        known: false,
+        state,
+        received: 0,
+        problem: None,
+        license: String::new(),
+    };
     if let Some(home) = home {
         let mut others = Vec::new();
         for entry in std::fs::read_dir(home.join(".agents/models")).into_iter().flatten().flatten() {
             let Ok(file_name) = entry.file_name().into_string() else { continue };
             let Some(name) = file_name.strip_prefix("ggml-").and_then(|rest| rest.strip_suffix(".bin")) else { continue };
             // The folder also keeps the voice-activity model of the CLI's video tool, which is no whisper model.
-            if name.starts_with("silero") || !super::plain(name, 64) || KNOWN.iter().any(|model| model.name == name) {
+            if name.starts_with("silero") || !super::plain(name, 64) || every().any(|model| model.name == name) {
                 continue;
             }
             if let Some(bytes) = size(&entry.path()) {
@@ -238,19 +292,22 @@ pub(super) fn list(home: Option<&Path>, chosen: &str, downloads: &Downloads) -> 
     models
 }
 
-/// Removes model `name` and what a cut download left of it. The model in use stays: another is picked first, as in
-/// the CLI.
-pub(super) fn delete(home: &Path, chosen: &str, name: &str, downloads: &Downloads) -> Result<(), String> {
+/// Removes model `name` and what a cut download left of it. The model in use stays, and so does the one of the CLI,
+/// `shared`: another is picked first, as in the CLI.
+pub(super) fn delete(home: &Path, chosen: &str, shared: &str, name: &str, downloads: &Downloads) -> Result<(), String> {
     if !super::plain(name, 64) {
         return Err(format!("{name} is not a model's name."));
     }
     if name == chosen {
         return Err(format!("{name} is in use. Pick another model first."));
     }
+    let path = file(home, name);
+    if name == shared && path.is_file() {
+        return Err(format!("/voice in the Agent CLI uses {name}. Pick another model there first."));
+    }
     if downloads.running(name) {
         return Err(format!("{name} is being downloaded. Cancel the download first."));
     }
-    let path = file(home, name);
     for target in [part_of(&path), path] {
         if let Err(error) = std::fs::remove_file(&target)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -378,6 +435,11 @@ mod tests {
         tempfile::Builder::new().prefix("ade-t3-6517-media-models-").tempdir().unwrap()
     }
 
+    /// For a download that must not end with a model in use.
+    fn unused() -> Use {
+        Box::new(|name| panic!("{name} was chosen"))
+    }
+
     fn row<'a>(models: &'a [VoiceModel], name: &str) -> &'a VoiceModel {
         models.iter().find(|model| model.name == name).unwrap_or_else(|| panic!("{name} is listed"))
     }
@@ -411,6 +473,10 @@ mod tests {
         let path = file(Path::new("/home/user"), "base.en");
         assert_eq!(path, Path::new("/home/user/.agents/models/ggml-base.en.bin"));
         assert_eq!(part_of(&path), Path::new("/home/user/.agents/models/ggml-base.en.bin.part"));
+        // The others keep the name they are published under, which Handy and the Hugging Face cache keep too.
+        let path = file(Path::new("/home/user"), "parakeet-tdt-0.6b-v3");
+        assert_eq!(path, Path::new("/home/user/.agents/models/parakeet-tdt-0.6b-v3-Q8_0.gguf"));
+        assert_eq!(part_of(&path), Path::new("/home/user/.agents/models/parakeet-tdt-0.6b-v3-Q8_0.gguf.part"));
     }
 
     #[test]
@@ -428,7 +494,7 @@ mod tests {
         downloads.0.lock().unwrap().problems.insert("base".into(), "The download of base stopped.".into());
         let listed = list(Some(home.path()), "tiny", &downloads);
         let names: Vec<&str> = listed.iter().map(|model| model.name.as_str()).collect();
-        let mut expected: Vec<&str> = KNOWN.iter().map(|model| model.name).collect();
+        let mut expected: Vec<&str> = every().map(|model| model.name).collect();
         expected.push("my-own");
         assert_eq!(names, expected);
         let tiny = row(&listed, "tiny");
@@ -438,10 +504,49 @@ mod tests {
         assert_eq!(row(&listed, "small").state, ModelState::Downloading);
         assert_eq!(row(&listed, "large-v3").state, ModelState::Missing);
         assert_eq!(row(&listed, "large-v3").bytes, 3095033483);
-        assert_eq!(*row(&listed, "my-own"), VoiceModel { name: "my-own".into(), bytes: 6, speed: 0, accuracy: 0, known: false, state: ModelState::Installed, received: 0, problem: None });
+        assert_eq!(
+            *row(&listed, "my-own"),
+            VoiceModel {
+                name: "my-own".into(),
+                bytes: 6,
+                speed: 0,
+                accuracy: 0,
+                known: false,
+                state: ModelState::Installed,
+                received: 0,
+                problem: None,
+                languages: vec![],
+                detects: true,
+                translates: true,
+                license: String::new()
+            }
+        );
         // A model named in settings.json that is neither listed nor here is still shown, as missing.
         let named = list(Some(home.path()), "distil-large", &downloads);
-        assert_eq!(*named.last().unwrap(), VoiceModel { name: "distil-large".into(), bytes: 0, speed: 0, accuracy: 0, known: false, state: ModelState::Missing, received: 0, problem: None });
+        assert_eq!(
+            *named.last().unwrap(),
+            VoiceModel {
+                name: "distil-large".into(),
+                bytes: 0,
+                speed: 0,
+                accuracy: 0,
+                known: false,
+                state: ModelState::Missing,
+                received: 0,
+                problem: None,
+                languages: vec![],
+                detects: true,
+                translates: true,
+                license: String::new()
+            }
+        );
+        // What a model hears comes from the list: Whisper every language but by its English models, the others theirs.
+        let hears = |name: &str| (row(&listed, name).languages.join(" "), row(&listed, name).detects, row(&listed, name).translates, row(&listed, name).license.as_str());
+        assert_eq!(hears("tiny"), (String::new(), true, true, "MIT"));
+        assert_eq!(hears("tiny.en"), ("en".into(), false, false, "MIT"));
+        assert_eq!(hears("large-v3-turbo"), (String::new(), true, false, "MIT"));
+        assert_eq!(hears("moonshine-tiny"), ("en".into(), false, false, "MIT"));
+        assert_eq!(hears("canary-180m-flash"), ("en de es fr".into(), false, true, "CC BY 4.0"));
         // Without a home nothing is here.
         assert!(list(None, "tiny", &Downloads::default()).iter().all(|model| model.state == ModelState::Missing));
     }
@@ -456,29 +561,34 @@ mod tests {
         }
         let downloads = Downloads::default();
         downloads.0.lock().unwrap().problems.insert("base".into(), "stopped".into());
-        assert_eq!(delete(home.path(), "tiny", "tiny", &downloads), Err("tiny is in use. Pick another model first.".to_string()));
-        assert_eq!(delete(home.path(), "tiny", "../tiny", &downloads), Err("../tiny is not a model's name.".to_string()));
+        assert_eq!(delete(home.path(), "tiny", "tiny", "tiny", &downloads), Err("tiny is in use. Pick another model first.".to_string()));
+        assert_eq!(delete(home.path(), "tiny", "tiny", "../tiny", &downloads), Err("../tiny is not a model's name.".to_string()));
         downloads.0.lock().unwrap().running.insert("small".into(), Arc::new(AtomicBool::new(false)));
-        assert_eq!(delete(home.path(), "tiny", "small", &downloads), Err("small is being downloaded. Cancel the download first.".to_string()));
-        assert_eq!(delete(home.path(), "tiny", "base", &downloads), Ok(()));
+        assert_eq!(delete(home.path(), "tiny", "tiny", "small", &downloads), Err("small is being downloaded. Cancel the download first.".to_string()));
+        assert_eq!(delete(home.path(), "tiny", "tiny", "base", &downloads), Ok(()));
         assert!(models.join("ggml-tiny.bin").is_file() && models.join("ggml-small.bin.part").is_file());
         assert!(!models.join("ggml-base.bin").exists() && !models.join("ggml-base.bin.part").exists());
         assert!(downloads.0.lock().unwrap().problems.is_empty());
+        // The CLI's own model stays while this app uses another.
+        std::fs::write(models.join("moonshine-tiny-Q8_0.gguf"), "x").unwrap();
+        assert_eq!(delete(home.path(), "moonshine-tiny", "tiny", "tiny", &downloads), Err("/voice in the Agent CLI uses tiny. Pick another model there first.".to_string()));
+        assert_eq!(delete(home.path(), "tiny", "tiny", "moonshine-tiny", &downloads), Ok(()));
+        assert!(models.join("ggml-tiny.bin").is_file() && !models.join("moonshine-tiny-Q8_0.gguf").exists());
         // Nothing to delete is no failure.
-        assert_eq!(delete(home.path(), "tiny", "medium", &downloads), Ok(()));
+        assert_eq!(delete(home.path(), "tiny", "tiny", "medium", &downloads), Ok(()));
     }
 
     #[test]
     fn a_download_asks_only_for_a_listed_model_and_needs_curl() {
         let home = home();
         let downloads = Downloads::default();
-        assert_eq!(downloads.start(home.path(), None, "my-own"), Err("my-own is not a model Agent can download.".to_string()));
-        assert_eq!(downloads.start(home.path(), None, "tiny"), Err("Downloading a model needs curl, and this device has none.".to_string()));
+        assert_eq!(downloads.start(home.path(), None, "my-own", unused()), Err("my-own is not a model Agent can download.".to_string()));
+        assert_eq!(downloads.start(home.path(), None, "tiny", unused()), Err("Downloading a model needs curl, and this device has none.".to_string()));
         assert!(downloads.0.lock().unwrap().running.is_empty());
         // A model that is here already is not fetched again, whatever curl there is.
         std::fs::create_dir_all(home.path().join(".agents/models")).unwrap();
         std::fs::write(home.path().join(".agents/models/ggml-tiny.bin"), "model").unwrap();
-        assert_eq!(downloads.start(home.path(), None, "tiny"), Ok(()));
+        assert_eq!(downloads.start(home.path(), None, "tiny", unused()), Ok(()));
         assert!(downloads.0.lock().unwrap().running.is_empty());
         // Cancelling what does not run is nothing.
         downloads.cancel("tiny");
@@ -664,17 +774,23 @@ esac
             let failing = Fixture::new("hello");
             failing.mode("cut");
             let downloads = Downloads::default();
-            downloads.start(failing.dir.path(), Some(&failing.curl), "tiny-q5_1").unwrap();
-            let started = std::time::Instant::now();
-            while downloads.running("tiny-q5_1") {
-                assert!(started.elapsed() < Duration::from_secs(20), "the failed download ends");
-                std::thread::sleep(Duration::from_millis(20));
+            for name in ["tiny-q5_1", "moonshine-tiny"] {
+                downloads.start(failing.dir.path(), Some(&failing.curl), name, unused()).unwrap();
+                let started = std::time::Instant::now();
+                while downloads.running(name) {
+                    assert!(started.elapsed() < Duration::from_secs(20), "the failed download ends");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             }
             let listed = list(Some(failing.dir.path()), "tiny", &downloads);
             let model = row(&listed, "tiny-q5_1");
             assert_eq!((model.state, model.received), (ModelState::Partial, 3));
             assert!(model.problem.as_deref().unwrap().starts_with("The download of tiny-q5_1 stopped: (18) "), "{model:?}");
-            assert_eq!(failing.asked()[0].split(' ').next_back(), Some("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin"));
+            let asked = failing.asked();
+            assert_eq!(asked[0].split(' ').next_back(), Some("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin"));
+            // The others are fetched at the revision whose size and SHA-256 the list holds.
+            assert_eq!(asked[1].split(' ').next_back(), Some(gguf("moonshine-tiny").unwrap().url().as_str()));
+            assert_eq!(row(&listed, "moonshine-tiny").state, ModelState::Partial);
         }
     }
 }

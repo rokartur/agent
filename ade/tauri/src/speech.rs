@@ -2,7 +2,8 @@
 //!
 //! Three engines can hear the user. `apple` is the on-device recognizer of macOS the earlier ADE had: it reports words
 //! while the user still speaks (speech/apple.rs, switched on in speech/native.rs). `whisper` is the CLI's `/voice`:
-//! ffmpeg records, whisper-server transcribes when the recording ends (speech/whisper.rs). `fake` answers with the
+//! ffmpeg records, whisper-server transcribes when the recording ends (speech/whisper.rs). With a Parakeet, Canary or
+//! Moonshine model this app transcribes by itself (speech/transcriber.rs) under the same id. `fake` answers with the
 //! words of `ADE_FAKE_DICTATION` and never opens a microphone: the tests and the e2e suite run on it.
 //!
 //! The user may also send the finished recording away (speech/away.rs): to a linked environment, which transcribes it
@@ -13,9 +14,10 @@
 //! The page starts a recording with `dictation_start` and gets its events on a channel, in order, ending with
 //! `Stopped`. One recording runs at a time: a new start ends the one before it without a result.
 //!
-//! The settings page's Voice panel is the CLI's `/voice settings`: `voice_settings_set` writes the language and the
-//! model to `~/.agents/settings.json`, where the CLI reads them too, and the `voice_model_*` commands fetch and
-//! remove the models (speech/models.rs).
+//! The settings page's Voice panel is the CLI's `/voice settings`: `voice_settings_set` writes the language and a
+//! Whisper model to `~/.agents/settings.json`, where the CLI reads them too, and the `voice_model_*` commands fetch and
+//! remove the models (speech/models.rs). A model the CLI cannot run is kept in this app's own settings, so `/voice` goes
+//! on with the Whisper model it has.
 
 mod away;
 mod cleanup;
@@ -26,6 +28,7 @@ mod models;
 mod native;
 mod pcm;
 mod sign_in;
+pub mod transcriber;
 mod whisper;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +49,8 @@ use cloud::Provider;
 const AVAILABILITY_TTL: Duration = Duration::from_secs(2);
 /// The CLI's default `voice_model`.
 const DEFAULT_MODEL: &str = "large-v3-turbo-q5_0";
+/// Where the app's own settings keep a model the CLI cannot run; without it the CLI's `voice_model` is in use.
+const OWN_MODEL: &str = "speechModelId";
 /// The words of `ADE_FAKE_DICTATION` that make the fake engine fail instead of answer, so a test reaches each error.
 const FAKE_SILENCE: &str = "[silence]";
 const FAKE_BLOCKED: &str = "[blocked]";
@@ -147,8 +152,10 @@ pub struct VoiceStatus {
     /// Why raw audio cannot be recorded; None when it can.
     pub recorder: Option<String>,
     pub model: String,
+    /// The model `/voice` in the CLI uses; it stays on this device while it does.
+    pub cli_model: String,
     pub language: String,
-    /// The whisper models the CLI lists and the ones this device has, for the settings page.
+    /// The models the app can fetch and the ones this device has, for the settings page.
     pub models: Vec<models::VoiceModel>,
 }
 
@@ -233,8 +240,12 @@ struct Setup {
     /// What fetches a model. Under the fake it is only a curl a test put in its `ADE_MEDIA_TOOLS` folder, so a test
     /// never reaches the network.
     curl: Option<PathBuf>,
-    /// The CLI's `voice_model` and `voice_language` settings.
+    /// This program, which runs the models whisper-server cannot.
+    app: Option<PathBuf>,
+    /// The model in use: the app's own choice, else the CLI's.
     model: String,
+    /// The CLI's `voice_model` and `voice_language` settings.
+    cli_model: String,
     language: String,
     /// The linked environments and cloud providers the user may choose.
     places: away::Places,
@@ -257,15 +268,26 @@ impl Setup {
             places: away::Places { curl: curl.clone(), ..away::Places::default() },
             curl,
             home,
+            app: std::env::current_exe().ok(),
+            cli_model: model.clone(),
             model,
             language,
         }
     }
 
-    /// `read`, with the places away from this device: the app's settings and links say which there are. Nobody is
+    /// `read`, with the model the app's own settings name.
+    fn here(app: &AppHandle) -> Setup {
+        let mut setup = Setup::read();
+        if let Some(model) = own_model(&app.state::<Mutex<Store>>().lock().unwrap()) {
+            setup.model = model;
+        }
+        setup
+    }
+
+    /// `here`, with the places away from this device: the app's settings and links say which there are. Nobody is
     /// reached and no keychain is opened.
     fn of(app: &AppHandle) -> Setup {
-        let mut setup = Setup::read();
+        let mut setup = Setup::here(app);
         if setup.fake.is_none() {
             setup.places.linked = crate::linked_hosts::voice_places(app).into_iter().map(|(id, label, reason)| away::Linked { id, label, reason }).collect();
             let store = app.state::<Mutex<Store>>();
@@ -277,11 +299,15 @@ impl Setup {
 }
 
 impl Setup {
-    /// The language and translation as the whisper model in use can do them.
+    /// The language and translation as the model in use can do them.
     fn whispered(&self, language: Option<&str>, translate: bool) -> (String, bool) {
-        let english = self.model.contains(".en");
         let language = language.map(|language| language_code(Some(language))).unwrap_or_else(|| self.language.clone());
-        (if english { "en".into() } else { language }, translate && !english && !self.model.contains("turbo"))
+        if let Some(own) = models::gguf(&self.model) {
+            let language = own.language(&language).to_string();
+            let translate = translate && own.translates && language != "en";
+            return (language, translate);
+        }
+        (if self.model.contains(".en") { "en".into() } else { language }, translate && models::whisper_translates(&self.model))
     }
 
     fn client(&self) -> Result<cloud::Client, String> {
@@ -331,6 +357,31 @@ fn set_voice(home: &Path, language: Option<&str>, model: Option<&str>) -> Result
     })
 }
 
+/// The model the app's own settings name, if it is one only the app can run.
+fn own_model(store: &Store) -> Option<String> {
+    store.layers("").user[OWN_MODEL].as_str().filter(|name| models::gguf(name).is_some()).map(str::to_string)
+}
+
+/// `set_voice`, with `model` made the one in use: a Whisper one for `/voice` in the CLI too, any other for this app
+/// alone. A refusal changes nothing.
+fn use_voice(store: &Mutex<Store>, home: &Path, language: Option<&str>, model: Option<&str>) -> Result<(), String> {
+    let own = model.filter(|model| models::gguf(model).is_some());
+    if let Some(own) = own
+        && !models::file(home, own).is_file()
+    {
+        return Err(format!("{own} is not on this device yet. Download it first."));
+    }
+    // The CLI's file is left as it is when none of its own keys change.
+    if own.is_none() || language.is_some() {
+        set_voice(home, language, model.filter(|_| own.is_none()))?;
+    }
+    let mut store = store.lock().unwrap();
+    if model.is_none() || (own.is_none() && store.layers("").user.get(OWN_MODEL).is_none()) {
+        return Ok(());
+    }
+    store.set_key(None, &[OWN_MODEL], own.map(Into::into))
+}
+
 /// A language as whisper takes it: `auto`, or a code such as `pl` or `pt-BR`.
 fn language_code(language: Option<&str>) -> String {
     language.map(str::trim).filter(|code| !code.is_empty() && code.len() <= 16 && code.chars().all(|ch| ch.is_ascii_alphabetic() || ch == '-')).unwrap_or("auto").to_string()
@@ -369,7 +420,8 @@ fn engines(setup: &Setup) -> Vec<VoiceEngine> {
         engines.push(VoiceEngine { id: "apple".into(), label: "On-device (Apple)".into(), kind: EngineKind::Local, available: reason.is_none(), live: true, reason });
     }
     let reason = whisper::unavailable(setup);
-    engines.push(VoiceEngine { id: "whisper".into(), label: "Whisper (local model)".into(), kind: EngineKind::Local, available: reason.is_none(), live: false, reason });
+    let family = models::gguf(&setup.model).map_or("Whisper", models::Gguf::family);
+    engines.push(VoiceEngine { id: "whisper".into(), label: format!("{family} (local model)"), kind: EngineKind::Local, available: reason.is_none(), live: false, reason });
     // A place away from this device hears what this device records.
     let recorder = whisper::recorder_unavailable(setup);
     engines.extend(setup.places.linked.iter().map(|linked| {
@@ -394,6 +446,7 @@ fn status(setup: &Setup, downloads: &models::Downloads) -> VoiceStatus {
         engine: pick(&engines).map(|engine| engine.id.clone()),
         recorder: if setup.fake.is_some() { None } else { whisper::recorder_unavailable(setup) },
         model: setup.model.clone(),
+        cli_model: setup.cli_model.clone(),
         language: setup.language.clone(),
         models: models::list(setup.home.as_deref(), &setup.model, downloads),
         engines,
@@ -591,23 +644,26 @@ pub fn voice_status(app: AppHandle, speech: State<Speech>) -> VoiceStatus {
 
 const NO_HOME: &str = "Voice settings need a home folder, and this account has none.";
 
-/// Sets the CLI's `voice_language` and `voice_model`; what is None stays as it is. Answers with the state after it.
+/// Sets the language, shared with the CLI, and the model in use; what is None stays as it is. Answers with the state
+/// after it.
 #[tauri::command]
 pub fn voice_settings_set(app: AppHandle, speech: State<Speech>, language: Option<String>, model: Option<String>) -> Result<VoiceStatus, String> {
     let home = Setup::read().home.ok_or(NO_HOME)?;
-    set_voice(&home, language.as_deref(), model.as_deref())?;
+    use_voice(&app.state::<Mutex<Store>>(), &home, language.as_deref(), model.as_deref())?;
     if model.is_some() {
         speech.models.unload();
     }
     Ok(status(&Setup::of(&app), &speech.downloads))
 }
 
-/// Starts fetching a model of the CLI's list; `voice_status` then reports how far it is, and why it stopped if it did.
+/// Starts fetching a model of the list; `voice_status` then reports how far it is, and why it stopped if it did.
 /// Once here it is the model in use.
 #[tauri::command]
 pub fn voice_model_download(app: AppHandle, speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
     let setup = Setup::of(&app);
-    speech.downloads.start(setup.home.as_deref().ok_or(NO_HOME)?, setup.curl.as_deref(), &name)?;
+    let home = setup.home.clone().ok_or(NO_HOME)?;
+    let (app, to) = (app.clone(), home.clone());
+    speech.downloads.start(&home, setup.curl.as_deref(), &name, Box::new(move |model| use_voice(&app.state::<Mutex<Store>>(), &to, None, Some(model))))?;
     Ok(status(&setup, &speech.downloads))
 }
 
@@ -625,9 +681,10 @@ pub async fn voice_model_import(app: AppHandle, speech: State<'_, Speech>, windo
         return Ok(None);
     };
     let home = Setup::read().home.ok_or(NO_HOME)?;
+    let to = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let model = models::existing::import(&home, Path::new(&source))?;
-        set_voice(&home, None, Some(&model))
+        use_voice(&to.state::<Mutex<Store>>(), &home, None, Some(&model))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -689,7 +746,7 @@ pub fn voice_model_unload(speech: State<Speech>) {
 #[tauri::command]
 pub fn voice_model_delete(app: AppHandle, speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
     let setup = Setup::of(&app);
-    models::delete(setup.home.as_deref().ok_or(NO_HOME)?, &setup.model, &name, &speech.downloads)?;
+    models::delete(setup.home.as_deref().ok_or(NO_HOME)?, &setup.model, &setup.cli_model, &name, &speech.downloads)?;
     Ok(status(&setup, &speech.downloads))
 }
 
@@ -806,8 +863,8 @@ pub fn voice_openrouter_cancel(speech: State<Speech>, id: String) {
 }
 
 /// What this computer can do for a linked one that asks to have a recording transcribed: `{}`, or a code and why not.
-pub(crate) fn lends(_app: &AppHandle) -> serde_json::Value {
-    let setup = Setup::read();
+pub(crate) fn lends(app: &AppHandle) -> serde_json::Value {
+    let setup = Setup::here(app);
     match whisper::model_unavailable(&setup).filter(|_| setup.fake.is_none()) {
         Some(reason) => refusal(&Failure::new("unavailable", reason)),
         None => serde_json::json!({}),
@@ -818,7 +875,7 @@ pub(crate) fn lends(_app: &AppHandle) -> serde_json::Value {
 pub(crate) fn lend(app: &AppHandle, wav: &[u8], language: &str, translate: bool, silence_filtering: bool) -> serde_json::Value {
     let speech = app.state::<Speech>();
     let _one = speech.lending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match lent(&Setup::read(), speech.models.clone(), wav, language, translate, silence_filtering) {
+    match lent(&Setup::here(app), speech.models.clone(), wav, language, translate, silence_filtering) {
         Ok(text) => serde_json::json!({"text": text}),
         Err(failure) => refusal(&failure),
     }
@@ -1066,11 +1123,64 @@ mod tests {
         std::fs::write(home.path().join(".agents/models/ggml-tiny.bin"), "model").unwrap();
         let setup = Setup { home: Some(home.path().to_path_buf()), ..fake("spoken words") };
         let status = status(&setup, &models::Downloads::default());
-        assert_eq!(status.models.len(), models::KNOWN.len());
+        assert_eq!(status.models.len(), models::KNOWN.len() + 22);
         let state = |name: &str| status.models.iter().find(|model| model.name == name).map(|model| model.state);
         assert_eq!((state("tiny"), state(DEFAULT_MODEL), state("nothing")), (Some(models::ModelState::Installed), Some(models::ModelState::Missing), None));
         let json = serde_json::to_value(&status.models[0]).unwrap();
-        assert_eq!(json, serde_json::json!({ "name": DEFAULT_MODEL, "bytes": 574041195, "speed": 3, "accuracy": 4, "known": true, "state": "missing", "received": 0, "problem": null }));
+        assert_eq!(
+            json,
+            serde_json::json!({ "name": DEFAULT_MODEL, "bytes": 574041195, "speed": 3, "accuracy": 4, "known": true, "state": "missing", "received": 0, "problem": null, "languages": [], "detects": true, "translates": false, "license": "MIT" })
+        );
+        let canary = serde_json::to_value(status.models.iter().find(|model| model.name == "canary-180m-flash").unwrap()).unwrap();
+        assert_eq!(
+            (&canary["languages"], &canary["detects"], &canary["translates"], &canary["license"]),
+            (&serde_json::json!(["en", "de", "es", "fr"]), &false.into(), &true.into(), &"CC BY 4.0".into())
+        );
+    }
+
+    #[test]
+    fn a_model_the_cli_cannot_run_is_the_apps_choice_alone() {
+        let home = tempfile::Builder::new().prefix("ade-w2-voice-own-model-").tempdir().unwrap();
+        let models = home.path().join(".agents/models");
+        std::fs::create_dir_all(&models).unwrap();
+        let settings = home.path().join(".agents/settings.json");
+        std::fs::write(&settings, r#"{"voice_model":"tiny"}"#).unwrap();
+        std::fs::write(models.join("ggml-base.bin"), "model").unwrap();
+        let store = Mutex::new(Store::open(&home.path().join("ade")).unwrap());
+        let own = || own_model(&store.lock().unwrap());
+        let use_model = |model: &str| use_voice(&store, home.path(), None, Some(model));
+        assert_eq!(use_model("moonshine-tiny"), Err("moonshine-tiny is not on this device yet. Download it first.".into()));
+        std::fs::write(models.join("moonshine-tiny-Q8_0.gguf"), "model").unwrap();
+        assert_eq!(use_model("moonshine-tiny"), Ok(()));
+        // The CLI, which would look for ggml-moonshine-tiny.bin, keeps the model it has.
+        assert_eq!((own().as_deref(), std::fs::read_to_string(&settings).unwrap().as_str()), (Some("moonshine-tiny"), r#"{"voice_model":"tiny"}"#));
+        // A refused language leaves the model too, and a language alone changes no model.
+        assert!(use_voice(&store, home.path(), Some("../x"), Some("base")).is_err());
+        assert_eq!(own().as_deref(), Some("moonshine-tiny"));
+        assert_eq!(use_voice(&store, home.path(), Some("auto"), None), Ok(()));
+        assert_eq!(own().as_deref(), Some("moonshine-tiny"));
+        // A Whisper model is one for both again.
+        assert_eq!(use_model("base"), Ok(()));
+        assert_eq!((own(), voice_settings(&std::fs::read_to_string(&settings).unwrap()).0.as_str()), (None, "base"));
+        // A name of no model the app runs, from another version or by hand, is not used.
+        store.lock().unwrap().set_key(None, &[OWN_MODEL], Some("sense-voice".into())).unwrap();
+        assert_eq!(own(), None);
+    }
+
+    #[test]
+    fn a_model_is_asked_only_for_what_it_can_do() {
+        let whispered = |model: &str, language: &str, translate: bool| Setup { model: model.into(), language: "de".into(), ..Setup::default() }.whispered(Some(language), translate);
+        assert_eq!(whispered("tiny", "pl", true), ("pl".into(), true));
+        assert_eq!(whispered("tiny.en", "pl", true), ("en".into(), false));
+        assert_eq!(whispered("large-v3-turbo-q5_0", "pl", true), ("pl".into(), false));
+        assert_eq!(whispered("parakeet-tdt-0.6b-v3", "pl", true), ("pl".into(), false));
+        assert_eq!(whispered("moonshine-tiny", "pl", false), ("en".into(), false));
+        assert_eq!(whispered("canary-180m-flash", "de", true), ("de".into(), true));
+        // It cannot tell the language, so it takes English, and there is nothing to translate.
+        assert_eq!(whispered("canary-180m-flash", "auto", true), ("en".into(), false));
+        assert_eq!(Setup { model: "canary-180m-flash".into(), language: "de".into(), ..Setup::default() }.whispered(None, false), ("de".into(), false));
+        let label = |model: &str| engines(&Setup { model: model.into(), ..Setup::default() }).into_iter().find(|engine| engine.id == "whisper").unwrap().label;
+        assert_eq!((label("tiny"), label("parakeet-ultra")), ("Whisper (local model)".into(), "Parakeet (local model)".into()));
     }
 
     #[test]
@@ -1101,7 +1211,6 @@ mod tests {
         assert_eq!(choose(&fake("spoken words"), &options(DictationMode::Audio)), Ok(Engine::Fake("spoken words".into())));
     }
 
-    // Windows cannot run whisper-server yet, but it records: only the engine's reason is another one there.
     #[test]
     fn a_device_without_tools_says_what_to_install() {
         let bare = Setup { home: Some(PathBuf::from("/nonexistent/ade-t3-6517-media-home")), model: DEFAULT_MODEL.into(), language: "auto".into(), ..Setup::default() };

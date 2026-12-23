@@ -1,5 +1,6 @@
 //! The CLI's `/voice` in the app: ffmpeg records the default microphone into a WAV file, and whisper-server, started
-//! with the recording so its model loads while the user speaks, turns the file into text. Raw audio is the same
+//! with the recording so its model loads while the user speaks, turns the file into text. A model whisper-server cannot
+//! run takes the app's own engine in its place (transcriber.rs). Raw audio is the same
 //! recording without the server. Nothing leaves this device: the server listens on a socket in a private folder. A
 //! recording for a place the user chose away from this device (`away.rs`) is the same one too, handed over at its end.
 
@@ -57,17 +58,26 @@ pub(super) fn unavailable(setup: &Setup) -> Option<String> {
 
 /// Why the model cannot turn a recording into words here, wherever it was recorded; None when it can.
 pub(super) fn model_unavailable(setup: &Setup) -> Option<String> {
-    // The server is asked over a Unix socket.
-    if cfg!(windows) {
-        return Some("Transcription does not work on Windows yet.".into());
+    if let Err(reason) = program(setup) {
+        return Some(reason);
     }
-    if setup.whisper_server.is_none() {
-        return Some(format!("Transcription needs whisper-server. {}", install("whisper-cpp")));
-    }
-    model_file(setup).filter(|model| !model.is_file()).map(|model| format!("No model at {}. Download one in Settings, Voice, or with /voice settings in the Agent CLI.", model.display()))
+    let or = if super::models::gguf(&setup.model).is_none() { ", or with /voice settings in the Agent CLI" } else { "" };
+    model_file(setup).filter(|model| !model.is_file()).map(|model| format!("No model at {}. Download one in Settings, Voice{or}.", model.display()))
 }
 
-/// Where the CLI keeps the model `voice_model` names.
+/// What runs the model in use: whisper-server a Whisper model, as in the CLI, and this app any other. The server is
+/// asked over a Unix socket, so on Windows this app runs Whisper too.
+fn program(setup: &Setup) -> Result<runtime::Program, String> {
+    if cfg!(windows) || super::models::gguf(&setup.model).is_some() {
+        if let Some(reason) = super::transcriber::unavailable() {
+            return Err(reason);
+        }
+        return setup.app.clone().map(runtime::Program::Own).ok_or_else(|| "Agent cannot find its own program.".into());
+    }
+    setup.whisper_server.clone().map(runtime::Program::WhisperServer).ok_or_else(|| format!("Transcription needs whisper-server. {}", install("whisper-cpp")))
+}
+
+/// Where the model in use is kept.
 fn model_file(setup: &Setup) -> Option<PathBuf> {
     setup.home.as_ref().map(|home| super::models::file(home, &setup.model))
 }
@@ -101,8 +111,9 @@ pub(super) fn start_with_inputs(setup: &Setup, order: &[String], take: Take, eve
     let stem = unique();
     let listener = match take {
         Take::Text { translate, language, profile } => {
-            let (Some(binary), Some(model)) = (&setup.whisper_server, model_file(setup)) else { return Err(Failure::new("unavailable", "Transcription needs whisper-server.")) };
-            Some(Listener::Here(Box::new(runtime::Job::acquire(binary.clone(), model, dir.join(format!("{stem}.sock")), translate, profile)?), language))
+            let program = program(setup).map_err(|reason| Failure::new("unavailable", reason))?;
+            let model = super::models::file(home, &setup.model);
+            Some(Listener::Here(Box::new(runtime::Job::acquire(program, model, dir.join(format!("{stem}.sock")), translate, profile)?), language))
         }
         Take::Sent(away) => Some(Listener::Away(away)),
         Take::Audio => None,
@@ -148,10 +159,11 @@ pub(super) fn transcribe(setup: &Setup, wav: &[u8], language: &str, translate: b
     if let Some(reason) = model_unavailable(setup) {
         return Err(Failure::new("unavailable", reason));
     }
-    let (Some(home), Some(binary), Some(model)) = (&setup.home, &setup.whisper_server, model_file(setup)) else { return Err(Failure::new("unavailable", "Transcription needs whisper-server.")) };
+    let program = program(setup).map_err(|reason| Failure::new("unavailable", reason))?;
+    let Some(home) = &setup.home else { return Err(Failure::new("unavailable", "Transcription needs a home folder.")) };
     let dir = home.join(".agents/voice");
     private_dir(&dir).map_err(|error| Failure::new("start-failed", error))?;
-    let mut job = runtime::Job::acquire(binary.clone(), model, dir.join(format!("{}.sock", unique())), translate, profile)?;
+    let mut job = runtime::Job::acquire(program, super::models::file(home, &setup.model), dir.join(format!("{}.sock", unique())), translate, profile)?;
     let text = job.transcribe(wav, language, &mut || false).map_err(|message| Failure::new("transcription-failed", message))?;
     job.save();
     spoken_text(&text.unwrap_or_default())
@@ -385,7 +397,7 @@ fn run(mut recorder: Recorder, listener: Option<Listener>, events: Events, contr
         Some((worker, language)) => match worker.finish() {
             Some(job) => Some((job, language)),
             None => {
-                ended = Some(Err(Failure::new("transcription-failed", "Whisper stopped unexpectedly.")));
+                ended = Some(Err(Failure::new("transcription-failed", "The speech model stopped unexpectedly.")));
                 None
             }
         },
@@ -593,7 +605,7 @@ mod server {
 
     use crate::speech::Failure;
 
-    /// No server here: `recorder_unavailable` refuses a recording before one would be asked for.
+    /// No server here: `program` never chooses one on Windows.
     pub(super) struct Server;
 
     impl Server {
@@ -602,7 +614,7 @@ mod server {
         }
 
         pub(super) fn transcribe(&mut self, _wav: &[u8], _language: &str, _cancelled: &mut dyn FnMut() -> bool) -> Result<Option<String>, String> {
-            Err("Transcription does not work on Windows yet.".into())
+            Err("whisper-server does not run on Windows.".into())
         }
     }
 }
@@ -752,6 +764,12 @@ mod tests {
         assert!(unavailable(&no_model).unwrap().contains(&format!("No model at {}", dir.path().join(".agents/models/ggml-large-v3.bin").display())));
         assert_eq!(recorder_unavailable(&no_model), None);
         assert!(unavailable(&Setup { whisper_server: None, ..ready.clone() }).unwrap().starts_with("Transcription needs whisper-server."));
+        // A model of the app's own engine needs its file alone, and only the app can fetch it.
+        let own = Setup { whisper_server: None, app: Some(dir.path().join("Agent")), model: "moonshine-tiny".into(), ..ready.clone() };
+        let file = dir.path().join(".agents/models/moonshine-tiny-Q8_0.gguf");
+        assert_eq!(unavailable(&own), Some(format!("No model at {}. Download one in Settings, Voice.", file.display())));
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(unavailable(&own), None);
         let no_ffmpeg = Setup { ffmpeg: None, ..ready.clone() };
         assert!(recorder_unavailable(&no_ffmpeg).unwrap().starts_with("Recording needs ffmpeg."));
         assert_eq!(unavailable(&no_ffmpeg), recorder_unavailable(&no_ffmpeg));
@@ -884,6 +902,52 @@ exec sleep 30
         let request = String::from_utf8_lossy(&request);
         assert!(request.contains("name=\"language\"\r\n\r\npl\r\n") && request.contains("\r\n\r\nRIFF"), "the language and the recording are sent");
         assert_eq!(std::fs::read_dir(&voice).unwrap().count(), 0, "nothing of the recording stays on disk");
+    }
+
+    #[test]
+    fn a_recording_becomes_text_through_the_apps_own_engine() {
+        let dir = short_dir();
+        let (ffmpeg, _) = fake_ffmpeg(dir.path());
+        // It keeps what it was asked and answers each recording: the previews and the final one.
+        let app = script(
+            dir.path(),
+            "Agent",
+            r#"echo "$@" >> "$(dirname "$0")/args"
+echo '{}'
+id=0
+while read -r ask; do
+    id=$((id + 1))
+    echo "$ask" >> "$(dirname "$0")/asked"
+    dd bs=1 count="$(echo "$ask" | sed 's/.*"bytes":\([0-9]*\).*/\1/')" 2>/dev/null | cat >/dev/null
+    echo "{\"id\":$id,\"text\":\" fix the  parser \"}"
+done
+"#,
+        );
+        let mut setup = Setup { app: Some(app), model: "moonshine-tiny".into(), ..setup(dir.path(), ffmpeg, None) };
+        std::fs::write(dir.path().join(".agents/models/moonshine-tiny-Q8_0.gguf"), "").unwrap();
+        let cache = runtime::Cache::default();
+        let dictate = |setup: &Setup| {
+            let (events, seen) = recorded();
+            let (ask, control) = mpsc::channel();
+            let profile = runtime::Profile::new(cache.clone(), "cpu", "min_2", false).unwrap();
+            start(setup, Take::Text { language: "en".into(), translate: false, profile }, events, control, Clip::default()).unwrap();
+            wait_for(&seen, |event| matches!(event, DictationEvent::Level { .. }));
+            ask.send(Control::Stop).unwrap();
+            assert_eq!(until_stopped(&seen), vec![DictationEvent::Transcribing, DictationEvent::Final { text: "fix the parser".into() }, DictationEvent::Stopped]);
+        };
+        // The model stays loaded for the next recording.
+        dictate(&setup);
+        dictate(&setup);
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(read("args"), format!("--transcriber {} cpu\n", dir.path().join(".agents/models/moonshine-tiny-Q8_0.gguf").display()));
+        assert_eq!(read("asked").lines().count(), 2);
+        // Another model is another process.
+        setup.model = "canary-180m-flash".into();
+        std::fs::write(dir.path().join(".agents/models/canary-180m-flash-Q8_0.gguf"), "").unwrap();
+        dictate(&setup);
+        assert_eq!(read("args").lines().count(), 2);
+        assert_eq!(std::fs::read_dir(dir.path().join(".agents/voice")).unwrap().count(), 0, "nothing of the recording stays on disk");
+        cache.unload();
     }
 
     /// A place away from this device that answers what a test tells it to, and keeps the recordings it got.

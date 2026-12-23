@@ -5588,7 +5588,7 @@ export type VoiceModel_Deserialize = {
 	name: string,
 	/**  Its size when complete; of a model the list does not know, the size of its file. */
 	bytes: number,
-	/**  The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+	/**  Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
 	speed: number,
 	accuracy: number,
 	/**  Whether the list knows it, and so can fetch it. */
@@ -5598,13 +5598,21 @@ export type VoiceModel_Deserialize = {
 	received: number,
 	/**  Why its last download ended without the model, until the next try. */
 	problem?: string | null,
+	/**  The languages it hears; none stands for every language of whisper. */
+	languages: string[],
+	/**  It tells the language by itself. */
+	detects: boolean,
+	/**  It can translate what it hears to English. */
+	translates: boolean,
+	/**  What the model is published under; empty for a model the list does not know. */
+	license: string,
 };
 
 export type VoiceModel_Serialize = {
 	name: string,
 	/**  Its size when complete; of a model the list does not know, the size of its file. */
 	bytes: number,
-	/**  The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+	/**  Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
 	speed: number,
 	accuracy: number,
 	/**  Whether the list knows it, and so can fetch it. */
@@ -5614,6 +5622,14 @@ export type VoiceModel_Serialize = {
 	received: number,
 	/**  Why its last download ended without the model, until the next try. */
 	problem: string | null,
+	/**  The languages it hears; none stands for every language of whisper. */
+	languages: string[],
+	/**  It tells the language by itself. */
+	detects: boolean,
+	/**  It can translate what it hears to English. */
+	translates: boolean,
+	/**  What the model is published under; empty for a model the list does not know. */
+	license: string,
 };
 
 export type VoiceStatus = VoiceStatus_Serialize | VoiceStatus_Deserialize;
@@ -5625,8 +5641,10 @@ export type VoiceStatus_Deserialize = {
 	/**  Why raw audio cannot be recorded; None when it can. */
 	recorder?: string | null,
 	model: string,
+	/**  The model `/voice` in the CLI uses; it stays on this device while it does. */
+	cli_model: string,
 	language: string,
-	/**  The whisper models the CLI lists and the ones this device has, for the settings page. */
+	/**  The models the app can fetch and the ones this device has, for the settings page. */
 	models: VoiceModel_Deserialize[],
 };
 
@@ -5637,8 +5655,10 @@ export type VoiceStatus_Serialize = {
 	/**  Why raw audio cannot be recorded; None when it can. */
 	recorder: string | null,
 	model: string,
+	/**  The model `/voice` in the CLI uses; it stays on this device while it does. */
+	cli_model: string,
 	language: string,
-	/**  The whisper models the CLI lists and the ones this device has, for the settings page. */
+	/**  The models the app can fetch and the ones this device has, for the settings page. */
 	models: VoiceModel_Serialize[],
 };
 
