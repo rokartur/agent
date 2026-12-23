@@ -652,6 +652,8 @@ test("PKEY-16: MCP review and toggle respect the server's transport and file con
     expect(discovery()).toBe(0);
     await pick("disable remote").press("l");
     await expect.poll(discovery).toBeGreaterThan(0);
+    // The login fails after its discovery; until that reply the panel takes no key.
+    await expect(pick("Review reviewed")).toBeEnabled();
     await pick("Review reviewed").press("Space");
     await expect(panel.locator("pre")).toContainText("long ".repeat(120).trim());
     expect(prefs().approved_mcp ?? []).toHaveLength(0);
