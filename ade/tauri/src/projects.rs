@@ -47,12 +47,15 @@ pub fn project_form(store: State<Mutex<Store>>, path: String) -> Form {
 /// a worktree yet. Let the user add the root itself, or commit and retry.
 pub(super) fn check_parent(folder: &std::path::Path) -> Result<(), String> {
     let Some(existing) = folder.ancestors().find(|p| p.is_dir()) else { return Ok(()) };
-    let actual = existing.canonicalize().unwrap_or_else(|_| existing.to_path_buf());
+    // The plain form: git and the message below cannot use the \\?\ path Windows gives.
+    let actual = crate::tool_settings::canonical(existing);
     let Some(root) = actual.ancestors().find(|p| p.join(".git").exists()) else { return Ok(()) };
     if root == actual && existing == folder {
         return Ok(());
     }
-    if ade_core::workspace::git_raw(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok_and(|output| output.status.code() == Some(1)) {
+    // Only this read trusts a repository of another owner, which git refuses otherwise, as every one on a WSL share is.
+    // Git answers 1 for no commit. Without an answer (no git, a broken repository) the folder is still the user's to add.
+    if ade_core::workspace::git_raw(root, &["-c", "safe.directory=*", "rev-parse", "--verify", "--quiet", "HEAD"]).is_ok_and(|output| output.status.code() == Some(1)) {
         return Err(format!("The parent repository at {} has no commits. Add that root folder or make its first commit, then try again.", root.display()));
     }
     Ok(())
@@ -236,7 +239,7 @@ pub async fn project_folders(store: State<'_, Mutex<Store>>, project: String, pr
             return Err("Attached folders changed. Reload the list and try again.".into());
         }
         if store.locked(&["attachedFolders"]) {
-            return Err("Project folders are managed by policy.".into());
+            return Err(store.policy.manages("project folders"));
         }
         let mut record = store.project(&project).unwrap_or_else(|| ade_core::store::Project { path: project.clone(), ..Default::default() });
         let mut past: Vec<String> = record.settings.get("previousAttachedFolders").cloned().map(serde_json::from_value).transpose().map_err(|e| e.to_string())?.unwrap_or_default();
@@ -277,4 +280,25 @@ fn workspace_import_requires_a_selection_and_detaching_never_removes_files() {
     assert!(read(saved.attached, None, None, Some(path)).unwrap().attached.is_empty());
     assert!(folder.is_dir());
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_folder_in_a_repository_without_commits_names_the_root_until_the_first_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = crate::tool_settings::canonical(temp.path());
+    let (root, child) = (base.join("parent"), base.join("parent").join("child"));
+    std::fs::create_dir_all(&child).unwrap();
+    let git = |args: &[&str]| ade_core::workspace::git(&root, args).unwrap();
+    git(&["init", "--quiet"]);
+    let refusal = format!("The parent repository at {} has no commits. Add that root folder or make its first commit, then try again.", root.display());
+    assert!(!refusal.contains(r"\\?\"), "the user can type the path as it stands: {refusal}");
+    assert_eq!(check_parent(&child), Err(refusal.clone()));
+    assert_eq!(check_parent(&child.join("not").join("yet")), Err(refusal));
+    assert_eq!(check_parent(&root), Ok(()));
+    assert_eq!(check_parent(&base), Ok(()), "outside the repository");
+    git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "First"]);
+    assert_eq!(check_parent(&child), Ok(()));
+    // Git cannot say whether a broken repository has commits: the folder is still the user's to add.
+    std::fs::write(root.join(".git").join("HEAD"), "broken").unwrap();
+    assert_eq!(check_parent(&child), Ok(()));
 }

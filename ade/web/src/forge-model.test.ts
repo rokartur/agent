@@ -32,6 +32,7 @@ const row = (number: number, more: Partial<ForgeRow> = {}): ForgeRow => ({
   stack: [number],
   base: "main",
   labels: [],
+  assignees: [],
   state: "OPEN",
   url: `https://github.com/me/api/pull/${number}`,
   updated: `2026-01-0${number}T00:00:00Z`,
@@ -119,6 +120,18 @@ describe("the list", () => {
       dropped: [],
     });
   });
+  test("issues are filtered by who they are assigned to, and a saved view keeps that", () => {
+    const issues = [row(1, { assignees: ["bob", "cid"] }), row(2)];
+    expect(filterRows(issues, { assignee: "cid" }).map((each) => each.number)).toEqual([1]);
+    const view = viewOf("Bob's", "issues", { state: "all", assignee: "bob" }, "review", "updated");
+    expect(view).toMatchObject({ state: "all", assignee: "bob" });
+    expect(restoreView(view, issues)).toMatchObject({ assignee: "bob", dropped: [] });
+    expect(restoreView(view, [row(2)])).toMatchObject({ assignee: "", dropped: ["assignee"] });
+    const { assignee: _, ...older } = view;
+    expect(restoreView(older, issues)).toMatchObject({ assignee: "", dropped: [] });
+    expect(viewOf("Mine", "pull_requests", { assignee: "bob" }, "review", "updated").assignee).toBe("");
+  });
+
   test("unknown filter values are reported without discarding other criteria", () => {
     const view = viewOf("Mine", "issues", { author: "ann", label: "old" }, "review", "title");
     expect(restoreView({ ...view, group: "obsolete" }, [row(1)])).toMatchObject({
@@ -144,6 +157,7 @@ describe("the list", () => {
       state: "open",
       search: "crash",
       author: "ann",
+      assignee: "",
       label: "",
       group: "Approved",
       grouping: "review",
@@ -174,6 +188,11 @@ describe("links", () => {
       number: 12,
     });
     expect(parseItemUrl("https://github.com/me/api/issues/3")).toEqual({ kind: "issues", number: 3 });
+    expect(parseItemUrl("https://bitbucket.org/team/api/pull-requests/8")).toEqual({
+      kind: "pull_requests",
+      number: 8,
+    });
+    expect(parseItemUrl("https://dev.azure.com/org/project/_workitems/edit/9")).toEqual({ kind: "issues", number: 9 });
     expect(parseItemUrl("#41")).toEqual({ kind: "pull_requests", number: 41 });
     expect(parseItemUrl("https://example.com/")).toBeNull();
   });
@@ -204,7 +223,13 @@ describe("a pull request", () => {
     };
     expect(
       lineComments([draft, { ...draft, id: "guide-0" }, { ...draft, id: "b", side: "new" as const, text: " " }]),
-    ).toEqual([{ path: "src/a.rs", line: 4, side: "old", body: "Why?" }]);
+    ).toEqual([{ path: "src/a.rs", line: 4, start_line: 2, side: "old", body: "Why?" }]);
+    // One line has no range, and neither has a range that starts on the other side.
+    const plain = [
+      { ...draft, lines: { start: 4, end: 4 } },
+      { ...draft, startSide: "new" as const },
+    ];
+    for (const comment of lineComments(plain)) expect(comment).not.toHaveProperty("start_line");
   });
 
   test("an HTML artifact previews in a sandbox that reaches no network, and its source is escaped", () => {

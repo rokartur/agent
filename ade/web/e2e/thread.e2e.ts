@@ -1037,6 +1037,41 @@ test("CHAT-06: scrolling up on a narrow thread leaves a single-line draft previe
   await app.quit();
 });
 
+test("CHAT-06: a slow scroll up leaves the end of a thread that is drawn again meanwhile", async ({ launch }) => {
+  const home = newHome();
+  seedSession(home, "t", records(pairs(40)));
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
+  const app = await launch(home);
+  const { page } = app;
+  const log = page.getByTestId("chat").getByRole("log");
+  const left = () => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(log.getByText("reply 39", { exact: true })).toBeVisible();
+  await expect.poll(left).toBeLessThan(2);
+  const box = (await log.boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  // A streamed reply or a resized window draws the thread again. Here its width changes by a pixel in every frame.
+  await log.evaluate((el) => {
+    let wide = false;
+    const frame = () => {
+      wide = !wide;
+      el.style.marginRight = wide ? "1px" : "";
+      requestAnimationFrame(frame);
+    };
+    frame();
+  });
+  // Each step is a few pixels, so the first ones end closer to the end than the thread follows from.
+  await cdp.send("Input.synthesizeScrollGesture", {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+    yDistance: 240,
+    speed: 200,
+    gestureSourceType: "mouse",
+  });
+  await expect(page.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
+  expect(await left()).toBeGreaterThan(150);
+  await app.quit();
+});
+
 for (const git of [true, false]) {
   test("CHAT-07: context after first message " + (git ? "with Git" : "outside Git"), async ({ launch }) => {
     const home = newHome();

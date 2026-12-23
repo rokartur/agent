@@ -21,6 +21,13 @@ pub struct Query<'a> {
     pub category: Option<&'a str>,
 }
 
+impl Query<'_> {
+    /// How many hits to read from a reply: with a domain filter all of them, since some of the first may not pass it.
+    fn read_limit(&self) -> usize {
+        if self.domains.is_empty() { self.num_results } else { usize::MAX }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Response {
     pub answer: String,
@@ -165,6 +172,7 @@ fn search_one(config: &Config, provider: &str, query: &Query) -> Result<Response
                 let (allowed, blocked) = split_domains(query.domains);
                 response.results.retain(|hit| accepts_domain(&hit.url, &allowed, &blocked));
                 response.inline.retain(|page| accepts_domain(&page.url, &allowed, &blocked));
+                response.results.truncate(query.num_results);
             }
             response
         })
@@ -226,7 +234,7 @@ fn searxng(config: &Config, query: &Query) -> Result<Response, String> {
         return Err(format!("SearXNG API error {status}: {}", body.chars().take(200).collect::<String>()));
     }
     let data: Value = serde_json::from_str(&body).map_err(|e| format!("SearXNG returned invalid JSON: {e}"))?;
-    Ok(parse_searxng(&data, query.num_results))
+    Ok(parse_searxng(&data, query.read_limit()))
 }
 
 fn parse_searxng(data: &Value, num_results: usize) -> Response {
@@ -281,7 +289,7 @@ fn ddg(settings: &Value, query: &Query) -> Result<Response, String> {
     if status >= 400 || status == 202 || (300..400).contains(&status) {
         return Err(format!("DuckDuckGo returned status {status} (rate limited or blocked)."));
     }
-    parse_ddg_html(&body, query.num_results)
+    parse_ddg_html(&body, query.read_limit())
 }
 
 /// Extracts search hits from DuckDuckGo's `/html/` page, detecting bot challenges cleanly.
@@ -486,7 +494,7 @@ pub(crate) fn iso_from_ms(ms: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -560,26 +568,77 @@ mod tests {
         assert!(error.contains("SEARXNG_URL"), "{error}");
     }
 
-    #[test]
-    fn auto_falls_back_from_failing_searxng_to_ddg() {
-        let ddg_server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let ddg_base = format!("http://{}/html/", ddg_server.local_addr().unwrap());
+    /// A provider that answers one request with `body`; the receiver gets that request's first line and its form body.
+    pub fn provider(body: &str) -> (String, std::sync::mpsc::Receiver<(String, String)>) {
+        use std::io::{BufRead, Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let (sent, requests) = std::sync::mpsc::channel();
+        let body = body.to_string();
         std::thread::spawn(move || {
-            let (mut stream, _) = ddg_server.accept().unwrap();
+            let (mut stream, _) = server.accept().unwrap();
             let mut reader = std::io::BufReader::new(&stream);
-            let mut length = 0;
-            let mut header = String::new();
-            while std::io::BufRead::read_line(&mut reader, &mut header).unwrap() > 2 {
+            let (mut first, mut header, mut length) = (String::new(), String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            while reader.read_line(&mut header).unwrap() > 2 {
                 if let Some(value) = header.to_lowercase().strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
                 header.clear();
             }
-            std::io::Read::read_exact(&mut reader, &mut vec![0; length]).unwrap();
-            let body = r#"<a class="result__a" href="https://example.org">Example</a><a class="result__snippet">Fallback hit</a>"#;
-            let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
-            _ = std::io::Write::write_all(&mut stream, reply.as_bytes());
+            let mut form = vec![0; length];
+            reader.read_exact(&mut form).unwrap();
+            sent.send((first.trim().to_string(), String::from_utf8(form).unwrap())).unwrap();
+            _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         });
+        (base, requests)
+    }
+
+    #[test]
+    fn searxng_receives_time_domain_and_category_filters() {
+        if std::env::var("SEARXNG_URL").is_ok() {
+            return;
+        }
+        let results = json!({"results": [
+            {"title": "Elsewhere", "url": "https://example.com/a", "content": ""},
+            {"title": "Blocked", "url": "https://old.example.org/b", "content": ""},
+            {"title": "One", "url": "https://example.org/1", "content": "first"},
+            {"title": "Two", "url": "https://docs.example.org/2", "content": "second"},
+            {"title": "Three", "url": "https://example.org/3", "content": "third"},
+        ]});
+        for (recency, sent_as) in [(Recency::Day, "day"), (Recency::Week, "week"), (Recency::Month, "month"), (Recency::Year, "year")] {
+            let (base, requests) = provider(&results.to_string());
+            let config = Config { path: PathBuf::from("/cfg.json"), order: PROVIDERS.to_vec(), settings: json!({"searxngUrl": base}) };
+            let domains = ["example.org".to_string(), "-old.example.org".to_string()];
+            let query = Query { remaining: &std::sync::atomic::AtomicUsize::new(8), text: "pears & plums", num_results: 2, recency: Some(recency), domains: &domains, category: Some("news") };
+            let response = search(&config, &json!("searxng"), &query).unwrap();
+            let request = requests.recv().unwrap().0;
+            let q = "pears%20%26%20plums%20site%3Aexample.org%20-site%3Aold.example.org";
+            assert_eq!(request, format!("GET /search?q={q}&format=json&time_range={sent_as}&categories=news HTTP/1.1"));
+            // Hits outside the filter do not use up the two asked for.
+            assert_eq!(response.results.iter().map(|hit| hit.title.as_str()).collect::<Vec<_>>(), ["One", "Two"]);
+        }
+    }
+
+    #[test]
+    fn ddg_receives_the_time_and_domain_filters() {
+        if std::env::var("DDG_BASE_URL").is_ok() {
+            return;
+        }
+        let page = r#"<a class="result__a" href="https://example.com">Elsewhere</a><a class="result__a" href="https://example.org/1">One</a>"#;
+        for (recency, sent_as) in [(Recency::Day, "d"), (Recency::Week, "w"), (Recency::Month, "m"), (Recency::Year, "y")] {
+            let (base, requests) = provider(page);
+            let config = Config { path: PathBuf::from("/cfg.json"), order: PROVIDERS.to_vec(), settings: json!({"ddgBaseUrl": base}) };
+            let query = Query { remaining: &std::sync::atomic::AtomicUsize::new(8), text: "pears", num_results: 1, recency: Some(recency), domains: &["example.org".into()], category: None };
+            let response = search(&config, &json!("ddg"), &query).unwrap();
+            assert_eq!(requests.recv().unwrap().1, format!("q=pears%20site%3Aexample.org&df={sent_as}"));
+            assert_eq!(response.results.iter().map(|hit| hit.title.as_str()).collect::<Vec<_>>(), ["One"]);
+        }
+    }
+
+    #[test]
+    fn auto_falls_back_from_failing_searxng_to_ddg() {
+        let (ddg_base, _requests) = provider(r#"<a class="result__a" href="https://example.org">Example</a><a class="result__snippet">Fallback hit</a>"#);
         let config = Config { path: PathBuf::from("/cfg.json"), order: PROVIDERS.to_vec(), settings: json!({"searxngUrl": "http://127.0.0.1:1", "ddgBaseUrl": ddg_base}) };
         let query = Query { remaining: &std::sync::atomic::AtomicUsize::new(8), text: "test", num_results: 5, recency: None, domains: &[], category: None };
         let response = search(&config, &Value::Null, &query).unwrap();

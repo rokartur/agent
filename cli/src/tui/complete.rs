@@ -432,3 +432,29 @@ pub(super) fn nested_paths(cwd: &Path, prefix: &str) -> Vec<(bool, String)> {
     paths.sort();
     paths
 }
+
+#[cfg(test)]
+#[allow(clippy::disallowed_methods)] // The test starts itself again; no TUI shares its terminal.
+#[test]
+fn deeper_files_are_listed_when_fd_is_on_path() {
+    // In a process of its own per PATH: changing this one's would race the other tests.
+    if let Some(dir) = std::env::var_os("AGENT_TEST_FD_IN") {
+        println!("listed: {:?}", nested_paths(Path::new(&dir), "needle"));
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agent-fd-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src/empty")).unwrap();
+    std::fs::write(dir.join("src/needle.txt"), "").unwrap();
+    let listed = |path: std::ffi::OsString| {
+        let name = concat!(module_path!(), "::deeper_files_are_listed_when_fd_is_on_path").split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap()).args([name, "--exact", "--nocapture"]).env("AGENT_TEST_FD_IN", &dir).env("PATH", path).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).contains(r#"listed: [(true, "src/needle.txt")]"#)
+    };
+    let found = listed(std::env::var_os("PATH").unwrap());
+    let without = listed(dir.join("src/empty").into());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(found);
+    // On macOS Homebrew's folder counts as on PATH.
+    assert!(!without || cfg!(target_os = "macos") && Path::new("/opt/homebrew/bin/fd").exists());
+}

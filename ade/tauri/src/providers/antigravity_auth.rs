@@ -278,8 +278,11 @@ pub fn provider_antigravity_auth(store: State<Mutex<Store>>, sessions: State<cra
     let mut store = store.lock().unwrap();
     let dir = directory(&store, &account)?;
     if let Some(raw) = value {
-        if store.locked(&["providers"]) || store.locked(&["agents"]) || config::read(&store).disabled.iter().any(|s| s == ID) {
-            return Err("This provider is managed or disabled.".into());
+        if store.locked(&["providers"]) || store.locked(&["agents"]) {
+            return Err(store.policy.manages("this provider"));
+        }
+        if config::read(&store).disabled.iter().any(|s| s == ID) {
+            return Err("Turn this provider on to change its connection.".into());
         }
         if store.sessions().iter().any(|s| s.command == ["agy", "acp"] && s.account == account && (store.running().contains(&s.id) || sessions.has_live_agent(&s.id))) {
             return Err("Close active Antigravity sessions for this account before changing its connection.".into());

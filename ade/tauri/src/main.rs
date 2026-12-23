@@ -19,6 +19,7 @@ mod file_preview;
 mod files;
 mod folder_dialog;
 mod forge;
+mod host_cli;
 mod ipc;
 mod keybindings;
 mod linked_hosts;
@@ -29,6 +30,7 @@ mod loopback_frames;
 mod mcp_apps;
 mod media;
 mod mobile_terminal;
+mod notice;
 mod onboarding;
 mod os;
 mod pasted_keys;
@@ -45,6 +47,8 @@ mod settings;
 mod sidebar;
 mod speech;
 mod term;
+mod theme_cli;
+mod themes;
 mod thread;
 mod tool_settings;
 mod updates;
@@ -145,6 +149,15 @@ fn main() {
     #[cfg(target_os = "macos")]
     ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if let Some(code) = environments::askpass_helper(&args) {
+        std::process::exit(code);
+    }
+    // A bare word such as `theme` is a command, not a flag, a link or a file.
+    #[cfg(windows)]
+    if args.get(1).is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_lowercase())) {
+        ade_core::windows::attach_console();
+    }
     #[cfg(target_os = "linux")]
     if matches!(args.as_slice(), [_, command, action, ..] if command == "browser" && action == "open") {
         std::process::exit(if term::open_browser(&args[3..]) { 0 } else { 1 });
@@ -159,22 +172,34 @@ fn main() {
     if args.get(1).is_some_and(|argument| argument == linked_hosts::mcp::FLAG) {
         return linked_hosts::mcp::run();
     }
+    if args.get(1).is_some_and(|argument| argument == speech::transcriber::FLAG) {
+        return speech::transcriber::run();
+    }
+    #[cfg(not(target_os = "macos"))]
+    if args.get(1).is_some_and(|argument| argument == speech::engine::FLAG) {
+        return speech::engine::run();
+    }
     if args.get(1).is_some_and(|argument| argument == visual_mcp::FLAG) {
         return visual_mcp::run();
     }
     if let Some(code) = linked_hosts::acp_bridge::cli(&args) {
         std::process::exit(code);
     }
-    if let Some(code) = desktop::auth_cli(&args).or_else(|| desktop::link_cli(&args)).or_else(|| desktop::workflow_cli(&args)).or_else(|| linked_hosts::name::cli(&args)) {
+    if let Some(code) =
+        desktop::auth_cli(&args).or_else(|| desktop::link_cli(&args)).or_else(|| desktop::workflow_cli(&args)).or_else(|| linked_hosts::name::cli(&args)).or_else(|| host_cli::cli(&args))
+    {
         std::process::exit(code);
     }
     if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
         return bots::mcp::run();
     }
+    if args.get(1).is_some_and(|argument| argument == browser::automation::mcp::FLAG) {
+        return browser::automation::mcp::run();
+    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
-    if let Some(code) = policy_cli::run(&args).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
+    if let Some(code) = policy_cli::run(&args).or_else(|| theme_cli::run(&args)).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
         std::process::exit(code);
     }
     let bench = if arg("--bench-start") {
@@ -194,6 +219,9 @@ fn main() {
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
     let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        window.devtools = Some(desktop::DEVTOOLS);
+    }
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     if arg(background::stay::FLAG) {
         for window in &mut context.config_mut().app.windows {
@@ -265,7 +293,7 @@ fn main() {
     let store = match ade_core::store::Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("ade: {}", ade_core::log::redact(&error));
+            ade_core::log::last_words(&format!("ade: {error}"));
             if bench.is_none() && error.starts_with("Unrecognized or incomplete log ") {
                 // Do not initialise a replacement store, agents, integrations or
                 // the normal IPC surface when the index cannot be understood.
@@ -293,7 +321,7 @@ fn main() {
     }
     let desktop = desktop::Desktop::new(desktop::Env::detect(&root), &instance.args, &instance.cwd);
     if !store.policy.allows("desktop") {
-        eprintln!("Agent desktop is disabled by managed policy.");
+        ade_core::log::last_words(&format!("ade: {} does not allow the Agent desktop app on this computer.", store.policy.owner()));
         std::process::exit(1);
     }
     secret_provider::configure(&store);
@@ -307,6 +335,8 @@ fn main() {
     let builder = tauri::Builder::default().runtime(cef);
     #[cfg(target_os = "linux")]
     let builder = builder.on_window_event(linux_window::on_window_event);
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     let app = builder
         .enable_macos_default_menu(false)
         .on_menu_event(desktop::menu_event)
@@ -318,7 +348,6 @@ fn main() {
         .manage(external_mcp::ExternalMcp::open(&root))
         .manage(sidebar::Missing(ade_core::sidebar::missing(&store)))
         .manage(std::sync::Mutex::new(store))
-        .plugin(tauri_plugin_notification::init())
         .manage(Launch { started: Instant::now(), bench })
         .manage(os::Inbox::new(desktop::projects(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
@@ -344,7 +373,7 @@ fn main() {
             linux_window::start(&handle);
             app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
-            os::on_notification_click(&handle)?;
+            notice::start(&handle)?;
             if bench.is_none() {
                 pasted_keys::start(root.clone());
                 browser::sweep_profiles(&handle);
@@ -375,8 +404,12 @@ fn main() {
                 if let Err(error) = bots::start(&handle) {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
                 }
+                if let Err(error) = browser::automation::start(&handle) {
+                    eprintln!("ade: browser tools unavailable: {}", ade_core::log::redact(&error));
+                }
                 background::start(&handle);
                 keybindings::start(&handle);
+                themes::start(&handle);
                 ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
             }
             Ok(())
@@ -421,6 +454,8 @@ fn main() {
                 app.state::<local_page::LocalPages>().close_window(&label);
             }
             tauri::RunEvent::Exit => {
+                #[cfg(windows)]
+                notice::clear();
                 desktop::stop(app);
                 linked_hosts::stop(app);
                 external_mcp::stop(app);
@@ -429,6 +464,8 @@ fn main() {
                 onboarding::stop_all(app);
                 ade_core::store::settle();
                 window::settle();
+                #[cfg(unix)]
+                ade_core::agents::rpc::terminate_all();
             }
             _ => {}
         }),

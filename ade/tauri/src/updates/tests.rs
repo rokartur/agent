@@ -101,6 +101,7 @@ mod macos {
         let seen = Arc::clone(&fixture.seen);
         let env = Env {
             limits: Default::default(),
+            owner: String::new(),
             home: fixture.home.clone(),
             root: fixture.home.join(".agents/app"),
             current: "0.1.149".into(),
@@ -301,11 +302,169 @@ mod macos {
     }
 }
 
+/// The same path on a folder with a signed manifest, as Windows and Linux update, ending in the platform's own restart.
+#[cfg(not(target_os = "macos"))]
+mod folder {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use ring::signature::Ed25519KeyPair;
+    use serde_json::json;
+
+    use crate::updates::feed::{Platform, Source};
+    use crate::updates::manifest::tests::{sign_folder, test_key};
+    use crate::updates::stage::{Installation, Trust};
+    use crate::updates::state::{Status, Step};
+    use crate::updates::{Env, Updater, install};
+
+    const PLATFORM: Platform = if cfg!(windows) {
+        Platform { asset: "ADE-windows-x86_64.zip", target: "windows-x86_64", folder: "ADE" }
+    } else {
+        Platform { asset: "ADE-linux-x86_64.tar.gz", target: "linux-x86_64", folder: "ADE" }
+    };
+    const EXE: &str = if cfg!(windows) { "ade-tauri.exe" } else { "ade-tauri" };
+
+    /// The platform's restart, waiting for a process that is about to end in place of this one.
+    fn restart(_pid: u32, app: &Path, exe: &Path, pending: Option<(&Path, &Path)>) -> Result<(), String> {
+        let mut brief = Command::new(if cfg!(windows) { "whoami" } else { "true" }).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let scheduled = install::restart_after_exit(brief.id(), app, exe, pending);
+        brief.wait().unwrap();
+        scheduled
+    }
+
+    /// A folder of `version` signed by `pair`. Its binary ends at once; on Linux it says first that it ran.
+    fn build(dir: &Path, version: &str, pair: &Ed25519KeyPair) {
+        std::fs::create_dir_all(dir.join("locales")).unwrap();
+        std::fs::write(dir.join("locales/en-US.pak"), version).unwrap();
+        #[cfg(windows)]
+        std::fs::copy(PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\whoami.exe"), dir.join(EXE)).unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.join(EXE), "#!/bin/sh\n: > \"$(dirname \"$0\")/../started\"\n").unwrap();
+            std::fs::set_permissions(dir.join(EXE), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        sign_folder(dir, pair, version, PLATFORM.target);
+    }
+
+    fn version_of(app: &Path) -> Option<String> {
+        std::fs::read_to_string(app.join("locales/en-US.pak")).ok()
+    }
+
+    struct Fixture {
+        root: PathBuf,
+        app: PathBuf,
+        updater: Updater,
+        pair: Ed25519KeyPair,
+    }
+
+    fn fixture(name: &str) -> Fixture {
+        let root = std::env::temp_dir().join(format!("ade-updates-folder-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (pair, key) = test_key();
+        let app = root.join("Programs/ADE");
+        build(&app, "0.1.149", &pair);
+        std::fs::create_dir_all(root.join("feed")).unwrap();
+        std::fs::create_dir_all(root.join("home/.agents/app")).unwrap();
+        std::fs::write(root.join("home/.agents/app/sessions.json"), "user data").unwrap();
+        let env = Env {
+            limits: Default::default(),
+            owner: String::new(),
+            home: root.join("home"),
+            root: root.join("home/.agents/app"),
+            current: "0.1.149".into(),
+            installation: Ok(Installation { app: app.clone(), exe: PathBuf::from(EXE) }),
+            platform: Some(PLATFORM),
+            source: Source::Local(root.join("feed")),
+            trust: Ok(Trust { requirement: String::new(), key, target: PLATFORM.target.into() }),
+            automatic: false,
+            relaunch: restart,
+        };
+        Fixture { updater: Updater::new(env, Box::new(|_| {})), root, app, pair }
+    }
+
+    /// Lists 0.1.150 with a package whose own version is `version` and which `change` touched after the signature.
+    fn publish(fixture: &Fixture, version: &str, pair: &Ed25519KeyPair, change: impl Fn(&Path), more: &[&str]) {
+        let work = fixture.root.join("build");
+        let _ = std::fs::remove_dir_all(&work);
+        build(&work.join("ADE"), version, pair);
+        change(&work.join("ADE"));
+        let asset = fixture.root.join("feed").join(PLATFORM.asset);
+        let _ = std::fs::remove_file(&asset);
+        #[cfg(windows)]
+        let mut tar = Command::new(PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\tar.exe"));
+        #[cfg(unix)]
+        let mut tar = Command::new("tar");
+        let made = tar.args(["-a", "-c", "-P", "-f"]).arg(&asset).arg("ADE").args(more).current_dir(&work).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let releases = json!([{
+            "tag_name": "v0.1.150", "prerelease": false, "draft": false, "body": "## 0.1.150",
+            "assets": [{"name": PLATFORM.asset, "size": std::fs::metadata(&asset).unwrap().len(), "browser_download_url": PLATFORM.asset}],
+        }]);
+        std::fs::write(fixture.root.join("feed/releases.json"), releases.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_signed_release_replaces_the_folder_and_the_restart_starts_it() {
+        let fixture = fixture("ok");
+        publish(&fixture, "0.1.150", &fixture.pair, |_| {}, &[]);
+        assert_eq!(fixture.updater.check().unwrap().status, Status::Available);
+        let ready = fixture.updater.download().unwrap();
+        assert_eq!((ready.status, ready.downloaded_version.as_deref()), (Status::Downloaded, Some("0.1.150")), "{:?}", ready.message);
+        assert_eq!(version_of(&fixture.app).as_deref(), Some("0.1.149"), "a download installs nothing");
+        fixture.updater.install().unwrap();
+        // On Windows the folder moves once the process that ran from it has ended.
+        let backup = install::backup_path(&fixture.app);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let done = || version_of(&fixture.app).as_deref() == Some("0.1.150") && (cfg!(windows) || fixture.root.join("Programs/started").exists());
+        while !done() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(done(), "the new version is in place and ran: {:?}", version_of(&fixture.app));
+        assert_eq!(version_of(&backup).as_deref(), Some("0.1.149"), "the old version waits aside");
+        let record = install::read_record(&fixture.root.join("home/.agents/app")).unwrap();
+        assert_eq!((record.from.as_str(), record.target.as_str(), record.launches), ("0.1.149", "0.1.150", 0));
+        assert_eq!(std::fs::read_to_string(fixture.root.join("home/.agents/app/sessions.json")).unwrap(), "user data");
+        // The binary just started can hold its folder for a moment on Windows.
+        while std::fs::remove_dir_all(&fixture.root).is_err() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    #[test]
+    fn a_changed_foreign_older_or_escaping_package_is_refused_and_removed() {
+        let fixture = fixture("refused");
+        std::fs::write(fixture.root.join("outside.txt"), "x").unwrap();
+        let (stranger, _) = test_key();
+        let touch = |dir: &Path| std::fs::write(dir.join("locales/en-US.pak"), "planted").unwrap();
+        type Change<'a> = &'a dyn Fn(&Path);
+        let cases: [(&str, &Ed25519KeyPair, Change, &[&str], &str); 4] = [
+            ("0.1.150", &fixture.pair, &touch, &[], "Refused the update, locales/en-US.pak changed after signing."),
+            ("0.1.150", &stranger, &|_| {}, &[], "Refused the update, its signature is not Agent's."),
+            ("0.1.148", &fixture.pair, &|_| {}, &[], "Refused the update, its version 0.1.148 is not newer than 0.1.149."),
+            ("0.1.150", &fixture.pair, &|_| {}, &["../outside.txt"], "Refused the update, its archive reaches outside its folder."),
+        ];
+        for (version, pair, change, more, why) in cases {
+            publish(&fixture, version, pair, change, more);
+            fixture.updater.check().unwrap();
+            let refused = fixture.updater.download().unwrap();
+            assert_eq!((refused.status, refused.refused, refused.error_step), (Status::Error, true, Some(Step::Verify)), "{why}");
+            assert!(refused.message.as_deref().unwrap_or_default().starts_with(why), "{:?}", refused.message);
+            assert!(fixture.updater.install().is_err(), "{why}");
+            let beside: Vec<_> = std::fs::read_dir(fixture.app.parent().unwrap()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            assert_eq!(beside, ["ADE"], "{why}");
+            assert_eq!(version_of(&fixture.app).as_deref(), Some("0.1.149"));
+        }
+        std::fs::remove_dir_all(&fixture.root).unwrap();
+    }
+}
+
 #[test]
 fn a_build_outside_a_package_stays_disabled_and_says_why() {
     let root = std::env::temp_dir().join(format!("ade-updates-flow-disabled-{}", std::process::id()));
     let env = Env {
         limits: Default::default(),
+        owner: String::new(),
         home: root.clone(),
         root: root.join(".agents/app"),
         current: "0.1.149".into(),
@@ -327,7 +486,9 @@ fn a_build_outside_a_package_stays_disabled_and_says_why() {
 #[test]
 fn update_bindings_match_the_rust_types() {
     const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/update-bindings.ts");
-    let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<UpdateState>().register::<super::CliUpdate>().register::<Channel>());
+    let types = specta_util::Remapper::new()
+        .dangerous_bigints_as_number()
+        .remap_types(specta::Types::default().register::<UpdateState>().register::<super::CliUpdate>().register::<super::CliCheck>().register::<Channel>());
     let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types in ade/tauri/src/updates.";
     let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
     if std::env::var_os("UPDATE_BINDINGS").is_some() {
@@ -342,11 +503,15 @@ fn managed_channel_limits_apply_before_reading_any_feed_or_writing_user_settings
     let mut limits = UpdateLimits { mode: Some(UpdateMode::Auto), allow_nightly: Some(false), feed_url: None };
     assert_eq!(super::effective_channel(&limits, Channel::Off), Channel::Latest);
     assert_eq!(super::effective_channel(&limits, Channel::PreRelease), Channel::Latest);
+    assert_eq!(super::allowed_channels(&limits), [Channel::Latest]);
     limits.mode = Some(UpdateMode::Off);
+    assert!(super::allowed_channels(&limits).is_empty());
+    assert_eq!(super::allowed_channels(&UpdateLimits::default()).len(), 3);
     let home = tempfile::tempdir().unwrap();
     let updater = Updater::new(
         Env {
             limits,
+            owner: "Orchard (https://example.org/help)".into(),
             home: home.path().into(),
             root: home.path().join(".agents/app"),
             current: "0.1.149".into(),
@@ -360,10 +525,10 @@ fn managed_channel_limits_apply_before_reading_any_feed_or_writing_user_settings
         Box::new(|_| {}),
     );
     assert_eq!(updater.state().channel, Channel::Off);
-    assert!(updater.check().unwrap_err().contains("organization"));
-    assert!(updater.download().unwrap_err().contains("organization"));
-    assert!(updater.install().unwrap_err().contains("organization"));
+    assert!(updater.check().unwrap_err().contains("Orchard (https://example.org/help)"));
+    assert!(updater.download().unwrap_err().contains("Orchard (https://example.org/help)"));
+    assert!(updater.install().unwrap_err().contains("Orchard (https://example.org/help)"));
     assert!(updater.set_channel(Channel::Latest).is_err());
-    assert!(updater.cli_state().message.unwrap().contains("organization"));
+    assert!(updater.cli_state().message.unwrap().contains("Orchard (https://example.org/help)"));
     assert!(!home.path().join(".agents/settings.json").exists());
 }

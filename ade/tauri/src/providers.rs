@@ -19,7 +19,7 @@ mod failover;
 pub(crate) mod maintenance;
 pub(crate) mod models;
 pub(crate) mod recovery;
-pub(crate) use failover::remember_prior_limit;
+pub(crate) use failover::{follow_codex_login, remember_prior_limit};
 pub(crate) mod acp_login;
 pub(crate) mod antigravity;
 pub(crate) mod antigravity_auth;
@@ -338,6 +338,9 @@ pub struct SessionLimits {
     /// The session runs `agent serve`, so `/account`, `/model` and `/usage` reach its CLI through `session_action`.
     pub slash_commands: bool,
     pub accounts_supported: bool,
+    /// Codex runs on the account's separate ChatGPT connection: no speed tiers and no limit windows, which only
+    /// ChatGPT shows.
+    pub chatgpt: bool,
     /// The session's latest limits record and its `seq`.
     pub limits: Option<Limits>,
     pub seq: u64,

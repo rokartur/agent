@@ -15,7 +15,7 @@ import {
   readPairing,
   type LinkWorld,
 } from "./desktop-links";
-import { parseNewThreadLink, type NewThreadLink } from "./desktop-prompt-link";
+import { pairingLink, parseNewThreadLink, type NewThreadLink } from "./desktop-prompt-link";
 import { nameProblem } from "./environment-model";
 
 const sessions = [
@@ -57,7 +57,7 @@ describe("reading a link", () => {
       "agent://",
       "agent://nowhere",
       "agent://new/extra?prompt=x",
-      "https://example.com",
+      "ftp://example.com",
       "agent://threads/",
     ]) {
       const read = readLink(raw, sessions);
@@ -104,6 +104,32 @@ describe("reading a link", () => {
     const long = readLink(`agent://threads/7?prompt=${"x".repeat(8001)}`, sessions);
     expect(long).toMatchObject({ kind: "thread", session: "7", prompt: null });
     expect(long.kind === "thread" && long.promptProblem).toMatch(/longer than 8,000.*draft is as it was\.$/);
+  });
+
+  test("a web page or a file is a link of its own, and a pull request's page says which one it is (WEB-08)", () => {
+    for (const url of ["https://example.com/a?b=c#d", "http://127.0.0.1:8080/", "file:///tmp/My%20Page.html"]) {
+      expect(readLink(url, sessions)).toEqual({ kind: "web", url, pullRequest: null });
+    }
+    const pull = (url: string) => {
+      const read = readLink(url, sessions);
+      const found = read.kind === "web" ? read.pullRequest : null;
+      return found && `${found.repository.host} ${found.repository.path} ${found.number}`;
+    };
+    expect(pull("https://github.com/example/widgets/pull/7")).toBe("github.com example/widgets 7");
+    expect(pull("https://www.github.com/example/widgets/pull/7/files?w=1#diff")).toBe("github.com example/widgets 7");
+    expect(pull("https://git.example.com/a/b/c/-/merge_requests/3")).toBe("git.example.com a/b/c 3");
+    expect(pull("https://bitbucket.org/a/b/pull-requests/4/diff")).toBe("bitbucket.org a/b 4");
+    expect(pull("https://codeberg.org/a/b/pulls/5")).toBe("codeberg.org a/b 5");
+    expect(pull("https://dev.azure.com/org/project/_git/api/pullrequest/6")).toBe("dev.azure.com org/project/api 6");
+    for (const other of ["/example/widgets/pulls", "/example/widgets/issues/7", "/example/widgets/pull/x"])
+      expect(pull(`https://github.com${other}`), other).toBeNull();
+  });
+
+  test("a pull request's page belongs to the project with its repository, and to none otherwise (WEB-08)", async () => {
+    const paths = async (host: string, path: string) =>
+      (await projectsOf({ host, path }, world())).map((project) => project.path);
+    expect(await paths("github.com", "example/widgets")).toEqual(["/work/widgets", "/work/widgets-again"]);
+    expect(await paths("github.com", "example/other")).toEqual([]);
   });
 
   test("a pairing link carries its address", () => {
@@ -230,6 +256,7 @@ describe("a pairing link", () => {
   test("names a computer by its Tailscale machine name", () => {
     expect(readPairing("https://studio.tail1234.ts.net/pair#token", nameProblem)).toEqual({
       ok: true,
+      kind: "machine",
       origin: "https://studio.tail1234.ts.net",
       machine: "studio",
     });
@@ -242,6 +269,38 @@ describe("a pairing link", () => {
       expect(pairing.ok, url).toBe(false);
       expect(!pairing.ok && pairing.problem).toMatch(/Nothing was added\. You can add a computer by name in Settings/);
     }
+  });
+});
+
+describe("a pairing link with a one-time code", () => {
+  const code = "WXYZ23456789";
+
+  test("leads to that computer at the link's own address, an IP address and a port too", () => {
+    for (const origin of [
+      "https://studio.tail1234.ts.net",
+      "https://192.168.1.20:8443",
+      "http://100.101.102.103:3773",
+      "http://127.0.0.1:41234",
+    ]) {
+      const paired = { ok: true, kind: "code", origin, code };
+      expect(readPairing(`${origin}/pair#token=${code}`, nameProblem)).toEqual(paired);
+      expect(readPairing(`${origin}/pair?token=${code}`, nameProblem)).toEqual(paired);
+    }
+  });
+
+  test("is refused before anything is asked where the code would cross a network in the clear, or does not read", () => {
+    const problem = (url: string) => {
+      const pairing = readPairing(url, nameProblem);
+      return pairing.ok ? "" : pairing.problem;
+    };
+    expect(problem(`http://192.168.1.20:3773/pair#token=${code}`)).toMatch(/^Plain http would send/);
+    expect(problem("https://studio.tail1234.ts.net/pair#token=nonsense")).toMatch(/pairing code does not read/);
+  });
+
+  test("is the link an invitation copies", () => {
+    const link = readLink(pairingLink("https://studio.tail1234.ts.net", "WXYZ-2345-6789"), sessions);
+    expect(link).toEqual({ kind: "pair", url: `https://studio.tail1234.ts.net/pair#token=${code}` });
+    expect(link.kind === "pair" && readPairing(link.url, nameProblem)).toMatchObject({ kind: "code", code });
   });
 });
 

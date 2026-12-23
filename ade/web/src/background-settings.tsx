@@ -272,6 +272,7 @@ export function BackgroundSettingsFace({
             id={BACKGROUND_ACTIVITY_ROW}
             title={title}
             titleId={activityTitle}
+            managed={activity.locked}
             description={summary(activity.values, t)}
             status={
               <>
@@ -346,6 +347,7 @@ export function BackgroundSettingsFace({
             id={KEEP_AWAKE_ROW}
             title={t("Keep awake while agents work")}
             titleId={awakeTitle}
+            managed={awake.locked}
             description={t(
               "Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep.",
             )}
@@ -371,6 +373,7 @@ export function BackgroundSettingsFace({
             id={CONTINUE_THREADS_ROW}
             title={t("Continue threads after restarts")}
             titleId={resumeTitle}
+            managed={resume.locked}
             description={t(
               "Automatically resume interrupted threads after an update, a crash or a restart of this computer. A thread that waits for your approval, your answer or a secret is left as it was, and so are an archived one, one whose turn had ended and one whose resume was cut off {limit} times in a row.",
               { limit: resume.limit },
@@ -408,6 +411,7 @@ export function BackgroundSettingsFace({
             id={STAY_ROW}
             title={t("Keep working after the window closes")}
             titleId={stayTitle}
+            managed={stay.locked}
             description={t(
               "Closing the window hides it. Bots and scheduled tasks go on until you quit Agent. Open Agent again to bring the window back. Nothing runs while the computer sleeps.",
             )}
@@ -490,6 +494,7 @@ function IntervalRow({
       id={`background-${field.replaceAll("_", "-")}`}
       title={name}
       description={intervalDescription(field, t)}
+      managed={locked}
       status={
         invalid ? (
           <span id={problem} role="alert" className="text-danger">

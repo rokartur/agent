@@ -56,7 +56,7 @@ pub fn blocked(tool: &str, input: &Value) -> Option<String> {
     }
     let command = input["command"].as_str().unwrap_or_default();
     if tool == "Bash" && !read_only(command) {
-        return Some("Plan mode allows Bash only read-only commands (ls, cat, rg, fd, git status/log/diff/show, ...) without redirects or $(...).".to_string());
+        return Some(crate::process::Shell::active().named("Plan mode allows Bash only read-only commands (ls, cat, rg, fd, git status/log/diff/show, ...) without redirects or $(...)."));
     }
     None
 }

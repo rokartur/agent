@@ -8,7 +8,8 @@ import { OpenVsxPanel } from "./open-vsx-panel";
 import { ColorField, Choice, Row, Toggle } from "./appearance-controls";
 import { REMOVED_LABEL, sanitizeCss } from "./appearance-css";
 import { inspect, type Picked } from "./appearance-inspector";
-import { allThemes, type AppearanceStore, type State } from "./appearance-store";
+import { useTranslation } from "./internationalization";
+import { knownThemes, type AppearanceStore, type State } from "./appearance-store";
 import {
   KIT_TOKENS,
   exportTheme,
@@ -72,7 +73,8 @@ export function ThemeCards({
   onExport: (theme: Theme) => void;
 }) {
   const slot = slotOf(mode);
-  const themes = allThemes(state.themes).filter((theme) => supportsMode(theme, mode));
+  const t = useTranslation();
+  const themes = knownThemes(state).filter((theme) => supportsMode(theme, mode));
   // The theme that is chosen, not the one a pointer or the focus is trying on: a card under the pointer repaints the
   // interface, and it is still not the one that is checked or the one the actions below act on.
   const current = state.settings[slot];
@@ -87,7 +89,7 @@ export function ThemeCards({
     const buttons = group.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
     buttons?.[(from + step + themes.length) % themes.length]?.focus();
   };
-  const customSelected = state.themes.find((theme) => theme.id === current);
+  const customSelected = [...state.published, ...state.themes].find((theme) => theme.id === current);
   // Asking whether to delete replaces the button that was pressed, and the answer replaces the question: each time
   // the focus would be left on nothing. It goes to the answer that changes nothing, then back to where it was asked
   // from, or to the theme that is in use once the one asked about is gone.
@@ -147,7 +149,7 @@ export function ThemeCards({
             <Swatch theme={theme} mode={mode} />
             <span className="appearance-row-text">
               <span>{theme.name}</span>
-              <span>{theme.builtin ? "Built in" : "Yours"}</span>
+              <span>{theme.builtin ? "Built in" : theme.published ? t("Published") : "Yours"}</span>
             </span>
           </button>
         ))}
@@ -164,7 +166,7 @@ export function ThemeCards({
           return (
             <>
               <Button size="sm" variant="secondary" onClick={() => onEdit(theme.id)}>
-                {theme.builtin ? "Customize…" : "Edit…"}
+                {theme.builtin || theme.published ? "Customize…" : "Edit…"}
               </Button>
               <Button
                 size="sm"
@@ -180,7 +182,7 @@ export function ThemeCards({
               <Button size="sm" variant="ghost" onClick={() => onExport(theme)}>
                 Export…
               </Button>
-              {!theme.builtin && (
+              {!theme.builtin && !theme.published && (
                 <>
                   <Button size="sm" variant="ghost" onClick={() => setRenaming({ id: theme.id, name: theme.name })}>
                     Rename…
@@ -262,6 +264,16 @@ export function ThemeCards({
           </DialogPopup>
         </Dialog>
       )}
+      {state.publishedProblems.length > 0 && (
+        <div className="px-4 pb-3 text-xs text-secondary">
+          <p>{t("Files in the themes folder that are not used:")}</p>
+          <ul className="list-disc pl-5">
+            {state.publishedProblems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {customSelected?.css && !state.settings.allowCustomCss && (
         <p className="px-4 pb-3 text-xs text-secondary">
           This theme carries CSS that is off. Custom CSS is applied only after you allow it in the theme editor.
@@ -315,7 +327,11 @@ export function ImportDialog({
     }
   };
   const run = () => {
-    const parsed = parseThemeImport(text, state.themes, from?.text === text ? from.name : undefined);
+    const parsed = parseThemeImport(
+      text,
+      [...state.published, ...state.themes],
+      from?.text === text ? from.name : undefined,
+    );
     if (!parsed.ok) {
       setError(parsed.error);
       setNotes([]);
@@ -349,7 +365,7 @@ export function ImportDialog({
         />
         <DialogBody>
           <div className="flex flex-col gap-3">
-            <OpenVsxPanel existing={state.themes} install={install} />
+            <OpenVsxPanel existing={[...state.published, ...state.themes]} install={install} />
             <Textarea
               label="Theme text"
               value={text}
@@ -504,6 +520,9 @@ export function ThemeEditor({
   onClose: () => void;
   say: (text: string) => void;
 }) {
+  const t = useTranslation();
+  // Neither a built-in nor a published theme changes here: what is saved is a copy.
+  const shared = theme.builtin || theme.published;
   const modes = (["light", "dark"] as const).filter((mode) => supportsMode(theme, mode));
   const [mode, setMode] = useState<Mode>(modes.includes(initialMode) ? initialMode : modes[0]!);
   const saved = paletteFor(theme, mode);
@@ -567,7 +586,7 @@ export function ThemeEditor({
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
   const anyInvalid = Object.values(draft).some((value) => value !== "" && !isThemeColor(value));
   const cleaned = useMemo(() => sanitizeCss(cssDraft), [cssDraft]);
-  const customCss = !theme.builtin;
+  const customCss = !shared;
   const pickedTokens = new Set(picked?.tokens.map((item) => item.token));
 
   const switchMode = (next: Mode) => {
@@ -581,7 +600,7 @@ export function ThemeEditor({
       setError(result.error);
       return;
     }
-    say(theme.builtin ? `Saved your copy of ${theme.name}.` : `Saved ${theme.name}.`);
+    say(shared ? `Saved your copy of ${theme.name}.` : `Saved ${theme.name}.`);
     onClose();
   };
   const saveCss = () => {
@@ -602,7 +621,7 @@ export function ThemeEditor({
       <div className="appearance-row" data-stack="true">
         <div className="flex flex-wrap items-center gap-3">
           <h3 id="appearance-editor-title" ref={heading} tabIndex={-1} className="text-base font-medium outline-none">
-            {theme.builtin ? `Customize ${theme.name}` : `Edit ${theme.name}`}
+            {shared ? `Customize ${theme.name}` : `Edit ${theme.name}`}
           </h3>
           {modes.length > 1 && (
             <Choice
@@ -620,6 +639,7 @@ export function ThemeEditor({
         </div>
         <p className="text-xs text-secondary">
           {theme.builtin ? "Saving makes a copy of your own; the built-in theme stays as it is. " : ""}
+          {theme.published ? `${t("Saving makes a copy of your own; the published theme stays as it is.")} ` : ""}
           Colors show on the interface as you type. Literal colors only: #rrggbb, rgb(), oklch(), color-mix() of those,
           or ACCENT for the system accent.
         </p>
@@ -655,7 +675,7 @@ export function ThemeEditor({
         </p>
       )}
       <div className="appearance-theme-actions" style={{ paddingTop: 4 }}>
-        <Button onClick={save} disabled={anyInvalid || (!changed && !theme.builtin)}>
+        <Button onClick={save} disabled={anyInvalid || (!changed && !shared)}>
           Save colors
         </Button>
         <Button variant="ghost" onClick={() => setDraft({ ...saved })} disabled={!changed}>
@@ -723,7 +743,9 @@ export function ThemeEditor({
           </>
         ) : (
           <p className="text-sm text-secondary">
-            A built-in theme has no CSS of its own. Save a copy of the colors, then edit the copy to add CSS.
+            {theme.published
+              ? t("The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.")
+              : "A built-in theme has no CSS of its own. Save a copy of the colors, then edit the copy to add CSS."}
           </p>
         )}
       </div>

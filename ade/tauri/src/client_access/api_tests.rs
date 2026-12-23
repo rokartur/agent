@@ -14,7 +14,7 @@ mod extensions;
 pub(crate) const NOW: u64 = 1_800_000_000_000;
 const HOST: &str = "127.0.0.1:4000";
 const DAY: u64 = 24 * 60 * 60 * 1000;
-const ALL: [Scope; 4] = Scope::ALL;
+const ALL: [Scope; 5] = Scope::ALL;
 
 pub(crate) struct Turn {
     id: String,
@@ -33,6 +33,14 @@ pub(crate) struct Fake {
     /// What `send_prompt` and `call` answer next instead of taking the call.
     refuse: Mutex<Option<Failure>>,
     started: AtomicUsize,
+    /// What `modes` answers of a session; one that is not here runs in `ask` without a limit.
+    modes: Mutex<HashMap<String, (String, Option<ConfigOption>)>>,
+}
+
+/// A mode picker on `current`, with an agent's usual choices.
+pub(crate) fn mode_picker(current: &str) -> ConfigOption {
+    let choices = ["plan", "ask", "acceptEdits", "auto", "full-access"].map(|value| ade_core::event::Choice { value: value.into(), ..Default::default() });
+    ConfigOption { id: "mode".into(), category: "mode".into(), current: current.into(), choices: choices.into(), ..ConfigOption::default() }
 }
 
 impl Backend for Fake {
@@ -58,6 +66,14 @@ impl Backend for Fake {
 
     fn private(&self, session: &str) -> bool {
         !self.shared.lock().unwrap().contains(session)
+    }
+
+    fn working(&self, session: &str) -> bool {
+        self.turns.lock().unwrap().iter().any(|turn| turn.id == session && turn.done.is_some())
+    }
+
+    fn modes(&self, session: &str) -> (String, Option<ConfigOption>) {
+        self.modes.lock().unwrap().get(session).cloned().unwrap_or_else(|| (String::new(), Some(mode_picker("ask"))))
     }
 
     fn project(&self, path: &str) -> bool {
@@ -354,12 +370,34 @@ fn params_for(method: &Method, session: &str) -> Value {
         (_, Names::Id) => json!({"id": session}),
         (_, Names::Ids) => json!({"ids": ["open", session]}),
         (_, Names::Filed) => json!({"filed": [{"id": "open", "section": null, "archived": false}, {"id": session, "section": null, "archived": false}]}),
+        (_, Names::Moved) => json!({"dragged": "open", "target": session, "from": "active"}),
         (_, Names::Scope) => json!({"scope": {"session": session}}),
     }
 }
 
 fn code_of(body: &Value) -> &str {
     body["error"]["code"].as_str().unwrap_or_default()
+}
+
+/// Both ways in are refused before a page, a mounted module or a token is looked at, and the answer names nobody.
+#[test]
+fn a_policy_refuses_every_request_of_the_kind_of_client_it_denies() {
+    const NAME: &str = "orchard.ts.net";
+    for (local, remote) in [(true, false), (false, true)] {
+        let lab = Lab::new();
+        {
+            let mut access = lab.context.access.lock().unwrap();
+            access.add_address("https://orchard.ts.net").unwrap();
+            access.restrict(NOW, local, remote, "Orchard").unwrap();
+        }
+        for path in ["ping", "me", "/", "/pair"] {
+            for (host, allowed) in [(HOST, local), (NAME, remote)] {
+                let (status, body, _) = lab.send(request("GET", path).header("Host", host));
+                assert_eq!((status, code_of(&body)) == (403, "policy"), !allowed, "{host} {path}: {status} {body}");
+                assert!(!body.to_string().contains("Orchard"), "{body}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -693,6 +731,11 @@ fn a_private_session_does_not_exist_for_a_client() {
         let (status, _) = lab.call(&token, "restore_sessions", params);
         assert_eq!(status, 400);
     }
+    for (dragged, target, expected) in [("secret", "open", 404), ("open", "nosuch", 404)] {
+        let (status, _) = lab.call(&token, "drop_session", json!({"dragged": dragged, "target": target, "from": "pinned"}));
+        assert_eq!(status, expected);
+    }
+    assert_eq!(lab.call(&token, "drop_session", json!({"dragged": "open", "from": "pinned"})).0, 400);
     // A pull request list is asked for a session or for a project, and only for one a client may see.
     for (scope, expected) in [
         (json!({"session": "secret"}), 404),
@@ -949,7 +992,8 @@ fn a_session_asked_for_twice_under_one_request_id_starts_once() {
     assert_eq!(lab.call(&token, "start_session", json!({})), (200, json!({"result": "new-4"})));
     let calls = lab.app.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 4);
-    assert_eq!(calls[0], ("start_session".to_string(), json!({"command": [], "cwd": "/projects/shared"})), "the id is the transport's, not the command's");
+    let request = format!("{}/start-0001", lab.client_id(&token));
+    assert_eq!(calls[0], ("start_session".to_string(), json!({"command": [], "cwd": "/projects/shared", "request": request})), "the session keeps who asked for it and under which id");
     drop(calls);
     for id in [json!("short"), json!(7), json!("has space in it")] {
         let (status, body) = lab.call(&token, "start_session", json!({"requestId": id}));

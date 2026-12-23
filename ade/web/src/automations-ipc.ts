@@ -45,6 +45,8 @@ export type Run = Run_Serialize & {
   checkpoint?: {
     name?: unknown;
     wait?: { channel?: unknown } | null;
+    /** A step's own retry that is due next: how often each step was tried again. */
+    retry?: { tries?: Record<string, number> } | null;
     history?: Record<string, unknown>;
     tags?: unknown;
     subject?: unknown;

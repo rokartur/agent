@@ -12,12 +12,12 @@ import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import type { ReactNode } from "react";
 import type { ClientAccessView, PairingTicket } from "./client-access-ipc";
-import type { ExternalMcpView, PendingView } from "./external-mcp-ipc";
+import type { ExternalMcpView, LevelView, PendingView } from "./external-mcp-ipc";
 import {
   MCP_APPS,
   OTHER_MCP_APP_STEPS,
   accessGoesTo,
-  askedLevel,
+  askedFor,
   clock,
   handoffAction,
   pendingLine,
@@ -26,7 +26,6 @@ import {
   subscriptionOwner,
   toolCount,
   toolNote,
-  type AccessLevel,
   type McpApp,
   type Reach,
   type ToolGroup,
@@ -146,7 +145,7 @@ export function AppStep({
   );
 }
 
-/** Step 2: what the app may do. The same two levels the endpoint enforces; there is none above them. */
+/** Step 2: what the app may do: the levels this computer offers, the least first. */
 export function AccessStep({
   heading,
   levels,
@@ -155,10 +154,10 @@ export function AccessStep({
   onLevel,
 }: {
   heading: string;
-  levels: AccessLevel[];
-  level: AccessLevel | null;
+  levels: LevelView[];
+  level: LevelView | null;
   mcp: ExternalMcpView;
-  onLevel: (level: AccessLevel) => void;
+  onLevel: (level: LevelView) => void;
 }) {
   return (
     <section className="grid gap-3">
@@ -166,10 +165,10 @@ export function AccessStep({
       <div role="radiogroup" aria-label={heading} className="grid gap-2">
         {levels.map((option) => (
           <button
-            key={option.id}
+            key={option.level}
             type="button"
             role="radio"
-            aria-checked={option.id === level?.id}
+            aria-checked={option.level === level?.level}
             onClick={() => onLevel(option)}
             className={`grid gap-0.5 px-3 py-2.5 ${CARD} ${CHECKED}`}
           >
@@ -182,8 +181,9 @@ export function AccessStep({
         ))}
       </div>
       <p className="text-xs text-secondary">
-        No level lets an app approve an action, change a permission mode, read your files or run a command. The level is
-        fixed when the app signs in: to change it, revoke the app and connect it again.
+        A thread the app starts keeps the level's permission mode as its limit, and the app acts only on threads within
+        it. No level lets an app approve an action. The level is fixed when the app signs in: to change it, revoke the
+        app and connect it again.
       </p>
     </section>
   );
@@ -224,7 +224,7 @@ export function ApprovalCode({
   onMint,
   onCopy,
 }: {
-  level: AccessLevel;
+  level: LevelView;
   /** The code made last, or null before the first. */
   ticket: PairingTicket | null;
   /** Client access no longer holds the code before its time ran out: it was redeemed, or cancelled. */
@@ -291,7 +291,7 @@ export function ConnectStep({
   onHandOff,
 }: {
   choice: Choice;
-  level: AccessLevel;
+  level: LevelView;
   /** An OAuth grant expires this many days after sign-in, even while in use. */
   idleDays: number;
   /** Every address the endpoint answers under. */
@@ -441,20 +441,20 @@ export function ApprovalCard({
   onDeny,
 }: {
   pending: PendingView;
-  levels: AccessLevel[];
+  levels: LevelView[];
   /** The owner's choice. Null until they make one: what the app asked for is shown, never taken. */
-  level: AccessLevel | null;
+  level: LevelView | null;
   now: number;
   /** Approve works only once the card has been on screen for a moment. */
   armed: boolean;
   busy: "approve" | "deny" | null;
   error: string;
-  onLevel: (level: AccessLevel) => void;
+  onLevel: (level: LevelView) => void;
   onApprove: () => void;
   onDeny: () => void;
 }) {
   const goes = accessGoesTo(pending);
-  const asked = askedLevel(pending, levels);
+  const asked = askedFor(pending);
   return (
     <form
       aria-label={`Sign-in of ${pending.app}`}
@@ -481,7 +481,7 @@ export function ApprovalCard({
           <>
             <dt className="text-secondary">It asked for</dt>
             <dd className="min-w-0 break-words">
-              {asked.title} <span className="text-secondary">· you decide below</span>
+              {asked} <span className="text-secondary">· you decide below</span>
             </dd>
           </>
         )}
@@ -494,10 +494,10 @@ export function ApprovalCard({
         <div role="radiogroup" aria-labelledby={`approve-${pending.id}-access`} className="grid gap-2">
           {levels.map((option) => (
             <button
-              key={option.id}
+              key={option.level}
               type="button"
               role="radio"
-              aria-checked={option.id === level?.id}
+              aria-checked={option.level === level?.level}
               disabled={busy !== null}
               onClick={() => onLevel(option)}
               className={`grid gap-0.5 px-3 py-2.5 ${CARD} ${CHECKED}`}

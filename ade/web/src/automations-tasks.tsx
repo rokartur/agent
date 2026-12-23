@@ -71,6 +71,7 @@ import {
   type Unit,
 } from "./automations-model";
 import "./automations.css";
+import { PanelText } from "./panel-text";
 
 /** The chat the settings were opened from, which a task can be bound to. */
 export type OpenSession = { id: string; title: string };
@@ -355,7 +356,7 @@ export function TasksFace(props: FaceProps) {
               <div className="automations-row-control">
                 <Switch
                   aria-label="Receive webhooks on this computer"
-                  disabled={!view.webhooks_allowed}
+                  disabled={!!view.webhook_denial}
                   checked={view.settings.webhooks}
                   onCheckedChange={(on) => props.onWebhooks(on)}
                 />
@@ -371,8 +372,12 @@ export function TasksFace(props: FaceProps) {
 
 function ListenerStatus({ view, hooks }: { view: AutomationsView; hooks: boolean }) {
   const { listener, settings } = view;
-  if (!view.webhooks_allowed)
-    return <p className="automations-status">Webhook tasks are disabled by your administrator.</p>;
+  if (view.webhook_denial)
+    return (
+      <p className="automations-status">
+        <PanelText text={view.webhook_denial} session="" />
+      </p>
+    );
   if (listener.error)
     return (
       <p role="alert" className="automations-status" data-tone="danger">

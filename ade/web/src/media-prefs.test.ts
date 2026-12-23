@@ -79,3 +79,16 @@ test("microphone priority keeps the first occurrence of each valid label", () =>
   expect(loadPrefs(storage).voiceMicrophones).toEqual(["A", "B"]);
   expect(savePrefs({ speechStreaming: false }, storage).voiceMicrophones).toEqual(["A", "B"]);
 });
+
+test("what reads aloud is kept, and a value from elsewhere is left out", () => {
+  const storage = memory();
+  savePrefs({ readAloudEngine: "xai", readAloudChoices: { xai: { voice: "ara" } } }, storage);
+  expect(loadPrefs(storage)).toMatchObject({ readAloudEngine: "xai", readAloudChoices: { xai: { voice: "ara" } } });
+  const mixed = JSON.stringify({
+    readAloudEngine: "openai",
+    readAloudChoices: { local: { model: "kokoro-82m", voice: 7 }, xai: "ara", other: { model: "x" } },
+  });
+  const loaded = loadPrefs(memory({ [PREFS_KEY]: mixed }));
+  expect(loaded).not.toHaveProperty("readAloudEngine");
+  expect(loaded.readAloudChoices).toEqual({ local: { model: "kokoro-82m" } });
+});

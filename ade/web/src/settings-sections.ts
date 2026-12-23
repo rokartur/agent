@@ -459,9 +459,14 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
       },
       {
         id: "read-aloud",
-        targetId: "settings-page-voice",
         title: msg("Read aloud"),
-        searchTerms: [msg("text to speech speak speed skip code blocks"), msg("System voice"), msg("Word timing")],
+        searchTerms: [
+          msg("text to speech speak speed skip code blocks"),
+          msg("System voice"),
+          msg("Word timing"),
+          msg("Local voices"),
+          "Grok TTS OpenRouter ElevenLabs Kokoro Qwen3-TTS Piper Kitten TTS Pocket TTS",
+        ],
       },
     ],
   },

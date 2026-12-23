@@ -13,6 +13,7 @@ import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocale } from "./internationalization";
 import { sessionRecords } from "./ipc";
 import { readTranscript } from "./linked-hosts-model";
 import { useEffect, useId, useRef, useState } from "react";
@@ -525,6 +526,7 @@ function CheckpointLabels({ run }: { run: Run }) {
 
 function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
   const headingId = useId();
+  const { translate: t, formattingLocale } = useLocale();
   const status = workflowStatus(run);
   const question = openQuestion(run);
   const picked = pick?.run === run.id ? pick : null;
@@ -589,7 +591,15 @@ function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
 
       {question && (
         <div className="automations-question" role="group" aria-label="Question">
+          {question.kind_label && <p className="text-xs text-secondary">{question.kind_label}</p>}
           <p className="text-sm font-medium">{question.title}</p>
+          {question.expires_at && (
+            <p className="text-xs text-secondary">
+              {t("Without an answer by {time}, the run goes on.", {
+                time: new Date(question.expires_at).toLocaleString(formattingLocale),
+              })}
+            </p>
+          )}
           {question.field ? (
             <>
               <div className="flex flex-col gap-1.5">

@@ -18,6 +18,8 @@ import {
   sshForward,
   until,
 } from "./client-access-model";
+import { accessTitle } from "./linked-hosts-model";
+import { PanelText } from "./panel-text";
 
 /** The switch, what it does, and where the server listens while it is on. */
 export function AccessSwitch({
@@ -51,9 +53,16 @@ export function AccessSwitch({
             <AlertTitle>
               {view.locked ? "The client access settings cannot be used" : "Client access is not running"}
             </AlertTitle>
-            <AlertDescription>{view.problem}</AlertDescription>
+            <AlertDescription>
+              <PanelText text={view.problem} session="" />
+            </AlertDescription>
           </AlertContent>
         </AlertRoot>
+      )}
+      {view.restricted && (
+        <p className="text-sm text-secondary">
+          <PanelText text={view.restricted} session="" />
+        </p>
       )}
       {view.running && (
         <p role="status" className="flex flex-wrap items-center gap-2 text-sm">
@@ -319,14 +328,24 @@ export function ClientRow({
           </>
         )}
       </div>
-      <ScopeBadges scopes={client.scopes} view={view} />
+      {client.level ? (
+        <span>
+          <Badge tone="neutral" size="sm">
+            {accessTitle(client.level)}
+          </Badge>
+        </span>
+      ) : (
+        <ScopeBadges scopes={client.scopes} view={view} />
+      )}
       <p className="text-sm text-secondary">
         {clientStatus(client, view.now)} · Paired {since(client.created, view.now)}
         {client.via ? ` through ${client.via}` : ""}
         {client.label && client.device && client.device !== client.label ? ` · ${client.device}` : ""}
       </p>
       <p className="text-sm text-secondary">
-        Pairs again {until(client.expires, view.now)} unless it is used before ({view.idle_days} days unused).
+        {client.level
+          ? `Signs in again ${until(client.expires, view.now)}, used or not (${view.idle_days} days after it signed in).`
+          : `Pairs again ${until(client.expires, view.now)} unless it is used before (${view.idle_days} days unused).`}
       </p>
     </li>
   );
@@ -371,7 +390,15 @@ export function PairingRow({
           Cancel
         </Button>
       </div>
-      <ScopeBadges scopes={pairing.scopes} view={view} />
+      {pairing.level ? (
+        <span>
+          <Badge tone="neutral" size="sm">
+            {accessTitle(pairing.level)}
+          </Badge>
+        </span>
+      ) : (
+        <ScopeBadges scopes={pairing.scopes} view={view} />
+      )}
       <p className="text-sm text-secondary">
         Opens {pairing.address} · Created {since(pairing.created, view.now)} · Expires{" "}
         {until(pairing.expires, view.now)}

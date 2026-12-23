@@ -183,6 +183,14 @@ describe("a paired device", () => {
     expect(shown).toContain("Connected now, 2 connections");
   });
 
+  test("an outside app shows its level, and that its access ends used or not", () => {
+    const shown = text(drawn(device({ kind: "agent", label: "Editor", level: "accept-edits" })));
+    expect(shown).toContain("Auto-accept edits");
+    expect(shown).not.toContain("Operate tasks");
+    expect(shown).toContain("Signs in again in 29 days, used or not (30 days after it signed in).");
+    expect(shown).not.toContain("unless it is used");
+  });
+
   test("a scope this version does not know is shown by its name and grants nothing here", () => {
     expect(text(drawn(device({ scopes: ["orchestration:read", "terminal:operate"] })))).toContain("terminal:operate");
   });

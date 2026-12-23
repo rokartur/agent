@@ -29,7 +29,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use ade_core::event::Event;
+use ade_core::event::{ConfigOption, Event};
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,9 +40,12 @@ use super::extensions::{Caller, Lost, Methods, Registry};
 use super::http::{self, Head, Response};
 use super::hub::{self, End, Follow, Hub, Item};
 use super::model::{self, Access, AuthRefusal, Client, PairRefusal};
+use super::queue::{Entry, Gone, Queue};
 use super::scope::Scope;
+use super::sent::Sent;
 use super::uploads::{self, Uploads};
 use super::{page, secret};
+use crate::linked_hosts::access;
 
 /// Where the API is.
 pub const PREFIX: &str = "/client/v1/";
@@ -75,6 +78,8 @@ pub enum Names {
     Ids,
     /// `filed`, a list of entries with an `id`.
     Filed,
+    /// `dragged` and `target`.
+    Moved,
     /// `scope`: `{"session": id}`, or `{"project": path}` with a project a client may see.
     Scope,
 }
@@ -112,6 +117,9 @@ pub const METHODS: &[Method] = &[
     method("forge_repo", Scope::Read, Names::Scope),
     method("forge_links", Scope::Read, Names::Id),
     method("forge_ci", Scope::Read, Names::Scope),
+    method("forge_issue_templates", Scope::Read, Names::Scope),
+    method("forge_act", Scope::SourceControl, Names::Id),
+    method("forge_issue_create", Scope::SourceControl, Names::Scope),
     method("start_session", Scope::Operate, Names::None),
     method("send_prompt", Scope::Operate, Names::Id),
     method("cancel_turn", Scope::Operate, Names::Id),
@@ -126,6 +134,7 @@ pub const METHODS: &[Method] = &[
     method("rename_session", Scope::Operate, Names::Id),
     method("file_sessions", Scope::Operate, Names::Ids),
     method("restore_sessions", Scope::Operate, Names::Filed),
+    method("drop_session", Scope::Operate, Names::Moved),
     method("set_unread", Scope::Operate, Names::Ids),
     method("link_session", Scope::Operate, Names::Id),
     method("unlink_session", Scope::Operate, Names::Id),
@@ -136,6 +145,37 @@ pub const METHODS: &[Method] = &[
     method("usage_limits", Scope::Diagnostics, Names::None),
     method("session_files", Scope::Files, Names::Id),
 ];
+
+/// What an outside app and this computer's own command line may call beside their part of `METHODS`. No paired device
+/// and no linked computer has them.
+pub const OUTSIDE: &[Method] = &[
+    method("project_clones", Scope::Read, Names::None),
+    method("worktrees", Scope::Read, Names::None),
+    method("preferences_read", Scope::Read, Names::None),
+    method("session_relations", Scope::Read, Names::Id),
+    method("queue_list", Scope::Read, Names::Id),
+    method("queue_add", Scope::Operate, Names::Id),
+    method("queue_edit", Scope::Operate, Names::Id),
+    method("queue_cancel", Scope::Operate, Names::Id),
+    method("queue_move", Scope::Operate, Names::Id),
+    method("queue_send", Scope::Operate, Names::Id),
+    method("discard_attachment", Scope::Operate, Names::None),
+    method("fork_session", Scope::Operate, Names::Id),
+    method("force_stop", Scope::Operate, Names::Id),
+    method("add_project", Scope::Operate, Names::None),
+    method("create_project", Scope::Operate, Names::None),
+    method("set_project", Scope::Operate, Names::None),
+    method("remove_project", Scope::Operate, Names::None),
+    method("project_clone_start", Scope::Operate, Names::None),
+    method("preferences_set", Scope::Operate, Names::None),
+];
+
+/// The methods that change this computer's projects or Agent's defaults, past any one session. They are for a client
+/// at the loosest level there is: full access, or the managed policy's own limit.
+pub const FULL: &[&str] = &["add_project", "create_project", "set_project", "remove_project", "project_clone_start", "preferences_set"];
+
+/// Whose the messages and sessions of this computer's own command line are. No paired client has such an id.
+pub const OWNER: &str = "owner";
 
 /// What this computer offers beyond the first contract, for a client that asks before it relies on it.
 const FEATURES: &[&str] = &["draft-chunks", "resumable-uploads", "prompt-keys", "followed-sessions"];
@@ -187,9 +227,12 @@ pub struct Context {
     pub access: Mutex<Access>,
     pub hub: Arc<Hub>,
     pub uploads: Uploads,
+    pub(super) queue: Queue,
     pub(super) extensions: Registry,
     generation: AtomicU64,
     prompts: Mutex<VecDeque<Prompt>>,
+    /// The names of the messages taken, kept over a restart of the app.
+    sent: Sent,
     /// Sessions a client started under a request id: client, request id, session.
     starts: Mutex<VecDeque<(String, String, String)>>,
     /// Whether a session is private, as last asked. A private one stays private.
@@ -243,9 +286,11 @@ impl Context {
             access: Mutex::new(Access::open(root, now)),
             hub: Arc::default(),
             uploads: Uploads::new(root),
+            queue: Queue::open(root),
             extensions: Registry::default(),
             generation: AtomicU64::default(),
             prompts: Mutex::default(),
+            sent: Sent::open(root),
             starts: Mutex::default(),
             privacy: Mutex::default(),
             backend: RwLock::default(),
@@ -315,6 +360,8 @@ impl Context {
     fn went_private(&self, session: &str) {
         self.privacy.lock().unwrap().insert(session.to_string(), true);
         self.uploads.drop_session(session);
+        self.queue.retain(|entry| entry.session != session);
+        self.sent.retain(|taken| taken.session != session);
     }
 
     /// Refuses a session no client may see, in the app's own words for a session that does not exist.
@@ -354,7 +401,9 @@ impl Context {
         self.hub.kick(id, end);
         self.extensions.lost(Lost::Client { id });
         self.uploads.drop_client(id);
+        self.queue.retain(|entry| entry.client != id);
         self.prompts.lock().unwrap().retain(|prompt| prompt.client != id);
+        self.sent.retain(|taken| taken.client != id);
         self.starts.lock().unwrap().retain(|(client, _, _)| client != id);
     }
 
@@ -371,9 +420,13 @@ impl Context {
         }
     }
 
-    /// The listener stopped: nothing stays open, and what was learned about sessions is asked again next time.
+    /// The listener stopped: nothing stays open, and what was learned about sessions is asked again next time. With
+    /// client access turned off, what outside apps left to wait stays where it is.
     pub fn stopped(&self) {
         self.reconfigured();
+        if !self.apps() {
+            self.queue.hold_apps().iter().for_each(|session| self.queued(session));
+        }
         self.privacy.lock().unwrap().clear();
         self.access.lock().unwrap().flush();
     }
@@ -437,6 +490,8 @@ impl Context {
                         | "theme_read"
                         | "theme_set"
                         | "start_session"
+                        | "switch_agent"
+                        | "warm_session"
                 ),
                 "link" => matches!(
                     name,
@@ -458,6 +513,9 @@ impl Context {
                 _ => false,
             };
             return allowed.then_some((*method, None));
+        }
+        if let Some(method) = OUTSIDE.iter().find(|row| row.name == name) {
+            return (kind == "agent").then_some((*method, None));
         }
         self.extensions.offered(kind, name).map(|(row, module)| (method(row.name, row.scope, row.names), Some(module)))
     }
@@ -533,13 +591,16 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
         Err(Refused::Host) => return answer(Response::error(421, "misdirected", "Agent does not answer under this address. Add it to the addresses in Agent's client access settings.")),
         Err(Refused::Origin) => return answer(other_site()),
     };
+    if context.access.lock().unwrap().denies(&via) {
+        return answer(Response::error(403, "policy", "The policy of this computer does not allow clients on this address."));
+    }
     let path = head.path.clone();
     let Some(rest) = path.strip_prefix(PREFIX) else {
         if !page::is_built_in(&path)
             && let Some(routes) = mounted(context, &path)
         {
             let origin = origin_of(&via, head);
-            return routes.handle(&Gate { context, via: &via, origin, kind: routes.kind(), generation }, head, body);
+            return routes.handle(&Gate { context, via: &via, origin, kind: routes.kind(), generation, owner: false }, head, body);
         }
         return answer(page::serve(context, head));
     };
@@ -550,7 +611,7 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
     if rest.starts_with("x/") {
         let Some(routes) = mounted(context, &path) else { return answer(not_found()) };
         let origin = origin_of(&via, head);
-        return routes.handle(&Gate { context, via: &via, origin, kind: routes.kind(), generation }, head, body);
+        return routes.handle(&Gate { context, via: &via, origin, kind: routes.kind(), generation, owner: false }, head, body);
     }
     let method = head.method.clone();
     match (method.as_str(), rest) {
@@ -562,7 +623,7 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
     }
     // Outside apps send attachments directly with their bearer token. No other device endpoint accepts it.
     let attachment_upload = method == "POST" && rest == "attachments";
-    let gate = Gate { context, via: &via, origin: origin_of(&via, head), kind: "", generation };
+    let gate = Gate { context, via: &via, origin: origin_of(&via, head), kind: "", generation, owner: false };
     let (client, by_cookie) = match gate.credential(head, attachment_upload) {
         Ok(found) => found,
         Err(refused) => return answer(refused),
@@ -903,6 +964,9 @@ fn named(context: &Context, names: Names, params: &Value) -> Result<(), Response
         Names::Id => context.shared(params.get("id").and_then(Value::as_str).ok_or_else(|| invalid("`id` names the session"))?),
         Names::Ids => listed("ids")?.iter().try_for_each(|id| context.shared(id.as_str().ok_or_else(|| invalid("`ids` lists the sessions"))?)),
         Names::Filed => listed("filed")?.iter().try_for_each(|entry| context.shared(entry.get("id").and_then(Value::as_str).ok_or_else(|| invalid("each of `filed` has the `id` of its session"))?)),
+        Names::Moved => {
+            ["dragged", "target"].into_iter().try_for_each(|key| context.shared(params.get(key).and_then(Value::as_str).ok_or_else(|| invalid("`dragged` and `target` name the sessions"))?))
+        }
         Names::Scope => {
             let scope = params.get("scope").and_then(Value::as_object).filter(|scope| scope.len() == 1).ok_or_else(|| invalid("`scope` is a session or a project"))?;
             if let Some(session) = scope.get("session").and_then(Value::as_str) {
@@ -929,11 +993,23 @@ fn call(gate: &Gate<'_>, client: &Client, name: &str, params: Value) -> Result<R
         gate.require(client, method.scope)?;
         return Ok(reply);
     }
-    let params = if gate.kind == "agent" { outside_params(method.name, params)? } else { params };
+    let params = if gate.kind == "agent" {
+        let params = outside_params(client, method.name, params)?;
+        within_level(context, client, &method, &params)?;
+        params
+    } else {
+        params
+    };
     match method.name {
         "send_prompt" => send_prompt(context, client, params).map(Reply::Json),
         "prompt_status" => prompt_status(context, client, params).map(Reply::Json),
         "start_session" => start_session(context, client, params).map(Reply::Json),
+        "session_action" => session_action(context, client, params),
+        "discard_attachment" => {
+            let path = params["path"].as_str().ok_or_else(|| Response::error(400, "invalid", "The parameters do not read: `path` names the file."))?;
+            context.uploads.discard(&client.id, path).map(|()| Reply::Json(Value::Null)).map_err(upload_refused)
+        }
+        name if name.starts_with("queue_") => queue_call(context, client, name, params).map(Reply::Json),
         "save_draft" => {
             let attached = attachments_of(&params);
             let reply = context.backend()?.call(name, params).map_err(refused)?;
@@ -947,8 +1023,10 @@ fn call(gate: &Gate<'_>, client: &Client, name: &str, params: Value) -> Result<R
 
 /// Outside apps answer only questions. The entire map is content, even a field named
 /// `outcome`: an approval envelope can never be constructed by a tool's arguments.
-fn outside_params(method: &str, mut params: Value) -> Result<Value, Response> {
+fn outside_params(client: &Client, method: &str, mut params: Value) -> Result<Value, Response> {
     match method {
+        // The session itself keeps the limit: it holds for every later prompt and mode change, whoever makes it.
+        "start_session" | "fork_session" => params["max_mode"] = json!(client.ceiling().filter(|ceiling| *ceiling != "full-access").unwrap_or_default()),
         "answer" if params["answer"].is_object() => {
             let content = params["answer"].take();
             params["answer"] = json!({"action":"accept","content":content});
@@ -964,6 +1042,80 @@ fn outside_params(method: &str, mut params: Value) -> Result<Value, Response> {
         _ => {}
     }
     Ok(params)
+}
+
+/// Below full access an outside app acts only on sessions that run within its level, as T3 Code's outside clients do:
+/// one the owner lets run looser is refused whoever started it. The mode counts as it is now, so an app that messaged a
+/// session loses it when the owner raises its mode.
+fn within_level(context: &Context, client: &Client, method: &Method, params: &Value) -> Result<(), Response> {
+    let Some(level) = client.level() else { return Ok(()) };
+    if FULL.contains(&method.name) && !unlimited(context, client)? {
+        return Err(Response::error(
+            403,
+            "mode",
+            &format!("Only an app with Full access changes projects or Agent's defaults. This app was given {}. The person at the computer can connect it again with more access.", level.title()),
+        ));
+    }
+    let Some(ceiling) = level.mode().filter(|ceiling| method.scope == Scope::Operate && *ceiling != "full-access") else { return Ok(()) };
+    let refused_mode = |message: String| Response::error(403, "mode", &message);
+    if matches!(method.name, "send_prompt" | "session_action" | "queue_add" | "queue_edit") && params["text"].as_str().is_some_and(access::is_command) {
+        return Err(refused_mode(format!("Below full access an app sends the agent text, not a command (a message that starts with /name or !). This app was given {}.", level.title())));
+    }
+    let named: Vec<&str> = match method.names {
+        Names::Id => params["id"].as_str().into_iter().collect(),
+        Names::Ids => params["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(),
+        _ => return Ok(()),
+    };
+    let backend = context.backend()?;
+    for session in named {
+        let (limit, mut option) = backend.modes(session);
+        let limited = !limit.is_empty() && ade_core::event::mode_within(&limit, ceiling);
+        let above = |option: &Option<ConfigOption>| option.as_ref().is_some_and(|option| !ade_core::event::mode_within(&option.current, ceiling));
+        // An agent says its modes, and may come back in another one, once it runs.
+        if method.name == "send_prompt" && (limited || !above(&option)) {
+            backend.call("warm_session", json!({"id": session})).map_err(refused)?;
+            option = backend.modes(session).1;
+        }
+        if limited {
+            if method.name == "send_prompt"
+                && let Some(option) = option
+            {
+                comply(&*backend, session, option, &limit)?;
+            }
+            continue;
+        }
+        // Filing a session its agent never ran in is no way around a mode; making one act is.
+        let acts = matches!(method.name, "send_prompt" | "session_action" | "queue_send" | "set_option" | "answer");
+        if above(&option) || (option.is_none() && acts) {
+            let mode = option.map_or_else(|| "a mode its agent does not report".to_string(), |option| option.current);
+            return Err(refused_mode(format!(
+                "That thread runs in {mode}, above {}, which this app was given. The person at the computer can lower its mode in Agent, or connect the app again with more access.",
+                level.title()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether an app's level is the loosest this computer has: full access, or whatever the managed policy leaves of it.
+pub(super) fn unlimited(context: &Context, client: &Client) -> Result<bool, Response> {
+    let Some(ceiling) = client.ceiling() else { return Ok(false) };
+    let policy = context.backend()?.modes("").0;
+    Ok(ceiling == "full-access" || (!policy.is_empty() && ade_core::event::mode_within(&policy, ceiling)))
+}
+
+/// Brings a limited session's mode within its limit before a prompt from outside. An agent may start in a looser mode,
+/// and the app then refuses the prompt; an outside app picks no mode, so the session gets the loosest allowed one.
+fn comply(backend: &dyn Backend, session: &str, option: ConfigOption, limit: &str) -> Result<(), Response> {
+    if ade_core::event::mode_within(&option.current, limit) {
+        return Ok(());
+    }
+    let choices: Vec<&str> = option.choices.iter().map(|choice| choice.value.as_str()).collect();
+    let Some(choice) = access::loosest(&choices, limit).map(str::to_string) else {
+        return Err(Response::error(403, "mode", &format!("That thread's agent offers no mode within {limit}, which is its limit. Nothing was sent.")));
+    };
+    backend.call("set_option", json!({"id": session, "option": option, "value": choice})).map_err(refused)?;
+    Ok(())
 }
 
 fn attachments_of(params: &Value) -> Vec<String> {
@@ -982,11 +1134,17 @@ fn start_session(context: &Context, client: &Client, mut params: Value) -> Resul
             Reply::Bytes(_) => Err(Response::error(500, "failed", "The session did not start.")),
         }
     };
+    if let Some(fields) = params.as_object_mut() {
+        // Written below for the client that asks. One a client wrote itself would name another client's session.
+        fields.remove("request");
+    }
     let request = match params.as_object_mut().and_then(|fields| fields.remove("requestId")) {
         None | Some(Value::Null) => return started(params),
         Some(Value::String(request)) if is_key(&request) => request,
         Some(_) => return Err(Response::error(400, "invalid", "requestId is 8 to 64 letters, digits, - or _, and new for each session.")),
     };
+    // The app keeps it with the session, so the request is known again after a restart.
+    params["request"] = json!(format!("{}/{request}", client.id));
     // Held over the call, so the same request arriving twice at once starts one session.
     let mut starts = context.starts.lock().unwrap();
     if let Some((_, _, session)) = starts.iter().find(|(owner, known, _)| *owner == client.id && *known == request) {
@@ -1000,6 +1158,28 @@ fn start_session(context: &Context, client: &Client, mut params: Value) -> Resul
         starts.push_back((client.id.clone(), request, id.to_string()));
     }
     Ok(session)
+}
+
+/// Steers or queues in the agent, under a name of the client's own when it gives one: the same one twice is one
+/// message, as a prompt's is.
+fn session_action(context: &Context, client: &Client, mut params: Value) -> Result<Reply, Response> {
+    let key = match params.as_object_mut().and_then(|fields| fields.remove("key")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(key)) if is_key(&key) => Some(key),
+        Some(_) => return Err(Response::error(400, "invalid", "key is 8 to 64 letters, digits, - or _, and new for each message.")),
+    };
+    let backend = context.backend()?;
+    if let Some(key) = &key
+        && !context.sent.claim(&client.id, key, params["id"].as_str().unwrap_or_default())
+    {
+        return Ok(Reply::Json(Value::Null));
+    }
+    backend.call("session_action", params).map_err(|failure| {
+        if let Some(key) = &key {
+            context.forget_sent(&client.id, key);
+        }
+        refused(failure)
+    })
 }
 
 #[derive(Deserialize)]
@@ -1022,6 +1202,7 @@ struct OfPrompt {
 
 fn forget_prompt(context: &Context, prompt: &Prompt) {
     context.prompts.lock().unwrap().retain(|known| !(known.client == prompt.client && known.key == prompt.key));
+    context.forget_sent(&prompt.client, &prompt.key);
 }
 
 /// Sends a prompt. It answers once the app took the prompt, not when the turn ends: the stream says how it goes.
@@ -1045,6 +1226,10 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
             };
             prompts.remove(done);
         }
+        // Taken before Agent restarted, or into a turn that ran.
+        if !context.sent.claim(&prompt.client, &prompt.key, &prompt.session) {
+            return Ok(Value::Null);
+        }
         prompts.push_back(prompt.clone());
     }
     let (ended, sent, session) = (context.clone(), prompt.clone(), request.id.clone());
@@ -1058,6 +1243,10 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
             };
             Some((sent.client.clone(), known.json().to_string()))
         });
+        if result.is_err() {
+            // It ended without a turn: what waits behind it is not sent into the same failure.
+            ended.queue.hold(&session);
+        }
         // A session that turned private while the turn ran says nothing of how it ended.
         if let Some((client, outcome)) = outcome
             && !ended.private(&session, true)
@@ -1086,8 +1275,254 @@ fn send_prompt(context: &Arc<Context>, client: &Client, params: Value) -> Result
 
 fn prompt_status(context: &Context, client: &Client, params: Value) -> Result<Value, Response> {
     let request: OfPrompt = serde_json::from_value(params).map_err(unreadable)?;
-    let prompts = context.prompts.lock().unwrap();
-    Ok(prompts.iter().find(|known| known.client == client.id && known.key == request.key).map_or_else(|| json!({"key": request.key, "state": "unknown"}), Prompt::json))
+    if let Some(known) = context.prompts.lock().unwrap().iter().find(|known| known.client == client.id && known.key == request.key) {
+        return Ok(known.json());
+    }
+    if let Some(entry) = context.queue.find(&client.id, &request.key) {
+        return Ok(json!({"key": entry.id, "session": entry.session, "state": "queued", "held": entry.held}));
+    }
+    // Known by its name alone: how the turn ended, only the session says.
+    if let Some(session) = context.sent.find(&client.id, &request.key) {
+        return Ok(json!({"key": request.key, "session": session, "state": "sent"}));
+    }
+    // The name of a session's start is that of its first message too.
+    let started = context.backend()?.started(&format!("{}/{}", client.id, request.key)).filter(|session| !context.private(session, true));
+    Ok(match started {
+        Some(session) => json!({"key": request.key, "session": session, "state": "started"}),
+        None => json!({"key": request.key, "state": "unknown"}),
+    })
+}
+
+/// How long a session's own window has to send a message of its composer before one that waits here goes.
+const WINDOW_FIRST: Duration = Duration::from_millis(400);
+/// A turn is written down as ended a little before its session takes the next message.
+const SETTLE_STEP: Duration = Duration::from_millis(100);
+const SETTLE_STEPS: u32 = 100;
+/// How often a message is tried again, each second, that found its session between a message and its turn: an agent
+/// may take minutes to start.
+const RETRIES: u32 = 180;
+
+impl Context {
+    /// The client a waiting message belongs to, while it is still paired.
+    fn sender(&self, id: &str) -> Option<Client> {
+        if id == OWNER {
+            return Some(owner());
+        }
+        self.access.lock().unwrap().clients().iter().find(|client| client.id == id).cloned()
+    }
+
+    fn queued(&self, session: &str) {
+        if let Ok(backend) = self.backend() {
+            backend.queued(session);
+        }
+    }
+
+    /// The messages that wait in `session`, for its own window.
+    pub fn waiting(&self, session: &str) -> Vec<super::QueuedMessage> {
+        let label = |id: &str| self.sender(id).map(|client| client.label).filter(|label| !label.is_empty()).unwrap_or_else(|| "An outside app".into());
+        self.queue.of(session).into_iter().map(|entry| super::QueuedMessage { from: label(&entry.client), id: entry.id, text: entry.text, held: entry.held, error: entry.error }).collect()
+    }
+
+    pub fn cancel_waiting(&self, session: &str, id: &str) -> Result<(), String> {
+        let taken = self.queue.take(session, id).map(drop).map_err(gone);
+        self.queued(session);
+        taken
+    }
+
+    pub fn send_waiting(self: &Arc<Self>, session: &str, id: &str) -> Result<(), String> {
+        let sent = send_waiting(self, session, id);
+        self.queued(session);
+        sent.map(drop).map_err(|refused| said(&refused))
+    }
+
+    /// Whether outside apps may reach this computer.
+    fn apps(&self) -> bool {
+        self.access.lock().unwrap().enabled()
+    }
+
+    fn forget_sent(&self, client: &str, key: &str) {
+        self.sent.retain(|taken| !(taken.client == client && taken.key == key));
+    }
+
+    /// A turn of `session` ended. After one that ran to its end the next message goes; after one that was stopped or
+    /// failed the messages wait, as the composer's own do.
+    pub fn turn_over(self: &Arc<Self>, session: &str, stop_reason: &str) {
+        if self.queue.of(session).is_empty() {
+            return;
+        }
+        if matches!(stop_reason, "cancelled" | "canceled" | "aborted" | "error" | "interrupted") {
+            self.queue.hold(session);
+            self.queued(session);
+            return;
+        }
+        self.keep_sending(session, None, WINDOW_FIRST);
+    }
+
+    /// Sends the next waiting message of `session`, or the `chosen` one, after `first`, and tries again while the
+    /// session is neither free nor in a turn: no turn's end then says when to.
+    fn keep_sending(self: &Arc<Self>, session: &str, chosen: Option<&str>, first: Duration) {
+        let (context, session, chosen) = (self.clone(), session.to_string(), chosen.map(str::to_string));
+        let _ = std::thread::Builder::new().name("queued-messages".into()).spawn(move || {
+            std::thread::sleep(first);
+            for _ in 0..RETRIES {
+                if !context.send_next(&session, SETTLE_STEPS, chosen.as_deref()) {
+                    break;
+                }
+                std::thread::sleep(SETTLE_STEP * 10);
+            }
+        });
+    }
+
+    /// Sends the next waiting message of `session`, or the `chosen` one, once no turn runs in it, for `steps` looks at
+    /// most. Whether it has to be tried again, as another message was on its way into the session.
+    fn send_next(self: &Arc<Self>, session: &str, steps: u32, chosen: Option<&str>) -> bool {
+        if !self.queue.begin(session) {
+            return true;
+        }
+        let (mut again, mut chosen) = (false, chosen);
+        if let Ok(backend) = self.backend() {
+            for _ in 0..steps {
+                if !backend.working(session) {
+                    break;
+                }
+                std::thread::sleep(SETTLE_STEP);
+            }
+            while !backend.working(session) {
+                let entry = match chosen.take() {
+                    Some(id) => self.queue.take(session, id).ok(),
+                    None => self.queue.next(session, self.apps()),
+                };
+                let Some(entry) = entry else { break };
+                // A message of a client that was revoked meanwhile goes nowhere, and the one behind it is next.
+                let Some(client) = self.sender(&entry.client) else { continue };
+                if let Err((busy, reason)) = self.send_queued(&client, &entry) {
+                    again = busy;
+                    let waits = busy && (entry.client == OWNER || self.apps());
+                    self.queue.back(Entry { held: !waits, error: if busy { String::new() } else { reason }, ..entry });
+                }
+                break;
+            }
+        }
+        self.queue.sent(session);
+        self.queued(session);
+        again
+    }
+
+    /// Sends a waiting message as its client would send it now: what the client may do is asked again. The refusal says
+    /// whether the session was busy.
+    fn send_queued(self: &Arc<Self>, client: &Client, entry: &Entry) -> Result<(), (bool, String)> {
+        let params = json!({"id": entry.session, "text": entry.text, "key": entry.id});
+        let send = method("send_prompt", Scope::Operate, Names::Id);
+        let sent = self.shared(&entry.session).and_then(|()| within_level(self, client, &send, &params)).and_then(|()| send_prompt(self, client, params));
+        sent.map(drop).map_err(|refused| {
+            let body: Value = serde_json::from_slice(&refused.body).unwrap_or_default();
+            (body["error"]["code"] == "busy", said(&refused))
+        })
+    }
+}
+
+/// This computer's own command line as a client: the person at the computer, held to no level of an app. A private
+/// session is not there for it either, as its output may go anywhere.
+fn owner() -> Client {
+    let scopes = [Scope::Read, Scope::Operate].map(|scope| scope.name().to_string()).to_vec();
+    Client { id: OWNER.into(), label: "This computer".into(), kind: "agent".into(), scopes, max_mode: "full-access".into(), ..Client::default() }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueCall {
+    /// The session.
+    id: String,
+    /// The message, by the key it was sent under.
+    message: Option<String>,
+    text: Option<String>,
+    before: Option<String>,
+}
+
+fn gone(gone: Gone) -> String {
+    match gone {
+        Gone::Entry => "That message is no longer in this thread's queue.".into(),
+        Gone::Failed(reason) => ade_core::log::redact(&reason),
+    }
+}
+
+fn queue_refused(why: Gone) -> Response {
+    Response::error(409, "conflict", &gone(why))
+}
+
+/// The words of a refusal.
+fn said(refused: &Response) -> String {
+    let body: Value = serde_json::from_slice(&refused.body).unwrap_or_default();
+    body["error"]["message"].as_str().unwrap_or("The message was not sent.").to_string()
+}
+
+fn queue_call(context: &Arc<Context>, client: &Client, name: &str, params: Value) -> Result<Value, Response> {
+    let QueueCall { id: session, message, text, before } = serde_json::from_value(params).map_err(unreadable)?;
+    let invalid = |what: &str| Response::error(400, "invalid", &format!("The parameters do not read: {what}."));
+    let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty()).ok_or_else(|| invalid("`text` is the message"));
+    let queue = &context.queue;
+    if name == "queue_list" {
+        let entries = queue.of(&session).into_iter().map(|entry| json!({"id": entry.id, "text": entry.text, "at": entry.at, "held": entry.held, "error": entry.error}));
+        return Ok(json!(entries.collect::<Vec<_>>()));
+    }
+    let message = message.filter(|key| is_key(key)).ok_or_else(|| invalid("`message` is 8 to 64 letters, digits, - or _"))?;
+    match name {
+        "queue_add" => {
+            let text = said(text)?;
+            // One that was sent already is not queued again.
+            if context.sent.find(&client.id, &message).is_none() {
+                queue.add(Entry { id: message.clone(), session: session.clone(), client: client.id.clone(), text, at: context.now(), ..Entry::default() }, context.apps()).map_err(queue_refused)?;
+                if context.send_next(&session, 0, None) {
+                    context.keep_sending(&session, None, SETTLE_STEP);
+                }
+            }
+            return prompt_status(context, client, json!({"key": message}));
+        }
+        "queue_edit" => queue.edit(&session, &message, &said(text)?).map_err(queue_refused)?,
+        "queue_cancel" => queue.take(&session, &message).map(drop).map_err(queue_refused)?,
+        "queue_move" => queue.reorder(&session, &message, before.as_deref()).map_err(queue_refused)?,
+        "queue_send" => {
+            let sent = send_waiting(context, &session, &message);
+            context.queued(&session);
+            return sent.map(|steered| json!({"steered": steered}));
+        }
+        _ => return Err(unknown_method()),
+    }
+    context.queued(&session);
+    Ok(Value::Null)
+}
+
+/// Sends a waiting message now: into the turn that runs, or as the session's next. Whether it went into a turn. A
+/// message the session does not take stays where it was.
+fn send_waiting(context: &Arc<Context>, session: &str, message: &str) -> Result<bool, Response> {
+    let queue = &context.queue;
+    let backend = context.backend()?;
+    if !backend.working(session) {
+        let first = queue.of(session).first().map(|entry| entry.id.clone());
+        queue.reorder(session, message, first.as_deref()).map_err(queue_refused)?;
+        queue.release(session, context.apps());
+        if context.send_next(session, 0, Some(message)) {
+            context.keep_sending(session, Some(message), SETTLE_STEP);
+        }
+        // Still there: the session refused it, and the entry says why.
+        return match queue.of(session).into_iter().find(|entry| entry.id == message) {
+            Some(entry) if !entry.error.is_empty() => Err(Response::error(409, "conflict", &entry.error)),
+            _ => Ok(false),
+        };
+    }
+    let after = queue.of(session).into_iter().skip_while(|entry| entry.id != message).nth(1).map(|entry| entry.id);
+    let entry = queue.take(session, message).map_err(queue_refused)?;
+    match backend.call("session_action", json!({"id": session, "action": "steer", "text": entry.text})) {
+        Ok(_) => {
+            context.sent.claim(&entry.client, &entry.id, session);
+            Ok(true)
+        }
+        Err(failure) => {
+            queue.back(entry);
+            let _ = queue.reorder(session, message, after.as_deref());
+            Err(refused(failure))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1243,6 +1678,13 @@ pub struct Gate<'a> {
     origin: String,
     kind: &'static str,
     generation: u64,
+    /// This computer's own command line asks, over a socket only its user can reach. It holds no token.
+    owner: bool,
+}
+
+/// The gate of this computer's own command line, which passes with client access off, and the client it is there.
+pub fn owner_gate(context: &Arc<Context>) -> (Gate<'_>, Client) {
+    (Gate { context, via: &Via::Loopback, origin: String::new(), kind: "agent", generation: 0, owner: true }, owner())
 }
 
 impl Gate<'_> {
@@ -1316,6 +1758,9 @@ impl Gate<'_> {
         if !client.allows(scope) {
             return Err(lacking(scope));
         }
+        if self.owner && client.id == OWNER {
+            return Ok(());
+        }
         if client.kind != self.kind || ((client.terminal_grant || self.kind == "agent") && !self.via.sealed()) {
             return Err(wrong_route());
         }
@@ -1323,6 +1768,11 @@ impl Gate<'_> {
             return Err(unpaired());
         }
         Ok(())
+    }
+
+    /// Whether `client` may change this computer's projects and Agent's defaults.
+    pub fn unlimited(&self, client: &Client) -> bool {
+        unlimited(self.context, client).unwrap_or(false)
     }
 
     /// Refuses a session no client may see: a private one, or one that does not exist.

@@ -25,6 +25,7 @@ from pathlib import Path
 VALID_STATES = {
     "do sprawdzenia",
     "wyłączone ze względu na T3 Connect",
+    "wyłączone decyzją właściciela",
     "zweryfikowane",
     "zablokowane",
 }

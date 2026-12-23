@@ -51,7 +51,7 @@ fn validate(mut mode: Settings) -> Result<Settings, String> {
 }
 fn settings(store: &Store) -> Result<Settings, String> {
     if !store.policy.allows_driver("opencode") {
-        return Err("OpenCode is disabled by managed policy.".into());
+        return Err(format!("{} turned OpenCode off.", store.policy.owner()));
     }
     let user = if store.locked(&["providers"]) { store.policy.settings["providers"].clone() } else { store.layers("").user["providers"].clone() };
     let value = &user["openCodeServer"];
@@ -119,8 +119,9 @@ pub fn provider_opencode(store: State<Mutex<Store>>, sessions: State<crate::ipc:
     let mut store = store.lock().unwrap();
     let mut saved = settings(&store)?;
     if let Some(value) = value {
-        if !store.policy.max_mode.is_empty() || store.locked(&["providers"]) || store.locked(&["agents"]) || config::read(&store).disabled.iter().any(|id| id == "opencode") {
-            return Err("OpenCode is disabled or managed.".into());
+        config::changeable(&store, "opencode", "OpenCode")?;
+        if !store.policy.max_mode.is_empty() {
+            return Err(store.policy.manages("the OpenCode server"));
         }
         let mut next = validate(serde_json::from_value(value.clone()).map_err(|_| "Check OpenCode server settings.")?)?;
         if next.transport == saved.transport && next.url == saved.url && value.get("password").is_none() {
@@ -142,8 +143,9 @@ pub fn provider_opencode(store: State<Mutex<Store>>, sessions: State<crate::ipc:
 #[tauri::command]
 pub fn provider_opencode_update(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, confirmed: bool) -> Result<TerminalCommand, String> {
     let store = store.lock().unwrap();
-    if !confirmed || store.locked(&["providers"]) || store.locked(&["agents"]) || config::read(&store).disabled.iter().any(|id| id == "opencode") {
-        return Err("Confirm the update of an enabled, unmanaged OpenCode installation.".into());
+    config::changeable(&store, "opencode", "OpenCode")?;
+    if !confirmed {
+        return Err("Confirm the OpenCode update.".into());
     }
     let saved = settings(&store)?;
     if saved.transport == Transport::Acp {

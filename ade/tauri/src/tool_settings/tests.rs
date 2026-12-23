@@ -313,7 +313,9 @@ fn found_servers_are_marked_added_and_deduplicated() {
     write(&dirs.home.join(".cursor/mcp.json"), r#"{"mcpServers": {"same": {"command": "x"}, "fx": {"command": "y"}}}"#);
     write(&dirs.home.join(".kiro/settings/mcp.json"), r#"{"mcpServers": {"fx": {"command": "y"}}}"#);
     let shown = view(&dirs, false);
-    let rows: Vec<(&str, bool, Vec<String>)> = shown.mcp.found.iter().map(|row| (row.name.as_str(), row.added, row.agents.clone())).collect();
+    let mut rows: Vec<(&str, bool, Vec<String>)> = shown.mcp.found.iter().map(|row| (row.name.as_str(), row.added, row.agents.clone())).collect();
+    // The file's own order in a build with serde_json's `preserve_order`, as the workspace has, and by name in the app.
+    rows.sort();
     assert_eq!(rows, [("fx", false, vec!["Cursor".to_string(), "Kiro".to_string()]), ("same", true, vec!["Cursor".to_string()])]);
 }
 

@@ -5,6 +5,7 @@ pub mod awake;
 #[cfg(target_os = "macos")]
 pub mod badge;
 pub mod bots;
+pub mod cli_journal;
 pub mod document;
 pub mod event;
 pub mod fake;
@@ -12,6 +13,7 @@ pub mod file_watch;
 pub mod files;
 pub mod forge;
 pub mod instance;
+pub mod keychain;
 pub mod layout;
 pub mod link;
 pub mod local_socket;

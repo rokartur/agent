@@ -76,7 +76,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev ninja-build xvfb libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev ninja-build xvfb ffmpeg pulseaudio pulseaudio-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
       - if: runner.os == 'macOS'
         run: brew install ninja
       - if: runner.os == 'Windows'
@@ -194,6 +194,39 @@ jobs:
           # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
           "${display[@]}" "$exe" --bench-start | tee first-paint.json
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
+      # No other test on Windows hears speech with a real model. Whisper has no whisper-server there, so it runs in the
+      # app's own engine as Moonshine does. The files are pinned: a changed one fails its checksum.
+      - name: Speech models of the packaged app
+        if: runner.os == 'Windows'
+        working-directory: ade
+        run: |
+          speech=$(mktemp -d)
+          cd "$speech"
+          curl -fsSL --retry 3 -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/samples/jfk.wav
+          curl -fsSL --retry 3 -o moonshine-tiny-Q8_0.gguf https://huggingface.co/handy-computer/moonshine-tiny-gguf/resolve/f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0/moonshine-tiny-Q8_0.gguf
+          curl -fsSL --retry 3 -o ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
+          sha256sum -c <<'EOF'
+          59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav
+          2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1  moonshine-tiny-Q8_0.gguf
+          818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7  ggml-tiny-q5_1.bin
+          EOF
+          cd "$OLDPWD"
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          export ADE_TEST_SPEECH_MODELS="$(cygpath -w "$speech/moonshine-tiny-Q8_0.gguf");$(cygpath -w "$speech/ggml-tiny-q5_1.bin")"
+          export ADE_TEST_SPEECH_WAV=$(cygpath -w "$speech/jfk.wav")
+          cargo test -p ade-tauri --release --locked a_built_app_transcribes_speech_with_real_models -- --ignored
+      # Nor does another test there load audio.cpp. This downloads it and the smallest voices, as Settings does, each
+      # checked against its pinned SHA-256, and has the app's own process read a sentence with them.
+      - name: Voices of the packaged app
+        if: runner.os == 'Windows'
+        working-directory: ade
+        run: |
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          export ADE_TEST_VOICES_HOME=$(cygpath -w "$(mktemp -d)")
+          export ADE_TEST_VOICES="piper-lessac pocket-tts-small"
+          cargo test -p ade-tauri --release --locked a_built_app_reads_with_real_voices -- --ignored --nocapture
+          # Then the word timing, 205 MB, finds the words of what they said.
+          cargo test -p ade-tauri --release --locked a_built_app_finds_the_words_of_real_voices -- --ignored --nocapture
       # The end to end jobs below run this package and CLI. tar keeps the links and modes an artifact's zip drops.
       - name: Pack the app for the end to end tests
         working-directory: .
@@ -271,11 +304,40 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+          # For the tests: xclip fills the primary selection, gsettings turns its paste off, xdg-utils opens links, dunst
+          # shows the notifications xdotool clicks.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip dunst ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
       - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
+      # sidebar-devices.e2e.ts pairs a phone, which is a headless Chromium. The tests get a HOME of their own on Linux.
+      - run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
+      # folder-chooser.e2e.ts picks a folder of a WSL distribution. WSL 1 needs no virtual machine, which a runner may
+      # not start. Without the distribution only that test is skipped, which the run's page then says.
+      - name: WSL distribution for the end to end tests
+        id: wsl
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        working-directory: .
+        env:
+          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
+          ROOTFS_SHA256: 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/$ROOTFS"
+          echo "$ROOTFS_SHA256  $ROOTFS" | sha256sum -c
+          export WSL_UTF8=1
+          wsl.exe --import ade-e2e "$(cygpath -w "$RUNNER_TEMP/ade-e2e")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 1
+          wsl.exe --set-default ade-e2e
+          wsl.exe --list --verbose
+          wsl.exe --distribution ade-e2e --exec uname -a
+          echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
+      - if: steps.wsl.outcome == 'failure'
+        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder, so this run does not prove it."
       - name: End to end tests
         working-directory: ade
         run: |
@@ -289,6 +351,8 @@ jobs:
               # Keep Xvfb ready when the last CEF client exits just as the next test opens its window.
               display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
               export HOME=$(mktemp -d)
+              # This display is the tests' own, so primary-paste.e2e.ts may take its selection.
+              export ADE_TEST_ISOLATED_X11=1
               ;;
           esac
           cd web

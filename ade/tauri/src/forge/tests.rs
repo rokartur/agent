@@ -14,7 +14,7 @@ use super::run::{Cli, Program};
 use super::settings::{self, ForgeHostSetting, ForgeJira, ForgeLinear, ForgeSettings, WritingStyle};
 use super::stack::{self, ForgeStackAction};
 use super::tracker::{self, ForgeTrackerRequest};
-use super::{ForgeAction, ForgeKind};
+use super::{ForgeAction, ForgeKind, Reach, ensure_pr_head};
 
 pub(super) struct Lab {
     _temp: tempfile::TempDir,
@@ -44,7 +44,12 @@ impl Lab {
     /// A fake `program`: each answer is (the start of its arguments, its stdout, its exit status). Stdin is logged too.
     pub(super) fn fake(&self, program: &str, answers: &[(&str, &str, i32)]) {
         let log = self.bin.join(format!("{program}.log"));
-        let mut script = format!("#!/bin/sh\necho \"$*\" >> '{}'\nif [ ! -t 0 ]; then cat >> '{}.stdin'; fi\n", log.display(), log.display());
+        let mut script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nif [ ! -t 0 ]; then cat >> '{}.stdin'; fi\nlast=; for each; do if [ \"$last\" = --in-file ]; then cat \"$each\" >> '{}.bodies'; fi; last=$each; done\n",
+            log.display(),
+            log.display(),
+            log.display()
+        );
         for (at, (args, reply, status)) in answers.iter().enumerate() {
             let file = self.bin.join(format!("{program}-answer-{at}"));
             std::fs::write(&file, reply).unwrap();
@@ -61,12 +66,43 @@ impl Lab {
         std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
 
+    /// A fake `curl`: each answer is (the start of "METHOD URL", its reply, its exit status). What was sent is logged.
+    pub(super) fn curl(&self, answers: &[(&str, &str, i32)]) {
+        self.fake("curl", &[]);
+        let at = |name: &str| self.bin.join(name).display().to_string();
+        let mut script = format!(
+            "#!/bin/sh\nconfig=$(cat)\nof() {{ printf '%s\\n' \"$config\" | sed -n \"s/^$1 = \\\"\\(.*\\)\\\"\\$/\\1/p\"; }}\nasked=\"$(of request) $(of url)\"\nprintf '%s\\n' \"$asked\" >> '{}'\nprintf '%s\\n' \"$config\" >> '{}'\n",
+            at("curl.log"),
+            at("curl.log.stdin")
+        );
+        for (number, (asked, reply, status)) in answers.iter().enumerate() {
+            let file = at(&format!("curl-answer-{number}"));
+            std::fs::write(&file, reply).unwrap();
+            script.push_str(&format!("case \"$asked\" in '{asked}'*) cat '{file}'; exit {status};; esac\n"));
+        }
+        script.push_str("echo \"no answer for $asked\" >&2; exit 1\n");
+        std::fs::write(self.bin.join("curl.script"), script).unwrap();
+        assert!(std::process::Command::new("cp").args([at("curl.script"), at("curl")]).status().unwrap().success());
+    }
+
+    /// The JSON bodies `curl` was given, unescaped from its config.
+    pub(super) fn sent(&self) -> Vec<Value> {
+        let unquoted = |text: &str| text.replace("\\\"", "\"").replace("\\\\", "\\");
+        self.stdin("curl").lines().filter_map(|line| line.strip_prefix("data = \"")?.strip_suffix('"')).map(|data| serde_json::from_str(&unquoted(data)).unwrap()).collect()
+    }
+
     pub(super) fn calls(&self, program: &str) -> Vec<String> {
         std::fs::read_to_string(self.bin.join(format!("{program}.log"))).unwrap_or_default().lines().map(String::from).collect()
     }
 
     pub(super) fn stdin(&self, program: &str) -> String {
         std::fs::read_to_string(self.bin.join(format!("{program}.log.stdin"))).unwrap_or_default()
+    }
+
+    /// The JSON `program` was given in a file (`--in-file`), in order.
+    pub(super) fn bodies(&self, program: &str) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.bin.join(format!("{program}.log.bodies"))).unwrap_or_default();
+        serde_json::Deserializer::from_str(&text).into_iter::<Value>().map(Result::unwrap).collect()
     }
 
     pub(super) fn git(&self, args: &[&str]) -> String {
@@ -119,6 +155,12 @@ fn a_remote_url_names_its_host_owner_and_repository() {
     assert_eq!(host::parse_remote("https://user:secret@bitbucket.org/team/api.git"), remote("bitbucket.org", "team", "api"));
     assert_eq!(host::parse_remote("https://dev.azure.com/org/project/_git/api"), remote("dev.azure.com", "org/project", "api"));
     assert_eq!(host::parse_remote("git@ssh.dev.azure.com:v3/org/project/api"), remote("ssh.dev.azure.com", "org/project", "api"));
+    // Azure leaves out a project named as its repository, writes spaces as %20 and has an older host.
+    assert_eq!(host::parse_remote("https://dev.azure.com/org/_git/api"), remote("dev.azure.com", "org/api", "api"));
+    assert_eq!(host::parse_remote("https://org@dev.azure.com/org/My%20Project/_git/My%20Repo"), remote("dev.azure.com", "org/My Project", "My Repo"));
+    assert_eq!(host::parse_remote("https://org.visualstudio.com/project/_git/api"), remote("org.visualstudio.com", "project", "api"));
+    assert_eq!(host::parse_remote("https://org.visualstudio.com/_git/api"), remote("org.visualstudio.com", "api", "api"));
+    assert_eq!(host::parse_remote("org@vs-ssh.visualstudio.com:v3/org/project/api"), remote("vs-ssh.visualstudio.com", "org/project", "api"));
     assert_eq!(host::parse_remote("/tmp/origin.git"), None);
     assert_eq!(host::parse_remote("not a url"), None);
 }
@@ -668,7 +710,7 @@ fn each_pull_request_action_runs_its_own_command() {
         ForgeAction::Resolve { thread: "T_1".into() },
         ForgeAction::Unresolve { thread: "T_1".into() },
         ForgeAction::Reply { thread: "T_1".into(), body: "ok".into() },
-        ForgeAction::React { comment: "C_1".into(), content: "rocket".into() },
+        ForgeAction::React { comment: "C_1".into(), content: "rocket".into(), remove: false },
         ForgeAction::Viewed { path: "src/a.rs".into(), viewed: true },
     ] {
         act(pull, action);
@@ -682,7 +724,7 @@ fn each_pull_request_action_runs_its_own_command() {
     assert_eq!(lab.calls("gh").last().unwrap(), "issue edit 7 --title=t");
     let refuse = |kind, action| act_in(&lab, Provider::Github, &settings, kind, 7, action, None).unwrap_err();
     assert!(refuse(ForgeKind::Issues, ForgeAction::Draft).contains("An issue has no draft state"));
-    assert!(refuse(pull, ForgeAction::React { comment: "C".into(), content: "party".into() }).contains("No reaction party"));
+    assert!(refuse(pull, ForgeAction::React { comment: "C".into(), content: "party".into(), remove: false }).contains("No reaction party"));
     assert!(refuse(pull, ForgeAction::Review { verdict: "dismiss".into(), body: String::new(), comments: vec![], head: String::new() }).contains("No review verdict"));
 }
 
@@ -745,12 +787,22 @@ fn a_review_sends_its_drafted_line_comments_for_the_head_it_read() {
     let older = review("older").unwrap_err();
     assert!(older.contains("Load new commits"), "{older}");
     assert!(lab.stdin("gh").is_empty(), "nothing is sent for an older head");
+    // An approval without a word is of the commits that were read as well.
+    let alone = |verdict: &str, head: &str| {
+        let review = ForgeAction::Review { verdict: verdict.into(), body: String::new(), comments: vec![], head: head.into() };
+        act_in(&lab, Provider::Github, &ForgeSettings::default(), ForgeKind::PullRequests, 7, review, None)
+    };
+    assert!(alone("approve", "older").unwrap_err().contains("Load new commits"));
+    assert!(alone("request-changes", "oid7").unwrap_err().contains("Write the review's text first"));
+    assert!(lab.stdin("gh").is_empty(), "nothing is sent for an older head or without a word");
     assert_eq!(review("oid7").unwrap().message, "Sent the review with 2 line comments.");
-    let sent: Value = serde_json::from_str(&lab.stdin("gh")).unwrap();
+    let sent = || serde_json::Deserializer::from_str(&lab.stdin("gh")).into_iter::<Value>().map(Result::unwrap).last().unwrap();
     assert_eq!(
-        sent,
+        sent(),
         json!({"event": "REQUEST_CHANGES", "body": "See lines", "commit_id": "oid7", "comments": [{"path": "src/a.rs", "line": 3, "side": "RIGHT", "body": "Why?"}, {"path": "src/a.rs", "line": 1, "side": "LEFT", "body": "Gone"}]})
     );
+    assert_eq!(alone("approve", "oid7").unwrap().message, "Sent the review.");
+    assert_eq!(sent(), json!({"event": "APPROVE", "body": "", "commit_id": "oid7", "comments": []}));
 }
 
 #[test]
@@ -763,15 +815,15 @@ fn gitlab_actions_go_through_glab_and_what_it_lacks_says_so() {
         confirmed(|confirm| act_in(&lab, Provider::Gitlab, &settings, kind, 7, clone_action(&action), confirm), |outcome: &super::ForgeOutcome| outcome_token(outcome).or(Some(String::new())))
     };
     act(ForgeKind::PullRequests, ForgeAction::Merge { method: "squash".into(), auto: true, head: "abc".into() });
-    assert_eq!(lab.calls("glab").last().unwrap(), "mr merge 7 --yes --squash --auto-merge --sha=abc");
+    assert_eq!(lab.calls("glab").last().unwrap(), "mr merge 7 --yes --auto-merge=true --squash --sha=abc");
     act(ForgeKind::PullRequests, ForgeAction::Comment { body: "hi".into() });
     assert_eq!(lab.calls("glab").last().unwrap(), "mr note 7 --message=hi");
     act(ForgeKind::Issues, ForgeAction::Close { reason: String::new() });
     assert_eq!(lab.calls("glab").last().unwrap(), "issue close 7");
-    let refused = act_in(&lab, Provider::Gitlab, &settings, ForgeKind::PullRequests, 7, ForgeAction::Revert, None).unwrap_err();
-    assert_eq!(refused, "GitLab cannot open a revert from Agent yet. Do it on the host.");
+    let refused = act_in(&lab, Provider::Gitlab, &settings, ForgeKind::PullRequests, 7, ForgeAction::ApproveWorkflows, None).unwrap_err();
+    assert_eq!(refused, "Agent cannot approve fork workflows on GitLab. Do it on the host.");
     let azure = act_in(&lab, Provider::AzureDevops, &settings, ForgeKind::PullRequests, 7, ForgeAction::Comment { body: "x".into() }, None).unwrap_err();
-    assert!(azure.contains("Azure DevOps") && azure.contains("on the host"), "{azure}");
+    assert_eq!(azure, "Agent cannot write a comment on Azure DevOps. Do it on the host.");
 }
 
 fn clone_action(action: &ForgeAction) -> ForgeAction {
@@ -808,8 +860,9 @@ fn ci_logs_and_reruns_take_only_a_github_actions_run() {
     assert_eq!(pr::run_of("https://github.com/me/api/actions/runs/41/job/55?pr=7"), Some(("41".into(), Some("55".into()))));
     assert_eq!(pr::run_of("https://ci.example.com/build/41"), None);
     assert_eq!(pr::run_of("https://github.com/me/api/actions/runs/41;rm -rf/job/1"), None);
-    let ci = |action| pr::ci(&lab.cli(), &lab.repo, Provider::Github, 7, action);
-    assert_eq!(ci(ForgeCiAction::Logs { url: "https://github.com/me/api/actions/runs/41/job/55".into() }).unwrap(), "step\tError: boom\n");
+    let reach = Reach { cli: lab.cli(), provider: Provider::Github, settings: ForgeSettings::default(), repo: "github.com/me/api".into() };
+    let ci = |action| pr::ci(&reach, &lab.repo, 7, action);
+    assert_eq!(ci(ForgeCiAction::Logs { url: "https://github.com/me/api/actions/runs/41/job/55".into() }).unwrap(), "step\tError: boom");
     assert_eq!(ci(ForgeCiAction::Rerun { url: "https://github.com/me/api/actions/runs/41/job/55".into(), failed_only: true }).unwrap(), "Running the failed jobs again.");
     assert!(ci(ForgeCiAction::Logs { url: "https://ci.example.com/1".into() }).unwrap_err().contains("did not run on GitHub Actions"));
     assert_eq!(ci(ForgeCiAction::Artifact { path: "docs/a b.md".into() }).unwrap(), "# Doc\n");
@@ -1094,13 +1147,56 @@ fn a_linked_pull_request_says_what_the_thread_details_card_shows() {
         "additions": 12, "deletions": 3, "changedFiles": 2, "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}, {"name": "test", "conclusion": "FAILURE"}],
         "files": [{"path": "src/a.rs", "additions": 10, "deletions": 3}, {"path": "README.md", "additions": 2, "deletions": 0}],
     });
-    let pull = super::linked_pull(&item, "rebase");
+    let github = Reach { cli: Cli::default(), provider: Provider::Github, settings: ForgeSettings::default(), repo: "github.com/me/api".into() };
+    let pull = super::linked_pull(&github, &item, "rebase");
     assert_eq!((pull.draft, pull.conflicting, pull.mergeable), (false, true, false));
     assert_eq!((pull.base.as_str(), pull.branch.as_str(), pull.head.as_str(), pull.method.as_str()), ("main", "card", "abc", "rebase"));
     assert_eq!((pull.additions, pull.deletions, pull.changed_files), (12, 3, 2));
     assert_eq!(pull.checks.iter().map(|check| check.outcome.as_str()).collect::<Vec<_>>(), ["passed", "failed"]);
     let parts: Vec<_> = pull.breakdown.iter().filter(|part| part.files > 0).map(|part| (part.kind.as_str(), part.added, part.removed)).collect();
     assert_eq!(parts, [("Code", 10, 3), ("Docs", 2, 0)]);
-    let clean = super::linked_pull(&json!({"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE"}), "squash");
+    let clean = super::linked_pull(&github, &json!({"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE"}), "squash");
     assert!(clean.mergeable && !clean.conflicting && clean.checks.is_empty());
+}
+
+#[test]
+fn a_commit_the_host_shortened_is_found_here_or_comes_with_its_branch() {
+    let lab = Lab::new();
+    lab.init();
+    let origin = lab.origin();
+    let head = |dir: &Path| super::run::git(&lab.cli(), dir, &["rev-parse", "HEAD"]).unwrap();
+    let here = head(&lab.repo);
+    assert_eq!(ensure_pr_head(&lab.repo, &here[..12], ""), Err("The host did not report a full pull request commit. Reload the pull request.".into()));
+    assert_eq!(ensure_pr_head(&lab.repo, &here[..12].to_uppercase(), "main").unwrap(), here);
+
+    // Someone else pushes `topic`, then one more commit.
+    let other = lab.root.join("other");
+    let git = |args: &[&str]| super::run::git(&lab.cli(), &other, args).unwrap();
+    super::run::git(&lab.cli(), &lab.root, &["clone", "--quiet", &origin.to_string_lossy(), &other.to_string_lossy()]).unwrap();
+    let commit = |message: &str| git(&["-c", "user.name=B", "-c", "user.email=b@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", message]);
+    git(&["switch", "--quiet", "--create", "topic"]);
+    commit("--message=second");
+    let topic = head(&other);
+    commit("--message=third");
+    git(&["push", "--quiet", "origin", "topic"]);
+    let refs = || lab.git(&["for-each-ref"]);
+    let before = refs();
+    assert!(ensure_pr_head(&lab.repo, &topic[..12], "main").unwrap_err().contains("is unavailable"));
+    assert!(ensure_pr_head(&lab.repo, &topic[..12], "gone").unwrap_err().contains("Could not fetch"));
+    assert_eq!(ensure_pr_head(&lab.repo, &topic[..12], "topic").unwrap(), topic);
+    assert_eq!((refs(), head(&lab.repo)), (before, here.clone()), "neither the checkout nor a ref moves");
+    for (head, branch) in [(&topic[..6], "topic"), (&topic[..12], "a:b"), ("oid7", "topic"), ("", "topic")] {
+        assert!(ensure_pr_head(&lab.repo, head, branch).unwrap_err().contains("did not report"), "{head} {branch}");
+    }
+    // Git takes a branch for the commit it is named like: that one is never used.
+    lab.git(&["branch", &topic[..12], &here]);
+    assert!(ensure_pr_head(&lab.repo, &topic[..12], "topic").unwrap_err().contains("is unavailable"));
+}
+
+#[test]
+fn a_shortened_commit_is_the_same_commit_and_a_few_letters_are_not() {
+    let whole = "0d4e5f939f3a1b2c3d4e5f60718293a4b5c6d7e8";
+    let same = pr::same_commit;
+    assert!(same(whole, &whole[..12]) && same(&whole[..12], whole) && same(&whole.to_uppercase(), &whole[..7]) && same("oid7", "oid7"));
+    assert!(!same(whole, &whole[..6]) && !same(whole, "") && !same(&whole[..12], "0d4e5f939f3b") && !same("oid7", "oid71234") && !same("żółw żółw", "żółw żółw!"));
 }

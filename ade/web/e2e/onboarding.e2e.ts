@@ -127,6 +127,13 @@ test("WIN-26, WIN-30, WIN-31: a clean install opens the welcome page; Start with
     "title",
     `Runs ${CLAUDE_INSTALL}`,
   );
+  // Agent's own is the README's for this system: Windows has no sh to pipe install.sh into.
+  await expect(agents(app.page).getByRole("button", { name: "Set up agent serve" })).toHaveAttribute(
+    "title",
+    process.platform === "win32"
+      ? 'Runs powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://agent.rokartur.com/install.ps1 | iex"'
+      : "Runs curl -fsSL https://agent.rokartur.com/install.sh | sh",
+  );
   await expect(welcome(app.page).getByText("Projects · after your first agent is ready")).toBeVisible();
   // Phones are set aside for now: the page does not mention them.
   await expect(welcome(app.page).getByText(/phone/i)).toHaveCount(0);

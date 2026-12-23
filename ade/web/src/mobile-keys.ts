@@ -1,7 +1,7 @@
 // A hardware keyboard on a phone or tablet (MOB-05), as T3's key commands: Cmd+1–9 opens the nth session of the list,
 // Cmd+K the palette (">" there lists actions only), Cmd+N a new session, Cmd+[ back, Cmd+\ the list beside a session,
 // Cmd+Shift+T the terminal, Cmd+Shift+R pull requests, Cmd+Shift+C copies the session's reference, Cmd+Shift+H the
-// next computer. Cmd is Ctrl off Apple devices. Return follows Settings → Keyboard while no on-screen keyboard shows;
+// next computer, Cmd+Z takes back the last settle, archive or unpin while its notice shows. Cmd is Ctrl off Apple devices. Return follows Settings → Keyboard while no on-screen keyboard shows;
 // the on-screen keyboard's Return always starts a new line, as the shared composer does on touch screens.
 
 export type KeyCommand =
@@ -14,7 +14,8 @@ export type KeyCommand =
   | { type: "terminal" }
   | { type: "review" }
   | { type: "copyReference" }
-  | { type: "cycleHost" };
+  | { type: "cycleHost" }
+  | { type: "undo" };
 
 type Keys = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "isComposing">;
 
@@ -39,6 +40,7 @@ export function keyCommand(event: Keys, apple: boolean): KeyCommand | null {
     if (key === "f" || code === "KeyF") return { type: "find" };
     if (key === "[" || code === "BracketLeft") return { type: "back" };
     if (key === "\\" || code === "Backslash") return { type: "toggleSidebar" };
+    if (key === "z") return { type: "undo" };
     return null;
   }
   if (code === "KeyT" || key === "t") return { type: "terminal" };
@@ -73,6 +75,8 @@ export function shortcutLabel(command: KeyCommand["type"], apple: boolean, index
       return `${mod}${shift}C`;
     case "cycleHost":
       return `${mod}${shift}H`;
+    case "undo":
+      return `${mod}Z`;
   }
 }
 

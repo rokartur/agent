@@ -11,7 +11,9 @@ import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useId, type ReactNode } from "react";
+import { pairingLink } from "./desktop-prompt-link";
 import { EnvironmentIcon } from "./environment-icons";
+import { useTranslation } from "./internationalization";
 import type {
   Access,
   AccessOption,
@@ -50,6 +52,7 @@ import {
   weightSummary,
   weightTitle,
 } from "./linked-hosts-model";
+import { PanelText } from "./panel-text";
 
 const SELECT =
   "min-w-0 rounded-md border border-border bg-background px-2 py-1 text-sm disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-accent";
@@ -116,7 +119,9 @@ export function LinkedSwitch({
           <AlertIcon />
           <AlertContent>
             <AlertTitle>Linked environments are managed on this computer</AlertTitle>
-            <AlertDescription>{view.locked}</AlertDescription>
+            <AlertDescription>
+              <PanelText text={view.locked} session="" />
+            </AlertDescription>
           </AlertContent>
         </AlertRoot>
       )}
@@ -661,10 +666,12 @@ export function InvitationCode({
 }: {
   ticket: InvitationTicket;
   view: LinkedHostsView;
-  copied: boolean;
+  /** What was copied last; empty for nothing. */
+  copied: string;
   onCopy: (text: string) => void;
   onDone: () => void;
 }) {
+  const t = useTranslation();
   const waiting = view.invitations.some((invitation) => invitation.id === ticket.id) && view.now < ticket.expires;
   if (!waiting) {
     return (
@@ -694,7 +701,7 @@ export function InvitationCode({
         <code className="text-lg tracking-widest select-all">{ticket.code}</code>
         <div>
           <Button size="sm" variant="secondary" onClick={() => onCopy(ticket.code)}>
-            {copied ? "Copied" : "Copy code"}
+            {copied === ticket.code ? "Copied" : "Copy code"}
           </Button>
         </div>
       </div>
@@ -702,11 +709,22 @@ export function InvitationCode({
         <span className="text-sm font-medium">This computer's addresses</span>
         {ticket.addresses.length ? (
           <ul className="grid gap-1">
-            {ticket.addresses.map((address) => (
-              <li key={address}>
-                <code className="text-xs break-all select-all">{address}</code>
-              </li>
-            ))}
+            {ticket.addresses.map((address) => {
+              const link = pairingLink(address, ticket.code);
+              return (
+                <li key={address} className="flex flex-wrap items-center gap-2">
+                  <code className="text-xs break-all select-all">{address}</code>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title={t("Open it on the other computer: its Agent links to this one.")}
+                    onClick={() => onCopy(link)}
+                  >
+                    {copied === link ? t("Copied") : t("Copy pairing link")}
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-sm text-secondary">

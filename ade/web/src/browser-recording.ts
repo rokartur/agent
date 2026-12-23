@@ -76,16 +76,23 @@ export function drawOverlay(
   ctx.restore();
 }
 
-export async function saveVideo(chunks: Blob[], frames: number) {
+type Save = (video: Uint8Array) => Promise<string>;
+const saveDownload: Save = (video) => invoke<string>("save_browser_recording", video);
+export async function saveVideo(chunks: Blob[], frames: number, save = saveDownload) {
   if (!frames) return null;
   const blob = new Blob(chunks, { type: "video/webm" });
   if (!blob.size) throw new Error("The browser produced no video data.");
   if (blob.size > 64 * 1024 * 1024) throw new Error("The recording exceeds 64 MiB.");
-  return invoke<string>("save_browser_recording", new Uint8Array(await blob.arrayBuffer()));
+  return save(new Uint8Array(await blob.arrayBuffer()));
 }
 
 // One request at a time. Never queue screenshots behind a busy or navigating tab.
-export function recordTab(id: string, opts: Options, progress: (frames: number, elapsed: number) => void) {
+export function recordTab(
+  id: string,
+  opts: Options,
+  progress: (frames: number, elapsed: number) => void,
+  { limit = 60 * 1024 * 1024, save }: { limit?: number; save?: Save } = {},
+) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { alpha: false });
   if (
@@ -142,7 +149,7 @@ export function recordTab(id: string, opts: Options, progress: (frames: number, 
             chunks.push(event.data);
             bytes += event.data.size;
           }
-          if (bytes >= 60 * 1024 * 1024) halt();
+          if (bytes >= limit) halt();
         };
         recorder.onerror = () => halt(new Error("Video encoding failed."));
         recorder.onstop = finish;
@@ -176,7 +183,7 @@ export function recordTab(id: string, opts: Options, progress: (frames: number, 
     },
     saved: ended.then(() => {
       if (failure) throw failure;
-      return saveVideo(chunks, frames);
+      return saveVideo(chunks, frames, save);
     }),
   };
 }

@@ -36,6 +36,7 @@
 @import "@rokartur/ui/sources/menu.css";
 @import "@rokartur/ui/sources/tabs.css";
 @import "@rokartur/ui/sources/combobox.css";
+@import "@rokartur/ui/sources/radio-cards.css";
 @import "./window.css";
 @import "./focus.css";
 @source "./";

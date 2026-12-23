@@ -30,7 +30,7 @@ import { actionGroup, children, type Entry } from "./palette-model";
 import { ForwardedPorts, usePreviewPorts } from "./preview-ports";
 import type { LinkedCall } from "./linked-hosts-call";
 import { appearanceStore, useAppearance } from "./appearance";
-import { allThemes } from "./appearance-store";
+import { knownThemes } from "./appearance-store";
 import { supportsMode } from "./appearance-themes";
 import { builtInSections } from "./settings-sections";
 import { useServers } from "./browser-servers";
@@ -214,7 +214,7 @@ export function Palette({
     label: t(section.title),
     select: () => openSettings(section.id),
   }));
-  const themes: Entry[] = allThemes(appearance.themes).flatMap((theme) =>
+  const themes: Entry[] = knownThemes(appearance).flatMap((theme) =>
     (["dark", "light"] as const)
       .filter((mode) => supportsMode(theme, mode))
       .map((mode) => ({

@@ -42,6 +42,7 @@ import {
 import { McpSignIn } from "./mcp-sign-in";
 import { ToolSkills } from "./tool-settings-skills";
 import "./tool-settings.css";
+import { ManagedBy } from "./managed-policy";
 
 /** Runs one change, shows what went wrong, and reads the files again either way. Resolves whether it worked. */
 export type Act = (what: string, run: () => Promise<unknown>) => Promise<boolean>;
@@ -591,6 +592,11 @@ function FoundSection({ found, onAdd }: { found: FoundServer[]; onAdd: (found: F
         <GroupNote>
           Switches apply by name to agent-defined servers in new Claude Code and Codex sessions on this device. They do
           not change the original files or enable servers disabled there.
+        </GroupNote>
+      )}
+      {rules.data?.locked && (
+        <GroupNote>
+          <ManagedBy />
         </GroupNote>
       )}
       {(rules.error || change.error) && <p role="alert">{errorText(rules.error ?? change.error)}</p>}

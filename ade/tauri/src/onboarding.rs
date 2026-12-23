@@ -383,7 +383,7 @@ pub fn onboarding_auth_cancel(app: AppHandle, flow: String) -> Option<AuthFlow> 
 
 /// Opens `url` in the user's browser. Under the test harness, `ADE_FAKE_BROWSER` names a file that gets the link
 /// instead, so a test sees what would open and nothing does.
-fn open_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_url(url: &str) -> Result<(), String> {
     if let Some(file) = harness_var("ADE_FAKE_BROWSER").filter(|file| !file.is_empty()) {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&file).map_err(|error| error.to_string())?;

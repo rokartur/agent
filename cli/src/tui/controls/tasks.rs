@@ -16,6 +16,41 @@ fn view_agent(id: &str) -> Value {
     choice(format!("View agent {id}"), format!("/tasks show agent {id}"))
 }
 
+#[derive(Default)]
+struct TaskList {
+    tasks: Vec<Value>,
+    lines: Vec<String>,
+    rows: Vec<Value>,
+}
+
+impl TaskList {
+    fn task(&mut self, kind: &str, id: &str, summary: String) {
+        self.tasks.push(json!({"kind":kind,"id":id,"summary":summary}));
+        self.lines.push(summary);
+    }
+
+    /// `id` is `<computer>:<session>` for a session on another computer.
+    fn session(&mut self, id: &str, busy: bool, title: &str, may_stop: bool) {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || "-.:".contains(c)) {
+            return;
+        }
+        self.task("session", id, format!("{id} · {} · {}", if busy { "working" } else { "idle" }, privacy::masked(title)));
+        self.rows.push(choice(format!("Attach to {id}"), format!("/attach {id}")));
+        if may_stop {
+            self.rows.push(choice(format!("Stop session {id}"), format!("/tasks stop session {id}")));
+        }
+    }
+
+    fn panel(mut self) -> Value {
+        if self.lines.is_empty() {
+            self.lines.push("No background tasks yet.".into());
+        }
+        let mut result = panel(self.lines.join("\n"), self.rows);
+        result["tasks"] = json!(self.tasks);
+        result
+    }
+}
+
 impl App {
     pub(super) fn todo_list(&mut self, args: &str) -> Result<Value, String> {
         if !args.is_empty() {
@@ -81,7 +116,21 @@ impl App {
         }
         let sessions = crate::serve::live(&self.home).into_iter().filter(|peer| peer.started_by == self.first_session).collect::<Vec<_>>();
         if let Some(token) = args.strip_prefix("confirm ") {
-            let sessions::Pending::StopSession { session, pid } = self.confirmed(client, "tasks", token)? else { return Err("Select a session to stop.".into()) };
+            let (session, pid) = match self.confirmed(client, "tasks", token)? {
+                sessions::Pending::StopSession { session, pid } => (session, pid),
+                sessions::Pending::StopRemoteSession { host, session } if self.can_trust_extensions(client) => {
+                    let (home, by) = (self.home.clone(), self.first_session.clone());
+                    return Ok(Action::Background(Box::new(move || {
+                        let settings = settings::load(&home)?;
+                        crate::tailnet::check(&settings, &host)?;
+                        // The host stops it only for the session that started it.
+                        let ended = crate::tailnet::stop(&settings, &host, &session, &by, &AtomicBool::new(false))?;
+                        let state = if ended { "Stopped" } else { "Asked to stop, still running:" };
+                        Ok(panel(format!("{state} session {host}:{session}."), vec![choice("Back to tasks", "/tasks")]))
+                    })));
+                }
+                _ => return Err("Select a session to stop.".into()),
+            };
             if !self.can_trust_extensions(client) || !sessions.iter().any(|peer| peer.session == session && peer.pid == pid) {
                 return Err("That session is no longer available.".into());
             }
@@ -127,56 +176,55 @@ impl App {
                     self.crons.lock().unwrap().cancel(id).ok_or("That job is no longer scheduled.")?;
                 }
                 "session" if self.can_trust_extensions(client) => {
-                    let session = sessions.iter().find(|peer| peer.session == id).ok_or("That session is no longer available.")?;
-                    let pending = sessions::Pending::StopSession { session: session.session.clone(), pid: session.pid };
+                    let pending = match id.rsplit_once(':') {
+                        Some((host, session)) => sessions::Pending::StopRemoteSession { host: host.into(), session: session.into() },
+                        None => {
+                            let session = sessions.iter().find(|peer| peer.session == id).ok_or("That session is no longer available.")?;
+                            sessions::Pending::StopSession { session: session.session.clone(), pid: session.pid }
+                        }
+                    };
                     return Ok(Reply(self.confirmation(client, "tasks", format!("Stop session {id} and interrupt its running work?"), "Stop session", pending)));
                 }
                 _ => return Err("Select a running task.".into()),
             }
         }
-        let mut tasks = Vec::new();
-        let mut lines = Vec::new();
-        let mut task = |kind: &str, id: &str, summary: String| {
-            tasks.push(json!({"kind":kind,"id":id,"summary":summary}));
-            lines.push(summary);
-        };
-        let mut rows = Vec::new();
+        let mut list = TaskList::default();
         for shell in &self.terminals.lock().unwrap().list {
-            task("shell", &shell.id, shell_summary(shell));
-            rows.push(view_shell(&shell.id));
+            list.task("shell", &shell.id, shell_summary(shell));
+            list.rows.push(view_shell(&shell.id));
             if shell.status() == TerminalStatus::Running {
-                rows.push(choice(format!("Stop {}", shell.id), format!("/tasks stop shell {}", shell.id)));
+                list.rows.push(choice(format!("Stop {}", shell.id), format!("/tasks stop shell {}", shell.id)));
             }
         }
         for run in &self.subagents.lock().unwrap().list {
-            task("agent", &run.id, privacy::masked(&run.summary()));
-            rows.push(view_agent(&run.id));
+            list.task("agent", &run.id, privacy::masked(&run.summary()));
+            list.rows.push(view_agent(&run.id));
             if run.is_running() {
-                rows.push(choice(format!("Stop {}", run.id), format!("/tasks stop agent {}", run.id)));
+                list.rows.push(choice(format!("Stop {}", run.id), format!("/tasks stop agent {}", run.id)));
             }
         }
         for job in self.crons.lock().unwrap().jobs() {
-            task("job", &job.id, format!("{} · {}", job.id, job.when()));
-            rows.push(choice(format!("View schedule {}", job.id), format!("/tasks show job {}", job.id)));
-            rows.push(choice(format!("Cancel {}", job.id), format!("/tasks stop job {}", job.id)));
+            list.task("job", &job.id, format!("{} · {}", job.id, job.when()));
+            list.rows.push(choice(format!("View schedule {}", job.id), format!("/tasks show job {}", job.id)));
+            list.rows.push(choice(format!("Cancel {}", job.id), format!("/tasks stop job {}", job.id)));
         }
+        let may_stop = self.can_trust_extensions(client);
         for session in &sessions {
-            let id = &session.session;
-            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
-                continue;
-            }
-            task("session", id, format!("{id} · {} · {}", if session.busy { "working" } else { "idle" }, privacy::masked(&session.title)));
-            rows.push(choice(format!("Attach to {id}"), format!("/attach {id}")));
-            if self.can_trust_extensions(client) {
-                rows.push(choice(format!("Stop session {id}"), format!("/tasks stop session {id}")));
-            }
+            list.session(&session.session, session.busy, &session.title, may_stop);
         }
-        if lines.is_empty() {
-            lines.push("No background tasks yet.".into());
+        // Without this computer's listener no session starts on another one, so there is nobody to ask.
+        if !self.settings.serve_tailnet {
+            return Ok(Reply(list.panel()));
         }
-        let mut result = panel(lines.join("\n"), rows);
-        result["tasks"] = json!(tasks);
-        Ok(Reply(result))
+        // The host names a session it started for this one `<this computer>:<id>`, and only the host knows that name.
+        let (home, starter) = (self.home.clone(), format!(":{}", self.first_session));
+        Ok(Action::Background(Box::new(move || {
+            let (remote, _) = crate::tailnet::listing(&home, &settings::load(&home)?);
+            for session in remote.iter().filter(|session| session.reachable && session.started_by.ends_with(&starter)) {
+                list.session(&format!("{}:{}", session.environment, session.session), session.busy, &session.title, may_stop);
+            }
+            Ok(list.panel())
+        })))
     }
 
     pub(super) fn workflow_list(&mut self, args: &str) -> Result<Action, String> {

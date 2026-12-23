@@ -19,6 +19,10 @@ pub struct CliSession {
     #[serde(default, skip_serializing)]
     #[specta(skip)]
     started_by: String,
+    /// The starter when it is on another computer than the session; older CLIs leave it out.
+    #[serde(default, skip_serializing)]
+    #[specta(skip)]
+    starter: Option<Starter>,
     #[serde(default, skip_serializing)]
     #[specta(skip)]
     repository: Option<serde_json::Value>,
@@ -35,6 +39,13 @@ pub struct CliSession {
     pub same_workspace: bool,
     #[serde(skip_serializing_if = "Option::is_none", skip_deserializing)]
     pub transfer: Option<ade_core::event::ThreadTransfer>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Starter {
+    /// `local` for this computer, as the CLI names it.
+    host: String,
+    session: String,
 }
 
 pub fn default_command() -> Vec<String> {
@@ -178,8 +189,13 @@ fn remember(store: &mut Store, host: Option<&str>, entry: CliSession, previous: 
     }
     let existing = store.sessions().into_iter().find(|meta| agents::attaches(&meta.command) && attach::host(&meta.command) == host && meta.agent_session == entry.session);
     // A CLI id is scoped to its host. Resolve it once, to the window's id, on first attachment.
-    let parent = if existing.is_none() && store.thread_groups_enabled() && entry.running && !entry.private && entry.started_by != entry.session && valid_session(&entry.started_by) {
-        store.sessions().into_iter().find(|row| !row.private && agents::attaches(&row.command) && attach::host(&row.command) == host && row.agent_session == entry.started_by).map(|row| row.id)
+    let (parent_host, parent) = match &entry.starter {
+        Some(starter) => (Some(starter.host.as_str()).filter(|host| *host != "local"), &starter.session),
+        None => (host, &entry.started_by),
+    };
+    let own = parent_host == host && *parent == entry.session;
+    let parent = if existing.is_none() && store.thread_groups_enabled() && entry.running && !entry.private && !own && valid_session(parent) {
+        store.sessions().into_iter().find(|row| !row.private && agents::attaches(&row.command) && attach::host(&row.command) == parent_host && row.agent_session == *parent).map(|row| row.id)
     } else {
         None
     };
@@ -358,6 +374,34 @@ mod tests {
         assert!(saved.extra["sidebar"]["group"].is_string());
         assert_eq!(saved.extra["sidebar"]["group"], store.session(&source).unwrap().extra["sidebar"]["group"]);
         assert!(serde_json::to_value(row()).unwrap().get("started_by").is_none());
+    }
+
+    #[test]
+    fn a_session_started_from_another_computer_joins_only_the_group_of_the_starter_there() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = Store::open(temp.path()).unwrap();
+        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
+        let open = |store: &mut Store, host: Option<&str>, row: serde_json::Value| {
+            let mut entry = serde_json::json!({"running": true, "title": "T", "busy": true, "cwd": "/work"});
+            entry.as_object_mut().unwrap().extend(row.as_object().unwrap().clone());
+            let id = remember(store, host, rows(serde_json::json!([entry]).to_string().as_bytes(), host, None).unwrap().remove(0), None).unwrap();
+            store.session(&id).unwrap()
+        };
+        let root = |session: &str| serde_json::json!({"session": session});
+        let (here, studio) = (open(&mut store, None, root("root")), open(&mut store, Some("studio"), root("root")));
+        let child = |session: &str, host: &str| serde_json::json!({"session": session, "starter": {"host": host, "session": "root"}});
+        // Started from this computer on `studio`, where a session of the same id runs, and the other way round.
+        assert_eq!(open(&mut store, Some("studio"), child("a", "local")).parent, here.id);
+        assert_eq!(open(&mut store, None, child("b", "studio")).parent, studio.id);
+        assert_eq!(open(&mut store, Some("nas"), child("c", "studio")).parent, studio.id);
+        assert_eq!(open(&mut store, Some("nas"), child("root", "local")).parent, here.id, "the same id on another computer is another session");
+        assert_eq!(open(&mut store, Some("studio"), child("e", "unknown")).parent, "");
+        assert!(
+            serde_json::to_value(rows(br#"[{"session":"x","starter":{"host":"local","session":"root"},"running":true,"title":"","busy":false,"cwd":""}]"#, None, None).unwrap().remove(0))
+                .unwrap()
+                .get("starter")
+                .is_none()
+        );
     }
 
     #[test]

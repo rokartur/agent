@@ -13,10 +13,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon } from "./icon";
 import {
-  fileSessions,
   projects,
   renameSession,
-  restoreSessions,
   sendPrompt,
   setUnread,
   sidebar,
@@ -26,9 +24,10 @@ import {
   type Status,
   type View,
 } from "./ipc";
+import { neighbours, PENDING, PENDING_HINT, useFiling, useMove } from "./mobile-filing";
 import { prefs, usePrefs } from "./mobile-prefs";
 import { go } from "./mobile-routes";
-import { useConnection, useKnown, useOutbox, useStaleAt } from "./mobile-runtime";
+import { useConnection, useFilings, useKnown, useOutbox, useStaleAt } from "./mobile-runtime";
 import { canOperate, offers, TERMINAL } from "./mobile-transport";
 import { copyText, ScreenTitle, StaleNote } from "./mobile-ui";
 import { HomeWidgets } from "./mobile-widget-view";
@@ -104,6 +103,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
   const stale = useStaleAt("sidebar", { view: args });
   const known = useKnown();
   const outbox = useOutbox(known?.host.id);
+  const pending = new Set(useFilings(known?.host.id).map((filing) => filing.session));
   const groups = listing.data?.groups ?? [];
   const empty = listing.isSuccess && groups.every((group) => !group.rows.length);
   return (
@@ -200,7 +200,12 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
               {group.title && <h2 className="m-group-title">{group.title}</h2>}
               <ul className="m-rows">
                 {group.rows.map((row) => (
-                  <SessionRow key={row.id} row={row} />
+                  <SessionRow
+                    key={row.id}
+                    row={row}
+                    pending={pending.has(row.id)}
+                    beside={neighbours(listing.data, row)}
+                  />
                 ))}
               </ul>
             </section>
@@ -224,7 +229,20 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
 /** How far a row moves before letting go archives it. */
 const SWIPE = 96;
 
-function SessionRow({ row }: { row: Row }) {
+/** Marks a session whose filing waits on this device, in T3 Code's words. */
+export function PendingBadge() {
+  return (
+    <span title={PENDING_HINT} data-testid="pending-filing">
+      <Badge tone="neutral" size="sm">
+        <Icon name="clock" />
+        {PENDING}
+        <span className="sr-only">. {PENDING_HINT}</span>
+      </Badge>
+    </span>
+  );
+}
+
+function SessionRow({ row, pending, beside }: { row: Row; pending: boolean; beside: ReturnType<typeof neighbours> }) {
   const known = useKnown();
   const canFile = canOperate(known, "file_sessions");
   const client = useQueryClient();
@@ -234,26 +252,9 @@ function SessionRow({ row }: { row: Row }) {
   const [renaming, setRenaming] = useState(false);
   const drag = useRef<{ x: number; y: number; id: number; horizontal: boolean | null } | null>(null);
   const refresh = () => client.invalidateQueries({ queryKey: ["sidebar"] });
-  const archive = async () => {
-    try {
-      const filed = await fileSessions([row.id], null, !row.archived);
-      await refresh();
-      toast({
-        type: "success",
-        title: row.archived ? "Restored" : "Archived",
-        description: row.title || "New session",
-        action: {
-          label: "Undo",
-          onClick: () =>
-            void restoreSessions(filed).then(refresh, (error: unknown) =>
-              toast({ type: "error", title: String(error) }),
-            ),
-        },
-      });
-    } catch (error) {
-      toast({ type: "error", title: "Could not archive", description: String(error) });
-    }
-  };
+  const file = useFiling();
+  const { can: canMove, move } = useMove();
+  const archive = () => file(row, { archived: !row.archived }, row.archived ? "Restored" : "Archived");
   const unread = async () => {
     try {
       await setUnread([row.id], row.status !== "done");
@@ -312,6 +313,7 @@ function SessionRow({ row }: { row: Row }) {
             {row.project_label} · {row.agent} · {row.ago}
           </span>
         </button>
+        {pending && <PendingBadge />}
         <Badge tone={STATUS_TONES[row.status] ?? "neutral"} size="sm">
           {label}
         </Badge>
@@ -371,6 +373,27 @@ function SessionRow({ row }: { row: Row }) {
               >
                 {row.status === "done" ? "Mark as read" : "Mark as unread"}
               </SheetAction>
+              <FilingActions row={row} file={file} close={setMenu} />
+              {beside && (
+                <>
+                  <SheetAction
+                    disabled={!canMove || !beside.above}
+                    icon="arrow-up"
+                    onClick={() => void move(row, beside.above!, false)}
+                    close={setMenu}
+                  >
+                    Move up
+                  </SheetAction>
+                  <SheetAction
+                    disabled={!canMove || !beside.below}
+                    icon="arrow-down"
+                    onClick={() => void move(row, beside.below!, true)}
+                    close={setMenu}
+                  >
+                    Move down
+                  </SheetAction>
+                </>
+              )}
               <SheetAction
                 disabled={!canFile}
                 icon={row.archived ? "archive-restore" : "archive"}
@@ -385,6 +408,42 @@ function SessionRow({ row }: { row: Row }) {
       </Dialog>
       {renaming && <RenameDialog id={row.id} title={row.title} close={() => setRenaming(false)} />}
     </li>
+  );
+}
+
+/** Pin and settle, and back; an archived session and a child session keep their place. */
+export function FilingActions({
+  row,
+  file,
+  close,
+}: {
+  row: Row;
+  file: ReturnType<typeof useFiling>;
+  close: (open: boolean) => void;
+}) {
+  const disabled = !canOperate(useKnown(), "file_sessions");
+  if (row.archived || row.nested) return null;
+  const pinned = row.section === "pinned";
+  const settled = row.section === "settled";
+  return (
+    <>
+      <SheetAction
+        disabled={disabled}
+        icon="pin"
+        onClick={() => void file(row, { section: pinned ? "active" : "pinned" }, pinned ? "Unpinned" : "Pinned")}
+        close={close}
+      >
+        {pinned ? "Unpin" : "Pin"}
+      </SheetAction>
+      <SheetAction
+        disabled={disabled}
+        icon="circle-check"
+        onClick={() => void file(row, { section: settled ? "active" : "settled" }, settled ? "Un-settled" : "Settled")}
+        close={close}
+      >
+        {settled ? "Un-settle" : "Settle"}
+      </SheetAction>
+    </>
   );
 }
 

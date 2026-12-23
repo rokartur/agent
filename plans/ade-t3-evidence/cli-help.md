@@ -1,9 +1,9 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
-- Data: 2026-12-22 15:16 UTC
-- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `a8fd78a2bf0230f0…`)
-- Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
-- HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-23 16:58 UTC
+- Program: `cli/target/debug/agent` (sha256 `44afb46f48e05bce…`)
+- Rewizja: `b0c2d69a1d7c9caa2ea2642433320adc6a36be10`
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-pzqi2m08/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
 
 ## agent --help
@@ -11,7 +11,7 @@
 Kod wyjścia: 0
 
 ```text
-agent v0.1.159
+agent v0.1.161
 Fast, native coding agent for the terminal.
 
 agent starts an interactive session by default. Use `agent -p <message>` to run one noninteractive request.
@@ -39,7 +39,11 @@ Commands:
                               when no name is given
   plugin remove <name>        Remove an installed plugin
   plugin list                 List bundled and installed plugins
-  update                      Check for a newer release now and install it
+  update [version]            Check for a newer release now and install it, or install that exact version.
+                              --channel latest|pre-release looks there this once, --allow-downgrade lets it be older
+                              than this one, --yes restarts the listener without asking. --unattended is --yes for
+                              a caller without a terminal: it refuses to convert very large saved sessions.
+                              --check only says whether there is a newer one
   doctor [--provider <p>]     Ping every saved account and show its limits; exits 1 if one fails
   eval-reviewer <cases.jsonl> Ask the auto-mode reviewer about saved tool calls and count the answers that match;
                               --runs <n> reviews per case (3), --model <id> another model; /eval-builder reviewer
@@ -101,7 +105,7 @@ Kod wyjścia: 0
 stdout:
 
 ```text
-agent 0.1.159
+agent 0.1.161
 ```
 
 ## agent --bogus
@@ -561,8 +565,8 @@ error: Usage: agent service install [--on <host>]|status|restart|uninstall|prote
 .agents/modes
 .agents/modes/ponytail.md
 .agents/sessions
-.agents/sessions/3500e1e5.jsonl
-.agents/sessions/3959eabf.jsonl
-.agents/sessions/b42db3f2.jsonl
-.agents/sessions/b4f8a1fd.jsonl
+.agents/sessions/1c9437be.jsonl
+.agents/sessions/23c78d7f.jsonl
+.agents/sessions/24f5fdc3.jsonl
+.agents/sessions/a449e230.jsonl
 ```

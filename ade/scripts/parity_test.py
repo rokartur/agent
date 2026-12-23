@@ -474,7 +474,7 @@ class Env(Repo):
         self.assertUnassigned([("cli/src/agent/prompt.rs", anchor, 'let _ = env("REX_FROB");\n    ' + anchor)], "env:REX_FROB")
 
     def test_array(self):
-        self.assertUnassigned([("cli/src/update.rs", '["GH_TOKEN", "GITHUB_TOKEN"]', '["GH_TOKEN", "GITHUB_TOKEN", "FROB_TOKEN"]')], "env:FROB_TOKEN")
+        self.assertUnassigned([("cli/src/tui/client.rs", '["VISUAL", "EDITOR"]', '["VISUAL", "EDITOR", "FROB_EDITOR"]')], "env:FROB_EDITOR")
 
     def test_env_readers(self):
         code = """
@@ -625,7 +625,8 @@ class Table(Repo):
         rows = parity.check(self.root, live=False)[2]
         gate = parity.release_errors(rows)
         self.assertTrue(gate and all("wydanie wymaga" in e for e in gate))
-        done = [parity.Row(1, "ZZZ-01", "CLI", "a", "b", parity.VERIFIED, "x"), parity.Row(2, "ZZZ-02", "T3 Code", "a", "b", parity.EXCLUDED, "x")]
+        done = [parity.Row(1, "ZZZ-01", "CLI", "a", "b", parity.VERIFIED, "x"), parity.Row(2, "ZZZ-02", "T3 Code", "a", "b", parity.EXCLUDED, "x"),
+                parity.Row(3, "ZZZ-03", "T3 Code", "a", "b", parity.DECLINED, "x")]
         self.assertEqual(parity.release_errors(done), [])
 
     def test_counts_go_stale(self):
@@ -701,6 +702,11 @@ class Verified(Repo):
         self.assertFlags(self.errors_with(row), "bez wskazania kodu T3 Connect")
         row = "| ZZZ-01 | T3 Code, test | Czynność testowa | Nowa sesja | wyłączone ze względu na T3 Connect | wymaga konta T3 Connect (`apps/server/src/cloud/CloudLink.ts`) |"
         self.assertEqual(self.errors_with(row), [])
+
+    def test_declined_needs_the_date_of_the_decision(self):
+        row = "| ZZZ-01 | T3 Code, test | Czynność testowa. Brzegowe: brak. | Nowa sesja | wyłączone decyzją właściciela | {} |"
+        self.assertFlags(self.errors_with(row.format("nie robimy")), "wyłączony bez daty decyzji")
+        self.assertEqual(self.errors_with(row.format("Decyzja właściciela z 2026-12-22: tylko macOS.")), [])
 
     def test_in_scope_feature_cannot_be_excluded(self):
         ev = "wymaga T3 Connect (`apps/server/src/cloud/CloudLink.ts`)"

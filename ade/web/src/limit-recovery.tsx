@@ -34,6 +34,7 @@ export function LimitRecoverySettings() {
       <SettingsGroup>
         <SettingsRow
           id="snooze-limited-threads"
+          managed={prefs.data.locked}
           title={t("Snooze until limits reset")}
           description={t("Move limited threads to Snoozed when the agent reports a reset time.")}
           control={
@@ -47,6 +48,7 @@ export function LimitRecoverySettings() {
         />
         <SettingsRow
           id="auto-resume-limited-threads"
+          managed={prefs.data.locked}
           title={t("Resume after usage limits")}
           description={t(
             "Retry a failed message only if the previous attempt made no changes. Without a reset time, wait 2, 5 and 15 minutes between attempts, then stop.",

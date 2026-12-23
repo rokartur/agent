@@ -388,7 +388,7 @@ export type OtlpState_Deserialize = {
 	signals: OtlpSignalState_Deserialize[],
 	warnings: string[],
 	disabled?: string | null,
-	/**  The policy file, when it keeps the addresses from being changed. */
+	/**  Who set the policy, when it keeps the addresses from being changed. */
 	locked?: string | null,
 	/**  Always `http/json`. */
 	protocol: string,
@@ -398,7 +398,7 @@ export type OtlpState_Serialize = {
 	signals: OtlpSignalState_Serialize[],
 	warnings: string[],
 	disabled: string | null,
-	/**  The policy file, when it keeps the addresses from being changed. */
+	/**  Who set the policy, when it keeps the addresses from being changed. */
 	locked: string | null,
 	/**  Always `http/json`. */
 	protocol: string,

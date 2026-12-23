@@ -9,10 +9,11 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::access::{Access, Answer, AppTool, Request, Source, Step};
 use super::routes;
+use super::rpc::Fail;
 use super::state::Shared;
 use crate::client_access::{Client, End, Follow, Gate, Head, Item, Outcome, Reply, Response, Routes, Stream};
 
@@ -99,6 +100,10 @@ impl Access for Door<'_, '_> {
         self.gate.call(client, method, params)
     }
 
+    fn full(&self, client: &Client) -> bool {
+        self.gate.unlimited(client)
+    }
+
     fn milestones(&self, client: &Client) -> Result<Box<dyn Source>, Response> {
         // No session is followed for its every record: only what changes the list, of the sessions the client may see.
         let stream = self.gate.follow(client, Follow::Sessions(HashSet::new()), true)?;
@@ -118,6 +123,17 @@ impl Access for Door<'_, '_> {
             Some(feedback) => (feedback.send)(session, arguments, tools),
             None => Err("This computer takes no feedback from outside.".into()),
         }
+    }
+}
+
+/// A tool called as `client` through `gate`, outside a request: its value, or its code and words.
+pub fn owner_call(shared: &Arc<Shared>, gate: &Gate<'_>, client: &Client, name: &str, arguments: &Value) -> Result<Value, String> {
+    let door = Door { gate, feedback: None };
+    match super::tools::call(shared, &door, client, &json!({"name": name, "arguments": arguments})) {
+        Ok(answer) if answer["isError"] == true => Ok(json!({"error": answer["structuredContent"]})),
+        Ok(answer) => Ok(json!({"result": answer["structuredContent"]})),
+        Err(Fail::Rpc { message, .. } | Fail::Tool { message, .. }) => Err(message),
+        Err(Fail::Http(_)) => Err("Agent did not take the command.".into()),
     }
 }
 

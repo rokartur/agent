@@ -9,7 +9,7 @@ pub mod rpc;
 pub mod terminal;
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::task::Poll;
 
 use serde_json::{Value, json};
@@ -28,12 +28,16 @@ pub struct Known {
     pub home: &'static str,
 }
 
+/// The README's install line for this system. cmd runs it on Windows, so it starts PowerShell itself.
+const INSTALL_AGENT: &str =
+    if cfg!(windows) { "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://agent.rokartur.com/install.ps1 | iex\"" } else { "curl -fsSL https://agent.rokartur.com/install.sh | sh" };
+
 /// ACP agents, Codex, and agent CLIs that run in their own TUI through the `terminal` adapter. The ACP Registry's
 /// agents (cdn.agentclientprotocol.com, read 2026-12-11) that install a program on `PATH` are listed too.
 pub const KIRO: [&str; 4] = ["kiro-cli", "acp", "--agent-engine=v3", "--auth-method=cli"];
 pub const KNOWN: [Known; 21] = [
-    Known { name: "agent", command: &["agent", "acp"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
-    Known { name: "agent serve", command: &["agent", "serve"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
+    Known { name: "agent", command: &["agent", "acp"], install: INSTALL_AGENT, login: &["agent"], home: "" },
+    Known { name: "agent serve", command: &["agent", "serve"], install: INSTALL_AGENT, login: &["agent"], home: "" },
     Known { name: "Codex", command: &["codex", "app-server"], install: "npm install -g @openai/codex", login: &["codex", "login"], home: "CODEX_HOME" },
     Known { name: "Gemini CLI", command: &["gemini", "--experimental-acp"], install: "npm install -g @google/gemini-cli", login: &["gemini"], home: "" },
     Known { name: "OpenCode", command: &["opencode", "acp"], install: "npm install -g opencode-ai", login: &["opencode", "auth", "login"], home: "" },
@@ -79,7 +83,7 @@ pub fn known(command: &[String]) -> Option<&'static Known> {
 
 /// Every known agent and whether its program is in a directory of `path`.
 pub fn detect(path: &OsStr) -> Vec<(&'static Known, bool)> {
-    KNOWN.iter().map(|known| (known, std::env::split_paths(path).any(|dir| dir.join(known.program()).is_file()))).collect()
+    KNOWN.iter().map(|known| (known, find_program(known.program(), path).is_some())).collect()
 }
 
 /// What a start needs beside the agent's command line: its environment and the MCP servers every session gets.
@@ -188,12 +192,16 @@ pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, ac
     (line, launch)
 }
 
-/// `env` with each secret reference read: `keychain:<service>` from the login Keychain, `op://...` from 1Password.
+/// `env` with each secret reference read: `keychain:<service>` from the system's keychain, `op://...` from 1Password.
 /// An error names the variable, never a value.
 pub fn secrets(env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     read_secrets(env, |program, args| {
         if program == "op" {
             return onepassword::read(std::process::Command::new("op"), args[2]);
+        }
+        #[cfg(not(target_os = "macos"))]
+        if program == "security" {
+            return crate::keychain::read(args[2]);
         }
         let output = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().map_err(|error| format!("cannot run {program}: {error}"))?;
         if !output.status.success() {
@@ -259,7 +267,34 @@ pub fn on_path() -> Vec<&'static Known> {
 }
 
 pub fn program_on_path(program: &str) -> bool {
-    std::env::split_paths(&path()).any(|dir| dir.join(program).is_file())
+    find_program(program, &path()).is_some()
+}
+
+/// Where `program` is: itself when it is a path, else the first directory of `path` that has it and lets it run.
+pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
+    if program.is_empty() {
+        return None;
+    }
+    let given = Path::new(program);
+    if given.components().count() > 1 {
+        return if runnable(given) { Some(given.to_path_buf()) } else { None };
+    }
+    // Windows runs `codex.cmd` for `codex`, as npm installs it.
+    let names: Vec<String> =
+        if cfg!(windows) && given.extension().is_none() { ["", ".exe", ".cmd", ".bat"].iter().map(|extension| format!("{program}{extension}")).collect() } else { vec![program.to_string()] };
+    std::env::split_paths(path).flat_map(|dir| names.iter().map(move |name| dir.join(name))).find(|candidate| runnable(candidate))
+}
+
+fn runnable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 /// The app's `PATH`, which is the login shell's once `main` has read it for an app opened from the Finder.
@@ -709,7 +744,11 @@ cat > /dev/null
         let _ = std::fs::remove_dir_all(&bin);
         std::fs::create_dir_all(&bin).unwrap();
         for program in ["codex", "claude-agent-acp"] {
-            std::fs::write(bin.join(program), "#!/bin/sh\n").unwrap();
+            // npm installs `codex.cmd` on Windows, and a release `codex.exe`.
+            let program = bin.join(if cfg!(windows) { format!("{program}.cmd") } else { program.into() });
+            std::fs::write(&program, "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         }
         let detected = detect(bin.as_os_str());
         let installed: Vec<&str> = detected.iter().filter(|(_, installed)| *installed).map(|(known, _)| known.name).collect();

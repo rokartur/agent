@@ -177,6 +177,10 @@ export type Question_Deserialize = {
 	field?: string | null,
 	reason_field?: string | null,
 	asked_at: number,
+	/**  When a workflow stops waiting for an answer and goes on without one. */
+	expires_at?: number | null,
+	/**  What the workflow calls questions of this `kind`. */
+	kind_label?: string | null,
 	answered_at?: number | null,
 	answer?: string | null,
 	reason?: string | null,
@@ -197,6 +201,10 @@ export type Question_Serialize = {
 	field: string | null,
 	reason_field: string | null,
 	asked_at: number,
+	/**  When a workflow stops waiting for an answer and goes on without one. */
+	expires_at: number | null,
+	/**  What the workflow calls questions of this `kind`. */
+	kind_label: string | null,
 	answered_at: number | null,
 	answer: string | null,
 	reason: string | null,
@@ -589,7 +597,8 @@ export type Upcoming = {
 export type View = View_Serialize | View_Deserialize;
 
 export type View_Deserialize = {
-	webhooks_allowed: boolean,
+	/**  Why the policy keeps webhook tasks off, naming who set it; null when it does not. */
+	webhook_denial?: string | null,
 	tasks: TaskView_Deserialize[],
 	settings: Settings_Deserialize,
 	listener: ListenerView_Deserialize,
@@ -600,7 +609,8 @@ export type View_Deserialize = {
 };
 
 export type View_Serialize = {
-	webhooks_allowed: boolean,
+	/**  Why the policy keeps webhook tasks off, naming who set it; null when it does not. */
+	webhook_denial: string | null,
 	tasks: TaskView_Serialize[],
 	settings: Settings_Serialize,
 	listener: ListenerView_Serialize,

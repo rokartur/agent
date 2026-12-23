@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { definitions } from "./hotkeys";
 import { RULE_CONTEXT, type CommandId } from "./keys";
 import { keyState } from "./keys-rules";
+import { hearUndoKey, offerThreadUndo, releaseThreadUndo } from "./sidebar-commands";
 
 // Node's navigator is no Mac: mod is ctrl here.
 const press = (
@@ -127,4 +128,55 @@ test("the focused model of the voice settings keeps the mod+d its own hint names
   };
   expect(takes(inside("[data-voice-models]"))).toBe(false);
   expect(takes(inside())).toBe(true);
+});
+
+test("mod+z undoes a thread action only while the sidebar offers it, and first of all right after the action", () => {
+  const { rules } = keyState("[]", RULE_CONTEXT);
+  const ran: string[] = [];
+  const [undo] = of(
+    definitions(rules, (id) => ran.push(id)),
+    "ade::UndoThreadChange",
+  );
+  const composer = inside("textarea", '[data-slot="prompt-input-textarea"]');
+  const terminal = inside("[data-terminal]");
+  // A press of its own each time: the rule that wins is found once per press.
+  const z = () => press("KeyZ", "z", { ctrl: true });
+  const down = (event: ReturnType<typeof press>) => hearUndoKey(event, event.code === "KeyZ" && event.ctrlKey);
+  expect(live(undo!, inside(), z())).toBe(false);
+
+  // A fresh notice owns the key in the composer too, but never in a terminal.
+  offerThreadUndo(true);
+  down(z());
+  expect(live(undo!, inside(), z())).toBe(true);
+  expect(live(undo!, composer, z())).toBe(true);
+  expect(live(undo!, terminal, z())).toBe(false);
+  // Not under a dialog, such as the command palette.
+  vi.stubGlobal("window", { event: z() });
+  vi.stubGlobal("document", { activeElement: inside(), querySelector: () => ({}) });
+  expect((undo!.options!.enabled as () => boolean)()).toBe(false);
+  vi.unstubAllGlobals();
+
+  // Once the user types, the field's own undo has the key; elsewhere the notice keeps it.
+  down(press("ControlLeft", "Control", { ctrl: true }));
+  expect(live(undo!, composer, z())).toBe(true);
+  down(press("KeyA", "a"));
+  expect(live(undo!, composer, z())).toBe(false);
+  expect(live(undo!, inside(), z())).toBe(true);
+  // So does an edit without a key, as a paste from a menu.
+  offerThreadUndo(true);
+  releaseThreadUndo();
+  expect(live(undo!, composer, z())).toBe(false);
+
+  // The press that undid holds its repeats back from the field, and runs once.
+  offerThreadUndo(true);
+  down(z());
+  undo!.callback(z() as never, {} as never);
+  offerThreadUndo(false);
+  const held = { ...z(), repeat: true };
+  down(held);
+  expect(live(undo!, composer, held)).toBe(true);
+  undo!.callback(held as never, {} as never);
+  expect(ran).toEqual(["ade::UndoThreadChange"]);
+  down(z());
+  expect(live(undo!, composer, z())).toBe(false);
 });

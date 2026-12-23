@@ -754,6 +754,7 @@ describe("the settings page", () => {
     expect(textOf(licenses, "settings-breadcrumb-current")).toBe("Open source licenses");
     expect(licenses).toContain("lucide-static");
     expect(licenses).toContain("T3 Code");
+    expect(licenses).toContain("transcribe.cpp");
   });
 
   test("About links to the licenses page", () => {

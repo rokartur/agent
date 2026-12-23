@@ -24,7 +24,7 @@ mod trace;
 mod triage;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
@@ -393,7 +393,7 @@ impl Diagnostics {
             now_ms: time::now_ms(),
             os: self.os().to_string(),
             app: format!("running (pid {}, version {}); this session runs inside it", env.pid, env.version),
-            policy: PathBuf::from(ade_core::policy::PATH),
+            policy: ade_core::policy::file(),
             trace_summary: format!("{} {} summary --since 30m", self.program(), cli::TRACE),
         };
         let made = triage::prepare(env, triage::Entry::App, &facts).and_then(|prepared| {

@@ -1,13 +1,13 @@
 //! What the OS hands the app: links, later launches' arguments and notification clicks become `Opened` items the page
 //! takes; notifications, sounds and the unread badge go the other way.
 
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use ade_core::store::{NotificationMode, Notifications, Store};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window};
-use tauri_plugin_notification::NotificationExt;
+
+use crate::notice;
 
 /// Turns off AppKit's window restoration: ADE restores its own layout, and after a crash or a kill AppKit holds the
 /// next launch on a modal "reopen windows?" alert, before any window, which no test and no user expects.
@@ -38,31 +38,10 @@ impl Inbox {
     }
 }
 
-/// Queues `opened` for the page and brings the window to the front: a later launch or a link asks for the app.
+/// Queues `opened` for the page. The caller brings the window to the front when a person asked for it.
 pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
     app.state::<Inbox>().0.lock().unwrap().extend(opened);
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
     let _ = app.emit("opened", ());
-}
-
-/// A click on a notification opens its session.
-pub fn on_notification_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
-    let handle = app.clone();
-    app.notification().on_action(move |performed| {
-        if performed.action_id() != "tap" {
-            return;
-        }
-        let Some(notification) = performed.notification() else { return };
-        if let Some(session) = notification.extra().get("session").and_then(|value| value.as_str()) {
-            deliver(&handle, vec![Opened::Session { session: session.to_owned() }]);
-        } else if let Some(id) = BOT_SESSIONS.lock().unwrap().get(&notification.id()).cloned() {
-            deliver(&handle, vec![Opened::Thread { id }]);
-        }
-    })
 }
 
 #[tauri::command]
@@ -126,7 +105,7 @@ pub(crate) fn push_notification(app: &AppHandle, id: &str, text: &str) {
         }
         ade_core::sidebar::title(&meta)
     };
-    if let Err(error) = app.notification().builder().title(title).body(text.to_owned()).extra("session", id.to_owned()).show() {
+    if let Err(error) = notice::show(app, &Opened::Session { session: id.into() }, &title, text) {
         eprintln!("Could not post a model notification: {error}");
     }
 }
@@ -158,26 +137,34 @@ pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, 
             "Finished"
         };
         let title = ade_core::sidebar::title(&meta);
-        if let Err(error) = app.notification().builder().title(title).body(body).extra("session", session).show() {
+        if let Err(error) = notice::show(&app, &Opened::Session { session }, &title, body) {
             eprintln!("Could not post a session notification: {error}");
         }
     }
     Ok(plan.toast)
 }
 
-/// The sessions of the bots' notifications, by the notification's id: a session's own id is text.
-static BOT_SESSIONS: Mutex<BTreeMap<i32, String>> = Mutex::new(BTreeMap::new());
+/// Whether `window` is the one the user works in. On Windows its page has the keyboard as a window of its own, and the
+/// frame around it then does not count as focused.
+pub(crate) fn is_front(window: &Window) -> tauri::Result<bool> {
+    #[cfg(windows)]
+    {
+        // SAFETY: it only reads which window is in front.
+        let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        window.hwnd().map(|own| own.0 as isize == front.0 as isize)
+    }
+    #[cfg(not(windows))]
+    window.is_focused()
+}
 
-/// Posts a system notification of a bot. A click opens `session`; a newer one of the same session replaces it.
+/// Whether the user works in some window of Agent.
+pub(crate) fn in_front(app: &AppHandle) -> bool {
+    app.windows().values().any(|window| is_front(window).unwrap_or(false))
+}
+
+/// Posts a system notification of a bot. A click opens `session`.
 pub fn notify_bot(app: &AppHandle, session: &str, title: &str, body: &str) -> Result<(), String> {
-    let id = {
-        let mut known = BOT_SESSIONS.lock().unwrap();
-        // Below zero, where no notification of `notify` is.
-        let id = known.iter().find(|(_, one)| *one == session).map_or(-1 - known.len() as i32, |(id, _)| *id);
-        known.insert(id, session.into());
-        id
-    };
-    app.notification().builder().id(id).title(title).body(body).show().map_err(|error| error.to_string())
+    notice::show(app, &Opened::Thread { id: session.into() }, title, body)
 }
 
 /// The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one

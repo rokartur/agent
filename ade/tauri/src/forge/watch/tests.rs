@@ -917,6 +917,28 @@ fn the_limit_of_watches_is_named() {
     assert!(disk::load(root).unwrap().is_empty() && disk::load(other.path()).unwrap().is_empty());
 }
 
+#[test]
+fn a_session_the_user_stopped_names_its_watches_and_refuses_a_late_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let fake = Fake::new(vec![Answer::Pr(open())]);
+    let slow = Timing::every(Duration::from_secs(60));
+    for number in [9, 7] {
+        registry::start(spec(root, number, now_ms(), true, slow), backend(&fake)).unwrap();
+    }
+    let stopped = registry::stop_session(root, "s1");
+    assert_eq!(stopped, [(7, REPO.to_string()), (9, REPO.to_string())]);
+    assert!(registry::stop_session(root, "s1").is_empty(), "a second Stop has nothing to name");
+    let note = crate::forge::stopped_note(&stopped);
+    assert!(note.contains("- #7 (github.com/me/api)\n- #9 (github.com/me/api)") && note.contains("watch_pull_request again"), "{note}");
+
+    let late = registry::start_unless(spec(root, 7, now_ms(), true, slow), backend(&fake), &|| Some("stopped".to_string()));
+    assert_eq!(late.unwrap_err(), "stopped");
+    assert!(registry::states(root).is_empty() && disk::load(root).unwrap().is_empty(), "nothing runs and nothing is saved");
+    assert!(registry::start_unless(spec(root, 7, now_ms(), true, slow), backend(&fake), &|| None).unwrap().watching);
+    registry::stop_session(root, "s1");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_stop_that_cannot_reach_the_file_still_stops_and_says_so() {
@@ -1012,7 +1034,7 @@ fn forgejo_checks_follow_the_latest_context_and_a_deleted_head_still_ends_the_wa
             Ok(match path {
                 "repos/me/api/pulls/7" => json!({"state":"open","head":{"sha":"abc","ref":"feature"},"base":{"ref":"main"},"mergeable":true}),
                 "repos/me/api/statuses/abc?sort=recentupdate&limit=50&page=1" => json!([{"status":status,"context":"lint"},{"status":"failure","context":"lint"}]),
-                "repos/me/api/issues/7/comments?limit=50&page=1" => json!([{"user":{"login":author}}]),
+                "repos/me/api/issues/7/comments" => json!([{"user":{"login":author}}]),
                 "repos/me/api/pulls/7/reviews?limit=50&page=1" => json!([{"state":"PENDING","user":{"login":"bob"}}]),
                 _ => panic!("{path}"),
             })

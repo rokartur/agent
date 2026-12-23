@@ -51,6 +51,9 @@ pub trait Access {
     fn offers(&self, method: &str) -> bool;
     /// Calls a method of the gate's closed table as `client`: its scope, then the sessions it names, then the app.
     fn call(&self, client: &Client, method: &str, params: Value) -> Result<Reply, Response>;
+    /// Whether `client` may change this computer's projects and Agent's defaults: it has full access, or the most the
+    /// managed policy leaves.
+    fn full(&self, client: &Client) -> bool;
     fn milestones(&self, client: &Client) -> Result<Box<dyn Source>, Response>;
     /// Revokes `client`, as its own sign-out does.
     fn sign_out(&self, client: &Client) -> Result<(), Response>;

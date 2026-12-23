@@ -108,20 +108,21 @@ fn reviewer(selection: &str) -> Result<Command, String> {
 }
 
 pub(super) fn write(place: &Place, number: u64, seen: Option<&str>) -> Result<Vec<Stop>, String> {
-    let (cli, provider, settings) = place.host()?;
+    let reach = place.reach().map_err(super::Blocked::message)?;
+    let settings = &reach.settings;
     let mut command = reviewer(settings.review_guide_model.trim())?;
-    let (item, patch) = pr::read(&cli, &place.dir, provider, ForgeKind::PullRequests, number)?;
+    let (item, patch) = reach.read(&place.dir, ForgeKind::PullRequests, number)?;
     let head = item["headRefOid"].as_str().unwrap_or_default();
-    if seen.is_some_and(|seen| seen != head) {
+    if seen.is_some_and(|seen| !pr::same_commit(seen, head)) {
         return Err("Load new commits before writing the guide.".into());
     }
     if patch.is_empty() {
         return Err("There is no readable diff for this pull request.".into());
     }
-    let head = ensure_pr_head(&place.dir, head)?;
+    let head = ensure_pr_head(&place.dir, head, item["headRefName"].as_str().unwrap_or_default())?;
     // The host returns metadata and the diff in separate requests. Never mix revisions.
-    let latest = pr::same_head(&cli, &place.dir, provider, number, &head, "write the guide")?;
-    if latest["headRefOid"].as_str() != Some(head.as_str()) {
+    let latest = reach.same_head(&place.dir, number, &head, "write the guide")?;
+    if !latest["headRefOid"].as_str().is_some_and(|now| pr::same_commit(now, &head)) {
         return Err("The host did not confirm the PR revision.".into());
     }
     let copy = snapshot(&place.dir, &head)?;

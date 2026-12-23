@@ -327,6 +327,11 @@ pub fn exit_on_signal(cleanup: fn()) {
     end_children_with_the_agent();
 }
 
+/// Nothing to hold back here: the job ends whatever still starts while the agent exits.
+pub fn exiting() -> bool {
+    false
+}
+
 fn end_children_with_the_agent() {
     let limits = ExtendedLimits { basic: BasicLimits { flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK, ..Default::default() }, ..Default::default() };
     // SAFETY: null attributes and name create an anonymous job; its handle stays open until the process exits, which

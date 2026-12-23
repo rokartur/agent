@@ -4,10 +4,16 @@
 //! Jira. Contract: `plans/ade-t3-evidence/forge.md`.
 
 pub(crate) mod agent;
+pub(crate) mod agent_issues;
+mod azure;
+mod azure_boards;
+mod bitbucket;
+mod ci;
 mod confirm;
 mod forgejo;
 mod git;
 mod github_app;
+mod gitlab;
 mod guide;
 mod host;
 pub(crate) mod issue_links;
@@ -16,6 +22,10 @@ mod push_hooks;
 mod run;
 mod settings;
 pub(crate) use settings::remove_onepassword;
+#[cfg(all(test, unix))]
+mod host_tests;
+#[cfg(all(test, unix))]
+mod issue_tests;
 mod stack;
 #[cfg(all(test, unix))]
 mod tests;
@@ -38,7 +48,7 @@ pub use confirm::ForgeOutcome;
 pub use git::{ForgeGitAction, ForgeGitStatus};
 pub use host::{ForgeHostsView, ForgeRepo, Provider};
 pub use pr::{ForgeCiAction, ForgeEvent, ForgeIssueInput, ForgeIssueTemplate, ForgeLineComment, ForgeQuery};
-use run::Cli;
+use run::{Cli, Program};
 pub use settings::ForgeSettings;
 pub use stack::{ForgeStackAction, ForgeStackOutcome};
 pub use tracker::ForgeTrackerRequest;
@@ -88,6 +98,8 @@ pub struct ForgeRow {
     /// The branch a pull request comes from.
     pub head: String,
     pub draft: bool,
+    /// Who an issue is assigned to.
+    pub assignees: Vec<String>,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -97,7 +109,7 @@ pub struct ForgeCheck {
     pub outcome: String,
     /// Empty unless a web page.
     pub url: String,
-    /// Agent can read its failed log and run it again: it ran on GitHub Actions.
+    /// Agent can read its log and run it again: it ran on GitHub Actions, GitLab CI or Bitbucket Pipelines.
     pub actions: bool,
 }
 
@@ -191,11 +203,21 @@ pub enum ForgeAction {
     RemoveLabel {
         name: String,
     },
-    /// `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`.
+    /// `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+    /// the viewer's own is taken back.
     React {
         comment: String,
         #[serde(default)]
         content: String,
+        #[serde(default)]
+        remove: bool,
+    },
+    /// Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread.
+    EditComment {
+        comment: String,
+        body: String,
+        #[serde(default)]
+        inline: bool,
     },
     Resolve {
         thread: String,
@@ -229,6 +251,17 @@ pub enum ForgeAction {
     Revert,
     /// Lets the workflows of a fork's pull request run.
     ApproveWorkflows,
+    /// Of an issue.
+    AddAssignee {
+        login: String,
+    },
+    RemoveAssignee {
+        login: String,
+    },
+    /// Moves an Azure Boards work item to a state of its type.
+    SetState {
+        name: String,
+    },
 }
 
 /// Commit or pull request text a side turn wrote.
@@ -292,7 +325,7 @@ fn parts(files: &Value) -> Vec<ForgePart> {
     forge::breakdown(files).into_iter().map(|(kind, files, added, removed)| ForgePart { kind: kind.to_string(), files: files as u32, added, removed }).collect()
 }
 
-fn linked_pull(item: &Value, method: &str) -> ForgeLinkPull {
+fn linked_pull(reach: &Reach, item: &Value, method: &str) -> ForgeLinkPull {
     let text = |value: &Value| value.as_str().unwrap_or("").to_string();
     let count = |value: &Value| value.as_u64().unwrap_or(0) as u32;
     ForgeLinkPull {
@@ -306,7 +339,7 @@ fn linked_pull(item: &Value, method: &str) -> ForgeLinkPull {
         deletions: count(&item["deletions"]),
         changed_files: count(&item["changedFiles"]),
         breakdown: parts(&item["files"]),
-        checks: item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect(),
+        checks: item["statusCheckRollup"].as_array().into_iter().flatten().map(|each| check(reach, each)).collect(),
         method: method.to_string(),
     }
 }
@@ -337,10 +370,9 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
         let reach = place.reach().map_err(Blocked::message)?;
         let linked = meta.links.contains(&(link_kind(kind).to_string(), number))
             && (kind != ForgeKind::Issues || issue_links::saved(&meta, number).is_none_or(|entry| issue_links::matches_remote(entry, &reach.repo)));
-        let (item, patch) =
-            if reach.provider == Provider::Forgejo { (forgejo::item(&reach, &place.dir, kind, number)?, String::new()) } else { pr::read(&reach.cli, &place.dir, reach.provider, kind, number)? };
+        let (item, patch) = reach.read(&place.dir, kind, number)?;
+        let checks = item["statusCheckRollup"].as_array().into_iter().flatten().map(|each| check(&reach, each)).collect();
         let Reach { cli, provider, settings, .. } = reach;
-        let checks = item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect();
         let breakdown = parts(&item["files"]);
         let blocked = match kind {
             ForgeKind::PullRequests => forge::blocked_reason(&item),
@@ -358,18 +390,13 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
             state: text(&item["state"]),
             provider: provider.id().to_string(),
             term: provider.review_term().to_string(),
-            can: {
-                let mut actions = provider.can();
-                if provider == Provider::Forgejo && kind == ForgeKind::Issues {
-                    actions.extend(["edit", "close", "reopen", "reactions"]);
-                }
-                actions.into_iter().map(String::from).collect()
-            },
+            can: provider.can_on(kind).into_iter().map(String::from).collect(),
             timeline: pr::timeline(&item),
             viewed: item["viewed"].as_array().into_iter().flatten().map(text).collect(),
-            artifacts: pr::artifacts(&item),
+            // Agent reads the files themselves from GitHub alone.
+            artifacts: if provider == Provider::Github { pr::artifacts(&item) } else { Vec::new() },
             method: settings::merge_method(&settings, &repo),
-            auto_merge: !item["autoMergeRequest"].is_null(),
+            auto_merge: !item["autoMergeRequest"].is_null() || item["isInMergeQueue"] == true,
             watching: watch::states(&place.root).iter().any(|state| state.session == id && state.number == number),
             item,
         })
@@ -382,15 +409,12 @@ pub async fn forge_act(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKi
     let place = place(&store, &ForgeScope::Session(id))?;
     blocking(move || {
         let reach = place.reach().map_err(Blocked::message)?;
-        if reach.provider == Provider::Forgejo && kind == ForgeKind::Issues {
-            return forgejo::edit_issue(&reach, &place.dir, number, action, confirm.as_deref());
-        }
-        let Reach { cli, provider, mut settings, .. } = reach;
         let merged = match &action {
             ForgeAction::Merge { method, .. } => Some(method.clone()),
             _ => None,
         };
-        let outcome = pr::act(pr::Site { cli: &cli, dir: &place.dir, provider, settings: &settings }, kind, number, action, confirm.as_deref())?;
+        let outcome = reach.act(&place.dir, kind, number, action, confirm.as_deref())?;
+        let Reach { cli, mut settings, .. } = reach;
         // The method last used in the repository is what its menu starts on next time.
         if let (true, Some(method), Some(remote)) = (outcome.done, merged, host::remote_of(&cli, &place.dir)) {
             settings.merge_methods.insert(format!("{}/{}", remote.host, remote.slug()).to_lowercase(), method);
@@ -480,16 +504,16 @@ pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<V
                 }
                 let read = host.as_ref().map_err(Clone::clone).and_then(|reach| {
                     let kind = if kind == "pr" { ForgeKind::PullRequests } else { ForgeKind::Issues };
-                    if reach.provider == Provider::Forgejo { forgejo::item(reach, &place.dir, kind, number) } else { pr::link_item(&reach.cli, &place.dir, reach.provider, kind, number) }
+                    reach.link(&place.dir, kind, number).map(|item| (reach, item))
                 });
                 match read {
-                    Ok(item) => {
+                    Ok((reach, item)) => {
                         let text = |value: &Value| value.as_str().unwrap_or("").to_string();
                         (link.title, link.state, link.url) = (text(&item["title"]), text(&item["state"]), text(&item["url"]));
                         link.url = Some(link.url).filter(|url| forge::is_web(url)).unwrap_or_default();
                         if kind == "pr" {
                             link.checks = pr::checks_word(&item);
-                            link.pull = Some(linked_pull(&item, &method));
+                            link.pull = Some(linked_pull(reach, &item, &method));
                         } else {
                             link.assignees = item["assignees"].as_array().into_iter().flatten().map(|user| text(&user["login"])).filter(|login| !login.is_empty()).collect();
                             link.comments = item["comments"].as_array().map_or(0, Vec::len) as u32;
@@ -662,11 +686,7 @@ pub(crate) async fn side_turn(agent: &(Vec<String>, ade_core::agents::Launch), c
 #[tauri::command]
 pub async fn forge_ci(store: State<'_, Mutex<Store>>, scope: ForgeScope, number: u64, action: ForgeCiAction) -> Result<String, String> {
     let place = place(&store, &scope)?;
-    blocking(move || {
-        let (cli, provider, _) = place.host()?;
-        pr::ci(&cli, &place.dir, provider, number, action)
-    })
-    .await
+    blocking(move || pr::ci(&place.reach().map_err(Blocked::message)?, &place.dir, number, action)).await
 }
 
 #[tauri::command]
@@ -696,14 +716,7 @@ pub async fn forge_issue_templates(store: State<'_, Mutex<Store>>, scope: ForgeS
 #[tauri::command]
 pub async fn forge_issue_create(store: State<'_, Mutex<Store>>, scope: ForgeScope, input: ForgeIssueInput) -> Result<ForgeOutcome, String> {
     let place = place(&store, &scope)?;
-    blocking(move || {
-        let reach = place.reach().map_err(Blocked::message)?;
-        if reach.provider == Provider::Forgejo {
-            return forgejo::create_issue(&reach, &place.dir, &input);
-        }
-        pr::issue_create(&reach.cli, &place.dir, reach.provider, &input)
-    })
-    .await
+    blocking(move || place.reach().map_err(Blocked::message)?.create_issue(&place.dir, &input)).await
 }
 
 /// Starts or stops session `id`'s watch of pull request `number`. The watch's own thread in Rust reads the pull request
@@ -759,9 +772,15 @@ pub fn watching(store_root: &Path, session: &str) -> bool {
     watch::states(store_root).iter().any(|state| state.session == session && state.watching) || watch::kept(store_root, session)
 }
 
-/// Stops the watches of a session that was stopped, settled or archived.
-pub fn stop_watches(store_root: &Path, session: &str) {
-    watch::stop_session(store_root, session);
+/// Stops the watches of a session that was stopped, settled or archived, and says which they were.
+pub fn stop_watches(store_root: &Path, session: &str) -> Vec<(u64, String)> {
+    watch::stop_session(store_root, session)
+}
+
+/// What the next prompt of a stopped session tells its agent about the watches that went with the Stop.
+pub(crate) fn stopped_note(watches: &[(u64, String)]) -> String {
+    let list: Vec<String> = watches.iter().map(|(number, repo)| format!("- #{number} ({})", watch::tidy(repo, 200))).collect();
+    format!("Stop on this session also stopped watching these pull requests. Agent will not wake you on their changes unless you call watch_pull_request again:\n{}", list.join("\n"))
 }
 
 fn row(item: &Value, listed: &[Value], kind: ForgeKind) -> ForgeRow {
@@ -802,17 +821,18 @@ fn row(item: &Value, listed: &[Value], kind: ForgeKind) -> ForgeRow {
         updated: text(&item["updatedAt"]),
         head: text(&item["headRefName"]),
         draft: item["isDraft"] == true,
+        assignees: item["assignees"].as_array().into_iter().flatten().map(|user| text(&user["login"])).filter(|login| !login.is_empty()).collect(),
     }
 }
 
-fn check(check: &Value) -> ForgeCheck {
+fn check(reach: &Reach, check: &Value) -> ForgeCheck {
     let outcome = match forge::outcome(check) {
         Outcome::Passed => "passed",
         Outcome::Failed => "failed",
         Outcome::Running => "running",
     };
     let url = forge::check_url(check).to_string();
-    ForgeCheck { name: forge::check_name(check).to_string(), outcome: outcome.to_string(), actions: pr::run_of(&url).is_some(), url }
+    ForgeCheck { name: forge::check_name(check).to_string(), outcome: outcome.to_string(), actions: ci::Run::of(reach, check).is_some(), url }
 }
 
 fn link_kind(kind: ForgeKind) -> &'static str {
@@ -855,7 +875,84 @@ impl Blocked {
 
 impl Reach {
     fn list(&self, dir: &Path, kind: ForgeKind, query: &ForgeQuery) -> Result<Vec<Value>, String> {
-        if self.provider == Provider::Forgejo { forgejo::list(self, dir, kind, query) } else { pr::list(&self.cli, dir, self.provider, kind, query) }
+        match self.provider {
+            Provider::Forgejo => forgejo::list(self, dir, kind, query),
+            Provider::Bitbucket => bitbucket::list(self, kind, query),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::list(self, dir, query),
+            Provider::AzureDevops => azure::list(self, dir, query),
+            provider => pr::list(&self.cli, dir, provider, kind, query),
+        }
+    }
+
+    /// The pull request or issue with everything the page shows, and its unified diff.
+    fn read(&self, dir: &Path, kind: ForgeKind, number: u64) -> Result<(Value, String), String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::page(self, dir, kind, number),
+            Provider::Bitbucket => bitbucket::read(self, kind, number),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::read(self, dir, number).map(|item| (item, String::new())),
+            Provider::AzureDevops => azure::read(self, dir, number),
+            provider => pr::read(&self.cli, dir, provider, kind, number),
+        }
+    }
+
+    /// Its title, state, page and, where the host gives them at once, its checks.
+    fn one(&self, dir: &Path, kind: ForgeKind, number: u64) -> Result<Value, String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::item(self, dir, kind, number),
+            Provider::Bitbucket => bitbucket::one(self, kind, number),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::one(self, dir, number),
+            Provider::AzureDevops => azure::one(&self.cli, dir, number),
+            provider => pr::list_one(&self.cli, dir, provider, kind, number),
+        }
+    }
+
+    /// Whoever is signed in, as this host's `list` takes an author or a reviewer.
+    fn me(&self, dir: &Path) -> Result<String, String> {
+        let name = match self.provider {
+            Provider::Gitlab => self.cli.json(Program::Glab, dir, &["api", "user"])?["username"].as_str().unwrap_or("").to_string(),
+            Provider::Forgejo => forgejo::get(self, dir, "user")?["login"].as_str().unwrap_or("").to_string(),
+            Provider::Bitbucket => bitbucket::me(self)?,
+            Provider::AzureDevops => "me".into(),
+            _ => "@me".into(),
+        };
+        if name.trim().is_empty() { Err(format!("{} did not say who is signed in.", self.provider.label())) } else { Ok(name) }
+    }
+
+    /// `one` with what the thread details card adds.
+    fn link(&self, dir: &Path, kind: ForgeKind, number: u64) -> Result<Value, String> {
+        if self.provider == Provider::Github { pr::link_item(&self.cli, dir, self.provider, kind, number) } else { self.one(dir, kind, number) }
+    }
+
+    /// The pull request with its head now; refused when that is not `seen`, the one that was read.
+    fn same_head(&self, dir: &Path, number: u64, seen: &str, what: &str) -> Result<Value, String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::now(self, dir, number).and_then(|now| pr::unmoved(now, number, seen, what)),
+            Provider::Bitbucket => bitbucket::one(self, ForgeKind::PullRequests, number).and_then(|now| pr::unmoved(now, number, seen, what)),
+            Provider::AzureDevops => azure::same_head(&self.cli, dir, number, seen, what),
+            provider => pr::same_head(&self.cli, dir, provider, number, seen, what),
+        }
+    }
+
+    fn act(&self, dir: &Path, kind: ForgeKind, number: u64, action: ForgeAction, confirm: Option<&str>) -> Result<ForgeOutcome, String> {
+        pr::offered(self.provider, kind, &action)?;
+        match self.provider {
+            Provider::Forgejo if kind == ForgeKind::Issues => forgejo::edit_issue(self, dir, number, action, confirm),
+            Provider::Forgejo => forgejo::act(self, dir, number, action, confirm),
+            Provider::Bitbucket => bitbucket::act(self, dir, number, action, confirm),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::act(self, dir, number, action, confirm),
+            Provider::AzureDevops => azure::act(&self.cli, dir, number, action, confirm),
+            provider => pr::act(pr::Site { cli: &self.cli, dir, provider, settings: &self.settings }, kind, number, action, confirm),
+        }
+    }
+}
+
+impl Reach {
+    fn create_issue(&self, dir: &Path, input: &ForgeIssueInput) -> Result<ForgeOutcome, String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::create_issue(self, dir, input),
+            Provider::AzureDevops => azure_boards::create(self, dir, input),
+            provider => pr::issue_create(&self.cli, dir, provider, input),
+        }
     }
 }
 
@@ -919,27 +1016,31 @@ fn place_of(store: &Store, scope: &ForgeScope) -> Result<Place, String> {
 
 /// Work from the exact commit shown in a PR, even when a fork reuses a local branch name.
 /// Fetching the object must not switch the user's checkout or update its tracking refs.
-pub(crate) async fn prepare_pr_head(store: &State<'_, Mutex<Store>>, project: &str, head: String) -> Result<String, String> {
+pub(crate) async fn prepare_pr_head(store: &State<'_, Mutex<Store>>, project: &str, head: String, branch: String) -> Result<String, String> {
     let dir = place(store, &ForgeScope::Project(project.to_owned()))?.dir;
-    blocking(move || ensure_pr_head(&dir, &head)).await
+    blocking(move || ensure_pr_head(&dir, &head, &branch).map_err(|error| format!("{error} No worktree was created."))).await
 }
 
-fn ensure_pr_head(dir: &Path, head: &str) -> Result<String, String> {
-    if !matches!(head.len(), 40 | 64) || !head.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("The host did not report a full pull request commit. Reload the pull request.".into());
-    }
+/// The whole hash of `head`, with its commit in the repository. Bitbucket names a commit by its first 12 characters,
+/// which no host can be asked for, so such a commit is fetched with its `branch`.
+fn ensure_pr_head(dir: &Path, head: &str, branch: &str) -> Result<String, String> {
     let cli = Cli::default();
     let wanted = head.to_ascii_lowercase();
-    let revision = format!("{wanted}^{{commit}}");
-    let matches = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).as_deref() == Some(wanted.as_str());
-    if !matches() {
-        cli.text(run::Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", &wanted], run::TRANSFER)
-            .map_err(|error| format!("Could not fetch the pull request commit. No worktree was created. {error}"))?;
-        if !matches() {
-            return Err("The pull request commit is unavailable. Reload the pull request.".into());
-        }
+    let full = matches!(wanted.len(), 40 | 64);
+    let from = if full { wanted.clone() } else { format!("refs/heads/{branch}") };
+    let short = || (7..40).contains(&wanted.len()) && run::git_ok(&cli, dir, &["check-ref-format", &from]).is_some();
+    if !wanted.bytes().all(|byte| byte.is_ascii_hexdigit()) || !(full || short()) {
+        return Err("The host did not report a full pull request commit. Reload the pull request.".into());
     }
-    Ok(wanted)
+    let revision = format!("{wanted}^{{commit}}");
+    // A branch or a tag of that name comes before a shortened commit, so what Git found is compared.
+    let find = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).filter(|found| found.starts_with(&wanted));
+    if let Some(found) = find() {
+        return Ok(found);
+    }
+    cli.text(Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "origin", &from], run::TRANSFER)
+        .map_err(|error| format!("Could not fetch the pull request commit. {error}"))?;
+    find().ok_or_else(|| "The pull request commit is unavailable. Reload the pull request.".into())
 }
 
 /// The hosts' tools wait on the network, so off the async runtime's threads.
@@ -960,11 +1061,13 @@ struct WatchTarget {
 impl WatchTarget {
     fn resolve(&self, id: &str, repo: &str, provider: Provider) -> Result<(u64, String), String> {
         let (host, slug) = repo.split_once('/').ok_or("This folder has no repository remote.")?;
-        let route = match provider {
-            Provider::Github => "pull",
-            Provider::Gitlab => "-/merge_requests",
-            Provider::Forgejo => "pulls",
-            _ => return Err("This host does not support pull request watches.".into()),
+        let prefix = match provider {
+            Provider::Github => format!("https://{repo}/pull/"),
+            Provider::Gitlab => format!("https://{repo}/-/merge_requests/"),
+            Provider::Forgejo => format!("https://{repo}/pulls/"),
+            Provider::Bitbucket => format!("https://{repo}/pull-requests/"),
+            Provider::AzureDevops => azure::Site::of(repo)?.pulls(),
+            _ => return Err(format!("Agent cannot name a pull request on {} yet.", provider.label())),
         };
         let mismatch = "Use a pull request from this session's repository.";
         if self.thread_id.as_deref().is_some_and(|s| s != id)
@@ -973,10 +1076,9 @@ impl WatchTarget {
         {
             return Err(mismatch.into());
         }
-        let prefix = format!("https://{repo}/{route}/");
         let number = if let Some(url) = &self.url {
             let lower = url.trim().trim_end_matches('/').to_ascii_lowercase();
-            let parsed = lower.strip_prefix(&prefix).and_then(|n| n.parse::<u64>().ok()).ok_or(mismatch)?;
+            let parsed = lower.strip_prefix(&prefix.to_ascii_lowercase()).and_then(|n| n.parse::<u64>().ok()).ok_or(mismatch)?;
             if self.number.is_some_and(|n| n != parsed) {
                 return Err(mismatch.into());
             }

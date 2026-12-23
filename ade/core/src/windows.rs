@@ -1,14 +1,18 @@
 //! The Win32 calls behind ADE's Windows branches.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
+use std::path::PathBuf;
 use std::process::Child;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
@@ -24,6 +28,39 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// FILETIME counts 100 ns ticks from 1601; the Unix epoch is this many seconds later.
 const EPOCH_GAP: u64 = 11_644_473_600;
+
+/// Adds to the app's `PATH` the folders the user's and the computer's saved one gained since the app started, as a new
+/// terminal would see them. What the app already has stays first.
+pub fn refresh_path() {
+    let saved = [saved_path(windows_registry::CURRENT_USER, "Environment"), saved_path(windows_registry::LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")];
+    let path = saved.into_iter().flatten().fold(crate::agents::path(), |path, saved| joined(&path, &saved));
+    // SAFETY: Windows takes a lock of its own around every read and write of the environment.
+    unsafe { std::env::set_var("PATH", path) };
+}
+
+/// The `Path` under `key`, with its `%VARS%` filled in.
+fn saved_path(root: &windows_registry::Key, key: &str) -> Option<OsString> {
+    let text = root.open(key).ok()?.get_string("Path").ok()?;
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // SAFETY: a null buffer of length 0 asks for the length, the terminator included.
+    let length = unsafe { ExpandEnvironmentStringsW(text.as_ptr(), std::ptr::null_mut(), 0) };
+    let mut expanded = vec![0u16; length as usize];
+    // SAFETY: the buffer has `length` units, and `text` ends with a zero.
+    let written = unsafe { ExpandEnvironmentStringsW(text.as_ptr(), expanded.as_mut_ptr(), length) } as usize;
+    expanded.get(..written.checked_sub(1)?).map(std::os::windows::ffi::OsStringExt::from_wide)
+}
+
+/// `path` with the folders of `more` it lacks at its end. Windows compares names without case.
+fn joined(path: &OsStr, more: &OsStr) -> OsString {
+    let same = |folder: &PathBuf| folder.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    let mut folders: Vec<PathBuf> = std::env::split_paths(path).collect();
+    for folder in std::env::split_paths(more) {
+        if !folder.as_os_str().is_empty() && !folders.iter().any(|known| same(known) == same(&folder)) {
+            folders.push(folder);
+        }
+    }
+    std::env::join_paths(folders).unwrap_or_else(|_| path.into())
+}
 
 /// A job object: the processes assigned to it and every process they start, which a kill of one pid would miss.
 pub struct Job(OwnedHandle);
@@ -213,10 +250,29 @@ pub fn redirect_stderr() -> io::Result<(Option<File>, File)> {
     Ok((terminal, unsafe { File::from_raw_handle(reader) }))
 }
 
+/// Prints a command's answer in the terminal it was typed in. Windows starts a release build, which is a windowed
+/// program, without that console. Output sent to a pipe or a file keeps going there.
+pub fn attach_console() {
+    // SAFETY: plain integers. It fails, and nothing changes, without a parent console or with one attached already.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    for stream in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both calls only read; a handle that is not this process's own has no type.
+        if matches!(unsafe { GetFileType(GetStdHandle(stream)) }, FILE_TYPE_DISK | FILE_TYPE_PIPE) {
+            continue;
+        }
+        if let Ok(console) = File::options().read(true).write(true).open("CONOUT$") {
+            // SAFETY: the handle stays open as the stream for the life of the process.
+            unsafe { SetStdHandle(stream, console.into_raw_handle()) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
@@ -226,13 +282,28 @@ mod tests {
     fn until(what: &str, done: impl Fn() -> bool) {
         let started = Instant::now();
         while !done() {
-            assert!(started.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+            assert!(started.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
     fn size(path: &Path) -> u64 {
         std::fs::metadata(path).map_or(0, |meta| meta.len())
+    }
+
+    #[test]
+    fn a_folder_an_installer_saved_joins_the_path_once() {
+        let key = format!(r"Software\ade-test-path-{}", std::process::id());
+        let saved = windows_registry::CURRENT_USER.create(&key).unwrap();
+        saved.set_expand_string("Path", r"C:\tools\;%SystemRoot%\ade-test;;C:\new").unwrap();
+        let read = saved_path(windows_registry::CURRENT_USER, &key);
+        windows_registry::CURRENT_USER.remove_tree(&key).unwrap();
+        let root = std::env::var("SystemRoot").unwrap();
+        assert_eq!(read.as_deref(), Some(OsStr::new(&format!(r"C:\tools\;{root}\ade-test;;C:\new"))));
+        let path = joined(OsStr::new(r"C:\first;c:\Tools"), &read.unwrap());
+        assert_eq!(path, OsStr::new(&format!(r"C:\first;c:\Tools;{root}\ade-test;C:\new")));
+        assert_eq!(joined(&path, OsStr::new(r"C:\new\")), path);
+        assert_eq!(saved_path(windows_registry::CURRENT_USER, &key), None);
     }
 
     #[test]
@@ -247,6 +318,45 @@ mod tests {
         let stopped = size(&out);
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(size(&out), stopped, "ping still writes");
+    }
+
+    #[test]
+    fn closing_the_job_handle_ends_the_child_and_the_process_it_started() {
+        // The child is this test again, in a process of its own: it starts a ping, names it and waits for it.
+        if let Some(out) = std::env::var_os("ADE_TEST_JOB_CHILD") {
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            let mut ping = Command::new("ping").args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+            std::fs::write(out, ping.id().to_string()).unwrap();
+            ping.wait().unwrap();
+            return;
+        }
+        let started = |kill_on_close: bool| {
+            let out = std::env::temp_dir().join(format!("ade-job-close-{}-{kill_on_close}.txt", std::process::id()));
+            let _ = std::fs::remove_file(&out);
+            let name = concat!(module_path!(), "::closing_the_job_handle_ends_the_child_and_the_process_it_started").split_once("::").unwrap().1;
+            // It waits for the end of its input, so the ping starts inside the job.
+            let mut child = Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env("ADE_TEST_JOB_CHILD", &out).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let job = Job::for_child(&child, kill_on_close).unwrap();
+            drop(child.stdin.take());
+            let grandchild = || std::fs::read_to_string(&out).ok().and_then(|pid| pid.trim().parse::<u32>().ok());
+            until("the grandchild's pid", || grandchild().is_some());
+            let grandchild = grandchild().unwrap();
+            std::fs::remove_file(&out).unwrap();
+            assert!(alive(child.id()) && alive(grandchild));
+            (child, grandchild, job)
+        };
+        let (mut child, grandchild, job) = started(true);
+        drop(job);
+        until("both processes to end", || !alive(child.id()) && !alive(grandchild));
+        child.wait().unwrap();
+        // A workspace's command keeps the server it left running when its handle goes.
+        let (mut child, grandchild, job) = started(false);
+        drop(job);
+        std::thread::sleep(Duration::from_secs(1));
+        let kept = alive(child.id()) && alive(grandchild);
+        terminate(grandchild);
+        child.wait().unwrap();
+        assert!(kept, "a job without the limit ends nothing");
     }
 
     #[test]

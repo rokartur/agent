@@ -31,6 +31,6 @@
   "bundle": {
     "active": true,
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
-    "macOS": { "entitlements": "entitlements.plist" }
+    "macOS": { "minimumSystemVersion": "13.0", "entitlements": "entitlements.plist" }
   }
 }

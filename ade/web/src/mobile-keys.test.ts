@@ -29,6 +29,8 @@ describe("key commands", () => {
     expect(keyCommand(key("T", { metaKey: true, shiftKey: true }), true)).toEqual({ type: "terminal" });
     expect(keyCommand(key("R", { metaKey: true, shiftKey: true }), true)).toEqual({ type: "review" });
     expect(keyCommand(key("C", { metaKey: true, shiftKey: true }), true)).toEqual({ type: "copyReference" });
+    expect(keyCommand(key("z", { metaKey: true }), true)).toEqual({ type: "undo" });
+    expect(keyCommand(key("Z", { metaKey: true, shiftKey: true }), true)).toBeNull();
     expect(keyCommand(key("H", { metaKey: true, shiftKey: true }), true)).toEqual({ type: "cycleHost" });
     expect(keyCommand(key("k", { metaKey: true, isComposing: true }), true)).toBeNull();
     expect(keyCommand(key("k"), true)).toBeNull();

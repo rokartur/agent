@@ -58,6 +58,7 @@ import {
 } from "./composer-citations";
 import { CollapsedComposer } from "./composer-collapsed";
 import { ParallelSummary, useParallelModels, type Parallel } from "./parallel-models";
+import { useChatGptPlan } from "./chatgpt-plan";
 import { ComposerControls, effortChoice, harnessChoices, openEffort } from "./composer-controls";
 import { applyEdit } from "./composer-editor";
 import { ComposerBackground, backgroundRows, type BackgroundTarget } from "./composer-background";
@@ -102,6 +103,7 @@ import { DraftBridge, upload } from "./draft-bridge";
 import { useFreshStart } from "./fresh-start";
 import { flushDrafts } from "./drafts";
 import { FILE_MENTION_DRAG_TYPE, dataTransferHasFileMention, mentionSuffix } from "./file-explorer";
+import { HostQueue } from "./host-queue";
 import { Icon, ToolbarGlyph } from "./icon";
 import {
   agentsOnPath,
@@ -794,10 +796,11 @@ export function Composer({
         setPanel(null);
         return;
       }
-      const attach = /^\/(?:attach|resume)\s+([a-z0-9-]+)$/i.exec(command.trim());
+      // `<computer>:<session>` is a session another computer runs, as `/tasks` lists one that was started there.
+      const attach = /^\/(?:attach|resume)\s+(?:([a-z0-9][a-z0-9.-]*):)?([a-z0-9-]+)$/i.exec(command.trim());
       if (attach) {
         const at = agent.indexOf("--on");
-        await visit({ host: at >= 0 ? (agent[at + 1] ?? null) : null, session: attach[1] }, current);
+        await visit({ host: attach[1] ?? (at >= 0 ? (agent[at + 1] ?? null) : null), session: attach[2] }, current);
         return;
       }
       const reply = await sessionAction(id, "command", command);
@@ -1116,7 +1119,7 @@ export function Composer({
         if (interrupt && !queued && !request) {
           if (goals === "codex") await codexGoal("check_" + goal.action, goal.objective);
           if (!active.current) throw new Error("The session changed before the goal could start.");
-          await cancelTurn(id);
+          await cancelTurn(id, true);
         }
         enqueue(message, attached);
         return;
@@ -1471,7 +1474,7 @@ export function Composer({
     dispatch({ type: "front", id: entry.id });
     dispatch({ type: "resume" });
     // An agent that cannot be steered ends its turn for this message; the rest of the queue follows it.
-    if (busy) void cancelTurn(id).catch(report);
+    if (busy) void cancelTurn(id, true).catch(report);
   };
   const steerQueued = () => {
     const first = queue.entries[0];
@@ -1597,7 +1600,11 @@ export function Composer({
     const input = prompt.current;
     if (!input) return;
     if (!canRestoreStash(entry, stashEnvironment, id)) {
-      setNotice("Restore this prompt on the original host to use its attachments.");
+      setNotice(
+        entry.files.length
+          ? "Restore this prompt on the original host to use its attachments."
+          : "This prompt names a key saved on another computer. Secure the key again on this one, or restore the prompt on the original host.",
+      );
       return;
     }
     // Its files join the ones the composer holds, in one message: when they do not fit, both stay where they are.
@@ -1941,6 +1948,7 @@ export function Composer({
         onMove={(entry, by) => dispatch({ type: "move", id: entry, by })}
         onResume={() => dispatch({ type: "resume" })}
       />
+      <HostQueue session={id} />
       {fresh.banner}
       {stashed.length > 0 && (
         <div data-slot="composer-dock" className="composer-dock">
@@ -2413,6 +2421,7 @@ function Surface({
   );
   // While a question is answered in writing its form shows these in its own footer, by the same fold.
   const answering = slot.host !== null;
+  const chatgpt = useChatGptPlan(id, agent);
   const pickers = (
     <ComposerControls
       parallel={parallel}
@@ -2420,6 +2429,7 @@ function Surface({
       agents={agents}
       agent={agent}
       config={config}
+      chatgpt={chatgpt}
       onAgent={onAgent}
       onOption={onOption}
     />

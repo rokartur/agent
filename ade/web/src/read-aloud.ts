@@ -1,9 +1,12 @@
-// Reading a reply aloud with the system's voices: what is read (Markdown without its marks and, by default, without
-// code blocks), in fragments short enough for the synthesizer, at T3 Code's four speeds. One reader per window; the
-// thread's `useReadAloud` keeps the shape it had, the bar and the buttons of read-aloud-bar.tsx show the same reader.
+// Reading a reply aloud: what is read (Markdown without its marks and, by default, without code blocks), in fragments
+// short enough for the voice, at T3 Code's four speeds. The voice is the system's, here, or one the app makes the sound
+// of (read-aloud-sound.ts), as chosen in Settings. One reader per window; the thread's `useReadAloud` keeps the shape
+// it had, the bar and the buttons of read-aloud-bar.tsx show the same reader.
 import { useEffect, useId, useSyncExternalStore } from "react";
 import { claimPlayback } from "./audio";
-import { loadPrefs, savePrefs } from "./media-prefs";
+import { msg } from "./internationalization";
+import { loadPrefs, savePrefs, useMediaPrefs } from "./media-prefs";
+import { NOT_SET_UP, appVoice, soundSpeechEngine } from "./read-aloud-sound";
 
 /** T3 Code's read-aloud speeds. */
 export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
@@ -95,20 +98,59 @@ export function speechChunks(text: string, limit = SPEECH_CHUNK): SpeechChunk[] 
   return chunks;
 }
 
+/** How much of a text is made into sound at once, and the longest sentence that is not parted. */
+const PIECE = 300;
+const LONGEST_SENTENCE = 1000;
+
+/** `text` in the pieces its sound is made in: whole sentences, for a voice reads one by its end. The first is short, so
+ * reading starts soon. A piece without a letter or a digit has no sound. */
+export function speechPieces(text: string): SpeechChunk[] {
+  const ends = [...text.matchAll(/[.!?…]+["'”’»)\]]*(?=\s)|[。！？]+|\n+/g)].map((hit) => hit.index + hit[0].length);
+  const pieces: SpeechChunk[] = [];
+  let at = 0;
+  let last = 0;
+  const cut = (end: number) => {
+    for (const piece of speechChunks(text.slice(at, end), LONGEST_SENTENCE))
+      if (/[\p{L}\p{N}]/u.test(piece.text)) pieces.push({ text: piece.text, start: at + piece.start });
+    at = end;
+  };
+  for (const end of [...ends, text.length]) {
+    if (last > at && end - at > (pieces.length ? PIECE : 0)) cut(last);
+    last = end;
+  }
+  cut(text.length);
+  return pieces;
+}
+
 export type SpeechEvents = {
   start(): void;
   /** The voice reached the word at `index` of the spoken text. */
   boundary(index: number, length: number): void;
   end(): void;
-  error(reason: string): void;
+  /** `message` is what the user is told; without one the reader has its own words. */
+  error(reason: string, message?: string): void;
 };
 
-/** What speaks: the system synthesizer in the app, a fake in tests. */
+/** What a voice can do whose sound is made first and played then. */
+export type SoundVoice = {
+  /** Whether the sound of `text` is here already. */
+  here(text: string): boolean;
+  /** Makes the sound of `text` ahead of its turn. */
+  prepare(text: string): void;
+  /** Changes the speed of what plays now. */
+  rate(rate: number): void;
+  /** The reading is over. */
+  done(): void;
+};
+
+/** What speaks: the system synthesizer or the app's own sound, a fake in tests. */
 export type SpeechEngine = {
-  speak(text: string, rate: number, events: SpeechEvents): void;
+  /** `from` is given to one with `sound` alone: it plays the sound of the whole text from there. */
+  speak(text: string, rate: number, events: SpeechEvents, from?: number): void;
   cancel(): void;
   pause(): void;
   resume(): void;
+  sound?: SoundVoice;
 };
 
 export type ReadAloudState = {
@@ -126,8 +168,8 @@ export type ReadAloudState = {
 };
 
 export type ReadAloud = {
-  /** False when the window has no speech synthesizer: then nothing offers reading. */
-  available: boolean;
+  /** False when reading is off or the window has no voice: then nothing offers reading. */
+  readonly available: boolean;
   state(): ReadAloudState;
   subscribe(listener: () => void): () => void;
   /** Reads `markdown` for `owner`, replacing any reading. False when there is nothing to read. */
@@ -150,7 +192,13 @@ type Options = {
 
 const isSpeed = (rate: number): rate is ReadAloudSpeed => (READ_ALOUD_SPEEDS as readonly number[]).includes(rate);
 
-export function createReadAloud(engine: SpeechEngine | null, options: Options = {}): ReadAloud {
+/** `voice` is the engine, or what picks one for each reading. */
+export function createReadAloud(
+  voice: SpeechEngine | null | (() => SpeechEngine | null),
+  options: Options = {},
+): ReadAloud {
+  const pick = typeof voice === "function" ? voice : () => voice;
+  let engine = pick();
   const saved = options.rate?.() ?? 1;
   let state: ReadAloudState = {
     status: "idle",
@@ -175,6 +223,7 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
   const rest = (patch: Partial<ReadAloudState> = {}) => {
     token++;
     release();
+    engine?.sound?.done();
     chunks = [];
     restart = false;
     set({ status: "idle", owner: null, text: "", offset: 0, length: 0, error: "", ...patch });
@@ -185,34 +234,42 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
     set({ status: "paused" });
   };
   /** Speaks from `offset` of the text to the end of its fragment, then the fragments after it. */
-  const speak = (offset: number) => {
+  const speak = (offset: number, goesOn = false) => {
     const at = chunks.findIndex((chunk) => offset < chunk.start + chunk.text.length);
     if (!engine || at < 0) return rest();
     const chunk = chunks[at];
     const from = Math.max(offset, chunk.start);
     const mine = ++token;
-    set({ status: "loading", offset: from, length: 0 });
-    engine.speak(chunk.text.slice(from - chunk.start), state.rate, {
+    const { sound } = engine;
+    const next = chunks[at + 1];
+    // Sound that is here already goes on without a word of preparing.
+    set({ ...(goesOn && sound?.here(chunk.text) ? {} : { status: "loading" }), offset: from, length: 0 });
+    const events: SpeechEvents = {
       start: () => {
-        if (mine === token && state.status === "loading") set({ status: "playing" });
+        if (mine !== token) return;
+        if (state.status === "loading") set({ status: "playing" });
+        if (next) sound?.prepare(next.text);
       },
       boundary: (index, length) => {
         if (mine !== token) return;
-        const place = from + index;
+        const place = (sound ? chunk.start : from) + index;
         // Some voices give no length: the word then runs to the next space.
         set({ offset: place, length: length || (/^\S+/.exec(state.text.slice(place))?.[0].length ?? 0) });
       },
       end: () => {
         if (mine !== token) return;
-        if (at + 1 < chunks.length) speak(chunks[at + 1].start);
+        if (next) speak(next.start, true);
         else rest();
       },
-      error: (reason) => {
+      error: (reason, message) => {
         // The synthesizer reports its own cancel as an error.
         if (mine !== token || reason === "interrupted" || reason === "canceled") return;
-        rest({ status: "error", error: "Could not read aloud." });
+        if (reason === NOT_SET_UP) return rest();
+        rest({ status: "error", error: message || msg("Could not read aloud.") });
       },
-    });
+    };
+    if (sound) engine.speak(chunk.text, state.rate, events, from - chunk.start);
+    else engine.speak(chunk.text.slice(from - chunk.start), state.rate, events);
   };
   const resume = () => {
     if (state.status !== "paused" || !engine) return;
@@ -226,19 +283,23 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
     set({ status: "playing" });
   };
   return {
-    available: engine !== null,
+    get available() {
+      return pick() !== null;
+    },
     state: () => state,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
     read: (owner, markdown, { from = 0, plain = false } = {}) => {
-      if (!engine) return false;
+      const chosen = pick();
+      if (!chosen) return false;
       const skipCode = options.skipCodeBlocks?.() ?? true;
       const text = plain ? markdown : speakableText(markdown, { skipCodeBlocks: skipCode });
-      const next = speechChunks(text, options.chunk);
+      const next = chosen.sound ? speechPieces(text) : speechChunks(text, options.chunk);
       if (!next.length) return false;
-      if (state.owner !== null) engine.cancel();
+      if (state.owner !== null) engine?.cancel();
+      engine = chosen;
       token++;
       release();
       restart = false;
@@ -268,6 +329,7 @@ export function createReadAloud(engine: SpeechEngine | null, options: Options = 
       options.onRate?.(rate);
       set({ rate });
       if (!engine || state.owner === null) return;
+      if (engine.sound) return engine.sound.rate(rate);
       if (state.status === "paused") {
         restart = true;
         return;
@@ -394,16 +456,33 @@ export function systemSpeechEngine(): SpeechEngine | null {
   };
 }
 
+/** The engine chosen in Settings for this window; null when reading is off or has no voice here. */
+function chosenEngine() {
+  const system = systemSpeechEngine();
+  const sound = typeof window === "undefined" ? null : soundSpeechEngine(appVoice);
+  return () => {
+    const { readAloudEngine = "system" } = loadPrefs();
+    if (readAloudEngine === "off") return null;
+    return readAloudEngine === "system" ? system : sound;
+  };
+}
+
 let shared: ReadAloud | null = null;
 
 /** The window's reader: its side-by-side threads, the bar and every reply's button share one voice. */
 export function readAloud() {
-  shared ??= createReadAloud(systemSpeechEngine(), {
+  shared ??= createReadAloud(chosenEngine(), {
     rate: () => loadPrefs().readAloudRate,
     skipCodeBlocks: () => loadPrefs().skipCodeBlocks,
     onRate: (rate) => void savePrefs({ readAloudRate: rate }),
   });
   return shared;
+}
+
+/** Whether to offer reading, as the choice in Settings stands now. */
+export function useCanReadAloud() {
+  useMediaPrefs();
+  return readAloud().available;
 }
 
 export function useReadAloudState() {
@@ -416,10 +495,11 @@ export function useReadAloud() {
   const reader = readAloud();
   const owner = useId();
   const state = useReadAloudState();
+  const available = useCanReadAloud();
   useEffect(() => () => reader.stop(owner), [reader, owner]);
   return {
     reading: state.owner === owner,
-    read: reader.available ? (text: string) => void reader.read(owner, text) : undefined,
+    read: available ? (text: string) => void reader.read(owner, text) : undefined,
     stop: () => reader.stop(owner),
   };
 }

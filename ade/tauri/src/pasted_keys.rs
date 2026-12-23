@@ -12,7 +12,7 @@ const TTL: Duration = Duration::from_secs(24 * 3600);
 const FAILED: &str = "Could not save this key privately on this computer.";
 
 fn directory(root: &Path, create: bool) -> Result<PathBuf, &'static str> {
-    let mut path = root.canonicalize().map_err(|_| FAILED)?;
+    let mut path = plain(root.canonicalize().map_err(|_| FAILED)?);
     for segment in ["secrets", "files"] {
         path.push(segment);
         if create {
@@ -35,6 +35,68 @@ fn directory(root: &Path, create: bool) -> Result<PathBuf, &'static str> {
         }
     }
     Ok(path)
+}
+
+/// Windows resolves a path to its `\\?\` form, which PowerShell's and Git Bash's commands do not all read.
+fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(text) if text.as_bytes().get(1) == Some(&b':') => PathBuf::from(text),
+        _ => path,
+    }
+}
+
+/// A new file that only this user may open.
+#[cfg(not(windows))]
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.write(true).create_new(true).open(path)
+}
+
+/// A new file that only this user may open, whatever its directory's inherited ACL lets in: `create_owner_only` of
+/// `cli/src/process/windows.rs`.
+#[cfg(windows)]
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    use std::ffi::{OsStr, c_void};
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit: i32,
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: *const u16, revision: u32, descriptor: *mut *mut c_void, size: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(name: *const u16, access: u32, share: u32, security: *const SecurityAttributes, disposition: u32, flags: u32, template: *mut c_void) -> *mut c_void;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const CREATE_NEW: u32 = 1;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    // A protected DACL, so nothing is inherited, with one entry: full access for the file's owner.
+    let sddl: Vec<u16> = OsStr::new("D:P(A;;FA;;;OW)").encode_wide().chain([0]).collect();
+    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: the text is NUL-terminated and the size may be null; on success the system allocates the descriptor.
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut descriptor, std::ptr::null_mut()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let security = SecurityAttributes { length: size_of::<SecurityAttributes>() as u32, descriptor, inherit: 0 };
+    // SAFETY: the name is NUL-terminated, and the attributes and their descriptor outlive the call.
+    let handle = unsafe { CreateFileW(name.as_ptr(), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+    let error = std::io::Error::last_os_error();
+    // SAFETY: the descriptor came from the conversion above, which allocates it with LocalAlloc.
+    unsafe { LocalFree(descriptor) };
+    if handle as isize == -1 {
+        return Err(error);
+    }
+    // SAFETY: a valid handle that nothing else owns.
+    Ok(unsafe { fs::File::from_raw_handle(handle) })
 }
 
 fn sweep(root: &Path, now: SystemTime) {
@@ -64,17 +126,14 @@ pub fn start(root: PathBuf) {
 
 /// Writes a secret to a file only this user can read, which `sweep` deletes after a day.
 pub(crate) fn save(root: &Path, bytes: &[u8]) -> Result<String, &'static str> {
-    if !cfg!(unix) || bytes.is_empty() || bytes.len() > 16384 || bytes.iter().any(|b| b.is_ascii_control()) {
+    if bytes.is_empty() || bytes.len() > 16384 || bytes.iter().any(|b| b.is_ascii_control()) {
         return Err(FAILED);
     }
     let mut random = [0u8; 16];
     SystemRandom::new().fill(&mut random).map_err(|_| FAILED)?;
     let path = directory(root, true)?.join(format!("{:032x}", u128::from_be_bytes(random)));
     let name = path.to_str().filter(|s| !s.contains(['\n', '\r', '`'])).ok_or(FAILED)?;
-    let mut options = fs::OpenOptions::new();
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.write(true).create_new(true).open(&path).map_err(|_| FAILED)?;
+    let mut file = create_private(&path).map_err(|_| FAILED)?;
     if file.write_all(bytes).and_then(|_| file.sync_all()).is_err() {
         drop(file);
         let _ = fs::remove_file(path);
@@ -97,15 +156,15 @@ pub fn secure_pasted_key(store: tauri::State<Mutex<Store>>, request: tauri::ipc:
     save(&root, bytes).map_err(str::to_string)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
     #[test]
     fn only_expired_keys_are_removed() {
         let root = tempfile::tempdir().unwrap();
         let path = PathBuf::from(save(root.path(), b"example-value").unwrap());
-        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&path.metadata().unwrap().permissions()) & 0o777, 0o600);
         assert_eq!(fs::read(&path).unwrap(), b"example-value");
         let other = path.with_file_name("notes");
         fs::write(&other, b"other").unwrap();
@@ -116,10 +175,29 @@ mod tests {
         assert!(!path.exists() && other.exists());
     }
     #[test]
+    #[cfg(windows)]
+    fn on_windows_only_the_owner_may_open_a_key_and_its_name_is_plain() {
+        let root = tempfile::tempdir().unwrap();
+        let path = save(root.path(), b"example-value").unwrap();
+        assert!(!path.starts_with(r"\\?\"), "{path}");
+        let access = String::from_utf8_lossy(&std::process::Command::new("icacls").arg(&path).output().unwrap().stdout).into_owned();
+        // One entry on the file's own line, for the owner, and none that the directory passed down.
+        let entries: Vec<_> = access.lines().filter(|line| line.contains(":(")).collect();
+        assert!(entries.len() == 1 && entries[0].contains(":(F)") && !access.contains("(I)"), "{access}");
+        assert_eq!(create_private(Path::new(&path)).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    }
+    #[test]
+    fn a_resolved_windows_path_loses_its_prefix_and_a_share_keeps_it() {
+        for (given, plain_one) in [(r"\\?\C:\Users\ann", r"C:\Users\ann"), (r"\\?\UNC\nas\ann", r"\\?\UNC\nas\ann"), ("/home/ann", "/home/ann")] {
+            assert_eq!(plain(given.into()), Path::new(plain_one));
+        }
+    }
+    #[test]
+    #[cfg(unix)]
     fn never_follow_a_redirected_key_directory() {
         let root = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
-        symlink(target.path(), root.path().join("secrets")).unwrap();
+        std::os::unix::fs::symlink(target.path(), root.path().join("secrets")).unwrap();
         assert_eq!(save(root.path(), b"example-value"), Err(FAILED));
         assert_eq!(fs::read_dir(target.path()).unwrap().count(), 0);
     }

@@ -43,6 +43,7 @@ const panel = (
       failure={failure}
       pending={pending}
       onAction={noop}
+      onEverything={noop}
     />,
   );
 };
@@ -70,6 +71,15 @@ describe("the update popover (T3-159)", () => {
     expect(html).toContain("Restarting in 3s");
     expect(html).toContain(">Later<");
     expect(html).toContain(">Restart now<");
+  });
+
+  test("updating everything is offered beside the restart too, and not while something runs", () => {
+    const offered = (patch: Partial<UpdateState>) => panel(patch).includes("Update everything…");
+    expect(offered({ status: "available", download_percent: null })).toBe(true);
+    expect(offered({ status: "downloaded", downloaded_version: "0.1.150", download_percent: 100 })).toBe(true);
+    expect(offered({ status: "error", error_step: "verify", refused: true, can_retry: true })).toBe(true);
+    expect(offered({})).toBe(false);
+    expect(offered({ status: "verifying" })).toBe(false);
   });
 
   test("while a command runs its button waits, so a second press cannot send it again", () => {

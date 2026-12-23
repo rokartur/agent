@@ -1,7 +1,7 @@
 // The store behind the page: history, preview, persistence, recovery. Expectations §1.1 A-03..A-07, §1.3 M-01/M-04/M-07, §1.4 U-01/U-02.
 import { describe, expect, test } from "vitest";
 import { STORAGE_KEY, type Env } from "./appearance-model";
-import { createAppearanceStore } from "./appearance-store";
+import { createAppearanceStore, type Published } from "./appearance-store";
 import { BUILTIN_THEMES, parseThemeImport, type Theme } from "./appearance-themes";
 
 const env: Env = {
@@ -385,5 +385,126 @@ describe("subscribers", () => {
     expect(store.getState()).toBe(first);
     store.update({ contrast: 120 });
     expect(store.getState()).not.toBe(first);
+  });
+});
+
+describe("CFG-18 themes published for this computer", () => {
+  const file = (id: string, theme: Record<string, unknown>, background: string | null = null) => ({
+    id,
+    text: JSON.stringify({ name: id, canvas: "#101418", accent: "#7aa2f7", ...theme }),
+    background,
+  });
+  const dusk = file("dusk", { appearance: "dark" }, "1-2-3");
+  const pair = file("pair", { appearance: "dark", variants: { light: { canvas: "#fafafa" } } });
+  const none: Published["selection"] = { theme: null, themeSetAt: 0, appearance: null, appearanceSetAt: 0 };
+  const answer = (themes: Published["themes"], selection: Partial<Published["selection"]> = {}): Published => ({
+    themes,
+    selection: { ...none, ...selection },
+    skipped: [],
+  });
+
+  test("they can be chosen, and the next window starts with them before it has asked for them", () => {
+    const { store, storage } = make();
+    store.setPublished(answer([dusk]));
+    expect(store.getState()).toMatchObject({ themes: [], published: [{ id: "dusk", published: true }] });
+    expect(store.getState().settings.darkTheme).toBe("agent");
+    expect(store.update({ darkTheme: "dusk" })).toEqual({ ok: true });
+    const next = make(storage).store;
+    expect(next.getState().shown.darkTheme).toBe("dusk");
+    expect(next.getState().published[0]).toMatchObject({ background: "1-2-3" });
+  });
+
+  test("a set is taken once: a later choice stays, the same theme set again is taken again", () => {
+    const { store, storage } = make();
+    const set = answer([dusk], { theme: "dusk", themeSetAt: 5 });
+    store.setPublished(set);
+    // It has one palette, so it brings its mode.
+    expect(store.getState().settings).toMatchObject({ scheme: "dark", darkTheme: "dusk", lightTheme: "agent" });
+    store.update({ darkTheme: "ocean", scheme: "light" });
+    store.setPublished(set);
+    make(storage).store.setPublished(set);
+    expect(make(storage).store.getState().settings).toMatchObject({ scheme: "light", darkTheme: "ocean" });
+    store.setPublished(answer([dusk], { theme: "dusk", themeSetAt: 6 }));
+    expect(store.getState().settings).toMatchObject({ scheme: "dark", darkTheme: "dusk" });
+    // Cleared: the window keeps what it shows.
+    store.setPublished(answer([dusk], { themeSetAt: 6 }));
+    expect(store.getState().settings.darkTheme).toBe("dusk");
+  });
+
+  test("a mode set with the theme or after it wins over the theme's own, and an older one does not", () => {
+    const together = make().store;
+    together.setPublished(answer([dusk], { theme: "dusk", themeSetAt: 5, appearance: "light", appearanceSetAt: 5 }));
+    expect(together.getState().settings).toMatchObject({ scheme: "light", darkTheme: "dusk" });
+    const older = make().store;
+    older.setPublished(answer([dusk], { theme: "dusk", themeSetAt: 5, appearance: "light", appearanceSetAt: 4 }));
+    expect(older.getState().settings.scheme).toBe("dark");
+    const both = make().store;
+    both.setPublished(answer([pair], { theme: "pair", themeSetAt: 5 }));
+    expect(both.getState().settings).toMatchObject({ scheme: "system", lightTheme: "pair", darkTheme: "pair" });
+    both.setPublished(answer([pair], { theme: "agent", themeSetAt: 6 }));
+    expect(both.getState().settings).toMatchObject({ scheme: "system", lightTheme: "agent", darkTheme: "agent" });
+  });
+
+  test("a set theme that comes later is taken then, and one that goes away comes back as chosen", () => {
+    const { store } = make();
+    const set = { theme: "dusk", themeSetAt: 5 };
+    store.setPublished(answer([], set));
+    expect(store.getState().settings.darkTheme).toBe("agent");
+    store.setPublished(answer([dusk], set));
+    expect(store.getState().settings.darkTheme).toBe("dusk");
+    store.setPublished(answer([], set));
+    expect(store.getState().shown.darkTheme).toBe("agent");
+    store.update({ contrast: 120 });
+    store.setPublished(answer([dusk], set));
+    expect(store.getState()).toMatchObject({ settings: { darkTheme: "dusk", contrast: 120 } });
+  });
+
+  test("a set that could not be saved is taken again by the next window", () => {
+    const { store, storage } = make();
+    const set = answer([dusk], { theme: "dusk", themeSetAt: 5 });
+    storage.fail = true;
+    store.setPublished(set);
+    expect(store.getState().settings.darkTheme).toBe("dusk");
+    // Not over the user's choice in this window.
+    store.update({ darkTheme: "ocean" });
+    store.setPublished(set);
+    expect(store.getState().settings.darkTheme).toBe("ocean");
+    storage.fail = false;
+    const next = make(storage).store;
+    next.setPublished(set);
+    expect(next.getState().settings.darkTheme).toBe("dusk");
+  });
+
+  test("it changes only in its file: an edit or a copy is a theme of the user's own, which wins over the same id", () => {
+    const { store } = make();
+    store.setPublished(answer([dusk]));
+    expect(store.rename("dusk", "Mine").ok).toBe(false);
+    expect(store.remove("dusk").ok).toBe(false);
+    expect(store.saveCss("dusk", "a{color:red}").ok).toBe(false);
+    const copy = store.saveEdit("dusk", "dark", { background: "#000000" }, true);
+    expect(copy).toEqual({ ok: true, id: "dusk-2" });
+    const [mine] = store.getState().themes;
+    expect(mine).not.toHaveProperty("published");
+    expect(mine).not.toHaveProperty("background");
+    expect(store.getState().published[0]!.dark!.background).toBe("#101418");
+    const own = make().store;
+    own.addThemes([{ ...night(), id: "dusk" }]);
+    own.setPublished(answer([dusk]));
+    expect(own.getState().published).toEqual([]);
+    expect(own.addThemes([{ ...night(), id: "dusk" }]).ok).toBe(false);
+  });
+
+  test("what is no theme, or has a built-in's id, is not offered, and the reasons given are kept", () => {
+    const { store } = make();
+    const bad = [
+      file("grove", { appearance: "dark" }),
+      file("system", { appearance: "dark" }),
+      { id: "half", text: "{", background: null },
+      { id: "plain", text: '{"name":"Plain","appearance":"dark","colors":{}}', background: null },
+      file("dim", { appearance: "dim" }),
+    ];
+    store.setPublished({ ...answer(bad), skipped: ["half.json: is not valid JSON."] });
+    expect(store.getState().published).toEqual([]);
+    expect(store.getState().publishedProblems).toEqual(["half.json: is not valid JSON."]);
   });
 });

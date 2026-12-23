@@ -1822,6 +1822,99 @@ fn web_search_allows_another_model_step_before_the_results_arrive() {
     }
 }
 
+#[test]
+fn a_plain_query_returns_the_linked_hits_of_the_providers_own_search() {
+    let home = std::env::temp_dir().join(format!("agent-cli-web-native-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    let hits = json!({"type": "web_search_tool_result", "tool_use_id": "srv", "content": [
+        {"type": "web_search_result", "title": "Pears", "url": "https://example.org/pears"},
+        {"type": "web_search_result", "title": "Quinces", "url": "https://example.org/quinces"},
+    ]});
+    let events = [
+        json!({"type": "message_start", "message": {"id": "msg", "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": hits}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+        json!({"type": "message_stop"}),
+    ];
+    let reply: String = events.iter().map(|event| format!("event: x\ndata: {event}\n\n")).collect();
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &reply)]);
+    let model = Model { provider: "anthropic".into(), id: "claude-web".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[model])).unwrap();
+    assert!(client.load_cached_catalog("claude-web"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "claude-web").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.model = "claude-web".into();
+    agent.search_web("1", &json!({"query": "fruit"}), &mut |_| {}).unwrap();
+    let mut results = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while results.is_empty() {
+        assert!(Instant::now() < deadline, "the search did not end");
+        agent.collect_searches(&mut results, &mut |_| {}).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let text = results[0]["text"].as_str().unwrap();
+    assert!(text.ends_with("Pears — https://example.org/pears\nQuinces — https://example.org/quinces"), "{text}");
+    let (_, _, body) = requests.try_iter().next().unwrap();
+    assert_eq!(body["tools"][0]["name"], "web_search");
+    assert!(body["messages"].to_string().contains("fruit"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn a_fifth_pending_search_is_refused_until_one_is_collected() {
+    if std::env::var("SEARXNG_URL").is_ok() {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agent-cli-web-slots-{}", std::process::id()));
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::write(home.join(".agents/web-search.json"), json!({"searxngUrl": format!("http://{}", server.local_addr().unwrap())}).to_string()).unwrap();
+    let (client, _requests) = crate::api::images::tests::fake_anthropic_client(&home, &[]);
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    agent.web = Arc::new(tools::web::Web::new(&home, home.join("store")));
+    let input = json!({"query": "pears", "provider": "searxng"});
+    let answer = |stream: std::net::TcpStream| {
+        let mut reader = BufReader::new(&stream);
+        while reader.read_line(&mut String::new()).unwrap() > 2 {}
+        let body = r#"{"results":[{"title":"Pear","url":"https://example.org","content":""}]}"#;
+        write!(&stream, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+    };
+    for id in ["1", "2", "3", "4"] {
+        assert!(agent.search_web(id, &input, &mut |_| {}).unwrap().contains("started"));
+    }
+    let mut held: Vec<_> = (0..4).map(|_| server.accept().unwrap().0).collect();
+    let refused = "Four searches are already pending. Continue other work until results arrive.";
+    assert_eq!(agent.search_web("5", &input, &mut |_| {}).unwrap_err(), refused);
+
+    answer(held.remove(0));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !agent.search_ready() {
+        assert!(Instant::now() < deadline, "the answered search did not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A result still waiting to be handed over keeps its slot.
+    assert_eq!(agent.search_web("5", &input, &mut |_| {}).unwrap_err(), refused);
+    let mut results = Vec::new();
+    agent.collect_searches(&mut results, &mut |_| {}).unwrap();
+    assert!(results.len() == 1 && results[0].to_string().contains("https://example.org"), "{results:?}");
+    assert!(agent.search_web("5", &input, &mut |_| {}).unwrap().contains("started"));
+    // The two refused calls ran no search, so they cost none.
+    assert!(agent.searches.status().starts_with("195/200"), "{}", agent.searches.status());
+
+    held.push(server.accept().unwrap().0);
+    held.into_iter().for_each(answer);
+    while !agent.pending_searches.is_empty() {
+        agent.collect_searches(&mut results, &mut |_| {}).unwrap();
+        assert!(Instant::now() < deadline, "the held searches did not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Prompts an agent on `model`, which takes async tools, with `command` in a background Bash call and then `wait`
 /// with `wait_input`; returns the last message of each request, the reply, and the agent.
 fn run_async_bash(name: &str, model: &str, command: &str, wait_input: Value) -> (Vec<Value>, Result<String, String>, Agent) {

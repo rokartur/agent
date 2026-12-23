@@ -110,7 +110,7 @@ impl Automations {
     pub fn open(root: &Path, policy: &ade_core::policy::Policy) -> Automations {
         Automations {
             inner: Arc::new(Inner {
-                engine: Engine::open(root, policy.webhook_tasks != Some(false)),
+                engine: Engine::open(root, (policy.webhook_tasks == Some(false)).then(|| format!("{} turned webhook tasks off.", policy.owner()))),
                 host: OnceLock::new(),
                 listening: Mutex::default(),
                 poked: Mutex::new(false),

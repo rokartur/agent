@@ -182,6 +182,97 @@ mod tests {
     }
 
     #[test]
+    fn a_question_carries_its_timeout_and_the_label_of_its_kind() {
+        let ask = |options: &str| {
+            evaluate(json!({"source":format!(r#"export default T3.workflow("gate",{{version:1,asks:{{ship:"Release"}}}},Effect.fn(function*(){{
+                const answer=yield* T3.ask("ok",{{title:"Go?",choices:["Go"],{options}}});
+                return Option.isNone(answer);
+            }}));"#)}))
+        };
+        for (timeout, expected) in [
+            ("\"2 days\"", json!(172_800_000)),
+            ("\"1.5 seconds\"", json!(1500)),
+            ("250", json!(250)),
+            ("Duration.minutes(5)", json!(300_000)),
+            ("\"Infinity\"", Value::Null),
+            ("undefined", Value::Null),
+        ] {
+            assert_eq!(ask(&format!("timeout:{timeout}")).unwrap()["question"]["timeoutMs"], expected, "{timeout}");
+        }
+        for timeout in ["\"soon\"", "\"5 fortnights\"", "-1", "NaN", "{}"] {
+            let error = ask(&format!("timeout:{timeout}")).unwrap_err();
+            assert!(error.contains("as a duration"), "{timeout}: {error}");
+        }
+        assert_eq!(ask("kind:\"ship\"").unwrap()["question"]["kindLabel"], "Release");
+        assert_eq!(ask("kind:\"other\"").unwrap()["question"]["kindLabel"], "Other");
+    }
+
+    #[test]
+    fn a_step_retries_at_once_or_on_its_schedule_then_fails() {
+        let run = |retry: &str, body: &str, request: Value| {
+            let source = format!(
+                r#"let calls=0;export default T3.workflow("retry",{{version:1}},Effect.fn(function*(){{
+                const value=yield* T3.step("work",{{returns:Schema.Number,retry:{retry}}},Effect.sync(()=>{{calls+=1;{body}}}));
+                return [value,calls];
+            }}));"#
+            );
+            let mut request = request;
+            request["source"] = json!(source);
+            evaluate(request)
+        };
+        let third = "if(calls<3)throw new Error('not yet '+calls);return calls;";
+        assert_eq!(run("{times:2}", third, json!({})).unwrap()["result"], json!([3, 3]));
+        let failed = run("{times:1}", third, json!({})).unwrap();
+        assert!(failed["failure"].as_str().unwrap().contains("not yet 2"));
+        assert!(failed["retry"].is_null() && failed["history"]["work"].is_null());
+        // A schedule leaves the waiting to the engine: one try per pass, counted in what it hands back.
+        let schedule = "{times:2,schedule:Schedule.exponential('2 seconds')}";
+        let first = run(schedule, "throw new Error('down')", json!({})).unwrap();
+        assert_eq!(first["retry"], json!({"tries":{"work":1},"afterMs":2000}));
+        let second = run(schedule, "throw new Error('down')", json!({"tries":first["retry"]["tries"]})).unwrap();
+        assert_eq!(second["retry"], json!({"tries":{"work":2},"afterMs":4000}));
+        let last = run(schedule, "throw new Error('down')", json!({"tries":second["retry"]["tries"]})).unwrap();
+        assert!(last["failure"].as_str().unwrap().contains("down") && last["retry"].is_null());
+        assert_eq!(run(schedule, "return 7", json!({"tries":{"work":2}})).unwrap()["result"][0], 7);
+        assert_eq!(run("{times:1,schedule:Schedule.spaced('1 minute')}", "throw 1", json!({})).unwrap()["retry"]["afterMs"], 60_000);
+        // A value of the wrong shape is the author's mistake, and trying again would not mend it.
+        let wrong = run("{times:3}", "return 'text'", json!({})).unwrap();
+        assert!(wrong["failure"].as_str().unwrap().contains("Invalid workflow data") && wrong["retry"].is_null());
+        for retry in ["{times:-1}", "{times:1.5}", "{}", "{times:1,delay:5}", "{times:1,schedule:5}", "3"] {
+            assert!(run(retry, "return 1", json!({})).unwrap_err().contains("step(\"work\")'s retry"), "{retry}");
+        }
+    }
+
+    #[test]
+    fn what_the_runtime_lacks_is_refused_by_name() {
+        let refused = |options: &str, body: &str, names: &str| {
+            let source = format!(r#"export default T3.workflow("strict",{{version:1{options}}},Effect.fn(function*(){{{body}}}));"#);
+            let state = evaluate(json!({"source":source}));
+            let said = match &state {
+                Ok(state) => state["failure"].as_str().unwrap_or_default().to_string(),
+                Err(error) => error.clone(),
+            };
+            assert!(said.contains(names), "{options} {body}: {state:?}");
+        };
+        for name in ["sleep", "skip", "invoke", "signal", "signalAll", "start", "runs"] {
+            refused("", &format!("const {{ {name} }} = T3;"), &format!("T3.{name} is not available"));
+        }
+        refused("", r#"yield* T3.step.try("a",{returns:Schema.String},Effect.succeed("x"))"#, "T3.step.try is not available");
+        refused("", r#"yield* T3.agent.try("a",{brief:"x"})"#, "T3.agent.try is not available");
+        refused("", r#"yield* T3.step("a",{returns:Schema.Record},Effect.succeed("x"))"#, "Schema.Record is not available");
+        refused("", r#"yield* T3.step("a",{return:Schema.String},Effect.succeed("x"))"#, "does not support return");
+        refused("", r#"yield* T3.ask("a",{title:"x",choices:["y"],expires:"1 day"})"#, "does not support expires");
+        refused("", r#"yield* T3.ask("a",{title:"x",choices:[{value:"y",label:"z"}]})"#, "does not support label");
+        refused("", r#"yield* T3.wait("a",{returns:Schema.String,timeout:"1 day"})"#, "does not support timeout");
+        refused("", r#"yield* T3.agent("a",{brief:"x",issue:"y"})"#, "does not support issue");
+        refused("", r#"yield* T3.within("p",{limit:1,size:2},Effect.succeed(1))"#, "does not support size");
+        refused(",onEnd:()=>{}", "", "does not support onEnd");
+        refused(",resumeAfter:['1 minute']", "", "does not support resumeAfter");
+        refused(",triggers:[T3.daily('09:00',{days:[1]})]", "", "does not support days");
+        refused(",triggers:[T3.webhook('x',{secret:'y'})]", "", "does not support secret");
+    }
+
+    #[test]
     fn release_from_workflows_guide_and_opened_triggers() {
         let source = r#"const { workflow, step, ask, stop, title } = T3;
 

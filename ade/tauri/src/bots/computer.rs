@@ -3,23 +3,22 @@
 //! page, on this computer or on a device host. The user watches both there, and takes them over: from then on the
 //! bot's tools are refused until the user hands them back.
 
-use std::time::Duration;
-
 use ade_core::bots::Bot;
 use serde_json::{Value, json};
 use tauri::AppHandle;
 use tauri::async_runtime::block_on;
 
 use super::state;
+use crate::browser::page::Page;
 use crate::{browser, devices};
 
 const TAKEN: &str = "The user has taken over the browser and the device. End your turn, or do what needs neither; the user hands them back when done.";
 /// The longest page text one read gives.
 const MAX_TEXT: usize = 30_000;
-/// A page has this long to load before a read goes on without it.
-const LOAD: Duration = Duration::from_secs(15);
 /// The world the page's own scripts do not see.
 const WORLD: &str = "ade-bot";
+/// The keys `browser_key` presses.
+const KEYS: [&str; 8] = ["Enter", "Escape", "Tab", "Backspace", "ArrowUp", "ArrowDown", "PageUp", "PageDown"];
 
 /// Lists what can be used on the page and keeps the elements for `POINT`.
 const READ: &str = r#"function () {
@@ -93,18 +92,18 @@ pub fn call(app: &AppHandle, bot: &Bot, tool: &str, input: &Value) -> Result<Val
     if tool.starts_with("device_") {
         return device(app, bot, tool, input);
     }
-    let page = Page { app, id: tab_id(&bot.id) };
+    let page = Page::new(app, tab_id(&bot.id), WORLD);
     if tool == "browser_open" {
         let url = input["url"].as_str().unwrap_or_default().trim().to_string();
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return Err("Give an http or https address.".into());
         }
-        block_on(browser::open_for_bot(app, &page.id, url, profile(&bot.id)))?;
+        block_on(browser::open_for_bot(app, page.id(), url, profile(&bot.id)))?;
         page.settle();
         let seen = page.run(READ, &[])?;
         return Ok(json!({ "url": seen["url"], "title": seen["title"], "message": "Opened. Read it with browser_read." }));
     }
-    if !browser::has_bot_tab(app, &page.id) {
+    if !browser::has_bot_tab(app, page.id()) {
         return Err("No page is open. Open one with browser_open.".into());
     }
     match tool {
@@ -123,13 +122,13 @@ pub fn call(app: &AppHandle, bot: &Bot, tool: &str, input: &Value) -> Result<Val
             Ok(json!({ "image": { "data": shot["data"], "mimeType": "image/png" } }))
         }
         "browser_click" => {
-            let at = page.point(input, false)?;
-            page.click(&at)?;
+            let at = point(&page, input, false)?;
+            page.click(&at, "left", 1)?;
             page.settle();
-            page.after("Clicked.")
+            after(&page, "Clicked.")
         }
         "browser_type" => {
-            let at = page.point(input, true)?;
+            let at = point(&page, input, true)?;
             if at["secret"] == true {
                 return Err("This is a password field. Ask the user to take over the browser and sign in.".into());
             }
@@ -139,107 +138,44 @@ pub fn call(app: &AppHandle, bot: &Bot, tool: &str, input: &Value) -> Result<Val
                 if chosen["options"].is_array() {
                     return Err(format!("The list has no \"{text}\". It has: {}.", chosen["options"]));
                 }
-                return page.after("Chosen.");
+                return after(&page, "Chosen.");
             }
             if at["field"] != true {
                 return Err("This element takes no text.".into());
             }
             if text.is_empty() {
-                page.key("Backspace")?;
+                page.key("Backspace", 0)?;
             } else {
                 page.cdp("Input.insertText", json!({ "text": text }))?;
             }
             if input["submit"] == true {
-                page.key("Enter")?;
+                page.key("Enter", 0)?;
                 page.settle();
             }
-            page.after("Typed.")
+            after(&page, "Typed.")
         }
         "browser_key" => {
-            page.key(input["key"].as_str().unwrap_or_default())?;
+            let key = input["key"].as_str().unwrap_or_default();
+            if !KEYS.contains(&key) {
+                return Err("This key cannot be pressed.".into());
+            }
+            page.key(key, 0)?;
             page.settle();
-            page.after("Pressed.")
+            after(&page, "Pressed.")
         }
         other => Err(format!("No tool {other}.")),
     }
 }
 
-struct Page<'a> {
-    app: &'a AppHandle,
-    id: String,
+fn point(page: &Page, input: &Value, focus: bool) -> Result<Value, String> {
+    let at = page.run(POINT, &[input["element"].clone(), json!(focus)])?;
+    if at["gone"] == true || !at["x"].is_number() { Err("This element is gone. Read the page again.".into()) } else { Ok(at) }
 }
 
-impl Page<'_> {
-    fn cdp(&self, method: &str, params: Value) -> Result<Value, String> {
-        block_on(browser::call_bot_tab(self.app, &self.id, method, params))
-    }
-
-    /// Calls `function` in a world of the page the page's scripts cannot reach.
-    fn run(&self, function: &str, arguments: &[Value]) -> Result<Value, String> {
-        let tree = self.cdp("Page.getFrameTree", json!({}))?;
-        let frame = tree["frameTree"]["frame"]["id"].as_str().ok_or("The page has no frame.")?;
-        let world = self.cdp("Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": WORLD }))?;
-        let context = world["executionContextId"].as_i64().ok_or("The page cannot be read.")?;
-        let arguments: Vec<Value> = arguments.iter().map(|value| json!({ "value": value })).collect();
-        let called = self.cdp("Runtime.callFunctionOn", json!({ "functionDeclaration": function, "executionContextId": context, "arguments": arguments, "returnByValue": true }))?;
-        if called.get("exceptionDetails").is_some() {
-            return Err("The page changed meanwhile. Read it again.".into());
-        }
-        Ok(called["result"]["value"].clone())
-    }
-
-    /// Waits for the page to load, at most `LOAD`.
-    fn settle(&self) {
-        let until = std::time::Instant::now() + LOAD;
-        // A click's navigation starts a moment after it.
-        std::thread::sleep(Duration::from_millis(300));
-        while std::time::Instant::now() < until {
-            if self.run("function () { return document.readyState; }", &[]).is_ok_and(|state| state == "complete") {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
-
-    fn point(&self, input: &Value, focus: bool) -> Result<Value, String> {
-        let at = self.run(POINT, &[input["element"].clone(), json!(focus)])?;
-        if at["gone"] == true || !at["x"].is_number() { Err("This element is gone. Read the page again.".into()) } else { Ok(at) }
-    }
-
-    fn click(&self, at: &Value) -> Result<(), String> {
-        // Both sides count in the page's own pixels, so the user's zoom changes nothing.
-        for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
-            let button = if kind == "mouseMoved" { "none" } else { "left" };
-            self.cdp("Input.dispatchMouseEvent", json!({ "type": kind, "x": at["x"], "y": at["y"], "button": button, "buttons": buttons, "clickCount": u8::from(kind != "mouseMoved") }))?;
-        }
-        Ok(())
-    }
-
-    fn key(&self, key: &str) -> Result<(), String> {
-        let (code, text) = match key {
-            "Enter" => (13, "\r"),
-            "Escape" => (27, ""),
-            "Tab" => (9, ""),
-            "Backspace" => (8, ""),
-            "ArrowUp" => (38, ""),
-            "ArrowDown" => (40, ""),
-            "PageUp" => (33, ""),
-            "PageDown" => (34, ""),
-            _ => return Err("This key cannot be pressed.".into()),
-        };
-        let mut down = json!({ "type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": key, "code": key, "windowsVirtualKeyCode": code });
-        if !text.is_empty() {
-            down["text"] = json!(text);
-        }
-        self.cdp("Input.dispatchKeyEvent", down)?;
-        self.cdp("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": code })).map(drop)
-    }
-
-    /// Where the page is after an action.
-    fn after(&self, message: &str) -> Result<Value, String> {
-        let at = self.run("function () { return { url: location.href, title: document.title }; }", &[]).unwrap_or_default();
-        Ok(json!({ "message": message, "url": at["url"], "title": at["title"] }))
-    }
+/// Where the page is after an action.
+fn after(page: &Page, message: &str) -> Result<Value, String> {
+    let at = page.run("function () { return { url: location.href, title: document.title }; }", &[]).unwrap_or_default();
+    Ok(json!({ "message": message, "url": at["url"], "title": at["title"] }))
 }
 
 fn device(app: &AppHandle, bot: &Bot, tool: &str, input: &Value) -> Result<Value, String> {

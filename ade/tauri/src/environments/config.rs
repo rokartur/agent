@@ -190,12 +190,21 @@ pub struct Facts {
     /// `agent --version` there, empty when agent is not installed.
     #[serde(default)]
     pub agent: String,
+    /// The version `agent update` would install there: empty when agent has the newest, None when it could not say.
+    #[serde(default)]
+    pub latest: Option<String>,
+    /// Why agent there named no version: a build from source, or GitHub refused it. None when it answered.
+    #[serde(default)]
+    pub update_problem: Option<String>,
     /// `agent service status` there, its first line.
     #[serde(default)]
     pub service: String,
     /// The host's Tailscale machine name, empty when Tailscale is not running there.
     #[serde(default)]
     pub tailscale: String,
+    /// agent has no release for its system.
+    #[serde(default)]
+    pub unsupported: bool,
     /// Unix milliseconds.
     #[serde(default)]
     pub checked: u64,

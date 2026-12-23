@@ -1,4 +1,5 @@
 import { QuotaLimits } from "./usage-quota";
+import { ChatGptPlan } from "./chatgpt-plan";
 import { useDetailsSource, useThreadLimits } from "./thread-details-source";
 import { cardLimit } from "./thread-usage-model";
 import { DetailsSection, LimitGroup } from "./thread-usage-rows";
@@ -14,6 +15,12 @@ export function ThreadLimits({ session, openUsage }: { session: string; openUsag
   const data = useThreadLimits(session);
   const model = useDetailsSource(session)?.provider;
   if (!data) return null;
+  if (data.chatgpt)
+    return (
+      <DetailsSection label="Usage limits">
+        <ChatGptPlan />
+      </DetailsSection>
+    );
   const provider = (data.agent_cli && model) || limitProvider(data.agent);
   const limits = (data.limits?.windows ?? []).map(cardLimit);
   return (

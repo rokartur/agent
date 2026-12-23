@@ -50,6 +50,13 @@ pub(super) fn layout(bytes: &[u8]) -> Option<Layout> {
     None
 }
 
+/// The samples of a 16-bit mono WAV at `RATE`, -1 to 1; None for any other sound.
+pub(super) fn samples(wav: &[u8]) -> Option<Vec<f32>> {
+    let layout = layout(wav).filter(|layout| layout.byte_rate == RATE * 2)?;
+    let (pairs, _half) = wav[layout.data..].as_chunks::<2>();
+    Some(pairs.iter().map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0).collect())
+}
+
 /// How long a WAV plays, in seconds; 0 for anything that is not one. From the file's length, not the size its header
 /// names, which a recorder writes last.
 pub(super) fn seconds(wav: &[u8]) -> f32 {
@@ -92,6 +99,13 @@ pub(super) fn tone(seconds: f32) -> Vec<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recording_gives_its_samples_and_another_sound_none() {
+        assert_eq!(samples(&wav(&[0, i16::MIN, 16384], RATE)), Some(vec![0.0, -1.0, 0.5]));
+        assert_eq!(samples(&wav(&[0], 48_000)), None);
+        assert_eq!(samples(b"not a recording"), None);
+    }
 
     #[test]
     fn silence_is_zero_and_a_loud_signal_fills_the_meter() {

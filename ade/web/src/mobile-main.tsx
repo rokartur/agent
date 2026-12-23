@@ -23,6 +23,7 @@ installPolyfills();
 const code = takePairingCode(location, history);
 
 addEventListener("online", () => transport.wake());
+addEventListener("offline", () => transport.lost());
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") transport.wake();
 });

@@ -1,0 +1,5 @@
+[env]
+# ggml would otherwise use every instruction of the computer that builds the app, and an older one would then crash.
+# Without it an x86 build needs AVX2, FMA, F16C and BMI2, which speech/transcriber.rs looks for first.
+# On Windows it takes the static C++ runtime of CEF's wrapper: one program cannot link both. Other systems ignore it.
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"

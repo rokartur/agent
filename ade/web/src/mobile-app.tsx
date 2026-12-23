@@ -31,6 +31,7 @@ import type { IconName } from "../icons";
 import { searchSessions, sidebar, type Row } from "./ipc";
 import { MemoryEditor } from "./memory-editor";
 import { readAloud } from "./read-aloud";
+import { undoLatestFiling } from "./mobile-filing";
 import { HomeScreen, NewSession, STATUS_LABELS, homeView, rowsOf, useHomeView } from "./mobile-home";
 import { installKeyCommands, installReturnKey, createKeyboardWatch, isApple, shortcutLabel } from "./mobile-keys";
 import { PairScreen } from "./mobile-pair";
@@ -42,6 +43,7 @@ import {
   connectionLabel,
   onPairingRequest,
   useConnection,
+  useFilings,
   useKnown,
   useOutbox,
   useRuntime,
@@ -123,6 +125,11 @@ function App() {
 function useLiveQueries() {
   const client = useQueryClient();
   const { transport } = useRuntime();
+  // A filing that went, or another tab's: the list shows the computer's answer.
+  const filings = useFilings(useKnown()?.host.id)
+    .map((filing) => `${filing.session} ${filing.section} ${filing.archived}`)
+    .join("\n");
+  useEffect(() => void client.invalidateQueries({ queryKey: ["sidebar"] }), [client, filings]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stops = [
@@ -289,6 +296,11 @@ function Shell() {
               }),
             );
             return true;
+          case "undo": {
+            // A text field keeps its own undo.
+            const field = document.activeElement?.closest("input, textarea, select, [contenteditable]");
+            return !field && undoLatestFiling();
+          }
           case "cycleHost": {
             const next = computerOrigin(prefs.getState().nextComputer, location.origin);
             if (next) {

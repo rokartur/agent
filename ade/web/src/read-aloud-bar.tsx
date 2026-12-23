@@ -12,7 +12,14 @@ import {
   IconX,
 } from "./media-icons";
 import { savePrefs, useMediaPrefs } from "./media-prefs";
-import { READ_ALOUD_SPEEDS, readAloud, useReadAloudState, wordAt, type ReadAloudState } from "./read-aloud";
+import {
+  READ_ALOUD_SPEEDS,
+  readAloud,
+  useCanReadAloud,
+  useReadAloudState,
+  wordAt,
+  type ReadAloudState,
+} from "./read-aloud";
 
 const iconButton =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground";
@@ -74,7 +81,7 @@ export function ReadAloudButton({ id, text, className }: { id: string; text: str
   const reader = readAloud();
   const state = useReadAloudState();
   const [note, setNote] = useState("");
-  if (!reader.available) return null;
+  if (!useCanReadAloud()) return null;
   return (
     <ReadAloudButtonFace
       state={state}
@@ -136,8 +143,8 @@ export function ReadAloudBarFace({
           {paused ? <IconPlayerPlayFilled className="size-4" /> : <IconPlayerPauseFilled className="size-4" />}
         </button>
       )}
-      <span role={failed ? "alert" : "status"} className={cn("shrink-0", failed && "text-foreground")}>
-        {STATUS[state.status]}
+      <span role={failed ? "alert" : "status"} className={cn(failed ? "min-w-0 text-foreground" : "shrink-0")}>
+        {(failed && t(state.error)) || STATUS[state.status]}
       </span>
       {/* The word being spoken: a caption for the eye, the voice already says it. */}
       <span aria-hidden className="min-w-0 flex-1 truncate text-foreground">

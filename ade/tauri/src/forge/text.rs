@@ -10,7 +10,6 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
-const POLICY: &str = "Text generators are disabled by managed provider settings.";
 const INVALID: &str = "Choose a configured text generator.";
 const KEY: &str = "The API key is unavailable. Re-enter it or add a secret reference.";
 const INVALID_URL: &str = "Use HTTPS or a loopback HTTP address, without credentials, query or fragment.";
@@ -45,7 +44,7 @@ fn restricted(store: &Store) -> bool {
 }
 fn read(store: &Store) -> Result<Config, String> {
     if restricted(store) {
-        return Err(POLICY.into());
+        return Err(store.policy.manages("text generators"));
     }
     let v = store.layers("").user["textGenerators"].clone();
     if v.is_null() {

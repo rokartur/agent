@@ -1,3 +1,4 @@
+import { ManagedBy } from "./managed-policy";
 import { SecretSource } from "./secret-provider";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
@@ -237,7 +238,7 @@ export function TextGenerators() {
       <summary className="cursor-pointer font-medium">Text generators</summary>
       {readError && <p role="alert">{String(readError)}</p>}
       {data?.locked ? (
-        <p>Text generators are disabled by managed provider settings.</p>
+        <ManagedBy />
       ) : (
         data && (
           <>

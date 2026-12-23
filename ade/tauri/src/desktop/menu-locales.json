@@ -41,7 +41,8 @@
     "Minimize": "Minimieren",
     "Zoom": "Zoomen",
     "Bring All to Front": "Alle nach vorne bringen",
-    "Help": "Hilfe"
+    "Help": "Hilfe",
+    "Open session": "Sitzung öffnen"
   },
   "es": {
     "About {app}": "Acerca de {app}",
@@ -85,7 +86,8 @@
     "Minimize": "Minimizar",
     "Zoom": "Zoom",
     "Bring All to Front": "Traer todo al frente",
-    "Help": "Ayuda"
+    "Help": "Ayuda",
+    "Open session": "Abrir sesión"
   },
   "fr": {
     "About {app}": "À propos de {app}",
@@ -129,7 +131,8 @@
     "Minimize": "Réduire",
     "Zoom": "Zoom",
     "Bring All to Front": "Tout ramener au premier plan",
-    "Help": "Aide"
+    "Help": "Aide",
+    "Open session": "Ouvrir la session"
   },
   "ja": {
     "About {app}": "{app} について",
@@ -173,7 +176,8 @@
     "Minimize": "しまう",
     "Zoom": "拡大/縮小",
     "Bring All to Front": "すべてを手前に移動",
-    "Help": "ヘルプ"
+    "Help": "ヘルプ",
+    "Open session": "セッションを開く"
   },
   "ko": {
     "About {app}": "{app} 정보",
@@ -217,7 +221,8 @@
     "Minimize": "최소화",
     "Zoom": "확대/축소",
     "Bring All to Front": "모두 앞으로 가져오기",
-    "Help": "도움말"
+    "Help": "도움말",
+    "Open session": "세션 열기"
   },
   "pl": {
     "About {app}": "O aplikacji {app}",
@@ -261,7 +266,8 @@
     "Minimize": "Minimalizuj",
     "Zoom": "Powiększanie",
     "Bring All to Front": "Umieść wszystkie na wierzchu",
-    "Help": "Pomoc"
+    "Help": "Pomoc",
+    "Open session": "Otwórz sesję"
   },
   "pt-BR": {
     "About {app}": "Sobre o {app}",
@@ -305,7 +311,8 @@
     "Minimize": "Minimizar",
     "Zoom": "Zoom",
     "Bring All to Front": "Trazer tudo para a frente",
-    "Help": "Ajuda"
+    "Help": "Ajuda",
+    "Open session": "Abrir sessão"
   },
   "ru": {
     "About {app}": "О приложении {app}",
@@ -349,7 +356,8 @@
     "Minimize": "Свернуть",
     "Zoom": "Масштаб",
     "Bring All to Front": "Все окна на передний план",
-    "Help": "Справка"
+    "Help": "Справка",
+    "Open session": "Открыть сеанс"
   },
   "sv": {
     "About {app}": "Om {app}",
@@ -393,7 +401,8 @@
     "Minimize": "Minimera",
     "Zoom": "Zooma",
     "Bring All to Front": "Lägg alla överst",
-    "Help": "Hjälp"
+    "Help": "Hjälp",
+    "Open session": "Öppna session"
   },
   "zh": {
     "About {app}": "关于 {app}",
@@ -437,6 +446,7 @@
     "Minimize": "最小化",
     "Zoom": "缩放",
     "Bring All to Front": "前置全部窗口",
-    "Help": "帮助"
+    "Help": "帮助",
+    "Open session": "打开会话"
   }
 }

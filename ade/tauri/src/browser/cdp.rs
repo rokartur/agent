@@ -10,7 +10,7 @@ use tauri::Webview;
 use tauri_runtime_cef::{WebviewCefExt, allocate_devtools_message_id};
 
 /// How long a request may take before the tab stops waiting.
-const TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 
 type Reply = async_channel::Sender<Result<Value, String>>;
 
@@ -22,6 +22,10 @@ pub struct Cdp {
 impl Cdp {
     /// Sends `method` to the tab's page and waits for its result.
     pub async fn call(&self, webview: &Webview, method: &str, params: Value) -> Result<Value, String> {
+        self.call_within(webview, method, params, TIMEOUT).await
+    }
+
+    pub async fn call_within(&self, webview: &Webview, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
         let id = allocate_devtools_message_id().map_err(|error| error.to_string())?;
         let (reply, answer) = async_channel::bounded(1);
         self.pending.lock().unwrap().insert(id, reply.clone());
@@ -32,12 +36,19 @@ impl Cdp {
         }
         // No timer in this crate's runtime: a sleeping thread answers for a page that never does.
         let _ = std::thread::Builder::new().name("ade-browser-timeout".into()).spawn(move || {
-            std::thread::sleep(TIMEOUT);
+            std::thread::sleep(limit);
             let _ = reply.try_send(Err("The page did not answer in time.".into()));
         });
         let result = answer.recv().await.unwrap_or_else(|_| Err("The tab closed.".into()));
         self.pending.lock().unwrap().remove(&id);
         result
+    }
+
+    /// Ends every request under way with `error`: the page answers none of them for now.
+    pub fn interrupt(&self, error: &str) {
+        for (_, reply) in self.pending.lock().unwrap().drain() {
+            let _ = reply.try_send(Err(error.into()));
+        }
     }
 
     /// Hands a result to the request that asked for it. Runs on CEF's UI thread, so it only passes the result on.
@@ -79,6 +90,12 @@ mod tests {
         cdp.resolve(7, true, br#"{"data":"x"}"#);
         assert_eq!(answer.try_recv().unwrap().unwrap()["data"], "x");
         assert!(cdp.pending.lock().unwrap().is_empty());
+        let (reply, answer) = async_channel::bounded(1);
+        cdp.pending.lock().unwrap().insert(9, reply);
+        cdp.interrupt("A dialog is open.");
+        assert_eq!(answer.try_recv().unwrap(), Err("A dialog is open.".to_string()));
+        cdp.resolve(9, true, b"{}");
+        assert!(answer.try_recv().is_err(), "a late result reaches nobody");
         assert_eq!(super::answer(false, br#"{"code":-32000,"message":"No node"}"#), Err("No node".to_string()));
         assert_eq!(super::answer(false, b"not json"), Err("The page refused the request.".to_string()));
     }

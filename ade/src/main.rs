@@ -2611,7 +2611,7 @@ fn main() {
     }
     #[cfg(windows)]
     if let Some(app) = update::bundle().filter(|_| bench.is_none())
-        && let Err(error) = link::register(&app.join("ade.exe"))
+        && let Err(error) = link::register(&app.join("ade.exe"), &[])
     {
         eprintln!("ade: {error}");
     }

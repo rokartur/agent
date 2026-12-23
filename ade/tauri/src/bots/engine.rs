@@ -255,7 +255,7 @@ pub fn notify(app: &AppHandle, bot: &Bot, needed: bool, session: &str, text: &st
         Notify::Needed => needed,
         Notify::None => false,
     };
-    if wanted && !app.webview_windows().values().any(|window| window.is_focused().unwrap_or(false)) {
+    if wanted && !crate::os::in_front(app) {
         let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect();
         crate::os::notify_bot(app, session, &bot.name, &text).unwrap_or_else(|error| report(&error));
     }

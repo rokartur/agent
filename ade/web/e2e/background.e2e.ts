@@ -387,6 +387,50 @@ test("continue after restarts: only the turn a quit cut off is resumed, once, an
   await app.quit();
 });
 
+test("a quit during a running turn leaves it cut off: the next start resumes it, or says that the app closed (OPS-05, OPS-17)", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [meta(home, "t", 1, { working: false })]);
+  seedSession(home, "t", records([user("first"), START, { type: "agent_text", text: "done" }, end("end_turn")]));
+  const events = () => readSession(home, "t").map((record) => (record.event as { type: string }).type);
+  const quitDuringTurn = async () => {
+    const app = await launch(home, FAST);
+    const thread = app.page.getByTestId("chat");
+    const composer = thread.getByRole("textbox", { name: "Message" });
+    // The fake agent holds this prompt, and dies on the quit's SIGTERM while the app still shuts down.
+    await composer.fill("hold");
+    await composer.press("Enter");
+    await expect(thread.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect.poll(() => working(home, "t")).toBe(true);
+    await app.quit();
+    // The agent's end is the quit's doing: no error and no end of the turn.
+    expect(events().slice(events().lastIndexOf("turn_start"))).not.toContain("turn_end");
+    expect(events()).not.toContain("error");
+    expect(working(home, "t")).toBe(true);
+  };
+
+  await quitDuringTurn();
+  let app = await launch(home, FAST);
+  await expect.poll(() => working(home, "t")).toBe(false);
+  expect(prompts(home, "t")).toEqual(["first", "hold"]);
+  const thread = app.page.getByTestId("chat");
+  await thread.getByRole("textbox", { name: "Message" }).fill("more");
+  await thread.getByRole("textbox", { name: "Message" }).press("Enter");
+  await expect(thread).toContainText("Interrupted: the app closed during this turn");
+  await expect
+    .poll(() => readSession(home, "t").at(-1)?.event)
+    .toMatchObject({ type: "turn_end", stop_reason: "end_turn" });
+  await app.quit();
+
+  writeSettings(home, { ...saved(home), resume_on_start: true });
+  await quitDuringTurn();
+  app = await launch(home, FAST);
+  await expect.poll(() => prompts(home, "t")).toEqual(["first", "hold", "more", "hold", RESUME]);
+  await expect.poll(() => working(home, "t")).toBe(false);
+  await app.quit();
+});
+
 test("continue after restarts is off until the user turns it on: a start resumes nothing and the switch is for the next one (OPS-05)", async ({
   launch,
 }) => {

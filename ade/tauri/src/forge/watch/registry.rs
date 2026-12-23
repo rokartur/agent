@@ -23,6 +23,7 @@ struct Entry {
     live: Arc<AtomicBool>,
     poke: Sender<Signal>,
     shown: Arc<Mutex<Shown>>,
+    repo: String,
 }
 
 impl Entry {
@@ -69,8 +70,17 @@ fn state(key: &Key, shown: &Shown) -> ForgeWatchState {
 /// watch and is returned as it is. Nothing starts when the record cannot be saved, the thread cannot run or the
 /// store already watches `LIMIT` pull requests.
 pub fn start(spec: Spec, backend: Arc<dyn Backend>) -> Result<ForgeWatchState, String> {
+    start_unless(spec, backend, &|| None)
+}
+
+/// `start`, unless `refused` says why not. It is asked inside the lock every stop takes, so a Stop that comes first
+/// refuses the watch and one that comes later finds it.
+pub fn start_unless(spec: Spec, backend: Arc<dyn Backend>, refused: &dyn Fn() -> Option<String>) -> Result<ForgeWatchState, String> {
     let key = spec.key.clone();
     let mut watching = registry();
+    if let Some(why) = refused() {
+        return Err(why);
+    }
     if let Some(entry) = watching.get(&key) {
         let shown = entry.shown.lock().unwrap_or_else(PoisonError::into_inner);
         if !shown.ending {
@@ -99,7 +109,7 @@ pub fn start(spec: Spec, backend: Arc<dyn Backend>) -> Result<ForgeWatchState, S
         return Err(format!("Agent could not start the watch: {error}. Nothing was started."));
     }
     // An earlier watch of the same pull request that only had its last word left is replaced by this one.
-    if let Some(old) = watching.insert(key.clone(), Entry { live, poke, shown }) {
+    if let Some(old) = watching.insert(key.clone(), Entry { live, poke, shown, repo: spec.repo.clone() }) {
         old.end();
     }
     Ok(ForgeWatchState { session: key.session, number: key.number, watching: true, status: "Watching.".to_string() })
@@ -131,13 +141,18 @@ pub fn stop(root: &Path, session: &str, number: u64) -> Result<bool, String> {
 }
 
 /// Stops every watch of `session`: it was stopped, settled, archived or deleted. The ones a restart never brought back
-/// go too.
-pub fn stop_session(root: &Path, session: &str) {
+/// go too. The pull requests it was watching: each number with its `host/owner/name`.
+pub fn stop_session(root: &Path, session: &str) -> Vec<(u64, String)> {
     let mut watching = registry();
     let keys: Vec<Key> = watching.keys().filter(|key| key.root == root && key.session == session).cloned().collect();
+    let mut ended = BTreeMap::new();
     for key in &keys {
         if let Some(entry) = watching.remove(key) {
             entry.end();
+            // One that only had its last word left was over already.
+            if !entry.shown.lock().unwrap_or_else(PoisonError::into_inner).ending {
+                ended.insert(key.number, entry.repo);
+            }
         }
     }
     match disk::remove_session(root, session) {
@@ -160,6 +175,7 @@ pub fn stop_session(root: &Path, session: &str) {
             }
         }
     }
+    ended.into_iter().collect()
 }
 
 /// The watches of the store at `root` that run, for the page.

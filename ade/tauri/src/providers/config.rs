@@ -64,6 +64,17 @@ pub(super) fn validate_variable(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses to change provider `id` where the policy holds its settings, or while it is off.
+pub(super) fn changeable(store: &Store, id: &str, name: &str) -> Result<(), String> {
+    if !store.policy.allows_driver(id) || store.locked(&["providers"]) || store.locked(&["agents"]) {
+        return Err(store.policy.manages(name));
+    }
+    if read(store).disabled.iter().any(|off| off == id) {
+        return Err(format!("Turn {name} on first."));
+    }
+    Ok(())
+}
+
 /// The `providers` settings in effect: `policy.json`'s when it sets the key, else `settings.json`'s. Each part that
 /// does not read keeps its default, as an unknown key would, so one broken part does not drop the others.
 pub(super) fn read(store: &Store) -> Config {

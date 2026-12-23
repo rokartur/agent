@@ -128,6 +128,12 @@ mod tests {
         fn private(&self, _: &str) -> bool {
             true
         }
+        fn working(&self, _: &str) -> bool {
+            unreachable!()
+        }
+        fn modes(&self, _: &str) -> (String, Option<ade_core::event::ConfigOption>) {
+            (String::new(), None)
+        }
         fn project(&self, _: &str) -> bool {
             false
         }

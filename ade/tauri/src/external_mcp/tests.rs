@@ -22,7 +22,7 @@ use super::access::{Access, Answer, AppTool, Request, Source, Step};
 use super::routes;
 use super::state::{Disk, Options, Shared};
 use super::webhooks::{Posted, Transport, Unreached};
-use crate::client_access::{Client, End, Reply, Response, Scope};
+use crate::client_access::{Client, End, OUTSIDE, Reply, Response, Scope};
 
 pub const NOW: u64 = 1_800_000_000_000;
 pub const LOCAL: &str = "http://127.0.0.1:41234";
@@ -46,12 +46,19 @@ const TABLE: &[(&str, Scope)] = &[
     ("answer", Scope::Operate),
     ("session_action", Scope::Operate),
     ("set_option", Scope::Operate),
+    ("switch_agent", Scope::Operate),
+    ("warm_session", Scope::Operate),
     ("rename_session", Scope::Operate),
     ("file_sessions", Scope::Operate),
     ("set_unread", Scope::Operate),
     ("usage_limits", Scope::Diagnostics),
     ("session_files", Scope::Files),
 ];
+
+/// The scope the gate asks for `method`: of the table above, or of what it adds for outside apps.
+fn scope_of(method: &str) -> Option<Scope> {
+    TABLE.iter().find(|(name, _)| *name == method).map(|(_, scope)| *scope).or_else(|| OUTSIDE.iter().find(|row| row.name == method).map(|row| row.scope))
+}
 
 type Canned = Box<dyn FnMut(&Value) -> Result<Reply, Response> + Send>;
 
@@ -125,6 +132,13 @@ impl Fake {
         self.redeem(&code, "cli").unwrap().1
     }
 
+    /// A client the owner gave full access: its token.
+    pub fn paired_full(&self) -> String {
+        let token = self.paired(OPERATE);
+        self.world.lock().unwrap().clients.iter_mut().filter(|(known, _, _)| *known == token).for_each(|(_, client, _)| client.max_mode = "full-access".into());
+        token
+    }
+
     pub fn advance(&self, ms: u64) {
         self.clock.fetch_add(ms, Ordering::SeqCst);
     }
@@ -152,6 +166,11 @@ impl Fake {
 
     pub fn answers(&self, method: &str, value: Value) {
         self.can(method, move |_| Ok(Reply::Json(value.clone())));
+    }
+
+    /// `method` answers as the gate would by itself again.
+    pub fn forget(&self, method: &str) {
+        self.world.lock().unwrap().canned.remove(method);
     }
 
     /// The table gains `method`, as a later version of client access may. It asks for the permission to operate.
@@ -259,14 +278,14 @@ impl Access for Fake {
 
     fn offers(&self, method: &str) -> bool {
         let world = self.world.lock().unwrap();
-        !world.withheld.contains(method) && (TABLE.iter().any(|(name, _)| *name == method) || world.extra.contains_key(method))
+        !world.withheld.contains(method) && (scope_of(method).is_some() || world.extra.contains_key(method))
     }
 
     fn call(&self, client: &Client, method: &str, params: Value) -> Result<Reply, Response> {
         let mut world = self.world.lock().unwrap();
-        let scope = match TABLE.iter().find(|(name, _)| *name == method) {
+        let scope = match scope_of(method) {
             Some(_) if world.withheld.contains(method) => return Err(Response::error(403, "kind", "This computer does not let an outside app do that.")),
-            Some((_, scope)) => *scope,
+            Some(scope) => scope,
             None => match world.extra.get(method) {
                 Some(_) if world.withheld.contains(method) => return Err(Response::error(403, "kind", "This computer does not let an outside app do that.")),
                 Some(scope) => *scope,
@@ -298,10 +317,26 @@ impl Access for Fake {
         {
             return Ok(Reply::Json(Value::Null));
         }
+        // What it remembers of a name, also after Agent restarted.
+        if method == "prompt_status" && !world.canned.contains_key(method) {
+            let key = (client.id.clone(), params["key"].as_str().unwrap_or_default().to_string());
+            let state = if world.prompts.contains(&key) {
+                "sent"
+            } else if world.starts.contains_key(&key) {
+                "started"
+            } else {
+                "unknown"
+            };
+            return Ok(Reply::Json(json!({"key": key.1, "session": world.starts.get(&key), "state": state})));
+        }
         match world.canned.get_mut(method) {
             Some(reply) => reply(&params),
             None => Ok(Reply::Json(Value::Null)),
         }
+    }
+
+    fn full(&self, client: &Client) -> bool {
+        client.max_mode == "full-access"
     }
 
     fn milestones(&self, client: &Client) -> Result<Box<dyn Source>, Response> {

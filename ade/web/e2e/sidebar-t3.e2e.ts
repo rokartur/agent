@@ -46,6 +46,93 @@ test("Settle files a thread under the Settled shelf and Undo brings it back (BAR
   await app.quit();
 });
 
+test("Mod+Z takes back a settle, an archive and an unpin for five seconds, then leaves the key alone (BAR-33)", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [
+    session(home, "a", 4),
+    session(home, "b", 3),
+    session(home, "c", 2),
+    session(home, "p", 1, { section: "pinned" }),
+  ]);
+  const app = await launch(home);
+  const { page } = app;
+  const row = (id: string) => page.locator(`[data-session="${id}"]`);
+  const notice = page.locator(".sb-undo");
+  const field = page.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
+  await expect(row("a")).toBeVisible();
+  const record = (id: string) =>
+    readIndex(home)
+      .filter((each) => each.id === id)
+      .at(-1);
+
+  // Settled with the composer in focus and a text in it: the fresh notice has the key, and the text stays.
+  await field.fill("kept words");
+  await row("b").hover();
+  await row("b").getByRole("button", { name: "Settle thread" }).click();
+  await expect(notice).toContainText("Settled,");
+  await field.focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row("b")).toHaveAttribute("data-section", "active");
+  await expect(notice).toHaveCount(0);
+  await expect(field).toHaveValue("kept words");
+  expect((record("b")?.sidebar as Record<string, unknown> | undefined)?.settledAt ?? null).toBeNull();
+
+  // Typed since the notice: the key is the text's own undo, and the thread stays settled.
+  await row("b").hover();
+  await row("b").getByRole("button", { name: "Settle thread" }).click();
+  await expect(notice).toContainText("Settled,");
+  await field.focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await expect(field).toHaveValue("kept words!");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(field).not.toHaveValue("kept words!");
+  await expect(notice).toBeVisible();
+  // Out of the field it undoes the thread again.
+  await row("c").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row("b")).toHaveAttribute("data-section", "active");
+
+  await row("c").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await expect(notice).toContainText("Archived,");
+  await expect(row("c")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row("c")).toBeVisible();
+  expect(record("c")?.archived ?? false).toBe(false);
+
+  await row("p").getByRole("button", { name: "Unpin thread" }).click();
+  await expect(row("p")).toHaveAttribute("data-section", "active");
+  await expect(notice).toContainText("Unpinned,");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(row("p")).toHaveAttribute("data-section", "pinned");
+
+  // The notice lasts five seconds; after them the key does nothing to the list.
+  await row("p").getByRole("button", { name: "Unpin thread" }).click();
+  await expect(notice).toBeVisible();
+  const shown = Date.now();
+  await expect(notice).toHaveCount(0, { timeout: 8_000 });
+  const lasted = Date.now() - shown;
+  expect(lasted, `the notice stood ${lasted} ms`).toBeGreaterThan(4_000);
+  expect(lasted, `the notice stood ${lasted} ms`).toBeLessThan(6_500);
+  await row("c").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.waitForTimeout(500);
+  await expect(row("p")).toHaveAttribute("data-section", "active");
+
+  // A device filed the thread again before the undo: the newer change stays, and the sidebar says so.
+  await row("a").hover();
+  await row("a").getByRole("button", { name: "Settle thread" }).click();
+  await expect(notice).toContainText("Settled,");
+  await invoke(page, "file_sessions", { ids: ["a"], section: "pinned", archived: false });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByText("The session changed since. Nothing was undone.")).toBeVisible();
+  await expect(row("a")).toHaveAttribute("data-section", "pinned");
+  await app.quit();
+});
+
 test("the clock snoozes a thread into the Snoozed shelf and Wake returns it (BAR-37, BAR-39)", async ({ launch }) => {
   const { app, row } = await threeThreads(launch);
   await row("b").hover();

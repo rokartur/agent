@@ -134,7 +134,7 @@ pub fn provider_grok_key(store: State<Mutex<Store>>, sessions: State<crate::ipc:
     check(&store, &account)?;
     if let Some(text) = value {
         if store.locked(&["providers"]) || store.locked(&["agents"]) {
-            return Err("This provider is managed.".into());
+            return Err(store.policy.manages("this provider"));
         }
         if !text.is_empty() && (config::reference(&text).is_none() || text.chars().any(char::is_control) || text.len() > 512) {
             return Err("Use a Keychain or 1Password reference. Do not paste the key.".into());

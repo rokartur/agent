@@ -27,12 +27,12 @@ export async function otherAddress(): Promise<string | null> {
   return found;
 }
 
-/** Listens on loopback at `from` and passes each connection to 127.0.0.1:`to` from `source`. */
-export function relay(from: number, to: number, source: string) {
+/** Listens on loopback at `from` and passes each connection to `host`:`to` from `source`. */
+export function relay(from: number, to: number, source: string, target = "127.0.0.1") {
   const servers: Server[] = [];
   for (const host of ["127.0.0.1", "::1"]) {
     const server = createServer((inbound) => {
-      const outbound = connect({ host: "127.0.0.1", port: to, localAddress: source });
+      const outbound = connect({ host: target, port: to, localAddress: source });
       const end = () => {
         inbound.destroy();
         outbound.destroy();

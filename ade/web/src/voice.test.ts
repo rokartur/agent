@@ -500,6 +500,9 @@ describe("a start asked for by a command: the composer's /voice (CMD-20, VO-06)"
     expect(unavailableReason(engines, "auto")).toBe("Recording needs ffmpeg. Install it: brew install ffmpeg");
     expect(unavailableReason(engines, "apple")).toBe("Allow Speech Recognition for Agent in System Settings.");
     expect(unavailableReason(engines, "cloud")).toBe("Recording needs ffmpeg. Install it: brew install ffmpeg");
+    const away = [...engines, { id: "openai", kind: "cloud" as const, reason: "Add your OpenAI API key." }];
+    expect(unavailableReason(away, "auto")).toBe("Recording needs ffmpeg. Install it: brew install ffmpeg");
+    expect(unavailableReason(away, "openai")).toBe("Add your OpenAI API key.");
     const half = [
       { id: "apple", reason: "Allow Speech Recognition." },
       { id: "whisper", reason: null },
@@ -528,6 +531,8 @@ describe("VOX-07: voice cleanup", () => {
     expect(words("apple", false)).toBe("Uh, type script");
     expect(words("apple", true)).toBe("Uh, TypeScript");
     expect(words("whisper", false)).toBe("TypeScript");
+    expect(words("environment:studio", false)).toBe("TypeScript");
+    expect(words("openrouter", false)).toBe("TypeScript");
     expect(words("other", true)).toBe("Uh, type script");
   });
   test("removes standalone hesitations but keeps the correction cue and meaningful syllables", () => {

@@ -67,7 +67,7 @@ fn execute(args: &[&str]) -> Result<String, String> {
     match args {
         ["check", file] => Ok(format!("Valid policy. SHA-256 {}", hex(&sha256(check(file)?.as_bytes())))),
         ["show"] => match policy::installed()? {
-            None => Ok(format!("No managed policy. File location: {}", policy::PATH)),
+            None => Ok(format!("No managed policy. File location: {}", policy::file().display())),
             Some((source, doc)) => {
                 let fingerprint = hex(&sha256(doc.to_string().as_bytes()));
                 let policy = policy::parse(doc)?;

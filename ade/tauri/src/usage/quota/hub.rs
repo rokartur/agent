@@ -261,7 +261,7 @@ pub async fn usage_hub(store: State<'_, Mutex<Store>>, request: Value) -> Result
     let source = {
         let store = store.lock().unwrap();
         if ["usage", "usageLimitSources", "providers"].iter().any(|key| store.locked(&[key])) {
-            return Err("Usage hubs are managed on this device.".into());
+            return Err(store.policy.manages("usage hubs"));
         }
         let mut list = hubs(&store.root)?;
         if action == "list" {

@@ -2,7 +2,15 @@
 // stashed draft stay in memory, because the app reads an attachment back only while it is in a session's draft.
 // A draft of a private session, and a side question, are kept in memory only: nothing of them is written anywhere.
 import { useSyncExternalStore } from "react";
-import { parseStash, serializeStash, stashAdd, stashRemove, type StashEntry, type StashedFile } from "./composer-stash";
+import {
+  boundToHost,
+  parseStash,
+  serializeStash,
+  stashAdd,
+  stashRemove,
+  type StashEntry,
+  type StashedFile,
+} from "./composer-stash";
 
 export const STASH_STORAGE_KEY = "ade:composer-stash:v1";
 
@@ -71,7 +79,7 @@ export function createStashStore(storage: Storage | null, now: () => number = Da
         text: draft.text,
         files: draft.files.map((file): StashedFile => ({ name: file.name, size: file.size, type: file.type })),
         session: draft.session,
-        ...(draft.files.length && draft.environment ? { environment: draft.environment } : {}),
+        ...(boundToHost(draft) && draft.environment ? { environment: draft.environment } : {}),
         at: now(),
       };
       const added = stashAdd(list, entry);

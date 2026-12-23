@@ -14,6 +14,16 @@ Expand **Worked for** to see why auto mode allowed or denied a tool call. A comp
 
 For work on another computer, see [Remote sessions](remote-sessions.md).
 
+## Update everything at once
+
+Open **Settings → About** and choose **Update everything…**. The update button in the sidebar offers it too: when an app update waits, and when a check of the last day found an update for another computer or a provider CLI. Agent asks each part whether it has a newer version: the app, the Agent CLI, your provider CLIs, and Agent on the computers in **Settings → Environments** that you can reach. A computer that is only found on your tailnet is asked once you add it or its listener answers. The list shows what would change on each computer, and what it leaves out and why. It also says what else happens: npm packages of provider CLIs may run installation scripts, and updating the Agent CLI restarts its listener. Nothing changes until you choose **Update**.
+
+Computers update side by side. If one fails, the others go on, and **Try again** repeats only what failed. You can hide the window while it runs; it comes back if SSH asks for a password and when everything has ended. The app restarts last, after a five-second countdown. Choose **Later** to keep working and restart from the update button in the sidebar. Provider CLIs on other computers are not updated from here.
+
+A computer with more than 32 GiB of sessions that the new release has to convert is left alone, this one included. Agent shows the command to run in a terminal on that computer.
+
+The app never installs an older version. To go back, [choose a version](features.md#choose-a-version) of the CLI.
+
 ## Schedule a task
 
 Open **Settings → Scheduled tasks** and choose **New task**. A one-time task uses the local date and time. Recurring schedules follow the clock on the computer running Agent. If Agent is closed when a task is due, it runs once when Agent next opens, even if several intervals passed.
@@ -22,19 +32,96 @@ A webhook task runs when a program sends a POST request to its address. Turn on 
 
 An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting and blocks pending webhook runs. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
 
-## Work with Forgejo issues
+## Write a workflow
 
-Sign in with `gt` on the host named in the Git remote. Open **Issues** to create an issue or update its title, description and labels. Agent reads Markdown templates from `.forgejo/ISSUE_TEMPLATE` and `.gitea/ISSUE_TEMPLATE`. Choose labels that already exist in the repository.
+Turn on **Settings → Labs → Workflows**, open **Workflows** and choose **Definitions → New workflow**. A TypeScript workflow is a `.ts` file with one `export default T3.workflow(…)`. It is saved in `~/.agents/app/automations/workflows/`, and Agent picks up edits made in another editor. Turning Workflows off holds new work and keeps every saved step, so a run goes on from the same place when you turn it back on.
 
-You can comment, react to a comment, close an issue or reopen it. If someone updates the issue while the close prompt is open, Agent asks you to confirm again.
+```ts
+const { workflow, step, ask, agent } = T3;
 
-## Link issues from a session
+export default workflow("release", { version: 1, asks: { gate: "Release gate" } }, Effect.fn(function* () {
+  const notes = yield* step(
+    "notes",
+    { returns: Schema.String, retry: { times: 3, schedule: Schedule.exponential("30 seconds") } },
+    Effect.sync(() => "Notes for " + new Date().toDateString()),
+  );
+  const answer = yield* ask("ship", { title: notes, kind: "gate", choices: ["Ship", "Hold"], timeout: "2 days" });
+  if (Option.isNone(answer) || answer.value.choice !== "Ship") return "held";
+  return yield* agent("publish", { brief: "Publish the release." });
+}));
+```
 
-In a trusted local ACP session, an agent can use `link_issue` with a GitHub, GitLab or Forgejo issue URL or a numeric key from the session’s repository. `list_thread_issues` shows linked issues and distinguishes links added by hand from those added by the agent. `unlink_issue` removes the link without changing the issue. These tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+The API is a subset of T3 Code's. A file that uses a name or an option outside it stops with an error that names what is missing.
+
+| Call | Options |
+| --- | --- |
+| `workflow(name, options, body)` | `version`, `payload`, `returns`, `triggers`, `asks`, `concurrency` |
+| `step(name, options, effect)` | `returns`, `retry: { times, schedule }` |
+| `ask(name, options)` | `title`, `choices` (text, or `value`, `description` and `requireReason`), `kind`, `data`, `links` (`label`, `url`), `timeout` |
+| `agent(name, options)` | `brief`, `returns`, `title`, `project`, `thread` |
+| `within(pool, options, effect)` | `limit` |
+| `wait(name, options)` | `returns`, `channel` |
+| `stop(reason)`, `title(text)`, `subject(…)`, `tags(…)`, `store` | |
+| Triggers | `every(interval)` such as `"10 minutes"`, `daily(time, { weekdays })`, `webhook(name)`, `issues.opened` and `pullRequests.opened` (`project`, `query`; `labels` for issues) |
+| Schemas for `payload` | `Tick` for `every` and `daily`, `WebhookRequest`, `Issue`, `PullRequest` |
+
+`Effect` has `fn`, `gen`, `succeed`, `fail`, `sync`, `all`, `map` and `flatMap`. `Option` has `none`, `some`, `isNone` and `isSome`. `Schema` has `Unknown`, `String`, `Boolean`, `Number`, `Int`, `Void`, `Literal`, `Literals`, `optional`, `Array` and `Struct`. Write a duration as a number of milliseconds, as text such as `"5 minutes"`, or with `Duration.minutes(5)`.
+
+- **Retry.** A step that fails runs again up to `times` more. Without a `schedule` it runs again at once. `Schedule.spaced(gap)` waits the same time before each try, and `Schedule.exponential(gap, factor)` waits longer each time. The waits survive a restart. When the tries are used up, the run fails and Agent tries the whole run again after 5, 20 and 80 minutes. A result that does not match `returns` is not tried again.
+- **Limits.** `within("deploy", { limit: 1 }, …)` is a lock over the whole section: the run keeps its place while it waits for an answer, between steps and before a retry. `concurrency` limits the runs of one workflow the same way. A run that waits for a place reads **Queued**. A paused run gives its places up and waits for them again when you resume it.
+- **Timeout.** When nobody answers a question before its `timeout`, `ask` returns `Option.none()` and the run goes on, also if Agent was closed at that moment. Without a `timeout` the question stays open.
+- **Not supported.** `sleep`, `skip`, `invoke`, `signal`, `start`, `runs`, `step.try`, `agent.try`, a `timeout` for `wait` or `agent`, a model or a workspace for `agent`, `onEnd` and `resumeAfter`. A step name that starts with `@pool:` is reserved and refused.
+
+## Work with issues
+
+Choose **Show issues** in the command palette to see the issues of the session's repository on GitHub, GitLab or Forgejo, or the work items of its Azure DevOps project. Agent signs in through each host's own tool: `gh`, `glab`, `gt`, or `az` with its `azure-devops` extension. Bitbucket Cloud issues are not supported.
+
+Narrow the list by state, author, assignee, label or text, then name the filters and choose **Save view** to return to them. Paste an issue's URL into the filter to open it.
+
+**New issue** files one. It offers the repository's Markdown templates from `.github`, `.gitlab`, `.forgejo` or `.gitea`. Choose labels that already exist in the repository. An open issue lets you change its title, description, assignees and labels, comment, react to a comment, close and reopen it. In Azure DevOps you can also move a work item to any state of its type, and labels are its tags. If someone updates the issue while the close prompt is open, Agent asks you to confirm again.
+
+## Let an agent work with issues
+
+An agent in a trusted session on this computer gets tools for the same hosts:
+
+- `list_issues` and `read_issue` read issues of the session's repository.
+- `create_issue`, `comment_on_issue` and `set_issue_state` write to the host as you.
+- `link_issue` links an issue to the session by its URL or number. `list_thread_issues` shows the links and who added them. `unlink_issue` removes a link and leaves the issue as it is.
+
+The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+
+## Review and merge a pull request
+
+Open the command palette, choose **Show pull requests** and open a pull request. **Summary** has its fields, checks and the **Merge** menu, **Timeline** the conversation and the review, and **Code** the diff. The **More** menu holds the remaining actions. Agent asks before it merges, closes, deletes a branch, reverts or approves a fork's workflows.
+
+To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from **Timeline**. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. A private session's drafts are not kept on disk, and no other session shows them.
+
+If someone pushes while you read, choose **Load new commits** before you merge or send a review.
+
+Each host offers what its own tools allow:
+
+- **GitHub** and **GitLab**: every action, except that only GitHub keeps which files you viewed and lets you approve a fork's workflows. GitLab needs `glab`.
+- **Forgejo and Gitea**: merge, auto-merge, reviews, comments, reactions, reviewers and labels. Replying to a thread, resolving it, drafts and the base branch are changed on the host.
+- **Bitbucket Cloud**: merge, close, reviews, comments, threads and reviewers. Bitbucket does not reopen a declined pull request. Sign in with an access token, or an Atlassian email and API token, in **Settings → Source control & issues**.
+- **Azure DevOps**: merge, auto-complete, draft, title, description, reviewers, close and reopen, through `az` with its `azure-devops` extension. Agent shows the comments and opens the pull request on the host when you want to write, edit or review.
+
+### Let an agent work with pull requests
+
+An agent in a trusted session on this computer can list, read, create, update, review and merge pull requests of its repository, answer review threads, link pull requests to the session and write a review guide for one. A merge names the commit the agent read. If someone pushed since, Agent refuses it and the agent has to read the pull request again.
+
+`ci_logs` reads the log of a check and `ci_rerun` runs it again. They work with GitHub Actions, GitLab pipelines and Bitbucket Pipelines. On Azure DevOps and Forgejo, open the check's page instead.
+
+An agent pushes its branch and opens the pull request with `pull_request_create`. When Git would run hooks for that push (`pre-push`, `reference-transaction` or a hook from Git's configuration), a card names the branch, the hook files and the commands first. This applies to every mode below **Full access**, Plan included. **Deny** cancels the push, and Agent asks again at the next one. An agent that calls the tool while no turn runs has nowhere to ask: its branch is pushed with the hooks off, and the result tells it so.
+
+## Give an agent a secret
+
+When an agent needs a password or a token, it opens a card in the session. Type the value, paste it, or name a 1Password field when 1Password is connected in **Settings → Secrets**, then choose **Save securely**. The value goes to a file that only your user can read and that is deleted after 24 hours. The agent, the conversation and the logs get only the file's name. **Decline** gives the agent nothing.
+
+A key you paste into a message can be saved the same way. The file stays on this computer, so a stashed prompt that names one cannot be restored in a session on another computer: secure the key again there.
 
 ## Watch a pull request
 
-Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it.
+Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it, and so does stopping the session's turn with **Stop**: the next message tells the agent which watches ended.
 
 For Forgejo, sign into the repository host with `gt` before opening the list. Agent uses the host in the Git remote. It checks every two minutes, or every 30 seconds while Forgejo checks are running. The watch reports new failures, comments from other people, conflicts and the final merge or closure. A closed pull request ends the watch even when its branch is gone.
 
@@ -49,6 +136,8 @@ New threads run on Agent or Antigravity. A thread started earlier with another a
 In **Settings → Providers → Agent**, sign in to several subscriptions or save several API keys, and order them. When one account hits its limit, Agent moves to the next. Antigravity keeps its own list of accounts and does the same.
 
 The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
+
+With `showAll`, **Settings → Providers → Codex** can connect a ChatGPT account of its own instead of the Codex CLI's login, and **Use existing CLI** goes back. On that connection Agent hides Fast and Ultrafast and the 5 hour and weekly bars, and links to **Manage usage** instead. A thread follows the switch at its next message and keeps its history.
 
 ## Check providers in the background
 
@@ -79,6 +168,32 @@ Use the clock on a conversation to move it to **Snoozed**. Choose **Wake** to br
 ## Choose a background for new sessions
 
 An empty session has a dotted picture behind it until its first message. In **Settings → Appearance → New session background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
+
+## Publish a theme for this computer
+
+A theme file is JSON. A canvas and an accent are enough, `colors` sets single colors over them, and `variants.light` or `variants.dark` holds the colors of the other mode:
+
+```json
+{ "name": "Sea", "appearance": "dark", "canvas": "#0b1220", "accent": "#4ea1ff" }
+```
+
+Publish it and show it in the open windows from a terminal, with the app running or not:
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+"$ade" theme set ~/sea.json   # publish as "sea" and show it; --id gives another id
+"$ade" theme set grove        # a built-in or published theme
+"$ade" theme show
+"$ade" theme clear            # set none; the windows keep the one they show
+```
+
+On Windows the program is `ade-tauri.exe`. The command prompt comes back before the answer is printed; `start /wait ade-tauri.exe theme show` waits for it.
+
+Published themes are files in `~/.agents/app/themes/`, and Agent picks up a change there at once. An id has lowercase letters, digits and hyphens. `system`, `light`, `dark` and the built-in names are reserved. The folder holds up to 32 themes and 2 MiB, 512 KiB each. For a background, put a WebP, PNG or JPEG image of up to 16 MB beside the file under the same id, such as `sea.png`, and place it with the theme's `css`: `.chat-body { background: var(--theme-background-image) center / cover no-repeat; }`. CSS stays off until you turn on **Allow custom CSS** for the window.
+
+A window takes each set once, so the theme and mode you choose after it stay. Under **Settings → Appearance → Themes** these themes read **Published**. **Customize** saves a copy of your own. A theme of your own with the same id is shown instead of the published one.
+
+An app connected through MCP can do the same with `agent_theme_read` and `agent_theme_set` when you allowed it to operate tasks.
 
 ## Read math in replies
 
@@ -136,6 +251,10 @@ Dates include both endpoints in the app’s local time zone. Each omitted date d
 
 `limits` reads cached observations without contacting providers. Check `accessRequests` before using token and cost totals. You can grant access in **Usage access**. The report itself leaves permissions unchanged. A nonzero `unpricedRecords` count means the cost excludes some requests. Check `cacheSavingsStatus` before treating zero savings as a measured value.
 
+## Take back a settle, archive or unpin
+
+After you settle, archive, snooze or unpin a session, **Undo** stays at the bottom of the sidebar for five seconds. Press Cmd+Z on macOS or Ctrl+Z elsewhere to use it, also from the message field until you type again. An undo that comes after a newer change to the session does nothing and says so.
+
 ## Rename a conversation
 
 Focus a conversation in the sidebar and press F2. Enter saves the new title. Escape keeps the old one.
@@ -152,11 +271,29 @@ Choose **Show window** to bring the detached chat to the front without moving it
 
 A terminal can move between windows without restarting its shell. Browser pages stay in the main window. Choose **Return to main window to view browser** to go back to the page.
 
+## Attach a window from another app
+
+On macOS, choose **Attach a window snapshot** in the composer's add menu and pick a window. The draft gets its picture and a note. The note lists the window's elements with their roles, nesting, state and place in the picture, read through macOS Accessibility. When a window has too many elements for the note, the note holds its text instead. Reading ends after about three seconds: a slow app gives the elements read until then, and one that does not answer gives the picture alone. ADE never adds text from another document: if the title and place do not identify exactly one window, the note says that no text could be read.
+
+To capture the front window of another app with a shortcut, open **Settings → SnapShots** and turn on **Enable SnapShots**. The default shortcut is both Shift keys together. Select it to record another pair of modifier keys. The old pair stays off while you record. ADE attaches the snapshot to the open local draft, or to a new one, and comes to the front. Nothing is sent.
+
+Pictures need the Screen Recording permission, and the note and shortcut need Accessibility. Turn off **Include accessibility text** to attach only the window's name with its picture.
+
 ## Comment on a page
 
 Choose **Pick an element for the message** in the browser toolbar. Click an element to attach its details immediately, or choose **Comment** before clicking to add a note and a screenshot. For a smaller image, choose **Select area** and drag across the part you want to share. Type your comment or use the microphone if dictation is available. **Attach to draft** adds the note and image without sending them. Press Escape to cancel.
 
 When an agent opens a page in the active conversation, the preview floats over it. Use the arrow to move it to the other side or expand it to fill the window. To open future pages in the browser panel instead, turn off **Settings → Browser → Floating browser preview** under **This device**.
+
+## Let agents use the browser
+
+An agent can open pages in the browser you see, read them, click, type and record the tab. Its tabs are in the right panel while you are in its conversation, start without sound and use your default browser profile, including your logins. An agent cannot reach the tabs of another conversation.
+
+The agent can also read a tab you opened yourself, if you last opened a page there beside its conversation. That includes a page where you are signed in. The bar described below appears in your tab once the agent looks at it. The tab stays yours: the agent can only look until you choose **Release control**, and it cannot close the tab.
+
+The bar under the address shows who has the tab. Choose **Take control** to stop the agent there, also while it waits for something on the page. It can still look at the page but not change it. A script it already started in the page may still finish. Choose **Release control** to hand the tab back. When a page of an agent asks a question, it appears under that bar. Only whoever has the tab can answer it. **Take control** does not block your own clicks before you use it, so take the tab first if the agent is still working in it.
+
+To keep agents out of the browser, turn off **Settings → Browser → Agent browser access**. A project can have its own choice: pick the project at the top of the page. The change applies when an agent's session next starts, so one that is running keeps the browser until then. With access off, Agent also stops turning on Claude in Chrome by itself. A `--chrome` launch argument you added for Claude still turns it on. Private chats, sessions on another computer and bots do not get this browser.
 
 ## Record a browser tab
 
@@ -166,6 +303,16 @@ The recording includes visible page content, including text on the page. It has 
 
 Select **Stop recording** to save a WebM video in Downloads. **Copy path** copies its location and **Show in folder** opens the containing folder. Leaving the active tab also stops capture. ADE limits the video to 1920 × 1080 and stops near 60 MiB. Stopping before the first frame creates no file.
 
+## Use Agent as your default browser
+
+On macOS, choose **Agent** in **System Settings → Desktop & Dock → Default web browser**. Links from other apps and HTML files you open then show in Agent. You can switch back there at any time.
+
+If the browser is open in the current conversation, the link opens there in a new tab. Otherwise Agent starts a conversation without a project and gives the browser the whole panel area. A pull request link opens in the pull requests view when one of your projects has that repository. To open pull requests as web pages instead, turn off **Open pull request links in the app** in Settings.
+
+## Inspect a page
+
+Choose **More browser actions → Open DevTools** to inspect the page of the current tab in a separate window.
+
 ## Choose a browser profile
 
 In **Settings → Browser → Browser profiles**, choose the default for new tabs. To open another profile, click **New panel tab** in the right panel and open the submenu beside **Browser**. Choose **Incognito** for a temporary session. Duplicating a tab keeps its profile. For a separate sign-in, choose a different profile.
@@ -174,17 +321,69 @@ To sign out of websites in one profile, open its options in **Settings → Brows
 
 If a page crashes, Agent tries to reload it up to three times in 30 seconds. After another crash, choose **Reload** to try again. Reloading can discard text you entered on the page.
 
+## Import cookies from another browser
+
+To stay signed in to the sites you use elsewhere, open **Settings → Browser → Browser profiles**, choose **Add profile** and pick a browser under **Import from**. The menu lists the browsers on this computer that have cookies. Choose the profile to copy from and where the cookies go: a new profile, named after the browser, or one you already have. The import is a one-time copy. Later changes in the other browser do not follow.
+
+| Browser | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Chrome | Yes | Yes | No |
+| Safari | Yes | – | – |
+| Firefox | Yes | Yes | Yes |
+| Zen | Yes | Yes | Yes |
+| Helium | Yes | Yes | Yes, unless its cookies are sealed to the browser |
+
+Quit Chrome, Firefox, Zen or Helium before the import. Safari can stay open. macOS asks for access to the browser's Keychain item when you import from Chrome or Helium. On Linux the keyring may ask you to unlock it.
+
+Safari's cookies are behind **Full Disk Access**. The wizard opens the page in System Settings and continues once Agent has the access. If it does not notice, quit and reopen Agent. You can turn the access off again after the import.
+
+Some cookies stay behind, and the summary counts them and names their sites: partitioned cookies, which work only inside another site, cookies of a Firefox container, and ones that cannot be decrypted or read. Agent never shows or logs a cookie's value. It reads the other browser's files without changing them.
+
+An administrator can set `browserCookieImport` to `false` under `limits` in the managed `policy.json`. The menu then says whose policy forbids the import, and Agent refuses one that is asked for in any other way.
+
 ## Let an agent use a simulator or phone
 
 In **Settings → Devices**, enable **Use devices** to open the panel. To share it with an agent, also enable **Agents can use devices** and start a new session. Turning off access blocks the next call through the device tools.
 
 For local app automation, Agent can use an existing `agent-device` executable on its search path. Opening a device returns the executable path and arguments for that device and thread. It does not install or start the program. The CLI runs with the agent’s shell permissions. Turning off the device tools does not revoke shell access or stop an independently launched program. SSH devices use the built-in tools.
 
+## Set up another computer over SSH
+
+Sessions on another computer run over [Tailscale](remote-sessions.md). Agent uses SSH to set that computer up, check it, and start or stop its listener. Without Tailscale here, **Settings → Environments** shows what to install.
+
+1. Under **Settings → Environments**, choose **Add environment → SSH**. Pick a host from `~/.ssh/config`, or enter `user@host`.
+2. Confirm the host key. Compare the fingerprint with the one on that computer.
+3. If the host asks for a password or a verification code, type it in the window. Agent passes it to `ssh` and does not store it. **Decline** ends the attempt.
+4. Choose **Set up…** and review what it does. Agent installs the CLI if it is missing, then starts the listener.
+
+The host must run macOS or Linux on arm64 or x86_64. **Check** says when it does not, before anything is downloaded.
+
+**Stop listener…** ends access to that computer and leaves its running sessions alone. **Forget** only removes it from this device's list. If you open Agent on the host itself, its listener and sessions stay as they are. When the host runs a newer Agent CLI than this computer can talk to, the row names the version to update to.
+
+A host with a second factor asks for it on every action. To sign in once, let SSH share the connection in `~/.ssh/config`:
+
+```
+Host box
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 1h
+```
+
+A forwarded port cannot ask for a password or a code. For such a host it works while a shared connection is open, for example after `ssh box` in a terminal. SSH on Windows has no shared connections, so use a key there.
+
 ## Pair another device
 
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
 
 Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
+
+**Change pull requests and issues** lets the device file, edit, comment on, close and merge on the repository's host, as you. Without it the device only reads them. A device you paired before this permission existed does not have it, so pair it again to add it.
+
+### Organize sessions from the device
+
+Open a session's actions on the device to pin, settle or archive it, or to move it up or down among pinned or active sessions. The order and the sections belong to the computer, so the app's window and every paired device show the same list. If two devices move sessions at the same moment, both moves apply in turn. A move of a session that someone else filed elsewhere meanwhile is refused.
+
+Without a connection, pin, settle and archive wait on the device. The row shows **Pending** until the computer has the change. If the session changed on the computer in the meantime, through a new turn, a question, a move or another filing of that session, the computer's state stays and the waiting change is dropped. Moving a session up or down needs the connection. Changes to private sessions never wait on the device.
 
 ### Give a browser terminal access
 
@@ -196,6 +395,131 @@ A terminal can run programs and change files with your operating system privileg
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
 
+## Choose where dictation is transcribed
+
+Open **Settings → Voice** and pick a place under **Transcribe with**. **Automatic** uses an engine on this computer and never sends a recording away.
+
+- **On-device (Apple)** needs macOS 26 or later. **Whisper (local model)** needs `ffmpeg`, a downloaded model and, on macOS and Linux, `whisper-server`. With a Parakeet, Canary or Moonshine model the entry carries that name and needs only `ffmpeg` and the model.
+- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the local model chosen on that computer transcribes it. The link must allow more than reading sessions, and both computers need this version of Agent or later.
+- **OpenAI**, **Grok**, **OpenRouter** and **ElevenLabs** need your own API key, and the provider charges your account. Paste a key, or give a `keychain:` or `op://` reference. For OpenRouter you can choose **Sign in with OpenRouter** instead. Agent offers only the OpenRouter models listed with zero data retention.
+
+A key you paste or sign in for goes to the system keychain: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. `settings.json` holds only a reference to it.
+
+If the place you chose cannot be reached, dictation ends with an error that names it. Agent does not send the recording anywhere else and does not switch to an engine on this computer. Choose another place yourself, or try again. Dictation also ends with an error, and the recording is not sent, when you replace or remove the provider’s key while you speak.
+
+### Pick a local model
+
+**Settings → Voice → Local models** lists the models Agent can download: Whisper, Parakeet, Canary and Moonshine. **Filter by language** leaves those that hear a language. Each row shows the languages, the license, the size, and marks for speed and accuracy.
+
+Before a download Agent looks for the same file in the caches of Handy and Hugging Face. **Use existing** copies a file you already have: a Whisper GGML `.bin` file, or a Parakeet, Canary or Moonshine `.gguf` file. A file is kept only when its size and SHA-256 are those of a model in the list. Core ML, ONNX and MLX models cannot be imported.
+
+A Whisper model is shared with `/voice` in the CLI. The CLI cannot run the other families, so choosing one of them leaves its `voice_model` as it is. Parakeet, Canary and Moonshine use the GPU on a Mac and the processor on Linux and Windows. On an Intel or AMD computer they need AVX2, and so does Whisper on Windows.
+
+## Choose what reads replies aloud
+
+Open **Settings → Voice → Read aloud** and pick a voice under **Read with**. **Play preview** lets you hear it. The choice is saved on this device.
+
+- **System voices** come with your operating system. **Off** removes the **Read aloud** button from replies.
+- **Local voice** reads on this computer and sends nothing anywhere. Download one of Kokoro, Qwen3-TTS, Piper, Kitten TTS or Pocket TTS; each row shows its languages, license and size. The first download also fetches the engine that runs them.
+- **Grok TTS**, **OpenRouter** and **ElevenLabs** get the text of each reply you read aloud, and the provider charges your account. They use the same key as dictation. Agent switches to the provider only after you save a key or, when there is one already, confirm the choice. An `op://` or `keychain:` reference is not opened until you read something or choose **Choose a voice**.
+
+If a cloud provider has no key, or the local voice is not on this device, **Read aloud** opens this page, which says what is missing. It does not read with another voice instead. If a file of the engine that runs local voices was changed on disk, Agent does not run it. It removes the engine and asks you to download the voice again, which fetches only the engine.
+
+The word being read is marked in the reply, and a click on a word goes on reading from there. For a voice whose sound Agent plays, a local or a cloud one, that word is an estimate unless you download **Word timing** (about 200 MB) on the same page. With it Agent finds each word in the sound, on this device, so the mark follows the voice and reading starts right at the word you pick. Words outside the Latin alphabet, and numbers, are still estimated between the ones it finds. Without a graphics processor finding them can take longer than the sentence lasts, and then its words stay estimated. The model is licensed for non-commercial use only (CC BY-NC 4.0). A system voice tells Agent itself which word it says, or the word is estimated.
+
+Before a download Agent looks for the same file in the Hugging Face cache. **Use existing** takes a `.gguf` file you already have, when its size and SHA-256 are those of a model in the list, and downloads only what it needs beside it. Voices are kept in `~/.agents/models/voices`, which can hold several gigabytes; **Delete** removes one that is not in use. Qwen3-TTS 1.7B needs a graphics processor and about 7 GB of free memory.
+
+## Link two of your computers
+
+Both computers need Agent. On the one to link to, turn on client access and add an address the other can reach. Then open **Settings → Environments → Linked environments**, turn it on and choose **Invite…** and **Create code**. **Copy pairing link** beside the address gives you an `agent://pair` link. Open it on the other computer within five minutes and choose **Link computer**. The code in the link works once, so keep the link private. If linked environments are off there, the question says so and your answer turns them on. Agents then start sessions on the linked computer that ask before commands and file changes. You can change this access in the same settings.
+
+You can also enter the address and the code by hand under **Link…**.
+
+## Open Agent from a link
+
+`agent://` links open in the running window, or start Agent when it is closed. `agent://threads/<id>` opens a conversation. `agent://new?prompt=<text>` puts the text in the draft of a new conversation and sends nothing. The link belongs to the installed app: macOS reads it from the app, and on Windows and Linux Agent registers it at each start. On Linux this needs `xdg-mime` from xdg-utils.
+
 ## Use Agent in another app
 
-Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.
+Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request.
+
+You choose one of five access levels for each app:
+
+| Level | What the app can do |
+| --- | --- |
+| **Read only** | Read projects and threads. |
+| **Supervised** | Also start, message and stop threads. They ask before commands and file changes. |
+| **Auto-accept edits** | The same, and file changes need no approval. |
+| **Auto** | The same, and threads work without asking, within the agent's own safety checks. |
+| **Full access** | Act on any thread, send an agent's commands, and change projects and Agent's defaults. |
+
+A thread the app starts keeps the level as its limit. You cannot raise its permission mode past that limit in Agent either. Below **Full access**, the app can message or change only threads that run within its level, so raising a thread's mode takes it out of the app's reach. No level lets an app approve what an agent asks to do.
+
+Access ends 30 days after the app signs in, even if the app is in use. To end it sooner, or to choose another level, revoke the app under **Authorized clients** and connect it again. A revoked app is refused from its next call.
+
+If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn or turning client access off pauses what waits. Choose **Send now** to go on, or remove the message.
+
+An app that repeats a launch or a message with the same `clientRequestId` gets the thread it already started, and the message is not sent twice, even after Agent restarts. An app can force stop a turn only if the agent runs for that thread alone. In a thread of Agent CLI it can only ask the turn to stop. With **Full access** an app can also add, rename, remove and clone projects and change the defaults for new threads. Removing a project takes it off the list and leaves its folder and threads in place.
+
+## Work with threads from a terminal
+
+With Agent running, use its desktop executable from a local terminal on macOS or Linux. Client access can stay off. The commands need the local Unix socket and reject SSH sessions. On Windows, use Agent's window.
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+"$ade" project add ~/work/shop --title "Shop"
+"$ade" thread start ~/work/shop "Fix the failing test" --wait
+git diff | "$ade" thread start ~/work/shop - --title "Review" --worktree main --provider Codex --wait --json
+"$ade" thread send THREAD "Now update the docs"
+"$ade" thread show THREAD --messages 5
+"$ade" thread configure THREAD --model MODEL --option ID=VALUE
+"$ade" thread list --project ~/work/shop
+"$ade" project rename ~/work/shop "Shop 2"
+"$ade" project remove ~/work/shop --force
+```
+
+Name a project by its ID or by a path inside its folder. `-` reads the message from standard input. `--worktree` takes the branch the new worktree starts from.
+
+The commands also work on a thread you have not opened since Agent started. `thread configure` without flags shows the thread's agent and options, and starts the agent if it needs to ask it.
+
+`thread send` answers the question a thread waits on. Otherwise it starts a turn, or waits for the one that runs. You can change a thread's model during a turn, but its provider only once the turn ends.
+
+`--wait` ends with the turn and prints the reply. Ctrl+C stops waiting and leaves the turn running. The exit code is 0 when the work is done, 1 when it failed and 2 when the thread waits for you. Add `--json` for machine-readable output. A private thread is not available here.
+
+## Manage Agent for an organization
+
+An administrator can lock settings and limit what Agent does on a computer. Agent reads one policy at its start, from one of these places:
+
+- **A file only an administrator can write.** `/Library/Application Support/Agent/policy.json` on macOS, `/etc/agent/policy.json` on Linux and `C:\ProgramData\Agent\policy.json` on Windows.
+- **Your management tool.** On macOS an MDM profile for the domain `com.rokartur.agent`, on Windows the registry value `Policy` in `HKLM\SOFTWARE\Policies\Rokartur\Agent`, which Group Policy sets. Both hold the same JSON as text.
+
+Agent does not start when both a file and a management tool give it a policy, or when the policy cannot be read, is not valid JSON, names a key twice or has a key Agent does not know. The reason goes to Agent's log, `~/.agents/app/ade.log`, and on macOS and Linux to the terminal it was started from.
+
+```json
+{
+  "schemaVersion": 1,
+  "organization": "Orchard",
+  "supportUrl": "https://example.org/agent-help",
+  "settings": {
+    "keep_awake": { "value": false, "locked": true },
+    "resume_on_start": { "value": true, "locked": false }
+  },
+  "limits": {
+    "maxRuntimeMode": "approval-required",
+    "clients": ["desktop"]
+  }
+}
+```
+
+A setting with `"locked": true` cannot be changed. Settings shows **Managed by Orchard** next to it with a link to `supportUrl`. With `"locked": false` the value is only a new default.
+
+| Limit | Effect |
+| --- | --- |
+| `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A session set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
+| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
+| `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
+| `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
+| `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
+| `browserCookieImport` | `false` forbids importing cookies from another browser. |
+
+The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.

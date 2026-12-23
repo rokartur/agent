@@ -398,6 +398,7 @@ const COMMANDS: { type: KeyCommand["type"]; text: string }[] = [
   { type: "review", text: "Pull requests" },
   { type: "copyReference", text: "Copy a reference to the open session" },
   { type: "cycleHost", text: "Next computer" },
+  { type: "undo", text: "Undo a settle, an archive or an unpin while its notice shows" },
 ];
 
 function Keyboard() {

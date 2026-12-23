@@ -12,6 +12,7 @@ use super::confirm::{ForgeOutcome, ask};
 use super::host::{Provider, cli_for, provider_of, remote_of};
 use super::run::{CANCELLED, Cli, Program, TRANSFER, WRITE, git, git_ok};
 use super::settings::{ForgeSettings, WritingStyle};
+use super::{Reach, azure, bitbucket, forgejo};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, specta::Type)]
 pub struct ForgeGitFile {
@@ -321,6 +322,11 @@ fn count(n: usize, what: &str) -> String {
 
 /// Pushes the current branch to `origin` under its own name; Cancel stops it. Never a force push.
 fn push_branch(cli: &Cli, dir: &Path, on_push: &dyn Fn(&str)) -> Result<String, String> {
+    push_branch_with(cli, dir, &[], on_push)
+}
+
+/// As [`push_branch`], with `config` given to Git for this push alone.
+fn push_branch_with(cli: &Cli, dir: &Path, config: &[String], on_push: &dyn Fn(&str)) -> Result<String, String> {
     let branch = git(cli, dir, &["branch", "--show-current"])?;
     let flag = Arc::new(AtomicBool::new(false));
     {
@@ -332,7 +338,9 @@ fn push_branch(cli: &Cli, dir: &Path, on_push: &dyn Fn(&str)) -> Result<String, 
     }
     let mut pushing = cli.clone();
     pushing.cancel = Some(flag);
-    let pushed = pushing.text(Program::Git, dir, &["push", "--set-upstream", "origin", &format!("refs/heads/{branch}:refs/heads/{branch}")], TRANSFER);
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let args: Vec<&str> = config.iter().map(String::as_str).chain(["push", "--set-upstream", "origin", &refspec]).collect();
+    let pushed = pushing.text(Program::Git, dir, &args, TRANSFER);
     pushes().lock().unwrap().remove(dir);
     pushed?;
     on_push(&branch);
@@ -399,6 +407,16 @@ pub(super) fn push_for_pr(cli: &Cli, dir: &Path, now: &ForgeGitStatus, confirm: 
     }
 }
 
+/// As [`push_for_pr`], with every hook off, so nothing needs a confirmation. Whether it pushed.
+pub(super) fn push_without_hooks(cli: &Cli, dir: &Path, now: &ForgeGitStatus, on_push: &dyn Fn(&str)) -> Result<bool, String> {
+    if !now.upstream.is_empty() && now.ahead == 0 {
+        return Ok(false);
+    }
+    let config = super::push_hooks::off(cli, dir)?;
+    push_branch_with(cli, dir, &config, on_push).map_err(|error| if error == CANCELLED { error } else { format!("The push failed, so no pull request was opened: {error}") })?;
+    Ok(true)
+}
+
 /// Why no pull request can come from the checkout as it is.
 pub(super) fn ready_for_pr(now: &ForgeGitStatus) -> Result<(), String> {
     if now.detached {
@@ -408,6 +426,15 @@ pub(super) fn ready_for_pr(now: &ForgeGitStatus) -> Result<(), String> {
         return Err(format!("You are on {}, the default branch. Create a branch for the change, then open the pull request from it.", now.branch));
     }
     Ok(())
+}
+
+/// The pull request to open from a branch that is pushed, on a host Agent reaches through its API.
+pub(super) struct NewPull<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub draft: bool,
+    pub head: &'a str,
+    pub base: &'a str,
 }
 
 fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draft, base): (&str, &str, bool, &str), confirm: Option<&str>, on_push: &dyn Fn(&str)) -> Result<ForgeOutcome, String> {
@@ -424,11 +451,11 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draf
         return Ok(stopped);
     }
     let host = cli_for(cli, dir, settings)?;
-    let title = format!("--title={title}");
+    let titled = format!("--title={title}");
     let printed = match now.provider {
         Some(Provider::Gitlab) => {
             let (description, source, target) = (format!("--description={body}"), format!("--source-branch={}", now.branch), format!("--target-branch={base}"));
-            let mut args = vec!["mr", "create", &title, &description, &source, "--yes"];
+            let mut args = vec!["mr", "create", &titled, &description, &source, "--yes"];
             if draft {
                 args.push("--draft");
             }
@@ -440,7 +467,7 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draf
         // A remote Agent does not know is asked of `gh`, which knows the hosts it is signed in to.
         Some(Provider::Github) | None => {
             let (body, head, base_flag) = (format!("--body={body}"), format!("--head={}", now.branch), format!("--base={base}"));
-            let mut args = vec!["pr", "create", &head, &title, &body];
+            let mut args = vec!["pr", "create", &head, &titled, &body];
             if draft {
                 args.push("--draft");
             }
@@ -448,6 +475,21 @@ fn create_pr(cli: &Cli, dir: &Path, settings: &ForgeSettings, (title, body, draf
                 args.push(&base_flag);
             }
             host.text(Program::Gh, dir, &args, WRITE)?
+        }
+        Some(provider @ (Provider::Forgejo | Provider::Bitbucket | Provider::AzureDevops)) => {
+            let repo = remote_of(cli, dir).map(|remote| format!("{}/{}", remote.host, remote.slug()).to_lowercase()).unwrap_or_default();
+            let reach = Reach { cli: host, provider, settings: settings.clone(), repo };
+            let target = if base.is_empty() { now.default_branch.as_str() } else { base };
+            if target.is_empty() {
+                return Err("Agent does not know this repository's default branch. The branch is pushed; name the base branch and try again.".to_string());
+            }
+            let asked = NewPull { title, body, draft, head: &now.branch, base: target };
+            let made = match provider {
+                Provider::Forgejo => forgejo::create_pull(&reach, dir, &asked),
+                Provider::Bitbucket => bitbucket::create_pull(&reach, &asked),
+                _ => azure::create_pull(&reach, dir, &asked),
+            };
+            made.map_err(|error| format!("The branch is pushed, but no pull request was opened: {error}"))?
         }
         Some(other) => return Err(format!("Agent cannot open a pull request on {} yet. The branch is pushed; open the pull request on the host.", other.label())),
     };
