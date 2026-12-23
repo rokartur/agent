@@ -12,6 +12,10 @@ export type Theme = {
   id: string;
   name: string;
   builtin?: true;
+  /** Read from this computer's themes folder: it changes there, not in this window. */
+  published?: true;
+  /** Which image a published theme has beside it. */
+  background?: string;
   light?: Palette;
   dark?: Palette;
   css?: string;
@@ -445,10 +449,12 @@ function fromKit(file: Record<string, unknown>, notes: string[]): Draft | string
 }
 
 function fromT3(file: Record<string, unknown>, notes: string[]): Draft | string {
-  if (file.version !== 1) return `This theme file uses version ${String(file.version)}; only version 1 is understood.`;
+  if (file.version !== undefined && file.version !== 1)
+    return `This theme file uses version ${String(file.version)}; only version 1 is understood.`;
   const appearance = file.appearance;
   if (appearance !== "light" && appearance !== "dark") return 'A theme needs an appearance of "light" or "dark".';
-  if (!isRecord(file.colors)) return "A theme needs a colors object.";
+  const base = seeded(appearance, file.canvas, file.accent);
+  if (!base && !isRecord(file.colors)) return "A theme needs a colors object, or a canvas and an accent.";
   const roles = (colors: unknown, lost: string[]): Palette => {
     const palette: Palette = {};
     if (!isRecord(colors)) return palette;
@@ -461,7 +467,12 @@ function fromT3(file: Record<string, unknown>, notes: string[]): Draft | string 
     return palette;
   };
   const lost: string[] = [];
-  const draft: Draft = { name: file.name, id: file.id, [appearance]: roles(file.colors, lost), css: file.css };
+  const draft: Draft = {
+    name: file.name,
+    id: file.id,
+    [appearance]: { ...base, ...roles(file.colors, lost) },
+    css: file.css,
+  };
   if (isRecord(file.variants)) {
     for (const mode of ["light", "dark"] as const) {
       if (mode !== appearance && file.variants[mode] !== undefined) draft[mode] = roles(file.variants[mode], lost);
@@ -531,6 +542,30 @@ const ANSI: ReadonlyArray<readonly [token: string, index: number]> = [
 /** WCAG AA for body text, which the paint holds a theme of the user's to (appearance-model.ts). */
 const AA = 4.5;
 
+/** Background and text with every grey of the app's own palette at its place between them. */
+function greys(background: Channels, foreground: Channels, dark: boolean): Palette {
+  const palette: Palette = { background: hexOf(background), foreground: hexOf(foreground) };
+  for (const [token, light, deep] of GREYS)
+    palette[token] = hexOf(between(background, foreground, dark ? deep : light));
+  return palette;
+}
+
+/** The palette a T3 Code theme means by a canvas and an accent alone, or null without both as hex. */
+function seeded(mode: Mode, canvas: unknown, accent: unknown): Palette | null {
+  const read = (value: unknown) =>
+    typeof value === "string" && value.trim().startsWith("#") ? ghosttyColor(value) : null;
+  const [background, ink] = [read(canvas), read(accent)];
+  if (!background || !ink) return null;
+  const on = (color: Channels): Channels => (luminance(color) < 0.18 ? [250, 250, 250] : [23, 23, 23]);
+  return {
+    ...greys(background, on(background), mode === "dark"),
+    "primary.background": hexOf(ink),
+    "primary.foreground": hexOf(on(ink)),
+    ring: hexOf(ink),
+    "selection.background": `${hexOf(ink)}59`,
+  };
+}
+
 /** A color as Ghostty's themes write one: six or three hex digits, with or without `#`. */
 function ghosttyColor(value: string): Channels | null {
   const hex = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(value.trim())?.[1];
@@ -587,9 +622,7 @@ function fromGhostty(text: string, notes: string[], stem?: string): Draft | stri
       ? `A Ghostty theme's colors are read as hex, such as #1d1f21, and its ${lost.join(" and ")} ${lost.length === 1 ? "is" : "are"} not.`
       : "A Ghostty theme needs a background and a foreground.";
   const dark = luminance(background) < 0.5;
-  const palette: Palette = { background: hexOf(background), foreground: hexOf(foreground) };
-  for (const [token, light, deep] of GREYS)
-    palette[token] = hexOf(between(background, foreground, dark ? deep : light));
+  const palette = greys(background, foreground, dark);
   // A terminal draws its selection with a text color of its own; here the text stays as it is, so the color is a wash.
   const selection = color("selection-background", colors.get("selection-background"));
   if (selection) palette["selection.background"] = `${hexOf(selection)}66`;
@@ -644,7 +677,7 @@ export function parseThemeImport(text: string, existing: readonly Theme[], fileN
     draft = lines;
   } else if (!isRecord(file)) return { ok: false, error: "A theme file holds one JSON object." };
   else if (typeof file.mode === "string") draft = fromKit(file, notes);
-  else if (file.version !== undefined && file.appearance !== undefined) draft = fromT3(file, notes);
+  else if (file.appearance !== undefined) draft = fromT3(file, notes);
   else if (
     typeof file.type === "string" ||
     file.tokenColors !== undefined ||
@@ -663,8 +696,7 @@ export function parseThemeImport(text: string, existing: readonly Theme[], fileN
   if (!isThemeName(name))
     return { ok: false, error: name ? "The theme name is longer than 48 characters." : "The theme needs a name." };
 
-  const colors = (["light", "dark"] as const).reduce((sum, mode) => sum + Object.keys(draft[mode] ?? {}).length, 0);
-  if (colors === 0)
+  if (!hasColors(draft))
     return {
       ok: false,
       error: "No usable colors: every color must be a literal such as #1a2b3c or oklch(0.6 0.2 280).",
@@ -683,6 +715,13 @@ export function parseThemeImport(text: string, existing: readonly Theme[], fileN
     id = `${id}-${source}`.slice(0, THEME_LIMITS.name);
   }
   const identity = freshIdentity(name, existing, id);
+  return { ok: true, themes: [themeFrom(draft, identity, notes)], notes };
+}
+
+const hasColors = (draft: Draft) =>
+  (["light", "dark"] as const).some((mode) => Object.keys(draft[mode] ?? {}).length > 0);
+
+function themeFrom(draft: Draft, identity: Pick<Theme, "id" | "name">, notes: string[]): Theme {
   const theme: Theme = { id: identity.id, name: identity.name };
   for (const mode of ["light", "dark"] as const) if (draft[mode]) theme[mode] = draft[mode];
   if (draft.syntax) theme.syntax = draft.syntax;
@@ -694,7 +733,26 @@ export function parseThemeImport(text: string, existing: readonly Theme[], fileN
         `CSS: ${cleaned.removed.length} item${cleaned.removed.length === 1 ? "" : "s"} left out as unsafe or unsupported.`,
       );
   }
-  return { ok: true, themes: [theme], notes };
+  return theme;
+}
+
+/**
+ * A theme published for this computer (`themes.rs`), in Agent's own format or T3 Code's. Its id is its file's name;
+ * null for what this window cannot show.
+ */
+export function readPublishedTheme(file: { id: string; text: string; background?: string | null }): Theme | null {
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(file.id) || RESERVED_THEME_IDS.has(file.id)) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(file.text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value)) return null;
+  const draft = typeof value.mode === "string" ? fromKit(value, []) : fromT3(value, []);
+  if (typeof draft === "string" || !isThemeName(draft.name) || !hasColors(draft)) return null;
+  const theme = themeFrom(draft, { id: file.id, name: draft.name.trim() }, []);
+  return { ...theme, published: true, ...(file.background ? { background: file.background } : {}) };
 }
 
 /** The theme as a file `parseThemeImport` reads back as the same theme. */

@@ -3837,6 +3837,24 @@ export type Pruned = {
 	kept: string[],
 };
 
+export type PublishedTheme = PublishedTheme_Serialize | PublishedTheme_Deserialize;
+
+export type PublishedTheme_Deserialize = {
+	id: string,
+	/**  The file as written. */
+	text: string,
+	/**  Which image is beside it; another one gets another name here. */
+	background?: string | null,
+};
+
+export type PublishedTheme_Serialize = {
+	id: string,
+	/**  The file as written. */
+	text: string,
+	/**  Which image is beside it; another one gets another name here. */
+	background: string | null,
+};
+
 export type QuotaAccount = QuotaAccount_Serialize | QuotaAccount_Deserialize;
 
 export type QuotaAccount_Deserialize = {
@@ -4294,6 +4312,36 @@ export type ScriptView_Serialize = {
 
 /**  The sidebar section a session was put in; Working is not stored, it follows the status. */
 export type Section = "active" | "pinned" | "settled" | "snoozed";
+
+/**
+ *  What `theme.json` holds. Each value has the time it was set, so setting the same one again is heard, and setting
+ *  one does not undo a later choice of the other.
+ */
+export type Selection = Selection_Serialize | Selection_Deserialize;
+
+/**
+ *  What `theme.json` holds. Each value has the time it was set, so setting the same one again is heard, and setting
+ *  one does not undo a later choice of the other.
+ */
+export type Selection_Deserialize = {
+	theme?: string | null,
+	themeSetAt?: number,
+	/**  `light`, `dark` or `system`. */
+	appearance?: string | null,
+	appearanceSetAt?: number,
+};
+
+/**
+ *  What `theme.json` holds. Each value has the time it was set, so setting the same one again is heard, and setting
+ *  one does not undo a later choice of the other.
+ */
+export type Selection_Serialize = {
+	theme: string | null,
+	themeSetAt: number,
+	/**  `light`, `dark` or `system`. */
+	appearance: string | null,
+	appearanceSetAt: number,
+};
 
 export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups";
 
@@ -5023,6 +5071,22 @@ export type TerminalCommand = {
 	title: string,
 	/**  What to do in the terminal. */
 	hint: string,
+};
+
+export type Themes = Themes_Serialize | Themes_Deserialize;
+
+export type Themes_Deserialize = {
+	themes: PublishedTheme_Deserialize[],
+	selection: Selection_Deserialize,
+	/**  The files in the folder that are not used, each with the reason. */
+	skipped: string[],
+};
+
+export type Themes_Serialize = {
+	themes: PublishedTheme_Serialize[],
+	selection: Selection_Serialize,
+	/**  The files in the folder that are not used, each with the reason. */
+	skipped: string[],
 };
 
 export type ThreadTransfer = ThreadTransfer_Serialize | ThreadTransfer_Deserialize;

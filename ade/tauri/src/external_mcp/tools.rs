@@ -98,20 +98,28 @@ const fn operates(
 pub const TOOLS: &[Tool] = &[
     reads(
         "agent_theme_read",
-        "Read sidebar defaults",
-        "Read the last agent-defined sidebar layout. Device edits stay private.",
+        "Read themes",
+        "Read Agent's own themes, the sidebar row layout last set by an agent, and the guide to change them: color roles, CSS selectors. Call before agent_theme_set. What the person chose in a window stays private.",
         &["theme_read"],
-        "t3_theme_read sidebar rows layout",
-        || object(json!({}), &[]),
-        |call, _| ask(call, "theme_read", json!({})),
+        "t3_theme_read colors css background appearance sidebar rows layout",
+        || object(json!({"themeId": {"type": "string", "description": "Also return this published theme's file."}}), &[]),
+        |call, args| ask(call, "theme_read", Value::Object(args.clone())),
     ),
     operates(
         "agent_theme_set",
-        "Arrange sidebar rows",
-        "Set sidebarRowLayout on request. Use top, middle, bottom and hidden arrays. Place title, projectIcon, projectName, environment, branch, terminals, pullRequest, issues, agents, subagents and time once each. Keep title visible. Add up to six spacers named spacer. Use {} to reset.",
+        "Restyle Agent",
+        "Restyle Agent itself, only when the person asks. With theme, publish it as themeId (the same id updates it) and switch the windows of this computer to it. Without theme, switch to a built-in or published themeId. appearance sets light, dark or system mode. sidebarRowLayout arranges the sidebar rows. Use top, middle, bottom and hidden arrays. Place title, projectIcon, projectName, environment, branch, terminals, pullRequest, issues, agents, subagents and time once each. Keep title visible. Add up to six spacers named spacer. Use {} to reset.",
         &["theme_set"],
-        "t3_theme_set sidebar rows layout",
-        || object(json!({"sidebarRowLayout":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}}}), &["sidebarRowLayout"]),
+        "t3_theme_set colors css background appearance dark light sidebar rows layout",
+        || {
+            let properties = json!({
+                "themeId": {"type": "string", "description": "Lowercase letters, digits and hyphens. A new theme cannot take a built-in name."},
+                "theme": {"type": "object", "description": "The theme file; agent_theme_read's guide says what it holds."},
+                "appearance": {"type": "string", "enum": ["light", "dark", "system"]},
+                "sidebarRowLayout": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}
+            });
+            object(properties, &[])
+        },
         |call, args| ask(call, "theme_set", Value::Object(args.clone())),
     ),
     reads(

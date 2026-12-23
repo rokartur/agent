@@ -1195,5 +1195,9 @@
   "Subagent task": "Zadanie subagenta",
   "Start subagent": "Uruchom subagenta",
   "Review changes in plan mode": "Sprawdź zmiany w trybie planowania",
-  "Without an answer by {time}, the run goes on.": "Bez odpowiedzi do {time} przebieg idzie dalej."
+  "Without an answer by {time}, the run goes on.": "Bez odpowiedzi do {time} przebieg idzie dalej.",
+  "Published": "Opublikowany",
+  "Files in the themes folder that are not used:": "Pliki w folderze motywów, które nie są używane:",
+  "Saving makes a copy of your own; the published theme stays as it is.": "Zapis tworzy twoją własną kopię; opublikowany motyw pozostaje bez zmian.",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "CSS opublikowanego motywu jest w jego pliku. Zapisz kopię kolorów, a potem edytuj kopię."
 }

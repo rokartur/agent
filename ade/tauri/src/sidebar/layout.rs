@@ -69,17 +69,28 @@ pub fn resolve(prefs: &mut Value) {
     }
 }
 
-pub fn write(store: &mut Store, layout: Value, agent: bool) -> Result<(), String> {
+/// Why `layout` cannot be saved, asked before anything set together with it is.
+pub fn check(store: &Store, layout: &Value, agent: bool) -> Result<(), String> {
     if agent {
-        valid(&layout)?;
+        valid(layout)?;
     }
     if !layout.is_object() || layout.to_string().len() > 16384 {
         return Err("Expected a layout of at most 16 KiB.".into());
     }
-    let (key, at) = if agent { (DEFAULT, DEFAULT_AT) } else { (LOCAL, LOCAL_AT) };
+    let (key, at) = keys(agent);
     if [key, at, LOCAL, LOCAL_AT].iter().any(|k| store.locked(&["sidebar", k])) {
         return Err("Sidebar layout is managed by policy.".into());
     }
+    Ok(())
+}
+
+fn keys(agent: bool) -> (&'static str, &'static str) {
+    if agent { (DEFAULT, DEFAULT_AT) } else { (LOCAL, LOCAL_AT) }
+}
+
+pub fn write(store: &mut Store, layout: Value, agent: bool) -> Result<(), String> {
+    check(store, &layout, agent)?;
+    let (key, at) = keys(agent);
     let mut prefs = store.layers("").user.get("sidebar").cloned().unwrap_or_else(|| json!({}));
     if !prefs.is_object() {
         return Err("Cannot update the sidebar settings.".into());

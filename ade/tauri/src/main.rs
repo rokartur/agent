@@ -45,6 +45,8 @@ mod settings;
 mod sidebar;
 mod speech;
 mod term;
+mod theme_cli;
+mod themes;
 mod thread;
 mod tool_settings;
 mod updates;
@@ -174,7 +176,7 @@ fn main() {
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
-    if let Some(code) = policy_cli::run(&args).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
+    if let Some(code) = policy_cli::run(&args).or_else(|| theme_cli::run(&args)).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
         std::process::exit(code);
     }
     let bench = if arg("--bench-start") {
@@ -377,6 +379,7 @@ fn main() {
                 }
                 background::start(&handle);
                 keybindings::start(&handle);
+                themes::start(&handle);
                 ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
             }
             Ok(())

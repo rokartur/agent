@@ -432,5 +432,9 @@
   "{value}h": "{value} Std.",
   "{value}m": "{value} Min.",
   "{value}s": "{value} s",
-  "Without an answer by {time}, the run goes on.": "Ohne Antwort bis {time} läuft der Workflow weiter."
+  "Without an answer by {time}, the run goes on.": "Ohne Antwort bis {time} läuft der Workflow weiter.",
+  "Published": "Veröffentlicht",
+  "Files in the themes folder that are not used:": "Dateien im Themenordner, die nicht verwendet werden:",
+  "Saving makes a copy of your own; the published theme stays as it is.": "Beim Speichern entsteht eine eigene Kopie; das veröffentlichte Thema bleibt unverändert.",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "Das CSS eines veröffentlichten Themas steht in seiner Datei. Speichern Sie eine Kopie der Farben und bearbeiten Sie dann die Kopie."
 }

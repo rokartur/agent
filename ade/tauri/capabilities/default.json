@@ -32,6 +32,8 @@
     "allow-session-plugin-status",
     "allow-keybinding-file",
     "allow-write-keybinding-file",
+    "allow-themes",
+    "allow-theme-background",
     "allow-open-keybinding-file",
     "allow-session-handoff-status",
     "allow-background-state",

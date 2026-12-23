@@ -118,6 +118,30 @@ Use the clock on a conversation to move it to **Snoozed**. Choose **Wake** to br
 
 An empty session has a dotted picture behind it until its first message. In **Settings → Appearance → New session background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
 
+## Publish a theme for this computer
+
+A theme file is JSON. A canvas and an accent are enough, `colors` sets single colors over them, and `variants.light` or `variants.dark` holds the colors of the other mode:
+
+```json
+{ "name": "Sea", "appearance": "dark", "canvas": "#0b1220", "accent": "#4ea1ff" }
+```
+
+Publish it and show it in the open windows from a terminal, with the app running or not:
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+"$ade" theme set ~/sea.json   # publish as "sea" and show it; --id gives another id
+"$ade" theme set grove        # a built-in or published theme
+"$ade" theme show
+"$ade" theme clear            # set none; the windows keep the one they show
+```
+
+Published themes are files in `~/.agents/app/themes/`, and Agent picks up a change there at once. An id has lowercase letters, digits and hyphens. `system`, `light`, `dark` and the built-in names are reserved. The folder holds up to 32 themes and 2 MiB, 512 KiB each. For a background, put a WebP, PNG or JPEG image of up to 16 MB beside the file under the same id, such as `sea.png`, and place it with the theme's `css`: `.chat-body { background: var(--theme-background-image) center / cover no-repeat; }`. CSS stays off until you turn on **Allow custom CSS** for the window.
+
+A window takes each set once, so the theme and mode you choose after it stay. Under **Settings → Appearance → Themes** these themes read **Published**. **Customize** saves a copy of your own. A theme of your own with the same id is shown instead of the published one.
+
+An app connected through MCP can do the same with `agent_theme_read` and `agent_theme_set` when you allowed it to operate tasks.
+
 ## Read math in replies
 
 In Settings, open Appearance and turn on **Render math**. Agent draws inline and display formulas and fenced math blocks locally. Copy a formula from a reply to get its TeX source. Prices such as $5 and $10 stay in plain text. If a formula cannot be rendered, you can still read its source.

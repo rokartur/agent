@@ -30,6 +30,8 @@ macro_rules! all {
             keybindings::keybinding_file,
             keybindings::write_keybinding_file,
             keybindings::open_keybinding_file,
+            themes::themes,
+            themes::theme_background,
             ipc::session_handoff_status,
             background::background_state,
             background::background_set_profile,

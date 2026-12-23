@@ -432,5 +432,9 @@
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
   "{value}s": "{value}秒",
-  "Without an answer by {time}, the run goes on.": "{time} までに回答がなければ、実行は続行されます。"
+  "Without an answer by {time}, the run goes on.": "{time} までに回答がなければ、実行は続行されます。",
+  "Published": "公開済み",
+  "Files in the themes folder that are not used:": "テーマフォルダー内の使用されていないファイル:",
+  "Saving makes a copy of your own; the published theme stays as it is.": "保存すると自分用のコピーが作成され、公開されたテーマはそのまま残ります。",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "公開されたテーマの CSS はそのファイルにあります。色のコピーを保存してから、コピーを編集してください。"
 }

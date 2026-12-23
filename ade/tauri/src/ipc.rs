@@ -3471,6 +3471,7 @@ mod tests {
                 .register::<ade_core::event::ThreadTransfer>()
                 .register::<ade_core::event::MoveDestination>()
                 .register::<crate::cli_sessions::CliSession>()
+                .register::<crate::themes::Themes>()
                 .register::<crate::LaunchInfo>()
                 .register::<crate::os::Opened>()
                 .register::<ade_core::layout::Layout>()

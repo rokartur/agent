@@ -432,5 +432,9 @@
   "{value}h": "{value} h",
   "{value}m": "{value} min",
   "{value}s": "{value} s",
-  "Without an answer by {time}, the run goes on.": "Utan svar senast {time} fortsätter körningen."
+  "Without an answer by {time}, the run goes on.": "Utan svar senast {time} fortsätter körningen.",
+  "Published": "Publicerat",
+  "Files in the themes folder that are not used:": "Filer i temamappen som inte används:",
+  "Saving makes a copy of your own; the published theme stays as it is.": "När du sparar skapas en egen kopia; det publicerade temat ändras inte.",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "Ett publicerat temas CSS finns i dess fil. Spara en kopia av färgerna och redigera sedan kopian."
 }
