@@ -123,9 +123,9 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     write(root, &kept)
 }
 
-/// Chromium on Linux re-creates the last active profile even if the directory no longer exists.
+/// Chromium on Linux and Windows opens the last active profile, and re-creates it if its directory no longer exists.
 /// Run only before CEF starts. The cache root comes from the runtime configuration, never the registry.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", windows))]
 pub fn forget_startup_profile(root: &Path, cache: &Path) -> Result<(), String> {
     let kept = read(root)?;
     if kept.removed.is_empty() || cache.is_symlink() {
