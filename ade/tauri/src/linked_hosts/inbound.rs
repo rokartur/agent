@@ -90,7 +90,11 @@ fn forbidden(code: &str, message: &str) -> Response {
 }
 
 fn read<T: DeserializeOwned>(head: &mut Head, body: &mut dyn Read, limit: usize) -> Result<T, Response> {
-    let value = head.json(body, limit)?;
+    parse(&head.body(body, limit)?)
+}
+
+fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Response> {
+    let value = crate::client_access::http::object(body)?;
     serde_json::from_value(value).map_err(|error| Response::error(400, "invalid", &format!("The parameters do not read: {error}.")))
 }
 
@@ -294,6 +298,9 @@ impl Links {
             Ok(request) => request,
             Err(refused) => return refused,
         };
+        if self.hosts.active().is_err() {
+            return links_off();
+        }
         let now = gate.now();
         if let Err(seconds) = self.hosts.attempt(now) {
             return Response::error(429, "rate_limited", "Too many wrong codes. Wait a moment, then try again.").with("Retry-After", seconds.to_string());
@@ -392,6 +399,22 @@ impl Links {
             }
         };
         self.hosts.touch_inbound(&inbound.id, None);
+        // Refused before its recording is read: a link that may not, sends none.
+        if name == "transcribe"
+            && let Err(refused) = self.voice(&inbound)
+        {
+            return answer(refused);
+        }
+        let limit = match name {
+            "transcribe" => MAX_RECORDING,
+            "start" | "send" | "pr" | settings::CHANGE => MAX_BODY,
+            _ => MAX_SMALL,
+        };
+        // The whole body first, then the link as it is now: what follows acts on what the owner allows after the wait.
+        let (body, inbound) = match head.body(body, limit).and_then(|body| Ok((body, self.still(gate, &client, &inbound.id)?))) {
+            Ok(admitted) => admitted,
+            Err(refused) => return answer(refused),
+        };
         match name {
             "me" | "load" => {
                 let mut status = self.me(&inbound, gate.now());
@@ -402,7 +425,7 @@ impl Links {
                 }
                 answer(Response::result(&status))
             }
-            "sessions" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| replied(gate.call(&client, "sessions", json!({})))).map(|mut sessions| {
+            "sessions" => result(parse::<Map<String, Value>>(&body).and_then(|_| replied(gate.call(&client, "sessions", json!({})))).map(|mut sessions| {
                 if inbound.pr == Pr::Off {
                     for session in sessions.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
                         session.remove("pull_requests");
@@ -410,37 +433,38 @@ impl Links {
                 }
                 json!({"sessions": sessions, "started": inbound.started})
             })),
-            "projects" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| replied(gate.call(&client, "projects", json!({}))))),
-            "records" => result(read::<Records>(head, body, MAX_SMALL).and_then(|records| replied(gate.call(&client, "session_records", json!({"id": records.id, "after": records.after}))))),
-            "start" => result(read::<Start>(head, body, MAX_BODY).and_then(|start| self.start(gate, &client, &inbound, start))),
-            "send" => result(read::<Message>(head, body, MAX_BODY).and_then(|message| self.send(gate, &client, &inbound, message))),
-            "stop" => result(read::<Session>(head, body, MAX_SMALL).and_then(|session| {
+            "projects" => result(parse::<Map<String, Value>>(&body).and_then(|_| replied(gate.call(&client, "projects", json!({}))))),
+            "records" => result(parse::<Records>(&body).and_then(|records| replied(gate.call(&client, "session_records", json!({"id": records.id, "after": records.after}))))),
+            "start" => result(parse::<Start>(&body).and_then(|start| self.start(gate, &client, &inbound, start))),
+            "send" => result(parse::<Message>(&body).and_then(|message| self.send(gate, &client, &inbound, message))),
+            "stop" => result(parse::<Session>(&body).and_then(|session| {
                 self.fence(&inbound, &session.id)?;
                 replied(gate.call(&operator(&client), "cancel_turn", json!({"id": session.id})))
             })),
-            "events" => match read::<Followed>(head, body, MAX_SMALL) {
+            "events" => match parse::<Followed>(&body) {
                 Ok(followed) => self.events(gate, &client, &inbound, followed),
                 Err(refused) => answer(refused),
             },
-            "pr" => result(read::<PrCall>(head, body, MAX_BODY).and_then(|call| self.pr(gate, &client, &inbound, call))),
-            "voice" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.voice(&inbound).map(|app| app.voice()))),
-            // Refused before its recording is read: a link that may not, sends none.
+            "pr" => result(parse::<PrCall>(&body).and_then(|call| self.pr(gate, &client, &inbound, call))),
+            "voice" => result(parse::<Map<String, Value>>(&body).and_then(|_| self.voice(&inbound).map(|app| app.voice()))),
             "transcribe" => result(self.voice(&inbound).cloned().and_then(|app| {
-                let sent: Recording = read(head, body, MAX_RECORDING)?;
+                let sent: Recording = parse(&body)?;
                 let wav = base64::engine::general_purpose::STANDARD.decode(&sent.audio).map_err(|_| Response::error(400, "invalid", "The recording does not read."))?;
                 Ok(app.transcribe(&wav, &sent.language, sent.translate, sent.silence_filtering))
             })),
             settings::READ => result(self.settings(&inbound).cloned().and_then(|app| {
-                let asked: Settings = read(head, body, MAX_SMALL)?;
+                let asked: Settings = parse(&body)?;
                 let shown = app.settings(asked.project.as_deref()).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))?;
-                let inbound = self.still(gate, &client, &inbound.id)?;
                 serde_json::to_value(settings::limited(shown, inbound.access)).map_err(|error| Response::error(500, "failed", &error.to_string()))
             })),
             settings::CHANGE => result(self.settings(&inbound).cloned().and_then(|app| {
-                let change: Change = read(head, body, MAX_BODY)?;
+                let change: Change = parse(&body)?;
                 let mut refused = None;
                 let mut still = || {
-                    let allowed = self.still(gate, &client, &inbound.id).and_then(|inbound| settings::allowed(inbound.access, &change).map_err(|refused| forbidden(refused.code, &refused.message)));
+                    let allowed = self
+                        .still(gate, &client, &inbound.id)
+                        .and_then(|inbound| self.settings(&inbound).map(|_| inbound))
+                        .and_then(|inbound| settings::allowed(inbound.access, &change).map_err(|refused| forbidden(refused.code, &refused.message)));
                     allowed.map_err(|response| {
                         refused = Some(response);
                         String::new()
@@ -452,8 +476,8 @@ impl Links {
                 }
                 made.map(|()| json!({})).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))
             })),
-            "connect" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.connect(gate, &inbound))),
-            "back" => result(read::<Back>(head, body, MAX_SMALL).and_then(|back| self.back(gate, &inbound, back))),
+            "connect" => result(parse::<Map<String, Value>>(&body).and_then(|_| self.connect(gate, &inbound))),
+            "back" => result(parse::<Back>(&body).and_then(|back| self.back(gate, &inbound, back))),
             "unlink" => {
                 let _ = gate.sign_out(&client);
                 self.hosts.end_inbound(&inbound.id, "unlinked");
@@ -708,15 +732,14 @@ impl Links {
         self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))
     }
 
-    /// The link `id` as it is now, if it still has the right to this computer's settings. A body can take as long as its
-    /// sender likes, and the owner may have taken the right, the link or either switch back since its head was let in.
+    /// The link `id` as it is now, if it still works. A body can take as long as its sender likes, and the owner may have
+    /// taken a right, the link or either switch back since its head was let in.
     fn still(&self, gate: &Gate<'_>, client: &Client, id: &str) -> Result<Inbound, Response> {
         if self.hosts.active().is_err() {
             return Err(links_off());
         }
         let inbound = self.hosts.inbound_by_id(id).ok_or_else(|| unauthorized(&self.hosts.ended_reason(id).unwrap_or_default()))?;
         gate.require(client, Scope::Read)?;
-        self.settings(&inbound)?;
         Ok(inbound)
     }
 

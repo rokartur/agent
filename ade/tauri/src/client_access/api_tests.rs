@@ -335,7 +335,7 @@ impl Lab {
     /// Sends a request whose body comes only after `meanwhile`, when its head was already let in.
     pub(crate) fn held_back(&self, request: Request, meanwhile: impl FnOnce()) -> (u16, Value) {
         let mut head = http::read_head(&mut &request.head()[..]).unwrap();
-        match handle(&self.context, &mut head, &mut HeldBack { meanwhile: Some(Box::new(meanwhile)), body: &request.body }) {
+        match handle(&self.context, &Door::Loopback, &mut head, &mut HeldBack { meanwhile: Some(Box::new(meanwhile)), body: &request.body }) {
             Outcome::Answer(response) => (response.status, serde_json::from_slice(&response.body).unwrap_or(Value::Null)),
             _ => panic!("the request opened a stream"),
         }

@@ -994,6 +994,37 @@ fn a_change_whose_body_comes_after_the_right_is_gone_is_not_made() {
 }
 
 #[test]
+fn nothing_a_link_asks_is_done_once_the_link_ended_while_its_body_came() {
+    type Meanwhile = (&'static str, fn(&Computer), &'static str);
+    let ways: [Meanwhile; 3] = [
+        ("the link is revoked", |b| b.hosts.revoke_inbound(&inbound_of(b).id).unwrap(), "revoked"),
+        ("its client is revoked", |b| b.lab().revoke(&inbound_of(b).client), "unpaired"),
+        ("linked environments go off", |b| b.hosts.enable(false).unwrap(), "links_off"),
+    ];
+    let routes = [
+        ("connect", json!({})),
+        ("start", json!({"command": ["codex"], "cwd": "", "ceiling": "full-access", "prompt": "Look."})),
+        ("send", json!({"id": "one", "text": "Look.", "ceiling": "full-access"})),
+        ("stop", json!({"id": "one"})),
+        ("pr", json!({"method": "forge_act", "params": {"id": "one"}})),
+        ("transcribe", json!({"audio": ""})),
+        ("back", json!({"code": "x", "routes": [], "access": "full"})),
+        ("sessions", json!({})),
+        ("load", json!({"any": 1})),
+    ];
+    for (route, body) in routes {
+        for (what, meanwhile, code) in ways {
+            let world = World::new();
+            let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+            let token = a.token(&link(&a, &b, Access::Full, Pr::Act));
+            let ask = request("POST", &format!("/client/v1/x/links/{route}")).bearer(&token).json(body.clone());
+            let (status, answer) = b.lab().held_back(ask, || meanwhile(&b));
+            assert_eq!(answer["error"]["code"], code, "{route}, {what}: {status} {answer}");
+        }
+    }
+}
+
+#[test]
 fn a_computer_that_does_not_answer_keeps_its_values_and_nothing_is_sent_to_it_later() {
     let world = World::new();
     let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
