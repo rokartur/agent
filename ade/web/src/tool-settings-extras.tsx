@@ -476,7 +476,7 @@ function Hooks({ view, project, act }: { view: ToolSettingsView["hooks"]; projec
           <ul aria-label="Lifecycle hooks" className="flex flex-col gap-2 pt-3 text-xs">
             {view.lifecycle.map((hook, index) => (
               <li key={index} className="flex flex-col gap-0.5">
-                <span>
+                <span className="flex flex-wrap items-center gap-2">
                   {hook.event} · {hook.matcher || "*"}
                   {!hook.runs && <StateBadge label="Skipped until you trust the project" tone="warning" />}
                 </span>

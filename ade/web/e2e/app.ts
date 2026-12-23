@@ -310,12 +310,31 @@ export function launchAgain(home: string, args: string[]) {
   return new Promise<number | null>((resolve) => launch.on("exit", resolve));
 }
 
-/** How many windows of process `pid` are on the screen. Asks macOS. */
+/** Whether `windowsOf` can ask here. On Windows only in CI: the tests that use it change the user's own Run key. */
+export const seesWindows = process.platform === "darwin" || (process.platform === "win32" && !!process.env.CI);
+
+const mainWindow = (pid: number, script: string) =>
+  execFileSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", `$app = Get-Process -Id ${pid}; ${script}`],
+    {
+      encoding: "utf8",
+    },
+  ).trim();
+
+/** How many windows of the app `pid` are on the screen, as the system tells it. */
 export function windowsOf(pid: number) {
+  if (process.platform === "win32") return Number(mainWindow(pid, "[int]($app.MainWindowHandle -ne 0)"));
   const script = `ObjC.import("CoreGraphics");
     const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
     all.filter((one) => one.kCGWindowOwnerPID === ${pid} && one.kCGWindowLayer === 0 && one.kCGWindowBounds.Width > 300).length`;
   return Number(execFileSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" }));
+}
+
+/** Closes the main window: the title bar's button on Windows, the menu's Close Window elsewhere. */
+export async function closeWindow(page: Page, pid: number) {
+  if (process.platform === "win32") expect(mainWindow(pid, "$app.CloseMainWindow()")).toBe("True");
+  else await invoke(page, "desktop_menu_action", { action: "close-window" });
 }
 
 /** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */

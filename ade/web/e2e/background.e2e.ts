@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import {
+  closeWindow,
   expect,
   invoke,
   launchAgain,
@@ -14,6 +15,7 @@ import {
   readSession,
   seedIndex,
   seedSession,
+  seesWindows,
   test,
   windowsOf,
 } from "./app";
@@ -544,13 +546,35 @@ test("OPS-03 the Providers page checks installed agents again at the custom inte
   expect(Date.now() - started).toBeGreaterThan(20000);
 });
 
+/** What starts Agent at login: a launch agent's file on macOS, a value of the user's Run key on Windows. */
+function loginItem(home: string) {
+  const file = join(home, "Library", "LaunchAgents", "com.rokartur.agent.window.plist");
+  if (process.platform !== "win32")
+    return {
+      read: () => (existsSync(file) ? readFileSync(file, "utf8") : ""),
+      write: (text: string) => writeFileSync(file, text),
+      remove: () => rmSync(file),
+    };
+  const run = (command: string, ...args: string[]) =>
+    spawnSync(
+      "reg",
+      [command, String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "Agent", ...args],
+      { encoding: "utf8" },
+    );
+  return {
+    read: () => /REG_SZ\s+(.+)/.exec(run("query").stdout)?.[1]?.trim() ?? "",
+    write: (text: string) => expect(run("add", "/t", "REG_SZ", "/d", text, "/f").status).toBe(0),
+    remove: () => expect(run("delete", "/f").status).toBe(0),
+  };
+}
+
 test("CMD-92 the switches decide what closing the window does, and the login item is the file itself", async ({
   launch,
 }) => {
-  test.skip(process.platform !== "darwin", "asks macOS for the windows on the screen");
+  test.skip(!seesWindows, "asks macOS, or Windows in CI, for the windows on the screen");
   const home = newHome();
   seedIndex(home, [meta(home, "a", 1, { working: false })]);
-  const item = join(home, "Library", "LaunchAgents", "com.rokartur.agent.window.plist");
+  const item = loginItem(home);
   const app = await launch(home, FAST);
   const pid = app.process.pid!;
   await expect.poll(() => windowsOf(pid)).toBe(1);
@@ -561,28 +585,28 @@ test("CMD-92 the switches decide what closing the window does, and the login ite
   await expect(login).not.toBeChecked();
   await login.click();
   await expect(login).toBeChecked();
-  expect(readFileSync(item, "utf8")).toContain("<string>--background</string>");
+  expect(item.read()).toContain("--background");
   // Taken away or put back outside Agent: a page opened again shows what the file says, not what was last chosen.
-  const text = readFileSync(item);
+  const text = item.read();
   const reopen = async () => {
     await app.page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
     await openBackground(app.page);
   };
-  rmSync(item);
+  item.remove();
   await reopen();
   await expect(login).not.toBeChecked();
-  writeFileSync(item, text);
+  item.write(text);
   await reopen();
   await expect(login).toBeChecked();
   await login.click();
   await expect(login).not.toBeChecked();
-  expect(existsSync(item)).toBe(false);
+  expect(item.read()).toBe("");
   expect(JSON.stringify(saved(home))).not.toContain("login");
 
   await stay.click();
   await expect.poll(() => saved(home).run_in_background).toBe(true);
-  await invoke(app.page, "desktop_menu_action", { action: "close-window" });
+  await closeWindow(app.page, pid);
   await expect.poll(() => windowsOf(pid)).toBe(0);
   expect(app.process.exitCode, "hidden, still at work").toBeNull();
   expect(await launchAgain(home, [])).toBe(0);
@@ -590,7 +614,7 @@ test("CMD-92 the switches decide what closing the window does, and the login ite
   await stay.click();
   await expect.poll(() => saved(home).run_in_background ?? false).toBe(false);
   const closed = new Promise((resolve) => app.process.once("exit", resolve));
-  await invoke(app.page, "desktop_menu_action", { action: "close-window" }).catch(() => {});
+  await closeWindow(app.page, pid).catch(() => {});
   expect(await closed, "without it, closing the window ends Agent").toBe(0);
   await app.quit();
 });
