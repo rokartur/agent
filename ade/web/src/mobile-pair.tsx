@@ -13,6 +13,7 @@ import {
   OPERATE,
   READ,
   SCOPE_TITLES,
+  SOURCE_CONTROL,
   TERMINAL,
   offers,
   type Me,
@@ -26,6 +27,10 @@ export const SCOPE_TEXT: Record<string, { title: string; detail: string }> = {
     title: SCOPE_TITLES[OPERATE]!,
     detail: "Send messages, answer questions, and start, rename or archive sessions.",
   },
+  [SOURCE_CONTROL]: {
+    title: SCOPE_TITLES[SOURCE_CONTROL]!,
+    detail: "File, edit, comment on, close and merge them on their host, as the computer's user there.",
+  },
   [DIAGNOSTICS]: { title: SCOPE_TITLES[DIAGNOSTICS]!, detail: "Usage totals and limits, for Subscription usage." },
   [FILES]: {
     title: SCOPE_TITLES[FILES]!,
@@ -35,9 +40,8 @@ export const SCOPE_TEXT: Record<string, { title: string; detail: string }> = {
 };
 /** The scopes a computer that lists its methods grants; one that does not may also know terminals. */
 export function scopesOf(known: Me | null | undefined) {
-  return known?.methods && !known.client.scopes.includes(TERMINAL)
-    ? [READ, OPERATE, DIAGNOSTICS, FILES]
-    : [READ, OPERATE, DIAGNOSTICS, FILES, TERMINAL];
+  const all = [READ, OPERATE, SOURCE_CONTROL, DIAGNOSTICS, FILES];
+  return known?.methods && !known.client.scopes.includes(TERMINAL) ? all : [...all, TERMINAL];
 }
 
 /** What this device can do only where the computer offers it: the call each needs, and that call's scope. */

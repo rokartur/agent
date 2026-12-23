@@ -1,6 +1,6 @@
 // The device's link to the computer (MOB-01, MOB-02): pairing once, calls under /client/v1 with their errors, the
 // event stream that brings the device online, and the end of a pairing the computer revoked. Fake host only.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTransport, isNetworkError, offers, TransportError, type EventStream, type Me } from "./mobile-transport";
 
 const ME: Me = {
@@ -223,6 +223,30 @@ describe("transport", () => {
     expect(transport.connection).toEqual({ state: "unpaired", reason: "expired" });
     expect(transport.known).toBeNull();
     transport.stop();
+  });
+
+  it("waits for a change on the host longer than for a read, as the computer does", async () => {
+    vi.useFakeTimers();
+    try {
+      const transport = createTransport({
+        origin: "https://computer.test",
+        memory: memory(),
+        fetch: ((_url: string, { signal }: RequestInit) =>
+          new Promise((_, reject) =>
+            signal!.addEventListener("abort", () => reject(new Error("aborted"))),
+          )) as unknown as typeof fetch,
+        events: () => new FakeStream(),
+      });
+      const ended: string[] = [];
+      for (const method of ["forge_list", "forge_act", "forge_issue_create"])
+        transport.call(method, {}).catch((error: TransportError) => ended.push(`${method} ${error.code}`));
+      await vi.advanceTimersByTimeAsync(170_000);
+      expect(ended).toEqual(["forge_list timeout"]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(ended).toEqual(["forge_list timeout", "forge_act timeout", "forge_issue_create timeout"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends a file in pieces and resumes it where the computer says it ends", async () => {

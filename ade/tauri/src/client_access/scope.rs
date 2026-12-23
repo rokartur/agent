@@ -11,6 +11,9 @@ pub enum Scope {
     /// New sessions, prompts, stopping a turn and answering what an agent asks.
     #[serde(rename = "orchestration:operate")]
     Operate,
+    /// Writes to the host of a project's repository: its pull requests and issues.
+    #[serde(rename = "source-control:write")]
+    SourceControl,
     /// Usage totals and limits.
     #[serde(rename = "diagnostics:read")]
     Diagnostics,
@@ -24,12 +27,13 @@ pub enum Scope {
 
 impl Scope {
     /// Every permission an ordinary pairing may offer.
-    pub const ALL: [Scope; 4] = [Scope::Read, Scope::Operate, Scope::Diagnostics, Scope::Files];
+    pub const ALL: [Scope; 5] = [Scope::Read, Scope::Operate, Scope::SourceControl, Scope::Diagnostics, Scope::Files];
 
     pub fn name(self) -> &'static str {
         match self {
             Scope::Read => "orchestration:read",
             Scope::Operate => "orchestration:operate",
+            Scope::SourceControl => "source-control:write",
             Scope::Diagnostics => "diagnostics:read",
             Scope::Files => "filesystem:read",
             Scope::Terminal => "terminal:operate",
@@ -44,6 +48,7 @@ impl Scope {
         match self {
             Scope::Read => "View environment",
             Scope::Operate => "Operate tasks",
+            Scope::SourceControl => "Change pull requests and issues",
             Scope::Diagnostics => "View diagnostics and usage",
             Scope::Files => "Read files",
             Scope::Terminal => "Use terminals",
@@ -54,6 +59,7 @@ impl Scope {
         match self {
             Scope::Read => "Read sessions, their status, projects and pull requests.",
             Scope::Operate => "Start, change and stop sessions, send prompts, and answer what an agent asks, its permission requests included.",
+            Scope::SourceControl => "File, edit, comment on, close and merge pull requests and issues on their host, as this computer's user there.",
             Scope::Diagnostics => "Read usage totals and limits.",
             Scope::Files => "List the files of a session's folder.",
             Scope::Terminal => "Open and control a login shell in a trusted project as this computer's user.",
@@ -126,7 +132,8 @@ mod tests {
         assert_eq!(options.iter().map(|option| option.scope).collect::<Vec<_>>(), Scope::ALL);
         assert_eq!(options.iter().filter(|option| option.required).map(|option| option.scope).collect::<Vec<_>>(), [Scope::Read]);
         assert!(options.iter().all(|option| !option.title.is_empty() && option.description.ends_with('.')));
-        // What a phone needs for its sessions and its usage card is checked when the dialog opens; files are asked for.
-        assert_eq!(options.iter().filter(|option| option.preset).map(|option| option.scope).collect::<Vec<_>>(), [Scope::Read, Scope::Operate, Scope::Diagnostics]);
+        // What a phone needs for its sessions, pull requests and usage card is checked when the dialog opens; files are
+        // asked for.
+        assert_eq!(options.iter().filter(|option| option.preset).map(|option| option.scope).collect::<Vec<_>>(), [Scope::Read, Scope::Operate, Scope::SourceControl, Scope::Diagnostics]);
     }
 }

@@ -197,7 +197,7 @@ pub fn blocked_reason(pr: &Value) -> Option<String> {
         _ if pr["reviewDecision"] == "REVIEW_REQUIRED" => Some("It needs an approving review.".into()),
         _ if running > 0 => Some(format!("{running} check{} still running.", if running == 1 { " is" } else { "s are" })),
         "BLOCKED" => Some("A branch protection rule blocks the merge.".into()),
-        _ => Some("GitHub is still working out whether it can merge.".into()),
+        _ => Some("The host is still working out whether it can merge.".into()),
     }
 }
 

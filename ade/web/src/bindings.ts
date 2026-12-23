@@ -1643,8 +1643,13 @@ export type ForgeAction_Deserialize =
 { type: "disable_auto_merge" } | { type: "update_branch" } | { type: "comment"; body: string } | 
 /**  `verdict` is `approve`, `request-changes` or `comment`; `comments` are the line comments drafted on the page. */
 { type: "review"; verdict: string; body: string; comments?: ForgeLineComment_Deserialize[]; head?: string } | { type: "rename"; title: string } | { type: "set_body"; body: string } | { type: "set_base"; base: string } | { type: "add_reviewer"; login: string } | { type: "remove_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "remove_label"; name: string } | 
-/**  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. */
-{ type: "react"; comment: string; content?: string } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
+/**
+ *  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+ *  the viewer's own is taken back.
+ */
+{ type: "react"; comment: string; content?: string; remove?: boolean } | 
+/**  Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread. */
+{ type: "edit_comment"; comment: string; body: string; inline?: boolean } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
 /**  Marks a file of the pull request viewed, or not, on the host. */
 { type: "viewed"; path: string; viewed: boolean } | 
 /**  An issue's `reason` is `completed` or `not planned`. */
@@ -1654,7 +1659,11 @@ export type ForgeAction_Deserialize =
 /**  Opens a pull request that reverts this merged one. */
 { type: "revert" } | 
 /**  Lets the workflows of a fork's pull request run. */
-{ type: "approve_workflows" };
+{ type: "approve_workflows" } | 
+/**  Of an issue. */
+{ type: "add_assignee"; login: string } | { type: "remove_assignee"; login: string } | 
+/**  Moves an Azure Boards work item to a state of its type. */
+{ type: "set_state"; name: string };
 
 /**  A write the page asks the host for, on the pull request or issue shown. */
 export type ForgeAction_Serialize = 
@@ -1667,8 +1676,13 @@ export type ForgeAction_Serialize =
 { type: "disable_auto_merge" } | { type: "update_branch" } | { type: "comment"; body: string } | 
 /**  `verdict` is `approve`, `request-changes` or `comment`; `comments` are the line comments drafted on the page. */
 { type: "review"; verdict: string; body: string; comments: ForgeLineComment_Serialize[]; head: string } | { type: "rename"; title: string } | { type: "set_body"; body: string } | { type: "set_base"; base: string } | { type: "add_reviewer"; login: string } | { type: "remove_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "remove_label"; name: string } | 
-/**  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. */
-{ type: "react"; comment: string; content: string } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
+/**
+ *  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+ *  the viewer's own is taken back.
+ */
+{ type: "react"; comment: string; content: string; remove: boolean } | 
+/**  Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread. */
+{ type: "edit_comment"; comment: string; body: string; inline: boolean } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
 /**  Marks a file of the pull request viewed, or not, on the host. */
 { type: "viewed"; path: string; viewed: boolean } | 
 /**  An issue's `reason` is `completed` or `not planned`. */
@@ -1678,7 +1692,11 @@ export type ForgeAction_Serialize =
 /**  Opens a pull request that reverts this merged one. */
 { type: "revert" } | 
 /**  Lets the workflows of a fork's pull request run. */
-{ type: "approve_workflows" };
+{ type: "approve_workflows" } | 
+/**  Of an issue. */
+{ type: "add_assignee"; login: string } | { type: "remove_assignee"; login: string } | 
+/**  Moves an Azure Boards work item to a state of its type. */
+{ type: "set_state"; name: string };
 
 export type ForgeCheck = {
 	name: string,
@@ -1686,15 +1704,15 @@ export type ForgeCheck = {
 	outcome: string,
 	/**  Empty unless a web page. */
 	url: string,
-	/**  Agent can read its failed log and run it again: it ran on GitHub Actions. */
+	/**  Agent can read its log and run it again: it ran on GitHub Actions, GitLab CI or Bitbucket Pipelines. */
 	actions: boolean,
 };
 
 /**  What the checks popover asks for beyond the list. */
 export type ForgeCiAction = 
-/**  The log of the failed steps of the run a check's page (`url`) belongs to. */
+/**  The log of the failed steps of the run or job a check's page (`url`) belongs to. */
 { type: "logs"; url: string } | 
-/**  Runs it again; only its failed jobs with `failed_only`. */
+/**  Runs it again; of a GitHub Actions run only its failed jobs with `failed_only`. */
 { type: "rerun"; url: string; failed_only: boolean } | 
 /**  A Markdown or HTML file of the pull request at its head, for the Artifacts tab. */
 { type: "artifact"; path: string };
@@ -2123,6 +2141,11 @@ export type ForgeOutcome_Deserialize = {
 	message: string,
 	/**  The page of what was made: a pull request, an issue, a repository. */
 	url: string,
+	/**
+	 *  A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+	 *  and then its text.
+	 */
+	posted: number,
 };
 
 /**  What an action did. With `confirm` set it did nothing yet: the same call with `confirm.token` does it. */
@@ -2133,6 +2156,11 @@ export type ForgeOutcome_Serialize = {
 	message: string,
 	/**  The page of what was made: a pull request, an issue, a repository. */
 	url: string,
+	/**
+	 *  A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+	 *  and then its text.
+	 */
+	posted: number,
 };
 
 export type ForgePart = {
@@ -2230,6 +2258,8 @@ export type ForgeRow = {
 	/**  The branch a pull request comes from. */
 	head: string,
 	draft: boolean,
+	/**  Who an issue is assigned to. */
+	assignees: string[],
 };
 
 /**  The folder a command works in: a session's, or a project the user added. No other path is taken. */
@@ -2371,6 +2401,8 @@ export type ForgeView_Deserialize = {
 	state?: string,
 	search?: string,
 	author?: string,
+	/**  Of an issue. */
+	assignee?: string,
 	label?: string,
 	group?: string,
 	/**  Grouping is independent of the review status filter. Older views used `group` for both. */
@@ -2386,6 +2418,8 @@ export type ForgeView_Serialize = {
 	state: string,
 	search: string,
 	author: string,
+	/**  Of an issue. */
+	assignee: string,
 	label: string,
 	group: string,
 	/**  Grouping is independent of the review status filter. Older views used `group` for both. */

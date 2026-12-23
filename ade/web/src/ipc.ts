@@ -205,7 +205,11 @@ export async function snapshotWindow(id: number) {
 /** First call returns the identity of the running turn. Only that turn may be stopped after confirmation. */
 export const forceStopTurn = (id: string, expected: string | null = null) =>
   invoke<string>("force_stop_turn", { id, expected });
-export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
+/**
+ * The user's Stop: ends the turn and the session's pull request watches. `replace` ends the turn only to make room for
+ * the message that follows, and leaves the watches.
+ */
+export const cancelTurn = (id: string, replace = false) => invoke("cancel_turn", { id, replace });
 
 export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });
 
@@ -220,8 +224,8 @@ export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to
 
 /** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
 export const continueAfterSetup = (id: string) => invoke("continue_after_setup", { id });
-export const startInWorktree = (project: string, consent: string | null, prHead?: string) =>
-  invoke<string>("start_in_worktree", { project, consent, prHead });
+export const startInWorktree = (project: string, consent: string | null, prHead?: string, prBranch?: string) =>
+  invoke<string>("start_in_worktree", { project, consent, prHead, prBranch });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
 export const restartTerminalAgent = (id: string, terminal: "restart" | "chat") =>

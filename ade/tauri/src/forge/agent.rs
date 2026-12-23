@@ -12,18 +12,23 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::ci::Run;
 use super::pr::{self, ForgeLineComment, ForgeQuery};
-use super::run::{Cli, Program, WRITE};
+use super::run::{Cli, Program};
 use super::stack::{self, ForgeStackAction};
-use super::{Blocked, ForgeAction, ForgeGitAction, ForgeKind, ForgeScope, Place, Provider, Reach, WatchTarget, forgejo, git, guide, link, place, push_hooks, settings, watch};
+use super::{Blocked, ForgeAction, ForgeGitAction, ForgeKind, ForgeScope, Place, Provider, Reach, WatchTarget, git, guide, link, place, push_hooks, settings, watch};
 use crate::ipc::Sessions;
 use crate::ipc::app_approval::{self, Reply};
 
 const PRS: ForgeKind = ForgeKind::PullRequests;
 /// What one answer holds of a diff, a conversation or a body, in bytes: enough to work with, little enough to read.
-const PAGE: usize = 60_000;
-const BODY: usize = 20_000;
-const BAD_CURSOR: &str = "This cursor is not from this tool. Pass a nextCursor from its last result.";
+pub(super) const PAGE: usize = 60_000;
+pub(super) const BODY: usize = 20_000;
+/// The most linked pull requests in one answer.
+const LINKS: usize = 50;
+/// The most failing checks whose logs one call reads.
+const LOGS: usize = 10;
+pub(super) const BAD_CURSOR: &str = "This cursor is not from this tool. Pass a nextCursor from its last result.";
 const HOOKS_DECLINED: &str = "The person declined to run this repository's push hooks. Nothing was pushed and no PR was opened.";
 const HOOKS_UNANSWERED: &str = "Agent has no approval from the person for this repository's push hooks. Nothing was pushed and no PR was opened. Call again to ask.";
 const HOOKS_SKIPPED: &str = "The repository's push hooks were not run, because no turn was running for Agent to ask a person to approve them in.";
@@ -77,7 +82,7 @@ pub(crate) fn tools() -> Vec<Value> {
             "list_thread_pull_requests",
             "List thread pull requests",
             "List this thread's PRs, with state and stack order (bottom to top). Not an end-of-work check.",
-            json!({"threadId": text, "states": states}),
+            json!({"threadId": text, "states": states, "cursor": text}),
             &[],
             (true, false, true, false),
         ),
@@ -188,7 +193,8 @@ pub(super) struct Desk {
     pub reach: Reach,
 }
 
-pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value) -> Result<Value, String> {
+/// The desk of the session's folder, as long as the session still works in it.
+pub(super) fn desk(app: &AppHandle, meta: &SessionMeta) -> Result<Desk, String> {
     let place = place(&app.state::<Mutex<Store>>(), &ForgeScope::Session(meta.id.clone()))?;
     if place.dir != std::path::Path::new(&meta.cwd) {
         return Err("The session moved to a different folder.".into());
@@ -197,7 +203,11 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value
     if !reach.repo.contains('/') {
         return Err("This session's folder has no repository remote.".into());
     }
-    let desk = Desk { place, reach };
+    Ok(Desk { place, reach })
+}
+
+pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value) -> Result<Value, String> {
+    let desk = desk(app, meta)?;
     match tool {
         "link_pull_request" | "unlink_pull_request" => {
             let (number, url) = parse::<WatchTarget>(input)?.resolve(&meta.id, &desk.reach.repo, desk.reach.provider)?;
@@ -251,10 +261,10 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value
             Ok(json!({"unlinkedCount": count, "remaining": all.len() - count, "unlinked": unlinked.into_iter().map(|(_, group)| group).collect::<Vec<_>>()}))
         }
         "list_thread_pull_requests" => {
-            let input: States = parse(input)?;
+            let input: ThreadList = parse(input)?;
             own_thread(&input.thread_id, meta)?;
             let watched = watch::states(&desk.place.root);
-            Ok(desk.thread_list(meta, &input.states, |number| watched.iter().any(|state| state.session == meta.id && state.number == number)))
+            desk.thread_list(meta, &input, |number| watched.iter().any(|state| state.session == meta.id && state.number == number))
         }
         "write_pull_request_guides" => desk.write_guides(&meta.id, parse(input)?),
         "read_pull_request_guide" => desk.read_guide(&meta.id, &parse(input)?),
@@ -263,7 +273,7 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, tool: &str, input: Value
     }
 }
 
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, String> {
+pub(super) fn parse<T: DeserializeOwned>(input: Value) -> Result<T, String> {
     serde_json::from_value(if input.is_null() { json!({}) } else { input }).map_err(|error| format!("Invalid input: {error}."))
 }
 
@@ -307,6 +317,14 @@ struct States {
     thread_id: Option<String>,
     #[serde(default)]
     states: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct ThreadList {
+    thread_id: Option<String>,
+    states: Vec<String>,
+    cursor: Option<String>,
 }
 
 /// The pull request a tool works on; without a number, that of the thread's branch.
@@ -429,7 +447,7 @@ struct Guides {
     pull_requests: Vec<WatchTarget>,
 }
 
-fn text(value: &Value) -> &str {
+pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }
 
@@ -441,7 +459,7 @@ fn lower(value: &Value) -> String {
 }
 
 /// At most `most` bytes of `text`, cut between characters, with a note when something was left out.
-fn cut(text: &str, most: usize) -> String {
+pub(super) fn cut(text: &str, most: usize) -> String {
     if text.len() <= most {
         return text.to_string();
     }
@@ -449,11 +467,11 @@ fn cut(text: &str, most: usize) -> String {
 }
 
 /// A page's cursor names what it is of and the head it was read at, so a moved pull request is not read half and half.
-fn cursor(kind: &str, offset: usize, head: &str) -> String {
+pub(super) fn cursor(kind: &str, offset: usize, head: &str) -> String {
     format!("{kind}:{offset}:{head}")
 }
 
-fn page_of(cursor: &str) -> Result<(&str, usize, &str), String> {
+pub(super) fn page_of(cursor: &str) -> Result<(&str, usize, &str), String> {
     let mut parts = cursor.splitn(3, ':');
     match (parts.next(), parts.next().and_then(|offset| offset.parse().ok()), parts.next()) {
         (Some(kind), Some(offset), Some(head)) => Ok((kind, offset, head)),
@@ -479,7 +497,7 @@ fn mergeability(item: &Value) -> &'static str {
     }
 }
 
-fn or_null(text: &str) -> Value {
+pub(super) fn or_null(text: &str) -> Value {
     if text.is_empty() { Value::Null } else { json!(text) }
 }
 
@@ -566,10 +584,7 @@ impl Desk {
     }
 
     fn full(&self, number: u64) -> Result<(Value, String), String> {
-        if self.reach.provider == Provider::Forgejo {
-            return Ok((forgejo::item(&self.reach, &self.place.dir, PRS, number)?, String::new()));
-        }
-        pr::read(self.cli(), &self.place.dir, self.reach.provider, PRS, number)
+        self.reach.read(&self.place.dir, PRS, number)
     }
 
     fn read(&self, number: u64, input: Read) -> Result<Value, String> {
@@ -639,8 +654,8 @@ impl Desk {
             fields.insert("conversation".into(), conversation(&item, &threads, (with_threads, with_comments, resolved), (&kind, offset, head)));
         }
         if asked("diff") {
-            if patch.is_empty() && self.reach.provider == Provider::Forgejo {
-                return Err("Agent cannot read a diff from Forgejo yet. Fetch the branch and use git diff.".into());
+            if let Some(error) = item["patchError"].as_str() {
+                return Err(error.into());
             }
             if offset > patch.len() || !patch.is_char_boundary(offset) {
                 return Err(BAD_CURSOR.into());
@@ -666,7 +681,7 @@ impl Desk {
                 let kind = if name.to_lowercase().ends_with(".html") || name.to_lowercase().ends_with(".htm") { "text/html" } else { "text/markdown" };
                 let mut row = json!({"number": at + 1, "name": name, "type": kind, "commitSha": or_null(head), "updatedAt": item["updatedAt"]});
                 if picked == Some(name) {
-                    let body = pr::ci(self.cli(), &self.place.dir, self.reach.provider, number, pr::ForgeCiAction::Artifact { path: name.clone() })?;
+                    let body = pr::ci(&self.reach, &self.place.dir, number, pr::ForgeCiAction::Artifact { path: name.clone() })?;
                     if body.len() > PAGE {
                         row["truncated"] = json!(true);
                     }
@@ -690,9 +705,9 @@ impl Desk {
         let mut query = ForgeQuery { state: input.state, search: input.query, limit: (offset + limit + 1) as u32, ..ForgeQuery::default() };
         match (input.involvement.as_str(), github) {
             ("" | "all", _) => {}
-            ("authored", true) => query.author = "@me".into(),
             ("reviewing", true) => query.search = format!("{} review-requested:@me", query.search).trim().to_string(),
-            (_, false) => return Err(format!("Agent cannot filter {} by involvement yet.", self.reach.provider.label())),
+            ("authored", _) => query.author = self.reach.me(&self.place.dir)?,
+            ("reviewing", _) => query.reviewer = self.reach.me(&self.place.dir)?,
             (other, _) => return Err(format!("No involvement {other}: it is all, reviewing or authored.")),
         }
         if github {
@@ -722,14 +737,25 @@ impl Desk {
     }
 
     /// Does `action` for the agent. What the page confirms with a button, the agent's permission mode decided already.
-    fn act(&self, number: u64, mut action: impl FnMut() -> ForgeAction) -> Result<String, String> {
-        let mut once =
-            |confirm: Option<&str>| pr::act(pr::Site { cli: self.cli(), dir: &self.place.dir, provider: self.reach.provider, settings: &self.reach.settings }, PRS, number, action(), confirm);
+    fn act(&self, number: u64, action: impl FnMut() -> ForgeAction) -> Result<String, String> {
+        self.act_on(PRS, number, action)
+    }
+
+    pub(super) fn act_on(&self, kind: ForgeKind, number: u64, mut action: impl FnMut() -> ForgeAction) -> Result<String, String> {
+        let mut once = |confirm: Option<&str>| self.reach.act(&self.place.dir, kind, number, action(), confirm);
         let mut outcome = once(None)?;
         if let Some(confirm) = &outcome.confirm {
             outcome = once(Some(&confirm.token))?;
         }
-        if outcome.done { Ok(outcome.message) } else { Err("The PR changed while this ran. Read it again. Nothing was changed.".into()) }
+        if outcome.done {
+            Ok(outcome.message)
+        } else if outcome.posted > 0 {
+            // An agent has no draft that keeps the rest, and would post all of it again.
+            let said = outcome.message.strip_suffix(pr::REST_KEPT).unwrap_or(&outcome.message);
+            Err(format!("{said} They went in this order: the line comments as you gave them, the body, the verdict. Send only what is missing; do not repeat what was posted."))
+        } else {
+            Err(format!("The {} changed while this ran. Read it again. Nothing was changed.", if kind == PRS { "PR" } else { "issue" }))
+        }
     }
 
     fn update(&self, number: u64, edit: Edit) -> Result<Value, String> {
@@ -812,19 +838,21 @@ impl Desk {
 
     /// Refuses when the head is not the commit the agent read.
     fn at_head(&self, number: u64, seen: &str, undone: &str) -> Result<(), String> {
-        let now = pr::same_head(self.cli(), &self.place.dir, self.reach.provider, number, "", "")?;
+        let now = self.reach.same_head(&self.place.dir, number, "", "")?;
         let head = text(&now["headRefOid"]);
         if head.is_empty() {
             return Err(format!("The host did not report the PR's head. {undone}"));
         }
-        if head != seen { Err(format!("The PR's head moved from {seen} to {head}. {undone} Read it again first.")) } else { Ok(()) }
+        if pr::same_commit(head, seen) { Ok(()) } else { Err(format!("The PR's head moved from {seen} to {head}. {undone} Read it again first.")) }
     }
 
     fn review(&self, number: u64, input: Review) -> Result<Value, String> {
         if input.verdict == "approve" && input.expected_head_sha.is_none() {
             return Err("Approving needs expectedHeadSha: headSha in pull_request_read.".into());
         }
-        if input.verdict != "approve" && input.body.trim().is_empty() && input.comments.is_empty() {
+        // Bitbucket takes a request for changes alone, as one that failed after its comments were posted.
+        let alone = input.verdict == "approve" || (input.verdict == "request-changes" && self.reach.provider == Provider::Bitbucket);
+        if !alone && input.body.trim().is_empty() && input.comments.is_empty() {
             return Err("Write the review's body or a line comment.".into());
         }
         if input.comments.len() > 50 {
@@ -878,7 +906,7 @@ impl Desk {
             let (method, head) = (&method, &input.expected_head_sha);
             self.act(number, || ForgeAction::Merge { method: method.clone(), auto: input.auto, head: head.clone() })?
         };
-        let now = pr::list_one(self.cli(), &self.place.dir, self.reach.provider, PRS, number).ok();
+        let now = self.reach.one(&self.place.dir, PRS, number).ok();
         let mut result = self.identity(number, &self.url(number)?);
         result["state"] = now.map_or(Value::Null, |now| json!(lower(&now["state"])));
         result["note"] = json!(note);
@@ -889,11 +917,11 @@ impl Desk {
         if rerun && input.tail_lines.is_some() {
             return Err("tailLines is for ci_logs.".into());
         }
+        self.reach.runs_checks()?;
         let tail = input.tail_lines.unwrap_or(200).clamp(1, 2000);
-        let now = if self.reach.provider == Provider::Forgejo { self.full(number)?.0 } else { pr::list_one(self.cli(), &self.place.dir, self.reach.provider, PRS, number)? };
-        let rollup = now["statusCheckRollup"].as_array().cloned().unwrap_or_default();
+        let rollup = self.reach.checks(&self.place.dir, number)?;
         let picked: Vec<&Value> = match &input.check {
-            Some(name) => rollup.iter().filter(|check| forge::check_name(check) == name).collect(),
+            Some(name) => rollup.iter().filter(|check| forge::check_name(check).eq_ignore_ascii_case(name.trim())).collect(),
             None => rollup.iter().filter(|check| forge::outcome(check) == Outcome::Failed).collect(),
         };
         if picked.is_empty() {
@@ -903,45 +931,31 @@ impl Desk {
             });
         }
         let named = input.check.is_some();
-        let mut done: HashMap<String, Result<(), String>> = HashMap::new();
+        let mut done: HashMap<Run, Result<(), String>> = HashMap::new();
         let checks: Vec<Value> = picked
             .iter()
             .enumerate()
             .map(|(at, check)| {
-                let (name, url) = (forge::check_name(check), forge::check_url(check));
-                let run = if self.reach.provider == Provider::Github { pr::run_of(url) } else { None };
-                let elsewhere = "This check did not run on GitHub Actions. Open its page.";
+                let name = forge::check_name(check);
                 if rerun {
-                    let result = match &run {
-                        None => Err(elsewhere.to_string()),
-                        Some((run, job)) => {
+                    let result = match Run::of(&self.reach, check) {
+                        None => Err(self.reach.elsewhere()),
+                        Some(run) => {
                             // Two failing jobs of one run start again together.
-                            let args = match (named, job) {
-                                (true, Some(job)) => vec!["run".into(), "rerun".into(), format!("--job={job}")],
-                                _ => vec!["run".to_string(), "rerun".into(), run.clone(), "--failed".into()],
+                            let run = match run {
+                                Run::Github { run, .. } if !named => Run::Github { run, job: None },
+                                run => run,
                             };
-                            done.entry(args.join(" ")).or_insert_with(|| self.cli().text(Program::Gh, &self.place.dir, &args.iter().map(String::as_str).collect::<Vec<_>>(), WRITE).map(drop)).clone()
+                            done.entry(run.clone()).or_insert_with(|| self.reach.rerun(&self.place.dir, &run)).clone()
                         }
                     };
                     return json!({"name": name, "rerun": result.is_ok(), "detail": result.err()});
                 }
-                let log = match &run {
-                    None => Err(elsewhere.to_string()),
-                    Some(_) if at >= 10 => Err("Only the first ten logs are read. Name this check to read its log.".to_string()),
-                    Some((run, job)) => {
-                        let job = job.as_ref().map(|job| format!("--job={job}"));
-                        let failed = forge::outcome(check) == Outcome::Failed;
-                        let args = ["run", "view", job.as_deref().unwrap_or(run), if failed { "--log-failed" } else { "--log" }];
-                        self.cli().text(Program::Gh, &self.place.dir, &args, WRITE)
-                    }
-                };
+                let log = if at >= LOGS { Err(format!("Only the first {LOGS} logs are read. Name this check to read its log.")) } else { self.reach.log(&self.place.dir, check, (tail, PAGE)) };
+                let url = or_null(forge::check_url(check));
                 match log {
-                    Ok(log) if log.trim().is_empty() => json!({"name": name, "url": or_null(url), "log": null, "truncated": false, "detail": "The run has no log yet, or it is no longer kept."}),
-                    Ok(log) => {
-                        let (log, cut) = last_lines(&log, tail);
-                        json!({"name": name, "url": or_null(url), "log": log, "truncated": cut, "detail": null})
-                    }
-                    Err(error) => json!({"name": name, "url": or_null(url), "log": null, "truncated": false, "detail": error}),
+                    Ok(log) => json!({"name": name, "url": url, "log": or_null(&log.text), "truncated": log.cut, "detail": log.note}),
+                    Err(error) => json!({"name": name, "url": url, "log": null, "truncated": false, "detail": error}),
                 }
             })
             .collect();
@@ -955,8 +969,7 @@ impl Desk {
         let numbers: Vec<u64> = meta.links.iter().filter(|(kind, _)| kind == "pr").map(|(_, number)| *number).collect();
         let read = |number: u64| match self.reach.provider {
             Provider::Github => self.cli().json(Program::Gh, &self.place.dir, &["pr", "view", &number.to_string(), "--json", "number,title,state,url,headRefName,baseRefName,isDraft"]),
-            Provider::Forgejo => forgejo::item(&self.reach, &self.place.dir, PRS, number),
-            provider => pr::list_one(self.cli(), &self.place.dir, provider, PRS, number),
+            _ => self.reach.one(&self.place.dir, PRS, number),
         };
         let mut all = Vec::new();
         for some in numbers.chunks(8) {
@@ -968,7 +981,13 @@ impl Desk {
         all
     }
 
-    fn thread_list(&self, meta: &SessionMeta, states: &[String], watching: impl Fn(u64) -> bool) -> Value {
+    fn thread_list(&self, meta: &SessionMeta, input: &ThreadList, watching: impl Fn(u64) -> bool) -> Result<Value, String> {
+        let offset = match input.cursor.as_deref().map(page_of).transpose()? {
+            None => 0,
+            Some(("links", offset, _)) => offset,
+            Some(_) => return Err(BAD_CURSOR.into()),
+        };
+        let states = &input.states;
         let all = self.linked(meta);
         let known: Vec<Value> = all.iter().filter_map(|(_, item)| item.as_ref().ok().cloned()).collect();
         let mut chains: Vec<Vec<u64>> = Vec::new();
@@ -978,7 +997,7 @@ impl Desk {
                 chains.push(chain);
             }
         }
-        let rows: Vec<Value> = all
+        let mut rows: Vec<Value> = all
             .iter()
             .filter(|(_, item)| states.is_empty() || item.as_ref().is_ok_and(|item| states.contains(&lower(&item["state"]))))
             .map(|(number, item)| {
@@ -992,8 +1011,12 @@ impl Desk {
                 row["stack"] = chain.map_or(Value::Null, |chain| json!({"kind": "derived", "position": chain.iter().position(|each| each == number).unwrap_or_default() + 1, "size": chain.len()}));
                 row
             })
+            .skip(offset)
             .collect();
-        json!({"pullRequests": rows, "chains": chains.iter().map(|chain| json!({"kind": "derived", "numbers": chain})).collect::<Vec<_>>(), "nextCursor": null})
+        let more = rows.len() > LINKS;
+        rows.truncate(LINKS);
+        let chains: Vec<Value> = chains.iter().map(|chain| json!({"kind": "derived", "numbers": chain})).collect();
+        Ok(json!({"pullRequests": rows, "chains": chains, "nextCursor": more.then(|| cursor("links", offset + LINKS, ""))}))
     }
 
     fn guide_key(&self, number: u64) -> GuideKey {
@@ -1001,7 +1024,7 @@ impl Desk {
     }
 
     fn head(&self, number: u64) -> Result<String, String> {
-        let now = pr::same_head(self.cli(), &self.place.dir, self.reach.provider, number, "", "")?;
+        let now = self.reach.same_head(&self.place.dir, number, "", "")?;
         Some(text(&now["headRefOid"]).to_string()).filter(|head| !head.is_empty()).ok_or_else(|| "The host did not report the PR's head.".into())
     }
 
@@ -1060,18 +1083,6 @@ impl Desk {
         result["currentHeadSha"] = json!(head);
         Ok(result)
     }
-}
-
-/// The last `most` lines of a log and whether more came before them, within what one answer holds.
-fn last_lines(log: &str, most: usize) -> (String, bool) {
-    let lines: Vec<&str> = log.lines().collect();
-    let mut from = lines.len().saturating_sub(most);
-    let mut size: usize = lines[from..].iter().map(|line| line.len() + 1).sum();
-    while size > PAGE && from + 1 < lines.len() {
-        size -= lines[from].len() + 1;
-        from += 1;
-    }
-    (cut(&lines[from..].join("\n"), PAGE), from > 0)
 }
 
 fn conversation(item: &Value, threads: &[Value], (with_threads, with_comments, resolved): (bool, bool, bool), (kind, offset, head): (&str, usize, &str)) -> Value {
@@ -1202,7 +1213,7 @@ impl Desk {
     /// push runs none of them and the result says so.
     fn create(&self, input: Create, full: bool, ask: impl Fn(Value) -> Reply, on_push: impl Fn(&std::path::Path, &str)) -> Result<Value, String> {
         let (cli, provider) = (self.cli(), self.reach.provider);
-        if !matches!(provider, Provider::Github | Provider::Gitlab) {
+        if !provider.can().contains(&"create") {
             return Err(format!("Agent cannot open a pull request on {} yet. Nothing was pushed.", provider.label()));
         }
         if input.title.trim().is_empty() {

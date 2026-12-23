@@ -111,6 +111,8 @@ struct Live {
     ends: Ends,
     agent: Mutex<Option<Arc<Agent>>>,
     cancel: Mutex<Option<ActiveTurn>>,
+    /// The user stopped the last turn. Its agent may still have a call on the way; the next prompt clears this.
+    halted: std::sync::atomic::AtomicBool,
     /// Closed once the agent being started is up or failed: a second caller waits on it rather than starting another.
     starting: Mutex<Option<async_channel::Receiver<()>>>,
     /// The CLI permits a single background job per client. Opening a linked
@@ -138,6 +140,7 @@ impl Live {
             ends: Ends::default(),
             agent: Mutex::new(None),
             cancel: Mutex::new(None),
+            halted: Default::default(),
             starting: Mutex::new(None),
             file_requests: tauri::async_runtime::Mutex::new(()),
             refused: Mutex::new(setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str))),
@@ -722,11 +725,11 @@ pub fn setup_to_ask(store: State<Mutex<Store>>, project: String) -> Result<Optio
 
 /// The project menu uses the configured default base and prefix.
 #[tauri::command]
-pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>, pr_head: Option<String>) -> Result<String, String> {
+pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>, pr_head: Option<String>, pr_branch: Option<String>) -> Result<String, String> {
     crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
     let review_only = pr_head.is_some();
     let start_from = match pr_head {
-        Some(head) => crate::forge::prepare_pr_head(&app.state::<Mutex<Store>>(), &project, head).await?,
+        Some(head) => crate::forge::prepare_pr_head(&app.state::<Mutex<Store>>(), &project, head, pr_branch.unwrap_or_default()).await?,
         None => String::new(),
     };
     let pick = Pick::New { start_from, prefix: None, repositories: Vec::new() };
@@ -1394,6 +1397,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             }
             let work = author.as_ref().and_then(|author| author.job.clone()).unwrap_or_else(|| run.clone());
             *active = Some(ActiveTurn { id: new_id(), stop: cancel, goal: goal.is_some(), work });
+            live.halted.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         // A cancel either ended the job or the run before this look, or comes after it and finds the channel above.
         let ended = || (!run.is_empty() && app.state::<crate::automations::Automations>().run_ended(&run)).then(|| "The run ended before its message was sent.".to_string());
@@ -2389,12 +2393,45 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
     (command, launch)
 }
 
-/// Cancels session `id`'s turn; its open requests are answered as cancelled first, as ACP asks.
+/// The user's Stop: cancels session `id`'s turn and ends its pull request watches, so nothing wakes it on its own.
+/// With `replace` the turn only makes room for the user's next message, which is no Stop: the watches go on.
 #[tauri::command]
-pub fn cancel_turn(sessions: State<Sessions>, id: String) -> Result<(), String> {
-    let children = cancel_children(&sessions, &id);
-    let parent = cancel_one(&sessions, &id);
+pub fn cancel_turn(app: AppHandle, id: String, replace: Option<bool>) -> Result<(), String> {
+    if replace != Some(true) {
+        stop_watches(&app, &id);
+    }
+    end_turn(&app.state::<Sessions>(), &id)
+}
+
+/// Cancels session `id`'s turn; its open requests are answered as cancelled first, as ACP asks.
+pub(crate) fn end_turn(sessions: &Sessions, id: &str) -> Result<(), String> {
+    let children = cancel_children(sessions, id);
+    let parent = cancel_one(sessions, id);
     parent.and(children)
+}
+
+/// Whether the user stopped the last turn of `id` and sent nothing since.
+pub(crate) fn halted(sessions: &Sessions, id: &str) -> bool {
+    sessions.live.lock().unwrap().get(id).is_some_and(|live| live.halted.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// Ends the watches of a session the user stopped, and has its next prompt say so: the agent would wait for a wake
+/// that no longer comes.
+fn stop_watches(app: &AppHandle, id: &str) {
+    // Before the watches go: a call of the stopped turn that is still on its way then starts none.
+    if let Some(live) = app.state::<Sessions>().live.lock().unwrap().get(id) {
+        live.halted.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    let store = app.state::<Mutex<Store>>();
+    let root = store.lock().unwrap().root.clone();
+    let stopped = crate::forge::stop_watches(&root, id);
+    if stopped.is_empty() {
+        return;
+    }
+    let note = crate::forge::stopped_note(&stopped);
+    if let Err(error) = command_wake::wake_up(app, &store.lock().unwrap(), id, "stop", note, ade_core::wake::Reaction::Context) {
+        eprintln!("ade: could not note the stopped pull request watches: {error}");
+    }
 }
 
 fn cancel_children(sessions: &Sessions, parent: &str) -> Result<(), String> {
@@ -2474,7 +2511,7 @@ fn pressure_roots(sessions: &Sessions, store: &Mutex<Store>, pid: impl Fn(&Agent
 /// Only child processes owned by the desktop can be terminated. No PID or executable comes from the caller.
 /// An attached CLI server can be shared with other clients and has its own guarded stop protocol.
 #[tauri::command]
-pub fn force_stop_turn(sessions: State<Sessions>, id: String, expected: Option<String>) -> Result<String, String> {
+pub fn force_stop_turn(app: AppHandle, sessions: State<Sessions>, id: String, expected: Option<String>) -> Result<String, String> {
     let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The session is not running.")?;
     if !live.state.lock().unwrap().turn.open {
         return Err("No active turn to stop.".into());
@@ -2497,6 +2534,7 @@ pub fn force_stop_turn(sessions: State<Sessions>, id: String, expected: Option<S
         _ => unreachable!(),
     };
     drop(active);
+    stop_watches(&app, &id);
     cancel_children(&sessions, &id)?;
     Ok(expected)
 }
@@ -2554,7 +2592,7 @@ pub async fn reject_with_feedback(store: State<'_, Mutex<Store>>, sessions: Stat
 /// have started their own there. `mine`: whether a job or a run, or the user by an empty id, is that work.
 pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&str) -> bool) -> Result<(), String> {
     let other = sessions.live.lock().unwrap().get(id).is_some_and(|live| live.cancel.lock().unwrap().as_ref().is_some_and(|turn| !mine(&turn.work)));
-    if other { Ok(()) } else { cancel_turn(sessions, id.to_string()) }
+    if other { Ok(()) } else { end_turn(&sessions, id) }
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.

@@ -19,7 +19,7 @@ mod address;
 mod api;
 mod backend;
 mod extensions;
-mod http;
+pub(crate) mod http;
 mod hub;
 mod model;
 mod page;
@@ -700,7 +700,10 @@ mod tests {
         assert!(!view.enabled && !view.running && !view.locked && view.port == 0 && view.local.is_empty() && view.problem.is_empty());
         assert!(view.clients.is_empty() && view.pairings.is_empty() && view.addresses.is_empty());
         assert_eq!((view.idle_days, view.pairing_minutes), (30, 5), "T3 Code's lifetimes");
-        assert_eq!(view.scopes.iter().filter(|option| option.preset).map(|option| option.scope.name()).collect::<Vec<_>>(), ["orchestration:read", "orchestration:operate", "diagnostics:read"]);
+        assert_eq!(
+            view.scopes.iter().filter(|option| option.preset).map(|option| option.scope.name()).collect::<Vec<_>>(),
+            ["orchestration:read", "orchestration:operate", "source-control:write", "diagnostics:read"]
+        );
         assert!(std::fs::read_dir(root.path()).unwrap().next().is_none(), "opening writes nothing");
     }
 

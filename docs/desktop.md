@@ -72,19 +72,46 @@ The API is a subset of T3 Code's. A file that uses a name or an option outside i
 - **Timeout.** When nobody answers a question before its `timeout`, `ask` returns `Option.none()` and the run goes on, also if Agent was closed at that moment. Without a `timeout` the question stays open.
 - **Not supported.** `sleep`, `skip`, `invoke`, `signal`, `start`, `runs`, `step.try`, `agent.try`, a `timeout` for `wait` or `agent`, a model or a workspace for `agent`, `onEnd` and `resumeAfter`. A step name that starts with `@pool:` is reserved and refused.
 
-## Work with Forgejo issues
+## Work with issues
 
-Sign in with `gt` on the host named in the Git remote. Open **Issues** to create an issue or update its title, description and labels. Agent reads Markdown templates from `.forgejo/ISSUE_TEMPLATE` and `.gitea/ISSUE_TEMPLATE`. Choose labels that already exist in the repository.
+Choose **Show issues** in the command palette to see the issues of the session's repository on GitHub, GitLab or Forgejo, or the work items of its Azure DevOps project. Agent signs in through each host's own tool: `gh`, `glab`, `gt`, or `az` with its `azure-devops` extension. Bitbucket Cloud issues are not supported.
 
-You can comment, react to a comment, close an issue or reopen it. If someone updates the issue while the close prompt is open, Agent asks you to confirm again.
+Narrow the list by state, author, assignee, label or text, then name the filters and choose **Save view** to return to them. Paste an issue's URL into the filter to open it.
 
-## Link issues from a session
+**New issue** files one. It offers the repository's Markdown templates from `.github`, `.gitlab`, `.forgejo` or `.gitea`. Choose labels that already exist in the repository. An open issue lets you change its title, description, assignees and labels, comment, react to a comment, close and reopen it. In Azure DevOps you can also move a work item to any state of its type, and labels are its tags. If someone updates the issue while the close prompt is open, Agent asks you to confirm again.
 
-In a trusted session on this computer, an agent can use `link_issue` with a GitHub, GitLab or Forgejo issue URL or a numeric key from the session’s repository. `list_thread_issues` shows linked issues and distinguishes links added by hand from those added by the agent. `unlink_issue` removes the link without changing the issue. These tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+## Let an agent work with issues
 
-## Let an agent open a pull request
+An agent in a trusted session on this computer gets tools for the same hosts:
 
-In a trusted session on this computer, an agent can push its branch and open the pull request with `pull_request_create`. When Git would run hooks for that push (`pre-push`, `reference-transaction` or a hook from Git's configuration), a card names the branch, the hook files and the commands first. This applies to every mode below **Full access**, Plan included. **Deny** cancels the push, and Agent asks again at the next one. An agent that calls the tool while no turn runs has nowhere to ask: its branch is pushed with the hooks off, and the result tells it so.
+- `list_issues` and `read_issue` read issues of the session's repository.
+- `create_issue`, `comment_on_issue` and `set_issue_state` write to the host as you.
+- `link_issue` links an issue to the session by its URL or number. `list_thread_issues` shows the links and who added them. `unlink_issue` removes a link and leaves the issue as it is.
+
+The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+
+## Review and merge a pull request
+
+Open the command palette, choose **Show pull requests** and open a pull request. **Summary** has its fields, checks and the **Merge** menu, **Timeline** the conversation and the review, and **Code** the diff. The **More** menu holds the remaining actions. Agent asks before it merges, closes, deletes a branch, reverts or approves a fork's workflows.
+
+To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from **Timeline**. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. A private session's drafts are not kept on disk, and no other session shows them.
+
+If someone pushes while you read, choose **Load new commits** before you merge or send a review.
+
+Each host offers what its own tools allow:
+
+- **GitHub** and **GitLab**: every action, except that only GitHub keeps which files you viewed and lets you approve a fork's workflows. GitLab needs `glab`.
+- **Forgejo and Gitea**: merge, auto-merge, reviews, comments, reactions, reviewers and labels. Replying to a thread, resolving it, drafts and the base branch are changed on the host.
+- **Bitbucket Cloud**: merge, close, reviews, comments, threads and reviewers. Bitbucket does not reopen a declined pull request. Sign in with an access token, or an Atlassian email and API token, in **Settings → Source control & issues**.
+- **Azure DevOps**: merge, auto-complete, draft, title, description, reviewers, close and reopen, through `az` with its `azure-devops` extension. Agent shows the comments and opens the pull request on the host when you want to write, edit or review.
+
+### Let an agent work with pull requests
+
+An agent in a trusted session on this computer can list, read, create, update, review and merge pull requests of its repository, answer review threads, link pull requests to the session and write a review guide for one. A merge names the commit the agent read. If someone pushed since, Agent refuses it and the agent has to read the pull request again.
+
+`ci_logs` reads the log of a check and `ci_rerun` runs it again. They work with GitHub Actions, GitLab pipelines and Bitbucket Pipelines. On Azure DevOps and Forgejo, open the check's page instead.
+
+An agent pushes its branch and opens the pull request with `pull_request_create`. When Git would run hooks for that push (`pre-push`, `reference-transaction` or a hook from Git's configuration), a card names the branch, the hook files and the commands first. This applies to every mode below **Full access**, Plan included. **Deny** cancels the push, and Agent asks again at the next one. An agent that calls the tool while no turn runs has nowhere to ask: its branch is pushed with the hooks off, and the result tells it so.
 
 ## Give an agent a secret
 
@@ -94,7 +121,7 @@ A key you paste into a message can be saved the same way. The file stays on this
 
 ## Watch a pull request
 
-Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it.
+Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it, and so does stopping the session's turn with **Stop**: the next message tells the agent which watches ended.
 
 For Forgejo, sign into the repository host with `gt` before opening the list. Agent uses the host in the Git remote. It checks every two minutes, or every 30 seconds while Forgejo checks are running. The watch reports new failures, comments from other people, conflicts and the final merge or closure. A closed pull request ends the watch even when its branch is gone.
 
@@ -325,6 +352,8 @@ For local app automation, Agent can use an existing `agent-device` executable on
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
 
 Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
+
+**Change pull requests and issues** lets the device file, edit, comment on, close and merge on the repository's host, as you. Without it the device only reads them. A device you paired before this permission existed does not have it, so pair it again to add it.
 
 ### Organize sessions from the device
 

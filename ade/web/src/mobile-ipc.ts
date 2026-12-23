@@ -10,6 +10,7 @@ import {
   OPERATE,
   READ,
   RESUMABLE_UPLOADS,
+  SOURCE_CONTROL,
   TransportError,
   bytesOfBase64,
   isNetworkError,
@@ -60,6 +61,7 @@ export const REMOTE: Record<string, Remote> = {
   forge_repo: { scope: READ, cache: always },
   forge_links: { scope: READ, cache: always },
   forge_ci: { scope: READ },
+  forge_issue_templates: { scope: READ, cache: always },
   worktree_jobs: { scope: READ },
   search_sessions: { scope: READ },
   // How a message sent under a key ended, when its answer was lost on the way.
@@ -92,6 +94,10 @@ export const REMOTE: Record<string, Remote> = {
   session_switch_account: { scope: OPERATE },
   widget_apply_edits: { scope: OPERATE },
   widget_delete: { scope: OPERATE },
+
+  // A write to the host of a repository is a permission of its own, as in T3 Code.
+  forge_act: { scope: SOURCE_CONTROL },
+  forge_issue_create: { scope: SOURCE_CONTROL },
 
   session_files: { scope: FILES },
 };
@@ -152,7 +158,6 @@ export const NEVER = [
   "write_text_file",
   "read_text_file",
   "save_editor_draft",
-  "forge_act",
   "forge_settings",
   "forge_settings_save",
   "forge_watch",

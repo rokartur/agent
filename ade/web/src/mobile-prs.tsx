@@ -1,6 +1,7 @@
 // Pull requests and issues of a project on the paired device (MOB-04): the computer's forge list for the project and
 // the shared detail view (forge-detail.tsx) of one. Reading works offline from what was read last, labelled stale.
-// Writes the computer's own window makes, such as merging, rerunning CI or editing forge settings, are not offered.
+// What changes a pull request or an issue on its host shows only on a device paired with `source-control:write`.
+// Rerunning CI and the forge settings stay on the computer.
 import { Button } from "@rokartur/ui/button";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useToastStack } from "@rokartur/ui/toast-stack";
@@ -8,12 +9,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Detail, type PullRequestRef } from "./forge-detail";
 import { forgeItem, forgeQuery, type ForgeKind, type ForgeRow } from "./forge-ipc";
+import { NewIssue } from "./forge-new-issue";
 import { Icon } from "./icon";
 import { linkSession, projects, saveDraft, sessionRecords, sessions, startSession, type SessionInfo } from "./ipc";
 import { usePrefs } from "./mobile-prefs";
 import { go, type Screen } from "./mobile-routes";
 import { ago, runtime, useConnection, useKnown, useStaleAt } from "./mobile-runtime";
-import { OPERATE, offers } from "./mobile-transport";
+import { OPERATE, SOURCE_CONTROL, offers, type Me } from "./mobile-transport";
 import { ScreenTitle, StaleNote } from "./mobile-ui";
 
 const KINDS = [
@@ -26,6 +28,10 @@ const STATES = [
   { value: "all", label: "All" },
 ];
 
+/** Whether this device may do `method` on the host of a repository. */
+const mayWrite = (known: Me | null | undefined, method: string) =>
+  !!known?.client.scopes.includes(SOURCE_CONTROL) && offers(known, method);
+
 /** The session the detail reads through: the newest one of the project that keeps its data. */
 function sessionFor(list: SessionInfo[] | undefined, project: string) {
   const { ipc } = runtime();
@@ -37,6 +43,7 @@ export function PrsScreen({ project }: { project: string | null }) {
   const state = usePrefs();
   const [kind, setKind] = useState<ForgeKind>("pull_requests");
   const [status, setStatus] = useState("open");
+  const [filing, setFiling] = useState(false);
   const [missing, setMissing] = useState<ForgeRow | null>(null);
   const list = useQuery({ queryKey: ["projects"], queryFn: projects });
   const all = useQuery({ queryKey: ["sessions"], queryFn: sessions });
@@ -89,6 +96,22 @@ export function PrsScreen({ project }: { project: string | null }) {
           <SegmentedControlList />
         </SegmentedControlRoot>
       </div>
+      {kind === "issues" && chosen && mayWrite(known, "forge_issue_create") && !filing && (
+        <Button variant="ghost" onClick={() => setFiling(true)}>
+          New issue
+        </Button>
+      )}
+      {kind === "issues" && chosen && filing && (
+        <NewIssue
+          key={chosen}
+          scope={{ project: chosen }}
+          session=""
+          done={() => {
+            setFiling(false);
+            void rows.refetch();
+          }}
+        />
+      )}
       <StaleNote at={stale} what={kind === "issues" ? "these issues" : "these pull requests"} />
       {list.isSuccess && !list.data.length && <p className="m-hint">The computer has no projects yet.</p>}
       {rows.isError && (
@@ -244,6 +267,7 @@ export function PrScreen({ screen }: { screen: Extract<Screen, { name: "pr" }> }
           number={screen.number}
           rows={rows.data ?? []}
           settings={{ review_guides: canGuide }}
+          writes={mayWrite(known, "forge_act")}
           open={(number) => go({ ...screen, number })}
           onWorkOn={project ? (pr) => work.mutate(pr) : undefined}
           onExplain={(pr) => void explain(pr)}
