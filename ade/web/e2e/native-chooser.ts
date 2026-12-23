@@ -37,8 +37,15 @@ const linux = {
   choose: () => clickGtk(34, -24),
   cancel: () => void xdotool("key", "Escape"),
   newFolder: (name: string) => {
-    clickGtk(26, 23);
-    spawnSync("sleep", ["1"]);
+    // The name is asked in a popover, which GTK puts in an X window of its own. The chooser may not be drawn yet.
+    const windows = () => xdotool("search", "--onlyvisible", "--name", ".*").split("\n").length;
+    const before = windows();
+    for (let i = 0; windows() === before; i++) {
+      if (i === 60) throw new Error("GTK's chooser did not ask for the new folder's name.");
+      if (i % 20 === 0) clickGtk(26, 23);
+      spawnSync("sleep", ["0.2"]);
+    }
+    spawnSync("sleep", ["0.5"]);
     xdotool("type", name);
     xdotool("key", "Return");
   },
