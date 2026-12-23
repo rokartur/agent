@@ -140,10 +140,10 @@ pub(super) enum Why {
     NoCurl,
 }
 
-/// One line of printable ASCII that is no address: what each of these providers gives.
+/// One line of printable ASCII that is no address and no reference: what each of these providers gives.
 pub(super) fn is_key(text: &str) -> bool {
     let scheme = text.split_once("://").is_some_and(|(scheme, _)| scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)));
-    !text.is_empty() && text.len() <= 4096 && text.bytes().all(|byte| byte.is_ascii_graphic()) && !scheme
+    !text.is_empty() && text.len() <= 4096 && text.bytes().all(|byte| byte.is_ascii_graphic()) && !scheme && !text.starts_with("keychain:")
 }
 
 /// An exact `author/model`. A shortcut such as `:nitro` or `openrouter/auto` is no model: it does not say who hears.
@@ -624,7 +624,7 @@ pub(super) mod tests {
     #[test]
     fn a_key_is_one_printable_line_and_no_address() {
         assert!(is_key("sk-or-v1-abc") && is_key("a:b//c"));
-        for text in ["", "two words", "https://openrouter.ai/keys", "op://Work/key/x", "line\nbreak", "klucz-ą"] {
+        for text in ["", "two words", "https://openrouter.ai/keys", "op://Work/key/x", "keychain:", "line\nbreak", "klucz-ą"] {
             assert!(!is_key(text), "{text:?}");
         }
         assert!(is_model("openai/whisper-large-v3-turbo") && !is_model("OpenRouter/auto") && !is_model("a/b/c") && !is_model("whisper"));
