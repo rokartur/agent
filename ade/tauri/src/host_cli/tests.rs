@@ -239,6 +239,12 @@ fn configure_reads_sets_and_passes_on_the_refusal_to_change_the_agent_during_a_t
     assert_eq!(app.of("agent_thread_configure")[1], json!({"threadId": "s1", "agent": "codex", "model": "large", "options": [{"id": "effort", "value": "high"}]}));
     let shown: Value = serde_json::from_str(&said(&app, &["thread", "configure", "s1", "--json"]).out).unwrap();
     assert_eq!((shown["provider"].as_str(), shown["model"].as_str()), (Some("codex"), Some("large")));
+    // Negative: without options it says why, and still names the agent.
+    let blind = json!({"command": ["codex", "acp"], "options": [], "unavailable": "The agent is not signed in."});
+    let blind = Fake::default().says("agent_thread_configure", blind).says("agent_thread_read", json!({"thread": {"agent": "codex"}, "items": []}));
+    assert_eq!(said(&blind, &["thread", "configure", "s1"]), Said { out: "codex".into(), err: "The agent is not signed in.".into(), code: 0 });
+    let shown: Value = serde_json::from_str(&said(&blind, &["thread", "configure", "s1", "--json"]).out).unwrap();
+    assert_eq!((shown["model"].is_null(), shown["unavailable"].as_str()), (true, Some("The agent is not signed in.")));
     let busy = Fake::default().on("agent_thread_configure", |_| Err(Failure::new("thread_busy", "A turn is running in this thread.")));
     assert_eq!(refused(&busy, &["thread", "configure", "s1", "--provider", "claude"]), "A turn is running in this thread.");
 }

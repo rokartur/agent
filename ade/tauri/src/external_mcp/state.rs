@@ -2,7 +2,6 @@
 //! signs client registrations, and the owner's webhook switch with the origins it lists. Everything else lives in
 //! memory and ends with the app: sign-ins that wait, authorization codes, the feeds and the subscriptions.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -17,8 +16,6 @@ use super::webhooks::{Hooks, Transport};
 use super::{events, oauth, tools, webhooks};
 
 pub const FILE: &str = "external-mcp.json";
-/// Sessions a client launched under its own request id, kept to find them again.
-const LAUNCHES_KEPT: usize = 256;
 
 type Read = Box<dyn Fn(&Path) -> Result<Option<Value>, String> + Send + Sync>;
 type Write = Box<dyn Fn(&Path, &Value) -> Result<(), String> + Send + Sync>;
@@ -171,8 +168,6 @@ pub struct Shared {
     pub(super) flows: oauth::Flows,
     pub(super) feeds: events::Feeds,
     pub(super) hooks: Hooks,
-    /// Client, the client's request id, session.
-    launches: Mutex<VecDeque<(String, String, String)>>,
     pub(super) streams: AtomicU32,
     /// Calls of `agent_thread_wait` that wait now.
     pub(super) waits: AtomicU32,
@@ -204,7 +199,6 @@ impl Shared {
             flows: oauth::Flows::default(),
             feeds: events::Feeds::default(),
             hooks: Hooks::default(),
-            launches: Mutex::default(),
             streams: AtomicU32::new(0),
             waits: AtomicU32::new(0),
             changed: RwLock::new(None),
@@ -367,20 +361,6 @@ impl Shared {
         self.flows.deny(request, now)?;
         self.changed();
         Ok(())
-    }
-
-    /// Remembers the session `client` launched under its own request id.
-    pub(super) fn launched(&self, client: &str, request: &str, session: &str) {
-        let mut launches = self.launches.lock().unwrap();
-        launches.retain(|(owner, known, _)| !(owner == client && known == request));
-        if launches.len() >= LAUNCHES_KEPT {
-            launches.pop_front();
-        }
-        launches.push_back((client.into(), request.into(), session.into()));
-    }
-
-    pub(super) fn launch_of(&self, client: &str, request: &str) -> Option<String> {
-        self.launches.lock().unwrap().iter().find(|(owner, known, _)| owner == client && known == request).map(|(_, _, session)| session.clone())
     }
 
     /// What Settings shows when client access keeps no method from an outside app.

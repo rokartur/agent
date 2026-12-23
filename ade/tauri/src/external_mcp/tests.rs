@@ -168,6 +168,11 @@ impl Fake {
         self.can(method, move |_| Ok(Reply::Json(value.clone())));
     }
 
+    /// `method` answers as the gate would by itself again.
+    pub fn forget(&self, method: &str) {
+        self.world.lock().unwrap().canned.remove(method);
+    }
+
     /// The table gains `method`, as a later version of client access may. It asks for the permission to operate.
     pub fn offer(&self, method: &str) {
         self.offer_as(method, Scope::Operate);
@@ -311,6 +316,18 @@ impl Access for Fake {
             && !world.prompts.insert((client.id.clone(), key.to_string()))
         {
             return Ok(Reply::Json(Value::Null));
+        }
+        // What it remembers of a name, also after Agent restarted.
+        if method == "prompt_status" && !world.canned.contains_key(method) {
+            let key = (client.id.clone(), params["key"].as_str().unwrap_or_default().to_string());
+            let state = if world.prompts.contains(&key) {
+                "sent"
+            } else if world.starts.contains_key(&key) {
+                "started"
+            } else {
+                "unknown"
+            };
+            return Ok(Reply::Json(json!({"key": key.1, "session": world.starts.get(&key), "state": state})));
         }
         match world.canned.get_mut(method) {
             Some(reply) => reply(&params),

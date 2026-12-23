@@ -124,7 +124,7 @@ pub const TOOLS: &[Tool] = &[
         "agent_thread_list",
         "List threads",
         "List the threads (agent sessions) of this computer, or of one project: id, title, status, agent and where each is filed. A page at a time.",
-        &["sidebar"],
+        &["sidebar", "prompt_status"],
         "sessions sidebar status find",
         thread_list_schema,
         thread_list,
@@ -249,7 +249,7 @@ pub const TOOLS: &[Tool] = &[
         "agent_thread_launch",
         "Start a thread",
         "Start a new thread in a project, or in a scratch folder of its own, with a title and optionally a first message for its agent, its model and the worktree it works in. The same clientRequestId starts one thread and sends its message once, however often it is sent.",
-        &["projects", "agents_on_path", "start_session", "rename_session", "session_records", "warm_session", "set_option", "send_prompt"],
+        &["projects", "agents_on_path", "start_session", "prompt_status", "session_records", "warm_session", "set_option", "send_prompt"],
         "create new session start spawn",
         thread_launch_schema,
         thread_launch,
@@ -277,7 +277,7 @@ pub const TOOLS: &[Tool] = &[
         ..operates(
             "agent_thread_force_stop",
             "Force stop a thread's turn",
-            "End a turn that ignored agent_thread_interrupt, with its agent's process. Only when the user asks to force a stop. Without runId it stops nothing and names the turn that runs; give that name to stop it.",
+            "End a turn that ignored agent_thread_interrupt, with its agent's process. Only when the user asks to force a stop. Without runId it stops nothing and names the turn that runs; give that name to stop it. It works for an agent this computer runs for the thread alone; a thread of Agent CLI runs in a session server other windows may share, so there only agent_thread_interrupt stops a turn.",
             &["force_stop"],
             "kill hang stuck abort session",
             force_stop_schema,
@@ -680,6 +680,12 @@ fn ask(call: &Call, method: &str, params: Value) -> Result<Value, Fail> {
     rpc::gate(call.access, call.client, method, params).map_err(rpc::Refused::for_tool)
 }
 
+/// What a call that acts on a thread reads of it. For a client that may operate the app attaches to the session first,
+/// so a turn or a question left open before the app started is there.
+fn current(call: &Call, id: &str) -> Value {
+    json!({"id": id, "current": call.client.allows(Scope::Operate)})
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -761,8 +767,8 @@ fn thread_list(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let empty = || json!({"projectId": project, "threads": [], "nextCursor": null, "total": 0});
     let launched = match bounded(arguments, "clientRequestId", MAX_REQUEST_CHARS)? {
         None => None,
-        Some(request) => match call.shared.launch_of(&call.client.id, &key_of(call.client, request, &["launch"])) {
-            Some(session) => Some(session),
+        Some(request) => match ask(call, "prompt_status", json!({"key": key_of(call.client, request, &["launch"])}))?["session"].as_str() {
+            Some(session) => Some(session.to_string()),
             None => return Ok(empty()),
         },
     };
@@ -1088,7 +1094,7 @@ fn thread_wait(call: &Call, arguments: &Args) -> Result<Value, Fail> {
                 _ => {}
             }
         }
-        let mut asked = json!({"id": id});
+        let mut asked = current(call, id);
         if let Some(last) = seen.last {
             asked["after"] = json!(last);
         }
@@ -1150,7 +1156,7 @@ fn pending_request(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     if answers.is_some_and(|answers| !answers.is_object()) {
         return Err(bad("`answers` is an object."));
     }
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
+    let transcript = ask(call, "session_records", current(call, id))?;
     let open = open_questions(&transcript["records"]);
     if action == "list" {
         return Ok(json!({"requestIds": open.iter().map(|(id, ..)| id).collect::<Vec<_>>()}));
@@ -1259,7 +1265,7 @@ fn choices(option: &Value) -> Vec<&str> {
 fn set_up(call: &Call, id: &str, setup: &Setup) -> Result<Vec<Value>, Fail> {
     let mut wanted: Vec<(Option<&str>, &str)> = setup.model.map(|model| (None, model)).into_iter().collect();
     wanted.extend(setup.options.iter().map(|(option, value)| (Some(*option), *value)));
-    let read = || Ok(options_of(&ask(call, "session_records", json!({"id": id}))?));
+    let read = || Ok(options_of(&ask(call, "session_records", current(call, id))?));
     let mut options: Vec<Value> = read()?;
     let mut changed = options.is_empty();
     if changed {
@@ -1309,6 +1315,28 @@ fn agent_command(call: &Call, name: &str) -> Result<Value, Fail> {
     found.ok_or_else(|| Fail::tool("provider_unavailable", "No agent of that name is installed on this computer. agent_environment_read names the ones that are."))
 }
 
+/// The options of a thread whose agent has not run since Agent started: the agent is started to name them, as opening
+/// the thread does. Without options, why there are none.
+fn offered_options(call: &Call, id: &str) -> Result<(Vec<Value>, Option<String>), Fail> {
+    if !call.client.allows(Scope::Operate) || needs(call, "warm_session").is_err() {
+        return Ok((Vec::new(), Some("The thread's agent is not running, and this client may not start it. Open the thread in Agent to see its options.".into())));
+    }
+    if let Err(refused) = rpc::gate(call.access, call.client, "warm_session", json!({"id": id})) {
+        return match refused.for_tool() {
+            Fail::Tool { message, .. } => Ok((Vec::new(), Some(message))),
+            other => Err(other),
+        };
+    }
+    for _ in 0..OPTION_TRIES {
+        let options = options_of(&ask(call, "session_records", current(call, id))?);
+        if !options.is_empty() {
+            return Ok((options, None));
+        }
+        std::thread::sleep(OPTION_STEP);
+    }
+    Ok((Vec::new(), Some("The thread's agent named no options.".into())))
+}
+
 fn thread_configure(call: &Call, arguments: &Args) -> Result<Value, Fail> {
     let id = session(arguments, "threadId")?;
     let (agent, setup) = (opt_text(arguments, "agent")?, Setup::of(arguments)?);
@@ -1318,13 +1346,21 @@ fn thread_configure(call: &Call, arguments: &Args) -> Result<Value, Fail> {
             needs(call, method)?;
         }
     }
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
+    let transcript = ask(call, "session_records", current(call, id))?;
     if agent.is_none() && setup.is_empty() {
-        let described: Vec<Value> = options_of(&transcript)
+        let (options, unavailable) = match options_of(&transcript) {
+            none if none.is_empty() => offered_options(call, id)?,
+            known => (known, None),
+        };
+        let described: Vec<Value> = options
             .iter()
             .map(|option| json!({"id": option["id"], "name": option["name"], "category": option["category"], "current": option["current"], "choices": choices(option), "settable": settable(option)}))
             .collect();
-        return Ok(json!({"command": transcript["command"], "options": described}));
+        let mut read = json!({"command": transcript["command"], "options": described});
+        if let Some(reason) = unavailable {
+            read["unavailable"] = json!(reason);
+        }
+        return Ok(read);
     }
     let mut fresh = false;
     if let Some(name) = agent {
@@ -1551,18 +1587,18 @@ fn thread_launch(call: &Call, arguments: &Args) -> Result<Value, Fail> {
         None => json!([]),
         Some(name) => agent_command(call, name)?,
     };
-    let mut start = json!({"command": command, "cwd": project.unwrap_or_default(), "requestId": key});
+    let mut start = json!({"command": command, "cwd": project.unwrap_or_default(), "requestId": key, "title": title});
     if let Some(workspace) = workspace {
         start["workspace"] = workspace;
     }
     let started = ask(call, "start_session", start)?;
     let id = started.as_str().ok_or_else(|| Fail::tool("orchestration_error", "This computer did not say which thread it started."))?;
     let answer = |working: bool, run: Option<&String>| json!({"threadId": id, "projectId": project, "status": if working { "running" } else { "idle" }, "runId": run});
-    // The same request again: the thread is there, and what it was given is neither set nor sent a second time.
-    let known = call.shared.launch_of(&call.client.id, &key).is_some_and(|known| known == id);
-    let transcript = ask(call, "session_records", json!({"id": id}))?;
-    if transcript["records"].as_array().into_iter().flatten().any(|record| record["event"]["type"] == "user") {
-        call.shared.launched(&call.client.id, &key, id);
+    // The same request again: the thread is there, and its message is not sent a second time. The message is known by
+    // its name, also after Agent restarted; a session's records are not here before the app is attached to it.
+    let sent = ask(call, "prompt_status", json!({"key": key}))?["state"].as_str().is_some_and(|state| !matches!(state, "unknown" | "started"));
+    let transcript = ask(call, "session_records", json!({"id": id, "saved": true}))?;
+    if sent || transcript["records"].as_array().into_iter().flatten().any(|record| record["event"]["type"] == "user") {
         return Ok(answer(transcript["working"] == true, message.is_some().then_some(&key)));
     }
     // From here on the thread is there whatever happens next, and the same request goes on where this one stopped.
@@ -1570,10 +1606,6 @@ fn thread_launch(call: &Call, arguments: &Args) -> Result<Value, Fail> {
         Fail::Tool { code, message } => Fail::Tool { code, message: format!("{message} The thread {id} was started and has no message yet.") },
         other => other,
     };
-    if !known {
-        call.shared.launched(&call.client.id, &key, id);
-        ask(call, "rename_session", json!({"id": id, "title": title})).map_err(there)?;
-    }
     if !setup.is_empty() {
         set_up(call, id, &setup).map_err(there)?;
     }
@@ -1598,7 +1630,7 @@ fn thread_send_schema() -> Value {
 
 /// Sends `text` to a session: a new turn, into the running one, or after it.
 fn deliver(call: &Call, id: &str, text: &str, attachments: Option<&[&str]>, mode: &str, key: String) -> Result<Value, Fail> {
-    let steer = || rpc::gate(call.access, call.client, "session_action", json!({"id": id, "action": "steer", "text": text}));
+    let steer = || rpc::gate(call.access, call.client, "session_action", json!({"id": id, "action": "steer", "text": text, "key": key}));
     let sent = |delivery: &str, status: &str, run: Option<&str>| Ok(json!({"threadId": id, "runId": run, "delivery": delivery, "status": status}));
     // The queue is the computer's own: the message goes when the turn ends, whether or not anyone watches.
     let queue = || {

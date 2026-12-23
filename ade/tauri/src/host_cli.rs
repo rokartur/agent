@@ -503,13 +503,14 @@ fn configure(tools: &dyn Tools, args: &[String]) -> Result<Said, Failure> {
     let model = list(&read["options"]).find(|option| option["category"] == "model").map(|option| words(&option["current"]));
     let options: Vec<&Value> = list(&read["options"]).filter(|option| option["category"] != "model").collect();
     if given.has("json") {
-        return Ok(Said::out(json!({"threadId": thread, "provider": agent, "model": model, "options": read["options"]}).to_string()));
+        return Ok(Said::out(json!({"threadId": thread, "provider": agent, "model": model, "options": read["options"], "unavailable": read["unavailable"]}).to_string()));
     }
     let mut text = model.map_or_else(|| agent.to_string(), |model| format!("{agent}/{model}"));
     for option in options {
         text.push_str(&format!("  {}={}", words(&option["id"]), words(&option["current"])));
     }
-    Ok(Said::out(text))
+    // Without options only the agent's name is known: say why.
+    Ok(Said { out: text, err: words(&read["unavailable"]).into(), code: 0 })
 }
 
 fn threads(tools: &dyn Tools, args: &[String], cwd: &Path) -> Result<Said, Failure> {

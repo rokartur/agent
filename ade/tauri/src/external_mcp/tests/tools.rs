@@ -1,6 +1,6 @@
 //! EXT-05 and EXT-06: the tools an outside client gets, each a call of the gate's closed table and nothing else.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 
@@ -279,7 +279,11 @@ fn thread_send_starts_an_idle_session_and_steers_or_queues_a_working_one() {
     bench.fake.can("send_prompt", |_| Err(Response::error(409, "busy", "A turn runs in the session.")));
     let (steered, _) = bench.tool(&token, "agent_thread_send", json!({"threadId": "s1", "message": "Also lint"}));
     assert_eq!(steered["delivery"], "steered");
-    assert_eq!(bench.fake.calls_of("session_action"), [json!({"id": "s1", "action": "steer", "text": "Also lint"})]);
+    assert_eq!(
+        bench.fake.calls_of("session_action"),
+        [json!({"id": "s1", "action": "steer", "text": "Also lint", "key": bench.fake.calls_of("send_prompt")[2]["key"]})],
+        "under the name the prompt had"
+    );
     // Queued, it waits on this computer under the name the client gets back.
     bench.fake.can("queue_add", |params| Ok(Reply::Json(json!({"key": params["message"], "session": "s1", "state": "queued", "held": false}))));
     let (queued, _) = bench.tool(&token, "agent_thread_send", json!({"threadId": "s1", "message": "Then commit", "mode": "queue"}));
@@ -321,26 +325,33 @@ fn thread_launch_starts_one_session_for_one_client_request_id() {
     let launch = json!({"projectId": "/work/app", "title": "Fix the build", "message": "Start with cargo check", "agent": "codex", "clientRequestId": "launch-2026-12-20/1"});
     let (first, is_error) = bench.tool(&token, "agent_thread_launch", launch.clone());
     assert!(!is_error, "{first}");
-    // The answer was lost before the message was written down: the retry sends it under the same name.
     assert_eq!((first["threadId"].as_str(), first["projectId"].as_str(), first["status"].as_str()), (Some("session-1"), Some("/work/app"), Some("running")));
     let (again, _) = bench.tool(&token, "agent_thread_launch", launch.clone());
+    // The gate knows the message by its name, though the session's records do not have it: a session server's thread
+    // reads as empty until the app is attached to it, which after a restart it is not.
     assert_eq!(again["threadId"], "session-1", "a retry finds the session it started");
+    assert_eq!(again["runId"], first["runId"]);
     let starts = bench.fake.calls_of("start_session");
     assert_eq!(starts.len(), 2);
     assert_eq!(starts[0], starts[1], "the gate hears the same request and starts one session");
     let request = starts[0]["requestId"].as_str().unwrap();
-    assert_eq!(starts[0], json!({"command": ["codex", "acp"], "cwd": "/work/app", "requestId": request}));
+    assert_eq!(starts[0], json!({"command": ["codex", "acp"], "cwd": "/work/app", "requestId": request, "title": "Fix the build"}));
     assert!((8..=64).contains(&request.len()) && request.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'), "{request}");
     let prompts = bench.fake.calls_of("send_prompt");
-    assert_eq!(prompts[0], json!({"id": "session-1", "text": "Start with cargo check", "key": request}));
-    assert_eq!(prompts[0], prompts[1], "and the same prompt, which it runs once");
-    assert_eq!(bench.fake.calls_of("rename_session"), [json!({"id": "session-1", "title": "Fix the build"})], "a title its owner gave it since is not written over");
-    // Once the thread has its message, a retry only names it: no second message, whatever the gate remembers.
+    assert_eq!(prompts, [json!({"id": "session-1", "text": "Start with cargo check", "key": request})], "and is sent one message");
+    assert_eq!(bench.fake.calls_of("rename_session").len(), 0, "a title its owner gave it since is not written over");
+    // Once the thread has a message, a retry only names it, whatever the gate remembers.
+    bench.fake.answers("prompt_status", json!({"key": request, "session": "session-1", "state": "started"}));
     serve_transcript(&bench, false, vec![record(1, json!({"type": "user", "text": "Start with cargo check"}))]);
-    let (late, _) = bench.tool(&token, "agent_thread_launch", launch);
+    let (late, _) = bench.tool(&token, "agent_thread_launch", launch.clone());
     assert_eq!((late["threadId"].as_str(), late["status"].as_str(), late["runId"].as_str()), (Some("session-1"), Some("idle"), Some(request)));
-    assert_eq!(bench.fake.calls_of("send_prompt").len(), 2);
+    assert_eq!(bench.fake.calls_of("send_prompt").len(), 1);
     serve_transcript(&bench, false, vec![]);
+    // Negative: the thread is there without its message, as when Agent quit in between. Then the retry sends it.
+    let (unsent, _) = bench.tool(&token, "agent_thread_launch", launch);
+    assert_eq!((unsent["threadId"].as_str(), unsent["status"].as_str()), (Some("session-1"), Some("running")));
+    assert_eq!(bench.fake.calls_of("send_prompt").len(), 2);
+    bench.fake.forget("prompt_status");
     // The list finds the launch by the same id.
     bench.fake.answers("sidebar", sidebar(vec![row("session-1", "Fix the build", "working", "/work/app", "active", false), row("s9", "Other", "idle", "/work/app", "active", false)]));
     let (found, _) = bench.tool(&token, "agent_thread_list", json!({"clientRequestId": "launch-2026-12-20/1"}));
@@ -736,7 +747,7 @@ fn a_launch_and_configure_pick_the_agent_its_model_and_options_and_never_during_
         bench.tool(&token, "agent_thread_launch", json!({"scratch": true, "title": "T", "agent": "codex", "model": "large", "options": [{"id": "effort", "value": "high"}], "message": "Go"}));
     assert!(!is_error, "{launched}");
     let order: Vec<String> = bench.fake.calls().into_iter().map(|(method, _)| method).filter(|method| method != "session_records" && method != "agents_on_path").collect();
-    assert_eq!(order, ["start_session", "rename_session", "warm_session", "set_option", "set_option", "send_prompt"], "the message goes once the thread is set up");
+    assert_eq!(order, ["start_session", "prompt_status", "warm_session", "set_option", "set_option", "send_prompt"], "the message goes once the thread is set up");
     let set: Vec<(String, String)> = bench.fake.calls_of("set_option").iter().map(|params| (params["option"]["id"].as_str().unwrap().into(), params["value"].as_str().unwrap().into())).collect();
     assert_eq!(set, [("model".to_string(), "large".to_string()), ("effort".to_string(), "high".to_string())]);
     // Negative: a model the agent does not have sends nothing, and says which thread is there.
@@ -761,6 +772,36 @@ fn a_launch_and_configure_pick_the_agent_its_model_and_options_and_never_during_
     let (busy, is_error) = bench.tool(&token, "agent_thread_configure", json!({"threadId": "s1", "agent": "codex"}));
     assert!(is_error && busy["code"] == "thread_busy" && busy["message"].as_str().unwrap().contains("once the turn ends"), "{busy}");
     assert_eq!(bench.fake.calls_of("switch_agent").len(), 1);
+}
+
+#[test]
+fn configure_starts_the_agent_to_read_its_options_or_says_why_there_are_none() {
+    // EXT-04 after a restart of Agent: no window opened the thread, so its agent has not named its options.
+    let bench = bench();
+    let (reader, token) = (bench.fake.paired(READ), bench.fake.paired(OPERATE));
+    let running = Arc::new(AtomicBool::new(false));
+    let (woken, seen) = (running.clone(), running.clone());
+    bench.fake.can("warm_session", move |_| {
+        woken.store(true, Ordering::SeqCst);
+        Ok(Reply::Json(Value::Null))
+    });
+    bench.fake.can("session_records", move |_| {
+        let options = json!([{"id": "model", "name": "Model", "category": "model", "current": "large", "choices": [{"value": "large", "name": "Large"}]}]);
+        Ok(Reply::Json(transcript(false, if seen.load(Ordering::SeqCst) { vec![record(1, json!({"type": "config", "options": options}))] } else { vec![] })))
+    });
+    // Negative: a client that only reads starts nothing, and is told why it sees no options.
+    let (blind, is_error) = bench.tool(&reader, "agent_thread_configure", json!({"threadId": "s1"}));
+    assert!(!is_error && blind["options"] == json!([]) && blind["unavailable"].as_str().unwrap().contains("not running"), "{blind}");
+    assert_eq!(bench.fake.calls_of("warm_session").len(), 0);
+    assert_eq!(bench.fake.calls_of("session_records")[0], json!({"id": "s1", "current": false}));
+    let (read, _) = bench.tool(&token, "agent_thread_configure", json!({"threadId": "s1"}));
+    assert_eq!((read["options"][0]["current"].as_str(), read.get("unavailable")), (Some("large"), None));
+    assert_eq!(bench.fake.calls_of("session_records")[1], json!({"id": "s1", "current": true}), "what was open before Agent started is asked of the session's server");
+    // Negative: an agent that does not start says so instead of an empty list.
+    running.store(false, Ordering::SeqCst);
+    bench.fake.can("warm_session", |_| Err(Response::error(409, "conflict", "The agent is not signed in.")));
+    let (failed, is_error) = bench.tool(&token, "agent_thread_configure", json!({"threadId": "s1"}));
+    assert!(!is_error && failed["unavailable"] == "The agent is not signed in.", "{failed}");
 }
 
 #[test]

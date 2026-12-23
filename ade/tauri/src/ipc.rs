@@ -2556,7 +2556,7 @@ pub fn force_stop_turn(sessions: State<Sessions>, id: String, expected: Option<S
     let turn = active.as_ref().filter(|turn| !turn.stop.is_closed()).ok_or("This turn has already ended.")?;
     let agent = live.agent.lock().unwrap().clone().ok_or("The agent has already exited.")?;
     if !matches!(agent.as_ref(), Agent::Acp(_) | Agent::Codex(_)) {
-        return Err("Only a local ACP or Codex process can be force stopped.".into());
+        return Err("Only a local ACP or Codex process can be force stopped. This thread runs in a session server, which other windows may share: stop its turn instead.".into());
     }
     // A turn may finish and the next one start while the confirmation is open.
     let Some(expected) = expected else { return Ok(turn.id.clone()) };
