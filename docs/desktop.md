@@ -449,6 +449,24 @@ Both computers need Agent. On the one to link to, turn on client access and add 
 
 You can also enter the address and the code by hand under **Link…**.
 
+## Change settings on linked computers
+
+Turn on **May change this computer's settings** when you create the code, on the computer to be changed. It is off by default, and links made before this version do not have it. **Stop** beside the linked computer takes the right back. To give it again, make a new code.
+
+On the other computer, open Settings and choose a scope beside **Applying settings for**:
+
+- **All computers** changes a setting on each of them. **Mixed** marks one that they hold differently, with the value of each under it.
+- One computer changes that one alone.
+- A project changes it on every computer that has it, and a checkout on one. The value is kept for that project and wins over the computer's own `settings.json`. **Reset** takes it away again.
+
+The page names each computer that a change did not reach, and why. A computer that is offline keeps its values, and Agent does not try again later. A computer with an older version of Agent says that it cannot be changed from here.
+
+The level of the link holds for settings too. A read-only link changes none. Environment variables, setup and cleanup scripts, project scripts, files shared with worktrees and MCP servers need full access, as does letting agents use the browser or opening the preview tunnel. An agent cannot be set to start in a looser permission mode than the link has. The computer that is changed checks all of this, and its organization's policy wins.
+
+Program paths, launch arguments, an agent's own environment and folders are changed only on the computer itself. Secrets are neither shown nor sent: you see that one is set, and can name where that computer keeps it with `keychain:<service>` or `op://vault/item/field`.
+
+The language and whether the thread details card shows belong to the window, so no other computer changes them. Agent moves your earlier choices there once, out of `settings.json`.
+
 ## Open Agent from a link
 
 `agent://` links open in the running window, or start Agent when it is closed. `agent://threads/<id>` opens a conversation. `agent://new?prompt=<text>` puts the text in the draft of a new conversation and sends nothing. The link belongs to the installed app: macOS reads it from the app, and on Windows and Linux Agent registers it at each start. On Linux this needs `xdg-mime` from xdg-utils.
