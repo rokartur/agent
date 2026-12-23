@@ -1,9 +1,9 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
-- Data: 2026-12-23 11:46 UTC
-- Program: `cli/target/debug/agent` (sha256 `d02fdb9455dfae27…`)
-- Rewizja: `72c89799969221c23a00b665124b7838ed5c7384`
-- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-ko9yb768/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-23 12:20 UTC
+- Program: `cli/target/debug/agent` (sha256 `0796e2cbbbbcacb3…`)
+- Rewizja: `39fc016e1c9a2711040ff86c1e7102dc32d030db`
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-01p6_0u8/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
 
 ## agent --help
@@ -11,7 +11,7 @@
 Kod wyjścia: 0
 
 ```text
-agent v0.1.159
+agent v0.1.160
 Fast, native coding agent for the terminal.
 
 agent starts an interactive session by default. Use `agent -p <message>` to run one noninteractive request.
@@ -105,7 +105,7 @@ Kod wyjścia: 0
 stdout:
 
 ```text
-agent 0.1.159
+agent 0.1.160
 ```
 
 ## agent --bogus
@@ -565,8 +565,8 @@ error: Usage: agent service install [--on <host>]|status|restart|uninstall|prote
 .agents/modes
 .agents/modes/ponytail.md
 .agents/sessions
-.agents/sessions/0907d61e.jsonl
-.agents/sessions/0a8c3f37.jsonl
-.agents/sessions/8a6b7f3a.jsonl
-.agents/sessions/8aa71cbe.jsonl
+.agents/sessions/484e1137.jsonl
+.agents/sessions/c55f26f7.jsonl
+.agents/sessions/c8232b8d.jsonl
+.agents/sessions/c883784a.jsonl
 ```
