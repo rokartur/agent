@@ -170,7 +170,7 @@ fn account_names_maps_saved_account_ids_to_names() {
 
 #[test]
 fn moving_an_account_reorders_only_its_provider_and_is_saved() {
-    let home = std::env::temp_dir().join(format!("agent-move-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("agent-move-account-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
     for (provider, name) in [("anthropic", "zeta"), ("openrouter", "or"), ("anthropic", "alpha"), ("anthropic", "mid")] {
         client.add(Account { provider: provider.into(), name: name.into(), secret: Secret::ApiKey("k".into()) }).unwrap();
