@@ -56,11 +56,11 @@ mod tests {
         // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened by CEF.
         let inherited = unsafe { libc::dup(socket.as_raw_fd()) };
         assert!(inherited > 2);
-        let kept = || std::process::Command::new("/bin/sh").args(["-c", &format!("test -e /dev/fd/{inherited}")]).status().unwrap().success();
-        assert!(kept());
         super::prepare_spawn();
-        assert!(!kept());
-        // SAFETY: the descriptor dup returned above, closed once.
+        // Only the state after it: other tests of this process call it too, at any moment.
+        // SAFETY: the descriptor dup returned above; F_GETFD takes no third argument.
+        assert_ne!(unsafe { libc::fcntl(inherited, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
+        // SAFETY: the same descriptor, closed once.
         unsafe { libc::close(inherited) };
     }
 }

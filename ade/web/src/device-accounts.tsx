@@ -53,7 +53,8 @@ export default function DeviceAccountDialog({
   // Before the step is painted, never a frame later: a token typed on a slow computer would land in the server's field.
   useLayoutEffect(() => {
     if (!terminal) first()?.focus();
-  }, [view, terminal, choice, account, result]);
+    // "Done" takes the focus only once the session has the accounts.
+  }, [view, terminal, choice, account, result, result !== "" && busy]);
   const sync = async () => {
     if (!session) return;
     try {

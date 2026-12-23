@@ -99,7 +99,8 @@ test("PLG-05, PLG-10 and PKEY-18: UsageFleet login, overwrite and rotation stay 
         await token.press("Enter");
       }
       await expect(login).toContainText("Saved UsageFleet account usagefleet.");
-      await login.getByRole("button", { name: "Done" }).click();
+      await expect(login.getByRole("button", { name: "Done" })).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect.poll(() => local.has(value)).toBe(true);
       expect(check(value)).toBe(true);
       await expect(model).toBeVisible();

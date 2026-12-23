@@ -365,7 +365,10 @@ pub async fn open_in_editor(app: tauri::AppHandle, store: State<'_, Mutex<Store>
             if editors::Env::current().fake.is_some() {
                 return run(&editors::Launch { command: program, args: vec![url], raw: false, wait: true });
             }
-            crate::outside::open(url).map_err(|_| "spawn-failed: Could not open a remote editor link. Check the editor's SSH integration.".to_string())
+            // Not detached: the launcher's own exit says that no editor takes the link.
+            #[cfg(unix)]
+            ade_core::prepare_spawn();
+            open::that(url).map_err(|_| "spawn-failed: Could not open a remote editor link. Check the editor's SSH integration.".to_string())
         })
         .await
         .map_err(|error| error.to_string())?;
