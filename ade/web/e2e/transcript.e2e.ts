@@ -717,7 +717,9 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   await composer.press("ControlOrMeta+X");
   await expect(composer).toHaveValue("");
   await expect(chat.locator('[data-chip="citation"]')).toHaveCount(0);
-  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(draft);
+  // Windows keeps text on the clipboard with its own line ends.
+  const copied = process.platform === "win32" ? draft.replaceAll("\n", "\r\n") : draft;
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(copied);
   await composer.press("ControlOrMeta+V");
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
@@ -1364,7 +1366,7 @@ test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and by
   await expect(field).toHaveValue(/MY_TOKEN \(saved in .*OPENAI_API_KEY \(saved in /s);
   const value = await field.inputValue();
   expect(value.split(sample)).toHaveLength(2);
-  expect(value.match(/secrets\/files\/[0-9a-f]{32}/g)).toHaveLength(2);
+  expect(value.match(/secrets[\\/]files[\\/][0-9a-f]{32}/g)).toHaveLength(2);
   await field.fill("");
   await paste(sample);
   await dialog.getByRole("button", { name: "Secure key", exact: true }).click();
