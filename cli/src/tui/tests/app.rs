@@ -748,7 +748,7 @@ fn alt_up_keeps_the_draft_and_a_gap_in_the_images_does_not_panic() {
     app.submit("see [Image #2]".into(), false);
     let steering = std::mem::take(&mut *app.steering.lock().unwrap());
     assert_eq!(steering.len(), 1);
-    assert_eq!(steering[0].1, [Value::Null, json!({"type": "image", "source": image["source"]})]);
+    assert_eq!(steering[0].1, [Value::Null, image.clone()]);
 
     app.images = vec![Value::Null, image.clone()];
     assert_eq!(app.take_images("[Image #1] typed by hand, [Image #2]").0.len(), 1);
@@ -1837,6 +1837,9 @@ fn clipboard_requests_follow_the_typing_terminal_and_number_only_successful_imag
         app.handle(Msg::Image { id: 2, paste: None, image });
     }
     assert_eq!(app.editor.text(), "[Image #1] [Image #2] ");
+    let paths: Vec<PathBuf> = app.images.iter().map(|image| image[DROPPED_PATH].as_str().unwrap().into()).collect();
+    assert_ne!(paths[0], paths[1]);
+    assert!(paths.iter().all(|path| std::fs::read(path).unwrap() == crate::image::tests::PIXEL), "{paths:?}");
     app.input(1, Input::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)));
     assert!(requests(&first).is_empty());
     app.copy_selection("zażółć");

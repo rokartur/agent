@@ -827,7 +827,7 @@ impl Agent {
         if !content.is_empty() && typed && self.follow_up.is_none() && self.interactive && self.prompt_display.is_none() {
             self.prompt_display = Some(PromptDisplay { text: text.into(), attachments: Vec::new() });
         }
-        content.append(&mut self.images);
+        content.extend(image_blocks(std::mem::take(&mut self.images)));
         // A turn that only hands the model late results has no text of its own.
         if !text.is_empty() {
             content.push(json!({"type": "text", "text": text}));
@@ -1133,8 +1133,7 @@ impl Agent {
         let mut indices = Vec::new();
         for (text, images, _) in steering {
             emit(Event::Steered(text.clone()));
-            // A null holds the place of an image whose tag was deleted.
-            results.extend(images.into_iter().filter(|image| !image.is_null()));
+            results.extend(image_blocks(images));
             indices.push(results.len());
             results.push(json!({"type": "text", "text": text}));
         }
@@ -1158,6 +1157,8 @@ impl Agent {
             if block["type"] == "tool_result" {
                 reports.push(block["content"].as_str().unwrap_or_default().to_string());
                 self.late_results.push(block);
+            } else if is_image_path(&block) {
+                self.images.push(block);
             } else if let Some(text) = block["text"].as_str() {
                 texts.push(text.to_string());
             } else {
@@ -1498,10 +1499,34 @@ fn keep_finished_text(message: &mut Value) {
     }
 }
 
+const IMAGE_PATH: &str = "[The image below is saved at ";
+
+/// The blocks the API takes for `images`: each one's file path goes into a text ahead of it.
+fn image_blocks(images: Vec<Value>) -> Vec<Value> {
+    let mut blocks = Vec::new();
+    for mut image in images {
+        // A null holds the place of an image whose tag was deleted.
+        let Some(fields) = image.as_object_mut() else { continue };
+        // A file name with a line break could pose as more of the prompt.
+        if let Some(Value::String(path)) = fields.remove(crate::image::DROPPED_PATH)
+            && !path.contains(char::is_control)
+        {
+            blocks.push(json!({"type": "text", "text": format!("{IMAGE_PATH}{path}]")}));
+        }
+        blocks.push(image);
+    }
+    blocks
+}
+
+/// The text `image_blocks` puts ahead of an image, for the model only.
+pub(crate) fn is_image_path(block: &Value) -> bool {
+    block["text"].as_str().is_some_and(|text| text.starts_with(IMAGE_PATH))
+}
+
 /// The source of a text the agent added to a user message itself (finished background work, `!cmd` output, a move),
 /// matched by the openings their producers write. shortcut: a new producer counts as a typed prompt until it is listed here.
 pub fn harness_source(text: &str) -> Option<&'static str> {
-    const OPENINGS: [(&str, &str); 14] = [
+    const OPENINGS: [(&str, &str); 15] = [
         ("Background WebSearch ", "web"),
         ("Background terminal ", "terminal"),
         ("[edit-hooks] ", "edit-hooks"),
@@ -1516,6 +1541,7 @@ pub fn harness_source(text: &str) -> Option<&'static str> {
         ("Session moved from ", "session"),
         ("The user set todo #", "todo"),
         ("The user deleted todo #", "todo"),
+        (IMAGE_PATH, "image"),
     ];
     OPENINGS.iter().find(|(opening, _)| text.starts_with(opening)).map(|(_, source)| *source)
 }

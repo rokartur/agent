@@ -703,7 +703,7 @@ impl Session {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|block| block["type"] == "text")
+                .find(|block| block["type"] == "text" && !is_image_path(block))
                 .and_then(|block| block["text"].as_str())
                 .and_then(|t| t.lines().find(|l| !l.trim().is_empty()))
                 .map(|l| l.trim().chars().take(120).collect::<String>());

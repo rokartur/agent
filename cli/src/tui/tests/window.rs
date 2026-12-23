@@ -815,7 +815,7 @@ fn a_rewind_validates_its_target_and_replays_before_returning_the_private_draft(
 }
 
 #[test]
-fn terminal_images_keep_their_names_without_sending_the_local_path_to_windows_or_the_model() {
+fn terminal_images_keep_their_names_and_send_the_local_path_to_the_model_but_not_to_windows() {
     with_app("terminal-images", |app| {
         let (commands, sent) = mpsc::channel();
         app.commands = commands;
@@ -828,7 +828,7 @@ fn terminal_images_keep_their_names_without_sending_the_local_path_to_windows_or
         let Ok(Command::Prompt(_, images, Some(display))) = sent.try_recv() else { panic!("no display metadata") };
         assert_eq!(display.attachments, ["dropped.png", "Image 3"]);
         assert_eq!(images.len(), 2);
-        assert!(images.iter().all(|block| block.get(DROPPED_PATH).is_none()));
+        assert_eq!(images[0][DROPPED_PATH], "/private/location/dropped.png");
     });
 }
 

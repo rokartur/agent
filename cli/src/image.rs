@@ -1,8 +1,21 @@
 use serde_json::{Value, json};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// The key an image block carries its file's path under, until `Agent` moves it into a text the API takes.
+pub const DROPPED_PATH: &str = "dropped_path";
+
+/// Saves an image block's bytes for this run and returns the file's path.
+pub fn save(block: &Value) -> Result<String, String> {
+    let bytes = block["source"]["data"].as_str().and_then(unbase64).ok_or("The image has no data to save")?;
+    let extension = sniffed_media_type(&bytes).ok_or("Not a PNG, JPEG, GIF or WebP image")?.trim_start_matches("image/");
+    let (mut file, path) = crate::tools::private_file("image", extension)?;
+    file.write_all(&bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
 
 /// The image file a paste names: terminals paste a dropped file as its path, shell-escaped or quoted.
 pub fn pasted_path(text: &str) -> Option<PathBuf> {
@@ -22,6 +35,8 @@ fn dropped_path(text: &str) -> PathBuf {
     let quoted = ['\'', '"'].into_iter().find_map(|quote| text.strip_prefix(quote)?.strip_suffix(quote));
     match quoted {
         Some(quoted) => PathBuf::from(quoted),
+        // There a backslash separates folders, and a path with spaces comes quoted.
+        None if cfg!(windows) => PathBuf::from(text),
         None => PathBuf::from(unescape(text)),
     }
 }
@@ -344,6 +359,9 @@ pub(crate) mod tests {
         }
         assert_eq!(pasted_path(&format!("'{}'", file.display())), Some(file.clone()));
         assert_eq!(pasted_path(&format!("\"{}\"", file.display())), Some(file.clone()));
+        let plain = dir.join("plain.png");
+        std::fs::write(&plain, b"png").unwrap();
+        assert_eq!(pasted_path(&plain.display().to_string()), Some(plain));
         assert_eq!(pasted_path("just some text"), None);
         let video = dir.join("CleanShot at 12.33.49 PM.MP4");
         std::fs::write(&video, b"mp4").unwrap();

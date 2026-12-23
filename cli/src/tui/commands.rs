@@ -174,11 +174,8 @@ impl App {
                 // The images travel with their text, so an image pasted for the next prompt starts again at #1.
                 self.queued_commands.push_back((text, std::mem::take(&mut self.images), None));
             } else {
-                // All of them, in order: Alt+Up maps image n back to `[Image #n]`. The API rejects the dropped file's path key.
-                let mut images = std::mem::take(&mut self.images);
-                for image in images.iter_mut().filter_map(Value::as_object_mut) {
-                    image.remove(DROPPED_PATH);
-                }
+                // All of them, in order: Alt+Up maps image n back to `[Image #n]`.
+                let images = std::mem::take(&mut self.images);
                 self.steering.lock().unwrap().push((text, images, None));
             }
             return;

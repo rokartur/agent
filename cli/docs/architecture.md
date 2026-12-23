@@ -19,7 +19,7 @@ One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with r
 | `plugins.rs` | JSON-RPC plugins under `~/.agents/plugins/<name>/`. Protocol in `../../plugins/README.md`. |
 | `acp.rs` | `agent acp`: Agent Client Protocol server for editors. |
 | `headroom.rs` | Installs and syncs the local `headroom proxy` service. |
-| `image.rs` | Pasted and dropped images: ImageMagick resize to the provider's side limit. |
+| `image.rs` | Pasted and dropped images: ImageMagick resize to the provider's side limit, a file for an image that has none. |
 | `settings.rs` | `~/.agents/settings.json`, validated against the embedded `settings.schema.json`. |
 | `process.rs` | Child process helpers, `installed(binary)`. |
 | `update.rs` | Self-update from GitHub releases; only CI builds update themselves. |
