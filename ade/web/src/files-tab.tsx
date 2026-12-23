@@ -284,7 +284,10 @@ function OpenedFile({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const data = stat.data;
-  const missing = stat.isError && /does not exist/.test(String(stat.error));
+  // A read begins by forgetting the last failure. Until it ends the file is still missing, so its editor stays.
+  const absent = stat.isError && /does not exist/.test(String(stat.error));
+  const [missing, setMissing] = useState(absent);
+  if (!stat.isPending && missing !== absent) setMissing(absent);
   useEffect(() => {
     // A folder link lands in the tree.
     if (data?.directory) onFolder(data.path);

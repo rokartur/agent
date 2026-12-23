@@ -581,6 +581,8 @@ test("a deleted file with an unsaved draft remains reachable after restart until
   const next = await openNotes(launch, home);
   await expect(next.editor).toContainText("uncommitted");
   await expect(next.files.getByRole("alert")).toContainText("deleted on disk");
+  const shown = next.files.locator("[data-editor]");
+  await shown.evaluate((element: HTMLElement) => (element.dataset.first = ""));
   await next.files.getByRole("button", { name: "Restore my version" }).click();
   await expect(next.files.getByText("Saved", { exact: true })).toBeVisible();
   expect(readFileSync(path, "utf8")).toBe("initial\r\nuncommitted");
@@ -589,6 +591,8 @@ test("a deleted file with an unsaved draft remains reachable after restart until
   await next.page.keyboard.press("ControlOrMeta+End");
   await next.page.keyboard.insertText(" to discard");
   writeFileSync(path, "external\n");
+  await expect(next.files.getByRole("alert")).toContainText("changed on disk");
+  await expect(shown, "the editor stayed through the restore").toHaveAttribute("data-first");
   await next.files.getByRole("button", { name: "Use the disk's version" }).click();
   await expect(next.editor).toHaveText("external");
   expect(await next.quit()).toBe(0);
