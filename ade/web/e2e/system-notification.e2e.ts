@@ -89,6 +89,7 @@ function linuxCenter(home: string): Center {
 function windowsCenter(): Center {
   const run = (...args: string[]) =>
     execFileSync("powershell.exe", [...POWERSHELL, ...args], { encoding: "utf8", timeout: 60_000 });
+  run("allow-toasts");
   return {
     env: {},
     shown: () => JSON.parse(run("toasts")) as string[],

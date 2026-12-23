@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { paintedTheme } from "./theme";
 // Usage reads real files: the Agent CLI's journals under `~/.agents/sessions`, its price catalog under
@@ -6,12 +7,30 @@ import { paintedTheme } from "./theme";
 // figure on screen is checked against the records that made it.
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, removeHome, seedIndex, seedSession, test as base, type Launch } from "./app";
+import { POWERSHELL } from "./native-chooser";
 
 const H = 3_600_000;
 const DAY = 24 * H;
+
+/** Takes the right to read `path` from the app; the answer gives it back. */
+async function unreadable(path: string) {
+  if (process.platform !== "win32") {
+    const { mode } = statSync(path);
+    chmodSync(path, 0o000);
+    return () => chmodSync(path, mode);
+  }
+  // A mode takes nothing away on Windows, and a CI runner reads folders past their access list, with the right to back
+  // them up. No one opens what another handle does not share.
+  const holder = spawn("powershell.exe", [...POWERSHELL, "hold", path], { stdio: ["pipe", "pipe", "inherit"] });
+  await once(holder.stdout, "data");
+  return async () => {
+    holder.stdin.end();
+    await once(holder, "exit");
+  };
+}
 
 /** Every home here is artificial: nothing in it comes from the machine's own agents or accounts. */
 function usageHomeFixture(answered: "denied" | null) {
@@ -465,14 +484,14 @@ test("hundreds of sessions are listed through a virtual table, capped and counte
 
 test("an unreadable journal folder is said, not shown as no usage", async ({ launch, usageHome: home }) => {
   seedUsage(home);
-  chmodSync(journalDir(home), 0o000);
+  const restore = await unreadable(journalDir(home));
   const app = await start(launch, home);
   const page = await open(app.page);
   await choose(page, "Cost");
   await expect(page.getByText(/Cannot read the Agent CLI sessions folder/)).toBeVisible();
   await expect(page.getByText(/Nothing was changed\. Check its permissions, then refresh\./)).toBeVisible();
   // The folder is back: Refresh reads it again.
-  chmodSync(journalDir(home), 0o755);
+  await restore();
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByLabel("Cost ≥ $3.38")).toBeVisible();
   await app.quit();
@@ -828,7 +847,7 @@ test("USE-11 a failed refresh keeps the last limits until the log can be read ag
   await expect(report).toContainText("58% remaining");
   const path = join(home, ".agents", "app", "sessions", "ade-b.log");
   const saved = readFileSync(path);
-  chmodSync(path, 0o000);
+  const restore = await unreadable(path);
   try {
     await page.getByRole("button", { name: "Refresh" }).click();
     // Query retries at 1, 2 and 4 seconds before reporting a failed refresh.
@@ -837,7 +856,7 @@ test("USE-11 a failed refresh keeps the last limits until the log can be read ag
     });
     await expect(report).toContainText("58% remaining");
   } finally {
-    chmodSync(path, 0o600);
+    await restore();
   }
   expect(readFileSync(path)).toEqual(saved);
   await page.getByRole("button", { name: "Retry", exact: true }).click();

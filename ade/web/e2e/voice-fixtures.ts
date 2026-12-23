@@ -183,7 +183,8 @@ export function kept(home: string, provider: string) {
     return found.status === 0 ? found.stdout.trimEnd() : undefined;
   }
   // Windows lists the item; it shows no secret, which the transcription requests prove instead.
-  if (win) return spawnSync("cmdkey", [`/list:${item}`], { encoding: "utf8" }).stdout.includes(`target=${item}`);
+  if (win)
+    return new RegExp(`Target: .*${item}`).test(spawnSync("cmdkey", [`/list:${item}`], { encoding: "utf8" }).stdout);
   const file = join(home, "test-keyring", item);
   return existsSync(file) ? readFileSync(file, "utf8") : undefined;
 }
