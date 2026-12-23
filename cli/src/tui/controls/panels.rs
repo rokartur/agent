@@ -214,6 +214,7 @@ impl App {
     pub(super) fn window_usage(&self) -> Action {
         let (dir, session, catalog) = (self.sessions_dir.clone(), self.session_id.clone(), self.client.catalog());
         let accounts = self.client.accounts().into_iter().filter(|a| a.oauth && crate::api::accounts::reports_usage(&a.provider)).collect::<Vec<_>>();
+        let searches = self.searches.status();
         Action::Background(Box::new(move || {
             let now = crate::process::now_ms();
             let report = usage::totals(&dir, &session, now);
@@ -229,6 +230,7 @@ impl App {
                     lines.push(format!("  {} · {}", model.model, usage::brief(model.usage())));
                 }
             }
+            lines.push(format!("WebSearch · {searches}"));
             if !accounts.is_empty() {
                 lines.push(lines_text(&limits_body(&accounts, 120, now)));
             }
