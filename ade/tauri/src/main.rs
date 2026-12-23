@@ -147,6 +147,11 @@ fn main() {
     #[cfg(target_os = "macos")]
     ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
+    // A bare word such as `theme` is a command, not a flag, a link or a file.
+    #[cfg(windows)]
+    if args.get(1).is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_lowercase())) {
+        ade_core::windows::attach_console();
+    }
     #[cfg(target_os = "linux")]
     if matches!(args.as_slice(), [_, command, action, ..] if command == "browser" && action == "open") {
         std::process::exit(if term::open_browser(&args[3..]) { 0 } else { 1 });

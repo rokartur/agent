@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
+import { newHome } from "./app";
 import { PERMISSION, answers, cancels, holds, release } from "./appearance-agent";
 import { appearance, expect, rootVar, saved, settled, test, type Session } from "./appearance-host";
 
@@ -2477,5 +2478,32 @@ test.describe("CFG-18 themes published for this computer", () => {
     writeFileSync(join(themes(home), "light.json"), JSON.stringify(sea));
     await expect(appearance(page)).toContainText('light.json: Theme "light" is not a valid theme id');
     await expect(card(page, "light")).toHaveCount(0);
+  });
+
+  test("a command prints in the Windows console it is typed in", () => {
+    test.skip(process.platform !== "win32", "Only Windows starts a windowed program without its console.");
+    const home = newHome();
+    const [script, screen] = [join(home, "type.ps1"), join(home, "screen.txt")];
+    // A console of its own, whose text the script reads back. No stream is redirected.
+    writeFileSync(
+      script,
+      `$start = New-Object Diagnostics.ProcessStartInfo $env:ADE_APP, 'theme show'
+$start.UseShellExecute = $false
+[Diagnostics.Process]::Start($start).WaitForExit()
+$raw = $Host.UI.RawUI
+$area = New-Object Management.Automation.Host.Rectangle 0, 0, ($raw.BufferSize.Width - 1), $raw.CursorPosition.Y
+-join $raw.GetBufferContents($area).ForEach({ $_.Character }) | Set-Content '${screen}'
+`,
+    );
+    spawnSync(
+      "cmd.exe",
+      ["/d", "/c", `start "" /wait powershell -NoProfile -ExecutionPolicy Bypass -File "${script}"`],
+      {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        windowsVerbatimArguments: true,
+        timeout: 60_000,
+      },
+    );
+    expect(readFileSync(screen, "utf8")).toContain("Theme for this computer: not set.");
   });
 });
