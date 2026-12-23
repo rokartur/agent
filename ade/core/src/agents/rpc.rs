@@ -16,17 +16,32 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 /// of one listed here.
 #[cfg(unix)]
 static GROUPS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-#[cfg(unix)]
+/// Set by `terminate_all`. From then on nothing an agent says or fails to say is reported: a turn the quit cuts off
+/// stays open in its log, which is what the next start resumes or marks as interrupted.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
-/// Asks every agent still running to stop, and what it started, without waiting for any: the app is quitting. Most
-/// agents end with their input, but not one that ignores it, nor a server it started. Windows ends them with their jobs.
+/// Ends every agent still running and what it started, as `kill` does: the app is quitting. Most agents end with their
+/// input, but not one that ignores it, nor a server it started. Windows ends them with their jobs.
 #[cfg(unix)]
 pub fn terminate_all() {
-    QUITTING.store(true, Ordering::Relaxed);
-    for group in GROUPS.lock().unwrap().iter() {
-        // SAFETY: plain integers; the group is one `spawn` made.
-        unsafe { libc::kill(-group, libc::SIGTERM) };
+    QUITTING.store(true, Ordering::SeqCst);
+    // Held to the end, so `end_group` reaps none of them meanwhile and every id stays the group's own.
+    let groups = GROUPS.lock().unwrap();
+    let signal = |signal| {
+        for group in groups.iter() {
+            // SAFETY: plain integers; the group is one `spawn` made.
+            unsafe { libc::kill(-group, signal) };
+        }
+    };
+    signal(libc::SIGTERM);
+    wait_until(|| groups.iter().all(|group| exited(*group)));
+    signal(libc::SIGKILL);
+}
+
+/// Keeps an agent's reader where it is once the app quits: the process ends with it.
+fn hold_when_quitting() {
+    while QUITTING.load(Ordering::SeqCst) {
+        std::thread::park();
     }
 }
 
@@ -116,7 +131,9 @@ impl Rpc {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = async_channel::bounded(1);
         self.pending.lock().unwrap().insert(id, sender);
-        if let Err(error) = self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
+        if let Err(error) = self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            && !QUITTING.load(Ordering::SeqCst)
+        {
             self.pending.lock().unwrap().remove(&id).map(|sender| sender.try_send(Err(error)));
         }
         receiver
@@ -153,12 +170,8 @@ impl Rpc {
         self.pending.lock().unwrap().clear();
     }
 
-    /// True once `kill`, `expect_exit` or `terminate_all` ran, so the agent's exit was asked for.
+    /// True once `kill` or `expect_exit` ran, so the agent's exit was asked for.
     pub fn killed(&self) -> bool {
-        #[cfg(unix)]
-        if QUITTING.load(Ordering::Relaxed) {
-            return true;
-        }
         self.killed.load(Ordering::Relaxed) || self.exit_expected.load(Ordering::Relaxed)
     }
 
@@ -205,6 +218,7 @@ impl Rpc {
 /// and the events it returns go to `events`. Blocks, so an adapter runs it on its own thread.
 pub fn read(rpc: &Rpc, stdout: ChildStdout, events: &async_channel::Sender<Event>, mut handle: impl FnMut(&Value) -> Option<Event>) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        hold_when_quitting();
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(incoming) = rpc.route(message) else { continue };
         if let Some(event) = handle(&incoming)
@@ -213,25 +227,35 @@ pub fn read(rpc: &Rpc, stdout: ChildStdout, events: &async_channel::Sender<Event
             break;
         }
     }
+    hold_when_quitting();
     rpc.closed();
     if !rpc.killed() {
         let _ = events.send_blocking(Event::Error { text: "The agent exited.".into() });
     }
 }
 
-/// Waits up to 300 ms after `kill`'s SIGTERM for the agent `pid`, SIGKILLs its group, and reaps it. The poll does not
-/// reap: until `waitpid` the pid, and so the group id, cannot go to a new process such as another agent's group.
+/// Whether the agent `pid` exited. It does not reap: until `waitpid` the pid, and so the group id, cannot go to a new
+/// process such as another agent's group.
 #[cfg(unix)]
-fn end_group(pid: i32) {
-    let exited = || {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
-        info.si_signo == libc::SIGCHLD
-    };
+fn exited(pid: i32) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+    info.si_signo == libc::SIGCHLD
+}
+
+/// Waits up to 300 ms, what an agent gets between SIGTERM and SIGKILL.
+#[cfg(unix)]
+fn wait_until(done: impl Fn() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
-    while !exited() && std::time::Instant::now() < deadline {
+    while !done() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// Waits after `kill`'s SIGTERM for the agent `pid`, SIGKILLs its group, and reaps it.
+#[cfg(unix)]
+fn end_group(pid: i32) {
+    wait_until(|| exited(pid));
     GROUPS.lock().unwrap().retain(|group| *group != pid);
     unsafe {
         libc::kill(-pid, libc::SIGKILL);

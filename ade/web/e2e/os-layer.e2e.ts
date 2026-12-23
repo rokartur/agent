@@ -7,9 +7,11 @@ import { expect, invoke, newHome, seedIndex, test } from "./app";
 
 const agent = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
 
-// Starts a process of its own, as an agent does for a dev server, and neither of them ends with its input.
+// Starts a process of its own, as an agent does for a dev server. Neither of them ends with its input or on SIGTERM.
 const adapter = String.raw`
-const child=require("node:child_process").spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});
+const stay='process.on("SIGTERM",()=>{});setInterval(()=>{},1000)';
+const child=require("node:child_process").spawn(process.execPath,["-e",stay],{stdio:"ignore"});
+process.on("SIGTERM",()=>{});
 require("node:fs").writeFileSync("pids.json",JSON.stringify([process.pid,child.pid]));
 setInterval(()=>{},1000);
 require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
