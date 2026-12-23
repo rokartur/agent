@@ -1116,7 +1116,7 @@ export function Composer({
         if (interrupt && !queued && !request) {
           if (goals === "codex") await codexGoal("check_" + goal.action, goal.objective);
           if (!active.current) throw new Error("The session changed before the goal could start.");
-          await cancelTurn(id);
+          await cancelTurn(id, true);
         }
         enqueue(message, attached);
         return;
@@ -1471,7 +1471,7 @@ export function Composer({
     dispatch({ type: "front", id: entry.id });
     dispatch({ type: "resume" });
     // An agent that cannot be steered ends its turn for this message; the rest of the queue follows it.
-    if (busy) void cancelTurn(id).catch(report);
+    if (busy) void cancelTurn(id, true).catch(report);
   };
   const steerQueued = () => {
     const first = queue.entries[0];

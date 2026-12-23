@@ -203,7 +203,11 @@ export async function snapshotWindow(id: number) {
 /** First call returns the identity of the running turn. Only that turn may be stopped after confirmation. */
 export const forceStopTurn = (id: string, expected: string | null = null) =>
   invoke<string>("force_stop_turn", { id, expected });
-export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
+/**
+ * The user's Stop: ends the turn and the session's pull request watches. `replace` ends the turn only to make room for
+ * the message that follows, and leaves the watches.
+ */
+export const cancelTurn = (id: string, replace = false) => invoke("cancel_turn", { id, replace });
 
 export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });
 

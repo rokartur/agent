@@ -1,6 +1,6 @@
 // FORGE-13 and CHAT-42: what an agent does with pull requests through Agent's own MCP server, against a fake gh and a
 // bare repository to push to. The bridge the agent is given is the app itself, started as the agent would start it.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -178,5 +178,60 @@ plugins = false
   } finally {
     await app.quit();
     fake.close();
+  }
+});
+
+test("FORGE-12: Stop ends the session's watches, refuses a late one, and the next prompt says so", async ({
+  launch,
+}) => {
+  const { app, page, start, call, prompts, home, bin } = await session(launch, "default", {
+    ADE_FORGE_WATCH_POLL_MS: "300",
+  });
+  const saved = () => {
+    const { watches } = JSON.parse(readFileSync(join(home, ".agents", "app", "forge-watches.json"), "utf8"));
+    return (watches as { number: number }[]).map(({ number }) => number);
+  };
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const watch = () => call("watch_pull_request", { number: 9 });
+  try {
+    expect((await watch()).structuredContent).toMatchObject({ number: 9, watching: true });
+    expect(saved()).toEqual([9]);
+
+    // A turn that only makes room for the next message is no Stop.
+    await invoke(page, "cancel_turn", { id: "a", replace: true });
+    await expect(stop).toHaveCount(0, SOON);
+    expect(saved()).toEqual([9]);
+    start();
+    await expect.poll(() => prompts().length, SOON).toBe(2);
+    expect(prompts()[1]).not.toContain("stopped watching");
+
+    await expect(stop).toBeVisible(SOON);
+    await stop.click();
+    await expect.poll(saved, SOON).toEqual([]);
+    const late = await watch();
+    expect(late.isError).toBe(true);
+    expect(late.content[0]!.text).toContain("The user stopped this session");
+    expect(saved()).toEqual([]);
+    // What changes on the host now wakes nobody.
+    const view = join(bin, "answer-1");
+    const pull = JSON.parse(readFileSync(view, "utf8"));
+    writeFileSync(view, JSON.stringify({ ...pull, comments: [{ author: { login: "bob" }, body: "Ping" }] }));
+    await page.waitForTimeout(1_500);
+    expect(prompts()).toHaveLength(2);
+
+    // The user may still watch it from the page, and that watch goes with the next Stop as well.
+    expect(await invoke(page, "forge_watch", { id: "a", number: 9, on: true })).toMatchObject({ watching: true });
+    expect(saved()).toEqual([9]);
+    start();
+    await expect.poll(() => prompts().length, SOON).toBe(3);
+    expect(prompts()[2]).toContain("Stop on this session also stopped watching these pull requests.");
+    expect(prompts()[2]).toContain("- #9 (github.com/me/api)");
+    // A new turn may watch again.
+    expect((await watch()).structuredContent).toMatchObject({ watching: true, wasWatching: true });
+    await expect(stop).toBeVisible(SOON);
+    await stop.click();
+    await expect.poll(saved, SOON).toEqual([]);
+  } finally {
+    await app.quit();
   }
 });

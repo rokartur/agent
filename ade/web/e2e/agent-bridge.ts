@@ -80,7 +80,7 @@ export function repository() {
   };
 }
 
-// Keeps what the session was started with, and holds each prompt until it is cancelled.
+// Keeps what the session was started with and each prompt it got, and holds each prompt until it is cancelled.
 const AGENT = String.raw`
 const [log,mode]=process.argv.slice(2);
 const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...message})+"\n");
@@ -93,21 +93,21 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   if(method==="initialize")return send({id,result:{protocolVersion:1,agentCapabilities:{}}});
   if(method==="session/new"){require("node:fs").writeFileSync(log,JSON.stringify(params));return send({id,result:{sessionId:"s",configOptions}});}
   if(method==="session/set_config_option")return send({id,result:{configOptions}});
-  if(method==="session/prompt"){turn=id;return;}
+  if(method==="session/prompt"){require("node:fs").appendFileSync(log+".prompts",JSON.stringify(params.prompt)+"\n");turn=id;return;}
   send({id,result:{}});
 });`;
 
 type Result = { isError?: boolean; content: { text: string }[]; structuredContent?: Record<string, unknown> };
 
 /** The open session of an agent in `mode`, in a running turn, and its bridge. */
-export async function session(launch: Launch, mode: string) {
+export async function session(launch: Launch, mode: string, more: Record<string, string> = {}) {
   const place = repository();
   const [driver, log] = [join(place.home, "agent.cjs"), join(place.home, "session.json")];
   writeFileSync(driver, AGENT);
   const command = [process.execPath, driver, log, mode];
   seedIndex(place.home, [{ id: "a", title: "A", cwd: place.repo, updated: 1, command }]);
   writeFileSync(join(place.home, ".agents", "settings.json"), JSON.stringify({ trusted_projects: [place.repo] }));
-  const env = { PATH: `${place.bin}:${process.env.PATH}` };
+  const env = { PATH: `${place.bin}:${process.env.PATH}`, ...more };
   const app = await launch(place.home, env);
   const { page } = app;
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
@@ -147,5 +147,10 @@ export async function session(launch: Launch, mode: string) {
     });
   const call = (name: string, input: unknown) =>
     request("tools/call", { name, arguments: input }) as unknown as Promise<Result>;
-  return { ...place, app, page, start, request, call };
+  /** What the agent was sent, one entry for each prompt. */
+  const prompts = () =>
+    readFileSync(log + ".prompts", "utf8")
+      .trim()
+      .split("\n");
+  return { ...place, app, page, start, request, call, prompts };
 }

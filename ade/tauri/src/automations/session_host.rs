@@ -82,7 +82,7 @@ impl SessionHost {
                     let Some(records) = Self::records(&app, &session) else { return };
                     match at_work(&records, mark, prompt) {
                         Some(true) => {
-                            if let Err(error) = ipc::cancel_turn(app.state::<Sessions>(), session) {
+                            if let Err(error) = ipc::end_turn(&app.state::<Sessions>(), &session) {
                                 eprintln!("ade: automations: a cancelled run goes on: {error}");
                             }
                             return;

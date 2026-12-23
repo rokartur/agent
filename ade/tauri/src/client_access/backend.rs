@@ -104,6 +104,15 @@ struct OfSession {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Cancel {
+    id: String,
+    /// The turn makes room for the user's next message: `ipc::cancel_turn`.
+    #[serde(default)]
+    replace: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Records {
     id: String,
     /// Only the records after this `seq`.
@@ -641,8 +650,8 @@ impl Backend for App {
                 written(wait(AGENT_LIMIT, async move { crate::ipc::warm_session(app, id).await }))
             }
             "cancel_turn" => {
-                let OfSession { id } = read(params)?;
-                written(crate::ipc::cancel_turn(self.sessions(), id))
+                let Cancel { id, replace } = read(params)?;
+                written(crate::ipc::cancel_turn(app, id, replace))
             }
             "answer" => {
                 let Answer { id, request, answer } = read(params)?;

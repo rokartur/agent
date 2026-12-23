@@ -759,9 +759,15 @@ pub fn watching(store_root: &Path, session: &str) -> bool {
     watch::states(store_root).iter().any(|state| state.session == session && state.watching) || watch::kept(store_root, session)
 }
 
-/// Stops the watches of a session that was stopped, settled or archived.
-pub fn stop_watches(store_root: &Path, session: &str) {
-    watch::stop_session(store_root, session);
+/// Stops the watches of a session that was stopped, settled or archived, and says which they were.
+pub fn stop_watches(store_root: &Path, session: &str) -> Vec<(u64, String)> {
+    watch::stop_session(store_root, session)
+}
+
+/// What the next prompt of a stopped session tells its agent about the watches that went with the Stop.
+pub(crate) fn stopped_note(watches: &[(u64, String)]) -> String {
+    let list: Vec<String> = watches.iter().map(|(number, repo)| format!("- #{number} ({})", watch::tidy(repo, 200))).collect();
+    format!("Stop on this session also stopped watching these pull requests. Agent will not wake you on their changes unless you call watch_pull_request again:\n{}", list.join("\n"))
 }
 
 fn row(item: &Value, listed: &[Value], kind: ForgeKind) -> ForgeRow {
