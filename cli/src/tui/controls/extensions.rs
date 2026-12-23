@@ -57,7 +57,7 @@ impl App {
                         "install" => {
                             crate::plugins::install(&self.home, &name)?;
                         }
-                        "remove" => crate::plugins::remove(&self.home, &name)?,
+                        "remove" => self.remove_plugin(&name)?,
                         "update" => return Ok(Worker(Work::UpdatePlugin(name))),
                         _ => return Err("Invalid plugin operation.".into()),
                     }
