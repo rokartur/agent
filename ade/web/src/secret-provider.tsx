@@ -3,6 +3,7 @@ import { Input } from "@rokartur/ui/input";
 import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { ManagedBy } from "./managed-policy";
 import { msg } from "./internationalization";
 import type { SettingsSectionDefinition } from "./settings-sections";
 
@@ -78,7 +79,7 @@ function Secrets() {
         references. Keep service tokens outside Agent.
       </p>
       {current?.locked ? (
-        <p>Secret providers are managed on this device.</p>
+        <ManagedBy />
       ) : (
         <>
           <fieldset disabled={pending} className="space-y-2" id="secret-providers-add">

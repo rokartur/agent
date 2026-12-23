@@ -62,6 +62,8 @@ import {
   sessionLimits,
   sessionSwitchAccount,
 } from "./providers-ipc";
+import { ManagedBy } from "./managed-policy";
+import { PanelText } from "./panel-text";
 
 // xterm loads with the first sign-in.
 const ProviderAuthTerminal = lazy(async () => ({
@@ -372,7 +374,9 @@ export function ProvidersPage({
           <AlertIcon />
           <AlertContent>
             <AlertTitle>Not done</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>
+              <PanelText text={error} session="" />
+            </AlertDescription>
           </AlertContent>
           <AlertDismiss />
         </AlertRoot>
@@ -757,11 +761,13 @@ function ProviderRow({
 function Locks({ view }: { view: ProvidersView }) {
   const lines: string[] = [];
   if (view.providers_locked) {
-    lines.push("policy.json sets providers: which ones are on, the local agents and the failover are read-only.");
+    lines.push("The policy sets providers: which ones are on, the local agents and the failover are read-only.");
   }
-  if (view.agents_locked) lines.push("policy.json sets agents: their accounts and variables are read-only.");
+  if (view.agents_locked) lines.push("The policy sets agents: their accounts and variables are read-only.");
   if (view.max_mode) {
-    lines.push(`policy.json lets a session run in ${view.max_mode} mode at most; a switch after a limit keeps it.`);
+    lines.push(
+      `The policy lets a session run in ${view.max_mode} mode at most, so program paths and launch arguments are read-only. A switch after a limit keeps the mode.`,
+    );
   }
   if (lines.length === 0) return null;
   return (
@@ -769,7 +775,9 @@ function Locks({ view }: { view: ProvidersView }) {
       <AlertIcon />
       <AlertContent>
         <AlertTitle>Set by policy</AlertTitle>
-        <AlertDescription>{lines.join(" ")}</AlertDescription>
+        <AlertDescription>
+          {lines.join(" ")} <ManagedBy />
+        </AlertDescription>
       </AlertContent>
     </AlertRoot>
   );

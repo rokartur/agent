@@ -35,7 +35,7 @@ fn id_for(name: &str) -> Option<&'static str> {
 
 pub(super) fn identify(store: &Store, id: &str, account: &str) -> Result<&'static str, String> {
     if !store.policy.allows_driver(id) {
-        return Err("This provider is disabled by managed policy.".into());
+        return Err(format!("{} turned this provider off.", store.policy.owner()));
     }
     let name = catalog::agent_name(id).filter(|name| id_for(name) == Some(id)).ok_or("Choose Codex, Claude Code, Muse Code, fx, Kiro or Pi.")?;
     if !account.is_empty() && !store.settings(None).agents.get(name).is_some_and(|own| own.accounts.iter().any(|a| a == account)) {
@@ -70,7 +70,7 @@ pub fn provider_background_compaction(store: State<Mutex<Store>>, enabled: Optio
     let locked = store.locked(&[BACKGROUND]) || store.locked(&["providers"]) || store.locked(&["agents"]);
     if let Some(enabled) = enabled {
         if locked {
-            return Err("Background compaction is managed by policy.".into());
+            return Err(store.policy.manages("background compaction"));
         }
         store.set_key(None, &[BACKGROUND], Some(json!(enabled)))?;
     }
@@ -294,8 +294,8 @@ pub fn provider_profile(store: State<Mutex<Store>>, id: String, account: String)
     get(&store, &id, &account).map(describe)
 }
 
-fn check_launch_policy(limit: &str, current: &Profile, next: &Profile) -> Result<(), String> {
-    if !limit.is_empty()
+fn check_launch_policy(policy: &ade_core::policy::Policy, current: &Profile, next: &Profile) -> Result<(), String> {
+    if !policy.max_mode.is_empty()
         && (current.binary_path != next.binary_path
             || current.launch_args != next.launch_args
             || current.home_path != next.home_path
@@ -303,7 +303,7 @@ fn check_launch_policy(limit: &str, current: &Profile, next: &Profile) -> Result
             || current.preset != next.preset
             || current.detect_chrome != next.detect_chrome)
     {
-        return Err("The managed permission limit locks the program and launch arguments.".into());
+        return Err(format!("{} limits the permission mode, which locks the program and launch arguments.", policy.owner()));
     }
     Ok(())
 }
@@ -313,11 +313,11 @@ pub fn provider_save_profile(store: State<Mutex<Store>>, probes: State<Probes>, 
     let mut store = store.lock().unwrap();
     let name = identify(&store, &id, &account)?;
     if store.locked(&["providers"]) || store.locked(&["agents"]) {
-        return Err("Provider settings are managed on this device.".into());
+        return Err(store.policy.manages("provider settings"));
     }
     let profile: Profile = serde_json::from_value(value).map_err(|_| "Check the program, paths, arguments and token count.")?;
     validate(&profile, &id)?;
-    check_launch_policy(&store.policy.max_mode, &get(&store, &id, &account)?, &profile)?;
+    check_launch_policy(&store.policy, &get(&store, &id, &account)?, &profile)?;
     if id == "claudeAgent"
         && directory(&store, name, &account, &profile) != directory(&store, name, &account, &get(&store, &id, &account)?)
         && store.sessions().iter().any(|s| s.account == account && !s.agent_session.is_empty() && agents::known(&s.command).is_some_and(|k| k.name == name))
@@ -339,18 +339,19 @@ mod tests {
     #[test]
     fn permission_limit_locks_launch_settings_but_allows_model_changes() {
         let original = Profile::default();
+        let limit = |mode: &str| ade_core::policy::Policy { organization: "Orchard".into(), max_mode: mode.into(), ..Default::default() };
         let mut next = Profile { custom_models: vec!["orchard".into()], ..Default::default() };
-        assert!(check_launch_policy("ask", &original, &next).is_ok());
+        assert!(check_launch_policy(&limit("ask"), &original, &next).is_ok());
         next.binary_path = "/bin/program".into();
-        assert!(check_launch_policy("ask", &original, &next).is_err());
+        assert!(check_launch_policy(&limit("ask"), &original, &next).unwrap_err().starts_with("Orchard limits"));
         next.binary_path.clear();
         next.launch_args.push("--auto".into());
-        assert!(check_launch_policy("ask", &original, &next).is_err());
-        assert!(check_launch_policy("", &original, &next).is_ok());
+        assert!(check_launch_policy(&limit("ask"), &original, &next).is_err());
+        assert!(check_launch_policy(&limit(""), &original, &next).is_ok());
         next.launch_args.clear();
         next.home_path = "/elsewhere".into();
-        assert!(check_launch_policy("ask", &original, &next).is_err());
-        assert!(check_launch_policy("", &original, &next).is_ok());
+        assert!(check_launch_policy(&limit("ask"), &original, &next).is_err());
+        assert!(check_launch_policy(&limit(""), &original, &next).is_ok());
     }
     use super::*;
 

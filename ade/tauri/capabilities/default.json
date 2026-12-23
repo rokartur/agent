@@ -161,6 +161,7 @@
     "allow-layout",
     "allow-save-layout",
     "allow-keybindings",
+    "allow-managed-policy",
     "allow-settings-view",
     "allow-set-setting",
     "allow-reset-project-overrides",

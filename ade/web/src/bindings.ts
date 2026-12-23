@@ -536,6 +536,12 @@ export type Changes = {
 	refs: string[],
 };
 
+/**
+ *  The release line Agent follows: the Agent CLI's `update_channel` in `~/.agents/settings.json`, shared by the app
+ *  and the CLI. `off` stops automatic checks only; a check the user asks for follows stable releases, as `agent update` does.
+ */
+export type Channel = "latest" | "pre-release" | "off";
+
 export type CheckoutInfo = {
 	repo_name: string,
 	repo_root: string,
@@ -2744,6 +2750,27 @@ export type LspRow = {
 	off: boolean,
 	/**  The program is on this app's PATH. */
 	found: boolean,
+};
+
+/**  Who manages this computer, for every place the policy locks. Without a policy there is none. */
+export type ManagedPolicy = ManagedPolicy_Serialize | ManagedPolicy_Deserialize;
+
+/**  Who manages this computer, for every place the policy locks. Without a policy there is none. */
+export type ManagedPolicy_Deserialize = {
+	/**  The organization, or the policy file when it names none. */
+	owner: string,
+	support_url?: string | null,
+	/**  The update channels a user may pick; none while updates are off. */
+	channels: Channel[],
+};
+
+/**  Who manages this computer, for every place the policy locks. Without a policy there is none. */
+export type ManagedPolicy_Serialize = {
+	/**  The organization, or the policy file when it names none. */
+	owner: string,
+	support_url: string | null,
+	/**  The update channels a user may pick; none while updates are off. */
+	channels: Channel[],
 };
 
 /**  The origins an app declares in `_meta.ui.csp`. */

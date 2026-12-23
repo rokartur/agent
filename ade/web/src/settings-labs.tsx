@@ -195,6 +195,7 @@ function FastCheckout() {
   return (
     <SettingsRow
       id="fast-worktree-checkout"
+      managed={setting?.locked}
       title={t("Fast worktree checkout")}
       description={
         <>
@@ -254,6 +255,7 @@ function BackgroundCompaction() {
     <>
       <SettingsRow
         id="background-compaction-beta"
+        managed={value?.locked}
         title={t("Background compaction")}
         description={t(
           "Allow Claude to prepare a summary before the context fills up. This uses tokens even when the summary is unused. Applies on reconnect unless idle compaction is off or Claude settings disable summaries.",
@@ -309,6 +311,7 @@ function McpGateway() {
     <>
       <SettingsRow
         id="mcp-gateway-beta"
+        managed={view?.locked}
         title="MCP gateway"
         description="Let new local agents in trusted projects use selected tools through Agent CLI. Sign in under Tools, then choose the servers below. Restart an existing agent to add tools. Turning this off keeps your choices and blocks further calls."
         control={

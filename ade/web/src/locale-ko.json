@@ -436,5 +436,7 @@
   "Published": "게시됨",
   "Files in the themes folder that are not used:": "테마 폴더에서 사용되지 않는 파일:",
   "Saving makes a copy of your own; the published theme stays as it is.": "저장하면 내 사본이 만들어지고 게시된 테마는 그대로 유지됩니다.",
-  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "게시된 테마의 CSS는 해당 파일에 있습니다. 색상 사본을 저장한 다음 사본을 편집하세요."
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "게시된 테마의 CSS는 해당 파일에 있습니다. 색상 사본을 저장한 다음 사본을 편집하세요.",
+  "Managed by {organization}.": "{organization}에서 관리합니다.",
+  "Get help": "도움 받기"
 }

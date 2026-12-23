@@ -436,5 +436,7 @@
   "Published": "公開済み",
   "Files in the themes folder that are not used:": "テーマフォルダー内の使用されていないファイル:",
   "Saving makes a copy of your own; the published theme stays as it is.": "保存すると自分用のコピーが作成され、公開されたテーマはそのまま残ります。",
-  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "公開されたテーマの CSS はそのファイルにあります。色のコピーを保存してから、コピーを編集してください。"
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "公開されたテーマの CSS はそのファイルにあります。色のコピーを保存してから、コピーを編集してください。",
+  "Managed by {organization}.": "{organization}が管理しています。",
+  "Get help": "ヘルプ"
 }

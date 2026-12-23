@@ -476,7 +476,8 @@ pub struct Upcoming {
 
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct View {
-    pub webhooks_allowed: bool,
+    /// Why the policy keeps webhook tasks off, naming who set it; null when it does not.
+    pub webhook_denial: Option<String>,
     pub tasks: Vec<TaskView>,
     pub settings: Settings,
     pub listener: ListenerView,

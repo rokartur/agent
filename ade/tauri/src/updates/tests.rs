@@ -101,6 +101,7 @@ mod macos {
         let seen = Arc::clone(&fixture.seen);
         let env = Env {
             limits: Default::default(),
+            owner: String::new(),
             home: fixture.home.clone(),
             root: fixture.home.join(".agents/app"),
             current: "0.1.149".into(),
@@ -306,6 +307,7 @@ fn a_build_outside_a_package_stays_disabled_and_says_why() {
     let root = std::env::temp_dir().join(format!("ade-updates-flow-disabled-{}", std::process::id()));
     let env = Env {
         limits: Default::default(),
+        owner: String::new(),
         home: root.clone(),
         root: root.join(".agents/app"),
         current: "0.1.149".into(),
@@ -342,11 +344,15 @@ fn managed_channel_limits_apply_before_reading_any_feed_or_writing_user_settings
     let mut limits = UpdateLimits { mode: Some(UpdateMode::Auto), allow_nightly: Some(false), feed_url: None };
     assert_eq!(super::effective_channel(&limits, Channel::Off), Channel::Latest);
     assert_eq!(super::effective_channel(&limits, Channel::PreRelease), Channel::Latest);
+    assert_eq!(super::allowed_channels(&limits), [Channel::Latest]);
     limits.mode = Some(UpdateMode::Off);
+    assert!(super::allowed_channels(&limits).is_empty());
+    assert_eq!(super::allowed_channels(&UpdateLimits::default()).len(), 3);
     let home = tempfile::tempdir().unwrap();
     let updater = Updater::new(
         Env {
             limits,
+            owner: "Orchard (https://example.org/help)".into(),
             home: home.path().into(),
             root: home.path().join(".agents/app"),
             current: "0.1.149".into(),
@@ -360,10 +366,10 @@ fn managed_channel_limits_apply_before_reading_any_feed_or_writing_user_settings
         Box::new(|_| {}),
     );
     assert_eq!(updater.state().channel, Channel::Off);
-    assert!(updater.check().unwrap_err().contains("organization"));
-    assert!(updater.download().unwrap_err().contains("organization"));
-    assert!(updater.install().unwrap_err().contains("organization"));
+    assert!(updater.check().unwrap_err().contains("Orchard (https://example.org/help)"));
+    assert!(updater.download().unwrap_err().contains("Orchard (https://example.org/help)"));
+    assert!(updater.install().unwrap_err().contains("Orchard (https://example.org/help)"));
     assert!(updater.set_channel(Channel::Latest).is_err());
-    assert!(updater.cli_state().message.unwrap().contains("organization"));
+    assert!(updater.cli_state().message.unwrap().contains("Orchard (https://example.org/help)"));
     assert!(!home.path().join(".agents/settings.json").exists());
 }

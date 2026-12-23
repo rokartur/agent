@@ -295,7 +295,7 @@ fn main() {
     }
     let desktop = desktop::Desktop::new(desktop::Env::detect(&root), &instance.args, &instance.cwd);
     if !store.policy.allows("desktop") {
-        eprintln!("Agent desktop is disabled by managed policy.");
+        eprintln!("ade: {} does not allow the Agent desktop app on this computer.", store.policy.owner());
         std::process::exit(1);
     }
     secret_provider::configure(&store);

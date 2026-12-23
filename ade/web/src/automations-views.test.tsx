@@ -77,7 +77,7 @@ function view(tasks: Task[], patch: Partial<AutomationsView> = {}): AutomationsV
     tasks,
     settings: { webhooks: false, port: 0, workflows: false, skipped_runs_kept: 500 },
     listener: { running: false, origin: null, error: null },
-    webhooks_allowed: true,
+    webhook_denial: null,
     utc_offset_minutes: 60,
     revision: 1,
     ...patch,
@@ -167,8 +167,11 @@ describe("Settings → Scheduled tasks", () => {
   });
 
   test("managed webhook policy explains a disabled listener", () => {
-    const markup = tasks(view([], { webhooks_allowed: false }));
-    expect(text(markup)).toContain("Webhook tasks are disabled by your administrator.");
+    const markup = tasks(view([], { webhook_denial: "Orchard (https://example.org/help) turned webhook tasks off." }));
+    expect(text(markup).replaceAll(/\s+(?=\))|(?<=\()\s+/g, "")).toContain(
+      "Orchard (https://example.org/help) turned webhook tasks off.",
+    );
+    expect(markup).toContain('href="https://example.org/help"');
     expect(markup).toMatch(/<button[^>]*aria-label="Receive webhooks on this computer"[^>]*disabled/);
   });
 

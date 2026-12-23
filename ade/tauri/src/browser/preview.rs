@@ -83,8 +83,12 @@ fn serve(listener: TcpListener, mut command: Command, stop: mpsc::Receiver<()>) 
     }
 }
 
-fn allowed(settings: bool, policy: &ade_core::policy::Policy) -> bool {
-    settings && policy.preview_tunnel != Some(false) && policy.settings.get("previewTunnel").is_none_or(|value| value.as_bool() == Some(true))
+/// Why no tunnel runs: the policy forbids them, or the device setting is off.
+fn denied(settings: bool, policy: &ade_core::policy::Policy) -> Option<String> {
+    if policy.preview_tunnel == Some(false) || policy.settings.get("previewTunnel").is_some_and(|value| value.as_bool() != Some(true)) {
+        return Some(format!("{} turned preview tunnels off.", policy.owner()));
+    }
+    (!settings).then(|| "Preview tunnels are off. Turn them on in Settings.".into())
 }
 
 /// Returns the forwards this window owns in the chosen session. Starting one requires a known SSH route.
@@ -100,12 +104,12 @@ pub fn browser_forward(
     port: Option<u16>,
 ) -> Result<Value, String> {
     let label = crate::local_page::own_window(&webview)?;
-    let (root, host, enabled) = {
+    let (root, host, denial) = {
         let store = store.lock().unwrap();
-        (store.root.clone(), store.session(&id).and_then(|session| session.remote_host().map(str::to_owned)), allowed(store.settings(None).enable_preview_tunnel, &store.policy))
+        (store.root.clone(), store.session(&id).and_then(|session| session.remote_host().map(str::to_owned)), denied(store.settings(None).enable_preview_tunnel, &store.policy))
     };
     let mut forwards = browsers.forwards.lock().unwrap();
-    if !enabled {
+    if denial.is_some() {
         forwards.clear();
     }
     let owns = |entry: &Forward| entry.window == label && entry.session == id;
@@ -114,8 +118,8 @@ pub fn browser_forward(
     } else if action != "list" && action != "start" {
         return Err("Unknown preview action.".into());
     }
-    let route = if !enabled {
-        Err("Preview tunnels are disabled by Settings or managed policy.".to_string())
+    let route = if let Some(reason) = denial {
+        Err(reason)
     } else if let Some(host) = host {
         environments::editor_destination(&environments, &root, &host)
     } else {
@@ -148,13 +152,13 @@ mod tests {
     use super::*;
     #[test]
     fn previews_require_both_device_and_policy_consent() {
-        let mut policy = ade_core::policy::Policy::default();
-        assert!(allowed(true, &policy));
-        assert!(!allowed(false, &policy));
+        let mut policy = ade_core::policy::Policy { organization: "Orchard".into(), ..Default::default() };
+        assert!(denied(true, &policy).is_none());
+        assert!(denied(false, &policy).unwrap().contains("in Settings"));
         policy.preview_tunnel = Some(false);
-        assert!(!allowed(true, &policy));
+        assert!(denied(true, &policy).unwrap().starts_with("Orchard turned"));
         policy.preview_tunnel = None;
         policy.settings = json!({"previewTunnel":false});
-        assert!(!allowed(true, &policy));
+        assert!(denied(true, &policy).is_some());
     }
 }

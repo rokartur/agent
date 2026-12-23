@@ -79,7 +79,7 @@ pub fn check(store: &Store, layout: &Value, agent: bool) -> Result<(), String> {
     }
     let (key, at) = keys(agent);
     if [key, at, LOCAL, LOCAL_AT].iter().any(|k| store.locked(&["sidebar", k])) {
-        return Err("Sidebar layout is managed by policy.".into());
+        return Err(store.policy.manages("the sidebar layout"));
     }
     Ok(())
 }

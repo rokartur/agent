@@ -119,7 +119,7 @@ pub fn provider_save_agent_defaults(store: State<Mutex<Store>>, probes: State<Pr
     let mut store = store.lock().unwrap();
 
     if store.locked(&["agents"]) || store.locked(&["providers"]) {
-        return Err("Provider settings are managed on this device.".into());
+        return Err(store.policy.manages("provider settings"));
     }
     if let Some(models) = value.get("models") {
         let prefs = serde_json::from_value(models.clone()).map_err(|_| "Check the model preferences.")?;

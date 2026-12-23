@@ -142,7 +142,7 @@ pub async fn mcp_oauth(app: tauri::AppHandle, input: Value) -> Result<Value, Str
                return Ok(Value::Null)
             }
             if store.locked(&["mcp_servers"]) {
-                return Err("MCP settings are managed by policy.".into());
+                return Err(store.policy.manages("MCP settings"));
             }
         }
         match action {

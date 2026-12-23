@@ -6,6 +6,9 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { useEffect, useState } from "react";
+import type { ManagedPolicy } from "./ipc";
+import { ManagedByFace, useManagedPolicy } from "./managed-policy";
+import { PanelText } from "./panel-text";
 import {
   cancelCliUpdate,
   checkForUpdates,
@@ -28,6 +31,7 @@ const IDLE: Working = { app: false, cli: false };
 
 export function UpdateSettings() {
   const [state, apply] = useUpdateState();
+  const policy = useManagedPolicy();
   const [cli, applyCli] = useCliUpdate();
   const [pending, setPending] = useState<Channel | null>(null);
   const [working, setWorking] = useState<Working>(IDLE);
@@ -52,6 +56,7 @@ export function UpdateSettings() {
   return (
     <UpdateSettingsFace
       state={state}
+      policy={policy}
       cli={cli}
       now={now}
       pending={pending}
@@ -78,6 +83,7 @@ export function UpdateSettings() {
 
 export function UpdateSettingsFace({
   state,
+  policy = null,
   cli,
   now,
   pending,
@@ -90,6 +96,7 @@ export function UpdateSettingsFace({
   onCli,
 }: {
   state: UpdateState | null;
+  policy?: ManagedPolicy | null;
   cli: CliUpdate | null;
   now: number;
   pending: Channel | null;
@@ -108,6 +115,7 @@ export function UpdateSettingsFace({
     state?.status === "verifying" ||
     state?.status === "installing";
   const cliView = cliLine(cli);
+  const channels = policy?.channels;
   return (
     <section aria-label="About" className="flex flex-col gap-4">
       <div className="flex flex-col gap-0.5">
@@ -122,14 +130,23 @@ export function UpdateSettingsFace({
           <p className="text-sm text-secondary">
             {CHANNELS.find((entry) => entry.value === state?.channel)?.description ?? ""}
           </p>
+          {policy && policy.channels.length < CHANNELS.length && (
+            <p className="text-sm">
+              <ManagedByFace policy={policy} />
+            </p>
+          )}
         </div>
         <SelectRoot
           label="Update channel"
-          options={CHANNELS.map(({ value, label }) => ({ value, label }))}
+          options={CHANNELS.map(({ value, label }) => ({
+            value,
+            label,
+            disabled: channels && !channels.includes(value),
+          }))}
           value={state?.channel ?? "latest"}
           onValueChange={(value) => onPickChannel(value as Channel)}
         >
-          <SelectControl>
+          <SelectControl disabled={channels && !channels.some((channel) => channel !== state?.channel)}>
             <SelectTrigger aria-labelledby="update-channel-label" />
             <SelectPopup />
           </SelectControl>
@@ -139,7 +156,7 @@ export function UpdateSettingsFace({
         <div className="flex flex-col gap-0.5">
           <h2 className="text-sm font-medium">Updates</h2>
           <p aria-live="polite" data-testid="update-status" className="text-sm text-secondary">
-            {statusLine(state, now)}
+            <PanelText text={statusLine(state, now)} session="" />
           </p>
         </div>
         <Button
@@ -157,7 +174,7 @@ export function UpdateSettingsFace({
           <div className="flex flex-col gap-0.5">
             <h2 className="text-sm font-medium">Agent CLI</h2>
             <p aria-live="polite" data-testid="cli-update-status" className="text-sm text-secondary">
-              {cliView.text}
+              <PanelText text={cliView.text} session="" />
             </p>
           </div>
           <Button variant={cliView.running ? "ghost" : "secondary"} size="sm" disabled={working.cli} onClick={onCli}>
@@ -175,7 +192,7 @@ export function UpdateSettingsFace({
       </div>
       {error && (
         <p role="alert" className="text-sm text-danger">
-          {error}
+          <PanelText text={error} session="" />
         </p>
       )}
       <Dialog open={pending !== null} onOpenChange={(open) => !open && onCancelChannel()}>

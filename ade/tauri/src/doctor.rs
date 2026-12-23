@@ -16,7 +16,6 @@ mod repair;
 mod report;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 use ade_core::store::Store;
@@ -28,7 +27,7 @@ use model::{AccountsReport, RepairId, RepairOutcome, Report};
 fn paths(store: &Store) -> inspect::Paths {
     let root = store.root.clone();
     let cli_sessions = root.parent().map_or_else(|| root.join("sessions"), |agents| agents.join("sessions"));
-    inspect::Paths { root, cli_sessions, policy: PathBuf::from(ade_core::policy::PATH) }
+    inspect::Paths { root, cli_sessions, policy: ade_core::policy::file() }
 }
 
 const UNAVAILABLE: &str = "The store is unavailable. Reopen Agent, then check again.";

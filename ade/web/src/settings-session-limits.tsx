@@ -9,6 +9,7 @@ import { msg, useTranslation } from "./internationalization";
 import { platformContext } from "./keys-context";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import { ConfirmDialog } from "./tool-settings-layout";
+import { ManagedBy } from "./managed-policy";
 
 const key = ["provider-routing"];
 const preferences = (change: RoutingEdit | null) => invoke<ProviderRouting>("provider_routing", { change });
@@ -174,7 +175,12 @@ export function SessionLimits({ group, locked = false }: { group: Group; locked?
     <SettingsSection
       id={"agent-" + group}
       title={title}
-      description={t("Applies to new Agent CLI sessions on this device.")}
+      description={
+        <>
+          {t("Applies to new Agent CLI sessions on this device.")}
+          {(state.managed || state.locked.includes(group)) && <ManagedBy />}
+        </>
+      }
     >
       <SettingsGroup>{rows}</SettingsGroup>
       {error && (

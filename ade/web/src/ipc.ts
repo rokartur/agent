@@ -18,6 +18,7 @@ import type {
   Found,
   SessionHit,
   SettingField,
+  ManagedPolicy,
   SettingsView,
   ReviewComment,
   Command_Serialize as Command,
@@ -75,6 +76,7 @@ export type {
   Section,
   SessionRecord,
   SettingField,
+  ManagedPolicy,
   SettingsView,
   Status,
   Stop,
@@ -383,6 +385,8 @@ export const loadLayout = () => invoke<Layout>("layout");
 export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
 
 /** The settings pages for `project`'s override, or for this device's settings.json when null. */
+export const managedPolicy = () => invoke<ManagedPolicy | null>("managed_policy");
+
 export const settingsView = (project: string | null) => invoke<SettingsView>("settings_view", { project });
 
 export const resetProjectOverrides = (path: string[], projects: string[]) =>

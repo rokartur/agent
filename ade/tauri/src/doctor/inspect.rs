@@ -28,14 +28,14 @@ pub struct Paths {
     pub root: PathBuf,
     /// `~/.agents/sessions`, the Agent CLI's journals: only read.
     pub cli_sessions: PathBuf,
-    /// The policy file whoever manages the computer installs (`ade_core::policy::PATH`).
+    /// The policy file whoever manages the computer installs (`ade_core::policy::file`).
     pub policy: PathBuf,
 }
 
 impl Paths {
     pub fn of_home(home: &Path) -> Paths {
         let agents = home.join(".agents");
-        Paths { root: agents.join("app"), cli_sessions: agents.join("sessions"), policy: PathBuf::from(ade_core::policy::PATH) }
+        Paths { root: agents.join("app"), cli_sessions: agents.join("sessions"), policy: ade_core::policy::file() }
     }
 }
 

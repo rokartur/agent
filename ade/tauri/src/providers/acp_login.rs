@@ -105,7 +105,7 @@ fn advertised(info: &Value) -> impl Iterator<Item = &Value> {
 }
 fn save_keys(store: &mut Store, selected: &Custom, method: &Value, request: &Value) -> Result<(), String> {
     if store.locked(&["providers"]) || store.locked(&["agents"]) {
-        return Err("The provider credentials are managed by policy.".into());
+        return Err(store.policy.manages("provider credentials"));
     }
     let mut all = config::read(store).custom;
     let entry = all.iter_mut().find(|c| &**c == selected).ok_or(BAD)?;

@@ -3611,6 +3611,7 @@ mod tests {
                 .register::<crate::worktrees::SweepEntry>()
                 .register::<crate::worktrees::ActionsView>()
                 .register::<crate::files::SessionHit>()
+                .register::<crate::settings::ManagedPolicy>()
                 .register::<crate::settings::SettingsView>()
                 .register::<crate::settings::Triage>()
                 .register::<crate::forge::ForgeKind>()

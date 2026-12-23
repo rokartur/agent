@@ -274,7 +274,7 @@ pub(super) fn with_env(env: &[(String, String)], args: Vec<String>) -> Vec<Strin
 
 fn custom_variable(store: &mut Store, id: String, name: String, value: Option<String>) -> Result<Option<String>, String> {
     if store.locked(&["agents"]) || store.locked(&["providers"]) {
-        return Err("Provider settings are managed on this device.".into());
+        return Err(store.policy.manages("provider settings"));
     }
     let mut items = config::read(store).custom;
     let entry = items.iter_mut().find(|c| catalog::custom_id(&c.name) == id && c.registry.is_none() && catalog::run_path(&c.command) == RunPath::Acp).ok_or("Choose a local ACP command.")?;

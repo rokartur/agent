@@ -158,6 +158,7 @@ macro_rules! all {
             window::layout,
             window::save_layout,
             window::keybindings,
+            settings::managed_policy,
             settings::settings_view,
             settings::thread_machine_load,
             settings::set_setting,

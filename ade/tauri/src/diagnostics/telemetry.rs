@@ -40,15 +40,15 @@ pub struct TelemetryState {
 }
 
 impl TelemetryState {
-    /// Why it is off, in words for the settings page and an agent; None while it is on.
-    pub fn off_because(&self) -> Option<String> {
+    /// Why it is off, in words for the settings page and an agent; None while it is on. `owner` set the policy.
+    pub fn off_because(&self, owner: &str) -> Option<String> {
         if self.enabled {
             return None;
         }
         let variable = self.variable.as_deref().unwrap_or_default();
         Some(match self.reason {
             TelemetryReason::DoNotTrack => format!("{DO_NOT_TRACK} is set"),
-            TelemetryReason::Policy => format!("{} turns telemetry off", ade_core::policy::PATH),
+            TelemetryReason::Policy => format!("{owner} turns telemetry off"),
             TelemetryReason::Environment => format!("{variable} is false"),
             TelemetryReason::Setting => "settings.json sets telemetry to false".to_string(),
             TelemetryReason::Ci => format!("{variable} says this is an automated run"),
@@ -101,7 +101,7 @@ mod tests {
 
     fn decide(vars: &[(&str, &str)], user: serde_json::Value, policy: serde_json::Value) -> (bool, TelemetryReason) {
         let root = scratch("telemetry");
-        let state = resolve(&env(&root, vars), &Layers { user, policy });
+        let state = resolve(&env(&root, vars), &Layers { user, policy, ..Default::default() });
         let _ = std::fs::remove_dir_all(&root);
         (state.enabled, state.reason)
     }
@@ -155,9 +155,9 @@ mod tests {
         let root = scratch("telemetry-reason");
         let state = resolve(&env(&root, &[("GITHUB_ACTIONS", "true")]), &Layers::default());
         assert_eq!(state.variable.as_deref(), Some("GITHUB_ACTIONS"));
-        assert_eq!(state.off_because().as_deref(), Some("GITHUB_ACTIONS says this is an automated run"));
-        assert_eq!(resolve(&env(&root, &[("DO_NOT_TRACK", "1")]), &Layers::default()).off_because().as_deref(), Some("DO_NOT_TRACK is set"));
-        assert_eq!(resolve(&env(&root, &[]), &Layers::default()).off_because(), None);
+        assert_eq!(state.off_because("").as_deref(), Some("GITHUB_ACTIONS says this is an automated run"));
+        assert_eq!(resolve(&env(&root, &[("DO_NOT_TRACK", "1")]), &Layers::default()).off_because("").as_deref(), Some("DO_NOT_TRACK is set"));
+        assert_eq!(resolve(&env(&root, &[]), &Layers::default()).off_because(""), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

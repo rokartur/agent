@@ -51,7 +51,7 @@ fn validate(mut mode: Settings) -> Result<Settings, String> {
 }
 fn settings(store: &Store) -> Result<Settings, String> {
     if !store.policy.allows_driver("opencode") {
-        return Err("OpenCode is disabled by managed policy.".into());
+        return Err(format!("{} turned OpenCode off.", store.policy.owner()));
     }
     let user = if store.locked(&["providers"]) { store.policy.settings["providers"].clone() } else { store.layers("").user["providers"].clone() };
     let value = &user["openCodeServer"];

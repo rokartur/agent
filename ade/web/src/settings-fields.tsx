@@ -16,6 +16,7 @@ import {
 import { Switch } from "@rokartur/ui/switch";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "./internationalization";
+import { PanelText } from "./panel-text";
 import type { SettingField, SettingsView } from "./ipc";
 import { fieldInheritance, type FieldInheritance } from "./settings-inheritance";
 import { AdvancedSettings, SettingResetButton, SettingsGroup, SettingsRow } from "./settings-layout";
@@ -141,7 +142,8 @@ function GeneratedRow({
       id={fieldAnchor(field.path)}
       title={field.label}
       titleId={titleId}
-      status={field.marker}
+      // The policy's marker names the organization and its support page.
+      status={field.locked ? <PanelText text={field.marker} session="" /> : field.marker}
       statusId={statusId}
       reset={
         field.set_here && !field.locked ? (

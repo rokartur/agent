@@ -436,5 +436,7 @@
   "Published": "Publicado",
   "Files in the themes folder that are not used:": "Arquivos da pasta de temas que não são usados:",
   "Saving makes a copy of your own; the published theme stays as it is.": "Ao salvar, é criada uma cópia sua; o tema publicado não muda.",
-  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "O CSS de um tema publicado está no arquivo dele. Salve uma cópia das cores e depois edite a cópia."
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "O CSS de um tema publicado está no arquivo dele. Salve uma cópia das cores e depois edite a cópia.",
+  "Managed by {organization}.": "Gerenciado por {organization}.",
+  "Get help": "Obter ajuda"
 }

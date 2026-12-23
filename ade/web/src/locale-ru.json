@@ -436,5 +436,7 @@
   "Published": "Опубликована",
   "Files in the themes folder that are not used:": "Файлы в папке тем, которые не используются:",
   "Saving makes a copy of your own; the published theme stays as it is.": "При сохранении создаётся ваша копия; опубликованная тема не меняется.",
-  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "CSS опубликованной темы находится в её файле. Сохраните копию цветов, затем измените копию."
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "CSS опубликованной темы находится в её файле. Сохраните копию цветов, затем измените копию.",
+  "Managed by {organization}.": "Управляет: {organization}.",
+  "Get help": "Получить помощь"
 }

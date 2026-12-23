@@ -160,10 +160,9 @@ struct State {
     early: HashMap<String, SessionEvent>,
 }
 
-const WEBHOOK_POLICY: &str = "Webhook tasks are disabled by your administrator.";
-
 pub struct Engine {
-    webhooks_allowed: bool,
+    /// Why the policy keeps webhook tasks off, if it does.
+    webhook_denial: Option<String>,
     files: Files,
     state: Mutex<State>,
     /// One tick at a time, so two of them never start the same run.
@@ -222,7 +221,7 @@ fn active(run: &Run) -> bool {
 }
 
 impl Engine {
-    pub fn open(root: &Path, webhooks_allowed: bool) -> Engine {
+    pub fn open(root: &Path, webhook_denial: Option<String>) -> Engine {
         let files = Files::new(root);
         let mut broken = None;
         let mut load = |error: String| {
@@ -250,7 +249,7 @@ impl Engine {
                 Memory::default()
             }),
         };
-        Engine { webhooks_allowed, files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
+        Engine { webhook_denial, files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
     }
 
     #[cfg(unix)]
@@ -369,7 +368,7 @@ impl Engine {
     }
 
     fn effective_settings(&self, saved: &Settings) -> Settings {
-        Settings { webhooks: saved.webhooks && self.webhooks_allowed, ..saved.clone() }
+        Settings { webhooks: saved.webhooks && self.webhook_denial.is_none(), ..saved.clone() }
     }
 
     pub fn revision(&self) -> u64 {
@@ -437,14 +436,14 @@ impl Engine {
             .iter()
             .map(|task| {
                 let mut view = Self::task_view(&state.data, task);
-                if !self.webhooks_allowed && task.trigger.is_webhook() {
-                    view.blocked = Some(WEBHOOK_POLICY.into());
+                if self.webhook_denial.is_some() && task.trigger.is_webhook() {
+                    view.blocked = self.webhook_denial.clone();
                 }
                 view
             })
             .collect();
         Ok(View {
-            webhooks_allowed: self.webhooks_allowed,
+            webhook_denial: self.webhook_denial.clone(),
             tasks,
             settings: self.effective_settings(&state.data.settings),
             listener,
@@ -801,8 +800,10 @@ impl Engine {
     }
 
     pub fn set_settings(&self, patch: SettingsPatch) -> Result<Settings, String> {
-        if !self.webhooks_allowed && patch.webhooks == Some(true) {
-            return Err(WEBHOOK_POLICY.into());
+        if let Some(denial) = &self.webhook_denial
+            && patch.webhooks == Some(true)
+        {
+            return Err(denial.clone());
         }
         if let Some(kept) = patch.skipped_runs_kept
             && kept > MAX_SKIPPED_KEPT
@@ -896,8 +897,10 @@ impl Engine {
         if request.body.len() > MAX_BODY {
             return Response::new(413, json!({"error": "too_large", "detail": "The body is larger than 1 MiB."}));
         }
-        if !self.webhooks_allowed {
-            return refuse(403, DeliveryOutcome::Blocked, "blocked", WEBHOOK_POLICY);
+        if let Some(denial) = &self.webhook_denial {
+            // Only the log names who manages this computer, not the answer to whoever posted.
+            refuse(403, DeliveryOutcome::Blocked, "blocked", denial);
+            return Response::new(403, json!({"status": "blocked", "detail": "Webhook tasks are off on this computer."}));
         }
         if !receiving {
             return refuse(403, DeliveryOutcome::Blocked, "blocked", "Webhooks are off on this computer.");
@@ -1100,7 +1103,7 @@ impl Engine {
             for held in closed {
                 let Some(task) = data.tasks.iter().find(|task| task.id == held.task && task.enabled).cloned() else { continue };
                 let request = held.request();
-                if !self.webhooks_allowed || !data.settings.webhooks {
+                if self.webhook_denial.is_some() || !data.settings.webhooks {
                     continue;
                 }
                 let rendered = webhook::render(&task.prompt, &request, Some(&crypto::random_hex(8))).text;

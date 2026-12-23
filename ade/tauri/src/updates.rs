@@ -46,6 +46,8 @@ const FIRST_CHECK_AFTER: Duration = Duration::from_secs(15);
 /// What the updater works with, fixed at start.
 pub struct Env {
     pub limits: UpdateLimits,
+    /// Who set `limits`, for the refusals.
+    pub owner: String,
     /// The home whose `.agents/settings.json` holds the channel.
     pub home: PathBuf,
     /// The app's store root, `~/.agents/app`, where the install record lives.
@@ -72,6 +74,14 @@ fn effective_channel(limits: &UpdateLimits, saved: Channel) -> Channel {
     }
 }
 
+/// The channels a user may pick under `limits`.
+pub fn allowed_channels(limits: &UpdateLimits) -> Vec<Channel> {
+    if limits.mode == Some(UpdateMode::Off) {
+        return Vec::new();
+    }
+    [Channel::Latest, Channel::PreRelease, Channel::Off].into_iter().filter(|channel| effective_channel(limits, *channel) == *channel).collect()
+}
+
 impl Env {
     fn channel(&self) -> Channel {
         effective_channel(&self.limits, channel::read(&self.home))
@@ -80,7 +90,7 @@ impl Env {
     /// Why this build does not update itself, if it does not.
     fn disabled(&self) -> Option<String> {
         if self.limits.mode == Some(UpdateMode::Off) {
-            return Some("Updates are managed by your organization.".into());
+            return Some(format!("{} manages updates.", self.owner));
         }
         if let Err(reason) = &self.installation {
             return Some(reason.clone());
@@ -151,7 +161,8 @@ pub fn settle_launch(root: &Path) -> bool {
 pub fn init(app: &AppHandle, root: &Path, automatic: bool) -> Updater {
     let exe = std::env::current_exe().map_err(|error| format!("Agent cannot find its own binary ({error}), so it does not update itself."));
     let platform = feed::platform();
-    let limits = app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().policy.updates.clone();
+    let policy = app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().policy.clone();
+    let limits = policy.updates.clone();
     let env = Env {
         home: std::env::home_dir().unwrap_or_default(),
         root: root.to_path_buf(),
@@ -160,6 +171,7 @@ pub fn init(app: &AppHandle, root: &Path, automatic: bool) -> Updater {
         platform,
         source: limits.feed_url.clone().map(Source::Mirror).unwrap_or_else(Source::from_env),
         limits,
+        owner: policy.owner(),
         trust: stage::requirement(&app.config().identifier).map(|requirement| Trust {
             requirement,
             key: manifest::Key::release(),
@@ -433,9 +445,8 @@ impl Updater {
 
     /// Saves `channel` for the app and the CLI, then checks it unless it is `off`.
     pub fn set_channel(&self, channel: Channel) -> Result<UpdateState, String> {
-        let limits = &self.0.env.limits;
-        if limits.mode == Some(UpdateMode::Off) || effective_channel(limits, channel) != channel {
-            return Err("Your organization does not allow this update channel.".into());
+        if !allowed_channels(&self.0.env.limits).contains(&channel) {
+            return Err(format!("{} does not allow this update channel.", self.0.env.owner));
         }
         if let Err(error) = channel::write(&self.0.env.home, channel) {
             self.set(|state| UpdateState { message: Some(error.clone()), error_step: Some(Step::Channel), ..state.clone() });
@@ -470,7 +481,7 @@ impl Updater {
         // when those choices would disagree with desktop policy.
         let limits = &self.0.env.limits;
         if limits.mode == Some(UpdateMode::Off) || limits.feed_url.is_some() || (limits.allow_nightly == Some(false) && channel::read(&self.0.env.home) == Channel::PreRelease) {
-            return Some(CliUpdate { status: cli::CliStatus::Failed, message: Some("CLI updates are managed by your organization.".into()), ..CliUpdate::idle() });
+            return Some(CliUpdate { status: cli::CliStatus::Failed, message: Some(format!("{} manages CLI updates.", self.0.env.owner)), ..CliUpdate::idle() });
         }
         None
     }

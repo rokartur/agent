@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { useState } from "react";
+import { ManagedBy } from "./managed-policy";
 import { GroupNote, ToolRow, ToolSection } from "./tool-settings-layout";
 import type { SkillScope } from "./skill-visibility";
 
@@ -41,7 +42,11 @@ export function ProviderSkills({ scope, project, names }: { scope?: SkillScope; 
       {scope && !supported && (
         <GroupNote>The current agent does not support hiding individual skills through these controls.</GroupNote>
       )}
-      {data?.locked && <GroupNote>Device policy controls these settings.</GroupNote>}
+      {data?.locked && (
+        <GroupNote>
+          <ManagedBy />
+        </GroupNote>
+      )}
       {rules.isError && <p role="alert">Could not load agent skill access.</p>}
       {edit.isError && <p role="alert">{String(edit.error)}</p>}
       <ToolRow

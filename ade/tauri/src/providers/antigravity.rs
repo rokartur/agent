@@ -200,7 +200,7 @@ fn stage_release(root: &Path, fetch: impl Fn(&str, &Path, u64) -> Result<(), Str
 
 fn allowed(store: &Store, remove: bool) -> Result<(), String> {
     if store.locked(&["providers"]) || store.locked(&["agents"]) {
-        return Err("Provider management is locked on this device.".into());
+        return Err(store.policy.manages("this provider"));
     }
     let disabled = config::read(store).disabled.iter().any(|id| id == ID);
     if remove {

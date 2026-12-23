@@ -11,6 +11,7 @@ import type { ProviderRouting, RoutingEdit } from "./bindings";
 import { platformContext } from "./keys-context";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import { ConfirmDialog } from "./tool-settings-layout";
+import { ManagedBy } from "./managed-policy";
 
 const key = ["provider-routing"];
 const preferences = (change: RoutingEdit | null) => invoke<ProviderRouting>("provider_routing", { change });
@@ -250,11 +251,7 @@ export function AgentDefaults({
         <SettingsSection
           id={"agent-defaults-" + area}
           title={t(title)}
-          description={
-            data.managed
-              ? "Your administrator manages these settings."
-              : "Applies to new Agent CLI sessions on this device."
-          }
+          description={data.managed ? <ManagedBy /> : "Applies to new Agent CLI sessions on this device."}
         >
           <datalist id={list}>
             {[...new Set(data.models.map((key) => key.slice(key.indexOf("/") + 1)))].map((id) => (
@@ -369,6 +366,11 @@ export function AgentDefaults({
         </SettingsSection>
       )}
       {area !== "providers" && <SessionBehavior area={area} data={data} disabled={disabled} save={save} />}
+      {data.managed && !title && (
+        <p className="settings-block">
+          <ManagedBy />
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}

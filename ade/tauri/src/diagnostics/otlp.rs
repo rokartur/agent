@@ -284,7 +284,7 @@ fn resolve_signal(env: &Env, layers: &Layers, signal: OtlpSignal, warnings: &mut
     // A policy restricts: an empty address there turns the signal off, a set one is not Agent's to follow.
     match setting(&layers.policy, signal) {
         Some("") => return off(OtlpSource::Policy, None),
-        Some(_) => warnings.push(format!("{} sets an OTLP {name} address. Agent ignores it: a policy can turn export off, not on.", ade_core::policy::PATH)),
+        Some(_) => warnings.push(format!("{} sets an OTLP {name} address. Agent ignores it: a policy can turn export off, not on.", layers.owner)),
         None => {}
     }
     let own = format!("AGENT_OTLP_{upper}_URL");
@@ -378,7 +378,7 @@ pub struct OtlpState {
     pub signals: Vec<OtlpSignalState>,
     pub warnings: Vec<String>,
     pub disabled: Option<String>,
-    /// The policy file, when it keeps the addresses from being changed.
+    /// Who set the policy, when it keeps the addresses from being changed.
     pub locked: Option<String>,
     /// Always `http/json`.
     pub protocol: String,
@@ -403,7 +403,7 @@ pub fn state(running: &Config, env: &Env, layers: &Layers) -> OtlpState {
         .collect();
     let mut warnings = running.warnings.clone();
     warnings.extend(saved.warnings.into_iter().filter(|warning| !running.warnings.contains(warning)));
-    let locked = layers.policy.get(SETTINGS).is_some_and(|value| !value.is_null()).then(|| ade_core::policy::PATH.to_string());
+    let locked = layers.policy.get(SETTINGS).is_some_and(|value| !value.is_null()).then(|| layers.owner.clone());
     OtlpState { signals, warnings, disabled: running.disabled.clone(), locked, protocol: "http/json".to_string() }
 }
 
@@ -736,7 +736,7 @@ mod tests {
     use super::*;
 
     fn layers(user: Value, policy: Value) -> Layers {
-        Layers { user, policy }
+        Layers { user, policy, owner: "Orchard".into() }
     }
 
     fn resolved(vars: &[(&str, &str)], user: Value, policy: Value) -> Config {
@@ -1012,7 +1012,7 @@ mod tests {
     fn a_policy_turns_export_off_and_never_on() {
         let imposed = resolved(&[], json!({}), json!({"observability": {"otlp_traces_url": "https://corp.example/v1/traces"}}));
         assert!(!imposed.exports(), "a policy's address is not followed");
-        assert_eq!(imposed.warnings, [format!("{} sets an OTLP traces address. Agent ignores it: a policy can turn export off, not on.", ade_core::policy::PATH)]);
+        assert_eq!(imposed.warnings, [format!("{} sets an OTLP traces address. Agent ignores it: a policy can turn export off, not on.", "Orchard")]);
 
         let user = json!({"observability": {"otlp_traces_url": "http://saved/v1/traces", "otlp_logs_url": "http://saved/v1/logs"}});
         let kept = resolved(&[], user.clone(), json!({"observability": {"otlp_traces_url": "https://corp.example/v1/traces"}}));
@@ -1060,7 +1060,7 @@ mod tests {
         let after = state(&running, &env, &edited);
         assert_eq!(after.signals.iter().map(|signal| signal.restart_needed).collect::<Vec<_>>(), [true, false, true], "the metrics address stays the environment's");
         assert_eq!(after.signals[0].running.as_deref(), Some("http://saved/v1/traces"), "what runs is what was read at start");
-        assert_eq!(after.locked.as_deref(), Some(ade_core::policy::PATH));
+        assert_eq!(after.locked.as_deref(), Some("Orchard"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1085,7 +1085,7 @@ mod tests {
         drop(store);
         let reopened = ade_core::store::Store::open(&root).unwrap();
         assert_eq!(
-            urls(&resolve(&env(&root, &[]), &Layers { user: Layers::of(&reopened).user, policy: json!({}) })),
+            urls(&resolve(&env(&root, &[]), &Layers { user: Layers::of(&reopened).user, ..Default::default() })),
             [Some("http://localhost:4318/v1/traces"), Some("https://metrics.example/v1/metrics"), None]
         );
         let _ = std::fs::remove_dir_all(&root);

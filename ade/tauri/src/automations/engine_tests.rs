@@ -98,11 +98,11 @@ struct Lab {
 impl Lab {
     fn new(name: &str) -> Lab {
         let root = scratch(name);
-        Lab { engine: Engine::open(&root, true), root, host: FakeHost::default() }
+        Lab { engine: Engine::open(&root, None), root, host: FakeHost::default() }
     }
 
     fn reopen(&mut self) {
-        self.engine = Engine::open(&self.root, true);
+        self.engine = Engine::open(&self.root, None);
     }
 
     fn tick(&self, now: u64) {
@@ -862,7 +862,7 @@ fn a_file_that_does_not_read_turns_writes_off_and_is_left_alone() {
     std::fs::create_dir_all(root.join("automations")).unwrap();
     let newer = r#"{"format": 2, "tasks": []}"#;
     std::fs::write(root.join("automations/tasks.json"), newer).unwrap();
-    let engine = Engine::open(&root, true);
+    let engine = Engine::open(&root, None);
     let host = FakeHost::default();
     let error = engine.save_task(draft("Build watch", every(10)), T0).unwrap_err();
     assert!(error.contains("tasks.json") && error.contains("Agent left the file unchanged"), "{error}");
@@ -897,11 +897,13 @@ fn managed_webhook_denial_blocks_saved_listener_new_requests_and_pending_launche
     receiving(&lab);
     let address = token(&lab, &task.id);
     assert_eq!(lab.engine.deliver(&address, &post("{}"), T0).status, 202);
-    lab.engine = Engine::open(&lab.root, false);
+    let denial = "Orchard (https://example.org/help) turned webhook tasks off.";
+    lab.engine = Engine::open(&lab.root, Some(denial.into()));
     assert!(!lab.engine.settings().webhooks);
-    assert_eq!(lab.task(&task.id).unwrap().blocked.as_deref(), Some(WEBHOOK_POLICY));
-    assert!(lab.engine.set_settings(SettingsPatch { webhooks: Some(true), ..Default::default() }).is_err());
-    assert_eq!(lab.engine.deliver(&address, &post("{}"), T0).status, 403);
+    assert_eq!(lab.task(&task.id).unwrap().blocked.as_deref(), Some(denial));
+    assert!(lab.engine.set_settings(SettingsPatch { webhooks: Some(true), ..Default::default() }).is_err_and(|error| error == denial));
+    let refused = lab.engine.deliver(&address, &post("{}"), T0);
+    assert!(refused.status == 403 && !refused.body.contains("Orchard"), "{}", refused.body);
     lab.tick(T0 + MINUTE);
     assert!(lab.host.launches().is_empty());
     assert_eq!(lab.runs()[0].status, RunStatus::Failed);
