@@ -579,7 +579,9 @@ impl Agent {
         let name = input["skill"].as_str().unwrap_or_default().trim().trim_start_matches('/');
         let args = input["args"].as_str().unwrap_or_default();
         let settings = crate::settings::load(&self.home)?;
-        let mut skills = prompt::load_skills(&self.agent_dir, &self.cwd, settings.trusts(&self.cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), self.context_source);
+        // `--trust` reaches only the agent, never the settings file.
+        let trusted = prompt::is_trusted(&self.trusted_projects, &self.cwd);
+        let mut skills = prompt::load_skills(&self.agent_dir, &self.cwd, trusted, |skill| settings.skill_enabled(skill), settings.prefer_global(), self.context_source);
         skills.retain(|skill| skill.model_invocable);
         let skill = skills.iter().find(|skill| skill.name == name).ok_or_else(|| format!("Unknown skill: {name}"))?;
         self.record_skill_read(&skill.path);

@@ -625,7 +625,8 @@ struct Commands {
 impl Commands {
     fn load(agent: &Agent) -> Result<Commands, String> {
         let settings = crate::settings::load(&agent.home)?;
-        let skills = prompt::load_skills(&agent.agent_dir, &agent.cwd, settings.trusts(&agent.cwd), |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source);
+        let trusted = prompt::is_trusted(&agent.trusted_projects, &agent.cwd);
+        let skills = prompt::load_skills(&agent.agent_dir, &agent.cwd, trusted, |skill| settings.skill_enabled(skill), settings.prefer_global(), settings.context_source);
         Ok(Commands { skills, workflows: agent.saved_workflows() })
     }
 

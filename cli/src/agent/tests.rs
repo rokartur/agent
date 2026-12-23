@@ -2532,7 +2532,14 @@ fn skill_tool_only_expands_listed_scoped_and_enabled_plugin_skills() {
     std::os::unix::fs::symlink(dir.join("skills"), dir.join("skills/billing/loop")).unwrap();
     let settings = crate::settings::load(&home).unwrap();
     let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
-    let agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let project_skill = cwd.join(".agents/skills/pears");
+    std::fs::create_dir_all(&project_skill).unwrap();
+    std::fs::write(project_skill.join("SKILL.md"), "---\ndescription: Count pears\n---\nCount the pears.").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    assert_eq!(agent.skill(&json!({"skill": "pears"})).unwrap_err(), "Unknown skill: pears");
+    // What `--trust` does: the run trusts the project, the settings file does not.
+    agent.trusted_projects = vec![prompt::trust_root(&cwd).display().to_string()];
+    assert!(agent.skill(&json!({"skill": "pears"})).unwrap().contains("Count the pears."));
     let load = |name| agent.skill(&json!({"skill":name, "args":"March"}));
     assert!(load("billing:check").unwrap().contains("skills/billing/check March"));
     assert!(load("ledger:check").unwrap().contains("plugins/ledger/skills/check March"));
