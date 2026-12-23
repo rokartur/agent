@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod programs;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// A throwaway home with a project directory, removed on drop.
@@ -217,7 +219,14 @@ impl Editor {
     }
 
     fn start_with_args(home: &Home, api: &FakeApi, capabilities: Value, api_key: &str, args: &[&str]) -> Editor {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_agent"));
+        let mut command = Editor::command(Path::new(env!("CARGO_BIN_EXE_agent")), home, api, api_key);
+        command.args(args);
+        Editor::run(command, capabilities)
+    }
+
+    /// `exe` as the editor starts it, before anything a test adds.
+    fn command(exe: &Path, home: &Home, api: &FakeApi, api_key: &str) -> Command {
+        let mut command = Command::new(exe);
         if !api_key.is_empty() {
             home.save_key(api_key);
         }
@@ -226,7 +235,6 @@ impl Editor {
             .env("CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION", "2")
             .env("CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR", "1")
             .arg("acp")
-            .args(args)
             .current_dir(home.project())
             .env("HOME", &home.dir)
             .env("ANTHROPIC_BASE_URL", &api.base)
@@ -241,6 +249,10 @@ impl Editor {
         // As from PowerShell or cmd, which set no HOME; the agent takes the profile directory.
         #[cfg(windows)]
         command.env_remove("HOME").env("USERPROFILE", &home.dir);
+        command
+    }
+
+    fn run(mut command: Command, capabilities: Value) -> Editor {
         let mut child = command.spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -1506,3 +1518,111 @@ fn the_window_can_list_local_cli_sessions_without_receiving_conversation_content
 
 #[cfg(unix)]
 mod serve;
+
+/// The models `agent acp` offers with only `dirs` on PATH, and what its Glob and Video tools answer the model there.
+fn programs_seen(exe: &Path, home: &Home, dirs: &[&Path]) -> (Vec<String>, String, String) {
+    let clip = home.project().join("clip.mp4");
+    std::fs::write(&clip, "not a video").unwrap();
+    let calls = [tool_use("toolu_glob", "Glob", json!({"pattern": "*.txt"})), tool_use("toolu_video", "Video", json!({"source": clip}))];
+    let api = fake_api(vec![reply(&calls, "tool_use"), reply(&[text("Done.")], "end_turn")]);
+    let mut command = Editor::command(exe, home, &api, "sk-fake");
+    // Blood's bgrep is tried before rg where it is installed.
+    command.env("PATH", std::env::join_paths(dirs).unwrap()).env("BLOOD_SHIM_OFF", "1");
+    let mut editor = Editor::run(command, json!({}));
+    let session = editor.request("session/new", json!({"cwd": home.project(), "mcpServers": []})).unwrap();
+    let models = session["configOptions"].as_array().unwrap().iter().find(|option| option["id"] == "model").unwrap()["options"].as_array().unwrap();
+    let models = models.iter().map(|model| model["value"].as_str().unwrap().to_string()).collect();
+    editor.prompt(session["sessionId"].as_str().unwrap(), "Look around.").unwrap();
+    api.requests.recv_timeout(WAIT).unwrap();
+    let request = api.requests.recv_timeout(WAIT).unwrap();
+    let results = request["messages"].as_array().unwrap().last().unwrap()["content"].as_array().unwrap();
+    let result = |id: &str| results.iter().find(|block| block["tool_use_id"] == id).unwrap()["content"].to_string();
+    (models, result("toolu_glob"), result("toolu_video"))
+}
+
+#[test]
+fn programs_are_found_on_path_and_a_missing_one_is_named() {
+    let home = Home::new("path-programs");
+    let tools = home.dir.join("tools with space");
+    programs::install(&tools, &["rg", "agy", "muse", "ffprobe", "ffmpeg"]);
+    std::fs::write(tools.join("ffmpeg.fails"), "").unwrap();
+    let agent = Path::new(env!("CARGO_BIN_EXE_agent"));
+    let (models, glob, video) = programs_seen(agent, &home, &[&tools]);
+    assert!(models.contains(&"antigravity/stub".to_string()) && models.contains(&"muse-code/stub".to_string()), "{models:?}");
+    assert!(glob.contains("found-by-stub-rg.txt"), "{glob}");
+    assert!(video.contains("ffmpeg failed: stub ffmpeg refuses"), "ffprobe answered, then ffmpeg refused: {video}");
+    let calls = programs::calls(&tools);
+    for call in ["rg --files --glob *.txt", "agy acp", "muse serve", "ffprobe ", "ffmpeg "] {
+        assert!(calls.lines().any(|line| line.starts_with(call)), "{call}: {calls}");
+    }
+
+    let empty = home.dir.join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let (models, glob, video) = programs_seen(agent, &home, &[&empty]);
+    assert!(models.contains(&"claude-sonnet-9".to_string()) && !models.iter().any(|model| model.starts_with("antigravity/") || model.starts_with("muse-code/")), "{models:?}");
+    assert!(video.contains("Cannot run ffprobe: ") && video.contains("Install it: "), "{video}");
+    // On macOS the search tools also come from Homebrew, which an app started from the Finder has off its PATH.
+    if !(cfg!(target_os = "macos") && Path::new("/opt/homebrew/bin/rg").exists()) {
+        assert!(glob.contains("Cannot run rg: "), "{glob}");
+    }
+    assert_eq!(programs::calls(&tools), calls, "nothing off PATH ran");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_tool_beside_the_agent_wins_over_path() {
+    let home = Home::new("adjacent-programs");
+    let (beside, other) = (home.dir.join("agent files"), home.dir.join("other"));
+    let names = ["rg", "agy", "muse", "ffprobe", "ffmpeg"];
+    for dir in [&beside, &other] {
+        programs::install(dir, &names);
+        std::fs::write(dir.join("ffmpeg.fails"), "").unwrap();
+    }
+    let agent = beside.join("agent.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_agent"), &agent).unwrap();
+    let (models, glob, _) = programs_seen(&agent, &home, &[&other]);
+    assert!(models.contains(&"antigravity/stub".to_string()) && glob.contains("found-by-stub-rg.txt"), "{models:?} {glob}");
+    let calls = programs::calls(&beside);
+    for name in names {
+        assert!(calls.lines().any(|line| line.starts_with(name)), "{name}: {calls}");
+    }
+    assert_eq!(programs::calls(&other), "", "PATH comes second");
+}
+
+/// `agent -p` with no HOME, and on Windows the profile at the throwaway home.
+fn print_without_home(home: &Home, api: &FakeApi) -> std::process::Output {
+    home.save_key("sk-fake");
+    Command::new(env!("CARGO_BIN_EXE_agent"))
+        .args(["-p", "--full-access", "--model", "claude-sonnet-9", "test"])
+        .current_dir(home.project())
+        .env_remove("HOME")
+        .env("USERPROFILE", &home.dir)
+        .env("ANTHROPIC_BASE_URL", &api.base)
+        .env("OLLAMA_BASE_URL", "http://127.0.0.1:1/v1")
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_home_stops_the_agent_before_it_writes() {
+    let home = Home::new("no-home");
+    let api = fake_api(vec![reply(&[text("Never asked.")], "end_turn")]);
+    let output = print_without_home(&home, &api);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("HOME is not set."), "{output:?}");
+    assert!(api.requests.try_recv().is_err() && files_under(&home.project()).is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_missing_home_is_the_profile_folder() {
+    let home = Home::new("no-home");
+    let api = fake_api(vec![reply(&[text("Signed in from the profile.")], "end_turn")]);
+    let output = print_without_home(&home, &api);
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("Signed in from the profile."), "{output:?}");
+    // The account came from the profile's .agents, and the session went there.
+    assert!(files_under(&home.dir.join(".agents")).iter().any(|file| file.extension().is_some_and(|end| end == "jsonl")));
+}
