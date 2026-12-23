@@ -38,17 +38,18 @@ Powiadomienia wysyła własny kod w `ade/tauri/src/notice.rs`, bo według T3 Cod
 
 - Gdy użytkownik jest poza Agentem, powiadomienie zostaje na ekranie do odpowiedzi albo do powrotu do dowolnego okna Agenta. Powrót zdejmuje wszystkie, jak w T3 Code.
 - Sesja ma naraz jedno powiadomienie o stanie i jedno z wiadomością od modelu. Koniec tury zastępuje wcześniejszy stan, ale nie zdejmuje wiadomości, którą model wysłał tuż przed nim.
-- Gdy okno Agenta jest z przodu, powiadomienie znika samo, po 10 s zdejmuje je Agent (niżej). T3 Code nie wysyła wtedy żadnego. W Agencie zostaje, bo wyłączenie komunikatów w oknie nie może wyłączyć powiadomień systemowych (NTF-04).
+- Gdy okno Agenta jest z przodu, powiadomienie znika samo. To, które po 10 s wciąż jest na ekranie, zdejmuje Agent (niżej). T3 Code nie wysyła wtedy żadnego. W Agencie zostaje, bo wyłączenie komunikatów w oknie nie może wyłączyć powiadomień systemowych (NTF-04).
 - Zostają też powiadomienia o prośbie o uwagę. T3 Code trzyma na ekranie tylko te o końcu pracy, ale kliknięcie prośby byłoby gubione tak samo.
 - Przycisk „Open session” jest w języku okna, w każdym z dziesięciu katalogów.
 
 Powrót do Agenta zdejmuje powiadomienie, więc na Windows nie da się go kliknąć po przeniesieniu sesji do pasa lub okna w samej aplikacji. Test sprawdza tam, że powiadomienie wtedy zniknęło. Przypięcie i usunięcie robi poleceniami przy oknie w tle, jak zrobiłby to inny klient, i klika prawdziwe powiadomienie.
 
-Przebieg 51435767373 gałęzi `ade-win-system`: pięć testów po trzy razy, 15/15, z poprawką ukrytej konsoli z `ade-win-all` (731ca09b). Co się okazało:
+Przebieg 51455641461 gałęzi `ade-win-review`: sześć testów po trzy razy, 18/18. Co się okazało:
 
 - Skrót w menu Start nie jest potrzebny. Agent wpisuje swój identyfikator do `HKCU\Software\Classes\AppUserModelId` przed wysłaniem i powiadomienie widać na ekranie. Z identyfikatorem, którego nikt nie wpisał, Windows przyjmuje powiadomienie i nic nie pokazuje.
-- Świeżo założony Windows wstrzymuje przez godzinę powiadomienia, które znikają same. Trafiają tylko do centrum powiadomień. Test kończy tę godzinę (`allow-toasts`).
+- Powiadomienie wstrzymane trafia tylko do centrum powiadomień i tam zostaje do powrotu do Agenta. Windows od razu zgłasza je jako zdjęte z ekranu (`Dismissed`, `TimedOut`), więc Agent go nie rusza. Sprawdzone przy „Nie przeszkadzać”, w pierwszej godzinie świeżo założonego Windows i za oknem na pełnym ekranie. Test kończy tę godzinę (`allow-toasts`).
 - Po jednym kliknięciu w treść powiadomienia, które czeka na odpowiedź, Windows przestaje zdejmować zwykłe powiadomienia, także innych programów, aż do ponownego startu powłoki. Kliknięcie przycisku tego nie robi. Własne Agent zdejmuje więc sam, po dwukrotności czasu ustawionego w Windows. Cudzych nie może.
+- Windows pokazuje powiadomienia po jednym, każde przez około 6 s. Zdjęcie takiego, które jeszcze czeka na swoją kolej, usuwa je też z centrum powiadomień. Agent liczył czas od wysłania, więc z trzech wysłanych naraz ostatnie ginęło, zanim ktoś je zobaczył. Teraz liczy go po kolei i zdejmuje tylko to, które widać na ekranie. Okno powiadomienia rozpoznaje po identyfikatorach jego części i tytule, nie po nazwie w języku systemu.
 - Bez wspólnej ukrytej konsoli każdy `git` otwierał okno terminala. Po jego zamknięciu wracało okno Agenta i zdejmowało powiadomienie, zanim ktoś je zobaczył.
 
 ### Pozostaje

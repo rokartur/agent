@@ -8,7 +8,9 @@
 #   windows-native.ps1 step-back <pid>            leaves the app's window on screen, with the user somewhere else
 #   windows-native.ps1 come-back <pid>            brings the window up and clicks its middle
 #   windows-native.ps1 allow-toasts               ends the first hour of a new Windows, which holds toasts back
+#   windows-native.ps1 quiet <On|Off>             sets Do not disturb, which holds toasts back, with its button
 #   windows-native.ps1 toasts                     prints the texts of the toasts on screen as JSON
+#   windows-native.ps1 center                     prints the texts of the notification center as JSON
 #   windows-native.ps1 click-toast <title>        clicks the toast with that title
 #   windows-native.ps1 hold <path>                lets no one else open the file or folder until the input ends
 param([Parameter(Mandatory)][string]$Command, [string]$Target, [string]$Text)
@@ -18,6 +20,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.For
 Add-Type -Namespace Native -Name User -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -102,6 +105,32 @@ function ToastTexts {
     , @($texts)
 }
 
+# Presses the keys together and lets them go.
+function PressKeys([byte[]]$keys) {
+    foreach ($key in $keys) { [Native.User]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+    foreach ($key in $keys) { [Native.User]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+}
+
+# Opens the notification center with Win+N, runs $use on it and closes it with Escape. The ids of its parts are the same in
+# every language, unlike the title of its window.
+function InCenter([scriptblock]$use) {
+    PressKeys 0x5B, 0x4E
+    for ($i = 0; $i -lt 50; $i++) {
+        Start-Sleep -Milliseconds 200
+        for ($window = [IntPtr]::Zero; ; ) {
+            $window = [Native.User]::FindWindowExW([IntPtr]::Zero, $window, 'Windows.UI.Core.CoreWindow', [NullString]::Value)
+            if ($window -eq [IntPtr]::Zero) { break }
+            $center = (Find ($ui::FromHandle($window)) Descendants @{ AutomationId = 'NotificationCenterGrid' })[0]
+            if (-not $center) { continue }
+            Start-Sleep -Seconds 1
+            & $use $center
+            PressKeys 0x1B
+            return
+        }
+    }
+    throw 'The notification center did not open.'
+}
+
 switch ($Command) {
     'choosers' {
         $states = @(Choosers | ForEach-Object { $_ } | ForEach-Object {
@@ -180,6 +209,21 @@ public static class QuietHours {
         throw "Windows still holds toasts back: state $(ToastState)."
     }
     'toasts' { ConvertTo-Json -Compress -InputObject @(ToastTexts | ForEach-Object { $_ } | ForEach-Object { $_.Current.Name }) }
+    'quiet' {
+        InCenter {
+            param($center)
+            $button = (Find $center Descendants @{ AutomationId = 'DoNotDisturbButton' })[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            if ("$($button.Current.ToggleState)" -ne $Target) { $button.Toggle() }
+            Start-Sleep -Milliseconds 500
+            if ("$($button.Current.ToggleState)" -ne $Target) { throw "Do not disturb is not $Target." }
+        }
+    }
+    'center' {
+        InCenter {
+            param($center)
+            ConvertTo-Json -Compress -InputObject @(Find $center Descendants @{ ControlType = [System.Windows.Automation.ControlType]::Text } | ForEach-Object { $_ } | ForEach-Object { $_.Current.Name })
+        }
+    }
     'click-toast' {
         $title = ToastTexts | ForEach-Object { $_ } | Where-Object { $_.Current.Name -eq $Target } | Select-Object -First 1
         if (-not $title) { throw "No toast on screen has the title $Target." }
