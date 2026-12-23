@@ -432,7 +432,7 @@ mod tests {
                 dir.path(),
                 r#"echo "$@" > "$(dirname "$0")/args"
 echo '{}'
-read one; read two
+read ask; read sound; read second
 echo '{"id":1,"text":"left behind"}'; echo '{"id":2,"text":"fix the parser"}'; exec sleep 30"#,
             );
             assert_eq!(own.transcribe(b"\n", "en", false, &mut || true), Ok(None));
