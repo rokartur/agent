@@ -1,6 +1,6 @@
 # Narzędzia PR i CI dla agentów na każdym hoście
 
-Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `fd6edf7bedb08ed444a84a031980cc2371ef4a83c6e60105ff7fa010834c51a7`. Punkt odniesienia T3 Code 3f4e5a2: `mcp/toolkits/pullRequests/tools.ts`. Wcześniejszy zapis, z kartą zgody na hooki i Linuksem: [agent-pull-requests559.md](agent-pull-requests559.md).
+Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `04ca2e37867eebbf07930e63b01f87e380b28cded35d054a289eafa06b75835d`. Punkt odniesienia T3 Code 3f4e5a2: `mcp/toolkits/pullRequests/tools.ts`. Wcześniejszy zapis, z kartą zgody na hooki i Linuksem: [agent-pull-requests559.md](agent-pull-requests559.md).
 
 Co było symulowane: hosty i agent. Zamiast `gh` i `glab` działał nagrany klient (`ade/web/e2e/fixtures/forge-gh.rs`), który zapisuje każde wywołanie. Agentem był skrypt ACP, a narzędzia wywoływał test przez ten sam program MCP (`ade-pull-requests`), który dostaje agent. Przewodnik napisał program testowy `forge-reviewer.rs`, więc żaden model nie został wywołany. Repozytoria Git były prawdziwe i lokalne, katalogi domowe jednorazowe. Nie użyto żadnego konta i nic nie wysłano poza komputer. Odpowiedzi hostów ułożono według klientów T3 Code, a nie z nagrania prawdziwego serwera.
 
@@ -10,11 +10,11 @@ Wiersz: FORGE-13
 
 Data: 2026-12-23
 
-Rewizja: e0525450 (zawiera 60c6aeb2 i 214e2abc)
+Rewizja: 94a2f350 (zawiera 60c6aeb2, 214e2abc i 78553f22)
 
-Wynik: spełniony. `agent-pull-requests.e2e.ts` 6/6, jeden test pominięty (wymaga zainstalowanego Codeksa, `ADE_REAL_CODEX`). Testy jednostkowe ade-tauri 1663/1663.
+Wynik: spełniony na macOS, Windows czeka na CI. `agent-pull-requests.e2e.ts`: 7 zaliczonych, 1 pominięty (wymaga zainstalowanego Codeksa, `ADE_REAL_CODEX`). Testy jednostkowe ade-tauri 1667/1667.
 
-Test: `bunx playwright test agent-pull-requests.e2e.ts` (testy z „FORGE-13” w nazwie), `cargo test -p ade-tauri --locked` (`forge::agent::agent_tests`)
+Test: `bunx playwright test agent-pull-requests.e2e.ts` (testy z „FORGE-13” w nazwie), `cargo test -p ade-tauri --locked` (`forge::agent::agent_tests`, `forge::tests`)
 
 Luka przed zmianą: `ci_logs` i `ci_rerun` działały tylko na GitHubie, filtr `involvement` tylko na GitHubie, a `pull_request_create` tylko na GitHubie i GitLabie. Adres PR z Bitbucketa i Azure DevOps nie był rozpoznawany. `list_thread_pull_requests` nie miało kursora. Test aplikacji nie wywoływał wszystkich narzędzi.
 
@@ -41,6 +41,14 @@ Przypadek brzegowy: po odczycie ktoś wypycha nowy commit. `pull_request_merge` 
 
 GitLab w tej samej aplikacji: log zadania z API, ponowne uruchomienie przez `POST …/jobs/1/retry`, odmowa scalenia po przesunięciu gałęzi i scalenie z `--sha=second`.
 
+Bitbucket w tej samej aplikacji. Ten host podaje commity skrócone do 12 znaków, a przed poprawką 78553f22 aplikacja wymagała 40. Przewodnik i „Work on PR” odmawiały, a agent, który podał pełny commit z Gita, dostawał odmowę recenzji i scalenia, bo „commit się przesunął”. Test sprawdza na prawdziwym lokalnym repozytorium, że:
+
+1. `write_pull_request_guides` zapisuje przewodnik dla skróconego commitu,
+2. zatwierdzenie i scalenie z pełnym commitem dochodzą do hosta,
+3. „Work on PR” otwiera kopię na pełnym commicie PR.
+
+Commit, którego nie ma lokalnie, jest pobierany razem z gałęzią PR, bez przesuwania żadnej lokalnej referencji (`a_commit_the_host_shortened_is_found_here_or_comes_with_its_branch`). Skrót krótszy niż 7 znaków nie uchodzi za ten sam commit (`a_shortened_commit_is_the_same_commit_and_a_few_letters_are_not`).
+
 Testy Rust sprawdzają pozostałe hosty na nagranych klientach: logi i ponowne uruchomienie w Bitbucket Pipelines, tworzenie PR w Forgejo, Bitbuckecie i Azure DevOps, filtr „moje” i „do recenzji” na każdym hoście, strony listy linków po 50 oraz odmowę `ci_logs` i `ci_rerun` w Azure DevOps i Forgejo, jak w T3 Code.
 
 Poprawione po przeglądzie (214e2abc), sprawdzone testami Rust na nagranym `glab`:
@@ -52,4 +60,5 @@ Poprawione po przeglądzie (214e2abc), sprawdzone testami Rust na nagranym `glab
 
 - Narzędzia działają w repozytorium wątku. Nie ma `environmentId`, prywatnych PR, identyfikatora stosu w `pull_request_create`, `until` w obserwacji ani scalania `fast-forward`.
 - Przewodniki są tylko w pamięci aplikacji.
-- Nie wykonano próby z prawdziwym kontem ani na Windows. Test aplikacji jest tam pominięty, bo hooki i agent testowy używają powłoki POSIX.
+- PR z forka w Bitbuckecie: gałęzi forka nie ma w `origin`, więc skrócony commit, którego brak lokalnie, nie zostanie pobrany i aplikacja odmówi z powodem. T3 Code ma to samo ograniczenie.
+- Nie wykonano próby z prawdziwym kontem ani na Windows. Do 78553f22 cały plik testu aplikacji był na Windows pomijany. Teraz biegnie na `windows-latest` w `tauri.yml`, ale jeszcze go tam nie uruchomiono.

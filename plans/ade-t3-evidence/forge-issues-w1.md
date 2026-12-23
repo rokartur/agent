@@ -1,6 +1,6 @@
 # Zgłoszenia z GitHuba, GitLaba, Azure DevOps i Forgejo
 
-Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `fd6edf7bedb08ed444a84a031980cc2371ef4a83c6e60105ff7fa010834c51a7`. Punkt odniesienia T3 Code 3f4e5a2: `_chat.issues.tsx`, `components/issue/*`, `mcp/toolkits/issues/tools.ts`, zakres `source-control:write`. Wcześniejszy zapis dla Forgejo i linków: [forge-issues559.md](forge-issues559.md).
+Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `04ca2e37867eebbf07930e63b01f87e380b28cded35d054a289eafa06b75835d`. Punkt odniesienia T3 Code 3f4e5a2: `_chat.issues.tsx`, `components/issue/*`, `mcp/toolkits/issues/tools.ts`, zakres `source-control:write`. Wcześniejszy zapis dla Forgejo i linków: [forge-issues559.md](forge-issues559.md).
 
 Co było symulowane: hosty. Zamiast `gh`, `glab`, `az` i `gt` działał nagrany klient (`ade/web/e2e/fixtures/forge-gh.rs`), który zapisuje każde wywołanie i to, co dostał na stdin albo w pliku. W teście telefonu komputer był serwerem testowym (`mobile-host.ts`), a przeglądarka Chromium w rozmiarze Pixel 7. W teście uprawnień listener był prawdziwy, na 127.0.0.1, a urządzeniem był test. Katalogi domowe były jednorazowe. Nie użyto żadnego konta i nic nie wysłano poza komputer. Odpowiedzi hostów ułożono według klientów T3 Code, a nie z nagrania prawdziwego serwera.
 
@@ -10,9 +10,9 @@ Wiersz: FORGE-14
 
 Data: 2026-12-23
 
-Rewizja: e0525450 (zawiera 60c6aeb2, 2f7a49e3 i 214e2abc); test aplikacji w wersji z następnego commitu, który zmienia tylko test
+Rewizja: 94a2f350 (zawiera 60c6aeb2, 2f7a49e3, 214e2abc i 8a4c18ec)
 
-Wynik: spełniony. `forge-issues.e2e.ts` 6/6 w trzech powtórzeniach (18/18), `client-access.e2e.ts` 8/8, testy telefonu 32/32, test narzędzi zgłoszeń w `agent-pull-requests.e2e.ts` przeszedł. Testy jednostkowe: ade-tauri 1663/1663, web 2927 (2 pominięte). Wcześniejszy przebieg miał jeden błąd w próbie Azure DevOps: test czytał ostatni zapis na stdin, a ponowny odczyt listy nadpisał go w tym czasie. Test szuka teraz treści wśród wszystkich zapisów kroku.
+Wynik: spełniony na macOS, Windows czeka na CI. `forge-issues.e2e.ts` 6/6, `client-access.e2e.ts` 8/8, testy telefonu 32/32, test narzędzi zgłoszeń w `agent-pull-requests.e2e.ts` przeszedł. Testy jednostkowe: ade-tauri 1667/1667, web 2927 (2 pominięte). Na wcześniejszej rewizji e0525450 `forge-issues.e2e.ts` przeszedł trzy powtórzenia (18/18). Jeszcze wcześniejszy przebieg miał jeden błąd w próbie Azure DevOps: test czytał ostatni zapis na stdin, a ponowny odczyt listy nadpisał go w tym czasie. Test szuka teraz treści wśród wszystkich zapisów kroku.
 
 Test: `bunx playwright test forge-issues.e2e.ts client-access.e2e.ts agent-pull-requests.e2e.ts forge-watch.e2e.ts`, `bun run e2e:mobile`, `cargo test -p ade-tauri --locked` (`forge::issue_tests`, `client_access`), `ade/web/src/forge-model.test.ts`, `ade/web/src/mobile-ipc.test.ts`
 
@@ -29,7 +29,7 @@ Kroki w spakowanej aplikacji, te same dla każdego z czterech hostów. Przy każ
 
 Azure DevOps osobno: wklejony adres `_workitems/edit/9` otwiera element, a lista stanów jego typu (To Do, Doing, Done) przenosi go do „Doing”.
 
-Agent, w tej samej aplikacji przez MCP: `list_issues`, `read_issue`, `create_issue`, `comment_on_issue`, `set_issue_state` (zamknięcie jako „Not planned”) i `link_issue`. Obce repozytorium, obcy projekt, nieznany stan i pusty tytuł są odrzucane bez wywołania hosta. `unlink_issue`, `list_thread_issues` i odświeżanie panelu po `forge-links-changed` sprawdza test „FORGE-12 FORGE-14” w `forge-watch.e2e.ts`, który przeszedł w tym samym przebiegu (15/15).
+Agent, w tej samej aplikacji przez MCP: `list_issues`, `read_issue`, `create_issue`, `comment_on_issue`, `set_issue_state` (zamknięcie jako „Not planned”) i `link_issue`. Obce repozytorium, obcy projekt, nieznany stan i pusty tytuł są odrzucane bez wywołania hosta. `unlink_issue`, `list_thread_issues` i odświeżanie panelu po `forge-links-changed` sprawdza test „FORGE-12 FORGE-14” w `forge-watch.e2e.ts`, który przeszedł w tym samym przebiegu.
 
 Przypadek brzegowy, zdalny zapis:
 
@@ -41,10 +41,11 @@ Uprawnienie jest zaznaczone w oknie parowania i można je odznaczyć. Zewnętrzn
 
 ## Poprawione po przeglądzie i próba z prawdziwymi klientami
 
-Poprawki z 214e2abc i e0525450:
+Poprawki z 214e2abc, e0525450 i 8a4c18ec:
 
 - Wyczyszczenie opisu w GitLabie niczego nie zmieniało, a strona mówiła „Saved the description.”: prawdziwy `glab` 1.141.0 pomija puste `--description=`. Opis idzie teraz przez API.
 - Cudzy tag zaczynający się od `@` na początku listy tagów `az` odczytałby jako nazwę pliku z komputera i opublikował jego treść. Taki tag idzie na koniec listy, a gdy zostałby sam, zmiana jest odrzucana.
+- Opis elementu Azure DevOps szedł w argumencie polecenia. Na Windows `az` to `az.cmd`, a Rust odmawia podania mu znaku nowej linii, więc opis z kilku linii nie dało się zapisać. Opis idzie teraz przez stdin (`--fields <pole>=@-`), a na Windows Agent uruchamia Pythona z instalacji `az` w UTF-8, tak jak T3 Code. Opis zaczynający się od `@` nie jest już odrzucany. Rozwijanie `pole=@-` potwierdzono na funkcji `_expand_file_prefixed_files` ze źródeł azure-cli 2.94.1, uruchomionej osobno. Całego polecenia `az` z tym argumentem nie uruchomiono.
 - Telefon czekał na zapis 60 s, choć host może odpowiadać dłużej, więc udany zapis mógł wyglądać na błąd. Telefon i komputer czekają teraz 180 s.
 
 `glab` 1.141.0 uruchomiono na Studio z jednorazowym katalogiem domowym przeciw lokalnemu serwerowi na 127.0.0.1. Serwer dostał oczekiwane żądania dla tworzenia zgłoszenia, zmiany tytułu, opisu (także pustego), osób i etykiet, komentarza, reakcji, zamknięcia oraz stron listy.
@@ -56,4 +57,4 @@ Poprawki z 214e2abc i e0525450:
 - Szablony to pliki Markdown. Formularze YAML GitHuba nie są czytane.
 - Opis elementu Azure DevOps jest pokazany tak, jak go zwraca serwer, także gdy to HTML.
 - `read_issue` nie zwraca `linkedPullRequests`.
-- Nie wykonano próby z prawdziwym kontem na żadnym hoście ani na Windows. `forge-issues.e2e.ts` biegnie na `windows-latest` w `tauri.yml`, ale jeszcze go tam nie uruchomiono.
+- Nie wykonano próby z prawdziwym kontem na żadnym hoście ani na Windows. `forge-issues.e2e.ts` biegnie na `windows-latest` w `tauri.yml`, ale jeszcze go tam nie uruchomiono. To samo dotyczy testów `forge::azure_boards::windows_tests` i `forge::run::windows_tests`: na Studio sprawdzono tylko, że kompilują się dla Windows (`cargo xwin clippy`).
