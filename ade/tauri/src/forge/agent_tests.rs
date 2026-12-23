@@ -218,6 +218,7 @@ fn branch(lab: &Lab) {
     lab.git(&["commit", "--quiet", "--allow-empty", "--message=second"]);
     hook(lab, "echo first >> ran.txt");
     lab.git(&["config", "hook.audit.command", "check it"]);
+    lab.git(&["config", "hook.x.command.command", "check more"]);
     lab.fake("gh", &[("pr list", "[]", 0), ("pr create", "https://github.com/me/api/pull/9\n", 0), ("pr edit 9 --add-label=bug", "", 0)]);
 }
 
@@ -247,7 +248,7 @@ fn below_full_access_a_push_with_hooks_waits_for_a_yes() {
         Reply::Allowed
     })
     .unwrap();
-    assert_eq!(*shown.borrow(), [json!({"branch": "topic", "files": [".git/hooks/pre-push"], "commands": [{"name": "audit", "command": "check it"}]})]);
+    assert_eq!(*shown.borrow(), [json!({"branch": "topic", "files": [".git/hooks/pre-push"], "commands": [{"name": "audit", "command": "check it"}, {"name": "x.command", "command": "check more"}]})]);
     assert_eq!((&opened["number"], &opened["created"], &opened["headBranch"]), (&json!(9), &json!(true), &json!("topic")));
     assert_eq!(std::fs::read_to_string(lab.repo.join("ran.txt")).unwrap(), "first\n");
 }
@@ -258,6 +259,9 @@ fn where_nobody_can_be_asked_the_push_runs_no_hook_and_says_so() {
     branch(&lab);
     lab.git(&["config", "hook.audit.command", "echo configured >> ran.txt"]);
     lab.git(&["config", "hook.audit.event", "pre-push"]);
+    // This hook's own name ends as its key does.
+    lab.git(&["config", "hook.x.command.command", "echo named >> ran.txt"]);
+    lab.git(&["config", "hook.x.command.event", "pre-push"]);
     let opened = create(&lab, false, |_| Reply::Unavailable).unwrap();
     assert_eq!((&opened["created"], &opened["note"]), (&json!(true), &json!(HOOKS_SKIPPED)));
     assert!(!lab.repo.join("ran.txt").exists() && lab.git(&["branch", "-r", "--list", "origin/topic"]).contains("topic"));
