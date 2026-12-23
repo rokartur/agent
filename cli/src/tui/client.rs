@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -106,6 +107,18 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
             }
         }
     });
+    let (silent_pastes, requests) = mpsc::channel();
+    // Weak, so a slow clipboard never keeps a finished connection open.
+    let answers = Arc::downgrade(&sender);
+    std::thread::spawn(move || {
+        newest_only(&requests, |request| {
+            if let Some(answer) = serve_request(request)
+                && let Some(sender) = answers.upgrade()
+            {
+                let _ = writeln!(sender.lock().unwrap(), "{answer}");
+            }
+        })
+    });
     let ending = show(BufReader::new(reader), &mut std::io::stdout(), |request| {
         let answer = if request["suspend"] == true {
             suspend_terminal(&paused, &key_lock)
@@ -118,15 +131,8 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
         } else if let Some(name) = request["forget"].as_str() {
             crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
         } else if request["paste_image"] == true && !request["silent"].is_null() {
-            // Off this thread, which draws the frames. Weak, so a slow clipboard never keeps a finished connection open.
-            let (request, sender) = (request.clone(), Arc::downgrade(&sender));
-            std::thread::spawn(move || {
-                if let Some(answer) = serve_request(&request)
-                    && let Some(sender) = sender.upgrade()
-                {
-                    let _ = writeln!(sender.lock().unwrap(), "{answer}");
-                }
-            });
+            // Off this thread, which draws the frames.
+            let _ = silent_pastes.send(request.clone());
             return;
         } else {
             match serve_request(request) {
@@ -548,6 +554,14 @@ fn serve_request(request: &Value) -> Option<Value> {
     done.err().map(|error| json!({"failed": error}))
 }
 
+/// Passes the newest of the `requests` that wait to `read`, one at a time, so a slow clipboard gathers no readers: the
+/// session waits only for the image of its latest one.
+fn newest_only(requests: &Receiver<Value>, mut read: impl FnMut(&Value)) {
+    while let Ok(request) = requests.recv() {
+        read(&requests.try_iter().last().unwrap_or(request));
+    }
+}
+
 /// The `silent` number goes back with the image, so the session can tell a read it no longer wants.
 fn clipboard_answer(request: &Value, image: Result<Value, String>) -> Value {
     let mut answer = json!({"image": wire::image(image, None)});
@@ -767,6 +781,22 @@ mod tests {
             assert!(!own_clipboard(false, true, false, Some(host_desktop)), "{host_desktop}");
         }
         assert!(!own_clipboard(false, true, true, forwarded), "wl-paste would read the host's");
+    }
+
+    #[test]
+    fn empty_pastes_made_during_a_slow_clipboard_read_leave_only_the_last_one_to_read() {
+        let (sender, requests) = mpsc::channel();
+        sender.send(json!(1)).unwrap();
+        let (mut sender, mut read) = (Some(sender), Vec::new());
+        newest_only(&requests, |request| {
+            read.push(request.clone());
+            if let Some(sender) = sender.take() {
+                for number in 2..=4 {
+                    sender.send(json!(number)).unwrap();
+                }
+            }
+        });
+        assert_eq!(read, [1, 4]);
     }
 
     #[test]
