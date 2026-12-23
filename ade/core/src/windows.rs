@@ -2,16 +2,19 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Read as _};
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
+use std::os::windows::process::CommandExt as _;
 use std::path::PathBuf;
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
 use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
-use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Console::{
+    ATTACH_PARENT_PROCESS, AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleCP, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetStdHandle,
+};
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
@@ -20,7 +23,7 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW, WM_SETTINGCHANGE, WNDCLASSW,
@@ -269,10 +272,37 @@ pub fn attach_console() {
     }
 }
 
+/// Gives this process a console without a window, which the programs it starts then share. Windows starts a release
+/// build, a windowed program, without a console, and would open one for each git or agent: a window that flashes up, and
+/// ten times the wait for a short command.
+pub fn share_console() -> io::Result<()> {
+    // SAFETY: reads this process's console, 0 without one.
+    if unsafe { GetConsoleCP() } != 0 {
+        return Ok(());
+    }
+    // Windows 10 makes a console without a window only with a new process. This one holds it until this process has it too.
+    let mut holder = Command::new("cmd").args(["/d", "/c", "echo ready& set /p done="]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    let ready = holder.stdout.take().expect("stdout is piped").read_exact(&mut [0]);
+    // SAFETY: a plain integer; the holder runs until its stdin closes, so the pid is still its own.
+    let attached = ready.and_then(|()| if unsafe { AttachConsole(holder.id()) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
+    drop(holder.stdin.take());
+    holder.wait()?;
+    attached?;
+    // SAFETY: the handler is a function of this program. Children do not inherit it, unlike the state a null handler sets.
+    if unsafe { SetConsoleCtrlHandler(Some(outlive_interrupt), 1) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// A program that interrupts its whole console must not end the app that shares it.
+unsafe extern "system" fn outlive_interrupt(event: u32) -> i32 {
+    i32::from(matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
@@ -318,6 +348,41 @@ mod tests {
         let stopped = size(&out);
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(size(&out), stopped, "ping still writes");
+    }
+
+    #[test]
+    fn a_windowless_app_gives_its_children_one_console_and_outlives_their_interrupt() {
+        use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, GetConsoleProcessList, GetConsoleWindow};
+        use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
+        // The app is this test again, started without a console, and its child is this test a third time.
+        const ROLE: &str = "ADE_TEST_CONSOLE_ROLE";
+        let again = |role: &str, flags: u32| {
+            let test = ["a_windowless_app_gives_its_children_one_console", "--test-threads=1"];
+            Command::new(std::env::current_exe().unwrap()).args(test).env(ROLE, role).creation_flags(flags).output().unwrap()
+        };
+        // SAFETY: each call takes no pointer but a live buffer, with its length.
+        let console = || unsafe { (GetConsoleCP() != 0, GetConsoleWindow().is_null(), GetConsoleProcessList([0; 8].as_mut_ptr(), 8)) };
+        match std::env::var(ROLE).as_deref() {
+            Ok("app") => {
+                assert_eq!(console(), (false, true, 0));
+                share_console().unwrap();
+                share_console().unwrap();
+                assert_eq!(console(), (true, true, 1));
+                let child = again("child", 0);
+                // STATUS_CONTROL_C_EXIT: the interrupt ended the child, which has no handler, and not the app.
+                assert_eq!(child.status.code(), Some(0xC000_013A_u32 as i32), "{}", String::from_utf8_lossy(&child.stdout));
+            }
+            Ok(_) => {
+                assert_eq!(console(), (true, true, 2), "the app's console, not one of its own");
+                // SAFETY: plain integers; group 0 is every process of this console.
+                unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) };
+                std::thread::sleep(Duration::from_secs(20));
+            }
+            Err(_) => {
+                let app = again("app", DETACHED_PROCESS);
+                assert!(app.status.success(), "{}", String::from_utf8_lossy(&app.stdout));
+            }
+        }
     }
 
     #[test]
