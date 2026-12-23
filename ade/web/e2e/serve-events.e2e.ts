@@ -150,7 +150,10 @@ test("TOOL-25 WebSearch filters, lists its linked results and keeps the full rep
   shared,
 }) => {
   const asked: URL[] = [];
+  let down = false;
   const searxng = createServer((req, res) => {
+    // Late enough for the turn to end first: a failure that is there at once joins that turn and starts no other.
+    if (down) return void setTimeout(() => req.socket.destroy(), 2000);
     asked.push(new URL(req.url!, "http://searxng"));
     const hit = (title: string, url: string, content: string) => ({ title, url, content });
     const results = [
@@ -228,7 +231,8 @@ test("TOOL-25 WebSearch filters, lists its linked results and keeps the full rep
     expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain("Snippet 418 about the harvest.");
     await expect(chat(page)).toContainText("Snippet 732 about storage.");
 
-    configure({ searxngUrl: "http://127.0.0.1:1", ddgBaseUrl: "http://127.0.0.1:1" });
+    down = true;
+    configure({ searxngUrl: `http://127.0.0.1:${port}`, ddgBaseUrl: "http://127.0.0.1:1" });
     model.replies.push(
       { tool: { id: "down", name: "WebSearch", input: { query: "plum harvest", numResults: 2 } } },
       { text: "The second search is running." },

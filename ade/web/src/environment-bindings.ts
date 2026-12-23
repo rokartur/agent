@@ -103,10 +103,10 @@ export type Facts_Deserialize = {
 	service?: string,
 	/**  The host's Tailscale machine name, empty when Tailscale is not running there. */
 	tailscale?: string,
-	/**  Unix milliseconds. */
-	checked?: number,
 	/**  agent has no release for its system. */
 	unsupported?: boolean,
+	/**  Unix milliseconds. */
+	checked?: number,
 };
 
 /**  What the last check over a route found on a host. */
@@ -123,10 +123,10 @@ export type Facts_Serialize = {
 	service: string,
 	/**  The host's Tailscale machine name, empty when Tailscale is not running there. */
 	tailscale: string,
-	/**  Unix milliseconds. */
-	checked: number,
 	/**  agent has no release for its system. */
 	unsupported: boolean,
+	/**  Unix milliseconds. */
+	checked: number,
 };
 
 export type HandoffTarget = {
