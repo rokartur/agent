@@ -216,6 +216,18 @@ Before a download Agent looks for the same file in the caches of Handy and Huggi
 
 A Whisper model is shared with `/voice` in the CLI. The CLI cannot run the other families, so choosing one of them leaves its `voice_model` as it is. Parakeet, Canary and Moonshine use the GPU on a Mac and the processor on Linux and Windows. On an Intel or AMD computer they need AVX2, and so does Whisper on Windows.
 
+## Choose what reads replies aloud
+
+Open **Settings → Voice → Read aloud** and pick a voice under **Read with**. **Play preview** lets you hear it. The choice is saved on this device.
+
+- **System voices** come with your operating system. **Off** removes the **Read aloud** button from replies.
+- **Local voice** reads on this computer and sends nothing anywhere. Download one of Kokoro, Qwen3-TTS, Piper, Kitten TTS or Pocket TTS; each row shows its languages, license and size. The first download also fetches the engine that runs them.
+- **Grok TTS**, **OpenRouter** and **ElevenLabs** get the text of each reply you read aloud, and the provider charges your account. They use the same key as dictation. Agent switches to the provider only after you save a key or, when there is one already, confirm the choice. An `op://` or `keychain:` reference is not opened until you read something or choose **Choose a voice**.
+
+If a cloud provider has no key, or the local voice is not on this device, **Read aloud** opens this page, which says what is missing. It does not read with another voice instead.
+
+Before a download Agent looks for the same file in the Hugging Face cache. **Use existing** takes a `.gguf` file you already have, when its size and SHA-256 are those of a model in the list, and downloads only what it needs beside it. Voices are kept in `~/.agents/models/voices`, which can hold several gigabytes; **Delete** removes one that is not in use. Qwen3-TTS 1.7B needs a graphics processor and about 7 GB of free memory.
+
 ## Use Agent in another app
 
 Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.

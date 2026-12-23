@@ -34,6 +34,12 @@ const NOTICES: readonly Notice[] = [
   },
   { name: "lucide-static", license: "ISC", use: msg("Icons."), file: "lucide-static.txt" },
   { name: "transcribe.cpp", license: "MIT", use: msg("Runs the local speech models."), file: "transcribe-cpp.txt" },
+  {
+    name: "audio.cpp",
+    license: "Apache-2.0, GPL-3.0",
+    use: msg("Runs the local voices, once one is downloaded."),
+    file: "audio-cpp.txt",
+  },
 ];
 
 async function noticeText(file: string): Promise<string> {

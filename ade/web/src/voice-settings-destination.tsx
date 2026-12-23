@@ -12,7 +12,7 @@ import {
   SelectTrigger,
 } from "@rokartur/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { msg, useTranslation } from "./internationalization";
 import {
   voiceCloud,
@@ -39,7 +39,7 @@ const SIGN_IN_ENDS = {
   expired: msg("This OpenRouter sign-in expired. Sign in again."),
 } as const;
 
-const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function VoiceDestination({ engine, engines }: { engine: string; engines: VoiceEngine[] }) {
   const t = useTranslation();
@@ -64,6 +64,50 @@ export function VoiceDestination({ engine, engines }: { engine: string; engines:
 
 function Cloud({ provider }: { provider: CloudProviderId }) {
   const t = useTranslation();
+  return (
+    <CloudKey
+      provider={provider}
+      about={
+        provider === "openrouter"
+          ? msg(
+              "After you stop, {environment} sends the recording to OpenRouter. OpenRouter chooses who runs your model. Agent requests zero data retention; your OpenRouter account may allow safety retention.",
+            )
+          : msg(
+              "After you stop, {environment} sends your recording and vocabulary hints, including project names, to {provider}.",
+            )
+      }
+      missing={msg("There is no {company} API key yet, so dictation cannot use it.")}
+      save={t("Save key")}
+    >
+      {provider === "openrouter" && <OpenRouterModel />}
+    </CloudKey>
+  );
+}
+
+/** A cloud provider's one key, which dictation and reading aloud share: what goes to the provider, whether there is a
+ * key, and its form. */
+export function CloudKey({
+  provider,
+  about,
+  missing,
+  needed,
+  save,
+  onKey,
+  children,
+}: {
+  provider: CloudProviderId;
+  /** Messages with a place for `provider` or `company`. */
+  about: string;
+  missing: string;
+  /** Without a key, what is set to use the provider does nothing. */
+  needed?: boolean;
+  save: string;
+  /** A key was just given. */
+  onKey?: () => void;
+  /** Shown once there is a key. */
+  children?: ReactNode;
+}) {
+  const t = useTranslation();
   const client = useQueryClient();
   const cloud = useQuery({ queryKey: ["voice-cloud"], queryFn: voiceCloud, retry: false });
   const [draft, setDraft] = useState("");
@@ -72,6 +116,7 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["voice-status"] });
     void client.invalidateQueries({ queryKey: ["dictation-available"] });
+    void client.invalidateQueries({ queryKey: ["read-aloud-choices"] });
   };
   if (cloud.isPending) return <p role="status">{t("Checking for an API key…")}</p>;
   const known = cloud.data?.providers.find((one) => one.id === provider);
@@ -88,13 +133,14 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
     );
   const { company, key } = known;
   const routed = provider === "openrouter";
-  const change = async (asked: Promise<CloudVoice>) => {
+  const change = async (asked: Promise<CloudVoice>, then?: () => void) => {
     setBusy(true);
     try {
       client.setQueryData(["voice-cloud"], await asked);
       setDraft("");
       setProblem("");
       refresh();
+      then?.();
     } catch (error) {
       setProblem(said(error));
     } finally {
@@ -105,23 +151,16 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
   const stopped = busy || !!locked;
   return (
     <div data-voice-destination={provider} data-key={key} className="flex flex-col gap-3">
-      <p className="text-sm text-secondary">
-        {routed
-          ? t(
-              "After you stop, {environment} sends the recording to OpenRouter. OpenRouter chooses who runs your model. Agent requests zero data retention; your OpenRouter account may allow safety retention.",
-              { environment: "Agent" },
-            )
-          : t(
-              "After you stop, {environment} sends your recording and vocabulary hints, including project names, to {provider}.",
-              { environment: "Agent", provider: company },
-            )}
-      </p>
-      <p role="status" className="text-sm">
+      <p className="text-sm text-secondary">{t(about, { environment: "Agent", provider: company, company })}</p>
+      <p
+        role={needed && key === "none" ? "alert" : "status"}
+        className={needed && key === "none" ? "text-sm text-danger" : "text-sm"}
+      >
         {key === "saved"
           ? t("The {company} API key is saved in the system keychain.", { company })
           : key === "reference"
             ? t("The {company} API key is read from your keychain or 1Password reference.", { company })
-            : t("There is no {company} API key yet, so dictation cannot use it.", { company })}
+            : t(missing, { company })}
       </p>
       {locked && <p className="text-sm text-secondary">{locked}</p>}
       {routed && !locked && (
@@ -130,6 +169,7 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
             setProblem("");
             void client.invalidateQueries({ queryKey: ["voice-cloud"] });
             refresh();
+            onKey?.();
           }}
         />
       )}
@@ -137,7 +177,7 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
         className="flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          if (draft.trim() && !stopped) void change(voiceCloudKeySet(provider, draft.trim()));
+          if (draft.trim() && !stopped) void change(voiceCloudKeySet(provider, draft.trim()), onKey);
         }}
       >
         <Input
@@ -157,7 +197,7 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="submit" size="sm" variant="secondary" disabled={stopped || !draft.trim()}>
-            {t("Save key")}
+            {save}
           </Button>
           {key !== "none" && (
             <Button
@@ -176,7 +216,7 @@ function Cloud({ provider }: { provider: CloudProviderId }) {
           {problem}
         </p>
       )}
-      {routed && key !== "none" && <OpenRouterModel />}
+      {key !== "none" && children}
     </div>
   );
 }

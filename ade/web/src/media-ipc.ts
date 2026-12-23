@@ -212,3 +212,41 @@ export const checkMacAccess = () => invoke<MediaPermissions>("media_permissions"
 export const mediaPermissions = () => invoke<MediaPermissions>("media_permissions");
 
 export const mediaOpenPrivacy = (pane: PrivacyPane) => invoke<void>("media_open_privacy", { pane });
+
+/** A local voice model of ade/tauri/src/speech/voices.rs. */
+export type ReadingModel = {
+  id: string;
+  name: string;
+  /** All it needs, with the engine and what it shares with others, and how much of that is on this device. */
+  bytes: number;
+  received: number;
+  state: VoiceModelState;
+  problem: string | null;
+  voices: { id: string; name: string }[];
+  languages: string[];
+  license: string;
+};
+/** `unavailable` says why this computer runs none of them. */
+export type ReadingModels = { models: ReadingModel[]; unavailable: string | null };
+/** What a cloud provider can read with; the first of each is the default. A model with `voices` has only those. */
+export type SpeechChoices = {
+  models: { id: string; name: string; voices: string[] }[];
+  voices: { id: string; name: string }[];
+};
+
+/** `text` as a WAV, for the reading `reading`; `readAloudStop` ends the work on it. */
+export const readAloudSpeak = (ask: {
+  reading: string;
+  engine: string;
+  model: string | null;
+  voice: string | null;
+  text: string;
+}) => invoke<ArrayBuffer>("read_aloud_speak", ask);
+export const readAloudStop = (reading: string) => invoke<void>("read_aloud_stop", { reading });
+export const readAloudChoices = (engine: string) => invoke<SpeechChoices>("read_aloud_choices", { engine });
+export const readAloudModels = () => invoke<ReadingModels>("read_aloud_models");
+export const readAloudModelDownload = (id: string) => invoke<ReadingModels>("read_aloud_model_download", { id });
+export const readAloudModelCancel = (id: string) => invoke<ReadingModels>("read_aloud_model_cancel", { id });
+export const readAloudModelDelete = (id: string) => invoke<ReadingModels>("read_aloud_model_delete", { id });
+/** Asks for a model file and takes it; resolves with the model it is, or null when nothing was picked. */
+export const readAloudModelImport = () => invoke<[string, ReadingModels] | null>("read_aloud_model_import");

@@ -355,7 +355,7 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
     const html = page();
     const read = text(html);
     for (const heading of ["Voice input", "Advanced", "Local models", "Read aloud"]) {
-      expect(html).toContain(`<section aria-label="${heading}"`);
+      expect(html).toMatch(new RegExp(`<section (id="[a-z-]+" )?aria-label="${heading}"`));
       expect(read).toContain(heading);
     }
     for (const label of [

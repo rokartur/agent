@@ -3,6 +3,11 @@
 import { useSyncExternalStore } from "react";
 
 export const unloadTimes = ["immediately", "min_2", "min_5", "min_10", "min_15", "hour_1", "never"] as const;
+/** What reads aloud: nothing, the system's voices in the page, a local voice, or a cloud provider. */
+export const readingEngines = ["off", "system", "local", "xai", "openrouter", "elevenlabs"] as const;
+export type ReadingEngine = (typeof readingEngines)[number];
+/** The model and voice chosen for one of them; without one it is the first the app lists. */
+export type ReadingChoice = { model?: string; voice?: string };
 export type MediaPrefs = {
   speechAcceleration: "auto" | "cpu" | "gpu:default";
   speechModelUnloadTimeout: (typeof unloadTimes)[number];
@@ -22,7 +27,11 @@ export type MediaPrefs = {
   voiceShortcutMode: "auto" | "hold" | "toggle";
   /** One of T3 Code's read-aloud speeds: 0.75, 1, 1.25, 1.5. */
   readAloudRate: number;
+  /** The system voice, by its URI. */
   readAloudVoice?: string;
+  /** What reads aloud when it is not the system's voices. */
+  readAloudEngine?: ReadingEngine;
+  readAloudChoices?: Partial<Record<ReadingEngine, ReadingChoice>>;
   skipCodeBlocks: boolean;
 };
 
@@ -56,6 +65,21 @@ function deviceStorage(): PrefsStorage | null {
   }
 }
 
+function readingChoices(saved: unknown) {
+  const choices: Partial<Record<ReadingEngine, ReadingChoice>> = {};
+  if (!saved || typeof saved !== "object") return choices;
+  for (const engine of readingEngines) {
+    const own = (saved as Record<string, unknown>)[engine];
+    if (!own || typeof own !== "object") continue;
+    const text = (key: "model" | "voice") => {
+      const value = (own as Record<string, unknown>)[key];
+      return typeof value === "string" && value && value.length <= 160 ? { [key]: value } : {};
+    };
+    choices[engine] = { ...text("model"), ...text("voice") };
+  }
+  return choices;
+}
+
 /** The saved choices; anything missing, damaged or of the wrong type is its default. */
 export function loadPrefs(storage: PrefsStorage | null = deviceStorage()): MediaPrefs {
   let saved: unknown = null;
@@ -84,6 +108,10 @@ export function loadPrefs(storage: PrefsStorage | null = deviceStorage()): Media
     ...(typeof own.readAloudVoice === "string" && own.readAloudVoice && own.readAloudVoice.length <= 2048
       ? { readAloudVoice: own.readAloudVoice }
       : {}),
+    ...(readingEngines.some((engine) => engine === own.readAloudEngine)
+      ? { readAloudEngine: own.readAloudEngine as ReadingEngine }
+      : {}),
+    ...(own.readAloudChoices ? { readAloudChoices: readingChoices(own.readAloudChoices) } : {}),
     speechAcceleration:
       own.speechAcceleration === "cpu" || own.speechAcceleration === "gpu:default" ? own.speechAcceleration : "auto",
     speechModelUnloadTimeout: unloadTimes.find((t) => t === own.speechModelUnloadTimeout) ?? "min_15",

@@ -6,14 +6,6 @@ import { GeneratorChoice, useTextGenerators } from "./text-generators";
 // (media-prefs.ts).
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import {
-  SelectControl,
-  SelectDescription,
-  SelectLabel,
-  SelectPopup,
-  SelectRoot,
-  SelectTrigger,
-} from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,25 +26,21 @@ import {
 } from "./media-ipc";
 import { savePrefs, useMediaPrefs, unloadTimes, type MediaPrefs } from "./media-prefs";
 import { VoiceDestination } from "./voice-settings-destination";
+import { Choose, ModelLine } from "./voice-settings-parts";
+import { ReadAloudVoice } from "./voice-settings-reading";
 import { SpeechDictionary } from "./settings-speech-dictionary";
 import { MicrophoneTests } from "./microphone-tests";
 import { useTranslation } from "./internationalization";
-import { localVoices, readAloud } from "./read-aloud";
+import { readAloud } from "./read-aloud";
 import {
   SPEED_CHOICES,
-  actionLabel,
   engineChoices,
   engineLine,
   filterChoices,
   languageChoices,
   languageNote,
-  meter,
-  modelLanguages,
   modelRows,
-  modelSize,
-  type Choice,
   type ModelAction,
-  type ModelRow,
 } from "./voice-settings-model";
 
 /** What the page asks for; each is one press or one choice. */
@@ -73,124 +61,6 @@ export type VoiceSettingsActions = {
   skipCode(skip: boolean): void;
   privacy(pane: PrivacyPane): void;
 };
-
-function Choose({
-  label,
-  description,
-  choices,
-  value,
-  onChange,
-}: {
-  label: string;
-  description?: string;
-  choices: Choice[];
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <SelectRoot label={label} description={description} options={choices} value={value} onValueChange={onChange}>
-      <SelectLabel />
-      <SelectControl>
-        <SelectTrigger />
-        <SelectPopup />
-      </SelectControl>
-      <SelectDescription />
-    </SelectRoot>
-  );
-}
-
-function SystemVoice({ selected }: { selected?: string }) {
-  const t = useTranslation();
-  const [voices, setVoices] = useState(localVoices);
-  useEffect(() => {
-    const synth = window.speechSynthesis;
-    const refresh = () => setVoices(localVoices());
-    synth?.addEventListener?.("voiceschanged", refresh);
-    refresh();
-    return () => synth?.removeEventListener?.("voiceschanged", refresh);
-  }, []);
-  const missing = selected && !voices.some((v) => v.voiceURI === selected);
-  return (
-    <Choose
-      label={t("System voice")}
-      description={
-        missing
-          ? t("This voice is no longer available. Choose another voice to read aloud.")
-          : t("Word timing is estimated when the voice does not report word boundaries.")
-      }
-      value={selected ? "local:" + selected : "auto"}
-      onChange={(v) => savePrefs({ readAloudVoice: v === "auto" ? undefined : v.slice(6) })}
-      choices={[
-        { value: "auto", label: t("System default") },
-        ...(missing ? [{ value: "local:" + selected, label: t("Voice unavailable"), disabled: true }] : []),
-        ...voices.map((v) => ({ value: "local:" + v.voiceURI, label: v.name + " (" + v.lang + ")" })),
-      ]}
-    />
-  );
-}
-function ModelLine({
-  row,
-  confirming,
-  onAction,
-}: {
-  row: ModelRow;
-  /** Its Delete was pressed once: the next press deletes. */
-  confirming: boolean;
-  onAction: (action: ModelAction) => void;
-}) {
-  const t = useTranslation();
-  const { model } = row;
-  const languages = modelLanguages(model);
-  const size = modelSize(model.bytes);
-  return (
-    <li
-      aria-label={model.name}
-      tabIndex={-1}
-      className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-surface-muted focus:bg-surface-muted"
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="min-w-44 flex-1 font-mono text-xs">{model.name}</span>
-        {languages && (
-          <span className="text-xs text-secondary" title={languages.all}>
-            {t(...languages.short)}
-          </span>
-        )}
-        {model.license && <span className="text-xs text-secondary">{model.license}</span>}
-        {model.known && (
-          <span
-            role="img"
-            aria-label={`Speed ${model.speed} of 5, accuracy ${model.accuracy} of 5`}
-            className="text-xs whitespace-nowrap text-secondary"
-          >
-            speed {meter(model.speed)} accuracy {meter(model.accuracy)}
-          </span>
-        )}
-        {size && <span className="w-16 text-right text-xs text-secondary tabular-nums">{size}</span>}
-        {row.status && (
-          <span data-model-state={model.state} className="text-xs font-medium whitespace-nowrap">
-            {t(row.status)}
-          </span>
-        )}
-        {row.actions.map((action) => (
-          <Button
-            key={action}
-            size="sm"
-            variant={action === "use" || action === "download" || action === "resume" ? "secondary" : "ghost"}
-            aria-label={`${actionLabel(action, confirming)} ${model.name}`}
-            onClick={() => onAction(action)}
-          >
-            {actionLabel(action, confirming)}
-          </Button>
-        ))}
-      </div>
-      {model.problem && (
-        <p role="alert" className="text-xs break-words text-danger">
-          {model.problem}
-        </p>
-      )}
-    </li>
-  );
-}
 
 function Cleanup({ apple }: { apple: boolean }) {
   const generators = useTextGenerators().data;
@@ -585,9 +455,9 @@ export function VoiceSettingsView({
           {rows.length === 0 && <p className="text-sm text-secondary">No matching models.</p>}
         </div>
       </section>
-      <section aria-label="Read aloud" className="flex flex-col gap-3">
+      <section id="read-aloud" aria-label="Read aloud" className="flex flex-col gap-3">
         <h2 className={heading}>Read aloud</h2>
-        <SystemVoice selected={prefs.readAloudVoice} />
+        <ReadAloudVoice prefs={prefs} />
         <Choose
           label="Speed"
           choices={SPEED_CHOICES}
