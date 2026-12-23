@@ -330,8 +330,6 @@ mod folder {
         let mut brief = Command::new(if cfg!(windows) { "whoami" } else { "true" }).stdout(std::process::Stdio::null()).spawn().unwrap();
         let scheduled = install::restart_after_exit(brief.id(), app, exe, pending);
         brief.wait().unwrap();
-        // Its open handle keeps Windows from giving the number to another test's process, which the restart would wait for.
-        std::mem::forget(brief);
         scheduled
     }
 

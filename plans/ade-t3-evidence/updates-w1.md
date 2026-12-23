@@ -27,6 +27,8 @@ Test: `updates.e2e.ts` w spakowanej aplikacji (`ADE_E2E_PORT=46400 bunx playwrig
 
 Wynik: częściowo potwierdzone. updates.e2e.ts 16/16, environments.e2e.ts 7/7, provider-maintenance.e2e.ts 1/1, ade-tauri 1630/1630, vitest 2932 zaliczone i 2 pominięte. Brakuje przebiegu z prawdziwym podpisem Developer ID i przebiegu na Windows.
 
+Restart na Windows, 2026-12-23: test `updates::tests::folder::a_signed_release_replaces_the_folder_and_the_restart_starts_it` nie przeszedł na windows-latest i pokazał błąd programu, obecny też na `main`. Skrypt restartu startował z flagą `DETACHED_PROCESS`, a Windows PowerShell bez konsoli kończy się wtedy kodem 0 i niczego nie wykonuje: stara wersja zostawała, a Agent się nie uruchamiał. Sprawdzone tym samym skryptem na windows-latest (przebieg 51356255150): z `DETACHED_PROCESS` 0 podmian w 6 uruchomieniach, z `CREATE_NO_WINDOW` albo bez flag podmiana po około 3 s w 4 z 4. Program używa teraz `CREATE_NO_WINDOW`. Wersje na Windows z tym błędem nie zaktualizują się same do wersji z poprawką.
+
 Kroki i wynik testu `Update everything shows each computer…`:
 
 1. Ustawienia → About → `Update everything…`. Okno pokazuje „Checking for updates…” i po kolei pyta o klucze hostów `alpha` i `beta`.
