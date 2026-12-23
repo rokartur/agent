@@ -414,7 +414,8 @@ test("WIN-68 rechecks the branch, missing folder and setup when starting a sessi
   git("-C", cwd, "switch", "-qc", "changed");
   await action.click();
   await expect(page.getByRole("alert").filter({ hasText: "branch or workspace changed" })).toBeVisible();
-  renameSync(cwd, cwd + "-gone");
+  // The app's git commands run in the folder, for up to 100 ms after the click. Windows renames no folder a program runs in.
+  await expect(() => renameSync(cwd, cwd + "-gone")).toPass({ timeout: 5000 });
   await expect(invoke(page, "start_session_on_branch", { source: "a", branch: "changed" })).rejects.toThrow(
     /missing|changed/,
   );

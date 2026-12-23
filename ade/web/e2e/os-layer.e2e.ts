@@ -1,7 +1,7 @@
 // What ADE takes from the OS below its window: the end of an agent's whole process tree and the sockets of a long home.
 // The accent color is in app.e2e.ts.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
 
@@ -76,6 +76,7 @@ test("OPS-17: the sockets of a home with a long path still take a status", async
     const folder = readdirSync(join(home, "tmp")).find((name) => name.startsWith("agent-app-"));
     expect(readdirSync(join(home, "tmp", folder!)).some((name) => name.endsWith(".sock"))).toBe(true);
   }
-  expect(existsSync(join(home, ".agents", "app", "ade.sock"))).toBe(true);
+  // Listed, not looked up: on Windows Node cannot stat a socket file.
+  expect(readdirSync(join(home, ".agents", "app"))).toContain("ade.sock");
   await app.quit();
 });
