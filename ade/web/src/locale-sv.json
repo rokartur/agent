@@ -469,5 +469,11 @@
   "{version} is available": "{version} är tillgänglig",
   "Update agent…": "Uppdatera agent…",
   "This computer": "Den här datorn",
-  "Close": "Stäng"
+  "Close": "Stäng",
+  "Other computers": "Andra datorer",
+  "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.": "Leverantörernas CLI:er är globala npm-installationer. Deras paket kan köra installationsskript med ditt kontos behörigheter.",
+  "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Där Agent CLI uppdateras startar dess lyssnare om: terminaler och fönster som är anslutna via den återansluter en gång. Sessioner fortsätter att köras.",
+  "What this does": "Vad detta gör",
+  "Updates are available": "Uppdateringar finns",
+  "For the CLIs here or agent on another computer.": "För CLI:erna här eller agent på en annan dator."
 }

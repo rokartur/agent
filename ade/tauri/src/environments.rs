@@ -688,8 +688,8 @@ fn read(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resul
         ));
     }
     let fact = |name: &str| found.get(name).cloned().unwrap_or_default();
-    let latest = ssh::offered(&fact("update"));
-    let facts = Facts { os: fact("os"), arch: fact("arch"), agent: fact("agent"), latest, service: fact("service"), tailscale: fact("tailscale"), checked: store::now_ms() };
+    let (latest, update_problem) = (ssh::offered(&fact("update")), ssh::refused(&fact("update")));
+    let facts = Facts { os: fact("os"), arch: fact("arch"), agent: fact("agent"), latest, update_problem, service: fact("service"), tailscale: fact("tailscale"), checked: store::now_ms() };
     let _edit = DEVICE_EDIT.lock().unwrap();
     let mut device = Device::load(root)?;
     device.host(id).facts = Some(facts.clone());
@@ -704,7 +704,8 @@ fn read(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resul
     } else {
         format!("Tailscale name {}", facts.tailscale)
     };
-    let newer = facts.latest.as_deref().filter(|latest| !latest.is_empty()).map(|latest| format!(" ({latest} is available)")).unwrap_or_default();
+    let newer = facts.latest.as_deref().filter(|latest| !latest.is_empty()).map(|latest| format!(" ({latest} is available)"));
+    let newer = newer.or_else(|| facts.update_problem.as_ref().map(|problem| format!(" (it cannot update itself now: {})", problem.trim_end_matches('.')))).unwrap_or_default();
     Ok((format!("{} {}; {agent}{newer}; {listener}; {name}.", facts.os, facts.arch), facts))
 }
 

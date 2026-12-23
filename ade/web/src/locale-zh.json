@@ -469,5 +469,11 @@
   "{version} is available": "{version} 可用",
   "Update agent…": "更新 agent…",
   "This computer": "此计算机",
-  "Close": "关闭"
+  "Close": "关闭",
+  "Other computers": "其他电脑",
+  "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.": "提供商 CLI 是 npm 全局安装。其软件包可能会以你账户的权限运行安装脚本。",
+  "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "更新 Agent CLI 的电脑会重启其监听服务：通过它连接的终端和窗口会重新连接一次。会话继续运行。",
+  "What this does": "这会做什么",
+  "Updates are available": "有可用更新",
+  "For the CLIs here or agent on another computer.": "适用于此处的 CLI 或其他电脑上的 agent。"
 }

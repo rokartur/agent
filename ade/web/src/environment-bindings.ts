@@ -99,6 +99,8 @@ export type Facts_Deserialize = {
   agent?: string;
   /**  The version `agent update` would install there: empty when agent has the newest, None when it could not say. */
   latest?: string | null;
+  /**  Why agent there named no version: a build from source, or GitHub refused it. None when it answered. */
+  update_problem?: string | null;
   /**  `agent service status` there, its first line. */
   service?: string;
   /**  The host's Tailscale machine name, empty when Tailscale is not running there. */
@@ -115,6 +117,8 @@ export type Facts_Serialize = {
   agent: string;
   /**  The version `agent update` would install there: empty when agent has the newest, None when it could not say. */
   latest: string | null;
+  /**  Why agent there named no version: a build from source, or GitHub refused it. None when it answered. */
+  update_problem: string | null;
   /**  `agent service status` there, its first line. */
   service: string;
   /**  The host's Tailscale machine name, empty when Tailscale is not running there. */

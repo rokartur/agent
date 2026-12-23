@@ -469,5 +469,11 @@
   "{version} is available": "{version} が利用可能です",
   "Update agent…": "agent を更新…",
   "This computer": "このコンピューター",
-  "Close": "閉じる"
+  "Close": "閉じる",
+  "Other computers": "他のコンピューター",
+  "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.": "プロバイダー CLI は npm のグローバルインストールです。パッケージがあなたのアカウントの権限でインストールスクリプトを実行することがあります。",
+  "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Agent CLI を更新したコンピューターではリスナーが再起動し、接続中のターミナルとウィンドウは一度だけ再接続します。セッションは動き続けます。",
+  "What this does": "実行される内容",
+  "Updates are available": "アップデートがあります",
+  "For the CLIs here or agent on another computer.": "このコンピューターの CLI、または別のコンピューターの agent のアップデートです。"
 }

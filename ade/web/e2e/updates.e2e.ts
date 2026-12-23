@@ -38,7 +38,7 @@ import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
-import { confirmPlan, finishJob, manage, openEnvironments, row, SSHD } from "./environment-machines";
+import { confirmPlan, finishJob, manage, openEnvironments, PASSPHRASE, row, SSHD } from "./environment-machines";
 import { cliReleases, installedCli, nextCli, startHosts, stopHosts } from "./update-hosts";
 
 type State = {
@@ -616,6 +616,9 @@ test.describe("with other computers", () => {
     await expect(part("This computer", "This app")).toContainText(`${current} → ${next} · restarts last`);
     await expect(part("alpha", "Agent CLI")).toContainText(`${old} → ${newest}`);
     await expect(part("beta", "Agent CLI")).toContainText(`${old} → ${newest}`);
+    const does = dialog.getByRole("list", { name: "What this does" });
+    await expect(does).toContainText("may run installation scripts with your account’s permissions");
+    await expect(does).toContainText("its listener restarts");
 
     // Closed here, it has changed nothing anywhere.
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -655,8 +658,147 @@ test.describe("with other computers", () => {
     await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
     await closeSettings(app.page);
     await expect(app.page.getByTestId("update-pill")).toHaveText("Restart");
+    // The app downloads on its own, so its restart is where the sidebar usually offers the rest.
+    await app.page.getByTestId("update-pill").click();
+    await app.page.getByRole("button", { name: "Update everything…" }).click();
+    await expect(app.page.getByRole("region", { name: "Agent update" }), "it leaves no popover under it").toHaveCount(
+      0,
+    );
+    await expect(dialog).toContainText("Update 1 computer?", { timeout: 60_000 });
+    await expect(part("This computer", "This app")).toBeVisible();
     await app.quit();
     for (const name of leftovers()) rmSync(join(dirname(copy.app), name), { recursive: true, force: true });
+  });
+
+  test("Update everything starts nothing once closed, returns for a question while hidden, and is offered in the sidebar", async ({
+    launch,
+  }) => {
+    const releases = await cliReleases();
+    // beta's agent cannot say what is newer: its server refuses to list the releases.
+    releases.refused.add("beta");
+    const { here, hosts } = await startHosts(["alpha", "beta"], releases, PASSPHRASE);
+    const [alpha, beta] = hosts as [(typeof hosts)[0], (typeof hosts)[0]];
+    const [old, newest] = [installedCli(alpha), nextCli()];
+    const feed = folder("no-app-release");
+    writeFileSync(join(feed, "releases.json"), "[]");
+    const app = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "", ADE_UPDATE_FEED_DIR: feed });
+    for (const target of ["alpha", "beta"])
+      await invoke(app.page, "environment_add_route", { route: { kind: "ssh", target }, label: target });
+    const dialog = app.page.getByRole("dialog");
+    const trust = dialog.getByRole("button", { name: "Trust this host" });
+    const secret = dialog.locator('input[type="password"]');
+    /** Trusts and unlocks what `ssh` asks about until the dialog says `title`. */
+    const answerUntil = async (title: string) => {
+      const ended = dialog.getByText(title);
+      for (let step = 0; step < 12; step++) {
+        await expect(ended.or(trust).or(secret).first()).toBeVisible({ timeout: 60_000 });
+        if (await ended.isVisible()) return;
+        const asked = await dialog.getByLabel("Question from ssh").elementHandle();
+        if (await trust.isVisible()) await trust.click();
+        else {
+          await secret.fill(PASSPHRASE);
+          await dialog.getByRole("button", { name: "Send", exact: true }).click();
+        }
+        // An answered question leaves the page; the next one, of either host, is a new element.
+        await expect.poll(() => asked?.evaluate((element) => element.isConnected)).toBe(false);
+      }
+      await expect(ended).toBeVisible();
+    };
+
+    // Closed while Tailscale is still asked, it connects to no computer afterwards.
+    const hold = join(here.state, "tailscale.hold");
+    writeFileSync(hold, "");
+    const about = await openAbout(app.page);
+    await about.getByRole("button", { name: "Update everything…" }).click();
+    await expect(dialog).toContainText("Checking for updates…");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    rmSync(hold);
+    const checked = async () => ((await invoke(app.page, "environments_view")) as { checked: number | null }).checked;
+    await expect.poll(checked, { timeout: 30_000 }).not.toBeNull();
+    await app.page.waitForTimeout(1000);
+    expect(await invoke(app.page, "environment_jobs")).toEqual([]);
+
+    // Closed on a question, its checks end, and the next one is not in their way.
+    await about.getByRole("button", { name: "Update everything…" }).click();
+    await expect(trust).toBeVisible({ timeout: 30_000 });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await about.getByRole("button", { name: "Update everything…" }).click();
+    await answerUntil("Update 2 computers?");
+    expect((await dialog.locator("details li").allTextContents()).join("\n")).toMatch(
+      /^beta: Cannot check for updates: GitHub answered 403\.$/,
+    );
+    await expect(dialog.getByRole("list", { name: "What this does" })).not.toContainText("npm");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // This app has no update, and the sidebar still offers what the check found elsewhere.
+    await closeSettings(app.page);
+    const pill = app.page.getByTestId("update-pill");
+    await expect(pill).toHaveText("Update");
+    await pill.click();
+    await expect(app.page.getByRole("region", { name: "Agent update" })).toContainText("Updates are available");
+    await app.page.getByRole("button", { name: "Update everything…" }).click();
+    await expect(app.page.getByRole("region", { name: "Agent update" }), "it leaves no popover under it").toHaveCount(
+      0,
+    );
+    await answerUntil("Update 2 computers?");
+
+    releases.held.add("alpha");
+    await dialog.getByRole("button", { name: "Update", exact: true }).click();
+    // ssh waits for this answer without a limit, so the window cannot be put away under it.
+    await expect(dialog).toContainText("Question from alpha", { timeout: 30_000 });
+    await expect(dialog.getByRole("button", { name: "Hide" })).toBeDisabled();
+    await app.page.keyboard.press("Escape");
+    await expect(secret).toBeVisible();
+    await secret.fill(PASSPHRASE);
+    await dialog.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(secret).toBeHidden();
+    await dialog.getByRole("button", { name: "Hide" }).click();
+    await expect(dialog).toHaveCount(0);
+    // The second connection, which reads what the update left, asks again.
+    releases.held.delete("alpha");
+    await expect(secret).toBeVisible({ timeout: 60_000 });
+    await answerUntil("2 of 2 updated");
+    expect([here, alpha, beta].map(installedCli)).toEqual([newest, newest, old]);
+    await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+    await expect(pill, "nothing is left to offer").toHaveCount(0);
+    await app.quit();
+  });
+
+  test("Update CLI leaves large sessions here for a terminal, and computers that cannot be listed are named", async ({
+    launch,
+  }) => {
+    const releases = await cliReleases();
+    const { here } = await startHosts([], releases);
+    const [old, newest] = [installedCli(here), nextCli()];
+    largeSessions(here.home);
+    const feed = folder("no-app-release-large");
+    writeFileSync(join(feed, "releases.json"), "[]");
+    const app = await launch(here.home, { PATH: here.path, ADE_UPDATE_FEED_DIR: feed });
+    const command = `agent update ${newest} --yes`;
+    const about = await openAbout(app.page);
+    await about.getByRole("button", { name: "Update CLI" }).click();
+    await expect(about.getByTestId("cli-update-status")).toContainText("takes too long for an update nobody watches", {
+      timeout: 60_000,
+    });
+    await expect(about.getByText(command, { exact: true })).toBeVisible();
+    await about.getByRole("button", { name: "Copy command" }).click();
+    expect(await app.page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+    expect(installedCli(here)).toBe(old);
+
+    writeFileSync(join(here.home, ".agents", "app", "environments.json"), "{broken");
+    await about.getByRole("button", { name: "Update everything…" }).click();
+    const dialog = app.page.getByRole("dialog");
+    await expect(dialog).toContainText("Update 1 computer?", { timeout: 60_000 });
+    expect((await dialog.locator("details li").allTextContents()).join("\n")).toMatch(
+      /^Other computers: .*environments\.json is broken/,
+    );
+    await dialog.getByRole("button", { name: "Update", exact: true }).click();
+    await expect(dialog).toContainText("0 of 1 updated", { timeout: 60_000 });
+    await expect(dialog.getByText(command, { exact: true })).toBeVisible({ timeout: 60_000 });
+    expect(installedCli(here)).toBe(old);
+    await app.quit();
   });
 
   test("Update agent brings another computer to the new release, and leaves large sessions for a terminal there", async ({
@@ -666,12 +808,7 @@ test.describe("with other computers", () => {
     const { here, hosts } = await startHosts(["alpha"], releases);
     const alpha = hosts[0]!;
     const [old, newest] = [installedCli(alpha), nextCli()];
-    // Sessions of 32 GiB and a byte in a format the new release has to convert. The file is sparse.
-    const sessions = join(alpha.home, ".agents", "sessions");
-    mkdirSync(sessions, { recursive: true });
-    writeFileSync(join(sessions, "large.jsonl"), "");
-    truncateSync(join(sessions, "large.jsonl"), 32 * 2 ** 30 + 1);
-    writeFileSync(join(alpha.home, ".agents", "store-format"), "0");
+    largeSessions(alpha.home);
 
     const app = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "" });
     await invoke(app.page, "environment_add_route", { route: { kind: "ssh", target: "alpha" }, label: "alpha" });
@@ -689,7 +826,7 @@ test.describe("with other computers", () => {
     await manage(app.page, "alpha", "Update agent…");
     expect((await confirmPlan(app.page, title)).join("\n")).toContain("never installs an older one");
     const job = app.page.getByRole("dialog", { name: title });
-    await expect(job.getByRole("alert")).toContainText("run in a terminal there", { timeout: 60_000 });
+    await expect(job.getByRole("alert")).toContainText("then run in a terminal", { timeout: 60_000 });
     await expect(job.getByText(`agent update ${newest} --yes`, { exact: true })).toBeVisible();
     await job.getByRole("button", { name: "Copy command" }).click();
     await expect(job.getByRole("button", { name: "Copied" })).toBeVisible();
@@ -720,6 +857,16 @@ test.describe("with other computers", () => {
     await app.quit();
   });
 });
+
+/** Sessions of 32 GiB and a byte, marked as a format older than the first, so the new release says it has to convert
+ * them. No release wrote that mark and none converts yet; the file is sparse. */
+function largeSessions(home: string) {
+  const sessions = join(home, ".agents", "sessions");
+  mkdirSync(sessions, { recursive: true });
+  writeFileSync(join(sessions, "large.jsonl"), "");
+  truncateSync(join(sessions, "large.jsonl"), 32 * 2 ** 30 + 1);
+  writeFileSync(join(home, ".agents", "store-format"), "0");
+}
 
 /** A private copy of the installation `exe` runs from, in `dir`. macOS clones the bundle. Windows links every file (a
  * copy across volumes). Linux links every entry but the binary, which Agent finds its installation by

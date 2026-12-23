@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
-import type { HostView } from "./environment-ipc";
+import type { EnvironmentsView, HostView } from "./environment-ipc";
 import type { UpdateState } from "./update-ipc";
 import { interpolate } from "./internationalization";
 import {
+  effects,
   isAsked,
+  isOutOfReach,
+  knownElsewhere,
   offlineCommand,
   planEverything,
   runEverything,
@@ -23,13 +26,14 @@ const app = (change: Partial<UpdateState> = {}) =>
     message: null,
     ...change,
   }) as UpdateState;
-const host = (id: string, agent: string, latest: string | null) =>
-  ({ id, label: id, facts: { agent, latest } }) as unknown as HostView;
+const host = (id: string, agent: string, latest: string | null, update_problem: string | null = null) =>
+  ({ id, label: id, facts: { agent, latest, update_problem, checked: 1000 } }) as unknown as HostView;
 const nothing: Findings = {
   app: app(),
   cli: { current: "0.1.1", latest: "", message: null },
   providers: [],
   hosts: [],
+  notices: [],
 };
 const plan = (change: Partial<Findings>) => planEverything({ ...nothing, ...change }, interpolate);
 const rows = (made: EverythingPlan) =>
@@ -85,6 +89,33 @@ describe("the plan", () => {
   });
 });
 
+test("a computer whose agent said why it has no update is left out with its words", () => {
+  const made = plan({
+    hosts: [{ host: host("studio", "agent 0.1.1", null, "Only release builds update themselves."), problem: null }],
+  });
+  expect(made).toEqual({
+    machines: [],
+    skipped: [{ label: "studio", reason: "Only release builds update themselves." }],
+  });
+});
+
+test("computers that could not be listed are said to be left out", () => {
+  const reason = "environments.json is broken. Labels, routes and weights were not loaded.";
+  expect(plan({ notices: [reason] })).toEqual({ machines: [], skipped: [{ label: "Other computers", reason }] });
+});
+
+test("what Update does beyond the versions is said before it is chosen, and only where it applies", () => {
+  const said = (change: Partial<Findings>) => effects(plan(change), interpolate).join("\n");
+  expect(said({ app: app({ status: "available", available_version: "0.2.0" }) })).toBe("");
+  const providers = [{ id: "codex", package: "@openai/codex", current: "1.0.0", latest: "1.1.0" }];
+  expect(said({ providers })).toContain("installation scripts with your account’s permissions");
+  expect(said({ providers })).not.toContain("listener");
+  expect(said({ hosts: [{ host: host("studio", "agent 0.1.1", "0.2.0"), problem: null }] })).toContain(
+    "its listener restarts",
+  );
+  expect(said({ cli: { current: "0.1.1", latest: "0.2.0", message: null } })).toContain("its listener restarts");
+});
+
 test("a computer listed twice is updated once, by the entry that answered", () => {
   const studio = host("studio", "agent 0.1.1", "0.2.0");
   const made = plan({
@@ -106,6 +137,37 @@ test("a computer Tailscale merely lists is not asked", () => {
   expect(found({ discovered: false })).toBe(true);
   expect(found({ route: { kind: "ssh", target: "box" } })).toBe(true);
   expect(found({ listener: { kind: "up", sessions: 0, busy: 0 } })).toBe(true);
+});
+
+test("a computer off the tailnet is still reached by its own route", () => {
+  const found = (change: Partial<HostView>) =>
+    isOutOfReach({ kind: "tailnet", online: false, route: null, ...change } as HostView);
+  expect(found({})).toBe(true);
+  expect(found({ online: true })).toBe(false);
+  expect(found({ route: { kind: "ssh", target: "box" } })).toBe(false);
+  expect(found({ kind: "ssh" })).toBe(false);
+});
+
+test("the sidebar knows of updates elsewhere from answers of the last day", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const view = (...hosts: HostView[]) => ({ hosts }) as EnvironmentsView;
+  const studio = host("studio", "agent 0.1.1", "0.2.0");
+  expect(knownElsewhere(undefined, undefined, 0)).toBe(false);
+  expect(knownElsewhere(view(studio), undefined, 1000 + day - 1)).toBe(true);
+  expect(knownElsewhere(view(studio), undefined, 1000 + day), "that computer may have updated itself").toBe(false);
+  expect(knownElsewhere(view(host("a", "agent 0.1.1", ""), host("b", "agent 0.1.1", null)), [], 1000)).toBe(false);
+  const codex = { id: "codex", package: "@openai/codex", current: "1.0.0", latest: "1.1.0" };
+  expect(knownElsewhere(undefined, [codex], 0)).toBe(true);
+  expect(
+    knownElsewhere(
+      undefined,
+      [
+        { ...codex, updated: true },
+        { ...codex, error: "no npm" },
+      ],
+      0,
+    ),
+  ).toBe(false);
 });
 
 describe("the run", () => {
@@ -174,7 +236,12 @@ describe("the run", () => {
 
 test("the command for a terminal on that computer is taken from the refusal of agent update", () => {
   const refusal =
-    "The update failed: error: The saved sessions here take 32 GiB, and agent v0.2.0 converts them, which can outlast this connection. Nothing was stopped or changed. Close the sessions on that computer, then run in a terminal there: agent update 0.2.0 --yes. That computer has agent 0.1.1.";
+    "The update failed: error: The saved sessions here take 32 GiB, and agent v0.2.0 converts them, which takes too long for an update nobody watches. Nothing was stopped or changed. On the computer that holds them, close the sessions, then run in a terminal: agent update 0.2.0 --yes. That computer has agent 0.1.1.";
   expect(offlineCommand(refusal)).toBe("agent update 0.2.0 --yes");
+  expect(
+    offlineCommand(
+      "agent update exited with 1: error: close the sessions, then run in a terminal: agent update 0.2.0 --yes. The installed CLI stays as it was; fix the cause and try again.",
+    ),
+  ).toBe("agent update 0.2.0 --yes");
   expect(offlineCommand("The update failed: error: no space")).toBeNull();
 });

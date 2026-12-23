@@ -469,5 +469,11 @@
   "{version} is available": "{version} ist verfügbar",
   "Update agent…": "agent aktualisieren…",
   "This computer": "Dieser Computer",
-  "Close": "Schließen"
+  "Close": "Schließen",
+  "Other computers": "Andere Computer",
+  "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.": "Anbieter-CLIs sind globale npm-Installationen. Ihre Pakete können Installationsskripte mit den Rechten deines Kontos ausführen.",
+  "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Wo die Agent-CLI aktualisiert wird, startet ihr Listener neu: Damit verbundene Terminals und Fenster verbinden sich einmal neu. Sitzungen laufen weiter.",
+  "What this does": "Was dabei passiert",
+  "Updates are available": "Updates sind verfügbar",
+  "For the CLIs here or agent on another computer.": "Für die CLIs hier oder agent auf einem anderen Computer."
 }

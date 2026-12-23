@@ -81,6 +81,7 @@ describe("host status", () => {
       arch: "x86_64",
       agent: "",
       latest: null,
+      update_problem: null,
       service: "",
       tailscale: "",
       name: "",

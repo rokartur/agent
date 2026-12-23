@@ -18,6 +18,7 @@ import {
   type CliUpdate,
   type UpdateState,
 } from "./update-ipc";
+import { OfflineCommand } from "./environment-job";
 import { useTranslation } from "./internationalization";
 import { openUpdateEverything } from "./update-everything-dialog";
 import { CHANNELS, channelLabel, cliLine, statusLine, switchNotice } from "./update-model";
@@ -167,6 +168,7 @@ export function UpdateSettingsFace({
             {cliView.running ? "Stop" : "Update CLI"}
           </Button>
         </div>
+        {!cliView.running && <OfflineCommand message={cliView.text} />}
         {cli && cli.output.length > 0 && (
           <pre
             aria-label="agent update output"

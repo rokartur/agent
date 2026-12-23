@@ -2,7 +2,7 @@
 // and the order the updates run in, apart from React and Rust so it can be tested alone. A computer's updates run one
 // after another, its provider CLIs first; computers run side by side, and a failure on one stops no other. This app's
 // download runs beside them, and its restart waits for all of them: the restart ends the page that shows the rest.
-import type { HostView } from "./environment-ipc";
+import type { EnvironmentsView, HostView } from "./environment-ipc";
 import type { CliCheck, UpdateState } from "./update-ipc";
 
 export type Kind = "app" | "cli" | "provider" | "agent";
@@ -51,6 +51,8 @@ export interface Findings {
   providers: ProviderRelease[] | string;
   /** Null for a computer that answered over its route, else why it was not asked or did not answer. */
   hosts: { host: HostView; problem: string | null }[];
+  /** Why computers may be missing from `hosts`. */
+  notices: string[];
 }
 
 type Translate = (source: string, values?: Record<string, string | number>) => string;
@@ -67,6 +69,21 @@ const appOffers = (state: UpdateState) =>
 /** Whether to ask `host`: one Tailscale merely lists, with no route to it and no agent that answers, is not the user's to
  * update yet. */
 export const isAsked = (host: HostView) => !host.discovered || host.route !== null || host.listener.kind === "up";
+
+/** Whether nothing leads to `host` now: a route of its own reaches it without Tailscale. */
+export const isOutOfReach = (host: HostView) => host.kind === "tailnet" && !host.online && host.route === null;
+
+/** An answer older than this says nothing: a computer in use looks for a newer release itself once a day. */
+const ANSWER_LASTS = 24 * 60 * 60 * 1000;
+
+/** Whether an answer already here, of a computer or of a provider check, names an update. Asks nothing. */
+export const knownElsewhere = (
+  view: EnvironmentsView | undefined,
+  providers: readonly ProviderRelease[] | undefined,
+  now: number,
+) =>
+  !!providers?.some((row) => row.latest && !row.updated && !row.error) ||
+  !!view?.hosts.some(({ facts }) => facts?.agent && facts.latest && now - facts.checked < ANSWER_LASTS);
 
 export function planEverything(found: Findings, t: Translate): EverythingPlan {
   const skipped: Skipped[] = [];
@@ -94,6 +111,8 @@ export function planEverything(found: Findings, t: Translate): EverythingPlan {
       skipped.push({ label: t("This app"), reason: found.app.message });
   }
 
+  for (const reason of found.notices) skipped.push({ label: t("Other computers"), reason });
+
   const machines: Machine[] = local.length ? [{ id: LOCAL_MACHINE, label: t("This computer"), items: local }] : [];
   // A check can learn that two entries are one computer. It counts once, by the entry that answered.
   const answered = new Set(found.hosts.filter((each) => !each.problem).map((each) => each.host.id));
@@ -104,6 +123,7 @@ export function planEverything(found: Findings, t: Translate): EverythingPlan {
     const facts = host.facts;
     if (problem) skipped.push({ label: host.label, reason: problem });
     else if (!facts?.agent) skipped.push({ label: host.label, reason: t("Agent is not installed there.") });
+    else if (facts.update_problem) skipped.push({ label: host.label, reason: facts.update_problem });
     else if (facts.latest !== "")
       machines.push({
         id: host.id,
@@ -121,6 +141,25 @@ export function planEverything(found: Findings, t: Translate): EverythingPlan {
       });
   }
   return { machines, skipped };
+}
+
+/** What Update does beyond the versions the plan lists, for the user to know before choosing it. */
+export function effects(plan: EverythingPlan, t: Translate): string[] {
+  const kinds = new Set(plan.machines.flatMap((machine) => machine.items).map((item) => item.kind));
+  const said: string[] = [];
+  if (kinds.has("provider"))
+    said.push(
+      t(
+        "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.",
+      ),
+    );
+  if (kinds.has("cli") || kinds.has("agent"))
+    said.push(
+      t(
+        "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.",
+      ),
+    );
+  return said;
 }
 
 export type Progress = { status: "waiting" | "running" | "done" | "failed"; detail: string };
@@ -170,7 +209,7 @@ export function tally(plan: EverythingPlan, progress: Readonly<Record<string, Pr
   };
 }
 
-/** The command a refusal names for a terminal on the other computer: `agent update` there words it this way. */
+/** The command a refusal names for a terminal on the computer with the sessions, in the words of `agent update`. */
 export function offlineCommand(message: string): string | null {
-  return /run in a terminal there: (agent update \S+ --yes)/.exec(message)?.[1] ?? null;
+  return /run in a terminal: (agent update \S+ --yes)/.exec(message)?.[1] ?? null;
 }

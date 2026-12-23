@@ -225,8 +225,9 @@ pub fn check_script() -> String {
   if [ -x "$bin" ]; then
     say agent "$("$bin" --version 2>/dev/null | head -n 1)"
     # A release without --check would take it as an unknown word, so its help is read first.
+    # Its answer and its reason for having none are both the last line.
     if "$bin" --help 2>/dev/null | grep -q -e "--check only says"; then
-      say update "$("$bin" update --check 2>/dev/null | head -n 1)"
+      say update "$("$bin" update --check 2>&1 | grep . | tail -n 1)"
     fi
     say service "$("$bin" service status 2>&1 | head -n 1)"
   else
@@ -303,6 +304,12 @@ pub fn offered(answer: &str) -> Option<String> {
         return Some(String::new());
     }
     answer.strip_prefix("agent v")?.split_once(" is available.").map(|(version, _)| version.to_string())
+}
+
+/// Why `answer` names no version, as `agent update --check` said it: None when it does, or when nothing was said.
+pub fn refused(answer: &str) -> Option<String> {
+    let reason = answer.trim().trim_start_matches("error: ");
+    (!reason.is_empty() && offered(answer).is_none()).then(|| ade_core::log::redact(reason))
 }
 
 /// `agent service <verb>` on the host, for `restart` and `uninstall`.
@@ -432,6 +439,31 @@ mod tests {
         assert_eq!(offered("agent v0.1.159 is up to date."), Some(String::new()));
         assert_eq!(offered("error: Only release builds update themselves."), None);
         assert_eq!(offered(""), None);
+        assert_eq!(refused("error: Only release builds update themselves."), Some("Only release builds update themselves.".into()));
+        for answered in ["", "agent v0.1.159 is up to date.", "agent v0.1.160 is available. Install it with agent update."] {
+            assert_eq!(refused(answered), None, "{answered}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_reports_the_answer_of_agent_or_why_it_has_none() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let found = |help: &str, update: &str| {
+            let agent = bin.join("agent");
+            std::fs::write(&agent, format!("#!/bin/sh\ncase \"$1\" in --help) echo '{help}';; --version) echo 'agent 0.0.1';; update) {update};; *) echo 'Not installed.';; esac\n")).unwrap();
+            std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("/bin/sh").args(["-c", &check_script()]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", home.path()).env("SHELL", "/bin/sh").output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            facts(&String::from_utf8(out.stdout).unwrap())
+        };
+        let help = "  --check only says whether there is a newer one";
+        assert_eq!(found(help, "echo Checking >&2; echo 'agent v0.0.1 is up to date.'")["update"], "agent v0.0.1 is up to date.");
+        assert_eq!(found(help, "echo 'error: Cannot check for updates: GitHub answered 403.' >&2; exit 1")["update"], "error: Cannot check for updates: GitHub answered 403.");
+        // A release from before --check is not asked: it would install.
+        assert!(!found("  update  Install the newest release", "echo installed").contains_key("update"));
     }
 
     #[cfg(unix)]

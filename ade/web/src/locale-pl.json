@@ -1230,5 +1230,11 @@
   "This app, the Agent CLI, provider CLIs and agent on your other computers.": "Ta aplikacja, Agent CLI, CLI dostawców i agent na innych komputerach.",
   "Update everything…": "Aktualizuj wszystko…",
   "{version} is available": "Dostępna jest wersja {version}",
-  "Update agent…": "Aktualizuj agenta…"
+  "Update agent…": "Aktualizuj agenta…",
+  "Other computers": "Inne komputery",
+  "Provider CLIs are global npm installs. Their packages may run installation scripts with your account’s permissions.": "CLI dostawców to globalne instalacje npm. Ich pakiety mogą uruchamiać skrypty instalacyjne z uprawnieniami Twojego konta.",
+  "Where the Agent CLI is updated, its listener restarts: terminals and windows attached through it reconnect once. Sessions keep running.": "Tam, gdzie aktualizuje się Agent CLI, uruchomi się ponownie jego usługa nasłuchu: podłączone przez nią terminale i okna połączą się raz ponownie. Sesje działają dalej.",
+  "What this does": "Co się stanie",
+  "Updates are available": "Dostępne są aktualizacje",
+  "For the CLIs here or agent on another computer.": "Dla CLI na tym komputerze lub agenta na innym komputerze."
 }

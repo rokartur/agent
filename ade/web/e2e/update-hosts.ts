@@ -30,10 +30,11 @@ export const nextCli = () => versionOf(cli, { HOME: tmpdir() }).replace(/^\d+/, 
 export const installedCli = (computer: Machine) =>
   versionOf(join(computer.bin, "agent"), { HOME: computer.home, PATH: computer.path });
 
-export type CliReleases = { url: string; broken: Set<string> };
+/** Computers by name: `broken` get a SHA-256 that is not their download's, `refused` no answer about releases, and the
+ * downloads of the `held` wait until they leave it. */
+export type CliReleases = { url: string; broken: Set<string>; refused: Set<string>; held: Set<string> };
 
-/** Serves one newer release to each computer under a path of its own. A computer in `broken` gets a SHA-256 that is not
- * its download's. */
+/** Serves one newer release to each computer under a path of its own. */
 export async function cliReleases(): Promise<CliReleases> {
   const dir = mkdtempSync(join(tmpdir(), "ade-t3-cli-release-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -48,11 +49,13 @@ export async function cliReleases(): Promise<CliReleases> {
   if (process.platform === "darwin") execFileSync("codesign", ["--force", "--sign", "-", file]);
   const release = readFileSync(file);
   const digest = createHash("sha256").update(release).digest("hex");
-  const broken = new Set<string>();
-  const server: Server = createServer((request, response) => {
+  const [broken, refused, held] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  const server: Server = createServer(async (request, response) => {
     const [, name = "", ...rest] = (request.url ?? "").split("/");
     const path = rest.join("/");
-    if (path === "index.json")
+    while (path === `download/v${next}/${ASSET}` && held.has(name)) await new Promise((later) => setTimeout(later, 50));
+    if (path === "index.json" && refused.has(name)) response.writeHead(403).end();
+    else if (path === "index.json")
       response.end(JSON.stringify([{ tag_name: `v${next}`, draft: false, prerelease: false }]));
     else if (path === `download/v${next}/${ASSET}`) response.end(release);
     else if (path === `download/v${next}/SHA256SUMS`)
@@ -63,7 +66,7 @@ export async function cliReleases(): Promise<CliReleases> {
   cleanup.push(() => server.close());
   const address = server.address();
   if (typeof address !== "object" || !address) throw new Error("the release server has no port");
-  return { url: `http://127.0.0.1:${address.port}`, broken };
+  return { url: `http://127.0.0.1:${address.port}`, broken, refused, held };
 }
 
 /** Gives `computer` its own copy of the built CLI, asking `releases` as `name`. */
@@ -91,9 +94,13 @@ exec '${program}' "$@"
 
 export type Host = Machine & { reinstall: () => void; listener: () => number };
 
-/** This computer, and one per name that its `~/.ssh/config` reaches by that name with a key of the test's. The simulated
- * tailnet lists each as `<name>-tailnet`, which a check learns. */
-export async function startHosts(names: string[], releases: CliReleases): Promise<{ here: Machine; hosts: Host[] }> {
+/** This computer, and one per name that its `~/.ssh/config` reaches by that name with a key of the test's, which
+ * `passphrase` locks. The simulated tailnet lists each as `<name>-tailnet`, which a check learns. */
+export async function startHosts(
+  names: string[],
+  releases: CliReleases,
+  passphrase = "",
+): Promise<{ here: Machine; hosts: Host[] }> {
   const here = machine(
     newHome(),
     "laptop",
@@ -105,7 +112,7 @@ export async function startHosts(names: string[], releases: CliReleases): Promis
   const dotSsh = join(here.home, ".ssh");
   if (!existsSync(dotSsh)) mkdirSync(dotSsh, { mode: 0o700 });
   const key = join(dotSsh, "id_test");
-  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+  execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", passphrase, "-f", key]);
   const hosts: Host[] = [];
   let config = "";
   for (const name of names) {

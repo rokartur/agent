@@ -1,7 +1,8 @@
 // The "Update everything" window: it asks every part and computer first, shows what would change and what is left
 // out, and changes nothing before Update is chosen. Then each row shows how its update goes, a failed one can be tried
-// again, and this app restarts last after a countdown that Later stops. Hidden while it runs, it comes back when the
-// run ends. `openUpdateEverything` opens it from anywhere in the page.
+// again, and this app restarts last after a countdown that Later stops. Hidden while it runs, it comes back when `ssh`
+// asks something, which only this window can answer, and when the run ends. `openUpdateEverything` opens it from
+// anywhere in the page.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,9 @@ import type { OpenPrompt } from "./environment-model";
 import { useTranslation } from "./internationalization";
 import {
   APP_ITEM,
+  effects,
   isAsked,
+  isOutOfReach,
   planEverything,
   runEverything,
   tally,
@@ -114,26 +117,33 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
   const round = useRef(0);
   const restarting = useRef(false);
 
-  /** Runs `action` on `host`, asking here what `ssh` asks; resolves with its last words and rejects with why it failed. */
-  const onHost = useCallback(async (action: Action, host: string, said: (line: string) => void) => {
-    const job = await environmentRun((await environmentPlan(action)).ticket);
-    jobs.current.add(job);
-    try {
-      const end = await followJob(job, (state) => {
-        const line = state.lines.findLast((each) => each.text.trim())?.text;
-        if (line) said(line);
-        setAsked((known) => [
-          ...known.filter((each) => each.job !== job),
-          ...state.prompts.map((prompt) => ({ job, host, prompt })),
-        ]);
-      });
-      if (!end.ok) throw new Error(end.message);
-      return end.message;
-    } finally {
-      jobs.current.delete(job);
-      setAsked((known) => known.filter((each) => each.job !== job));
-    }
-  }, []);
+  /** Runs `action` on `host`, asking here what `ssh` asks; resolves with its last words and rejects with why it failed.
+   * A check that was closed meanwhile, as `dropped` says, starts no job and leaves none. */
+  const onHost = useCallback(
+    async (action: Action, host: string, said: (line: string) => void, dropped: () => boolean = () => false) => {
+      const { ticket } = await environmentPlan(action);
+      if (dropped()) throw new Error("Closed.");
+      const job = await environmentRun(ticket);
+      jobs.current.add(job);
+      if (dropped()) void environmentJobCancel(job).catch(() => {});
+      try {
+        const end = await followJob(job, (state) => {
+          const line = state.lines.findLast((each) => each.text.trim())?.text;
+          if (line) said(line);
+          setAsked((known) => [
+            ...known.filter((each) => each.job !== job),
+            ...state.prompts.map((prompt) => ({ job, host, prompt })),
+          ]);
+        });
+        if (!end.ok) throw new Error(end.message);
+        return end.message;
+      } finally {
+        jobs.current.delete(job);
+        setAsked((known) => known.filter((each) => each.job !== job));
+      }
+    },
+    [],
+  );
 
   const check = useCallback(async () => {
     const mine = ++round.current;
@@ -142,35 +152,46 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
     setProgress({});
     setFailure("");
     const or = <T,>(asking: Promise<T>) => asking.catch((error: unknown) => errorText(error));
-    const hosts = async (): Promise<Findings["hosts"]> => {
-      const listed = (await environmentsRefresh()).hosts.filter(isAsked);
+    const dropped = () => round.current !== mine;
+    const hosts = async (): Promise<Pick<Findings, "hosts" | "notices">> => {
+      const first = await environmentsRefresh();
+      const listed = first.hosts.filter(isAsked);
+      // Closed while Tailscale was asked: a job started now would ask its questions in a closed window.
+      if (dropped() || listed.length === 0) return { hosts: [], notices: first.notices };
       const problems = await Promise.all(
         listed.map(async (host) => {
-          if (host.kind === "tailnet" && !host.online) return t("Not connected.");
-          return onHost({ kind: "check", id: host.id }, host.label, () => {}).then(
+          if (isOutOfReach(host)) return t("Not connected.");
+          return onHost({ kind: "check", id: host.id }, host.label, () => {}, dropped).then(
             () => null,
             (error: unknown) => errorText(error),
           );
         }),
       );
+      if (dropped()) return { hosts: [], notices: [] };
       const view = await environmentsRefresh();
       // A check that learned an ssh host's tailnet name lists it under that name from then on.
       const now = (host: HostView) =>
         view.hosts.find((each) => each.id === host.id) ??
         view.hosts.find((each) => host.route && JSON.stringify(each.route) === JSON.stringify(host.route)) ??
         host;
-      return listed.map((host, at) => ({ host: now(host), problem: problems[at] ?? null }));
+      return {
+        hosts: listed.map((host, at) => ({ host: now(host), problem: problems[at] ?? null })),
+        notices: view.notices,
+      };
     };
     const [app, cli, providers, found] = await Promise.all([
       or(checkForUpdates()),
       or(checkCliUpdate()),
       or(providerReleases(t)),
-      hosts().catch(() => []),
+      hosts().catch((error: unknown) => ({ hosts: [], notices: [errorText(error)] })),
     ]);
-    if (round.current !== mine) return;
-    setPlan(planEverything({ app, cli, providers, hosts: found }, t));
+    // What the computers said is kept, so the pill in the sidebar knows it too.
+    void client.invalidateQueries({ queryKey: ["environments"] });
+    if (typeof providers !== "string") client.setQueryData(["provider-releases"], providers);
+    if (dropped()) return;
+    setPlan(planEverything({ app, cli, providers, ...found }, t));
     setPhase("ready");
-  }, [onHost, t]);
+  }, [client, onHost, t]);
 
   // A language change makes new functions; an open window stays as it is.
   const latest = useRef({ check, phase });
@@ -197,7 +218,7 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
       if (row?.error || !row?.updated) throw new Error(row?.error ?? t("The update did not finish."));
       void client.invalidateQueries({ queryKey: ["providers"] });
       void client.invalidateQueries({ queryKey: ["provider-status"] });
-      client.removeQueries({ queryKey: ["provider-releases"] });
+      void client.resetQueries({ queryKey: ["provider-releases"] });
       return "";
     }
     if (item.kind === "cli") {
@@ -264,9 +285,15 @@ export function UpdateEverything({ prepareRestart }: { prepareRestart: () => Pro
       });
   }, [countdown, prepareRestart]);
 
+  // A question of a hidden run brings the window back: `ssh` waits for its answer without a limit.
+  const questioned = phase === "running" && asked.length > 0;
+  useEffect(() => {
+    if (questioned) setOpen(true);
+  }, [questioned]);
+
   const close = () => {
-    // Once the restart began, it is not stopped by closing the window.
-    if (countdown === 0) return;
+    // Once the restart began, it is not stopped by closing the window, and a question has to be answered or declined.
+    if (countdown === 0 || questioned) return;
     setCountdown(null);
     setOpen(false);
     if (phase !== "checking") return;
@@ -342,6 +369,7 @@ export function UpdateEverythingFace({
 }) {
   const t = useTranslation();
   const { done, total, failed, restart } = tally(plan, progress);
+  const does = effects(plan, t);
   const words: Record<Progress["status"], string> = {
     waiting: t("Waiting"),
     running: t("Updating"),
@@ -403,6 +431,13 @@ export function UpdateEverythingFace({
                 </ul>
               </details>
             )}
+            {phase === "ready" && does.length > 0 && (
+              <ul aria-label={t("What this does")} className="grid list-disc gap-1 pl-5 text-xs text-secondary">
+                {does.map((effect) => (
+                  <li key={effect}>{effect}</li>
+                ))}
+              </ul>
+            )}
             {failure && (
               <p role="alert" className="text-sm break-words text-danger">
                 {failure}
@@ -424,8 +459,12 @@ export function UpdateEverythingFace({
               </>
             ) : (
               <>
-                <Button variant="ghost" onClick={onClose}>
-                  {phase === "running" ? t("Hide") : phase === "ended" || total === 0 ? t("Close") : t("Cancel")}
+                <Button variant="ghost" disabled={phase === "running" && asked !== null} onClick={onClose}>
+                  {phase === "running"
+                    ? t("Hide")
+                    : phase === "ended" || (phase === "ready" && total === 0)
+                      ? t("Close")
+                      : t("Cancel")}
                 </Button>
                 {phase === "ended" && failed.length > 0 && (
                   <Button variant="secondary" onClick={onRetry}>

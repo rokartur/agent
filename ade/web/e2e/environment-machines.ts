@@ -115,6 +115,7 @@ export function machine(
     `#!/bin/sh
 S='${state}'
 echo "$*" >> "$S/tailscale.calls"
+while [ -f "$S/tailscale.hold" ]; do sleep 0.1; done
 case "$1" in
   status) exec cat "$S/tailscale-status.json" ;;
   whois) exec cat "$S/whois.json" ;;

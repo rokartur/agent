@@ -66,7 +66,26 @@ pub fn find(path: &std::ffi::OsStr) -> Option<PathBuf> {
 
 /// `agent --version` as `0.1.149`, within 10 s.
 pub fn version(program: &Path) -> Option<String> {
-    let mut child = Command::new(program).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let out = printed(program, "--version")?;
+    out.trim().strip_prefix("agent ").map(|version| version.trim().to_string()).filter(|version| !version.is_empty())
+}
+
+/// Nobody can answer a terminal question here, so a CLI that knows `--unattended` gets it: it then refuses sessions too
+/// large to convert meanwhile and names the command for a terminal. An older one would refuse the word.
+fn arguments(program: &Path) -> &'static [&'static str] {
+    if printed(program, "--help").is_some_and(|help| help.contains("--unattended")) { &["update", "--unattended"] } else { &["update"] }
+}
+
+/// What `program argument` prints, within 10 s.
+fn printed(program: &Path, argument: &str) -> Option<String> {
+    let mut child = Command::new(program).arg(argument).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    // Read while it runs: the help is longer than a pipe holds on some systems.
+    let mut pipe = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut pipe, &mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    });
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         match child.try_wait() {
@@ -79,9 +98,7 @@ pub fn version(program: &Path) -> Option<String> {
             }
         }
     }
-    let mut out = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
-    out.trim().strip_prefix("agent ").map(|version| version.trim().to_string()).filter(|version| !version.is_empty())
+    reader.join().ok()
 }
 
 /// What `agent update --check` said of the CLI on the app's PATH.
@@ -169,7 +186,7 @@ struct Job {
 enum Process {
     #[default]
     Idle,
-    /// `agent --version` runs first, for the start that answered with this revision; a stop now keeps the update from
+    /// `agent --version` and `--help` run first, for the start that answered with this revision; a stop now keeps the update from
     /// starting, and a later start is told apart from this one.
     Starting(u64),
     Running(Child),
@@ -233,11 +250,12 @@ impl CliJob {
     /// Reads the version, starts the update unless a stop came first, follows its output and settles its end.
     fn run(self: Arc<Self>, program: PathBuf, start: u64, changed: Changed) {
         let before = version(&program);
+        let arguments = arguments(&program);
         let mut command = Command::new(&program);
         // Its own process group, so a stop reaches whatever it started too.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        command.arg("update").env("NO_COLOR", "1").env("TERM", "dumb").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.args(arguments).env("NO_COLOR", "1").env("TERM", "dumb").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // Started under the lock: a stop either came first, and nothing starts, or finds the child to stop.
         let (pipes, started) = {
             let mut job = self.0.lock().unwrap();
@@ -432,7 +450,7 @@ mod tests {
         use super::super::{CliCheck, CliJob, CliStatus, CliUpdate, check, find};
 
         /// A stand-in `agent` that prints its version from a file, after `version-delay` seconds when that file says
-        /// so, and on `update` does what `script` says.
+        /// so, its help from the file `help`, and on `update` does what `script` says.
         fn fake_agent(name: &str, script: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("ade-updates-cli-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
@@ -441,7 +459,7 @@ mod tests {
             let program = dir.join("agent");
             std::fs::write(
                 &program,
-                format!("#!/bin/sh\ndir=$(dirname \"$0\")\nif [ \"$1\" = --version ]; then [ ! -f \"$dir/version-delay\" ] || sleep \"$(cat \"$dir/version-delay\")\"; echo \"agent $(cat \"$dir/version\")\"; exit 0; fi\n{script}\n"),
+                format!("#!/bin/sh\ndir=$(dirname \"$0\")\nif [ \"$1\" = --version ]; then [ ! -f \"$dir/version-delay\" ] || sleep \"$(cat \"$dir/version-delay\")\"; echo \"agent $(cat \"$dir/version\")\"; exit 0; fi\nif [ \"$1\" = --help ]; then cat \"$dir/help\" 2>/dev/null; exit 0; fi\n{script}\n"),
             )
             .unwrap();
             std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -486,6 +504,21 @@ mod tests {
             assert!(again.revision > done.revision);
             wait_for(&job, |state| state.status != CliStatus::Running);
             std::fs::remove_dir_all(folder(&program)).unwrap();
+        }
+
+        #[test]
+        fn a_cli_that_can_refuse_large_sessions_is_asked_to_and_an_older_one_is_not() {
+            for (name, help, expected) in
+                [("knows", "  update  --unattended is --yes for a caller without a terminal", "update --unattended"), ("older", "  update  Install the newest release", "update")]
+            {
+                let program = fake_agent(&format!("unattended-{name}"), "echo \"ran: $*\"");
+                // Longer than a pipe holds, as a help text may be.
+                std::fs::write(folder(&program).join("help"), format!("{help}\n{}", "x".repeat(1 << 17))).unwrap();
+                let job = Arc::new(CliJob::default());
+                job.start(Some(program.clone()), Arc::new(|_: &CliUpdate| {}));
+                assert_eq!(wait_for(&job, |state| state.status != CliStatus::Running).output, [format!("ran: {expected}")]);
+                std::fs::remove_dir_all(folder(&program)).unwrap();
+            }
         }
 
         #[test]
