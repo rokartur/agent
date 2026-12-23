@@ -2,6 +2,10 @@ use super::*;
 
 impl App {
     pub(super) fn handle(&mut self, msg: Msg) {
+        // Checked before every message, so a panel or `!` that came and went while the clipboard was read cancels too.
+        if self.silent_paste.is_some_and(|(_, draft)| draft != self.editor.drafts || !self.takes_silent_paste()) {
+            self.silent_paste = None;
+        }
         match msg {
             Msg::Attached(client) => self.add_client(client),
             Msg::StopSession(request) => {
@@ -108,6 +112,12 @@ impl App {
                     _ => self.attach(image),
                 }
             }
+            Msg::SilentImage(number, image) => {
+                // A miss stays quiet: the user pressed the terminal's paste key, not ours.
+                if self.silent_paste.take_if(|(waiting, _)| *waiting == number).is_some() && image.is_ok() {
+                    self.attach(image);
+                }
+            }
             Msg::TerminalCopied => match self.pending_copy.take() {
                 Some(Copied::Hint(text)) => self.hint = Some((text, Instant::now())),
                 Some(Copied::Line(text)) => self.system("copy", text),
@@ -201,6 +211,7 @@ impl App {
             Msg::Workspace(dirs) => self.extra_dirs = dirs,
             Msg::Resumed { id, path, messages, context_tokens, spent, notice, accounts } => {
                 self.window_sessions.reset();
+                self.silent_paste = None;
                 self.working = None;
                 self.spent = spent;
                 self.entries.truncate(self.header_len);
@@ -351,7 +362,12 @@ impl App {
                 let window = self.context_window();
                 self.push(Item::Lines(context_lines(split, &instructions, window, session, self.last_usage)));
             }
-            Msg::Retracted(point) => self.take_back(point),
+            Msg::Retracted(point) => {
+                self.retracting = false;
+                if let Some(point) = point {
+                    self.take_back(point);
+                }
+            }
             Msg::Rewound { messages, context_tokens, note, entry, scope } => {
                 if scope != RewindScope::Code {
                     self.window_sessions.reset();
@@ -544,6 +560,8 @@ impl App {
             Event::Titled(title) => self.set_title(&title),
             Event::SessionStarted { id, path } => {
                 self.window_sessions.reset();
+                // Asked for in the conversation before this one, which may have been private.
+                self.silent_paste = None;
                 self.session_id = id;
                 self.session_path = path;
                 self.spent = Spent::default();
@@ -640,7 +658,7 @@ impl App {
         }
         if std::mem::take(&mut self.retract) {
             match &result {
-                Ok(_) => _ = self.commands.send(Command::Retract),
+                Ok(_) => self.retracting = self.commands.send(Command::Retract).is_ok(),
                 // prompt() already dropped a prompt that got no reply; its pasted images went with it.
                 Err(_) => {
                     if let Some(Item::User(text)) = self.entries.iter().rev().map(|entry| &entry.item).find(|item| matches!(item, Item::User(_))) {

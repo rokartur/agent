@@ -3,7 +3,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_links::FileLinkMode;
-use super::palette::{Palette, Theme, color_code};
+use super::palette::{Palette, Theme, color_code, dimmed_code};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 static NEXT_LINK_ID: AtomicU64 = AtomicU64::new(1);
@@ -113,6 +113,8 @@ pub struct Style {
     /// Swaps fg and bg, so a block glyph can leave the terminal's own background where it draws.
     pub reverse: bool,
     pub selected: bool,
+    /// Behind an open dialog: `sgr` fades the colors this style resolves to.
+    pub dimmed: bool,
 }
 
 impl Style {
@@ -147,6 +149,7 @@ impl Style {
             true => (Color::Exact(0), Some(Color::Exact(0xffffff))),
             false => (self.fg, self.bg),
         };
+        let color_code = if self.dimmed { dimmed_code } else { color_code };
         let bg = bg.and_then(|bg| color_code(bg, true, palette));
         // 16 colors often put green text on a green background: on one, the terminal's own text color.
         if bg.is_none() || palette.theme != Theme::Ansi {
@@ -155,6 +158,10 @@ impl Style {
         codes.extend(bg);
         if self.bold {
             codes.push("1".into());
+        }
+        // Without colors the terminal has to fade the text itself.
+        if self.dimmed && palette.theme == Theme::NoColor {
+            codes.push("2".into());
         }
         if self.italic {
             codes.push("3".into());
@@ -172,7 +179,7 @@ impl Style {
     }
 }
 
-pub const PLAIN: Style = Style { fg: Color::Default, bg: None, bold: false, italic: false, underline: false, strikethrough: false, reverse: false, selected: false };
+pub const PLAIN: Style = Style { fg: Color::Default, bg: None, bold: false, italic: false, underline: false, strikethrough: false, reverse: false, selected: false, dimmed: false };
 pub const BRIGHT: Style = Style::rgb(0xffffff);
 pub const MUTED: Style = Style::rgb(0x9e9e9e);
 pub const DIM: Style = Style::rgb(0x6e6e6e);
@@ -395,6 +402,13 @@ pub fn select(line: &Line, from: usize, to: usize) -> Line {
     out.extend(inside);
     out.extend(after);
     out
+}
+
+/// Marks `lines` as behind an open dialog.
+pub fn dim(lines: &mut [Line]) {
+    for s in lines.iter_mut().flatten() {
+        s.style.dimmed = true;
+    }
 }
 
 /// The plain text in display columns `from..to` of `line`.
@@ -635,6 +649,19 @@ mod tests {
         let ansi = Palette { theme: Theme::Ansi, truecolor: true };
         assert_eq!(Style::rgb(0x3fdc6a).on(22).sgr(ansi), "\x1b[0;42m");
         assert_eq!(Style::rgb(0x3fdc6a).sgr(ansi), "\x1b[0;32m");
+    }
+
+    #[test]
+    fn a_dimmed_row_leaves_nothing_on_the_row_below() {
+        let link = Span { link: Some("https://a.dev".into()), ..span("docs", BRIGHT.underline()) };
+        let mut rows = vec![select(&vec![span("abc", BRIGHT.on_rgb(0x373737).bold()), link], 0, 1)];
+        dim(&mut rows);
+        rows.push(vec![span("panel", PLAIN)]);
+        let draw = |theme| rows.iter().map(|row| to_ansi(row, Palette { theme, truecolor: true })).collect::<Vec<_>>();
+        let dimmed = "\x1b[0;38;2;0;0;0;48;2;128;128;128;1ma\x1b[0;38;2;128;128;128;48;2;28;28;28;1mbc\x1b]8;;https://a.dev\x1b\\\x1b[0;38;2;128;128;128;4mdocs\x1b]8;;\x1b\\\x1b[0m";
+        assert_eq!(draw(Theme::Dark), [dimmed, "\x1b[0mpanel\x1b[0m"]);
+        let faint = "\x1b[0;1;2;7ma\x1b[0;1;2mbc\x1b]8;;https://a.dev\x1b\\\x1b[0;2;4mdocs\x1b]8;;\x1b\\\x1b[0m";
+        assert_eq!(draw(Theme::NoColor), [faint, "\x1b[0mpanel\x1b[0m"]);
     }
 
     #[test]

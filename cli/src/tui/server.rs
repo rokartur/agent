@@ -55,6 +55,9 @@ pub struct Client {
     pub light: Option<bool>,
     /// Whether this terminal renders East-Asian-ambiguous glyphs (•, ✓, ❯) two columns wide.
     pub ambiguous_wide: bool,
+    /// Whether an empty paste may read this terminal's clipboard; false for a client older than the silent request,
+    /// which would report an empty clipboard as an error.
+    pub silent_paste: bool,
     /// Whether an OSC 22 hand pointer cursor is currently active on this terminal.
     pointer_active: bool,
     /// Active Kitty graphics protocol thumbnail placements on this terminal.
@@ -154,9 +157,12 @@ impl Client {
         }
     }
 
-    /// Draws `rows` in the colors the `theme` setting picks for this terminal.
-    pub fn draw(&mut self, rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str, pointer: bool, placements: &[super::thumbnails::KittyPlacement]) {
+    /// Draws `rows` in the colors the `theme` setting picks for this terminal, undimmed where it set AGENT_DIM_BEHIND_DIALOGS=0.
+    pub fn draw(&mut self, mut rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str, pointer: bool, placements: &[super::thumbnails::KittyPlacement]) {
         let palette = palette::palette(theme, self.light, |name| self.env(name));
+        if self.env("AGENT_DIM_BEHIND_DIALOGS").is_some_and(|value| super::notify::is_off(&value)) {
+            rows.iter_mut().flatten().for_each(|s| s.style.dimmed = false);
+        }
         let host = std::env::var("HOSTNAME").ok().or_else(|| self.env("HOSTNAME"));
         super::render::set_file_link_mode(super::file_links::link_mode(|name| self.env(name), cfg!(windows), host.as_deref()));
         let want_pointer = pointer && super::render::supports_osc22(|name| self.env(name), cfg!(windows));
@@ -231,6 +237,7 @@ impl Client {
             place: wire::place(&json!({})),
             light: None,
             ambiguous_wide: false,
+            silent_paste: false,
             pointer_active: false,
             kitty: super::thumbnails::KittyState::default(),
             env: HashMap::new(),
@@ -419,6 +426,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         place: wire::place(&hello),
         light: hello["light"].as_bool(),
         ambiguous_wide: hello["ambiguous_wide"] == true,
+        silent_paste: hello["silent_paste"] == true,
         pointer_active: false,
         kitty: super::thumbnails::KittyState::default(),
         env,
@@ -488,7 +496,10 @@ fn from_terminal(id: u64, message: &Value) -> Option<Msg> {
     match input {
         Some(Input::Paste(text)) => Some(Msg::Image { id, paste: Some(text), image }),
         Some(input) => Some(Msg::Input(id, input)),
-        None => Some(Msg::Image { id, paste: None, image }),
+        None => Some(match message["silent"].as_u64() {
+            Some(number) => Msg::SilentImage(number, image),
+            None => Msg::Image { id, paste: None, image },
+        }),
     }
 }
 
@@ -533,6 +544,22 @@ fn accepted(hello: &Value) -> Result<Option<(u16, u16)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_terminal_can_turn_dimming_off() {
+        use crate::tui::render::{BRIGHT, dim, span};
+        let drawn = |rows: &[Line], value: &str| {
+            let (mut client, sent) = Client::fake(1);
+            client.env.insert("AGENT_DIM_BEHIND_DIALOGS".into(), value.into());
+            client.draw(rows.to_vec(), None, "dark", false, &[]);
+            sent.try_recv().unwrap()
+        };
+        let rows = [vec![span("answer", BRIGHT)]];
+        let mut dimmed = rows.clone();
+        dim(&mut dimmed);
+        assert_eq!(drawn(&dimmed, "0"), drawn(&rows, "0"));
+        assert_ne!(drawn(&dimmed, "1"), drawn(&rows, "1"));
+    }
 
     #[test]
     fn a_window_negotiates_controls_and_gets_help_without_a_turn_or_a_terminal() {
@@ -608,6 +635,8 @@ mod tests {
         assert!(matches!(dropped, Some(Msg::Image { id: 7, paste: Some(text), image: Err(error) }) if text == "/a.png" && error == "too big"));
         let clipboard = from_terminal(7, &json!({"image": {"error": "No image in the clipboard"}}));
         assert!(matches!(clipboard, Some(Msg::Image { id: 7, paste: None, image: Err(_) })));
+        let silent = from_terminal(7, &json!({"image": {"error": "No image in the clipboard"}, "silent": 3}));
+        assert!(matches!(silent, Some(Msg::SilentImage(3, Err(_)))));
         assert!(matches!(from_terminal(7, &json!({"failed": "Cannot run pbcopy"})), Some(Msg::TerminalFailed(error)) if error == "Cannot run pbcopy"));
         assert!(matches!(from_terminal(7, &json!({"copied": true})), Some(Msg::TerminalCopied)));
         let place = json!({"place": {"environment": "studio", "environments": ["local", "studio"], "saved": []}});

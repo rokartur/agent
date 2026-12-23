@@ -157,12 +157,14 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }
                 Command::Retract => {
                     let unanswered = agent::rewind_points(&agent.history.messages).pop().filter(|point| point.at + 1 == agent.history.messages.len());
-                    if let Some(point) = unanswered {
-                        match agent.rewind(point.at) {
-                            Ok(_) => _ = events.send(Msg::Retracted(point)),
-                            Err(error) => _ = events.send(Msg::Agent(Event::Notice(error))),
+                    let retracted = unanswered.and_then(|point| match agent.rewind(point.at) {
+                        Ok(_) => Some(point),
+                        Err(error) => {
+                            let _ = events.send(Msg::Agent(Event::Notice(error)));
+                            None
                         }
-                    }
+                    });
+                    let _ = events.send(Msg::Retracted(retracted));
                     continue;
                 }
                 Command::Rewind { at, entry, scope } => {

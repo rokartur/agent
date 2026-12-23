@@ -305,6 +305,7 @@ fn settings_survive_a_save() {
     settings.working_animation = "radar".into();
     settings.theme = "light-daltonized".into();
     settings.syntax_theme = "Solarized (light)".into();
+    settings.dim_behind_dialogs = false;
     settings.on_start = vec!["echo started".into()];
     settings.lsp.get_mut("rust").unwrap().command = "ra-multiplex".into();
     save(&home, &to_json(&settings)).unwrap();

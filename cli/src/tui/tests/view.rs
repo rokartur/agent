@@ -376,3 +376,41 @@ fn a_dropped_video_becomes_a_video_tag() {
     assert_eq!(app.editor.expanded_text(), format!("{} ", video.display()));
     assert!(app.video_frames[&video.display().to_string()].png_base64.is_none());
 }
+
+#[test]
+fn everything_above_an_open_dialog_is_dimmed_until_it_closes() {
+    let home = std::env::temp_dir().join(format!("agent-tui-dim-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.push(Item::User("the question".into()));
+    app.push(Item::Assistant { text: (0..60).map(|n| format!("line {n}\n\n")).chain(["https://a.dev".to_string()]).collect(), thinking: String::new() });
+    app.todos.lock().unwrap().apply(&json!({"action": "create", "subject": "ship it"})).unwrap();
+    // How many leading rows are dimmed; a row that is dimmed in part, or below a bright one, fails.
+    let dimmed = |app: &mut App| {
+        let rows = app.frame(80, 30).0;
+        let marks: Vec<bool> = rows.iter().flatten().map(|s| s.style.dimmed).collect();
+        assert!(marks.is_sorted_by(|a, b| a >= b), "{marks:?}");
+        (rows.iter().rposition(|row| row.iter().any(|s| s.style.dimmed)).map_or(0, |row| row + 1), rows)
+    };
+    let (none, bright) = dimmed(&mut app);
+    assert_eq!(none, 0);
+    let (reply, _decision) = mpsc::channel();
+    let request = Request { kind: Kind::Command, question: "Run it?", detail: "ls".into(), grant: "ls".into() };
+    app.panel = Some(Panel::Permission { request, reply, index: 0, opened: Instant::now(), note: None });
+    let (count, rows) = dimmed(&mut app);
+    assert!(text(&rows[0]).starts_with("❯ the question"), "the pinned prompt: {:?}", text(&rows[0]));
+    assert!(count > 0 && count <= app.layout.panel_top, "{count}");
+    assert!(rows[..app.layout.panel_top].iter().flatten().all(|s| s.style.dimmed));
+    let link = rows.iter().position(|row| text(row).contains("https://a.dev")).unwrap();
+    app.hover = Some((link, text(&rows[link]).find("https").unwrap()));
+    let hovered = dimmed(&mut app).1;
+    assert_ne!(text(&hovered[link - 1]), text(&rows[link - 1]), "the link's tooltip, dimmed as well");
+    app.hover = None;
+    app.settings.dim_behind_dialogs = false;
+    assert_eq!(dimmed(&mut app).0, 0);
+    app.settings.dim_behind_dialogs = true;
+    app.panel = Some(Panel::Rewind { index: 0, points: Vec::new(), option: None });
+    assert_ne!(dimmed(&mut app).0, 0);
+    app.panel = None;
+    assert_eq!(dimmed(&mut app).1, bright);
+}

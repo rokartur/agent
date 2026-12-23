@@ -131,7 +131,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 |---|---|---|
 | `cmd` (BUILTIN_COMMANDS) | komendy wbudowane (BUILTIN_COMMANDS) | 85 |
 | tools.json | definicje w `cli/src/tools/tools.json` | 42 |
-| settings.schema.json | pola najwyższego poziomu poza `$schema` | 85 |
+| settings.schema.json | pola najwyższego poziomu poza `$schema` | 86 |
 | `cmd-waits` | komendy, które w trakcie tury czekają w kolejce (MidTurn::Waits) | 18 |
 | `alias` | aliasy komend obsługiwane poza BUILTIN_COMMANDS | 1 |
 | `dyncmd` | dynamiczne komendy i specjalne wejścia kompozytora | 11 |
@@ -141,9 +141,9 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `flag` | flagi `agent [flags]` | 35 |
 | `tool` | narzędzia modelu | 47 |
 | `toolparam` | parametry narzędzi (zagnieżdżone, z wartościami enum) | 240 |
-| `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 258 |
+| `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 259 |
 | `setting-project` | klucze, które może ustawić zaufany projekt (PROJECT_KEYS) | 17 |
-| `settings-row` | wiersze panelu /settings (enum Setting) | 53 |
+| `settings-row` | wiersze panelu /settings (enum Setting) | 54 |
 | `settings-tab` | karty panelu /settings | 5 |
 | `panel` | panele TUI (enum Panel) | 44 |
 | `item` | rodzaje wpisów transkryptu (enum Item) | 12 |
@@ -155,7 +155,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `headless` | zdarzenia JSONL `--headless` | 21 |
 | `json` | pola podsumowania `--json` | 11 |
 | `journal` | wpisy dziennika sesji (*.jsonl) | 19 |
-| `wire` | protokół gniazda sesji: terminal ↔ serwer | 56 |
+| `wire` | protokół gniazda sesji: terminal ↔ serwer | 58 |
 | `window` | strumień zdarzeń okna (ADR 0006) | 150 |
 | `tailnet` | żądania nasłuchu `agent serve --tailnet` | 17 |
 | `acp` | metody Agent Client Protocol | 21 |
@@ -174,9 +174,9 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `lsp` | wbudowane serwery językowe | 7 |
 | `uiblock` | elementy bloku ```ui | 16 |
 | `harness` | API skryptów Workflow i Code | 19 |
-| `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 105 |
+| `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 107 |
 | `doc` | sekcje dokumentacji CLI | 132 |
-| razem | wszystkie klucze | 2214 |
+| razem | wszystkie klucze | 2220 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -332,7 +332,7 @@ Komendy z `MidTurn::Waits` (`cmd-waits:`) wpisane w trakcie tury czekają w kole
 | KEY-05 | CLI: `hotkey:Up, Down`, `key:Up`, `key:Down` | Góra/Dół przewijają historię promptów i wybór w menu; w wielolinijkowym tekście przesuwają kursor między liniami. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/sessions-nav43.md` |
 | KEY-06 | CLI: `hotkey:Ctrl+R`, `key:Ctrl+R`; ADE: `ade/web/e2e/serve-history.e2e.ts` | Ctrl+R otwiera wyszukiwanie wcześniejszych promptów (jak `/history`). | Kompozytor, historia | zweryfikowane | `plans/ade-t3-evidence/sessions-nav43.md` |
 | KEY-07 | CLI: `window:control.method=recall_follow_ups`, `hotkey:Option+Up ~ Alt+Up`, `key:Alt+Up`; ADE: `SessionAction.RecallFollowUps` | Option+Up zabiera wiadomości czekające w kolejce i sterujące z powrotem do edytora (z obrazami pod tymi samymi numerami). | Kompozytor, kolejka wiadomości | zweryfikowane | `plans/ade-t3-evidence/follow-ups559.md` |
-| KEY-08 | CLI: `hotkey:Ctrl+V ~ Ctrl+V ~ Windows: Alt+V, Ctrl+V`, `key:Ctrl/Alt+V`, `wire:paste_image` | Ctrl+V wkleja obraz ze schowka jako `[Image #n]`; przez `agent attach` obraz pochodzi ze schowka komputera z terminalem. Brzegowe: brak obrazu → „No image in the clipboard”. | Kompozytor, załączniki | zweryfikowane | `plans/ade-t3-evidence/composer-keys559.md` |
+| KEY-08 | CLI: `hotkey:Ctrl+V ~ Ctrl+V ~ Windows: Alt+V, Ctrl+V`, `key:Ctrl/Alt+V`, `wire:paste_image`, `wire:silent`, `wire:hello.silent_paste`, `env:DISPLAY` | Ctrl+V wkleja obraz ze schowka jako `[Image #n]`; przez `agent attach` obraz pochodzi ze schowka komputera z terminalem. Brzegowe: brak obrazu → „No image in the clipboard”. | Kompozytor, załączniki | zweryfikowane | `plans/ade-t3-evidence/composer-keys559.md` |
 | KEY-09 | CLI: `hotkey:Cmd+Z, Ctrl+_ ~ Ctrl+_ ~ Windows: Ctrl+Z, Ctrl+_`, `key:Cmd/Ctrl+Z` | Cmd+Z/Ctrl+Z cofa ostatnią edycję w edytorze. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/sessions-nav43.md` |
 | KEY-10 | CLI: `hotkey:Ctrl+A E U K W`, `key:{Cmd+Left,Cmd+Right,Ctrl+A,Ctrl+E,Home,End}` | Skok na początek/koniec linii. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/line-keys559.md` |
 | KEY-11 | CLI: `key:{Ctrl/Alt+Left,Ctrl/Alt+Right,Alt+B,Alt+F}` | Ruch o słowo w lewo i w prawo. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/line-keys559.md` |
@@ -518,7 +518,7 @@ Każdy wiersz obejmuje pole, jego pola zagnieżdżone i wartości wyliczeniowe. 
 | SET-51 | CLI: `setting:condense`, `setting:condense.enabled`, `settings-row:Condense`, `doc:cli/docs/sessions.md@clearing` | `condense.enabled` (domyślnie włączone) czyści stare wyniki narzędzi i zostawia w ich miejscu notatkę; model ponownie wywołuje narzędzie, gdy potrzebuje wyniku. | Ustawienia → Czat, kontekst | zweryfikowane | `plans/ade-t3-evidence/settings-behavior559.md` |
 | SET-52 | CLI: `setting:subagents`, `setting:subagents.{concurrency,implementation_effort,model,max_running,max_sessions}`, `setting:subagents.implementation_effort={off,minimal,low,medium,high,xhigh,max}`, `setting:subagents.max_running=unlimited`, `setting:subagents.max_sessions=unlimited`, `settings-row:{SubagentEffort,SubagentModel,MaxSubagents,MaxSessions}` | `subagents.concurrency` (domyślnie 4) to liczba dzieci Agent na raz na pierwszym planie (w tle wszystkie), `implementation_effort` (domyślnie medium) wysiłek dzieci, `model` model dziecka bez własnego (puste = rodzica), `max_running` limit subagentów sesji, `max_sessions` limit sesji StartSession na komputerze (oba domyślnie `unlimited`). Brzegowe: ponad `max_running` → błąd narzędzia „N subagents are already running, the limit in subagents.max_running. Wait for one to finish.”; ponad `max_sessions` → „N sessions you started already run on this computer… Stop one you no longer need with TaskStop first…”. | Ustawienia → Agenci | zweryfikowane | `plans/ade-t3-evidence/settings-device559.md` |
 | SET-53 | CLI: `setting:accounts`, `setting:accounts.{switch_at_percent,when_all_over_limit,fallback_model,default}`, `setting:accounts.default.*`, `setting:accounts.when_all_over_limit={least-used,block,other-provider}`, `settings-row:{SwitchAt,WhenAllOverLimit,FallbackModel}`, `doc:cli/docs/providers.md#choosing-an-account-failover` | Konta przełączają się, gdy pełniejsze okno użycia osiągnie `switch_at_percent` (domyślnie 90, 0 = nigdy); `default` wskazuje konto używane najpierw dla dostawcy; gdy wszystkie są ponad limitem: `least-used`, `block` albo `other-provider` z `fallback_model` (wtedy też 5xx, 529 i błąd sieci po ponowieniach przechodzą na niego). | Ustawienia → Dostawcy, konta i limity | zweryfikowane | `plans/ade-t3-evidence/settings-device559.md` |
-| SET-54 | CLI: `setting:glyphs`, `setting:glyphs={ascii,auto,unicode}`, `wire:hello.ambiguous_wide` | `glyphs` wybiera znaki terminala; `auto` mierzy szerokość znaków niejednoznacznych. | Tylko terminal | do sprawdzenia | do uzupełnienia |
+| SET-54 | CLI: `setting:glyphs`, `setting:glyphs={ascii,auto,unicode}`, `wire:hello.ambiguous_wide`, `setting:dim_behind_dialogs`, `settings-row:DimBehindDialogs`, `env:AGENT_DIM_BEHIND_DIALOGS` | `glyphs` wybiera znaki terminala; `auto` mierzy szerokość znaków niejednoznacznych. `dim_behind_dialogs` przyciemnia wszystko nad otwartym panelem; `AGENT_DIM_BEHIND_DIALOGS=0` wyłącza to w jednym terminalu. | Tylko terminal | do sprawdzenia | do uzupełnienia |
 | SET-55 | CLI: `setting:inline_diffs` | `inline_diffs` pokazuje diff edycji od razu pod wywołaniem. | Sesja, karta edycji | do sprawdzenia | do uzupełnienia |
 | SET-56 | CLI: `setting:prompt_suggestions` | `prompt_suggestions` podpowiada następny prompt szarym tekstem; Tab go przyjmuje. | Kompozytor | do sprawdzenia | do uzupełnienia |
 | SET-57 | CLI: `settings-row:DefaultAccount` | Wiersz domyślnego konta dostawcy w `/settings`. | Ustawienia → Konta | do sprawdzenia | do uzupełnienia |
