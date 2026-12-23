@@ -6,6 +6,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 
 const ESC: u16 = 0x1b;
 const CTRL_C: u16 = 3;
+const BRACKET: u16 = b'[' as u16;
 /// Longer than any key report, `ESC [ 65535;65535;65535;1;65535;65535 _`.
 const REPORT_LIMIT: usize = 40;
 
@@ -92,6 +93,8 @@ impl Decoder {
         }
         match std::mem::take(&mut self.sequence)[..] {
             [ESC] => self.press(KeyCode::Esc, KeyModifiers::NONE),
+            // A terminal that sends key records sends Alt+[ as one too, so this is the start of a report that was cut short.
+            [ESC, BRACKET] if self.key_records => {}
             [ESC, unit] => self.text(unit, KeyModifiers::ALT),
             _ => {}
         }
@@ -442,6 +445,83 @@ mod tests {
         assert_eq!(decode("\x1b[A\x1b[1;5C\x1bOP\x1b[3~"), [key(KeyCode::Up, none), key(KeyCode::Right, KeyModifiers::CONTROL), key(KeyCode::F(1), none), key(KeyCode::Delete, none)]);
         assert_eq!(decode("\x1b\r\x03é"), [key(KeyCode::Enter, KeyModifiers::ALT), key(KeyCode::Char('c'), KeyModifiers::CONTROL), key(KeyCode::Char('é'), none)]);
         assert_eq!(decode("\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[99;99zx"), [key(KeyCode::Char('x'), none)], "an unknown sequence types nothing");
+    }
+
+    #[test]
+    fn every_named_key_is_the_same_key_from_a_sequence_and_from_a_key_record() {
+        // The key code, and the sequence as `ESC [ 1 ; modifiers letter` or `ESC [ number ; modifiers ~`.
+        let letters = [(0x26, 'A'), (0x28, 'B'), (0x27, 'C'), (0x25, 'D'), (0x23, 'F'), (0x24, 'H'), (0x70, 'P'), (0x71, 'Q'), (0x72, 'R'), (0x73, 'S')];
+        let numbers = [(0x24, 1), (0x2d, 2), (0x2e, 3), (0x23, 4), (0x21, 5), (0x22, 6), (0x74, 15), (0x75, 17), (0x76, 18), (0x77, 19), (0x78, 20), (0x79, 21), (0x7a, 23), (0x7b, 24)];
+        for (held, state) in [(1, 0), (2, 0x10), (3, 0x2), (5, 0x8), (6, 0x18), (7, 0xa)] {
+            let sequences = letters.map(|(vk, end)| (vk, format!("\x1b[1;{held}{end}"))).into_iter().chain(numbers.map(|(vk, number)| (vk, format!("\x1b[{number};{held}~"))));
+            for (vk, sequence) in sequences {
+                let record = decode(&format!("\x1b[{vk};0;0;1;{state};1_"));
+                assert_eq!((record.len(), &record), (1, &decode(&sequence)), "{sequence:?}");
+            }
+        }
+        for (record, typed) in [
+            ("65;30;97;1;0;1", "a"),
+            ("65;30;65;1;16;1", "A"),
+            ("65;30;1;1;8;1", "\x01"),
+            ("86;47;118;1;2;1", "\x1bv"),
+            ("13;28;13;1;0;1", "\r"),
+            ("9;15;9;1;0;1", "\t"),
+            ("9;15;9;1;16;1", "\x1b[Z"),
+            ("8;14;8;1;0;1", "\x7f"),
+            ("32;57;32;1;0;1", " "),
+        ] {
+            let strip = |events: Vec<Event>| {
+                events.into_iter().map(|event| if let Event::Key(key) = event { (key.code, key.modifiers - KeyModifiers::SHIFT) } else { panic!("{event:?}") }).collect::<Vec<_>>()
+            };
+            assert_eq!(strip(decode(&format!("\x1b[{record}_"))), strip(decode(typed)), "{typed:?}");
+        }
+        // A lone Esc has no sequence: it is told from one by the silence after it.
+        let mut lone = decoder();
+        events(&mut lone, "\x1b");
+        lone.flush();
+        assert_eq!(lone.events.drain(..).collect::<Vec<_>>(), decode("\x1b[27;1;27;1;0;1_"));
+    }
+
+    #[test]
+    fn every_mouse_button_and_wheel_direction_is_a_mouse_event() {
+        for (report, end, kind) in [
+            (0, 'M', MouseEventKind::Down(MouseButton::Left)),
+            (1, 'M', MouseEventKind::Down(MouseButton::Middle)),
+            (2, 'M', MouseEventKind::Down(MouseButton::Right)),
+            (2, 'm', MouseEventKind::Up(MouseButton::Right)),
+            (33, 'M', MouseEventKind::Drag(MouseButton::Middle)),
+            (35, 'M', MouseEventKind::Moved),
+            (64, 'M', MouseEventKind::ScrollUp),
+            (65, 'M', MouseEventKind::ScrollDown),
+            (66, 'M', MouseEventKind::ScrollLeft),
+            (67, 'M', MouseEventKind::ScrollRight),
+        ] {
+            let modifiers = [(0, KeyModifiers::NONE), (4, KeyModifiers::SHIFT), (8, KeyModifiers::ALT), (16, KeyModifiers::CONTROL)];
+            for (bits, modifiers) in modifiers {
+                assert_eq!(decode(&format!("\x1b[<{};7;3{end}", report + bits)), [Event::Mouse(MouseEvent { kind, column: 6, row: 2, modifiers })], "{report}+{bits}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mouse_report_cut_short_types_nothing() {
+        let whole = "\x1b[<65;12;5M";
+        for cut in 2..whole.len() {
+            let mut split = decoder();
+            split.key_records = true;
+            assert!(events(&mut split, &whole[..cut]).is_empty() && split.waiting(), "{cut}");
+            assert_eq!(events(&mut split, &whole[cut..]), decode(whole), "the rest of the report arrived in time");
+            // The rest never came. The next key is only itself, from a record as from a character.
+            for (next, code) in [("x", KeyCode::Char('x')), ("\x1b[88;45;120;1;0;1_", KeyCode::Char('x')), ("\x1b[A", KeyCode::Up)] {
+                events(&mut split, &whole[..cut]);
+                split.flush();
+                assert!(split.events.is_empty() && !split.waiting(), "{cut}");
+                assert_eq!(events(&mut split, next), [key(code, KeyModifiers::NONE)], "{cut} {next:?}");
+            }
+        }
+        for broken in ["\x1b[<0;0;1M", "\x1b[<0;5M", "\x1b[<;;M", "\x1b[<70000;1;1M", "\x1b[<3;1;1M"] {
+            assert_eq!(decode(broken), [], "{broken:?}");
+        }
     }
 
     #[test]
