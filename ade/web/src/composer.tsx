@@ -131,12 +131,9 @@ import { providerAgents } from "./providers";
 import { providersView } from "./providers-ipc";
 import { ReadAloudBar } from "./read-aloud-bar";
 import { useServeSideQuestion } from "./serve-side-question";
-import { usePermissionKeys } from "./permission-keys";
-import { pushHooks } from "./push-hooks";
-import { PushHooks } from "./push-hooks-view";
+import { PermissionCard } from "./permission-card";
 import { secretRequest } from "./secret-request";
 import { SecretRequestCard } from "./secret-request-card";
-import { notify } from "./add-project-toasts";
 import { pluginField } from "./session-plugin-setting";
 import { SessionReplyDialog } from "./session-reply";
 import { RELATIONS_KEY } from "./side-chat-actions";
@@ -2689,14 +2686,7 @@ function Request({
   /** Told where a question answered in writing shows the composer's controls, and which field the answer is. */
   controlsSlot: (host: AnswerSlot["host"], field: AnswerSlot["field"]) => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const reply = (value: unknown) => answer(id, request.request, value);
-  const panel = usePermissionKeys(
-    request.kind === "permission" ? request.options : null,
-    busy,
-    (choice) => void choose(choice),
-  );
   const secret = request.kind === "question" ? secretRequest(request.schema) : null;
   if (secret && request.kind === "question")
     return <SecretRequestCard session={id} reason={request.message} request={secret} onReply={reply} />;
@@ -2715,61 +2705,7 @@ function Request({
         />
       </Suspense>
     );
-  const choose = async (optionId: string) => {
-    if (busy) return;
-    setError("");
-    setBusy(true);
-    try {
-      await reply({ outcome: { outcome: "selected", optionId } });
-      if (request.options.some((option) => option.id === optionId && option.kind === "reject_once"))
-        notify({ type: "warning", title: "Denied " + request.title });
-    } catch (error) {
-      setError(String(error));
-      setBusy(false);
-    }
-  };
-  const hooks = pushHooks(request.tool);
-  return (
-    // Composite the approval separately while it is visible. Repainting the transcript behind it
-    // must not change the antialiased edges of the permission buttons.
-    <div
-      role="group"
-      ref={panel}
-      tabIndex={-1}
-      aria-label={request.subagent ? request.subagent + " · " + request.title : request.title}
-      className="flex shrink-0 flex-wrap items-center gap-2 text-sm will-change-transform"
-    >
-      <span className="min-w-0 flex-1 break-words">
-        {request.subagent && (
-          <strong>
-            <bdi>{request.subagent}</bdi> ·{" "}
-          </strong>
-        )}
-        {request.title}
-      </span>
-      {hooks && (
-        <div className="order-first max-h-40 w-full overflow-y-auto">
-          <PushHooks hooks={hooks} />
-        </div>
-      )}
-      {request.options.map((option) => (
-        <Button
-          key={option.id}
-          size="sm"
-          disabled={busy}
-          variant={option.kind.startsWith("allow") ? "primary" : "secondary"}
-          onClick={() => void choose(option.id)}
-        >
-          {option.name || option.id}
-        </Button>
-      ))}
-      {error && (
-        <p role="alert" className="w-full text-danger">
-          {error}
-        </p>
-      )}
-    </div>
-  );
+  return <PermissionCard request={request} onReply={reply} />;
 }
 
 // A slash command is a private control, even when a model is streaming. Do not put

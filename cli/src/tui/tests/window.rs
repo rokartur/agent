@@ -1178,6 +1178,35 @@ fn only_the_first_answer_wins_and_a_late_allow_cannot_approve_the_next_tool() {
 }
 
 #[test]
+fn a_window_answers_a_permission_with_a_note_for_the_agent() {
+    with_app("answer-note", |app| {
+        let lines = watch(app, 1);
+        let mut ask = |option: &str, note: Value| {
+            let (reply, decision) = mpsc::channel();
+            let request = crate::agent::permissions::request_for("Bash", &json!({"command": "ls"}), &[]).unwrap();
+            app.handle(Msg::Agent(Event::Permission { call: None, request, reply }));
+            let id = app.stream.waiting.clone().unwrap();
+            let result = json!({"outcome": {"outcome": "selected", "optionId": option}, "_meta": {"agent": {"note": note}}});
+            app.handle(server::from_window(1, true, &json!({"answer": {"id": id, "result": result}})).unwrap());
+            (decision.try_recv().unwrap(), app.steering.lock().unwrap().drain(..).map(|(text, ..)| text).collect::<Vec<_>>())
+        };
+        let redirected = |decision: Decision| if let Decision::Redirect(text) = decision { text } else { String::new() };
+        assert_eq!(redirected(ask("reject_with_note", json!(" run the tests first ")).0), "The user denied this tool call and said what to do instead: run the tests first");
+        assert_eq!(redirected(ask("reject_with_note", json!("")).0), "The user denied this tool call. Do something else instead.");
+        assert_eq!(redirected(ask("reject_once", json!("not now")).0), "The user denied this tool call and said what to do instead: not now");
+        assert!(matches!(ask("reject_once", Value::Null), (Decision::Deny, notes) if notes.is_empty()));
+        assert!(matches!(ask("allow_once", json!("keep logs")), (Decision::Allow, notes) if notes == ["Note on the tool call I approved: keep logs"]));
+        assert!(matches!(ask("allow_always", json!("  ")), (Decision::AllowAlways, notes) if notes.is_empty()));
+        assert!(matches!(ask("made_up", json!("yes")), (Decision::Deny, notes) if notes.is_empty()));
+        // Only a window is offered the note; an editor that speaks ACP keeps the three options it can show.
+        let request = receive(&lines).into_iter().find(|line| line["request"].is_object()).unwrap();
+        let options = |params: &Value| params["options"].as_array().unwrap().iter().map(|option| option["optionId"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(options(&request["request"]["params"]), ["allow_once", "allow_always", "reject_once", "reject_with_note"]);
+        assert_eq!(options(&crate::acp::permission_params("s", &json!({}))), ["allow_once", "allow_always", "reject_once"]);
+    });
+}
+
+#[test]
 fn extension_changes_need_a_fresh_confirmation_and_expose_no_private_settings() {
     with_app("extensions", |app| {
         let inbox = start_worker(app, vec![]);

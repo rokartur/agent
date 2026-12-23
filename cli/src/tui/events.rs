@@ -99,6 +99,10 @@ impl App {
             }
             Msg::WindowAnswer { client, request, result } => {
                 if self.check_window_mode(client).is_ok() {
+                    // A note is the window's own message to the running turn, like steering.
+                    if self.stream.waiting.as_ref() == Some(&request) && !result["_meta"]["agent"]["note"].is_null() {
+                        self.limit_turn(client);
+                    }
                     self.window_answer(&request, &result);
                 }
             }
@@ -457,10 +461,12 @@ impl App {
         match self.panel.take() {
             Some(Panel::Permission { reply, .. }) => {
                 // Old clients sent only optionId. An explicit cancellation always takes precedence over a stale option.
-                let decision = match result["outcome"].get("outcome") {
-                    Some(outcome) if outcome != "selected" => Decision::Deny,
-                    _ => crate::acp::decision(result),
+                let choice = match result["outcome"].get("outcome") {
+                    Some(outcome) if outcome != "selected" => None,
+                    _ => ["allow_once", "allow_always", "reject_once", crate::acp::REJECT_WITH_NOTE].iter().position(|id| result["outcome"]["optionId"] == **id),
                 };
+                let note = result["_meta"]["agent"]["note"].as_str().unwrap_or_default();
+                let decision = choice.map_or(Decision::Deny, |choice| self.permission_decision(choice, note));
                 let _ = reply.send(decision);
             }
             Some(Panel::Ask(ask)) => {

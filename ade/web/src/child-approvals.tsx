@@ -1,3 +1,4 @@
+import { withoutNote } from "./permission-keys";
 import { Button } from "@rokartur/ui/button";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -175,6 +176,7 @@ export function ChildApprovals({ parent, rows, open }: { parent: string; rows?: 
           <Approval
             key={item.token}
             {...item}
+            options={withoutNote(item.options)}
             submit={async (option) => {
               try {
                 await invoke("answer_child_approval", { parent, child: item.child, token: item.token, option });
@@ -191,7 +193,7 @@ export function ChildApprovals({ parent, rows, open }: { parent: string; rows?: 
             key={"inline-" + item.id}
             name={item.subagent!}
             title={item.title}
-            options={item.options}
+            options={withoutNote(item.options)}
             submit={(optionId) => answer(parent, item.request, { outcome: { outcome: "selected", optionId } })}
           />
         ))}

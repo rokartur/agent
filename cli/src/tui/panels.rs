@@ -369,20 +369,26 @@ impl App {
     /// A note on Yes reaches the model as steering after the call's result; a No with a note keeps the turn going.
     fn answer_permission(&mut self, choice: usize, note: String) {
         let Some(Panel::Permission { request, reply, .. }) = self.panel.take() else { unreachable!() };
-        let note = note.trim().to_string();
-        let decision = match choice {
+        let decision = self.permission_decision(choice, &note);
+        if matches!(decision, Decision::Deny | Decision::Redirect(_)) {
+            self.warn("permissions", format!("Denied {}", request.brief()));
+        }
+        let _ = reply.send(decision);
+    }
+
+    /// The answer to a permission as the panel's rows count them, from the terminal or a window.
+    pub(super) fn permission_decision(&mut self, choice: usize, note: &str) -> Decision {
+        let note = note.trim();
+        if choice < 2 && !note.is_empty() {
+            self.steering.lock().unwrap().push((format!("Note on the tool call I approved: {note}"), Vec::new(), None));
+        }
+        match choice {
             0 => Decision::Allow,
             1 => Decision::AllowAlways,
             2 if note.is_empty() => Decision::Deny,
             _ if note.is_empty() => Decision::Redirect("The user denied this tool call. Do something else instead.".into()),
             _ => Decision::Redirect(format!("The user denied this tool call and said what to do instead: {note}")),
-        };
-        match decision {
-            Decision::Deny | Decision::Redirect(_) => self.warn("permissions", format!("Denied {}", request.brief())),
-            _ if !note.is_empty() => self.steering.lock().unwrap().push((format!("Note on the tool call I approved: {note}"), Vec::new(), None)),
-            _ => {}
         }
-        let _ = reply.send(decision);
     }
 
     fn plan_key(&mut self, code: KeyCode) {
