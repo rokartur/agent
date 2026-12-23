@@ -525,7 +525,16 @@ export type UndoEntry = {
  * T3's undo notice in the footer: "Settled," or "Archived 3," beside Undo, for 5 s; screen readers hear the whole
  * sentence. A new action replaces the last one.
  */
-export function UndoNotice({ entry, onDone }: { entry: UndoEntry | null; onDone: (key: number) => void }) {
+export function UndoNotice({
+  entry,
+  onDone,
+  shortcut,
+}: {
+  entry: UndoEntry | null;
+  onDone: (key: number) => void;
+  /** The key that undoes it too, as the button's tooltip. */
+  shortcut?: string | null;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -545,6 +554,7 @@ export function UndoNotice({ entry, onDone }: { entry: UndoEntry | null; onDone:
         <button
           type="button"
           className="sb-undo-button"
+          title={shortcut ? `Undo (${shortcut})` : undefined}
           disabled={busy}
           onClick={async () => {
             setBusy(true);

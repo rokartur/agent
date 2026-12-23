@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
   addTerminal,
+  agentTab,
+  agentTabId,
+  followAgents,
   followTerminals,
   allTabs,
   contains,
@@ -8,6 +11,7 @@ import {
   fromSaved,
   groupOf,
   groups,
+  inFront,
   moveTab,
   openLane,
   removeTab,
@@ -247,4 +251,30 @@ test("the drawer and right panel resume the most recent shell of the chosen work
   expect(allTabs(next)).toEqual(allTabs(both));
   const files = showTab(both, { kind: "files" });
   expect(active(followTerminals(files, new Set(["team-a"]), []))).toEqual(["terminal:team-a-2", "files"]);
+});
+
+test("WEB-11: an agent's tab waits in the right panel without opening it, and leaves with its agent", () => {
+  const closed = fromSaved({ ...saved, right: { ...saved.right!, open: false } });
+  const tab = agentTab("5f0c", "work");
+  expect(agentTabId(tab)).toBe("5f0c");
+  expect(agentTabId({ kind: "browser", instance: "5f0c" })).toBeUndefined();
+  const waiting = followAgents(closed, [tab]);
+  expect(waiting.right).toMatchObject({ open: false });
+  expect(keys(waiting, "right")).toEqual([["diff", "files", "overview", "browser"]]);
+  expect(groups(waiting.right!.node)[0]!.active).toBe(0);
+  expect(followAgents(waiting, [tab])).toBe(waiting);
+  expect(inFront(waiting, tabKey(tab))).toBe(false);
+  const shown = showTab(waiting, tab);
+  expect(inFront(shown, tabKey(tab))).toBe(true);
+  expect(keys(followAgents(shown, []), "right")).toEqual([["diff", "files", "overview"]]);
+  // A window without a right panel gets one, closed.
+  expect(followAgents(fromSaved({ ...saved, right: null }), [tab]).right).toMatchObject({ open: false });
+});
+
+test("WEB-11: the saved layout leaves an agent's tab out", () => {
+  const shown = showTab(fromSaved(saved), agentTab("5f0c", "default"));
+  expect(toSaved(shown).right!.node).toMatchObject({
+    tabs: [{ kind: "diff" }, { kind: "files" }, { kind: "overview" }],
+    active: 2,
+  });
 });

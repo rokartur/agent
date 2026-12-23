@@ -1,4 +1,4 @@
-// What an `agent://` link opens, after T3 Code's `apps/web/src/components/promptLinks/NewThreadLinkView.tsx`,
+// What a link opens (an `agent://` one, or a web page when Agent is the default browser), after T3 Code's `apps/web/src/components/promptLinks/NewThreadLinkView.tsx`,
 // `ThreadLinkPrompt.tsx` and `apps/web/src/components/desktop/DesktopWebLinkCoordinator.tsx` at 3f4e5a2. A link only
 // ever opens a session and fills its draft: nothing here sends, picks a permission mode or switches a branch.
 //
@@ -6,6 +6,7 @@
 // tests drive them without a window. `desktop-shell.tsx` carries them out.
 
 import {
+  pairingCode,
   pairingOrigin,
   parseAppLink,
   parseNewThreadLink,
@@ -16,6 +17,8 @@ import {
   type PromptLinkPullRequest,
   type PromptLinkRepository,
 } from "./desktop-prompt-link";
+import { msg } from "./internationalization";
+import { addressProblem, looksLikeCode } from "./linked-hosts-model";
 
 /** T3 Code's titles for a link that opened nothing. */
 export const LINK_FAILED = "Could not open the link";
@@ -46,9 +49,33 @@ export type ReadLink =
   | { kind: "problem"; title: string; message: string }
   | { kind: "new"; link: NewThreadLink }
   | { kind: "thread"; session: string; prompt: LinkedPrompt | null; promptProblem: string | null }
-  | { kind: "pair"; url: string };
+  | { kind: "pair"; url: string }
+  | WebLink;
+
+/** A web page, or a file by its `file:` URL, which the OS handed to its default browser. */
+export type WebLink = { kind: "web"; url: string; pullRequest: WebPullRequest | null };
+export type WebPullRequest = { repository: Pick<PromptLinkRepository, "host" | "path">; number: number };
+
+// Any host is read: only a connected project's remote can match it. Azure's `_git` is not part of a remote's path.
+const PULL_REQUEST_PAGE = /^\/(.+?)\/(?:pulls?|-\/merge_requests|pull-requests|pullrequest)\/(\d+)(?:\/|$)/;
+
+function readWebLink(raw: string): WebLink | null {
+  const url = URL.canParse(raw) ? new URL(raw) : null;
+  if (url?.protocol === "file:") return { kind: "web", url: raw, pullRequest: null };
+  if (url?.protocol !== "http:" && url?.protocol !== "https:") return null;
+  const [, path, number] = PULL_REQUEST_PAGE.exec(url.pathname) ?? [];
+  const pullRequest = path
+    ? {
+        repository: { host: url.hostname.replace(/^www\./, ""), path: path.replace("_git/", "") },
+        number: Number(number),
+      }
+    : null;
+  return { kind: "web", url: raw, pullRequest };
+}
 
 export function readLink(raw: string, sessions: readonly LinkSession[]): ReadLink {
+  const web = readWebLink(raw);
+  if (web !== null) return web;
   const link = parseAppLink(raw);
   if (link === null) return { kind: "problem", title: LINK_FAILED, message: MALFORMED_LINK };
   if (link.kind === "pair") return { kind: "pair", url: link.url };
@@ -90,13 +117,13 @@ export type NewThreadDecision =
   /** A new session in the project. */
   | { kind: "draft"; project: LinkProject };
 
-const sameRepository = (remote: LinkRemote | null, repository: PromptLinkRepository) =>
+const sameRepository = (remote: LinkRemote | null, repository: WebPullRequest["repository"]) =>
   remote !== null &&
   remote.host.toLowerCase() === repository.host &&
   `${remote.owner}/${remote.name}`.toLowerCase() === repository.path.toLowerCase();
 
 /** The projects whose checkout is `repository`, the current session's first. */
-export async function projectsOf(repository: PromptLinkRepository, world: LinkWorld): Promise<LinkProject[]> {
+export async function projectsOf(repository: WebPullRequest["repository"], world: LinkWorld): Promise<LinkProject[]> {
   const listed = await world.projects();
   const remotes = await Promise.all(listed.map((project) => world.remoteOf(project.path).catch(() => null)));
   const found = listed.filter((_, index) => sameRepository(remotes[index] ?? null, repository));
@@ -138,8 +165,13 @@ export const repositoryName = promptLinkRepositoryName;
 export const pullRequestName = (pullRequest: PromptLinkPullRequest) =>
   `${promptLinkRepositoryName(pullRequest.repository)}#${pullRequest.number}`;
 
-/** The computer a pairing link names. Agent reaches a computer by its Tailscale machine name, so that is what it adds. */
-export type Pairing = { ok: true; origin: string; machine: string } | { ok: false; problem: string };
+/** The computer a pairing link names. With a one-time code the two computers are linked directly, at the link's own
+ * address, as T3 Code pairs. Without one there is nothing to trade, so the computer is added by its Tailscale machine
+ * name. `problem` is a message of the catalogs, or English. */
+export type Pairing =
+  | { ok: true; kind: "code"; origin: string; code: string }
+  | { ok: true; kind: "machine"; origin: string; machine: string }
+  | { ok: false; problem: string };
 
 const NOTHING_ADDED = "Nothing was added. You can add a computer by name in Settings → Environments.";
 
@@ -147,6 +179,14 @@ export function readPairing(url: string, nameProblem: (name: string) => string):
   const origin = pairingOrigin(url);
   if (origin === null)
     return { ok: false, problem: `This pairing link has no http or https address. ${NOTHING_ADDED}` };
+  const code = pairingCode(url);
+  if (code !== null) {
+    const unsafe = addressProblem(origin);
+    if (unsafe) return { ok: false, problem: unsafe };
+    return looksLikeCode(code)
+      ? { ok: true, kind: "code", origin, code }
+      : { ok: false, problem: msg("This link's pairing code does not read. Make a new link on that computer.") };
+  }
   const host = new URL(origin).hostname;
   if (/^[\d.]+$/.test(host) || host.startsWith("[")) {
     return {
@@ -157,7 +197,7 @@ export function readPairing(url: string, nameProblem: (name: string) => string):
   const machine = host.split(".")[0] ?? "";
   const problem = machine ? nameProblem(machine) : "The link names no computer.";
   if (problem) return { ok: false, problem: `${problem} ${NOTHING_ADDED}` };
-  return { ok: true, origin, machine };
+  return { ok: true, kind: "machine", origin, machine };
 }
 
 /** A prompt a link carried, waiting for the composer of its session to take it. */

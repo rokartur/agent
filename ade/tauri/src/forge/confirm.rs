@@ -26,6 +26,9 @@ pub struct ForgeOutcome {
     pub message: String,
     /// The page of what was made: a pull request, an issue, a repository.
     pub url: String,
+    /// A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+    /// and then its text.
+    pub posted: u32,
 }
 
 impl ForgeOutcome {

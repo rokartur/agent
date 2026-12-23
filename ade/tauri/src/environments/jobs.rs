@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-#[cfg(unix)]
 use super::askpass::{Askpass, Kind};
 
 /// Jobs kept so a window that reloads reads them again.
@@ -78,8 +77,8 @@ pub struct Job {
     host: String,
     started: u64,
     canceled: AtomicBool,
+    declined: AtomicBool,
     recorded: Mutex<Recorded>,
-    #[cfg(unix)]
     askpass: Mutex<Option<Arc<Askpass>>>,
     sink: Sink,
 }
@@ -142,7 +141,6 @@ impl Job {
     /// Runs `command` to its end, feeding it `stdin`, with `ssh`'s questions shown when `prompts` is set. Each output
     /// line becomes an event. Stopped when the job is canceled or `limit` passes.
     pub fn run(&self, mut command: Command, stdin: Option<&str>, prompts: bool, limit: Duration) -> Result<Ran, String> {
-        #[cfg(unix)]
         let askpass = if prompts {
             let askpass = Arc::new(Askpass::new()?);
             command.envs(askpass.env());
@@ -151,8 +149,6 @@ impl Job {
         } else {
             None
         };
-        #[cfg(not(unix))]
-        let _ = prompts;
         let program = command.get_program().to_string_lossy().into_owned();
         command.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|error| format!("Cannot run {program}: {error}. Nothing was changed."))?;
@@ -190,7 +186,6 @@ impl Job {
                     Ok(None) => {}
                     Err(_) => break,
                 }
-                #[cfg(unix)]
                 if let Some(askpass) = &askpass {
                     for request in askpass.arrived() {
                         self.push(JobUpdate::Prompt { prompt: request.id, text: ade_core::log::redact(&request.text), secret: request.kind == Kind::Secret, confirm: request.kind == Kind::Confirm });
@@ -200,10 +195,14 @@ impl Job {
                         deadline = Instant::now() + limit;
                     }
                 }
-                if self.canceled() || Instant::now() > deadline {
-                    stopped = Some(if self.canceled() { "Canceled." } else { "It did not finish in time and was stopped." });
+                let declined = self.declined.load(Ordering::Relaxed);
+                if self.canceled() || declined || Instant::now() > deadline {
+                    stopped = Some(match (self.canceled(), declined) {
+                        (true, _) => "Canceled.",
+                        (_, true) => "You declined to sign in. Nothing was run there.",
+                        _ => "It did not finish in time and was stopped.",
+                    });
                     let _ = child.kill();
-                    #[cfg(unix)]
                     if let Some(askpass) = &askpass {
                         askpass.close();
                     }
@@ -212,7 +211,6 @@ impl Job {
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
-            #[cfg(unix)]
             if let Some(askpass) = &askpass {
                 askpass.close();
             }
@@ -227,10 +225,7 @@ impl Job {
     }
 
     fn clear_prompts(&self) {
-        #[cfg(unix)]
-        {
-            *self.askpass.lock().unwrap() = None;
-        }
+        *self.askpass.lock().unwrap() = None;
         let open: Vec<String> = {
             let recorded = self.recorded.lock().unwrap();
             let mut open = Vec::new();
@@ -248,20 +243,25 @@ impl Job {
         }
     }
 
-    /// Hands the user's answer to the `ssh` that asked, or declines with None.
+    fn signs_in(&self, id: &str) -> bool {
+        self.recorded.lock().unwrap().events.iter().any(|event| matches!(&event.update, JobUpdate::Prompt { prompt, text, secret: true, .. } if prompt == id && !text.starts_with("Enter passphrase")))
+    }
+
+    /// Hands the user's answer to the `ssh` that asked, or declines with None. A declined password or code ends the run:
+    /// `ssh` would send an empty one, which the host counts as a failed sign-in, and ask again. A declined passphrase
+    /// only skips that key.
     pub fn answer(&self, prompt: &str, answer: Option<&str>) -> Result<(), String> {
-        #[cfg(unix)]
-        {
-            let askpass = self.askpass.lock().unwrap().clone().ok_or("ssh no longer waits for this answer. Nothing was sent.")?;
+        let askpass = self.askpass.lock().unwrap().clone().ok_or("ssh no longer waits for this answer. Nothing was sent.")?;
+        if answer.is_none() && self.signs_in(prompt) {
+            if !askpass.waiting() {
+                return Err("ssh no longer waits for this answer. Nothing was sent.".into());
+            }
+            self.declined.store(true, Ordering::Relaxed);
+        } else {
             askpass.answer(prompt, answer)?;
-            self.push(JobUpdate::PromptClosed { prompt: prompt.to_string() });
-            Ok(())
         }
-        #[cfg(not(unix))]
-        {
-            let _ = (prompt, answer);
-            Err("ssh asks no questions through the window on this system.".into())
-        }
+        self.push(JobUpdate::PromptClosed { prompt: prompt.to_string() });
+        Ok(())
     }
 }
 
@@ -279,8 +279,8 @@ impl Jobs {
             host: host.to_string(),
             started: ade_core::store::now_ms(),
             canceled: AtomicBool::new(false),
+            declined: AtomicBool::new(false),
             recorded: Mutex::default(),
-            #[cfg(unix)]
             askpass: Mutex::default(),
             sink,
         });
@@ -460,18 +460,23 @@ mod tests {
         assert!(!format!("{events:?}").contains("hunter2"));
         assert!(jobs.answer(&id, &prompt.0, Some("late")).is_err());
 
-        let id = jobs
-            .start("j5".into(), "Check", "box", quiet(), move |job| {
-                job.run(sh(r#""$SSH_ASKPASS" "Verification code: " || { echo declined; exit 7; }"#), None, true, Duration::from_secs(30)).map(|ran| format!("{:?} {}", ran.code, ran.out.trim()))
-            })
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !jobs.events(&id, 0).unwrap().iter().any(|event| matches!(event.update, JobUpdate::Prompt { .. })) {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
+        // A declined code ends the run before ssh could send an empty one; a declined passphrase only skips its key.
+        for (host, question, message) in [("box", "Verification code: ", "You declined to sign in. Nothing was run there."), ("mini", "Enter passphrase for key '/h/.ssh/id': ", "Some(7) skipped")] {
+            let asks = format!(r#""$SSH_ASKPASS" "{question}" || {{ echo skipped; exit 7; }}"#);
+            let id = jobs
+                .start(format!("ask-{host}"), "Check", host, quiet(), move |job| job.run(sh(&asks), None, true, Duration::from_secs(30)).map(|ran| format!("{:?} {}", ran.code, ran.out.trim())))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let asked = loop {
+                let found = jobs.events(&id, 0).unwrap().into_iter().find_map(|event| if let JobUpdate::Prompt { prompt, .. } = event.update { Some(prompt) } else { None });
+                if let Some(found) = found {
+                    break found;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            jobs.answer(&id, &asked, None).unwrap();
+            assert_eq!(settle(&jobs, &id).last().unwrap().update, JobUpdate::End { ok: message.starts_with("Some"), message: message.into() });
         }
-        let asked = jobs.events(&id, 0).unwrap().into_iter().find_map(|event| if let JobUpdate::Prompt { prompt, .. } = event.update { Some(prompt) } else { None }).unwrap();
-        jobs.answer(&id, &asked, None).unwrap();
-        assert_eq!(settle(&jobs, &id).last().unwrap().update, JobUpdate::End { ok: true, message: "Some(7) declined".into() });
     }
 }

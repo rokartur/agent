@@ -11,7 +11,7 @@ import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./
 import { appearanceStore, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
 import { DEFAULT_SETTINGS, LIMITS, ROWS, resolveEffective, revealOf, type Settings } from "./appearance-model";
-import { allThemes } from "./appearance-store";
+import { knownThemes } from "./appearance-store";
 import { ExportDialog, ImportDialog, ThemeCards, ThemeEditor, slotOf } from "./appearance-themes-panel";
 import { supportsMode, type Mode, type Theme } from "./appearance-themes";
 
@@ -91,7 +91,7 @@ export function AppearancePage({
   const wasEditing = useRef(false);
 
   const say = (text: string) => setMessage(text);
-  const themes = allThemes(state.themes);
+  const themes = knownThemes(state);
   const editedTheme = editing ? themes.find((theme) => theme.id === editing) : undefined;
   const set = (patch: Partial<Settings>) => store.update(patch);
   const preview = (patch: Partial<Settings>) => store.preview(patch);

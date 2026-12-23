@@ -3,6 +3,7 @@
 // the setting, and the app takes or drops the hold at once; the hold itself ends with the last turn or the window.
 import { cn } from "cn";
 import { useEffect, useState } from "react";
+import { useManagedPolicy } from "./managed-policy";
 import { errorText, setKeepAwake, useBackgroundState, type Awake } from "./background-ipc";
 import { awakeTitle } from "./background-model";
 import { Icon } from "./icon";
@@ -53,6 +54,7 @@ export function KeepAwakeFace({
   onLook?: () => void;
 }) {
   const t = useTranslation();
+  const policy = useManagedPolicy();
   return (
     <>
       <button
@@ -61,7 +63,11 @@ export function KeepAwakeFace({
         aria-pressed={awake.enabled}
         // Not `disabled`: the button keeps the focus and its tooltip, which says the policy sets it.
         aria-disabled={awake.locked || undefined}
-        title={failure ?? awakeTitle(awake, t)}
+        title={
+          failure ??
+          awakeTitle(awake, t) +
+            (awake.locked && policy ? " " + t("Managed by {organization}.", { organization: policy.owner }) : "")
+        }
         data-testid="keep-awake"
         data-held={awake.held}
         onClick={awake.locked ? undefined : onToggle}

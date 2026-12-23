@@ -11,7 +11,9 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { openNotification } from "./session-notifications";
 import { CLONES_KEY, notify } from "./add-project-toasts";
-import { useLocale } from "./internationalization";
+import { interpolate, useLocale, type Translate } from "./internationalization";
+import { DEFAULT_ACCESS } from "./linked-hosts-model";
+import { linkedHostsEnable, linkedHostsLink, linkedHostsView } from "./linked-hosts-ipc";
 import { MENU_ORIGIN_Y, watchAltMenuTap } from "./desktop-alt-tap";
 import { copyPromptLink, copySessionReference, type CopyWorld } from "./desktop-copy";
 import { FrontendLayer, FrontendPicker } from "./desktop-frontend";
@@ -48,6 +50,7 @@ import {
   LINK_FAILED,
   makeSequence,
   pendingPrompts,
+  projectsOf,
   PROMPT_FAILED,
   providerNote,
   pullRequestName,
@@ -56,12 +59,13 @@ import {
   repositoryName,
   type LinkProject,
   type LinkWorld,
+  type WebLink,
 } from "./desktop-links";
 import { installPasteAsText, installPrimaryPasteGuard, makePasteArm, requestPasteAsText } from "./desktop-paste";
 import type { NewThreadLink, PromptLinkPullRequest, PromptLinkRepository } from "./desktop-prompt-link";
 import { environmentSave, environmentsView } from "./environment-ipc";
 import { nameProblem } from "./environment-model";
-import { forgeLinks, forgeRepo, linkSession } from "./forge-ipc";
+import { forgeLinks, forgeRepo, forgeSettings, linkSession } from "./forge-ipc";
 import { agentsOnPath, projects, sessions as readSessions, type SessionInfo } from "./ipc";
 import { isScratch } from "./navigation";
 import { addFolder, sourcesInfo, startClone } from "./project-sources-ipc";
@@ -185,6 +189,10 @@ export type DesktopProps = {
   openProject: (path: string) => Promise<void>;
   /** Starts a session in `project` ("" for none) with the agent `command` ([] for the default); resolves to its id. */
   newSession: (project: string, command: string[]) => Promise<string>;
+  /** Shows a web page or a local file in a browser tab: beside the session whose browser is open, else in a new one. */
+  openWebPage: (url: string) => Promise<void>;
+  /** Shows a pull request of the project at `path` in the pull requests view. */
+  openPullRequest: (path: string, number: number) => Promise<void>;
   /** Saves what the page holds (drafts, editor buffers, the layout) before a reload; rejects to stay. */
   save: () => Promise<void>;
   checkForUpdates: () => void;
@@ -194,11 +202,16 @@ export type DesktopProps = {
 export type LinkQuestion =
   | { kind: "missing-repository"; repository: PromptLinkRepository; destination: string }
   | { kind: "pull-request"; project: LinkProject; pullRequest: PromptLinkPullRequest }
-  | { kind: "pair"; origin: string; machine: string };
+  | { kind: "pair"; origin: string; machine: string }
+  /** `off`: linked environments are off here, and a yes turns them on. */
+  | { kind: "link"; origin: string; off: boolean };
 type Asked = { question: LinkQuestion; answer: (answer: string | null) => void };
 
 /** What a link's dialog says and offers. A plain function: the tests read it without a window. */
-export function linkQuestion(asked: LinkQuestion): {
+export function linkQuestion(
+  asked: LinkQuestion,
+  t: Translate = interpolate,
+): {
   title: string;
   body: string;
   actions: { label: string; answer: string; primary: boolean }[];
@@ -226,6 +239,19 @@ export function linkQuestion(asked: LinkQuestion): {
         title: `Add the computer at ${asked.origin}?`,
         body: `Agent adds ${asked.machine} to your environments by its Tailscale machine name and reaches it over your tailnet. The rest of the link's address is not used.`,
         actions: [{ label: "Add computer", answer: "add", primary: true }],
+      };
+    case "link":
+      return {
+        title: t("Link the computer at {origin}?", { origin: asked.origin }),
+        body: [
+          t(
+            "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.",
+          ),
+          asked.off ? t("Linked environments are off on this computer. Continuing turns them on.") : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        actions: [{ label: t("Link computer"), answer: "link", primary: true }],
       };
   }
 }
@@ -285,7 +311,7 @@ const ARRIVAL_FAILED: Record<Arrival, string> = {
 };
 
 export function Desktop(props: DesktopProps) {
-  const { catalogLocale } = useLocale();
+  const { catalogLocale, translate: t } = useLocale();
   useEffect(() => {
     void menuLocale(catalogLocale).catch(failed("The application menu language did not change"));
   }, [catalogLocale]);
@@ -372,14 +398,24 @@ export function Desktop(props: DesktopProps) {
     return resolveProjectPathForDispatch(typed, null, platform);
   };
 
+  const world: LinkWorld = {
+    sessions: props.sessions ?? [],
+    currentProject: props.current && !isScratch(props.current) ? props.current.project : null,
+    projects,
+    remoteOf: async (project) => (await forgeRepo({ project })).remote,
+    pullRequestsOf: async (session) => (await forgeLinks(session)).filter((linked) => linked.kind === "pr"),
+  };
+
+  /** A page the OS handed over: a connected project's pull request goes to its own view, unless Settings says not to. */
+  const openWeb = async ({ url, pullRequest }: WebLink) => {
+    if (pullRequest !== null && (await forgeSettings()).pr_links_open_in_app) {
+      const [project] = await projectsOf(pullRequest.repository, world);
+      if (project !== undefined) return props.openPullRequest(project.path, pullRequest.number);
+    }
+    await props.openWebPage(url);
+  };
+
   const openNew = async (link: NewThreadLink) => {
-    const world: LinkWorld = {
-      sessions: props.sessions ?? [],
-      currentProject: props.current && !isScratch(props.current) ? props.current.project : null,
-      projects,
-      remoteOf: async (project) => (await forgeRepo({ project })).remote,
-      pullRequestsOf: async (session) => (await forgeLinks(session)).filter((linked) => linked.kind === "pr"),
-    };
     const decision = await decideNewThreadLink(link, world);
     if (decision.kind === "session") {
       props.openSession(decision.session);
@@ -434,11 +470,33 @@ export function Desktop(props: DesktopProps) {
 
   /** The pairing links this run already acted on: a second click on the same link does nothing, as in T3 Code. */
   const [paired] = useState(() => new Set<string>());
+  /** Links the computer the link names. Any page can open a link, so its code is spent only after a yes. */
+  const pairByCode = async (url: string, origin: string, code: string) => {
+    const refused = (description: string) =>
+      notify({ type: "error", title: t("Could not link the computer"), description });
+    try {
+      const { enabled, locked } = await linkedHostsView();
+      if (locked) return refused(locked);
+      if ((await ask({ kind: "link", origin, off: !enabled })) === null) return;
+      if (!enabled) await linkedHostsEnable(true);
+      const { linked } = await linkedHostsLink(origin, code, DEFAULT_ACCESS, "off", null);
+      paired.add(url);
+      notify({
+        type: "success",
+        title: t("Computer linked"),
+        description: t("{name} is in Settings → Environments → Linked environments.", { name: linked.label }),
+      });
+    } catch (error) {
+      refused(errorText(error));
+    }
+  };
+
   const pair = async (url: string) => {
+    if (paired.has(url)) return;
     const pairing = readPairing(url, nameProblem);
     if (!pairing.ok)
-      return notify({ type: "error", title: "Could not add the computer", description: pairing.problem });
-    if (paired.has(url)) return;
+      return notify({ type: "error", title: "Could not add the computer", description: t(pairing.problem) });
+    if (pairing.kind === "code") return pairByCode(url, pairing.origin, pairing.code);
     const listed = await client.fetchQuery({ queryKey: ENVIRONMENTS_QUERY, queryFn: environmentsView });
     if (listed.hosts.some((host) => host.id.toLowerCase() === pairing.machine.toLowerCase())) {
       paired.add(url);
@@ -467,6 +525,7 @@ export function Desktop(props: DesktopProps) {
     try {
       const link = readLink(raw, props.sessions ?? []);
       if (link.kind === "problem") return notify({ type: "error", title: link.title, description: link.message });
+      if (link.kind === "web") return await openWeb(link);
       if (link.kind === "pair") return await pair(link.url);
       if (link.kind === "new") return await openNew(link.link);
       props.openSession(link.session);
@@ -556,7 +615,7 @@ export function Desktop(props: DesktopProps) {
   useDesktopEvent(OPENED_EVENT, () => take("opened"));
   useDesktopEvent(CONTROL_EVENT, () => take("control"));
 
-  const shown = asked && linkQuestion(asked.question);
+  const shown = asked && linkQuestion(asked.question, t);
   return (
     <>
       <FrontendLayer />

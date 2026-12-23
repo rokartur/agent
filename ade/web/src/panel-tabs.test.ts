@@ -1,6 +1,15 @@
 import { expect, test } from "vitest";
-import { fromSaved, groupOf, showTab, tabKey, moveTab, showSessionPanel } from "./layout";
-import { closeTargets, closeViews, reopenView, selectedRange, tabRange, updateTab, viewFilePath } from "./panel-tabs";
+import { agentTab, fromSaved, groupOf, showTab, tabKey, moveTab, showSessionPanel } from "./layout";
+import {
+  browserView,
+  closeTargets,
+  closeViews,
+  reopenView,
+  selectedRange,
+  tabRange,
+  updateTab,
+  viewFilePath,
+} from "./panel-tabs";
 import type { Tab } from "./ipc";
 
 const file = (id: string): Tab => ({
@@ -142,4 +151,14 @@ test("a session panel restores only while its owner exists and can coexist with 
   expect(restored?.tab).toEqual(review);
   expect(groupOf(restored!.workspace, "review_diff:alpha")).toBeDefined();
   expect(closed).toEqual([]);
+});
+
+test("WEB-11: a closed tab of an agent does not come back, and one starts without sound", () => {
+  const tab = agentTab("5f0c", "default");
+  const history: Parameters<typeof closeViews>[2] = [];
+  const closed = closeViews(showTab(example(), tab), [tab], history);
+  expect(groupOf(closed, tabKey(tab))).toBeNull();
+  expect(history).toEqual([]);
+  expect(browserView({}, tabKey(tab)).muted).toBe(true);
+  expect(browserView({}, "browser").muted).toBe(false);
 });

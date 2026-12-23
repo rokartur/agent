@@ -1,0 +1,23 @@
+#!/bin/sh
+# The release server: the real installer and the binary the test mounts. Anything else is not there to download.
+echo "$*" >> "$HOME/curl.calls"
+to=-
+url=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) to=$2; shift ;;
+    http*) url=$1 ;;
+  esac
+  shift
+done
+case "$url" in
+  https://agent.rokartur.com/install.sh) from=/release/install.sh ;;
+  https://github.com/rokartur/agent/releases/latest/download/agent-linux-*) from=/release/agent ;;
+  https://github.com/rokartur/agent/releases/latest/download/SHA256SUMS)
+    sum=$(sha256sum /release/agent | cut -d' ' -f1)
+    for arch in aarch64 x86_64; do echo "$sum  agent-linux-$arch"; done
+    exit 0 ;;
+  *) echo "curl: the test serves no $url" >&2; exit 22 ;;
+esac
+if [ "$to" = - ]; then exec cat "$from"; fi
+exec cp "$from" "$to"

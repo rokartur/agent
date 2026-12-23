@@ -108,6 +108,8 @@ const question = (patch: Partial<Question> = {}): Question => ({
   field: "decision",
   reason_field: "decision_typed",
   asked_at: NOW - MINUTE,
+  expires_at: null,
+  kind_label: null,
   answered_at: null,
   answer: null,
   reason: null,
@@ -333,6 +335,15 @@ describe("runs", () => {
     expect(
       runDetail(run({ status: "queued", attempts: 1, retry_at: NOW + 5 * MINUTE, error: "No answer." }), NOW),
     ).toBe("Attempt 2 in 5 min. No answer.");
+    expect(
+      runDetail(
+        {
+          ...run({ status: "queued", attempts: 0, retry_at: NOW + 5 * MINUTE, error: "Down" }),
+          checkpoint: { retry: { tries: { work: 2 } } },
+        },
+        NOW,
+      ),
+    ).toBe("Attempt 3 in 5 min. Down");
     expect(runDetail(run({ status: "failed", error: "The turn was stopped." }), NOW)).toBe("The turn was stopped.");
     expect(runDetail(run({ status: "skipped", reason: "Missed by 2 h." }), NOW)).toBe("Missed by 2 h.");
     expect(runDetail(run({ status: "queued", started_at: null }), NOW)).toBe("Waits to start");

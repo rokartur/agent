@@ -27,6 +27,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 pub use device_accounts::{DeviceAccountEdit, DeviceAccounts};
+pub(crate) use files::canonical;
 pub use found::FoundServer;
 pub use hooks::{HooksView, LspInput, LspRow, ToolHookInput};
 pub use mcp::{McpFile, McpSaveInput, McpScope, McpServerRow};
@@ -374,22 +375,22 @@ pub async fn composer_skill(store: tauri::State<'_, std::sync::Mutex<ade_core::s
 
 #[tauri::command]
 pub async fn provider_routing(store: tauri::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
-    let (managed, locked) = {
+    let (managed, locked, owner) = {
         let state = store.lock().unwrap();
         let locked = routing::BEHAVIOR_KEYS.iter().copied().filter(|key| state.locked(&[key])).map(String::from).collect::<Vec<_>>();
         let managed = state.locked(&["providers"]) || state.locked(&["agents"]) || state.locked(&["permissions"]) || state.locked(&["permission_mode"]);
-        (managed, locked)
+        (managed, locked, state.policy.clone())
     };
     if let Some(RoutingEdit::Behavior { key, .. } | RoutingEdit::Exclusion { key, .. } | RoutingEdit::Limit { key, .. }) = &change
         && locked.contains(key)
     {
-        return Err("Your administrator manages this setting.".into());
+        return Err(owner.manages("this setting"));
     }
     if matches!(&change, Some(RoutingEdit::OpenCustomProviders)) && locked.iter().any(|key| key == "custom_providers") {
-        return Err("Your administrator manages this setting.".into());
+        return Err(owner.manages("this setting"));
     }
     if managed && change.is_some() {
-        return Err("Your administrator manages provider settings.".into());
+        return Err(owner.manages("provider settings"));
     }
     let mut view = blocking("Agent CLI preferences", move || routing::preferences(&home()?, change)).await?;
     view.locked = locked;
@@ -426,7 +427,7 @@ pub async fn device_accounts(store: tauri::State<'_, std::sync::Mutex<ade_core::
     {
         let state = store.lock().unwrap();
         if state.locked(&["providers"]) || state.locked(&["agents"]) {
-            return Err("Your administrator manages provider accounts.".into());
+            return Err(state.policy.manages("provider accounts"));
         }
     }
     blocking("Agent CLI accounts", move || device_accounts::edit(&home()?, change)).await

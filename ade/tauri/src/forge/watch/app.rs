@@ -202,7 +202,9 @@ impl Backend for Forge {
 /// Starts watching pull request `number` for session `id`, with its first read as the baseline. A pull request that
 /// cannot be read, a session that is not open, a host Agent cannot watch and a file that cannot be written are errors
 /// now, so no watch starts that cannot go on. A pull request that already merged or closed starts none and says so.
-pub fn start(app: AppHandle, place: Place, id: &str, number: u64, expected_repo: Option<&str>) -> Result<ForgeWatchState, String> {
+///
+/// `agent`: a call of the session's agent, for the repository it named. One of a turn the user stopped starts none.
+pub fn start(app: AppHandle, place: Place, id: &str, number: u64, agent: Option<&str>) -> Result<ForgeWatchState, String> {
     let meta = {
         let state = app.state::<Mutex<Store>>();
         let store = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -212,7 +214,7 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64, expected_repo:
         return Err(format!("{why} A watch needs a session that is open. Nothing was started."));
     }
     let reach = place.reach().map_err(Blocked::message)?;
-    if expected_repo.is_some_and(|expected| expected != reach.repo) {
+    if agent.is_some_and(|expected| expected != reach.repo) {
         return Err("The repository remote changed.".into());
     }
     if reach.repo.is_empty() {
@@ -222,7 +224,7 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64, expected_repo:
         return Err(format!("Agent cannot watch pull requests on {} yet. Nothing was started.", reach.provider.label()));
     }
     let timing = Timing::of_app();
-    let forge = Forge::new(app, place.clone(), reach.repo.clone());
+    let forge = Forge::new(app.clone(), place.clone(), reach.repo.clone());
     let (read, provider) = forge.fetch(number).map_err(Fault::message)?;
     let seen = match baseline(&read.pr, &read.me) {
         Ok(seen) => seen,
@@ -240,7 +242,9 @@ pub fn start(app: AppHandle, place: Place, id: &str, number: u64, expected_repo:
         first: super::interval(&timing, provider, &read.pr),
         timing,
     };
-    registry::start(spec, Arc::new(forge))
+    let halted =
+        || (agent.is_some() && crate::ipc::halted(&app.state::<crate::ipc::Sessions>(), id)).then(|| "The user stopped this session, so nothing is watched for it. Nothing was started.".to_string());
+    registry::start_unless(spec, Arc::new(forge), &halted)
 }
 
 /// What a pass of `resume` finds out about a saved watch before it decides.

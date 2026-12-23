@@ -48,7 +48,7 @@ def worklist(rows, report):
     if not files:
         raise ValueError("No Playwright specs in report")
     for row in rows:
-        if row.state in (parity.VERIFIED, parity.EXCLUDED):
+        if row.state in parity.SETTLED:
             continue
         tokens = [key for token in parity.backticked(row.source) for key in parity.expand(token)]
         named = {key.removeprefix("ade/web/e2e/") for key in tokens if key.startswith("ade/web/e2e/")}

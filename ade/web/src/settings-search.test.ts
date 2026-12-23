@@ -81,7 +81,8 @@ describe("settings search", () => {
   test("a section's name finds the settings on it", () => {
     const labs = searchSettings("labs", items, english);
     expect(labs.length).toBeGreaterThan(0);
-    expect(labs.every((item) => item.section === "labs")).toBe(true);
+    // ElevenLabs, a voice that reads aloud, has the word in its name.
+    expect(labs.filter((item) => item.section !== "labs").map((item) => item.id)).toEqual(["read-aloud"]);
     expect(ids(labs)).toContain("broadcast-mode");
   });
 

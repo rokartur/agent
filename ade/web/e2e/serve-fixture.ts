@@ -106,7 +106,8 @@ async function stream(response: ServerResponse, reply: Reply) {
   response.end();
 }
 
-async function provider() {
+/** A model of the test on loopback: it answers with the scripted `replies`, in order. */
+export async function provider() {
   const replies: Reply[] = [];
   const requests: ModelRequest[] = [];
   const titleReplies: Reply[] = [];
@@ -120,8 +121,11 @@ async function provider() {
   const children = new Map<string, Reply[]>();
   // Check all fields sent to the model, including background title requests. Never retain HTTP headers.
   const inputs: string[] = [];
+  let listing = 0;
   const http = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/messages") {
+      // The CLI asks here for a list of models as it starts, and takes no prompt before the answer.
+      if (listing) await new Promise((ready) => setTimeout(ready, listing));
       res.writeHead(404).end("{}");
       return;
     }
@@ -171,6 +175,8 @@ async function provider() {
     received: (text: string) => inputs.some((body) => body.includes(text)),
     requests,
     replies,
+    /** Keeps the list of models back for `ms`. */
+    slowModels: (ms: number) => void (listing = ms),
     scriptChild(prompt: string, ...answers: Reply[]) {
       children.set(prompt, answers);
     },

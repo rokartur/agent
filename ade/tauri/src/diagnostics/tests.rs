@@ -229,7 +229,7 @@ fn tool_call<'a>(arguments: Value, tools: &'a [String]) -> ToolCall<'a> {
 }
 
 fn auto() -> Layers {
-    Layers { user: json!({ "agent_feedback": "auto" }), policy: json!({}) }
+    Layers { user: json!({ "agent_feedback": "auto" }), ..Default::default() }
 }
 
 #[test]
@@ -315,7 +315,7 @@ fn a_report_is_refused_in_a_private_session_when_feedback_is_off_and_when_it_can
     assert!(opted_out.feedback_requests(None).unwrap().is_empty());
     assert!(opted_out.answer_feedback(&auto(), &card.id, FeedbackAnswer::Save, true).is_err());
     // Opting out in the original window still closes its live card without saving it.
-    let off = Layers { user: json!({ "agent_feedback": "off" }), policy: json!({}) };
+    let off = Layers { user: json!({ "agent_feedback": "off" }), ..Default::default() };
     let closed = diagnostics.answer_feedback(&off, &card.id, FeedbackAnswer::Save, true).unwrap();
     assert_eq!((closed.request.status, closed.refused.as_deref()), (feedback::FeedbackStatus::Cancelled, Some("Agent feedback is off, so this report was not saved.")));
     assert_eq!(opted_out.feedback_reports().unwrap().len(), 1, "only the report saved before the opt-out is there");

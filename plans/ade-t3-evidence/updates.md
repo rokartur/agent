@@ -38,6 +38,7 @@ kanał i CLI **zweryfikowane na macOS**, pozostałe gałęzie jak niżej.
   rozmiar musi zgadzać się z deklarowanym (≤ 1 GiB). `ADE_UPDATE_FEED_DIR` (bezwzględny folder) podmienia jedynie
   źródło bajtów na potrzeby testów; **klucz i wymaganie Developer ID są wkompilowane i nie dają się nadpisać**
   (w testach Rust zaufanie wstrzykuje się wyłącznie przez `Env` w `#[cfg(test)]`).
+  Od 2026-12-23 build debug, i tylko on, przyjmuje podpis testu z `ADE_TEST_UPDATE_SIGNER` (`updates-w1.md`).
 - Weryfikacja odbywa się dwa razy: po pobraniu i ponownie tuż przed podmianą (pobranie leży obok aplikacji).
 - Żaden krok nie dotyka `~/.agents` poza kluczem `update_channel` (zapis pod blokadą `settings.json.lock`, plik
   prywatny 0600, nieznane klucze zachowane, uszkodzony JSON nie jest nadpisywany) i rekordem

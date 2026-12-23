@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$1" in
+  -m) echo riscv64 ;;
+  *) exec /usr/bin/uname "$@" ;;
+esac

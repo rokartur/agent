@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, FAKE_CHUNKS, invoke, launchAgain, show, test } from "./app";
 
@@ -14,8 +15,15 @@ test("the page takes the system's appearance with @rokartur/ui's fonts and the O
   await expect(app.locator("body")).toHaveCSS("font-family", /^"Inter Variable"/);
   const accent = () => app.evaluate(() => document.documentElement.style.getPropertyValue("--system-accent"));
   // A Linux desktop without an accent in its portal, as on CI, keeps libadwaita's blue.
-  if (process.platform === "linux") await expect.poll(accent).toMatch(/^#[0-9a-f]{6}$/);
-  else await expect.poll(accent).not.toBe("#3584e4");
+  await expect.poll(accent).toMatch(/^#[0-9a-f]{6}$/);
+  if (process.platform === "darwin") await expect.poll(accent).not.toBe("#3584e4");
+  if (process.platform === "win32") {
+    // `AccentColor    REG_DWORD    0xffd47800`: alpha, blue, green, red.
+    const key = String.raw`HKCU\Software\Microsoft\Windows\DWM`;
+    const query = spawnSync("reg", ["query", key, "/v", "AccentColor"], { encoding: "utf8" });
+    const [, blue, green, red] = /0x[0-9a-f]{2}([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\s*$/i.exec(query.stdout) ?? [];
+    if (red) await expect.poll(accent).toBe(`#${red}${green}${blue}`.toLowerCase());
+  }
 });
 
 test("a later launch hands its link and its directory to the running app and exits", async ({ app, home }) => {

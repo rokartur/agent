@@ -52,6 +52,10 @@ pub trait App: Send + Sync + 'static {
     fn pair_device(&self, label: &str, address: &str) -> Result<(String, u64), String>;
     /// A pull request action through this computer's source control access.
     fn forge(&self, method: &str, params: Value) -> Result<Value, String>;
+    /// Whether this computer can transcribe a recording for a linked one: `{}`, or a code and why not.
+    fn voice(&self) -> Value;
+    /// The text of a linked computer's recording, or a code and why there is none. The recording is not kept.
+    fn transcribe(&self, wav: &[u8], language: &str, translate: bool, silence_filtering: bool) -> Value;
     /// The permission mode a session of this computer runs in now; empty when it reports none.
     fn mode_of(&self, session: &str) -> String;
     /// The sessions `session` came from: its parent and what it was forked from, and theirs.
@@ -419,6 +423,18 @@ impl Hosts {
             link_days: (model::LINK_LIFE_MS / model::DAY_MS) as u32,
             now,
         }
+    }
+
+    /// Each link's id and name, and why it cannot be used now, from what is known here. None while this is off.
+    pub fn places(&self) -> Vec<(String, String, Option<String>)> {
+        if self.active().is_err() {
+            return Vec::new();
+        }
+        let now = self.now();
+        let reason = |link: &Link| {
+            unusable(link, now).or_else(|| (!link.access.operates()).then(|| format!("The link to {} reads only, so it cannot transcribe there. Link it again with more access.", link.shown())))
+        };
+        self.store.lock().unwrap().stored.links.iter().map(|link| (link.id.clone(), link.shown().to_string(), reason(link))).collect()
     }
 
     /// Drops what ended: invitations past their five minutes and links that ended long enough ago.

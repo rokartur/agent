@@ -111,7 +111,7 @@ pub fn facts(name: &str) -> Option<&'static Facts> {
     FACTS.iter().find(|tool| tool.name == name)
 }
 
-/// Every tool in tools.json order; `Agent` carries the swarm prompt like jcode's `swarm`.
+/// Every tool in tools.json order, the shell tool still as `Bash`: `Client` renames it on the way out; `Agent` carries the swarm prompt like jcode's `swarm`.
 /// One fixed list: the tools head the cached prompt prefix, so changing it mid-session rewrites the whole cache.
 /// `image_generate` is whether an account has an image model; without one ImageGenerate is left out. `code` is the `code_mode` setting.
 /// The Home Screen widget tools come only with `AGENT_FEATURE_FLAGS=home_widgets` (`widgets::enabled`).
@@ -124,15 +124,20 @@ pub fn schemas(swarm_prompt: &str, image_generate: bool, code: bool) -> Value {
         _ => true,
     };
     let mut tools: Vec<Value> = all.into_iter().filter(offered).collect();
+    let shell = process::Shell::active();
+    if shell != process::Shell::Bash {
+        for tool in &mut tools {
+            tool["description"] = if tool["name"] == "Bash" {
+                format!("Run a command in the cwd. {} No stdin. A lone cd DIR moves the session. run_in_background returns a task id.", shell.instructions())
+            } else {
+                shell.named(tool["description"].as_str().unwrap_or_default())
+            }
+            .into();
+        }
+    }
     if let Some(tool) = tools.iter_mut().find(|tool| tool["name"] == "Agent") {
         let base = tool["description"].as_str().expect("tools.json describes Agent");
         tool["description"] = format!("{base}\n\nSwarm prompt (user-tunable via ~/.agents/swarm-prompt.md):\n{swarm_prompt}").into();
-    }
-    let shell = process::Shell::active();
-    if shell != process::Shell::Bash
-        && let Some(tool) = tools.iter_mut().find(|t| t["name"] == "Bash")
-    {
-        tool["description"] = format!("Run a command in the cwd. {} No stdin. A lone cd DIR moves the session. run_in_background returns a task id.", shell.instructions()).into();
     }
     Value::Array(tools)
 }
@@ -151,7 +156,7 @@ pub fn undeclared_params(schemas: &Value, name: &str, input: &Value) -> Option<S
         return None;
     }
     let listed: Vec<String> = undeclared.iter().map(|path| format!("`{path}`")).collect();
-    Some(format!("{name} does not take {}.", listed.join(", ")))
+    Some(format!("{} does not take {}.", process::Shell::active().offered(name), listed.join(", ")))
 }
 
 fn collect_undeclared(value: &Value, schema: &Value, at: &str, undeclared: &mut BTreeSet<String>) {

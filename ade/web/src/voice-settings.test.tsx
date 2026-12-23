@@ -3,17 +3,19 @@
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
-import type { VoiceModel, VoiceStatus } from "./media-ipc";
+import type { VoiceEngine, VoiceModel, VoiceStatus } from "./media-ipc";
 import {
   SPEED_CHOICES,
   VOICE_LANGUAGES,
   actionLabel,
   engineChoices,
   engineLine,
-  englishOnly,
+  filterChoices,
+  hears,
   languageChoices,
   languageNote,
   meter,
+  modelLanguages,
   modelRow,
   modelRows,
   modelSize,
@@ -30,16 +32,26 @@ const model = (name: string, change: Partial<VoiceModel> = {}): VoiceModel => ({
   state: "missing",
   received: 0,
   problem: null,
+  languages: name.includes(".en") ? ["en"] : [],
+  detects: !name.includes(".en"),
+  translates: !name.includes(".en") && !name.includes("turbo"),
+  license: "MIT",
   ...change,
 });
+
+/** Two of the models this app runs itself: one tells the language, the other translates and does not. */
+const PARAKEET = model("parakeet-tdt-0.6b-v3", { languages: ["en", "de", "sv", "pl"], translates: false });
+const CANARY = model("canary-180m-flash", { languages: ["en", "de", "es", "fr"], detects: false, translates: true });
+const MOONSHINE = model("moonshine-tiny", { languages: ["en"], detects: false, translates: false });
 
 const STOPPED = "The download of base stopped: (18) transfer closed. Download it again to go on from where it stopped.";
 
 const STATUS: VoiceStatus = {
   engines: [
-    { id: "apple", label: "On-device (Apple)", available: true, live: true, reason: null },
+    { id: "apple", kind: "local", label: "On-device (Apple)", available: true, live: true, reason: null },
     {
       id: "whisper",
+      kind: "local",
       label: "Whisper (local model)",
       available: false,
       live: false,
@@ -49,6 +61,7 @@ const STATUS: VoiceStatus = {
   engine: "apple",
   recorder: null,
   model: "large-v3-turbo-q5_0",
+  cli_model: "large-v3-turbo-q5_0",
   language: "pl",
   models: [
     model("large-v3-turbo-q5_0", { state: "installed" }),
@@ -63,7 +76,7 @@ const STATUS: VoiceStatus = {
       problem: STOPPED,
     }),
     model("tiny", { bytes: 77_691_713, speed: 5, accuracy: 1, state: "downloading", received: 31_000_000 }),
-    model("my-own", { bytes: 1_234_567, speed: 0, accuracy: 0, known: false, state: "installed" }),
+    model("my-own", { bytes: 1_234_567, speed: 0, accuracy: 0, known: false, state: "installed", license: "" }),
   ],
 };
 
@@ -85,7 +98,7 @@ describe("the choices of the Voice page (SET-14, SET-15)", () => {
     ]);
     expect(languageChoices("pl")).toHaveLength(12);
     expect(
-      languageChoices("pt-BR", "base.en")
+      languageChoices("pt-BR", { languages: ["en"] })
         .filter((x) => !x.disabled)
         .map((x) => x.value),
     ).toEqual(["auto", "en"]);
@@ -96,10 +109,29 @@ describe("the choices of the Voice page (SET-14, SET-15)", () => {
     languageChoices("pl").pop();
     expect(languageChoices("pl")).toHaveLength(12);
     expect(
-      languageChoices("pt-BR", "base.en")
+      languageChoices("pt-BR", { languages: ["en"] })
         .filter((x) => !x.disabled)
         .map((x) => x.value),
     ).toEqual(["auto", "en"]);
+  });
+
+  test("the languages of the model in use join the CLI's, and one it does not hear cannot be chosen", () => {
+    const choices = languageChoices("pt-BR", PARAKEET);
+    expect(choices.filter((x) => !x.disabled).map((x) => x.label)).toEqual([
+      "Detect automatically",
+      "English",
+      "Polish",
+      "German",
+      "Swedish",
+    ]);
+    // The one in settings.json stays in the list, though not to be chosen again.
+    expect(choices.at(-1)).toEqual({ value: "pt-BR", label: "pt-BR", disabled: true });
+    expect([
+      hears(PARAKEET, "de-AT"),
+      hears(PARAKEET, "ja"),
+      hears(PARAKEET, "auto"),
+      hears(model("tiny"), "sw"),
+    ]).toEqual([true, false, true, true]);
   });
 
   test("the engines start with the app's own pick and keep the ones that cannot run, marked", () => {
@@ -111,6 +143,17 @@ describe("the choices of the Voice page (SET-14, SET-15)", () => {
     expect(engineChoices({ engines: [], engine: null }, "auto")).toEqual([{ value: "auto", label: "Automatic" }]);
     expect(engineChoices(STATUS, "cloud").at(-1)).toEqual({ value: "cloud", label: "cloud (not on this device)" });
     expect(engineChoices(STATUS, "whisper")).toHaveLength(3);
+    const away: VoiceEngine[] = [
+      { id: "environment:up", kind: "environment", label: "Studio", available: true, live: false, reason: null },
+      { id: "xai", kind: "cloud", label: "Grok", available: false, live: false, reason: "Add your xAI API key." },
+    ];
+    // Named with this device's own: chosen by the user alone, never by "Automatic".
+    expect(engineChoices({ engines: away, engine: null }, "environment:gone")).toEqual([
+      { value: "auto", label: "Automatic" },
+      { value: "environment:up", label: "Studio" },
+      { value: "xai", label: "Grok (not set up)" },
+      { value: "environment:gone", label: "Environment no longer linked" },
+    ]);
   });
 
   test("an engine's line says how it hears, or why it cannot", () => {
@@ -196,15 +239,63 @@ describe("the whisper models of the Voice page (CMD-20, SET-15)", () => {
     expect(names("zzz")).toEqual([]);
   });
 
-  test("an English-only model with another language warns as the CLI does", () => {
-    expect(englishOnly("small.en-q5_1")).toBe(true);
-    expect(englishOnly("small")).toBe(false);
-    expect(languageNote({ model: "small.en", language: "pl" })).toBe(
-      "small.en hears English only, so Voice language pl does not apply.",
+  test("a language leaves the models that hear it (VOX-03)", () => {
+    const status = { ...STATUS, models: [model("tiny"), model("tiny.en"), PARAKEET, CANARY, MOONSHINE] };
+    const names = (filter: string) => modelRows(status, "", filter).map((row) => row.model.name);
+    expect(names("auto")).toHaveLength(5);
+    expect(names("en")).toHaveLength(5);
+    expect(names("pl")).toEqual(["tiny", "parakeet-tdt-0.6b-v3"]);
+    expect(names("sv")).toEqual(["tiny", "parakeet-tdt-0.6b-v3"]);
+    expect(names("fr")).toEqual(["tiny", "canary-180m-flash"]);
+    // Every language a model names can be asked for, and automatic detection is none.
+    const filters = filterChoices(status.models);
+    expect(filters.slice(0, 2)).toEqual([
+      { value: "en", label: "English" },
+      { value: "pl", label: "Polish" },
+    ]);
+    expect(filters.at(-1)).toEqual({ value: "sv", label: "Swedish" });
+  });
+
+  test("a model tells its languages in a few words", () => {
+    expect(modelLanguages(model("tiny"))).toBeNull();
+    expect(modelLanguages(MOONSHINE)).toEqual({ short: ["English only", { count: 1 }], all: "English" });
+    expect(modelLanguages(model("german", { languages: ["de"] }))?.short[0]).toBe("German");
+    expect(modelLanguages(PARAKEET)).toEqual({
+      short: ["{count} languages", { count: 4 }],
+      all: "English, German, Swedish, Polish",
+    });
+  });
+
+  test("the model of /voice in the CLI is not offered for deleting while the app uses another (VOX-03)", () => {
+    const status = {
+      ...STATUS,
+      model: "moonshine-tiny",
+      models: [...STATUS.models, { ...MOONSHINE, state: "installed" as const }],
+    };
+    const rows = Object.fromEntries(modelRows(status, "").map((row) => [row.model.name, row]));
+    expect(rows["large-v3-turbo-q5_0"]).toMatchObject({
+      inUse: false,
+      status: "Installed, used by /voice in Agent CLI",
+      actions: ["use"],
+    });
+    expect(rows["moonshine-tiny"]).toMatchObject({ inUse: true, status: "In use", actions: [] });
+  });
+
+  test("a model that does not hear the language chosen says what it does instead", () => {
+    const note = (about: VoiceModel, language: string) =>
+      languageNote(about, language)?.[0].replace("{model}", about.name).replace("{language}", language) ?? null;
+    expect(note(model("small.en"), "pl")).toBe("small.en hears English only, so Voice language pl does not apply.");
+    expect(note(model("small.en"), "en")).toBeNull();
+    expect(note(model("small.en"), "auto")).toBeNull();
+    expect(note(model("small"), "pl")).toBeNull();
+    expect(note(MOONSHINE, "pl")).toContain("hears English only");
+    expect([note(PARAKEET, "pl"), note(PARAKEET, "auto")]).toEqual([null, null]);
+    expect(note(PARAKEET, "ja")).toBe(
+      "parakeet-tdt-0.6b-v3 does not hear Voice language ja, so it detects the language.",
     );
-    expect(languageNote({ model: "small.en", language: "en" })).toBeNull();
-    expect(languageNote({ model: "small.en", language: "auto" })).toBeNull();
-    expect(languageNote({ model: "small", language: "pl" })).toBeNull();
+    expect(note(CANARY, "de")).toBeNull();
+    expect(note(CANARY, "pl")).toBe("canary-180m-flash does not hear Voice language pl, so it listens for English.");
+    expect(note(CANARY, "auto")).toBe("canary-180m-flash cannot detect the language, so it listens for English.");
   });
 
   test("deleting asks twice", () => {
@@ -264,8 +355,8 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
   test("it has the four parts with their choices as they stand", () => {
     const html = page();
     const read = text(html);
-    for (const heading of ["Voice input", "Advanced", "Whisper", "Read aloud"]) {
-      expect(html).toContain(`<section aria-label="${heading}"`);
+    for (const heading of ["Voice input", "Advanced", "Local models", "Read aloud"]) {
+      expect(html).toMatch(new RegExp(`<section (id="[a-z-]+" )?aria-label="${heading}"`));
       expect(read).toContain(heading);
     }
     for (const label of [
@@ -327,6 +418,16 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
     expect(html.match(/aria-label="Speed \d of 5, accuracy \d of 5"/g)).toHaveLength(STATUS.models.length - 1);
   });
 
+  test("a model of another family has its languages and license (VOX-03)", () => {
+    const models = [model("tiny.en"), PARAKEET, { ...CANARY, license: "CC BY 4.0" }];
+    const html = page({ status: { ...STATUS, models, model: CANARY.name, language: "auto" } });
+    expect(html).toContain('title="English, German, Spanish, French"');
+    expect(text(html)).toContain("canary-180m-flash 4 languages CC BY 4.0");
+    expect(html).toMatch(
+      /<p role="status"[^>]*>canary-180m-flash cannot detect the language, so it listens for English/,
+    );
+  });
+
   test("a download that stopped says why in its row, and a refused change at the top", () => {
     const html = page({ problem: "small is not on this device yet. Download it first." });
     const alerts = [...html.matchAll(/<p role="alert"[^>]*>([^<]*)<\/p>/g)].map((found) => found[1]);
@@ -335,7 +436,7 @@ describe("the Voice page as it renders (CMD-20, SET-14, SET-15)", () => {
   });
 
   test("an English-only model in use with another language shows the CLI's warning", () => {
-    const status = { ...STATUS, model: "small.en" };
+    const status = { ...STATUS, model: "small.en", cli_model: "small.en" };
     const html = page({ status });
     expect(html).toMatch(
       /<p role="status"[^>]*>small\.en hears English only, so Voice language pl does not apply\.<\/p>/,

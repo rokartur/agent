@@ -3,18 +3,26 @@
 // subscription.
 import { describe, expect, test } from "vitest";
 import { MINUTE, NOW, access, device } from "./client-access-fixtures";
-import { OPERATE, OTHER_REQUEST, READ, REQUEST, mcp, pending, subscription, tool } from "./external-mcp-fixtures";
+import {
+  LEVELS,
+  OPERATE,
+  OTHER_REQUEST,
+  READ,
+  REQUEST,
+  mcp,
+  pending,
+  subscription,
+  tool,
+} from "./external-mcp-fixtures";
 import {
   MCP_APPS,
   OTHER_MCP_APP_STEPS,
   accessGoesTo,
-  accessLevels,
   approvalState,
-  askedLevel,
+  askedFor,
   clock,
   gate,
   handoffAction,
-  levelOf,
   mcpUrl,
   noticeLine,
   pairedApps,
@@ -134,37 +142,6 @@ describe("the addresses", () => {
   });
 });
 
-describe("what an app may be given", () => {
-  test("two levels, the least first, and each asks client access for exactly its scopes", () => {
-    expect(accessLevels(mcp()).map((level) => [level.id, level.title, level.scopes])).toEqual([
-      ["read", "Read only", [READ]],
-      ["operate", "Operate tasks", [READ, OPERATE]],
-    ]);
-  });
-
-  test("a level whose scope this computer does not give an outside app is not offered", () => {
-    expect(accessLevels(mcp({ scopes: [READ] })).map((level) => level.id)).toEqual(["read"]);
-    expect(accessLevels(mcp({ scopes: [] }))).toEqual([]);
-    expect(accessLevels(mcp({ scopes: [OPERATE] }))).toEqual([]);
-  });
-
-  test("no level carries a scope beyond reading and operating", () => {
-    const every = accessLevels(mcp({ scopes: [READ, OPERATE, "diagnostics:read", "filesystem:read"] }));
-    expect(new Set(every.flatMap((level) => level.scopes))).toEqual(new Set([READ, OPERATE]));
-  });
-
-  test("scopes amount to the widest level they cover, and never to more", () => {
-    const levels = accessLevels(mcp());
-    expect(levelOf([READ], levels)?.id).toBe("read");
-    expect(levelOf([], levels)?.id).toBe("read");
-    expect(levelOf([OPERATE], levels)?.id).toBe("operate");
-    expect(levelOf([READ, OPERATE, "filesystem:read"], levels)?.id).toBe("operate");
-    expect(levelOf(["filesystem:read"], levels)?.id).toBe("read");
-    expect(levelOf([READ, OPERATE], accessLevels(mcp({ scopes: [READ] })))?.id).toBe("read");
-    expect(levelOf([READ, OPERATE], [])).toBeNull();
-  });
-});
-
 describe("the apps", () => {
   const URL = `${ROUTED}/mcp`;
 
@@ -268,11 +245,12 @@ describe("a sign-in that waits", () => {
     });
   });
 
-  test("what the app asked for is a hint, and an app that asked for nothing gives none", () => {
-    const levels = accessLevels(mcp());
-    expect(askedLevel(pending(), levels)?.id).toBe("operate");
-    expect(askedLevel(pending({ asked: [READ] }), levels)?.id).toBe("read");
-    expect(askedLevel(pending({ asked: [] }), levels)).toBeNull();
+  test("what the app asked for is said as what it wants to do, and an app that asked for nothing gives none", () => {
+    expect(askedFor(pending())).toBe("Read and act on threads");
+    expect(askedFor(pending({ asked: [READ] }))).toBe("Read threads");
+    expect(askedFor(pending({ asked: [] }))).toBe("");
+    // Negative: a scope no app is given is not repeated as if it could be.
+    expect(askedFor(pending({ asked: ["filesystem:read"] }))).toBe("");
   });
 
   test("it says when it was asked and when it stops waiting", () => {
@@ -342,13 +320,17 @@ describe("the tools", () => {
     expect(toolNote(tool({ offered: false }))).toBe("Not offered: this computer keeps it from outside apps");
     expect(toolNote(tool({ limited: true }))).toBe("Reads only: this computer keeps its action from outside apps");
     expect(toolNote(tool({ offered: false, limited: true }))).toContain("Not offered");
+    expect(toolNote(tool({ full: true }))).toBe("Full access only");
+    expect(toolNote(tool({ full: true, offered: false }))).toContain("Not offered");
   });
 
   test("a level counts the tools an app paired at it is offered, and no tool that is kept back", () => {
-    const [read, operate] = accessLevels(mcp());
-    if (!read || !operate) throw new Error("two levels");
+    const [read, operate, , , full] = LEVELS;
+    if (!read || !operate || !full) throw new Error("five levels");
     expect(toolCount(mcp(), read)).toBe(3);
-    expect(toolCount(mcp(), operate)).toBe(6);
+    // The one that changes projects comes with full access alone.
+    expect(toolCount(mcp(), operate)).toBe(5);
+    expect(toolCount(mcp(), full)).toBe(6);
     const kept = mcp({
       tools: [tool(), tool({ name: "agent_thread_send", scope: OPERATE, offered: false })],
     });

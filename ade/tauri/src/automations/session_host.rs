@@ -82,7 +82,7 @@ impl SessionHost {
                     let Some(records) = Self::records(&app, &session) else { return };
                     match at_work(&records, mark, prompt) {
                         Some(true) => {
-                            if let Err(error) = ipc::cancel_turn(app.state::<Sessions>(), session) {
+                            if let Err(error) = ipc::end_turn(&app.state::<Sessions>(), &session) {
                                 eprintln!("ade: automations: a cancelled run goes on: {error}");
                             }
                             return;
@@ -186,7 +186,7 @@ impl Host for SessionHost {
         let (session, via) = match &launch.target {
             Target::New { project, command, title } => {
                 let worktree = ipc::unattended_mode(&self.app.state::<Mutex<Store>>().lock().unwrap(), project)?;
-                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree);
+                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree, None, String::new());
                 let id = wait(move || tauri::async_runtime::block_on(start))??;
                 let store = self.app.state::<Mutex<Store>>();
                 let mut store = store.lock().unwrap();
@@ -315,7 +315,21 @@ pub fn question_of(request: &Value, message: &str, schema: &Value, now: u64) -> 
         Some((field, choices, reason_field)) => (Some(field), choices, reason_field),
         None => (None, Vec::new(), None),
     };
-    Question { id: request.to_string(), title: message.trim().to_string(), choices, links: Vec::new(), kind: None, field, reason_field, asked_at: now, answered_at: None, answer: None, reason: None }
+    Question {
+        id: request.to_string(),
+        title: message.trim().to_string(),
+        choices,
+        links: Vec::new(),
+        kind: None,
+        field,
+        reason_field,
+        asked_at: now,
+        expires_at: None,
+        kind_label: None,
+        answered_at: None,
+        answer: None,
+        reason: None,
+    }
 }
 
 /// Where the reading of a session's records is: how many were read, and what the run's turn has done so far.

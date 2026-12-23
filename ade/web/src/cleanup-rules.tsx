@@ -3,6 +3,7 @@ import { Input } from "@rokartur/ui/input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { ManagedBy } from "./managed-policy";
 
 type Rules = {
   worktreeAfterDays: number | null;
@@ -141,7 +142,7 @@ function Editor({ project, scope, data }: { project: string; scope: Scope; data:
           ignored files and local changes.
         </p>
         {data.locked ? (
-          <p>Managed by your administrator.</p>
+          <ManagedBy />
         ) : (
           <Button type="submit" size="sm" variant="secondary">
             Save cleanup rules

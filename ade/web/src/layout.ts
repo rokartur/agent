@@ -27,6 +27,32 @@ export function tabKey(tab: Tab) {
   return tab.kind;
 }
 
+/** What starts the instance of a tab an agent opened: the rest is the id of its native view. */
+const AGENT = "agent-";
+export const agentTab = (id: string, profile: string): Tab => ({ kind: "browser", instance: AGENT + id, profile });
+/** The native view of a tab an agent opened; undefined for any other tab. */
+export const agentTabId = (tab: Tab) =>
+  tab.kind === "browser" && tab.instance?.startsWith(AGENT) ? tab.instance.slice(AGENT.length) : undefined;
+
+/** The workspace with exactly `tabs` of agents: a new one waits in the right panel, which stays as it is. */
+export function followAgents(workspace: Workspace, tabs: readonly Tab[]): Workspace {
+  const kept = new Set(tabs.map(tabKey));
+  let next = workspace;
+  for (const tab of allTabs(workspace))
+    if (agentTabId(tab) && !kept.has(tabKey(tab))) next = removeTab(next, tabKey(tab));
+  for (const tab of tabs) {
+    if (contains(next, tabKey(tab))) continue;
+    if (!next.right) next = setDock(next, "right", {});
+    const first = groups(next.right!.node)[0]!;
+    next = edit(next, (group) => (group.id === first.id ? { ...group, tabs: [...group.tabs, tab] } : group));
+  }
+  return next;
+}
+
+/** Whether the tab `key` is the one its group shows, in an open dock or the center. */
+export const inFront = (workspace: Workspace, key: string) =>
+  shownGroups(workspace).some((group) => group.tabs[group.active] && tabKey(group.tabs[group.active]!) === key);
+
 export function fromSaved(layout: Layout): Workspace {
   const node = (saved: SavedNode): Node =>
     saved.kind === "tabs"
@@ -42,7 +68,9 @@ export function fromSaved(layout: Layout): Workspace {
   };
 }
 
-export function toSaved(workspace: Workspace): Layout {
+export function toSaved(shown: Workspace): Layout {
+  // An agent's tab ends with the app.
+  const workspace = followAgents(shown, []);
   const save = (node: Node): SavedNode =>
     node.kind === "group"
       ? { kind: "tabs", tabs: node.tabs, active: node.active }

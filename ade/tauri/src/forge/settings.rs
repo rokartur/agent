@@ -73,6 +73,8 @@ pub struct ForgeView {
     pub state: String,
     pub search: String,
     pub author: String,
+    /// Of an issue.
+    pub assignee: String,
     pub label: String,
     pub group: String,
     /// Grouping is independent of the review status filter. Older views used `group` for both.

@@ -6,16 +6,17 @@
 // is the app's own stand-in (`--fake-agent`). Nothing outside the test's home is read or written, and nothing is
 // sent beyond this computer.
 import { QUIET } from "./diagnostics-env";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView, PairingTicket_Serialize } from "../src/client-access-bindings";
-import type { ExternalMcpView } from "../src/external-mcp-bindings";
+import type { Access, ExternalMcpView } from "../src/external-mcp-bindings";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { test as served } from "./serve-fixture";
 
 /** The page's entry in the settings navigation (`settings-sections.ts`, id `access`). */
 const PAGE = "Sharing & access";
@@ -443,7 +444,7 @@ test("an app signs in with the owner's answer in the window, reads what it was g
   await expect(dialog).toContainText("Connect E2E Assistant");
   await expect(dialog).toContainText("name set by the app");
   await expect(dialog).toContainText(`${LOCAL}:53111 on the computer whose browser opened the sign-in`);
-  await expect(dialog).toContainText("Operate tasks · you decide below");
+  await expect(dialog).toContainText("Read and act on threads · you decide below");
   await expect(dialog).toContainText("Only approve a sign-in you just started.");
   await expect(dialog.getByRole("button", { name: "Choose what it may do" })).toBeDisabled();
   await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
@@ -651,12 +652,12 @@ test("the wizard hands an app the address and a one-time code that signs in one 
   await wizard.getByRole("button", { name: "Something else…" }).click();
   await next.click();
   await expect(wizard).toContainText("What can the app do?");
-  await wizard.getByRole("radio", { name: /^Operate tasks/ }).click();
+  await wizard.getByRole("radio", { name: /^Auto-accept edits/ }).click();
   await next.click();
   await expect(wizard).toContainText(`${on.local}/mcp`);
   await expect(wizard).toContainText("Add a remote MCP server with OAuth.");
   await expect(wizard).toContainText("Apps that require their own client ID cannot connect.");
-  await expect(wizard).toContainText("Code to approve Operate tasks");
+  await expect(wizard).toContainText("Code to approve Auto-accept edits");
   expect((await wizard.innerText()).match(CODE), "no code is made before the owner asks").toBeNull();
   expect((await access(app.page)).pairings).toEqual([]);
 
@@ -672,7 +673,7 @@ test("the wizard hands an app the address and a one-time code that signs in one 
   // Negative: a code for an app pairs no device, a device's code signs no app in, and a guess signs nobody in.
   const other = (await invoke(app.page, "external_mcp_pair", {
     label: "E2E other app",
-    scopes: [READ],
+    level: "read-only",
     address: null,
   })) as PairingTicket_Serialize;
   const asDevice = await send(on.port, "POST", "/client/v1/pair", { json: { code: other.code, bearer: true } });
@@ -690,10 +691,12 @@ test("the wizard hands an app the address and a one-time code that signs in one 
   const guess = await decide(on.port, { request: asked.request, decision: "approve", code: "AAAA-AAAA-AAAA" });
   expect(guess.status).toBe(403);
   expect((await access(app.page)).clients, "nobody is paired by a refusal").toEqual([]);
-  // Negative: an outside app is given reading and operating, and nothing else, whoever asks.
-  await expect(
-    invoke(app.page, "external_mcp_pair", { label: "E2E wide", scopes: [READ, "filesystem:read"], address: null }),
-  ).rejects.toThrow(/An outside app can be given/);
+  // Negative: an outside app is given one of the five levels, and nothing else, whoever asks.
+  for (const wide of [{ level: "bypass" }, { level: "" }, { scopes: [READ, "filesystem:read"] }]) {
+    await expect(invoke(app.page, "external_mcp_pair", { label: "E2E wide", address: null, ...wide })).rejects.toThrow(
+      /level/,
+    );
+  }
 
   // The owner types the wizard's code on the sign-in page: the app is signed in with what the code carries.
   const approved = await decide(on.port, { request: asked.request, decision: "approve", code });
@@ -723,7 +726,7 @@ test("the wizard hands an app the address and a one-time code that signs in one 
   expect(reused.status).toBe(403);
   const clients = (await access(app.page)).clients;
   expect(clients.map((client) => client.kind)).toEqual(["agent"]);
-  expect(clients[0]!.scopes).toEqual([READ, OPERATE]);
+  expect(clients[0]).toMatchObject({ scopes: [READ, OPERATE], level: "accept-edits" });
 
   // The app gives its own token back, and it stops working.
   const revoked = await send(on.port, "POST", "/oauth/mcp/revoke", { form: { token: signedIn.token } });
@@ -756,7 +759,8 @@ test("an app that may operate runs a turn through its tools and follows it by po
   // The owner makes a code for an app that may operate, and the app signs in with it.
   const made = (await invoke(app.page, "external_mcp_pair", {
     label: "E2E Operator",
-    scopes: [READ, OPERATE],
+    // The stand-in agent reports no permission mode, so only full access may message it.
+    level: "full-access",
     address: null,
   })) as PairingTicket_Serialize;
   const asked = await askToSignIn(on.port, "E2E Operator");
@@ -890,11 +894,11 @@ test("an app that may operate runs a turn through its tools and follows it by po
   await app.quit();
 });
 
-async function operator(page: Page, label: string) {
+async function operator(page: Page, label: string, level: Access = "full-access") {
   const on = (await invoke(page, "client_access_enable", { enabled: true })) as ClientAccessView;
   const made = (await invoke(page, "external_mcp_pair", {
     label,
-    scopes: [READ, OPERATE],
+    level,
     address: null,
   })) as PairingTicket_Serialize;
   const asked = await askToSignIn(on.port, label);
@@ -903,6 +907,678 @@ async function operator(page: Page, label: string) {
   const { token } = await exchange(on.port, asked.clientId, at(approved.json, "result", "redirect") as string);
   return { on, token };
 }
+
+/** A home whose installed `agent` is the app's own stand-in, so an outside app may start threads with it by name. */
+function homeWithAgent() {
+  const home = newHome();
+  const fake = ["agent", "acp"];
+  mkdirSync(join(home, "bin"));
+  writeFileSync(join(home, "bin", "agent"), `#!/bin/sh\nexec "${process.env.ADE_APP}" --fake-agent\n`);
+  chmodSync(join(home, "bin", "agent"), 0o755);
+  const env = {
+    PATH: [join(home, "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter),
+    ADE_FAKE_CHUNKS: "3",
+  };
+  return { home, fake, env };
+}
+
+/** The permission mode a thread runs in, as its agent last said it, through a tool that only reads. */
+async function modeOf(port: number, token: string, threadId: string) {
+  const read = await tool(port, token, "agent_thread_configure", { threadId });
+  expect(read.refused, JSON.stringify(read.value)).toBe(false);
+  return (read.value.options as Fields[]).find((option) => option.category === "mode")?.current;
+}
+
+test("EXT-02: each of the five levels is a limit on what an app starts and on what it may message", async ({
+  launch,
+}) => {
+  test.setTimeout(240_000);
+  const { home, fake, env } = homeWithAgent();
+  seedIndex(home, [{ id: "owners", title: "The owner's thread", cwd: home, updated: 1, command: fake }]);
+  // The agent starts in its loosest mode, so a level that is only shown and not enforced lets it stay there.
+  const modes = "bypassPermissions,auto,acceptEdits,default,plan";
+  const app = await launch(home, { ...env, ADE_FAKE_MODES: modes }, { inheritEnv: false });
+  const on = (await invoke(app.page, "client_access_enable", { enabled: true })) as ClientAccessView;
+  const section = await openSection(app.page);
+  // The owner's own thread runs in the loosest mode.
+  await invoke(app.page, "warm_session", { id: "owners" });
+
+  const expected = [
+    { title: "Read only", level: "read-only", limit: undefined, mode: undefined },
+    { title: "Supervised", level: "ask", limit: "ask", mode: "default" },
+    { title: "Auto-accept edits", level: "accept-edits", limit: "accept-edits", mode: "acceptEdits" },
+    { title: "Auto", level: "auto", limit: "auto", mode: "auto" },
+    { title: "Full access", level: "full-access", limit: "", mode: "bypassPermissions" },
+  ];
+  const signedIn: Paired[] = [];
+  for (const [index, { title, level, limit, mode }] of expected.entries()) {
+    // The owner answers in Agent's window, where the five levels are the choice.
+    const asked = await askToSignIn(on.port, `E2E ${title}`);
+    await section.getByRole("button", { name: `Review E2E ${title}`, exact: true }).click();
+    const dialog = app.page.getByRole("dialog", { name: "Agent sign-in" });
+    await expect(dialog.getByRole("radio")).toHaveText(expected.map((option) => new RegExp(`^${option.title}`)));
+    await dialog.getByRole("radio").nth(index).click();
+    await dialog.getByRole("button", { name: `Approve ${title}`, exact: true }).click();
+    await dialog.getByRole("button", { name: "Done" }).click();
+    const continued = await decide(on.port, { request: asked.request, decision: "continue" });
+    const { token } = await exchange(on.port, asked.clientId, at(continued.json, "result", "redirect") as string);
+    const client = (await access(app.page)).clients.find((paired) => paired.label === `E2E ${title}`);
+    expect(client?.level).toBe(level);
+    // Thirty days from the sign-in, to the minute.
+    expect(Math.abs(client!.expires - client!.created - 30 * 24 * 60 * 60 * 1000)).toBeLessThan(60_000);
+    expect((await tool(on.port, token, "agent_environment_read")).value.access).toBe(level);
+
+    const start = {
+      title: `From ${title}`,
+      scratch: true,
+      agent: "agent",
+      message: "go",
+      clientRequestId: `e2e-${level}`,
+    };
+    const launched = await tool(on.port, token, "agent_thread_launch", start);
+    if (limit === undefined) {
+      expect([launched.refused, launched.value.code]).toEqual([true, "capability_denied"]);
+      signedIn.push({ token, thread: "", title, id: client!.id });
+      continue;
+    }
+    expect(launched.refused, JSON.stringify(launched.value)).toBe(false);
+    const thread = launched.value.threadId as string;
+    await settled(on.port, token, thread, launched.value.runId);
+    expect(await modeOf(on.port, token, thread), `${title}: the mode its thread ran in`).toBe(mode);
+    const saved = readIndex(home).findLast((record) => record.id === thread) as Fields;
+    expect(saved.max_mode ?? "", `${title}: the limit is the thread's own`).toBe(limit);
+    signedIn.push({ token, thread, title, id: client!.id });
+  }
+  const [reader, supervised, , , full] = signedIn as [Paired, Paired, Paired, Paired, Paired];
+
+  // The owner cannot loosen a limited thread past its limit either: the limit is the thread's, not the app's.
+  const modePicker = {
+    id: "mode",
+    name: "Permission mode",
+    category: "mode",
+    current: "default",
+    choices: modes.split(",").map((value) => ({ value, name: value })),
+  };
+  await expect(
+    invoke(app.page, "set_option", {
+      id: supervised.thread,
+      option: modePicker,
+      value: "bypassPermissions",
+      confirmed: true,
+    }),
+  ).rejects.toThrow();
+
+  // Below full access an app acts only on threads within its level, whoever started them, and sends no command.
+  const refusedBy = async (by: Paired, name: string, args: Fields) => {
+    const answer = await tool(on.port, by.token, name, args);
+    return [answer.refused, String(answer.value.message)] as const;
+  };
+  for (const [name, args] of [
+    ["agent_thread_send", { threadId: "owners", message: "hi" }],
+    ["agent_thread_update", { threadId: "owners", action: "rename", title: "Taken" }],
+    ["agent_thread_organize", { threadId: "owners", action: "archive" }],
+    ["agent_thread_send", { threadId: full.thread, message: "hi" }],
+  ] as [string, Fields][]) {
+    const [refused, message] = await refusedBy(supervised, name, args);
+    expect(refused, name).toBe(true);
+    expect(message).toContain("runs in bypassPermissions, above Supervised");
+  }
+  const command = await refusedBy(supervised, "agent_thread_send", { threadId: supervised.thread, message: "!ls" });
+  expect(command[0]).toBe(true);
+  expect(command[1]).toContain("not a command");
+  const readable = await tool(on.port, supervised.token, "agent_thread_read", { threadId: "owners" });
+  expect(readable.refused, "reading is not acting").toBe(false);
+  // An app with a looser level messages the supervised thread, and the thread stays supervised.
+  const looser = await tool(on.port, full.token, "agent_thread_send", { threadId: supervised.thread, message: "more" });
+  expect(looser.refused, JSON.stringify(looser.value)).toBe(false);
+  await settled(on.port, full.token, supervised.thread, looser.value.runId);
+  expect(await modeOf(on.port, reader.token, supervised.thread)).toBe("default");
+  const owners = await tool(on.port, full.token, "agent_thread_send", { threadId: "owners", message: "hi" });
+  expect(owners.refused, JSON.stringify(owners.value)).toBe(false);
+  await settled(on.port, full.token, "owners", owners.value.runId);
+
+  // The list of paired clients names the level, and a revoked app loses its access with its next call.
+  const paired = app.page.getByRole("region", { name: "Settings" });
+  await expect(paired).toContainText("Signs in again in 29 days, used or not (30 days after it signed in).");
+  await invoke(app.page, "client_access_revoke", { id: supervised.id });
+  const gone = await rpcRaw(on.port, supervised.token, "tools/call", {
+    name: "agent_thread_send",
+    arguments: { threadId: supervised.thread, message: "after the revoke" },
+  });
+  expect([gone.status, at(gone.json, "error", "code")]).toEqual([401, "revoked"]);
+  const kept = await tool(on.port, reader.token, "agent_thread_read", { threadId: supervised.thread });
+  expect(JSON.stringify(kept.value)).not.toContain("after the revoke");
+  await app.quit();
+
+  // The levels are kept over a restart.
+  const again = await launch(home, { ...env, ADE_FAKE_MODES: modes }, { inheritEnv: false });
+  const levels = (await access(again.page)).clients.map((client) => client.level).sort();
+  expect(levels).toEqual(["accept-edits", "auto", "full-access", "read-only"]);
+  await again.quit();
+});
+
+/** A repository with one commit on `main`, made with none of the user's Git configuration. */
+function repository(path: string) {
+  mkdirSync(path, { recursive: true });
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: path,
+      env: { ...process.env, HOME: path, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(path, "no-config") },
+      stdio: "pipe",
+    });
+  git("init", "--quiet", "--initial-branch=main");
+  writeFileSync(join(path, "README.md"), "# Fixture\n");
+  git("add", "README.md");
+  const who = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"];
+  git(...who, "commit", "--quiet", "--message", "Fixture");
+}
+
+/** The sessions the store holds, each once, whatever revisions of them it wrote. */
+const sessionIds = (home: string) =>
+  new Set(
+    readIndex(home)
+      .filter((record) => record.kind === undefined)
+      .map((record) => record.id as string),
+  );
+
+/** How many messages `threadId` was given, by its text. */
+async function messagesOf(port: number, token: string, threadId: string) {
+  const read = await tool(port, token, "agent_thread_read", { threadId, limit: 100 });
+  expect(read.refused, JSON.stringify(read.value)).toBe(false);
+  const items = read.value.items as { type: string; text: string }[];
+  return items
+    .filter((item) => item.type === "user")
+    .map((item) => item.text)
+    .reverse();
+}
+
+served("EXT-02: the default agent works within an app's level, whatever its own settings allow", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { home, model } = shared;
+  // The owner lets the CLI do anything without asking, which an app at Supervised must not inherit.
+  const settings = join(home, ".agents", "settings.json");
+  writeFileSync(
+    settings,
+    JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), permission_mode: "full access" }),
+  );
+  const app = await shared.open();
+  const { page } = app;
+  const { on, token } = await operator(page, "E2E Supervised", "ask");
+  const receipt = join(home, "receipt.txt");
+  const writes = (id: string) => ({
+    tool: { id, name: "Bash", input: { command: `echo ${id} >> "${receipt}"` } },
+  });
+  model.replies.push(writes("supervised"), { text: "Written after the owner agreed." });
+  const started = await tool(on.port, token, "agent_thread_launch", {
+    title: "Write it",
+    scratch: true,
+    message: "Write the receipt.",
+  });
+  expect(started.refused, JSON.stringify(started.value)).toBe(false);
+  const threadId = started.value.threadId as string;
+  expect((readIndex(home).findLast((record) => record.id === threadId) as Fields).max_mode).toBe("ask");
+  await page.locator(`[data-session="${threadId}"]`).first().click();
+  const allow = page.getByTestId("chat").getByRole("button", { name: "Allow once" });
+  await expect(allow, "the command waits for the owner").toBeVisible({ timeout: 30_000 });
+  expect(existsSync(receipt)).toBe(false);
+  const asking = await tool(on.port, token, "agent_thread_wait", { threadId, timeoutMs: 1000 });
+  expect(asking.value.status).toBe("needs_input");
+  await allow.click();
+  await settled(on.port, token, threadId, started.value.runId);
+  expect(readFileSync(receipt, "utf8").trim()).toBe("supervised");
+  expect(await modeOf(on.port, token, threadId)).toBe("ask");
+  // The same thread takes the app's next message, still within its level.
+  model.replies.push({ text: "Still supervised." });
+  const next = await tool(on.port, token, "agent_thread_send", { threadId, message: "And now?" });
+  expect(next.refused, JSON.stringify(next.value)).toBe(false);
+  await settled(on.port, token, threadId, next.value.runId);
+  expect(JSON.stringify((await tool(on.port, token, "agent_thread_read", { threadId })).value)).toContain(
+    "Still supervised.",
+  );
+  await app.quit();
+});
+
+test("EXT-06: a launch sent again with its clientRequestId starts no second thread, also after a restart", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const { home, env } = homeWithAgent();
+  const app = await launch(home, env, { inheritEnv: false });
+  const { on, token } = await operator(app.page, "E2E Launcher");
+  const other = await operator(app.page, "E2E Other launcher");
+  const before = sessionIds(home).size;
+  const start = { title: "Asked once", scratch: true, agent: "agent", message: "go", clientRequestId: "launch-1" };
+  // Twice at the same time, as after a timeout, and once more when the turn is over.
+  const [first, second] = await Promise.all([1, 2].map(() => tool(on.port, token, "agent_thread_launch", start)));
+  expect(first!.refused, JSON.stringify(first!.value)).toBe(false);
+  expect(second!.refused, JSON.stringify(second!.value)).toBe(false);
+  const { threadId, runId } = first!.value as { threadId: string; runId: string };
+  expect(second!.value).toMatchObject({ threadId, runId });
+  await settled(on.port, token, threadId, runId);
+  await tool(on.port, token, "agent_thread_update", { threadId, action: "rename", title: "Renamed since" });
+  expect((await tool(on.port, token, "agent_thread_launch", start)).value).toMatchObject({
+    threadId,
+    runId,
+    status: "idle",
+  });
+  expect(sessionIds(home).size, "one session on disk").toBe(before + 1);
+  expect(await messagesOf(on.port, token, threadId), "with its message once").toEqual(["go"]);
+
+  // Another id is another thread, and an id is its app's own: the other app's launch-1 is not this one's.
+  const more = await tool(on.port, token, "agent_thread_launch", { ...start, clientRequestId: "launch-2" });
+  const others = await tool(on.port, other.token, "agent_thread_launch", start);
+  expect(new Set([threadId, more.value.threadId, others.value.threadId]).size).toBe(3);
+  await settled(on.port, token, more.value.threadId as string, more.value.runId);
+  await settled(on.port, token, others.value.threadId as string, others.value.runId);
+  expect(sessionIds(home).size).toBe(before + 3);
+  await app.quit();
+
+  const again = await launch(home, env, { inheritEnv: false });
+  await expect.poll(async () => (await access(again.page)).running).toBe(true);
+  const { port } = await access(again.page);
+  const repeated = await tool(port, token, "agent_thread_launch", start);
+  expect(repeated.value, JSON.stringify(repeated.value)).toMatchObject({ threadId, status: "idle" });
+  expect(sessionIds(home).size, "and none after a restart").toBe(before + 3);
+  expect(await messagesOf(port, token, threadId)).toEqual(["go"]);
+  const listed = await tool(port, token, "agent_thread_list", { titleContains: "Renamed since" });
+  expect(listed.value, "the retry did not take the new title back").toMatchObject({ total: 1 });
+  await again.quit();
+});
+
+test("EXT-06: projects, worktrees, defaults, attachments and forks are the app's to change only at its level", async ({
+  launch,
+}) => {
+  test.setTimeout(180_000);
+  const { home, env } = homeWithAgent();
+  repository(join(home, "repo"));
+  repository(join(home, "remote"));
+  mkdirSync(join(home, "plain"));
+  const git = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(home, "no-gitconfig"), GIT_ALLOW_PROTOCOL: "file" };
+  const app = await launch(home, { ...env, ...git }, { inheritEnv: false });
+  const { on, token } = await operator(app.page, "E2E Full");
+  const reader = (await operator(app.page, "E2E Reader", "read-only")).token;
+  const auto = (await operator(app.page, "E2E Auto", "auto")).token;
+  const full = async (name: string, args: Fields = {}) => {
+    const answer = await tool(on.port, token, name, args);
+    expect(answer.refused, `${name}: ${JSON.stringify(answer.value)}`).toBe(false);
+    return answer.value;
+  };
+  const projectsNow = async () => (await full("agent_project_list")).projects as { projectId: string; title: string }[];
+
+  // The tools of projects are Full access's: a lower level neither sees them nor calls them.
+  const mine = ["agent_project_create", "agent_project_update", "agent_project_delete", "agent_project_clone"];
+  const changes: [string, Fields][] = [
+    ["agent_project_create", { workspaceRoot: join(home, "plain") }],
+    ["agent_environment_preferences_update", { defaultThreadEnvMode: "worktree" }],
+  ];
+  for (const [name, args] of changes) {
+    for (const lower of [reader, auto]) {
+      const refused = await tool(on.port, lower, name, args);
+      expect([refused.refused, refused.value.code], name).toEqual([true, "capability_denied"]);
+    }
+  }
+  expect((await toolNames(on.port, auto)).filter((name) => mine.includes(name))).toEqual([]);
+  expect((await toolNames(on.port, token)).filter((name) => mine.includes(name)).sort()).toEqual([...mine].sort());
+  expect(await projectsNow()).toEqual([]);
+
+  // A folder that is there, one that is not, and one made from a title.
+  const repo = await full("agent_project_create", { workspaceRoot: join(home, "repo"), title: "Demo" });
+  expect(repo).toMatchObject({ projectId: join(home, "repo"), created: false });
+  const missing = await tool(on.port, token, "agent_project_create", { workspaceRoot: join(home, "new", "one") });
+  expect(missing.refused).toBe(true);
+  expect(existsSync(join(home, "new"))).toBe(false);
+  const made = await full("agent_project_create", {
+    workspaceRoot: join(home, "new", "one"),
+    createWorkspaceRootIfMissing: true,
+  });
+  expect(made).toMatchObject({ projectId: join(home, "new", "one"), created: true });
+  expect(existsSync(join(home, "new", "one"))).toBe(true);
+  await full("agent_project_update", { projectId: repo.projectId, title: "Demo renamed" });
+  expect(await projectsNow()).toContainEqual(
+    expect.objectContaining({ projectId: repo.projectId, title: "Demo renamed" }),
+  );
+
+  // A clone answers at once, and the project says how far it is.
+  const clone = await full("agent_project_clone", {
+    remoteUrl: join(home, "remote"),
+    destination: join(home, "cloned"),
+  });
+  await expect
+    .poll(
+      async () =>
+        ((await full("agent_project_read", { projectId: clone.projectId })).clone as Fields)?.status ?? "ready",
+      {
+        timeout: 30_000,
+      },
+    )
+    .toBe("done");
+  await expect.poll(() => existsSync(join(home, "cloned", "README.md")), { timeout: 30_000 }).toBe(true);
+
+  // Agent's defaults: read with the environment, changed one at a time.
+  const defaults = { defaultThreadEnvMode: "local", newWorktreesStartFromOrigin: false };
+  expect((await full("agent_environment_read")).preferences).toMatchObject(defaults);
+  await full("agent_environment_preferences_update", { newWorktreesStartFromOrigin: true });
+  await full("agent_environment_preferences_update", { sourceControlWritingStyle: "conventional_commits" });
+  expect((await full("agent_environment_read")).preferences).toMatchObject({
+    ...defaults,
+    newWorktreesStartFromOrigin: true,
+    sourceControlWritingStyle: "conventional_commits",
+  });
+  await full("agent_environment_preferences_update", { newWorktreesStartFromOrigin: false });
+
+  // A thread in a new worktree, which the list then names; one more thread goes into the same worktree.
+  const listed = await full("agent_worktree_list", { projectId: repo.projectId });
+  expect(listed).toMatchObject({ repository: join(home, "repo"), defaultBaseRef: "main" });
+  const tree = await full("agent_thread_launch", {
+    title: "In a worktree",
+    agent: "agent",
+    projectId: repo.projectId,
+    message: "go",
+    workspaceStrategy: { type: "create_worktree", baseRef: "main" },
+  });
+  await settled(on.port, token, tree.threadId as string, tree.runId);
+  const where = (id: unknown) => (readIndex(home).findLast((record) => record.id === id) as Fields).cwd as string;
+  const folder = where(tree.threadId);
+  expect(folder).not.toBe(repo.projectId);
+  expect(existsSync(join(folder, "README.md"))).toBe(true);
+  const trees = (await full("agent_worktree_list", { projectId: repo.projectId })).worktrees as Fields[];
+  // In use means that a turn works in it now, and this one has ended.
+  expect(trees).toContainEqual(expect.objectContaining({ path: folder, madeByAgent: true, inUse: false }));
+  const beside = await full("agent_thread_launch", {
+    title: "Beside it",
+    agent: "agent",
+    projectId: repo.projectId,
+    workspaceStrategy: { type: "existing_worktree", worktreePath: folder },
+  });
+  expect(where(beside.threadId)).toBe(folder);
+  const outsideIt = await tool(on.port, token, "agent_thread_launch", {
+    title: "Elsewhere",
+    agent: "agent",
+    projectId: repo.projectId,
+    workspaceStrategy: { type: "existing_worktree", worktreePath: home },
+  });
+  expect(outsideIt.refused, "a folder that is no worktree of the project is refused").toBe(true);
+
+  // An upload that is not sent is taken back, by the app that sent it.
+  const upload = await full("agent_attachment_prepare_upload", { threadId: tree.threadId, name: "note.txt" });
+  const address = new URL(upload.uploadUrl as string);
+  const uploaded = await fetch(`http://${LOCAL}:${on.port}${address.pathname}`, {
+    method: "POST",
+    headers: { ...(upload.headers as Record<string, string>), Authorization: `Bearer ${token}` },
+    body: "a note",
+  });
+  expect(uploaded.status).toBe(200);
+  const attachment = at(await uploaded.json(), "result") as string;
+  expect(readFileSync(attachment, "utf8")).toBe("a note");
+  const foreign = await tool(on.port, auto, "agent_attachment_discard", { attachment });
+  expect(foreign.refused, "another app's upload is not there").toBe(true);
+  await full("agent_attachment_discard", { attachment });
+  expect(existsSync(attachment)).toBe(false);
+
+  // A fork is a thread of its own that says where it is from.
+  const fork = await full("agent_thread_transfer", { threadId: tree.threadId, action: "fork", title: "Another try" });
+  expect(fork.targetThreadId).not.toBe(tree.threadId);
+  const related = await full("agent_thread_transfer", { threadId: tree.threadId, action: "status" });
+  expect(related.transfers).toContainEqual(
+    expect.objectContaining({ sourceThreadId: tree.threadId, targetThreadId: fork.targetThreadId }),
+  );
+
+  // A turn that hangs is ended by the app that names it.
+  const hung = await full("agent_thread_send", { threadId: tree.threadId, message: "hold" });
+  expect(hung.delivery).toBe("started");
+  await expect
+    .poll(async () => (await tool(on.port, token, "agent_thread_force_stop", { threadId: tree.threadId })).value.runId)
+    .toBeTruthy();
+  const running = await full("agent_thread_force_stop", { threadId: tree.threadId });
+  expect(running.status).toBe("running");
+  await full("agent_thread_force_stop", { threadId: tree.threadId, runId: running.runId });
+  await settled(on.port, token, tree.threadId as string, undefined);
+
+  // A project with threads goes only when the app says so, and takes neither its folder nor its threads along.
+  const keepIt = await tool(on.port, token, "agent_project_delete", { projectId: repo.projectId });
+  expect(keepIt.refused).toBe(true);
+  expect(String(keepIt.value.message)).toContain("force");
+  await full("agent_project_delete", { projectId: repo.projectId, force: true });
+  await full("agent_project_delete", { projectId: made.projectId });
+  expect(existsSync(join(home, "repo", "README.md"))).toBe(true);
+  const kept = await full("agent_thread_read", { threadId: tree.threadId });
+  expect(JSON.stringify(kept)).toContain("go");
+  const closed = await tool(on.port, token, "agent_thread_launch", {
+    title: "Too late",
+    agent: "agent",
+    projectId: repo.projectId,
+  });
+  expect(closed.refused, "no new thread starts in a removed project").toBe(true);
+  await app.quit();
+});
+
+test("EXT-06: messages an app queued wait above the composer, stop with the turn, and go on one at a time", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const { home, fake, env } = homeWithAgent();
+  seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: fake }]);
+  const app = await launch(home, env, { inheritEnv: false });
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "work");
+  const { on, token } = await operator(app.page, "E2E Queue");
+  const reader = (await operator(app.page, "E2E Queue reader", "read-only")).token;
+  const say = async (message: string, mode = "queue") => {
+    const sent = await tool(on.port, token, "agent_thread_send", { threadId: "work", message, mode });
+    expect(sent.refused, JSON.stringify(sent.value)).toBe(false);
+    return sent.value;
+  };
+  const queue = (args: Fields, by = token) => tool(on.port, by, "agent_queue", { threadId: "work", ...args });
+  const texts = async () => ((await queue({ action: "list" })).value.items as Fields[]).map((item) => item.text);
+
+  expect((await say("hold")).delivery, "an idle thread takes it at once").toBe("started");
+  const one = await say("one");
+  const two = await say("two");
+  const three = await say("three");
+  expect([one.delivery, two.delivery, three.delivery]).toEqual(["queued", "queued", "queued"]);
+  const waiting = app.page.getByRole("list", { name: "Messages waiting from outside" }).getByRole("listitem");
+  await expect(waiting).toHaveCount(3);
+  await expect(waiting.first()).toContainText("one");
+  await expect(waiting.first()).toContainText("From E2E Queue");
+
+  // The app reorders and edits what waits; one that only reads sees it and changes nothing.
+  await queue({ action: "reorder", queuedRunId: two.runId, beforeRunId: one.runId });
+  await queue({ action: "edit", queuedRunId: one.runId, text: "one, edited" });
+  expect(await texts()).toEqual(["two", "one, edited", "three"]);
+  expect((await queue({ action: "list" }, reader)).refused).toBe(false);
+  expect((await queue({ action: "cancel", queuedRunId: two.runId }, reader)).value.code).toBe("capability_denied");
+  await expect(waiting.first()).toContainText("two");
+  // The person takes one out.
+  await waiting
+    .filter({ hasText: "three" })
+    .getByRole("button", { name: /^Remove the message/ })
+    .click();
+  await expect(waiting).toHaveCount(2);
+  expect(await texts()).toEqual(["two", "one, edited"]);
+  expect((await queue({ action: "read", queuedRunId: three.runId })).value.code).toBe("conflict");
+
+  // Stopping the turn holds the rest: nothing goes to the agent behind the person's back.
+  await tool(on.port, token, "agent_thread_interrupt", { threadId: "work" });
+  await expect(app.page.getByRole("region", { name: /waiting from outside$/ })).toContainText("Paused");
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(await messagesOf(on.port, token, "work")).toEqual(["hold"]);
+  // The person sends the first on, and the next follows by itself when that turn ends.
+  await waiting
+    .first()
+    .getByRole("button", { name: /^Send the message/ })
+    .click();
+  await expect
+    .poll(() => messagesOf(on.port, token, "work"), { timeout: 30_000 })
+    .toEqual(["hold", "two", "one, edited"]);
+  await expect(waiting).toHaveCount(0);
+  await settled(on.port, token, "work", one.runId);
+  await app.quit();
+});
+
+served("EXT-06: an app answers a question, sends a file and finds the thread again by its text", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { model } = shared;
+  const app = await shared.open();
+  const { on, token } = await operator(app.page, "E2E Requests", "ask");
+  const reader = (await operator(app.page, "E2E Requests reader", "read-only")).token;
+  const call = async (name: string, args: Fields) => {
+    const answer = await tool(on.port, token, name, args);
+    expect(answer.refused, `${name}: ${JSON.stringify(answer.value)}`).toBe(false);
+    return answer.value;
+  };
+  const colours = [
+    { label: "Red", description: "warm" },
+    { label: "Blue", description: "cold" },
+  ];
+  model.replies.push(
+    {
+      tool: {
+        id: "colour",
+        name: "AskUserQuestion",
+        input: { questions: [{ question: "Which colour?", header: "Colour", options: colours }] },
+      },
+    },
+    { text: "Blue it is, for the orchard." },
+  );
+  const started = await call("agent_thread_launch", { title: "Pick one", scratch: true, message: "Pick a colour" });
+  const threadId = started.threadId as string;
+  await expect
+    .poll(async () => (await call("agent_thread_wait", { threadId, timeoutMs: 1000 })).status, { timeout: 30_000 })
+    .toBe("needs_input");
+  const [requestId] = (await call("agent_pending_request", { threadId, action: "list" })).requestIds as string[];
+  const read = await call("agent_pending_request", { threadId, action: "read", requestId });
+  expect(JSON.stringify(read)).toContain("Which colour?");
+  // The question has one field; an answer names it with the value of a choice.
+  const { properties } = read.schema as { properties: Record<string, Fields> };
+  const field = Object.keys(properties)[0]!;
+  const respond = { threadId, action: "respond", requestId, answers: { [field]: "Blue" } };
+  expect((await tool(on.port, reader, "agent_pending_request", respond)).value.code).toBe("capability_denied");
+  await call("agent_pending_request", respond);
+  await settled(on.port, token, threadId, started.runId);
+  expect((await call("agent_pending_request", { threadId, action: "list" })).requestIds).toEqual([]);
+  expect((await tool(on.port, token, "agent_pending_request", respond)).refused, "a question is answered once").toBe(
+    true,
+  );
+
+  // A file goes up on its own and to the agent with the next message.
+  const upload = await call("agent_attachment_prepare_upload", { threadId, name: "pears.txt" });
+  const uploaded = await fetch(`http://${LOCAL}:${on.port}${new URL(upload.uploadUrl as string).pathname}`, {
+    method: "POST",
+    headers: { ...(upload.headers as Record<string, string>), Authorization: `Bearer ${token}` },
+    body: "eleven pears",
+  });
+  expect(uploaded.status).toBe(200);
+  model.replies.push({ text: "Got the pears." });
+  const sent = await call("agent_thread_send_attachments", {
+    threadId,
+    attachments: [at(await uploaded.json(), "result") as string],
+    message: "Count these",
+  });
+  await settled(on.port, token, threadId, sent.runId);
+  expect(JSON.stringify(model.requests), "the agent was given the file").toMatch(/pears\.txt|eleven pears/);
+
+  // What was said is found by its text, by an app that only reads too, and what was not said is not.
+  for (const by of [token, reader]) {
+    const found = await tool(on.port, by, "agent_thread_search", { query: "for the orchard" });
+    expect((found.value.matches as Fields[]).map((match) => match.threadId)).toEqual([threadId]);
+  }
+  expect((await call("agent_thread_search", { query: "no such words anywhere" })).matches).toEqual([]);
+  await app.quit();
+
+  // Agent runs again and nobody opened the thread: it is still found and read, and nothing is started for that.
+  const again = await shared.open();
+  await expect.poll(async () => (await access(again.page)).running).toBe(true);
+  const { port } = await access(again.page);
+  const later = await tool(port, reader, "agent_thread_search", { query: "for the orchard" });
+  expect((later.value.matches as Fields[]).map((match) => match.threadId)).toEqual([threadId]);
+  const kept = await tool(port, reader, "agent_thread_read", { threadId });
+  expect((kept.value.items as Fields[]).map((item) => [item.type, item.text]).reverse()).toEqual([
+    ["user", "Pick a colour"],
+    ["assistant", "Blue it is, for the orchard."],
+    ["user", "Count these"],
+    ["assistant", "Got the pears."],
+  ]);
+  await again.quit();
+});
+
+served("EXT-06: the default agent gets what an app sends again after a restart once", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { home, cwd, model } = shared;
+  seedIndex(home, [{ id: "other", title: "Other", cwd, updated: 1, command: [] }]);
+  const app = await shared.open();
+  const { on, token } = await operator(app.page, "E2E Again", "ask");
+  const start = { title: "Orchard", scratch: true, message: "Plant pears", clientRequestId: "launch-1" };
+  model.replies.push({ text: "Planted." });
+  const launched = await tool(on.port, token, "agent_thread_launch", start);
+  expect(launched.refused, JSON.stringify(launched.value)).toBe(false);
+  const { threadId, runId } = launched.value as { threadId: string; runId: string };
+  await settled(on.port, token, threadId, runId);
+  const water = { threadId, message: "Water them", clientRequestId: "send-1" };
+  model.replies.push({ text: "Watered." });
+  const sent = await tool(on.port, token, "agent_thread_send", water);
+  await settled(on.port, token, threadId, sent.value.runId);
+  const asked = model.requests.length;
+  await app.page.locator('[data-session="other"]').first().click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
+  await app.quit();
+
+  const again = await shared.open();
+  await expect.poll(async () => (await access(again.page)).running).toBe(true);
+  const { port } = await access(again.page);
+  // The window shows another thread, so nothing has attached to this one.
+  await expect(again.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
+  const repeated = await tool(port, token, "agent_thread_launch", start);
+  expect(repeated.value, JSON.stringify(repeated.value)).toMatchObject({ threadId, runId, status: "idle" });
+  const resent = await tool(port, token, "agent_thread_send", water);
+  expect(resent.value).toMatchObject({ threadId, runId: sent.value.runId });
+  const queued = await tool(port, token, "agent_thread_send", { ...water, mode: "queue" });
+  expect(queued.value).toMatchObject({ threadId, runId: sent.value.runId });
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  expect(model.requests.length, "the model heard nothing twice").toBe(asked);
+  expect(await messagesOf(port, token, threadId)).toEqual(["Plant pears", "Water them"]);
+  const listed = await tool(port, token, "agent_thread_list", { clientRequestId: "launch-1" });
+  expect(listed.value).toMatchObject({ total: 1, threads: [{ threadId }] });
+  // A new id is a new message.
+  model.replies.push({ text: "Picked." });
+  const next = await tool(port, token, "agent_thread_send", { ...water, message: "Pick", clientRequestId: "send-2" });
+  await settled(port, token, threadId, next.value.runId);
+  expect(await messagesOf(port, token, threadId)).toEqual(["Plant pears", "Water them", "Pick"]);
+  await again.quit();
+});
+
+served("EXT-06: what an app queued stays when client access is turned off", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { model } = shared;
+  const app = await shared.open();
+  const { on, token } = await operator(app.page, "E2E Leaves", "ask");
+  const release = model.pause({ text: "Slow." });
+  const launched = await tool(on.port, token, "agent_thread_launch", { title: "Slow", scratch: true, message: "Go" });
+  const threadId = launched.value.threadId as string;
+  const later = await tool(on.port, token, "agent_thread_send", { threadId, message: "Later", mode: "queue" });
+  expect(later.value.delivery).toBe("queued");
+  // A thread at work is filed under Working, which starts closed.
+  await app.page.getByRole("button", { name: /^Working \d/ }).click();
+  await app.page.locator(`[data-session="${threadId}"]`).first().click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", threadId);
+  const waiting = app.page.getByRole("region", { name: /waiting from outside$/ });
+  await expect(waiting).toContainText("Later");
+  await expect(waiting).not.toContainText("Paused");
+  await invoke(app.page, "client_access_enable", { enabled: false });
+  await expect(waiting).toContainText("Paused");
+  await expect.poll(() => model.requests.length).toBe(1);
+  release();
+  await expect(app.page.getByTestId("chat")).toContainText("Slow.");
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  expect(model.requests.length, "the turn's end sends nothing of the app's").toBe(1);
+  await expect(waiting).toContainText("Later");
+  // The person may still send it on, by hand.
+  model.replies.push({ text: "By hand." });
+  await waiting.getByRole("button", { name: /^Send the message/ }).click();
+  await expect(app.page.getByTestId("chat")).toContainText("By hand.");
+  await expect(waiting).toHaveCount(0);
+  await app.quit();
+});
+
+type Paired = { token: string; thread: string; title: string; id: string };
 
 test("BAR-65: agent default, device edit and reload keep distinct layouts", async ({ launch }) => {
   const home = newHome();
@@ -943,6 +1619,70 @@ test("BAR-65: agent default, device edit and reload keep distinct layouts", asyn
     await page.reload();
     await expect(row.locator('[data-row-line="bottom"] .sb-title')).toHaveText("Work");
     expect((await tool(on.port, token, "t3_theme_read")).value.sidebarRowLayout).toEqual(layout);
+  } finally {
+    await quit();
+  }
+});
+
+test("CFG-18: an outside agent publishes a theme, sets it and undoes it; reserved ids and a reader are refused", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: [] }]);
+  const { page, quit } = await launch(home);
+  try {
+    const { on, token } = await operator(page, "E2E Themes");
+    const night = { name: "Night", appearance: "dark", canvas: "#101418", accent: "#7aa2f7" };
+    const root = () =>
+      page.evaluate(() => {
+        const { documentElement } = document;
+        return [
+          documentElement.getAttribute("data-theme"),
+          getComputedStyle(documentElement).getPropertyValue("--background").trim(),
+        ];
+      });
+    const first = (await tool(on.port, token, "t3_theme_read")).value;
+    expect(first).toMatchObject({ current: "", published: [], builtIn: ["agent", "grove", "ocean", "ember", "iris"] });
+    expect(first.themesDir).toBe(join(home, ".agents", "app", "themes"));
+    expect(String(first.guide)).toContain("--theme-background-image");
+
+    for (const themeId of ["system", "light", "dark", "agent", "grove", "ocean", "ember", "iris", "Night"]) {
+      const { refused, value } = await tool(on.port, token, "t3_theme_set", { themeId, theme: night });
+      expect(refused, themeId).toBe(true);
+      expect(JSON.stringify(value), themeId).toContain("not a valid theme id");
+    }
+    for (const wrong of [{}, { theme: night }, { themeId: "missing" }, { appearance: "dim" }]) {
+      expect((await tool(on.port, token, "t3_theme_set", wrong)).refused, JSON.stringify(wrong)).toBe(true);
+    }
+    expect((await tool(on.port, token, "t3_theme_read")).value).toMatchObject({ current: "", published: [] });
+
+    const set = await tool(on.port, token, "t3_theme_set", { themeId: "night", theme: night });
+    expect(set).toMatchObject({ refused: false, value: { themeId: "night", published: true } });
+    await expect.poll(root).toEqual(["dark", "#101418"]);
+    expect((await tool(on.port, token, "t3_theme_read", { themeId: "night" })).value).toMatchObject({
+      current: "night",
+      published: [{ id: "night", name: "Night", hasCss: false, hasBackground: false }],
+      theme: night,
+    });
+    // The same id again updates it, and the stock theme with a mode is the way back.
+    await tool(on.port, token, "t3_theme_set", { themeId: "night", theme: { ...night, canvas: "#181014" } });
+    await expect.poll(root).toEqual(["dark", "#181014"]);
+    await tool(on.port, token, "t3_theme_set", { themeId: "agent", appearance: "light" });
+    await expect.poll(async () => (await root())[0]).toBe("light");
+    expect((await root())[1]).not.toBe("#181014");
+
+    const reader = (await invoke(page, "external_mcp_pair", {
+      label: "Reader",
+      level: "read-only",
+      address: null,
+    })) as PairingTicket_Serialize;
+    const asked = await askToSignIn(on.port, "Reader", READ);
+    const approved = await decide(on.port, { request: asked.request, decision: "approve", code: reader.code });
+    const signed = await exchange(on.port, asked.clientId, at(approved.json, "result", "redirect") as string);
+    expect((await tool(on.port, signed.token, "t3_theme_read")).refused).toBe(false);
+    const denied = await tool(on.port, signed.token, "t3_theme_set", { themeId: "night" });
+    expect(denied).toMatchObject({ refused: true, value: { code: "capability_denied" } });
+    expect((await tool(on.port, token, "t3_theme_read")).value.current).toBe("agent");
   } finally {
     await quit();
   }

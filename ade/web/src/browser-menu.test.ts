@@ -62,4 +62,10 @@ describe("the browser tab's menu (WEB-04)", () => {
       "Start page",
     ]);
   });
+
+  it("WEB-11: gives an agent's tab no way to the start page", () => {
+    const tab = { opened: true, devTools: false, deviceToolbar: false, mac: true };
+    expect(labels(browserMenuEntries({ ...tab, agent: true }))).not.toContain("Start page");
+    expect(labels(browserMenuEntries(tab))).toContain("Start page");
+  });
 });

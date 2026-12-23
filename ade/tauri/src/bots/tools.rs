@@ -556,7 +556,7 @@ impl Call<'_> {
                 if to == "archived" && file.job_of(&session.id).is_some() {
                     return Err("A job still runs there. Cancel it first.".into());
                 }
-                crate::sidebar::file_sessions(self.store(), vec![session.id], section, section.is_none())?;
+                crate::sidebar::file_sessions(self.app.clone(), self.store(), self.app.state(), vec![session.id], section, section.is_none(), None)?;
                 Ok(done(json!({ "message": format!("Moved to {to}.") }), format!("{} → {to}", session.title)))
             }
             "session_group" => {

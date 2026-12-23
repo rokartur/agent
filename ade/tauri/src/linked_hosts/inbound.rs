@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -36,6 +37,8 @@ use super::{pr, secret};
 /// A prompt may be long; nothing else comes near this.
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_SMALL: usize = 16 * 1024;
+/// A recording, five minutes and a little of 16 kHz speech in base64.
+const MAX_RECORDING: usize = 16 * 1024 * 1024;
 /// A quiet stream is written to this often.
 const PING: Duration = Duration::from_secs(15);
 /// How many sessions one stream follows.
@@ -139,24 +142,13 @@ fn mode_option(records: &[Value]) -> Option<Value> {
     option
 }
 
-/// A link sends the agent text, never one of the agent's own commands (`/compact`, `/review 12`, `/plugin:task`) or a
-/// line for its shell (`!ls`): the agent runs those itself, past what its mode asks about and past what a link may do,
-/// which never answers or acts in a session; and a command of its own may allow tools without asking. A path
-/// (`/Users/…`) is text. Client access refuses the same to every client of another computer, at any access.
+/// A link sends the agent text, never one of the agent's own commands or a line for its shell (`access::is_command`):
+/// a link never answers or acts in a session, and a command of its own may allow tools without asking.
 fn commands_refused(text: &str, done: &str) -> Result<(), Response> {
-    let trimmed = text.trim_start();
-    let word = trimmed.split_whitespace().next().unwrap_or_default();
-    let command = word.strip_prefix('/').is_some_and(|name| !name.is_empty() && !name.contains('/'));
-    if command || trimmed.starts_with('!') {
+    if access::is_command(text) {
         return Err(forbidden("command", &format!("A link sends the agent text, not a command (a message that starts with /name or !): a command may do more than the link allows. {done}")));
     }
     Ok(())
-}
-
-/// The loosest of `choices` within `limit`: the one every other allowed choice is within.
-fn loosest<'a>(choices: &[&'a str], limit: &str) -> Option<&'a str> {
-    let allowed: Vec<&str> = choices.iter().copied().filter(|choice| ade_core::event::mode_within(choice, limit)).collect();
-    allowed.iter().copied().find(|choice| allowed.iter().all(|other| ade_core::event::mode_within(other, choice)))
 }
 
 #[derive(Deserialize)]
@@ -231,6 +223,23 @@ struct Back {
     code: String,
     routes: Vec<String>,
     access: Access,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A recording to transcribe. What a later version adds is passed over, not refused.
+#[derive(Deserialize)]
+struct Recording {
+    /// The WAV file in base64.
+    audio: String,
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    translate: bool,
+    #[serde(default = "yes")]
+    silence_filtering: bool,
 }
 
 #[derive(Deserialize)]
@@ -401,6 +410,13 @@ impl Links {
                 Err(refused) => answer(refused),
             },
             "pr" => result(read::<PrCall>(head, body, MAX_BODY).and_then(|call| self.pr(gate, &client, &inbound, call))),
+            "voice" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.voice(&inbound).map(|app| app.voice()))),
+            // Refused before its recording is read: a link that may not, sends none.
+            "transcribe" => result(self.voice(&inbound).cloned().and_then(|app| {
+                let sent: Recording = read(head, body, MAX_RECORDING)?;
+                let wav = base64::engine::general_purpose::STANDARD.decode(&sent.audio).map_err(|_| Response::error(400, "invalid", "The recording does not read."))?;
+                Ok(app.transcribe(&wav, &sent.language, sent.translate, sent.silence_filtering))
+            })),
             "connect" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.connect(gate, &inbound))),
             "back" => result(read::<Back>(head, body, MAX_SMALL).and_then(|back| self.back(gate, &inbound, back))),
             "unlink" => {
@@ -440,7 +456,8 @@ impl Links {
         let limit = access::ceiling(inbound.access, &start.ceiling).ok_or_else(|| forbidden("read_only", "This link reads only. It starts and changes nothing on this computer."))?;
         commands_refused(&start.prompt, "Nothing was started.")?;
         let app = self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))?.clone();
-        let mut params = json!({"command": start.command, "cwd": start.cwd});
+        // The limit goes with the start: a worktree's setup and an agent that starts at once already run within it.
+        let mut params = json!({"command": start.command, "cwd": start.cwd, "max_mode": limit});
         if let Some(request) = &start.request_id {
             params["requestId"] = json!(request);
         }
@@ -512,7 +529,7 @@ impl Links {
             return Ok(());
         }
         let choices: Vec<&str> = option["choices"].as_array().map(|choices| choices.iter().filter_map(|choice| choice["value"].as_str()).collect()).unwrap_or_default();
-        let Some(choice) = loosest(&choices, limit) else {
+        let Some(choice) = access::loosest(&choices, limit) else {
             return Err(forbidden("mode", &format!("This computer's agent offers no mode within {limit}, which the link allows. Nothing was sent.")));
         };
         replied(gate.call(operator, "set_option", json!({"id": id, "option": option, "value": choice})))?;
@@ -638,6 +655,14 @@ impl Links {
         }
         self.hosts.wrong_code(now);
         Err(Response::error(409, "unreachable", &format!("This computer could not link back to {} at the addresses given.", inbound.label)))
+    }
+
+    /// The app, for a link that may put this computer to work: transcribing takes its processor.
+    fn voice(&self, inbound: &Inbound) -> Result<&Arc<dyn super::hosts::App>, Response> {
+        if !inbound.access.operates() {
+            return Err(forbidden("read_only", "This link reads only. It starts and changes nothing on this computer."));
+        }
+        self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))
     }
 
     fn connect(&self, gate: &Gate<'_>, inbound: &Inbound) -> Result<Value, Response> {

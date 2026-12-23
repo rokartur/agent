@@ -57,7 +57,7 @@ pub fn provider_skills(store: tauri::State<'_, std::sync::Mutex<Store>>, project
     let mut rules = Rules::read(store.layers(path))?;
     if let Some(Edit { name, here, disabled }) = change {
         if rules.locked {
-            return Err("Device policy locks skill visibility.".into());
+            return Err(store.policy.manages("skill visibility"));
         }
         if name.trim().is_empty() || name.len() > 256 || name.contains(['*', '?', '\n', '\r', '\0']) {
             return Err("Enter an exact skill name without wildcards.".into());

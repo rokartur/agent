@@ -93,6 +93,10 @@ pub trait Host: Send + Sync {
     fn settle(&self, session: &str) -> Result<(), String>;
     /// Answers `question` of `session` with one of its choices; None withdraws it.
     fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String>;
+    /// Runs a TypeScript workflow on to its next checkpoint, with the installed CLI.
+    fn advance(&self, dir: &Path, run: &Run, file: &str, store: &BTreeMap<String, serde_json::Value>) -> Result<serde_json::Value, String> {
+        durable::advance(dir, run, file, store)
+    }
 }
 
 /// What the session layer reports about the turn a run started, by the run's id.
@@ -160,10 +164,9 @@ struct State {
     early: HashMap<String, SessionEvent>,
 }
 
-const WEBHOOK_POLICY: &str = "Webhook tasks are disabled by your administrator.";
-
 pub struct Engine {
-    webhooks_allowed: bool,
+    /// Why the policy keeps webhook tasks off, if it does.
+    webhook_denial: Option<String>,
     files: Files,
     state: Mutex<State>,
     /// One tick at a time, so two of them never start the same run.
@@ -222,7 +225,7 @@ fn active(run: &Run) -> bool {
 }
 
 impl Engine {
-    pub fn open(root: &Path, webhooks_allowed: bool) -> Engine {
+    pub fn open(root: &Path, webhook_denial: Option<String>) -> Engine {
         let files = Files::new(root);
         let mut broken = None;
         let mut load = |error: String| {
@@ -250,7 +253,7 @@ impl Engine {
                 Memory::default()
             }),
         };
-        Engine { webhooks_allowed, files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
+        Engine { webhook_denial, files, state: Mutex::new(State { data, rate: HashMap::new(), revision: 1, broken, unchecked: true, early: HashMap::new() }), flow: Mutex::new(()) }
     }
 
     #[cfg(unix)]
@@ -369,7 +372,7 @@ impl Engine {
     }
 
     fn effective_settings(&self, saved: &Settings) -> Settings {
-        Settings { webhooks: saved.webhooks && self.webhooks_allowed, ..saved.clone() }
+        Settings { webhooks: saved.webhooks && self.webhook_denial.is_none(), ..saved.clone() }
     }
 
     pub fn revision(&self) -> u64 {
@@ -437,14 +440,14 @@ impl Engine {
             .iter()
             .map(|task| {
                 let mut view = Self::task_view(&state.data, task);
-                if !self.webhooks_allowed && task.trigger.is_webhook() {
-                    view.blocked = Some(WEBHOOK_POLICY.into());
+                if self.webhook_denial.is_some() && task.trigger.is_webhook() {
+                    view.blocked = self.webhook_denial.clone();
                 }
                 view
             })
             .collect();
         Ok(View {
-            webhooks_allowed: self.webhooks_allowed,
+            webhook_denial: self.webhook_denial.clone(),
             tasks,
             settings: self.effective_settings(&state.data.settings),
             listener,
@@ -801,8 +804,10 @@ impl Engine {
     }
 
     pub fn set_settings(&self, patch: SettingsPatch) -> Result<Settings, String> {
-        if !self.webhooks_allowed && patch.webhooks == Some(true) {
-            return Err(WEBHOOK_POLICY.into());
+        if let Some(denial) = &self.webhook_denial
+            && patch.webhooks == Some(true)
+        {
+            return Err(denial.clone());
         }
         if let Some(kept) = patch.skipped_runs_kept
             && kept > MAX_SKIPPED_KEPT
@@ -896,8 +901,10 @@ impl Engine {
         if request.body.len() > MAX_BODY {
             return Response::new(413, json!({"error": "too_large", "detail": "The body is larger than 1 MiB."}));
         }
-        if !self.webhooks_allowed {
-            return refuse(403, DeliveryOutcome::Blocked, "blocked", WEBHOOK_POLICY);
+        if let Some(denial) = &self.webhook_denial {
+            // Only the log names who manages this computer, not the answer to whoever posted.
+            refuse(403, DeliveryOutcome::Blocked, "blocked", denial);
+            return Response::new(403, json!({"status": "blocked", "detail": "Webhook tasks are off on this computer."}));
         }
         if !receiving {
             return refuse(403, DeliveryOutcome::Blocked, "blocked", "Webhooks are off on this computer.");
@@ -1100,7 +1107,7 @@ impl Engine {
             for held in closed {
                 let Some(task) = data.tasks.iter().find(|task| task.id == held.task && task.enabled).cloned() else { continue };
                 let request = held.request();
-                if !self.webhooks_allowed || !data.settings.webhooks {
+                if self.webhook_denial.is_some() || !data.settings.webhooks {
                     continue;
                 }
                 let rendered = webhook::render(&task.prompt, &request, Some(&crypto::random_hex(8))).text;
@@ -1152,9 +1159,9 @@ impl Engine {
         }
     }
 
-    fn decide(host: &dyn Host, run: &Run, task: Option<&Task>, settings: &Settings) -> Decision {
+    fn decide(&self, host: &dyn Host, run: &Run, task: Option<&Task>, settings: &Settings) -> Decision {
         if run.cause == Cause::Webhook && !settings.webhooks {
-            return Decision::Fail("Webhook tasks are disabled on this computer.".into());
+            return Decision::Fail(self.webhook_denial.clone().unwrap_or_else(|| "Webhook tasks are disabled on this computer.".into()));
         }
         if run.workflow.is_some() && !settings.workflows {
             return Decision::Hold;
@@ -1219,6 +1226,22 @@ impl Engine {
         })
     }
 
+    /// Goes on without an answer where a workflow's question has been open for as long as it may.
+    fn expire(&self, now: u64) -> Result<(), String> {
+        if !self.state.lock().unwrap().data.runs.iter().any(|run| durable::expired(run, now)) {
+            return Ok(());
+        }
+        self.write(|data| {
+            for run in data.runs.iter_mut().filter(|run| durable::expired(run, now)) {
+                durable::complete(run, serde_json::Value::Null);
+                if let Some(asked) = &mut run.question {
+                    (asked.answered_at, asked.reason) = (Some(now), Some("Timed out".into()));
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Makes the runs that are due and starts every run that may start. Safe to call at any time and from any thread.
     pub fn tick(&self, host: &dyn Host, now: u64) -> Result<(), String> {
         let _flow = self.flow.lock().unwrap();
@@ -1228,15 +1251,12 @@ impl Engine {
             self.session_event(host, SessionEvent::Deleted { session }, now)?;
         }
         self.collect(now)?;
-        let (waiting, tasks, settings, mut busy): (Vec<Run>, Vec<Task>, Settings, HashMap<String, u32>) = {
+        self.expire(now)?;
+        let (waiting, tasks, settings): (Vec<Run>, Vec<Task>, Settings) = {
             let state = self.state.lock().unwrap();
             let data = &state.data;
             let waiting = data.runs.iter().filter(|run| run.status == RunStatus::Queued && run.started_at.is_none() && run.retry_at.is_none_or(|at| at <= now)).cloned().collect();
-            let mut busy = HashMap::new();
-            for run in data.runs.iter().filter(|run| active(run)) {
-                *busy.entry(run.task.clone()).or_default() += 1;
-            }
-            (waiting, data.tasks.clone(), self.effective_settings(&data.settings), busy)
+            (waiting, data.tasks.clone(), self.effective_settings(&data.settings))
         };
         let mut dropped: Vec<String> = Vec::new();
         for run in waiting {
@@ -1244,8 +1264,11 @@ impl Engine {
             if dropped.contains(&run.task) {
                 continue;
             }
-            let limit = task.and_then(|task| task.concurrency).unwrap_or(u32::MAX);
-            let mut decision = if busy.get(&run.task).copied().unwrap_or(0) >= limit { Decision::Wait } else { Self::decide(host, &run, task, &settings) };
+            let full = task.and_then(|task| task.concurrency).is_some_and(|limit| {
+                let other = |other: &&Run| other.id != run.id && other.task == run.task && (active(other) || durable::holds(other));
+                self.state.lock().unwrap().data.runs.iter().filter(other).count() as u64 >= u64::from(limit)
+            });
+            let mut decision = if full { Decision::Wait } else { self.decide(host, &run, task, &settings) };
             if matches!(&decision, Decision::Launch(launch) if !launch.bot.is_empty() && host.full(&launch.bot)) {
                 decision = Decision::Wait;
             }
@@ -1254,20 +1277,21 @@ impl Engine {
                 Decision::Launch(launch) => {
                     if let Some(file) = run.workflow.as_deref().filter(|file| file.ends_with(".ts")) {
                         let shared = self.state.lock().unwrap().data.memory.workflow_store.clone();
-                        match durable::advance(&self.files.workflows(), &run, file, &shared) {
+                        match host.advance(&self.files.workflows(), &run, file, &shared) {
                             Err(error) => Some(Err(error)),
                             Ok(next) => {
                                 let question = if next["question"].is_object() { Some(durable::question(&next, now)) } else { None };
                                 let mut ready = false;
                                 self.write(|data| {
                                     let enabled = data.settings.workflows;
-                                    let allowed = durable::available(&data.runs, &run, &next);
+                                    let allowed = durable::available(&data.runs, &run.id, &next);
                                     let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run.id && saved.status == RunStatus::Queued) else { return Ok(()) };
                                     if !enabled {
                                         saved.status = RunStatus::Held;
                                         return Ok(());
                                     }
                                     if !allowed {
+                                        durable::queue(saved, &next);
                                         return Ok(());
                                     }
                                     if let Some(title) = next["title"].as_str() {
@@ -1291,6 +1315,11 @@ impl Engine {
                                             saved.question = None;
                                             saved.error = next["invalidSignal"].as_str().map(String::from);
                                         }
+                                    } else if let Some(after) = next["retry"]["afterMs"].as_u64() {
+                                        // The step asked for this retry itself, so it is not one of the engine's three.
+                                        saved.retry_at = Some(now.saturating_add(after));
+                                        saved.error = next["failure"].as_str().map(String::from);
+                                        saved.question = None;
                                     } else if let Some(Ok(question)) = &question {
                                         saved.status = RunStatus::Waiting;
                                         saved.question = Some(question.clone());
@@ -1342,9 +1371,6 @@ impl Engine {
                 }
                 _ => None,
             };
-            if matches!(outcome, Some(Ok(_))) {
-                *busy.entry(run.task.clone()).or_default() += 1;
-            }
             if matches!(decision, Decision::DropTask(_)) {
                 dropped.push(run.task.clone());
                 self.files.forget_deliveries(&run.task);
@@ -1365,7 +1391,11 @@ impl Engine {
                 let mut status = None;
                 match (&decision, outcome) {
                     (Decision::Hold, _) => saved.status = RunStatus::Held,
-                    (Decision::Wait, _) => status = Some((TaskStatus::Queued, None)),
+                    (Decision::Wait, _) => {
+                        // Its retry is due, and what it waits for now has no time.
+                        saved.retry_at = None;
+                        status = Some((TaskStatus::Queued, None));
+                    }
                     (Decision::Fail(error), _) => {
                         (saved.status, saved.ended_at, saved.error) = (RunStatus::Failed, Some(now), Some(error.clone()));
                         status = Some((TaskStatus::Failed, Some(error.clone())));
@@ -1420,7 +1450,8 @@ impl Engine {
         let due = data.tasks.iter().filter(|task| !matches!(task.trigger, Trigger::Opened { .. }) && task.enabled && blocked(task, &data.settings).is_none()).filter_map(due);
         let held = data.memory.held.iter().map(|held| held.fire_at);
         let retries = data.runs.iter().filter(|run| run.status == RunStatus::Queued).filter_map(|run| run.retry_at);
-        due.chain(held).chain(retries).min().map(|at| at.max(now))
+        let questions = data.runs.iter().filter_map(durable::deadline);
+        due.chain(held).chain(retries).chain(questions).min().map(|at| at.max(now))
     }
 
     /// Hears what happened to a run's turn or to a session. An event for a run that already ended changes nothing.
@@ -1567,6 +1598,9 @@ impl Engine {
             let retrying = run.status == RunStatus::Queued && run.retry_at.is_some();
             if run.status != RunStatus::Paused && !retrying {
                 return Err("Only a paused run can be resumed.".to_string());
+            }
+            if !retrying && let Some(state) = &mut run.checkpoint {
+                state["away"] = json!(true);
             }
             (run.status, run.retry_at, run.attempts, run.started_at, run.error) = (RunStatus::Queued, None, 0, None, None);
             Ok(())

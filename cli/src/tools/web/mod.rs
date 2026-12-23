@@ -166,7 +166,15 @@ impl Web {
             }
         }
 
-        let output = search_presentation(&stored);
+        let mut output = search_presentation(&stored);
+        if stored.iter().all(|query| query["error"].is_string()) {
+            return Err(output);
+        }
+        if let Some(category) = input["category"].as_str().filter(|category| !category.trim().is_empty())
+            && stored.iter().any(|query| string_list(&query["providers"]).iter().any(|provider| provider == "ddg"))
+        {
+            output.push_str(&format!("\n\nDuckDuckGo has no categories, so its results are not limited to \"{category}\"."));
+        }
         let mut guidance = String::new();
         let missing: Vec<String> = urls.iter().filter(|u| !inline.iter().any(|p| &p.url == *u)).take(MAX_FETCHED_PAGES).cloned().collect();
         if include_content && !missing.is_empty() {
@@ -510,6 +518,34 @@ mod tests {
         assert!(page.contains(&format!("Use GetSearchContent({{ responseId: \"{id}\", queryIndex: 0, offset: ")), "{}", &page[page.len() - 200..]);
         let missing = web.get_search_content(&json!({"responseId": id})).unwrap_err();
         assert_eq!(missing, format!("Specify query or queryIndex for responseId \"{id}\". Available queries: 0: \"q\"."));
+    }
+
+    #[test]
+    fn a_search_no_provider_answers_is_an_error_with_the_reasons() {
+        if std::env::var("SEARXNG_URL").is_ok() || std::env::var("DDG_BASE_URL").is_ok() {
+            return;
+        }
+        let web = web("no-provider");
+        let unconfigured = web.web_search(&json!({"query": "pears", "provider": "searxng"})).unwrap_err();
+        assert!(unconfigured.contains("SearXNG is not configured (set SEARXNG_URL or searxngUrl in"), "{unconfigured}");
+        std::fs::create_dir_all(web.home.join(".agents")).unwrap();
+        std::fs::write(&web.config_path, r#"{"searxngUrl": "http://127.0.0.1:1", "ddgBaseUrl": "http://127.0.0.1:1"}"#).unwrap();
+        let down = web.web_search(&json!({"queries": ["pears", "plums"]})).unwrap_err();
+        assert_eq!(down.matches("SearXNG: SearXNG request failed").count(), 2, "{down}");
+        assert_eq!(down.matches("DuckDuckGo: DuckDuckGo request failed").count(), 2, "{down}");
+    }
+
+    #[test]
+    fn a_category_duckduckgo_cannot_apply_is_named_in_the_answer() {
+        if std::env::var("SEARXNG_URL").is_ok() || std::env::var("DDG_BASE_URL").is_ok() {
+            return;
+        }
+        let web = web("category");
+        let (base, _requests) = providers::tests::provider(r#"<a class="result__a" href="https://example.org">Pears</a>"#);
+        std::fs::create_dir_all(web.home.join(".agents")).unwrap();
+        std::fs::write(&web.config_path, json!({"ddgBaseUrl": base}).to_string()).unwrap();
+        let answer = web.web_search(&json!({"query": "pears", "category": "news"})).unwrap();
+        assert!(answer.contains("https://example.org") && answer.contains("DuckDuckGo has no categories, so its results are not limited to \"news\"."), "{answer}");
     }
 
     #[test]

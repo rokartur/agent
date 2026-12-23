@@ -2,10 +2,21 @@
 // window, each on a store seeded in a home of its own. Nothing here reads the real ~/.agents, and the account check
 // runs a scripted `agent` from the test's PATH, never a real account.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import { onTestVolume } from "./migration-volume";
 
 const storeOf = (home: string) => join(home, ".agents", "app");
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
@@ -156,6 +167,113 @@ test("with Agent closed, doctor --fix keeps the records after a torn write that 
   }
   expect(readFileSync(join(root, "index.log")).equals(before)).toBe(true);
 });
+
+/** Every file of the store and its bytes, less the folders macOS keeps on a volume. */
+function snapshot(root: string, dir = ""): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      if (entry.name.startsWith(".")) return [];
+      if (entry.isDirectory()) return Object.entries(snapshot(root, path));
+      return entry.isFile() ? [[path, readFileSync(join(root, path)).toString("base64")]] : [];
+    }),
+  );
+}
+
+test("a GPUI store migrated by the app keeps its copies through doctor --fix, which reclaims the index with Agent closed", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const root = storeOf(home);
+  const index = join(root, "index.log");
+  cpSync(join(import.meta.dirname, "../../tests/fixtures/store/0.1.123"), root, { recursive: true });
+  // The store of that release, with the dock it saved: what the first change of the layout here cannot give back.
+  const tab = (name: string) => ({ panel_name: name, info: { panel: null }, children: [] });
+  const tabs = (children: unknown[]) => ({ panel_name: "TabPanel", info: { tabs: { active_index: 0 } }, children });
+  const dock = {
+    version: 1,
+    center: tabs([tab("Chat")]),
+    right_dock: { panel: tabs([tab("Files"), tab("Overview")]), placement: "Right", size: 360, open: true },
+  };
+  const seeded = readIndex(home).map((record) =>
+    record.id === "fixture" ? { ...record, cwd: home, command: fakeAgent() } : record,
+  );
+  seedIndex(home, [...seeded, { kind: "layout", id: null, dock }]);
+  const gpui = readFileSync(index);
+  const history = readSession(home, "fixture");
+
+  let app = await launch(home);
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "fixture");
+  await app.page.locator('[data-tab="overview"]').click();
+  await expect.poll(() => existsSync(`${index}.pre-migration`)).toBe(true);
+  await app.quit();
+  // The copy holds the whole index as it was when the dock changed, that release's records first.
+  const copy = readFileSync(`${index}.pre-migration`);
+  expect(copy.subarray(0, gpui.length).equals(gpui)).toBe(true);
+
+  // Twelve saves of the title that Agent's own compaction has not dropped yet.
+  const latest = readIndex(home).findLast((record) => record.id === "fixture" && !record.kind)!;
+  for (let at = 1; at <= 12; at++)
+    appendFileSync(index, frame({ ...latest, title: `Renamed ${at}`, updated: 100 + at }));
+  const full = readFileSync(index);
+  const before = snapshot(root);
+  const dry = doctor(home, ["--dry-run"]);
+  expect(dry.code, dry.err).toBe(0);
+  expect(dry.out).toContain("Reclaim index space (recommended)");
+  expect(dry.out.endsWith("\nDry run: nothing changed.\n")).toBe(true);
+  expect(snapshot(root), "a dry run writes nothing").toEqual(before);
+
+  const fixed = doctor(home, ["--fix"]);
+  expect(fixed.code, fixed.err).toBe(0);
+  expect(fixed.out).toContain("] Reclaiming index space\n");
+  expect(fixed.out).toMatch(
+    /Copied index\.log to index\.log\.pre-repair\. Reclaimed: .+ -> .+, \d+ superseded records removed\./,
+  );
+  expect(readFileSync(`${index}.pre-migration`).equals(copy), "the copy of the old store stays as it was").toBe(true);
+  expect(readFileSync(`${index}.pre-repair`).equals(full)).toBe(true);
+  expect(statSync(index).size).toBeLessThan(full.length);
+  const kept = readIndex(home).filter((record) => record.id === "fixture" && !record.kind);
+  expect(kept.map((record) => record.title)).toEqual(["Renamed 12"]);
+  expect(readSession(home, "fixture")).toEqual(history);
+  const again = doctor(home, ["--dry-run"]);
+  expect(again.out).not.toContain("Reclaim index space");
+
+  app = await launch(home);
+  await expect(app.page.locator('[data-session="fixture"]')).toContainText("Renamed 12");
+  const opened = (await invoke(app.page, "session_records", { id: "fixture" })) as { records: unknown[] };
+  expect(opened.records).toMatchObject(history);
+  await app.quit();
+  expect(readFileSync(`${index}.pre-migration`).equals(copy)).toBe(true);
+});
+
+// Mounts a private 16 MiB disk image, so only when asked, as in migration.e2e.ts.
+if (process.env.ADE_TEST_FULL_DISK === "hfs") {
+  test("doctor --fix refuses a reclaim that needs twice the index when its volume has less, and does it with room", async () => {
+    const home = newHome();
+    await onTestVolume(home, async (root) => {
+      const index = join(root, "index.log");
+      // 6 MiB of index: the copy and the new file need 13.2 MiB with the margin, and the volume has about 9.
+      const wide = (at: number) => ({ ...session(home, "a", `Title ${at}`, at), draft: "x".repeat(1024 * 1024) });
+      seedIndex(home, [...Array(6).keys()].map(wide));
+      const before = snapshot(root);
+      const refused = doctor(home, ["--fix"]);
+      expect(refused.code).toBe(1);
+      expect(refused.err).toMatch(/Repairing needs 13\.\d MiB of free disk space in .+\. [\d.]+ MiB is free\./);
+      expect(snapshot(root), "nothing was written").toEqual(before);
+
+      // Half the index fits twice.
+      seedIndex(
+        home,
+        [...Array(6).keys()].map((at) => ({ ...wide(at), draft: "x".repeat(512 * 1024) })),
+      );
+      const full = readFileSync(index);
+      const fixed = doctor(home, ["--fix"]);
+      expect(fixed.code, fixed.err).toBe(0);
+      expect(readFileSync(`${index}.pre-repair`).equals(full)).toBe(true);
+      expect(readIndex(home).map((record) => record.title)).toEqual(["Title 5"]);
+    });
+  });
+}
 
 test("the account check runs agent doctor only when asked and shows each account's line", async ({ launch }) => {
   test.skip(process.platform === "win32", "the scripted agent is a POSIX shell script");

@@ -44,8 +44,12 @@ pub struct Key(pub Vec<u8>);
 
 impl Key {
     pub fn release() -> Key {
+        Key::from_base64(RELEASE_KEY)
+    }
+
+    pub fn from_base64(text: &str) -> Key {
         use base64::Engine as _;
-        Key(base64::engine::general_purpose::STANDARD.decode(RELEASE_KEY).expect("the release key is base64"))
+        Key(base64::engine::general_purpose::STANDARD.decode(text).expect("an update key is base64"))
     }
 }
 

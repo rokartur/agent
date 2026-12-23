@@ -43,7 +43,7 @@ export function SpeechDictionary({ project }: { project?: string }) {
       </h3>
       {project && <p className="text-xs text-secondary break-all">{project}</p>}
       <p className="text-xs text-secondary">
-        {t("Whisper uses up to 100 terms on this device, with project spellings first.")}
+        {t("Dictation uses up to 100 terms on this device, with project spellings first.")}
       </p>
       <form
         className="flex flex-wrap items-end gap-2"

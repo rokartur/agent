@@ -18,7 +18,14 @@ export type Provider =
 
 export type ForgeConfirm = { token: string; title: string; detail: string };
 /** With `confirm` set nothing was done yet: the same call with `confirm.token` does it. */
-export type ForgeOutcome = { done: boolean; confirm: ForgeConfirm | null; message: string; url: string };
+export type ForgeOutcome = {
+  done: boolean;
+  confirm: ForgeConfirm | null;
+  message: string;
+  url: string;
+  /** A review the host took in part, with `done` unset: how many of its parts, line comments first and then its text. */
+  posted: number;
+};
 
 export type ForgeRow = {
   number: number;
@@ -33,6 +40,7 @@ export type ForgeRow = {
   stack: number[];
   base: string;
   labels: string[];
+  assignees: string[];
   state: string;
   url: string;
   updated: string;
@@ -64,7 +72,7 @@ export type ForgeItem = {
   watching: boolean;
 };
 
-export type ForgeLineComment = { path: string; line: number; side: string; body: string };
+export type ForgeLineComment = { path: string; line: number; start_line?: number; side: string; body: string };
 
 export type ForgeAction =
   | { type: "merge"; method: string; auto: boolean; head?: string }
@@ -79,7 +87,8 @@ export type ForgeAction =
   | { type: "remove_reviewer"; login: string }
   | { type: "add_label"; name: string }
   | { type: "remove_label"; name: string }
-  | { type: "react"; comment: string; content?: string }
+  | { type: "react"; comment: string; content?: string; remove?: boolean }
+  | { type: "edit_comment"; comment: string; body: string; inline?: boolean }
   | { type: "resolve"; thread: string }
   | { type: "unresolve"; thread: string }
   | { type: "reply"; thread: string; body: string }
@@ -91,7 +100,10 @@ export type ForgeAction =
   | { type: "maintainer_edits"; allow: boolean }
   | { type: "delete_branch" }
   | { type: "revert" }
-  | { type: "approve_workflows" };
+  | { type: "approve_workflows" }
+  | { type: "add_assignee"; login: string }
+  | { type: "remove_assignee"; login: string }
+  | { type: "set_state"; name: string };
 
 export type ForgeQuery = {
   state?: string;
@@ -144,6 +156,8 @@ export type ForgeView = {
   state: string;
   search: string;
   author: string;
+  /** Of an issue; views saved before the filter existed have none. */
+  assignee?: string;
   label: string;
   group: string;
   grouping?: string;

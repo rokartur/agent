@@ -136,6 +136,29 @@ fn thread_machine_load_reports_host_totals_only() {
     assert!(load.memory.is_some());
 }
 
+/// Who manages this computer, for every place the policy locks. Without a policy there is none.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct ManagedPolicy {
+    /// The organization, or the policy file when it names none.
+    pub owner: String,
+    pub support_url: Option<String>,
+    /// The update channels a user may pick; none while updates are off.
+    pub channels: Vec<crate::updates::Channel>,
+}
+
+fn managed(policy: &ade_core::policy::Policy) -> Option<ManagedPolicy> {
+    (*policy != ade_core::policy::Policy::default()).then(|| ManagedPolicy {
+        owner: if policy.organization.is_empty() { policy.owner() } else { policy.organization.clone() },
+        support_url: policy.support_url.clone(),
+        channels: crate::updates::allowed_channels(&policy.updates),
+    })
+}
+
+#[tauri::command]
+pub fn managed_policy(store: State<Mutex<Store>>) -> Option<ManagedPolicy> {
+    managed(&store.lock().unwrap().policy)
+}
+
 /// The generated pages for `project`'s override, or for `settings.json` when None.
 #[tauri::command]
 pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> SettingsView {
@@ -148,6 +171,15 @@ pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> Set
         for page in &mut pages {
             page.fields.retain(|field| project_key(&field.path));
         }
+    }
+    let general = pages.iter_mut().find(|page| page.title == "General");
+    let browser = general.and_then(|page| {
+        let index = page.fields.iter().position(|field| field.path == ["enableAgentBrowserAccess"])?;
+        Some(page.fields.remove(index))
+    });
+    if let Some(mut field) = browser {
+        field.label = "Agent browser access".into();
+        pages.push(SettingsGroup { title: "Browser".into(), note: None, fields: vec![field] });
     }
     if project.is_none()
         && let Some(general) = pages.iter_mut().find(|page| page.title == "General")

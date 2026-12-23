@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{Blocked, ForgeKind, ForgeScope, Provider, forgejo, place, pr};
+use super::{Blocked, ForgeKind, ForgeScope, Provider, Reach, place};
 
 const KEY: &str = "agent_issue_links";
 
@@ -18,13 +18,48 @@ pub(super) fn matches_remote(entry: &Value, repo: &str) -> bool {
     repo.split_once('/').is_some_and(|(host, scope)| entry["host"] == host && entry["scope"] == scope)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Target {
-    thread_id: Option<String>,
-    project_id: Option<String>,
-    key: Option<String>,
-    url: Option<String>,
+/// Where the issues of a folder's repository are, as the agent's tools name them.
+pub(super) struct Tracker {
+    provider: Provider,
+    host: String,
+    /// The repository, or the project whose work items its folder shows.
+    scope: String,
+    /// An issue's page without its number.
+    pub prefix: String,
+}
+
+impl Tracker {
+    pub(super) fn of(reach: &Reach) -> Result<Tracker, String> {
+        let (host, scope) = reach.repo.split_once('/').ok_or("This project has no remote.")?;
+        let prefix = match reach.provider {
+            Provider::Github | Provider::Forgejo => format!("https://{}/issues/", reach.repo),
+            Provider::Gitlab => format!("https://{}/-/issues/", reach.repo),
+            Provider::AzureDevops => super::azure::Site::of(&reach.repo)?.work_items(),
+            provider => return Err(format!("Agent cannot reach issues on {} yet.", provider.label())),
+        };
+        Ok(Tracker { provider: reach.provider, host: host.into(), scope: scope.into(), prefix })
+    }
+
+    pub(super) fn identity(&self, meta: &SessionMeta, n: u64) -> Value {
+        json!({"projectId":meta.project(),"host":self.host,"scope":self.scope,"tracker":self.provider.id(),"key":n.to_string(),"url":format!("{}{n}", self.prefix)})
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Target {
+    pub thread_id: Option<String>,
+    pub project_id: Option<String>,
+    pub key: Option<String>,
+    pub url: Option<String>,
+}
+
+impl Target {
+    /// Refuses another thread or project: these tools work on their own.
+    pub(super) fn own(&self, meta: &SessionMeta) -> Result<(), String> {
+        let other = |given: &Option<String>, own: &str| given.as_deref().is_some_and(|id| id != own);
+        if other(&self.thread_id, &meta.id) || other(&self.project_id, meta.project()) { Err("Use this thread and its own project.".into()) } else { Ok(()) }
+    }
 }
 
 pub(super) fn forget(meta: &mut SessionMeta, number: u64) {
@@ -35,12 +70,13 @@ pub(super) fn forget(meta: &mut SessionMeta, number: u64) {
     }
 }
 
-fn number(target: &Target, prefix: &str) -> Result<u64, String> {
+/// The issue `target` names in the tracker whose pages start with `prefix`.
+pub(super) fn number(target: &Target, prefix: &str) -> Result<u64, String> {
     let parse = |s: &str| s.bytes().all(|c| c.is_ascii_digit()).then(|| s.parse::<u64>().ok()).flatten().filter(|n| *n > 0).ok_or("Use a positive issue number.");
     let key = target.key.as_deref().map(|k| parse(k.trim())).transpose()?;
     if let Some(url) = &target.url {
         let lower = url.trim().trim_end_matches('/').to_ascii_lowercase();
-        let n = parse(lower.strip_prefix(prefix).ok_or("Use an issue from this session's repository.")?)?;
+        let n = parse(lower.strip_prefix(&prefix.to_ascii_lowercase()).ok_or("Use an issue from this session's repository.")?)?;
         if key.is_some_and(|k| k != n) {
             return Err("The URL and issue key disagree.".into());
         }
@@ -51,23 +87,16 @@ fn number(target: &Target, prefix: &str) -> Result<u64, String> {
 
 pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, input: Value, linking: Option<bool>) -> Result<Value, String> {
     let target: Target = serde_json::from_value(input).map_err(|_| "Invalid issue target.")?;
-    if target.thread_id.as_deref().is_some_and(|id| id != meta.id) || target.project_id.as_deref().is_some_and(|id| id != meta.project()) {
-        return Err("Use this thread and its own project.".into());
-    }
+    target.own(meta)?;
     let store = app.state::<Mutex<Store>>();
     let location = place(&store, &ForgeScope::Session(meta.id.clone()))?;
     if location.dir != std::path::Path::new(&meta.cwd) {
         return Err("The session moved to a different folder.".into());
     }
     let reach = location.reach().map_err(Blocked::message)?;
-    let (host, scope) = reach.repo.split_once('/').ok_or("This project has no remote.")?;
-    let route = match reach.provider {
-        Provider::Github | Provider::Forgejo => "issues",
-        Provider::Gitlab => "-/issues",
-        _ => return Err("This tracker does not support issue links.".into()),
-    };
-    let prefix = format!("https://{}/{route}/", reach.repo);
-    let identity = |n: u64| json!({"projectId":meta.project(),"host":host,"scope":scope,"tracker":reach.provider.id(),"key":n.to_string(),"url":format!("{prefix}{n}")});
+    let tracker = Tracker::of(&reach)?;
+    let prefix = &tracker.prefix;
+    let identity = |n: u64| tracker.identity(meta, n);
     let Some(linking) = linking else {
         if target.key.is_some() || target.url.is_some() || target.project_id.is_some() {
             return Err("Only threadId is accepted.".into());
@@ -88,15 +117,11 @@ pub(crate) fn call(app: &AppHandle, meta: &SessionMeta, input: Value, linking: O
             .collect();
         return Ok(json!({"issues":issues}));
     };
-    let n = number(&target, &prefix)?;
+    let n = number(&target, prefix)?;
     let key = ("issue".to_owned(), n);
     let mut result = identity(n);
     let title = if linking && !meta.links.contains(&key) {
-        let item = if reach.provider == Provider::Forgejo {
-            forgejo::item(&reach, &location.dir, ForgeKind::Issues, n)?
-        } else {
-            pr::list_one(&reach.cli, &location.dir, reach.provider, ForgeKind::Issues, n)?
-        };
+        let item = reach.one(&location.dir, ForgeKind::Issues, n)?;
         if item["number"] != n || !item["url"].as_str().is_some_and(|url| url.trim_end_matches('/').eq_ignore_ascii_case(&format!("{prefix}{n}"))) {
             return Err("The tracker did not return the requested issue.".into());
         }

@@ -22,7 +22,7 @@ function sources(): Set<string> {
   const found = new Set<string>();
   const files = readdirSync(here).filter(
     (file) =>
-      /^(settings-|sidebar-layout-editor|usage-credits|usage-hub|environment-page|host-pressure|composer-controls|parallel-models|child-approvals|child-sessions|read-aloud-bar|voice-settings|microphone-tests|cli-custom-providers|internationalization|locale|broadcast|diagnostics|keys-settings|browser-settings|browser-comment|browser-recording|desktop-frontend|browser-views|floating-browser|palette).*\.tsx?$/.test(
+      /^(settings-|appearance-themes-panel|automations-workflows|sidebar-layout-editor|usage-credits|usage-hub|environment-page|host-pressure|composer-controls|parallel-models|child-approvals|child-sessions|voice-settings|microphone-tests|cli-custom-providers|internationalization|locale|broadcast|diagnostics|keys-settings|browser-settings|browser-comment|browser-recording|desktop-frontend|browser-views|floating-browser|palette|managed-policy|chatgpt-plan|provider-limits|read-aloud|browser-agent-strip|browser-import|desktop-links|desktop-shell|linked-hosts-views|update-|environment-job|host-queue).*\.tsx?$/.test(
         file,
       ) && !/\.test\.tsx?$/.test(file),
   );
@@ -122,6 +122,14 @@ describe("catalogs", () => {
     // A mode only ADE has reads in English where T3 Code's translators had nothing to translate, and in Polish here.
     expect((await loadCatalog("de"))["Show text as it arrives"]).toBeUndefined();
     expect((await loadCatalog("pl"))["Show text as it arrives"]).toBe("Pokazuj tekst na bieżąco");
+  });
+
+  test("every catalog says what automatic detection of the spoken language costs", async () => {
+    const cost =
+      "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.";
+    expect(sources()).toContain(cost);
+    for (const locale of SUPPORTED_LOCALES.filter((code) => code !== "en"))
+      expect((await loadCatalog(locale))[cost], locale).toMatch(/0[.,]2/);
   });
 
   test("English needs no catalog", async () => {

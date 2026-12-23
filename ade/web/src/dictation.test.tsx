@@ -210,6 +210,13 @@ describe("the error note (VO-06)", () => {
     expect(buttons(html).map((button) => button.label)).toEqual(["Open settings", "Dismiss"]);
   });
 
+  test("without settings to open, a blocked microphone shows its instruction and no dead button", () => {
+    const error = voiceError("microphone-blocked: Allow Agent to use the microphone in your system sound settings.");
+    const html = renderToStaticMarkup(<VoiceNote error={error} explain onDismiss={noop} />);
+    expect(html).toContain("<span>. Allow Agent to use the microphone in your system sound settings.</span>");
+    expect(buttons(html).map((button) => button.label)).toEqual(["Dismiss"]);
+  });
+
   test("a failed transcription offers Retry, other failures Try again", () => {
     const failed = voiceError("transcription-failed: whisper-server failed: busy");
     const retry = renderToStaticMarkup(<VoiceNote error={failed} onRetry={noop} onSettings={noop} onDismiss={noop} />);
@@ -217,6 +224,14 @@ describe("the error note (VO-06)", () => {
     const broken = voiceError("microphone-failed: The input device stopped.");
     const again = renderToStaticMarkup(<VoiceNote error={broken} onRetry={noop} onDismiss={noop} />);
     expect(buttons(again).map((button) => button.label)).toEqual(["Try again", "Dismiss"]);
+  });
+
+  test("a place away from this device that failed is named in sight (VOX-01)", () => {
+    const away = voiceError("environment-failed: Studio did not answer at http://127.0.0.1:4000.");
+    const named = renderToStaticMarkup(<VoiceNote error={away} onRetry={noop} onDismiss={noop} />);
+    // Which computer did not take the recording is on the page, not only in a tooltip.
+    expect(named).toContain("<span>. Studio did not answer at http://127.0.0.1:4000.</span>");
+    expect(named).toContain(">Try again</button>");
   });
 
   test("no speech is a note with nothing to press but Dismiss", () => {

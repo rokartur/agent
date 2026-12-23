@@ -9,7 +9,7 @@
 //! which the commands check themselves. And a private session (`agent --no-session`) is not there at all: `private`
 //! says so before a call is made, and the lists leave it out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -18,7 +18,8 @@ use std::time::Duration;
 
 use ade_core::agents;
 use ade_core::sidebar::{Kind, Status, View};
-use ade_core::store::{Section, Store};
+use ade_core::store::{Section, Store, read_json, write_json};
+use ade_core::workspace::plan::Pick;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -59,6 +60,17 @@ pub trait Backend: Send + Sync + 'static {
     fn send_prompt(&self, id: String, text: String, attachments: Vec<String>, done: Done) -> Result<(), Failure>;
     /// Whether `session` is one no client may see: a private one, or none at all.
     fn private(&self, session: &str) -> bool;
+    /// Whether a turn runs in `session`.
+    fn working(&self, session: &str) -> bool;
+    /// The session a client's `request` started, by the name `start_session` gave the app.
+    fn started(&self, _request: &str) -> Option<String> {
+        None
+    }
+    /// The messages that wait in `session` changed: the window that shows it reads them again.
+    fn queued(&self, _session: &str) {}
+    /// The loosest mode the owner and the policy let `session` run in, empty for no limit, and its agent's mode picker
+    /// as last reported. Of a session that is not there: the policy's limit alone.
+    fn modes(&self, session: &str) -> (String, Option<ade_core::event::ConfigOption>);
     /// Whether `path` is a project a client may name.
     fn project(&self, path: &str) -> bool;
     /// The store's blobs, where a whole upload goes.
@@ -68,20 +80,57 @@ pub trait Backend: Send + Sync + 'static {
 }
 
 /// How long a call may take before the client is told to try again. The work goes on: only the answer is given up.
-const LIMIT: Duration = Duration::from_secs(60);
+pub(super) const LIMIT: Duration = Duration::from_secs(60);
 /// Starting an agent, or asking it to do something, takes longer.
-const AGENT_LIMIT: Duration = Duration::from_secs(180);
+pub(super) const AGENT_LIMIT: Duration = Duration::from_secs(180);
 /// A guide is a side turn of the session's agent.
 const GUIDE_LIMIT: Duration = Duration::from_secs(600);
 
 pub struct App {
-    app: AppHandle,
+    pub(super) app: AppHandle,
     name: std::sync::OnceLock<String>,
+    filed: Mutex<Answered>,
+}
+
+/// The answers of the last changes sent under a key. A device that lost an answer sends the change again: it is not
+/// made twice, and the device learns how to undo it. They are kept in a file, as the app may start again in between.
+struct Answered {
+    path: PathBuf,
+    kept: std::collections::VecDeque<(String, Value)>,
+}
+
+impl Answered {
+    const KEPT: usize = 256;
+
+    fn open(path: PathBuf) -> Answered {
+        // A file that does not read only costs the undo of a change whose answer was lost.
+        let kept = read_json(&path).unwrap_or_else(|error| {
+            eprintln!("ade: {error}");
+            None
+        });
+        Answered { path, kept: kept.unwrap_or_default() }
+    }
+
+    fn once(&mut self, key: Option<String>, change: impl FnOnce() -> Result<Value, Failure>) -> Result<Value, Failure> {
+        let Some(key) = key else { return change() };
+        if let Some((_, answer)) = self.kept.iter().find(|(known, _)| *known == key) {
+            return Ok(answer.clone());
+        }
+        let answer = change()?;
+        self.kept.truncate(Self::KEPT - 1);
+        self.kept.push_front((key, answer.clone()));
+        // The change is made either way.
+        if let Err(error) = write_json(&self.path, &json!(self.kept)) {
+            eprintln!("ade: {error}");
+        }
+        Ok(answer)
+    }
 }
 
 impl App {
     pub fn new(app: &AppHandle) -> App {
-        App { app: app.clone(), name: std::sync::OnceLock::new() }
+        let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
+        App { app: app.clone(), name: std::sync::OnceLock::new(), filed: Mutex::new(Answered::open(root.join("client-access-answers.json"))) }
     }
 }
 
@@ -104,10 +153,27 @@ struct OfSession {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Cancel {
+    id: String,
+    /// The turn makes room for the user's next message: `ipc::cancel_turn`.
+    #[serde(default)]
+    replace: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Records {
     id: String,
     /// Only the records after this `seq`.
     after: Option<u64>,
+    /// For who only reads and attaches to nothing: the messages of a session `agent serve` runs, from the CLI's own
+    /// journal, while the app is not attached to it.
+    #[serde(default)]
+    saved: bool,
+    /// For who acts on what it reads: the app attaches to the session server that runs the session, so a turn or a
+    /// question that was open before the app started is there.
+    #[serde(default)]
+    current: bool,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +235,23 @@ struct ForgeOf {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ForgeAct {
+    id: String,
+    kind: crate::forge::ForgeKind,
+    number: u64,
+    action: crate::forge::ForgeAction,
+    confirm: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForgeIssueCreate {
+    scope: crate::forge::ForgeScope,
+    input: crate::forge::ForgeIssueInput,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ForgeCi {
     scope: crate::forge::ForgeScope,
     number: u64,
@@ -197,7 +280,34 @@ struct NewSession {
     command: Vec<String>,
     #[serde(default)]
     cwd: String,
+    /// The loosest mode the new session may run in; empty for no limit of its own. It only tightens.
+    #[serde(default)]
+    max_mode: String,
+    /// The client's request for it, which `api::start_session` writes: one request starts one session, also when it
+    /// comes again after Agent restarted.
+    #[serde(default)]
+    request: String,
+    /// Its title. Without one its first message names it.
+    #[serde(default)]
+    title: String,
+    /// Where it works. Without one, as the project's own default says.
+    workspace: Option<Workspace>,
 }
+
+/// Where a new session of a project works.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Workspace {
+    /// In the project's own folder.
+    Root,
+    /// In a worktree of the project that is there.
+    Existing { path: String },
+    /// In a new worktree, from `start_from` or the project's own choice.
+    New { start_from: Option<String> },
+}
+
+/// The key of a session's record that holds the request a client started it with.
+const REQUEST: &str = "client_request";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -265,6 +375,22 @@ struct File {
     ids: Vec<String>,
     section: Option<Section>,
     archived: bool,
+    /// Each row's `version` as the device last saw it, for a change it made offline.
+    seen: Option<HashMap<String, String>>,
+    /// The device's own name for this change, the same each time it is sent.
+    key: Option<String>,
+}
+
+/// A place in Pinned or Active. A list grouped by project, and a drop into another section, stay the window's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Move {
+    dragged: String,
+    target: String,
+    #[serde(default)]
+    after: bool,
+    /// The section the device shows the session in.
+    from: Section,
 }
 
 #[derive(Deserialize)]
@@ -294,7 +420,7 @@ struct Account {
     account: String,
 }
 
-fn read<T: DeserializeOwned>(params: Value) -> Result<T, Failure> {
+pub(super) fn read<T: DeserializeOwned>(params: Value) -> Result<T, Failure> {
     serde_json::from_value(params).map_err(|error| Failure::Params(format!("The parameters do not read: {error}.")))
 }
 
@@ -304,7 +430,7 @@ fn written<T: serde::Serialize>(result: Result<T, String>) -> Result<Reply, Fail
 }
 
 /// Runs a command's future on the app's runtime and waits for it at most `limit`.
-fn wait<T: Send + 'static>(limit: Duration, future: impl Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
+pub(super) fn wait<T: Send + 'static>(limit: Duration, future: impl Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
     let (done, waiting) = std::sync::mpsc::sync_channel(1);
     tauri::async_runtime::spawn(async move {
         let _ = done.send(future.await);
@@ -416,9 +542,15 @@ pub fn known_command(known: &[(String, Vec<String>)], command: &[String]) -> Res
     Err("That is not an agent installed on this computer. Nothing was changed.".into())
 }
 
+/// `shared_projects` without the ones taken off the list, for the picker a new session starts from.
+fn open_projects(store: &Store) -> Vec<(String, String)> {
+    let archived: HashSet<String> = store.projects().into_iter().filter(ade_core::projects::is_archived).map(|project| project.path).collect();
+    shared_projects(store).into_iter().filter(|(_, path)| !archived.contains(path)).collect()
+}
+
 /// Checks the folder a client starts a session in: none, which is a scratch folder, or a project a client may see.
 pub fn known_folder(store: &Store, cwd: &str) -> Result<(), String> {
-    if cwd.is_empty() || shared_projects(store).iter().any(|(_, path)| path == cwd) {
+    if cwd.is_empty() || open_projects(store).iter().any(|(_, path)| path == cwd) {
         return Ok(());
     }
     Err("That folder is not a project in Agent on this computer. No session was started.".into())
@@ -442,8 +574,41 @@ const AT_THE_COMPUTER: &str = "This works only on the computer. Open Agent there
 fn asked_session(params: Value, known: &[(String, Vec<String>)], store: &Store) -> Result<NewSession, Failure> {
     let mut asked: NewSession = read(params)?;
     known_command(known, &asked.command).and_then(|()| known_folder(store, &asked.cwd)).map_err(Failure::Refused)?;
-    asked.worktree = crate::ipc::unattended_mode(store, &asked.cwd).map_err(Failure::Refused)?;
+    if !asked.max_mode.is_empty() && !ade_core::event::mode_within(&asked.max_mode, "full-access") {
+        return Err(Failure::Params("max_mode is not a permission mode.".into()));
+    }
+    if asked.workspace.is_some() && asked.cwd.is_empty() {
+        return Err(Failure::Params("A workspace is a choice of a project.".into()));
+    }
+    asked.worktree = match asked.workspace {
+        None => crate::ipc::unattended_mode(store, &asked.cwd).map_err(Failure::Refused)?,
+        Some(_) => false,
+    };
     Ok(asked)
+}
+
+/// The session a client's `request` started, if it did.
+fn started_by(store: &Store, request: &str) -> Option<String> {
+    (!request.is_empty()).then(|| store.sessions().into_iter().find(|meta| meta.extra.get(REQUEST).and_then(Value::as_str) == Some(request)).map(|meta| meta.id))?
+}
+
+/// The mode picker a session's agent last reported, with the modes the agent switched to since.
+fn mode_option(records: &[ade_core::event::Record]) -> Option<ade_core::event::ConfigOption> {
+    use ade_core::event::Event;
+    let mut option = None;
+    for record in records {
+        match &record.event {
+            Event::Replay | Event::Handoff { .. } => option = None,
+            Event::Config { options } => option = options.iter().find(|option| option.category == "mode").cloned(),
+            Event::Mode { id } => {
+                if let Some(option) = &mut option {
+                    option.current.clone_from(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    option
 }
 
 /// Another agent for a session, as a client may ask for one: a known one.
@@ -459,6 +624,15 @@ fn asked_action(params: Value) -> Result<Action, Failure> {
     let asked: Action = read(params)?;
     if !matches!(asked.action, crate::ipc::SessionAction::Queue | crate::ipc::SessionAction::Steer) {
         return Err(Failure::Refused(AT_THE_COMPUTER.into()));
+    }
+    Ok(asked)
+}
+
+/// A new place for a session, in the two sections that keep one.
+fn asked_move(params: Value) -> Result<Move, Failure> {
+    let asked: Move = read(params)?;
+    if !matches!(asked.from, Section::Pinned | Section::Active) {
+        return Err(Failure::Params("Only Pinned and Active keep an order.".into()));
     }
     Ok(asked)
 }
@@ -506,24 +680,73 @@ impl Backend for App {
                 self.shared(wait(LIMIT, async move { Ok(crate::window::sessions(app).await) }))
             }
             "theme_read" => {
-                let Nothing {} = read(params)?;
-                Ok(Reply::Json(crate::sidebar::layout::read(&self.store().lock().unwrap())))
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields, rename_all = "camelCase")]
+                struct Asked {
+                    #[serde(default)]
+                    theme_id: Option<String>,
+                }
+                let Asked { theme_id } = read(params)?;
+                let (mut answer, root) = {
+                    let store = self.store();
+                    let store = store.lock().unwrap();
+                    (crate::sidebar::layout::read(&store), store.root.clone())
+                };
+                let themes = crate::themes::for_agent(&root, theme_id.as_deref()).map_err(Failure::Refused)?;
+                if let Some(answer) = answer.as_object_mut() {
+                    answer.extend(themes);
+                }
+                Ok(Reply::Json(answer))
             }
             "theme_set" => {
                 use tauri::Emitter;
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-                struct Layout {
-                    sidebar_row_layout: Value,
+                struct Change {
+                    #[serde(default)]
+                    theme_id: Option<String>,
+                    #[serde(default)]
+                    theme: Option<Value>,
+                    #[serde(default)]
+                    appearance: Option<String>,
+                    #[serde(default)]
+                    sidebar_row_layout: Option<Value>,
                 }
-                let layout: Layout = read(params)?;
-                let saved = {
-                    let state = self.store();
-                    let mut store = state.lock().unwrap();
-                    crate::sidebar::layout::write(&mut store, layout.sidebar_row_layout, true).map_err(Failure::Refused)?;
-                    crate::sidebar::layout::read(&store)
+                let change: Change = read(params)?;
+                let file = change.theme.as_ref().map(serde_json::to_string_pretty).transpose().map_err(|error| Failure::Params(error.to_string()))?;
+                let set = crate::themes::Set { theme: change.theme_id.as_deref(), file: file.as_deref(), appearance: change.appearance.as_deref() };
+                let restyles = set.theme.is_some() || set.file.is_some() || set.appearance.is_some();
+                if !restyles && change.sidebar_row_layout.is_none() {
+                    return Err(Failure::Params("Give themeId, appearance, sidebarRowLayout, or several.".into()));
+                }
+                let state = self.store();
+                let root = {
+                    let store = state.lock().unwrap();
+                    if let Some(layout) = &change.sidebar_row_layout {
+                        crate::sidebar::layout::check(&store, layout, true).map_err(Failure::Refused)?;
+                    }
+                    store.root.clone()
                 };
-                let _ = app.emit("sidebar-layout-changed", ());
+                if restyles {
+                    crate::themes::apply(&root, set, ade_core::store::now_ms()).map_err(Failure::Refused)?;
+                }
+                let mut store = state.lock().unwrap();
+                let layout = change.sidebar_row_layout.is_some();
+                if let Some(layout) = change.sidebar_row_layout {
+                    crate::sidebar::layout::write(&mut store, layout, true).map_err(Failure::Refused)?;
+                }
+                let mut saved = crate::sidebar::layout::read(&store);
+                drop(store);
+                if layout {
+                    let _ = app.emit("sidebar-layout-changed", ());
+                }
+                if let Some(id) = change.theme_id {
+                    saved["themeId"] = json!(id);
+                }
+                if let Some(appearance) = change.appearance {
+                    saved["appearance"] = json!(appearance);
+                }
+                saved["published"] = json!(file.is_some());
                 Ok(Reply::Json(saved))
             }
             "sidebar" => {
@@ -540,7 +763,7 @@ impl Backend for App {
             }
             "projects" => {
                 let Nothing {} = read(params)?;
-                let projects = shared_projects(&self.store().lock().unwrap());
+                let projects = open_projects(&self.store().lock().unwrap());
                 Ok(Reply::Json(json!(projects.into_iter().map(|(name, path)| json!({"name": name, "path": path})).collect::<Vec<_>>())))
             }
             "agents_on_path" => {
@@ -560,8 +783,25 @@ impl Backend for App {
                 written(Ok(hits.into_iter().filter(|hit| !is_private(&store, &hit.id)).collect::<Vec<_>>()))
             }
             "session_records" => {
-                let Records { id, after } = read(params)?;
-                let mut transcript = crate::thread::session_records(self.store(), self.sessions(), id).map_err(Failure::Refused)?;
+                let Records { id, after, saved, current } = read(params)?;
+                let (joining, thread) = (app.clone(), id.clone());
+                if current {
+                    wait(LIMIT, crate::ipc::join(joining, thread, false)).map_err(Failure::Refused)?;
+                } else if saved {
+                    // A server out of reach leaves what the app last had of it.
+                    let _ = wait(LIMIT, crate::ipc::caught_up(joining, thread));
+                }
+                let mut transcript = crate::thread::session_records(self.store(), self.sessions(), id.clone()).map_err(Failure::Refused)?;
+                if saved && transcript.served && transcript.records.iter().all(|record| matches!(record.event, ade_core::event::Event::Report { .. })) {
+                    let journal = ade_core::cli_journal::dir().zip(self.store().lock().unwrap().session(&id)).and_then(|(dir, meta)| ade_core::cli_journal::path_of(&dir, &meta));
+                    match journal.map(|path| ade_core::cli_journal::said(&path)) {
+                        Some(Ok(said)) => transcript.records = said,
+                        // Nothing was said yet.
+                        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Some(Err(error)) => return Err(Failure::Refused(format!("Agent cannot read this thread's saved conversation ({error})."))),
+                        None => {}
+                    }
+                }
                 if let Some(after) = after {
                     transcript.records.retain(|record| record.seq > after);
                 }
@@ -616,6 +856,18 @@ impl Backend for App {
                 let ForgeCi { scope, number, action } = asked_ci(params)?;
                 written(wait(LIMIT, async move { crate::forge::forge_ci(app.state(), scope, number, action).await }))
             }
+            "forge_issue_templates" => {
+                let ForgeOf { scope } = read(params)?;
+                written(wait(LIMIT, async move { crate::forge::forge_issue_templates(app.state(), scope).await }))
+            }
+            "forge_act" => {
+                let ForgeAct { id, kind, number, action, confirm } = read(params)?;
+                written(wait(AGENT_LIMIT, async move { crate::forge::forge_act(app.state(), id, kind, number, action, confirm).await }))
+            }
+            "forge_issue_create" => {
+                let ForgeIssueCreate { scope, input } = read(params)?;
+                written(wait(AGENT_LIMIT, async move { crate::forge::forge_issue_create(app.state(), scope, input).await }))
+            }
             "forge_guide" => {
                 let ForgeGuide { id, number } = read(params)?;
                 written(wait(GUIDE_LIMIT, async move { crate::forge::forge_guide(app.state(), id, number, None).await }))
@@ -629,11 +881,37 @@ impl Backend for App {
                 written(wait(LIMIT, async move { crate::thread::session_files(app.state(), id).await }))
             }
             "start_session" => {
-                let NewSession { command, cwd, worktree } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
-                written(wait(LIMIT, crate::ipc::start_unattended(app, command, cwd, worktree)))
+                let NewSession { command, cwd, max_mode, worktree, request, title, workspace } = asked_session(params, &known_agents(), &self.store().lock().unwrap())?;
+                if let Some(started) = started_by(&self.store().lock().unwrap(), &request) {
+                    return Ok(Reply::Json(json!(started)));
+                }
+                let workspace = workspace.map(|workspace| match workspace {
+                    Workspace::Root => Pick::Local,
+                    Workspace::Existing { path } => Pick::Existing { path },
+                    Workspace::New { start_from } => Pick::New { start_from: start_from.unwrap_or_default(), prefix: None, repositories: Vec::new() },
+                });
+                let id = wait(LIMIT, crate::ipc::start_unattended(app, command, cwd, worktree, workspace, max_mode)).map_err(Failure::Refused)?;
+                if !request.is_empty() || !title.is_empty() {
+                    let store = self.store();
+                    let mut store = store.lock().unwrap();
+                    if let Some(mut meta) = store.session(&id) {
+                        // Written together: a request sent again never takes back a title the owner gave it since.
+                        if !request.is_empty() {
+                            meta.extra.insert(REQUEST.into(), json!(request));
+                        }
+                        if !title.is_empty() {
+                            meta.title = super::model::plain(&title, 200);
+                        }
+                        store.save_session(meta).map_err(Failure::Refused)?;
+                    }
+                }
+                Ok(Reply::Json(json!(id)))
             }
             "switch_agent" => {
                 let Switch { id, command } = asked_switch(params, &known_agents())?;
+                // The next agent gets a copy of the conversation, which only the session server has.
+                let (joining, thread) = (app.clone(), id.clone());
+                wait(AGENT_LIMIT, crate::ipc::join(joining, thread, true)).map_err(Failure::Refused)?;
                 written(crate::ipc::switch_agent(app, id, command))
             }
             "warm_session" => {
@@ -641,8 +919,8 @@ impl Backend for App {
                 written(wait(AGENT_LIMIT, async move { crate::ipc::warm_session(app, id).await }))
             }
             "cancel_turn" => {
-                let OfSession { id } = read(params)?;
-                written(crate::ipc::cancel_turn(self.sessions(), id))
+                let Cancel { id, replace } = read(params)?;
+                written(crate::ipc::cancel_turn(app, id, replace))
             }
             "answer" => {
                 let Answer { id, request, answer } = read(params)?;
@@ -673,12 +951,21 @@ impl Backend for App {
                 written(crate::thread::rename_session(self.store(), id, super::model::plain(&title, 200)))
             }
             "file_sessions" => {
-                let File { ids, section, archived } = read(params)?;
-                written(crate::sidebar::file_sessions(self.store(), ids, section, archived))
+                let File { ids, section, archived, seen, key } = read(params)?;
+                // Held through the change, so the same one sent again meanwhile waits for its answer.
+                let answer = self.filed.lock().unwrap().once(key, || {
+                    let filed = crate::sidebar::file_sessions(app, self.store(), self.sessions(), ids, section, archived, seen);
+                    serde_json::to_value(filed.map_err(Failure::Refused)?).map_err(|error| Failure::Refused(error.to_string()))
+                })?;
+                Ok(Reply::Json(answer))
             }
             "restore_sessions" => {
                 let Restore { filed } = read(params)?;
-                written(crate::sidebar::restore_sessions(self.store(), filed))
+                written(crate::sidebar::restore_sessions(app, self.store(), self.sessions(), filed))
+            }
+            "drop_session" => {
+                let Move { dragged, target, after, from } = asked_move(params)?;
+                written(crate::sidebar::drop_session(app, self.store(), self.sessions(), dragged, target, None, false, Some(after), Some(from)))
             }
             "set_unread" => {
                 let Unread { ids, unread } = read(params)?;
@@ -692,7 +979,7 @@ impl Backend for App {
                 let Account { id, account } = read(params)?;
                 written(crate::providers::session_switch_account(app, id, account))
             }
-            _ => Err(Failure::Refused(format!("{method} is not a method of this computer."))),
+            _ => self.outside(method, params),
         }
     }
 
@@ -701,6 +988,7 @@ impl Backend for App {
         if self.store().lock().unwrap().running().contains(&id) {
             return Err(Failure::Busy("A turn is running. Your draft is unchanged.".into()));
         }
+        let session = id.clone();
         let mut turn = Box::pin(crate::ipc::send_prompt(self.app.clone(), id, text, attachments));
         // The command refuses a prompt before it first waits: a running turn, a missing session, a file outside the
         // blobs. One poll tells a refusal from a turn that started, and the turn then runs on the app's runtime.
@@ -713,7 +1001,22 @@ impl Backend for App {
                 Ok(())
             }
             Poll::Pending => {
-                tauri::async_runtime::spawn(async move { done(turn.await) });
+                let app = self.app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let ended = turn.await;
+                    // The turn's last records are still on their way to the log. A client told now would read the thread
+                    // without its reply, or as working. Another turn that starts at once holds this a second at most.
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        for _ in 0..100 {
+                            if !app.state::<crate::ipc::Sessions>().writes(&session) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    })
+                    .await;
+                    done(ended);
+                });
                 Ok(())
             }
         }
@@ -721,6 +1024,27 @@ impl Backend for App {
 
     fn private(&self, session: &str) -> bool {
         is_private(&self.store().lock().unwrap(), session)
+    }
+
+    fn modes(&self, session: &str) -> (String, Option<ade_core::event::ConfigOption>) {
+        let store = self.store();
+        let store = store.lock().unwrap();
+        let Some(meta) = store.session(session) else { return (store.policy.max_mode.clone(), None) };
+        let mode = self.sessions().records(&store, &meta).ok().and_then(|records| mode_option(&records));
+        (ade_core::policy::tighter(&meta.max_mode, &store.policy.max_mode), mode)
+    }
+
+    fn working(&self, session: &str) -> bool {
+        self.store().lock().unwrap().running().contains(session)
+    }
+
+    fn started(&self, request: &str) -> Option<String> {
+        started_by(&self.store().lock().unwrap(), request)
+    }
+
+    fn queued(&self, session: &str) {
+        use tauri::Emitter;
+        let _ = self.app.emit(super::QUEUED, session);
     }
 
     fn project(&self, path: &str) -> bool {
@@ -768,6 +1092,34 @@ mod tests {
         store.save_session(SessionMeta { private: true, ..session("hidden-child", &project, "open", 20) }).unwrap();
         store.save_session(SessionMeta { command: words(&["agent", "serve", "--no-session"]), ..session("secret", &private_project, "", 10) }).unwrap();
         (store, project, private_project)
+    }
+
+    #[test]
+    fn a_change_sent_again_under_its_key_is_answered_and_not_made_again() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("answers.json");
+        let mut answered = Answered::open(path.clone());
+        let mut made = 0;
+        let mut change = |key: Option<&str>| {
+            answered.once(key.map(str::to_string), || {
+                made += 1;
+                Ok(json!(made))
+            })
+        };
+        assert_eq!([change(Some("one")), change(Some("one")), change(Some("two")), change(None), change(None)], [1, 1, 2, 3, 4].map(|n| Ok(json!(n))));
+        assert!(answered.once(Some("three".into()), || Err(Failure::Refused("no".into()))).is_err());
+        assert_eq!(answered.once(Some("three".into()), || Ok(json!("yes"))), Ok(json!("yes")), "a refused change may be tried again");
+        for n in 0..Answered::KEPT {
+            answered.once(Some(format!("more {n}")), || Ok(json!(n))).unwrap();
+        }
+        assert_eq!(answered.kept.len(), Answered::KEPT);
+        // The app started again: the change is still known. A file that does not read starts empty.
+        let mut again = Answered::open(path.clone());
+        assert_eq!(again.once(Some("more 255".into()), || Ok(json!("made twice"))), Ok(json!(255)));
+        assert_eq!(again.kept.len(), Answered::KEPT);
+        std::fs::write(&path, "{ not json").unwrap();
+        let mut unread = Answered::open(path);
+        assert_eq!(unread.once(Some("more 255".into()), || Ok(json!("new"))), Ok(json!("new")));
     }
 
     #[test]
@@ -999,6 +1351,12 @@ mod tests {
         assert!(read::<NewSession>(json!({"command": ["agent", "serve"], "cwd": "/p"})).is_ok());
         assert!(read::<ForgeOne>(json!({"id": "s1", "kind": "pull_requests", "number": 12})).is_ok());
         assert!(read::<ForgeOf>(json!({"scope": {"session": "s1"}})).is_ok());
+        assert!(
+            read::<ForgeAct>(json!({"id": "s1", "kind": "issues", "number": 9, "action": {"type": "comment", "body": "Seen"}, "confirm": null}))
+                .is_ok_and(|act| act.confirm.is_none() && matches!(act.action, crate::forge::ForgeAction::Comment { .. }))
+        );
+        assert!(matches!(read::<ForgeAct>(json!({"id": "s1", "kind": "issues", "number": 9, "action": {"type": "run", "command": "sh"}})), Err(Failure::Params(_))));
+        assert!(read::<ForgeIssueCreate>(json!({"scope": {"session": "s1"}, "input": {"title": "Bug", "body": "", "labels": []}})).is_ok_and(|new| new.input.title == "Bug"));
         assert!(
             read::<ForgeCi>(json!({"scope": {"project": "/p"}, "number": 3, "action": {"type": "logs", "url": "https://example.com/run"}}))
                 .is_ok_and(|ci| matches!(ci.action, crate::forge::ForgeCiAction::Logs { .. }))

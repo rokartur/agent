@@ -154,6 +154,8 @@ export interface SessionLimits {
   /** The session runs `agent serve`: `/account`, `/model` and `/usage` reach its CLI through `sessionAction`. */
   slash_commands: boolean;
   accounts_supported: boolean;
+  /** Codex on the account's ChatGPT connection: `limits` names no window. */
+  chatgpt: boolean;
   limits: Limits | null;
   seq: number;
   /** Seconds since the Unix epoch; 0 when unknown. */

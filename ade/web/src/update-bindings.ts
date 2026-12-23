@@ -6,6 +6,29 @@
  */
 export type Channel = "latest" | "pre-release" | "off";
 
+/**  What `agent update --check` said of the CLI on the app's PATH. */
+export type CliCheck = CliCheck_Serialize | CliCheck_Deserialize;
+
+/**  What `agent update --check` said of the CLI on the app's PATH. */
+export type CliCheck_Deserialize = {
+	/**  The CLI that would be updated, empty when there is none on PATH. */
+	current: string,
+	/**  The version its channel offers: empty when it has the newest, None when it could not say. */
+	latest?: string | null,
+	/**  Why there is no answer. */
+	message?: string | null,
+};
+
+/**  What `agent update --check` said of the CLI on the app's PATH. */
+export type CliCheck_Serialize = {
+	/**  The CLI that would be updated, empty when there is none on PATH. */
+	current: string,
+	/**  The version its channel offers: empty when it has the newest, None when it could not say. */
+	latest: string | null,
+	/**  Why there is no answer. */
+	message: string | null,
+};
+
 export type CliStatus = "idle" | "running" | "updated" | "up-to-date" | "failed" | "cancelled" | 
 /**  No `agent` on the app's PATH. */
 "missing";

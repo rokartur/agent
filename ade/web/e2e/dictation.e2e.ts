@@ -126,9 +126,7 @@ test("the shortcut starts and ends voice input from the draft, and Send while re
   await quit();
 });
 
-test("silence is a note that goes away, and a blocked microphone leads to its page of System Settings", async ({
-  launch,
-}) => {
+test("silence is a note that goes away, and a blocked microphone says how to allow it", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [session(home)]);
   let app = await launch(home, { ADE_FAKE_DICTATION: "[silence]" });
@@ -158,11 +156,18 @@ test("silence is a note that goes away, and a blocked microphone leads to its pa
   await expect(blocked).toBeVisible();
   await expect(blocked).toHaveAttribute("title", "Allow Microphone for Agent in System Settings, Privacy & Security.");
   await expect(app.page.getByRole("group", { name: "Voice input" })).toHaveCount(0);
-  await blocked.getByRole("button", { name: "Open settings" }).click();
-  // The fake writes down what the app would have opened.
-  await expect
-    .poll(() => tools.opened())
-    .toEqual(["x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"]);
+  const settings = blocked.getByRole("button", { name: "Open settings" });
+  if (process.platform === "darwin") {
+    await settings.click();
+    // The fake writes down what the app would have opened.
+    await expect
+      .poll(() => tools.opened())
+      .toEqual(["x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"]);
+  } else {
+    // Nothing to open elsewhere: the note itself says what to allow.
+    await expect(settings).toHaveCount(0);
+    await expect(blocked).toContainText("Allow Microphone for Agent in System Settings, Privacy & Security.");
+  }
   await blocked.getByRole("button", { name: "Dismiss" }).click();
   await expect(blocked).toHaveCount(0);
   await expect(app.page.getByRole("button", { name: "Start voice input", exact: true })).toBeEnabled();
@@ -182,6 +187,8 @@ test("the mic button is there exactly when an engine of this machine can hear th
   expect(status.engines.map(({ id, live }) => ({ id, live }))).toEqual([
     ...(process.platform === "darwin" ? [{ id: "apple", live: true }] : []),
     { id: "whisper", live: false },
+    // The cloud providers are listed for the user to choose, never picked by the app.
+    ...["openai", "xai", "openrouter", "elevenlabs"].map((id) => ({ id, live: false })),
   ]);
   expect(status.engine).toBe(status.engines.find((engine) => engine.available)?.id ?? null);
   const available = await invoke(page, "dictation_available");

@@ -31,6 +31,7 @@ export type Me = { client: Client; host: Host; methods?: string[]; limits?: Limi
 
 export const READ = "orchestration:read";
 export const OPERATE = "orchestration:operate";
+export const SOURCE_CONTROL = "source-control:write";
 export const DIAGNOSTICS = "diagnostics:read";
 export const FILES = "filesystem:read";
 export const TERMINAL = "terminal:operate";
@@ -39,6 +40,7 @@ export const TERMINAL = "terminal:operate";
 export const SCOPE_TITLES: Record<string, string> = {
   [READ]: "View environment",
   [OPERATE]: "Operate tasks",
+  [SOURCE_CONTROL]: "Change pull requests and issues",
   [DIAGNOSTICS]: "View diagnostics and usage",
   [FILES]: "Read files",
   [TERMINAL]: "Terminals",
@@ -131,8 +133,14 @@ export type TransportOptions = {
   memory?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 };
 
-/** How long a call may take before it counts as lost: a guide is a side turn of the agent. */
-const TIMEOUTS: Record<string, number> = { forge_guide: 600_000, session_action: 180_000, warm_session: 180_000 };
+/** How long a call may take before it counts as lost: a guide is a side turn of the agent, a change on the host may be slow. */
+const TIMEOUTS: Record<string, number> = {
+  forge_act: 180_000,
+  forge_guide: 600_000,
+  forge_issue_create: 180_000,
+  session_action: 180_000,
+  warm_session: 180_000,
+};
 const DEFAULT_TIMEOUT = 60_000;
 /** Silence after which the stream counts as lost: the computer sends `ping` every 15 s. */
 const SILENCE_MS = 45_000;
@@ -395,6 +403,10 @@ export function createTransport(options: TransportOptions = {}) {
       if (!running || connection.state === "online" || connection.state === "unpaired") return;
       attempt = 0;
       void connect();
+    },
+    /** The browser lost its network: the stream would say so only after a silence. */
+    lost() {
+      if (running && connection.state === "online") schedule("This device has no network connection.");
     },
     me,
     async pair(code: string, label: string): Promise<Me> {

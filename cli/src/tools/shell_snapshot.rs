@@ -143,11 +143,12 @@ fn snapshot(kind: &str, data: &str, dir: &Path) -> Result<Snapshot, String> {
         script.push_str(definitions);
     } else if kind == "zsh" {
         // Keep Bash syntax for tool commands. Zsh function bodies can contain
-        // syntax Bash cannot even parse, so invoke them in a clean zsh.
+        // syntax Bash cannot even parse, so invoke them in a clean zsh. Even that one has the aliases run-help and
+        // which-command; with aliases on, a function of such a name, as Debian's zshrc makes, stops the whole file.
         let (bodies, rest) = definitions.split_once('\0').ok_or("missing zsh functions")?;
         let file = save(snapshot.dir.join("functions.zsh"), bodies)?;
         for name in rest.split('\0').filter(|name| !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)) && !matches!(*name, "." | ".." | "-")) {
-            script.push_str(&format!("function {name} {{ command zsh -f -c 'source \"$1\"; shift; {name} \"$@\"' -- {file} \"$@\"; }}\n"));
+            script.push_str(&format!("function {name} {{ command zsh -f -o no_aliases -c 'source \"$1\"; shift; {name} \"$@\"' -- {file} \"$@\"; }}\n"));
         }
         for alias in rest.split('\0').filter(|a| a.contains('=')) {
             script.push_str(&format!("builtin alias -- {}\n", shell_quote(alias)));
@@ -207,12 +208,15 @@ literal \$(false)"
 export PATH="/test/bin:$PATH"
 alias say='printf "%s"'
 say-hello() { printf '%s' "$1"; }
+unalias run-help 2>/dev/null
+run-help() { printf helped; }
 "#,
                 Duration::from_secs(5),
             )
             .unwrap();
             assert_eq!(run(&source, r#"say "$SNAP_VALUE""#), "it's\nliteral $(false)");
             assert_eq!(run(&source, r#"say-hello "${PATH%%:*}""#), "/test/bin");
+            assert_eq!(run(&source, "run-help"), "helped", "zsh starts with an alias of this name");
             if kind == "zsh" {
                 assert_eq!(run(&source, "say \"$SNAP_PROFILE\""), "yes");
             }

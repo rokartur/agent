@@ -3,7 +3,7 @@
 //   main.tsx          `installAppearance()` instead of `showTheme()`, before `createRoot`: it paints the saved theme,
 //                     fonts and sizes synchronously, so the first frame is already the user's, and it keeps the page in
 //                     step with the system (scheme, reduced motion, contrast, forced colors), with other windows
-//                     (the `storage` event) and with two keys (below). It returns what undoes it.
+//                     (the `storage` event), with the themes published for this computer and with two keys (below). It returns what undoes it.
 //   settings page     `<AppearancePage close={...} />` from ./appearance-page, a page like SettingsPage.
 //   consumers         `useAppearance()` in React, `appearanceSnapshot()` / `subscribeAppearance()` outside it (xterm,
 //                     CodeMirror): the family and size the terminal and code draw with, the chat width, the shared
@@ -19,7 +19,8 @@
 import "./appearance.css";
 import { createDocumentApplier, mediaQueries, readEnv } from "./appearance-apply";
 import { STORAGE_KEY, resolveEffective, terminalFontOf, type Env } from "./appearance-model";
-import { createAppearanceStore, allThemes, type AppearanceStore, type State } from "./appearance-store";
+import { createAppearanceStore, knownThemes, type AppearanceStore, type State } from "./appearance-store";
+import { startPublishedThemes } from "./appearance-published";
 import { useSyncExternalStore } from "react";
 
 let singleton: AppearanceStore | null = null;
@@ -86,8 +87,10 @@ export function installAppearance(options: InstallOptions = {}): () => void {
     },
     { capture: true, signal },
   );
+  const stopPublished = startPublishedThemes(store);
   installed = () => {
     abort.abort();
+    stopPublished();
     installed = null;
   };
   return installed;
@@ -127,7 +130,7 @@ export function appearanceSnapshot(): AppearanceSnapshot {
     const env: Env = readEnv();
     const settings = state.shown;
     const effective = resolveEffective(settings, env);
-    const theme = allThemes(state.themes).findLast((candidate) => candidate.id === effective.themeId);
+    const theme = knownThemes(state).findLast((candidate) => candidate.id === effective.themeId);
     snapshot = {
       mode: effective.mode,
       chatWidth: settings.chatWidth,

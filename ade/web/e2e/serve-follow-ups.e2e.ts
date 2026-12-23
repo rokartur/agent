@@ -180,8 +180,9 @@ test("DYN-02 and KEY-01: queued local shell commands require individual review, 
   try {
     await submit(page, "Review apples.");
     await expect(replies(page).last()).toContainText("Review pending.");
-    await submit(page, "!echo apples>> picked.txt && " + print + " included.txt");
-    await submit(page, "!!echo pears>> picked.txt && " + print + " excluded.txt");
+    // cmd would put the space before && in the file, so the parentheses end the echo.
+    await submit(page, "!(echo apples)>> picked.txt && " + print + " included.txt");
+    await submit(page, "!!(echo pears)>> picked.txt && " + print + " excluded.txt");
     await submit(page, "Compare the receipts.");
     await expect(list.getByRole("listitem")).toHaveCount(3);
     await expect(review).toBeHidden();

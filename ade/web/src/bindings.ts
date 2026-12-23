@@ -363,6 +363,74 @@ export type BrowserCapture = {
 	url: string,
 };
 
+/**  Why nothing can be, or was, imported. */
+export type BrowserImportFailure = "browserRunning" | "needsFullDiskAccess" | "needsKeychainApproval" | "keychainItemMissing" | "keychainUnavailable" | "unsupportedPlatform" | "unknownSourceProfile" | "sessionUnavailable" | "readFailed";
+
+export type BrowserImportOutcome = { kind: "imported"; imported: number; 
+/**
+ *  The cookies left behind: partitioned ones, those of a container, and those that could not be read or that
+ *  Chromium refused.
+ */
+skipped: number; 
+/**  The sites of the skipped ones, the first few. */
+skippedDomains: string[] } | { kind: "blocked"; reason: BrowserImportFailure };
+
+/**  A browser this computer has. */
+export type BrowserImportSource = BrowserImportSource_Serialize | BrowserImportSource_Deserialize;
+
+/**  A browser cookies are imported from. */
+export type BrowserImportSourceId = "chrome" | "safari" | "firefox" | "zen" | "helium";
+
+export type BrowserImportSourceProfile = BrowserImportSourceProfile_Serialize | BrowserImportSourceProfile_Deserialize;
+
+export type BrowserImportSourceProfile_Deserialize = {
+	/**  What names the profile to `browser_import_cookies`: its folder. */
+	directory: string,
+	name: string,
+	/**  How many cookies it holds, when they can be counted without its key. */
+	cookies?: number | null,
+};
+
+export type BrowserImportSourceProfile_Serialize = {
+	/**  What names the profile to `browser_import_cookies`: its folder. */
+	directory: string,
+	name: string,
+	/**  How many cookies it holds, when they can be counted without its key. */
+	cookies: number | null,
+};
+
+/**  A browser this computer has. */
+export type BrowserImportSource_Deserialize = {
+	id: BrowserImportSourceId,
+	name: string,
+	profiles: BrowserImportSourceProfile_Deserialize[],
+	/**  What stands in the way now; its profiles are not listed until then. */
+	unavailable?: BrowserImportFailure | null,
+};
+
+/**  A browser this computer has. */
+export type BrowserImportSource_Serialize = {
+	id: BrowserImportSourceId,
+	name: string,
+	profiles: BrowserImportSourceProfile_Serialize[],
+	/**  What stands in the way now; its profiles are not listed until then. */
+	unavailable: BrowserImportFailure | null,
+};
+
+export type BrowserImportSources = BrowserImportSources_Serialize | BrowserImportSources_Deserialize;
+
+export type BrowserImportSources_Deserialize = {
+	/**  Who forbids the import with a managed policy; no browser is looked for then. */
+	deniedBy?: string | null,
+	sources: BrowserImportSource_Deserialize[],
+};
+
+export type BrowserImportSources_Serialize = {
+	/**  Who forbids the import with a managed policy; no browser is looked for then. */
+	deniedBy: string | null,
+	sources: BrowserImportSource_Serialize[],
+};
+
 /**  A command the page's keys ask of the window's tab, as `browser-key` names it. */
 export type BrowserKey = "find" | "address" | 
 /**  The window's key that shows or hides the browser. */
@@ -399,6 +467,8 @@ export type BrowserOpening_Deserialize = {
 	 *  for one that keeps nothing, the default profile for none. An open tab stays in the profile it opened in.
 	 */
 	profile?: string | null,
+	/**  The session whose conversation the user opened the page beside: its agent may look at the tab. */
+	session?: string | null,
 };
 
 /**  How a tab opens a page, beside where. */
@@ -419,6 +489,8 @@ export type BrowserOpening_Serialize = {
 	 *  for one that keeps nothing, the default profile for none. An open tab stays in the profile it opened in.
 	 */
 	profile: string | null,
+	/**  The session whose conversation the user opened the page beside: its agent may look at the tab. */
+	session: string | null,
 };
 
 /**
@@ -586,6 +658,12 @@ export type Changes = {
 	refs: string[],
 };
 
+/**
+ *  The release line Agent follows: the Agent CLI's `update_channel` in `~/.agents/settings.json`, shared by the app
+ *  and the CLI. `off` stops automatic checks only; a check the user asks for follows stable releases, as `agent update` does.
+ */
+export type Channel = "latest" | "pre-release" | "off";
+
 export type CheckoutInfo = {
 	repo_name: string,
 	repo_root: string,
@@ -747,6 +825,11 @@ export type CloneSnapshot_Serialize = {
 };
 
 export type CloneStage = "connecting" | "counting" | "receiving" | "resolving" | "checkout";
+
+export type CloudModel = {
+	id: string,
+	name: string,
+};
 
 export type Command = Command_Serialize | Command_Deserialize;
 
@@ -924,7 +1007,8 @@ export type DictationEvent =
 { kind: "audio"; name: string; seconds: number | null } | 
 /**
  *  `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
- *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`.
+ *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
+ *  `environment-failed` when the place the recording was for did not take it.
  */
 { kind: "error"; code: string; message: string } | 
 /**  Always the last event of a recording. */
@@ -951,6 +1035,10 @@ export type DictationOptions_Deserialize = {
 	streaming?: boolean | null,
 	microphones?: string[] | null,
 	silence_filtering?: boolean | null,
+	/**  The words of the user's dictionaries, for a cloud provider that takes hints. */
+	words?: string[] | null,
+	/**  The OpenRouter model; None is `openai/whisper-large-v3-turbo`. */
+	cloud_model?: string | null,
 };
 
 export type DictationOptions_Serialize = {
@@ -966,6 +1054,10 @@ export type DictationOptions_Serialize = {
 	streaming: boolean | null,
 	microphones: string[] | null,
 	silence_filtering: boolean | null,
+	/**  The words of the user's dictionaries, for a cloud provider that takes hints. */
+	words: string[] | null,
+	/**  The OpenRouter model; None is `openai/whisper-large-v3-turbo`. */
+	cloud_model: string | null,
 };
 
 export type DiffKind = "same" | "add" | "remove" | 
@@ -1088,6 +1180,11 @@ export type Effect = {
 	level: Level,
 	text: string,
 };
+
+/**  Where an engine hears the user. */
+export type EngineKind = "local" | 
+/**  A linked environment. */
+"environment" | "cloud";
 
 export type Entry = {
 	kind: EntryKind,
@@ -1548,11 +1645,39 @@ export type FileStatusEntry_Serialize = {
 	unstaged_deletions: number,
 };
 
-/**  A filed session's section and archive flag, as it was before a change, so one undo puts it back. */
-export type Filed = {
+/**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
+export type Filed = Filed_Serialize | Filed_Deserialize;
+
+/**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
+export type Filed_Deserialize = {
 	id: string,
 	section: Section,
 	archived: boolean,
+	/**  The filing times as they were. */
+	times?: Value,
+	/**  `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always. */
+	after?: string,
+	/**
+	 *  `version` right after the change, for a device that files the session again before it reads the list. Only the
+	 *  app's command knows it; empty elsewhere.
+	 */
+	version?: string,
+};
+
+/**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
+export type Filed_Serialize = {
+	id: string,
+	section: Section,
+	archived: boolean,
+	/**  The filing times as they were. */
+	times: Value,
+	/**  `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always. */
+	after: string,
+	/**
+	 *  `version` right after the change, for a device that files the session again before it reads the list. Only the
+	 *  app's command knows it; empty elsewhere.
+	 */
+	version: string,
 };
 
 export type FindResult = {
@@ -1590,8 +1715,13 @@ export type ForgeAction_Deserialize =
 { type: "disable_auto_merge" } | { type: "update_branch" } | { type: "comment"; body: string } | 
 /**  `verdict` is `approve`, `request-changes` or `comment`; `comments` are the line comments drafted on the page. */
 { type: "review"; verdict: string; body: string; comments?: ForgeLineComment_Deserialize[]; head?: string } | { type: "rename"; title: string } | { type: "set_body"; body: string } | { type: "set_base"; base: string } | { type: "add_reviewer"; login: string } | { type: "remove_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "remove_label"; name: string } | 
-/**  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. */
-{ type: "react"; comment: string; content?: string } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
+/**
+ *  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+ *  the viewer's own is taken back.
+ */
+{ type: "react"; comment: string; content?: string; remove?: boolean } | 
+/**  Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread. */
+{ type: "edit_comment"; comment: string; body: string; inline?: boolean } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
 /**  Marks a file of the pull request viewed, or not, on the host. */
 { type: "viewed"; path: string; viewed: boolean } | 
 /**  An issue's `reason` is `completed` or `not planned`. */
@@ -1601,7 +1731,11 @@ export type ForgeAction_Deserialize =
 /**  Opens a pull request that reverts this merged one. */
 { type: "revert" } | 
 /**  Lets the workflows of a fork's pull request run. */
-{ type: "approve_workflows" };
+{ type: "approve_workflows" } | 
+/**  Of an issue. */
+{ type: "add_assignee"; login: string } | { type: "remove_assignee"; login: string } | 
+/**  Moves an Azure Boards work item to a state of its type. */
+{ type: "set_state"; name: string };
 
 /**  A write the page asks the host for, on the pull request or issue shown. */
 export type ForgeAction_Serialize = 
@@ -1614,8 +1748,13 @@ export type ForgeAction_Serialize =
 { type: "disable_auto_merge" } | { type: "update_branch" } | { type: "comment"; body: string } | 
 /**  `verdict` is `approve`, `request-changes` or `comment`; `comments` are the line comments drafted on the page. */
 { type: "review"; verdict: string; body: string; comments: ForgeLineComment_Serialize[]; head: string } | { type: "rename"; title: string } | { type: "set_body"; body: string } | { type: "set_base"; base: string } | { type: "add_reviewer"; login: string } | { type: "remove_reviewer"; login: string } | { type: "add_label"; name: string } | { type: "remove_label"; name: string } | 
-/**  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. */
-{ type: "react"; comment: string; content: string } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
+/**
+ *  `content` is `+1` (the default), `-1`, `laugh`, `hooray`, `confused`, `heart`, `rocket` or `eyes`. With `remove`
+ *  the viewer's own is taken back.
+ */
+{ type: "react"; comment: string; content: string; remove: boolean } | 
+/**  Replaces the text of a comment the viewer wrote; `inline` when it is in a review thread. */
+{ type: "edit_comment"; comment: string; body: string; inline: boolean } | { type: "resolve"; thread: string } | { type: "unresolve"; thread: string } | { type: "reply"; thread: string; body: string } | 
 /**  Marks a file of the pull request viewed, or not, on the host. */
 { type: "viewed"; path: string; viewed: boolean } | 
 /**  An issue's `reason` is `completed` or `not planned`. */
@@ -1625,7 +1764,11 @@ export type ForgeAction_Serialize =
 /**  Opens a pull request that reverts this merged one. */
 { type: "revert" } | 
 /**  Lets the workflows of a fork's pull request run. */
-{ type: "approve_workflows" };
+{ type: "approve_workflows" } | 
+/**  Of an issue. */
+{ type: "add_assignee"; login: string } | { type: "remove_assignee"; login: string } | 
+/**  Moves an Azure Boards work item to a state of its type. */
+{ type: "set_state"; name: string };
 
 export type ForgeCheck = {
 	name: string,
@@ -1633,15 +1776,15 @@ export type ForgeCheck = {
 	outcome: string,
 	/**  Empty unless a web page. */
 	url: string,
-	/**  Agent can read its failed log and run it again: it ran on GitHub Actions. */
+	/**  Agent can read its log and run it again: it ran on GitHub Actions, GitLab CI or Bitbucket Pipelines. */
 	actions: boolean,
 };
 
 /**  What the checks popover asks for beyond the list. */
 export type ForgeCiAction = 
-/**  The log of the failed steps of the run a check's page (`url`) belongs to. */
+/**  The log of the failed steps of the run or job a check's page (`url`) belongs to. */
 { type: "logs"; url: string } | 
-/**  Runs it again; only its failed jobs with `failed_only`. */
+/**  Runs it again; of a GitHub Actions run only its failed jobs with `failed_only`. */
 { type: "rerun"; url: string; failed_only: boolean } | 
 /**  A Markdown or HTML file of the pull request at its head, for the Artifacts tab. */
 { type: "artifact"; path: string };
@@ -2070,6 +2213,11 @@ export type ForgeOutcome_Deserialize = {
 	message: string,
 	/**  The page of what was made: a pull request, an issue, a repository. */
 	url: string,
+	/**
+	 *  A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+	 *  and then its text.
+	 */
+	posted: number,
 };
 
 /**  What an action did. With `confirm` set it did nothing yet: the same call with `confirm.token` does it. */
@@ -2080,6 +2228,11 @@ export type ForgeOutcome_Serialize = {
 	message: string,
 	/**  The page of what was made: a pull request, an issue, a repository. */
 	url: string,
+	/**
+	 *  A review the host took in part, with `done` unset: how many of its parts are there, its line comments in order
+	 *  and then its text.
+	 */
+	posted: number,
 };
 
 export type ForgePart = {
@@ -2177,6 +2330,8 @@ export type ForgeRow = {
 	/**  The branch a pull request comes from. */
 	head: string,
 	draft: boolean,
+	/**  Who an issue is assigned to. */
+	assignees: string[],
 };
 
 /**  The folder a command works in: a session's, or a project the user added. No other path is taken. */
@@ -2318,6 +2473,8 @@ export type ForgeView_Deserialize = {
 	state?: string,
 	search?: string,
 	author?: string,
+	/**  Of an issue. */
+	assignee?: string,
 	label?: string,
 	group?: string,
 	/**  Grouping is independent of the review status filter. Older views used `group` for both. */
@@ -2333,6 +2490,8 @@ export type ForgeView_Serialize = {
 	state: string,
 	search: string,
 	author: string,
+	/**  Of an issue. */
+	assignee: string,
 	label: string,
 	group: string,
 	/**  Grouping is independent of the review status filter. Older views used `group` for both. */
@@ -2816,6 +2975,27 @@ export type LspRow = {
 	off: boolean,
 	/**  The program is on this app's PATH. */
 	found: boolean,
+};
+
+/**  Who manages this computer, for every place the policy locks. Without a policy there is none. */
+export type ManagedPolicy = ManagedPolicy_Serialize | ManagedPolicy_Deserialize;
+
+/**  Who manages this computer, for every place the policy locks. Without a policy there is none. */
+export type ManagedPolicy_Deserialize = {
+	/**  The organization, or the policy file when it names none. */
+	owner: string,
+	support_url?: string | null,
+	/**  The update channels a user may pick; none while updates are off. */
+	channels: Channel[],
+};
+
+/**  Who manages this computer, for every place the policy locks. Without a policy there is none. */
+export type ManagedPolicy_Serialize = {
+	/**  The organization, or the policy file when it names none. */
+	owner: string,
+	support_url: string | null,
+	/**  The update channels a user may pick; none while updates are off. */
+	channels: Channel[],
 };
 
 /**  The origins an app declares in `_meta.ui.csp`. */
@@ -3909,6 +4089,24 @@ export type Pruned = {
 	kept: string[],
 };
 
+export type PublishedTheme = PublishedTheme_Serialize | PublishedTheme_Deserialize;
+
+export type PublishedTheme_Deserialize = {
+	id: string,
+	/**  The file as written. */
+	text: string,
+	/**  Which image is beside it; another one gets another name here. */
+	background?: string | null,
+};
+
+export type PublishedTheme_Serialize = {
+	id: string,
+	/**  The file as written. */
+	text: string,
+	/**  Which image is beside it; another one gets another name here. */
+	background: string | null,
+};
+
 export type QuotaAccount = QuotaAccount_Serialize | QuotaAccount_Deserialize;
 
 export type QuotaAccount_Deserialize = {
@@ -3947,6 +4145,61 @@ export type QuotaWindow_Serialize = {
 	kind: string,
 	usedPercent: number | null,
 	resetsAt: string | null,
+};
+
+export type ReadingModel = ReadingModel_Serialize | ReadingModel_Deserialize;
+
+export type ReadingModel_Deserialize = {
+	id: string,
+	name: string,
+	/**  The size of all it needs, with the engine and what it shares with other models. */
+	bytes: number,
+	/**  How much of that is on this device. */
+	received: number,
+	state: ModelState,
+	/**  Why its last download ended without it, until the next try. */
+	problem?: string | null,
+	voices: ReadingVoice[],
+	languages: string[],
+	license: string,
+};
+
+export type ReadingModel_Serialize = {
+	id: string,
+	name: string,
+	/**  The size of all it needs, with the engine and what it shares with other models. */
+	bytes: number,
+	/**  How much of that is on this device. */
+	received: number,
+	state: ModelState,
+	/**  Why its last download ended without it, until the next try. */
+	problem: string | null,
+	voices: ReadingVoice[],
+	languages: string[],
+	license: string,
+};
+
+export type ReadingModels = ReadingModels_Serialize | ReadingModels_Deserialize;
+
+export type ReadingModels_Deserialize = {
+	models: ReadingModel_Deserialize[],
+	/**  The model that finds the word that sounds; not a voice. */
+	word_timing: ReadingModel_Deserialize,
+	/**  Why this computer cannot run any of them; None when it can. */
+	unavailable?: string | null,
+};
+
+export type ReadingModels_Serialize = {
+	models: ReadingModel_Serialize[],
+	/**  The model that finds the word that sounds; not a voice. */
+	word_timing: ReadingModel_Serialize,
+	/**  Why this computer cannot run any of them; None when it can. */
+	unavailable: string | null,
+};
+
+export type ReadingVoice = {
+	id: string,
+	name: string,
 };
 
 /**  A page the user opened, for the start page. */
@@ -4215,6 +4468,8 @@ export type Row_Deserialize = {
 	nested: boolean,
 	/**  The child rows listed under it, folded or not. */
 	children: number,
+	/**  What `version` said of the session: a device sends it back with a change it queued while offline. */
+	version: string,
 };
 
 /**  A row: its project and age, its title, then what the agent does or its status. */
@@ -4237,6 +4492,8 @@ export type Row_Serialize = {
 	nested: boolean,
 	/**  The child rows listed under it, folded or not. */
 	children: number,
+	/**  What `version` said of the session: a device sends it back with a change it queued while offline. */
+	version: string,
 };
 
 export type Rules = Rules_Serialize | Rules_Deserialize;
@@ -4366,6 +4623,36 @@ export type ScriptView_Serialize = {
 
 /**  The sidebar section a session was put in; Working is not stored, it follows the status. */
 export type Section = "active" | "pinned" | "settled" | "snoozed";
+
+/**
+ *  What `theme.json` holds. Each value has the time it was set, so setting the same one again is heard, and setting
+ *  one does not undo a later choice of the other.
+ */
+export type Selection = Selection_Serialize | Selection_Deserialize;
+
+/**
+ *  What `theme.json` holds. Each value has the time it was set, so setting the same one again is heard, and setting
+ *  one does not undo a later choice of the other.
+ */
+export type Selection_Deserialize = {
+	theme?: string | null,
+	themeSetAt?: number,
+	/**  `light`, `dark` or `system`. */
+	appearance?: string | null,
+	appearanceSetAt?: number,
+};
+
+/**
+ *  What `theme.json` holds. Each value has the time it was set, so setting the same one again is heard, and setting
+ *  one does not undo a later choice of the other.
+ */
+export type Selection_Serialize = {
+	theme: string | null,
+	themeSetAt: number,
+	/**  `light`, `dark` or `system`. */
+	appearance: string | null,
+	appearanceSetAt: number,
+};
 
 export type SessionAction = "workspace_paths" | "command" | "queue" | "steer" | "follow_up" | "alternate_follow_up" | "recall_follow_ups";
 
@@ -4549,6 +4836,11 @@ export type SessionLimits_Deserialize = {
 	/**  The session runs `agent serve`, so `/account`, `/model` and `/usage` reach its CLI through `session_action`. */
 	slash_commands: boolean,
 	accounts_supported: boolean,
+	/**
+	 *  Codex runs on the account's separate ChatGPT connection: no speed tiers and no limit windows, which only
+	 *  ChatGPT shows.
+	 */
+	chatgpt: boolean,
 	/**  The session's latest limits record and its `seq`. */
 	limits?: Limits_Deserialize | null,
 	seq: number,
@@ -4573,6 +4865,11 @@ export type SessionLimits_Serialize = {
 	/**  The session runs `agent serve`, so `/account`, `/model` and `/usage` reach its CLI through `session_action`. */
 	slash_commands: boolean,
 	accounts_supported: boolean,
+	/**
+	 *  Codex runs on the account's separate ChatGPT connection: no speed tiers and no limit windows, which only
+	 *  ChatGPT shows.
+	 */
+	chatgpt: boolean,
 	/**  The session's latest limits record and its `seq`. */
 	limits: Limits_Serialize | null,
 	seq: number,
@@ -5014,6 +5311,19 @@ export type SourcesInfo_Serialize = {
 	platform: string,
 };
 
+/**  What a provider can read with; the first of each is what a device starts with. */
+export type SpeechChoices = {
+	models: SpeechModel[],
+	voices: CloudModel[],
+};
+
+export type SpeechModel = {
+	id: string,
+	name: string,
+	/**  The voices of this model alone; empty when `SpeechChoices::voices` are for every model. */
+	voices: string[],
+};
+
 /**  Where in the creation something happened. */
 export type Stage = 
 /**  agent.json, the branch name, the start ref, the approvals: nothing exists yet. */
@@ -5095,6 +5405,22 @@ export type TerminalCommand = {
 	title: string,
 	/**  What to do in the terminal. */
 	hint: string,
+};
+
+export type Themes = Themes_Serialize | Themes_Deserialize;
+
+export type Themes_Deserialize = {
+	themes: PublishedTheme_Deserialize[],
+	selection: Selection_Deserialize,
+	/**  The files in the folder that are not used, each with the reason. */
+	skipped: string[],
+};
+
+export type Themes_Serialize = {
+	themes: PublishedTheme_Serialize[],
+	selection: Selection_Serialize,
+	/**  The files in the folder that are not used, each with the reason. */
+	skipped: string[],
 };
 
 export type ThreadTransfer = ThreadTransfer_Serialize | ThreadTransfer_Deserialize;
@@ -5423,6 +5749,8 @@ export type UsageLimits_Deserialize = {
 	local: UsageLocalRow[],
 	/**  How each source was read, so a limit that is missing can say why. */
 	sources: UsageSource_Deserialize[],
+	/**  A Codex account runs on its ChatGPT connection: only ChatGPT shows its limits. */
+	chatgpt: boolean,
 };
 
 export type UsageLimits_Serialize = {
@@ -5433,6 +5761,8 @@ export type UsageLimits_Serialize = {
 	local: UsageLocalRow[],
 	/**  How each source was read, so a limit that is missing can say why. */
 	sources: UsageSource_Serialize[],
+	/**  A Codex account runs on its ChatGPT connection: only ChatGPT shows its limits. */
+	chatgpt: boolean,
 };
 
 /**
@@ -5620,6 +5950,7 @@ export type VoiceEngine = VoiceEngine_Serialize | VoiceEngine_Deserialize;
 
 export type VoiceEngine_Deserialize = {
 	id: string,
+	kind: EngineKind,
 	label: string,
 	available: boolean,
 	/**  It reports words while the user still speaks. */
@@ -5630,6 +5961,7 @@ export type VoiceEngine_Deserialize = {
 
 export type VoiceEngine_Serialize = {
 	id: string,
+	kind: EngineKind,
 	label: string,
 	available: boolean,
 	/**  It reports words while the user still speaks. */
@@ -5644,7 +5976,7 @@ export type VoiceModel_Deserialize = {
 	name: string,
 	/**  Its size when complete; of a model the list does not know, the size of its file. */
 	bytes: number,
-	/**  The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+	/**  Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
 	speed: number,
 	accuracy: number,
 	/**  Whether the list knows it, and so can fetch it. */
@@ -5654,13 +5986,21 @@ export type VoiceModel_Deserialize = {
 	received: number,
 	/**  Why its last download ended without the model, until the next try. */
 	problem?: string | null,
+	/**  The languages it hears; none stands for every language of whisper. */
+	languages: string[],
+	/**  It tells the language by itself. */
+	detects: boolean,
+	/**  It can translate what it hears to English. */
+	translates: boolean,
+	/**  What the model is published under; empty for a model the list does not know. */
+	license: string,
 };
 
 export type VoiceModel_Serialize = {
 	name: string,
 	/**  Its size when complete; of a model the list does not know, the size of its file. */
 	bytes: number,
-	/**  The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+	/**  Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
 	speed: number,
 	accuracy: number,
 	/**  Whether the list knows it, and so can fetch it. */
@@ -5670,6 +6010,14 @@ export type VoiceModel_Serialize = {
 	received: number,
 	/**  Why its last download ended without the model, until the next try. */
 	problem: string | null,
+	/**  The languages it hears; none stands for every language of whisper. */
+	languages: string[],
+	/**  It tells the language by itself. */
+	detects: boolean,
+	/**  It can translate what it hears to English. */
+	translates: boolean,
+	/**  What the model is published under; empty for a model the list does not know. */
+	license: string,
 };
 
 export type VoiceStatus = VoiceStatus_Serialize | VoiceStatus_Deserialize;
@@ -5681,8 +6029,10 @@ export type VoiceStatus_Deserialize = {
 	/**  Why raw audio cannot be recorded; None when it can. */
 	recorder?: string | null,
 	model: string,
+	/**  The model `/voice` in the CLI uses; it stays on this device while it does. */
+	cli_model: string,
 	language: string,
-	/**  The whisper models the CLI lists and the ones this device has, for the settings page. */
+	/**  The models the app can fetch and the ones this device has, for the settings page. */
 	models: VoiceModel_Deserialize[],
 };
 
@@ -5693,8 +6043,10 @@ export type VoiceStatus_Serialize = {
 	/**  Why raw audio cannot be recorded; None when it can. */
 	recorder: string | null,
 	model: string,
+	/**  The model `/voice` in the CLI uses; it stays on this device while it does. */
+	cli_model: string,
 	language: string,
-	/**  The whisper models the CLI lists and the ones this device has, for the settings page. */
+	/**  The models the app can fetch and the ones this device has, for the settings page. */
 	models: VoiceModel_Serialize[],
 };
 

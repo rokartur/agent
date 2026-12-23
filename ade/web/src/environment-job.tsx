@@ -16,7 +16,9 @@ import {
   type JobEvent,
   type Plan,
 } from "./environment-ipc";
-import { foldJob, mergeJobEvents, type OpenPrompt } from "./environment-model";
+import { foldJob, mergeJobEvents, type JobState, type OpenPrompt } from "./environment-model";
+import { useTranslation } from "./internationalization";
+import { offlineCommand } from "./update-everything";
 
 /** Starts host actions and shows their dialogs. `changed` runs when a job ends, so the page reads the host again. */
 export function useHostAction(changed: () => void): {
@@ -92,6 +94,52 @@ function PlanDialog({ plan, cancel, confirm }: { plan: Plan; cancel: () => void;
         </DialogBody>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** Hears `job` until it ends, each state it adds up to, and resolves with its end. */
+export async function followJob(
+  job: string,
+  heard: (state: JobState) => void,
+): Promise<{ ok: boolean; message: string }> {
+  let events: JobEvent[] = [];
+  let finish: (end: { ok: boolean; message: string }) => void = () => {};
+  const end = new Promise<{ ok: boolean; message: string }>((done) => (finish = done));
+  const add = (more: JobEvent[]) => {
+    events = mergeJobEvents(events, more);
+    const state = foldJob(events);
+    heard(state);
+    if (state.end) finish(state.end);
+  };
+  const stop = onEnvironmentJob((event) => event.job === job && add([event]));
+  try {
+    add(await environmentJobEvents(job, 0));
+    return await end;
+  } finally {
+    stop();
+  }
+}
+
+/** The command a refused update names for a terminal on that computer, ready to copy; nothing for other messages. */
+export function OfflineCommand({ message }: { message: string }) {
+  const t = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const command = offlineCommand(message);
+  if (!command) return null;
+  const copy = async () => {
+    await navigator.clipboard.writeText(command);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <code className="min-w-0 flex-1 truncate rounded-md bg-surface-muted px-2 py-1 font-mono text-xs select-text">
+        {command}
+      </code>
+      <Button size="sm" variant="secondary" onClick={() => void copy().catch(() => {})}>
+        {copied ? t("Copied") : t("Copy command")}
+      </Button>
+    </div>
   );
 }
 
@@ -172,6 +220,7 @@ export function JobDialog({ job, title, close }: { job: string; title: string; c
                 </p>
               )
             )}
+            {state.end && !state.end.ok && <OfflineCommand message={state.end.message} />}
             <div className="flex justify-end gap-2">
               {state.end ? (
                 <Button variant="primary" onClick={close}>
@@ -190,7 +239,13 @@ export function JobDialog({ job, title, close }: { job: string; title: string; c
   );
 }
 
-function PromptForm({ prompt, answer }: { prompt: OpenPrompt; answer: (reply: string | null) => Promise<void> }) {
+export function PromptForm({
+  prompt,
+  answer,
+}: {
+  prompt: OpenPrompt;
+  answer: (reply: string | null) => Promise<void>;
+}) {
   const [typed, setTyped] = useState("");
   const [sending, setSending] = useState(false);
   const send = async (reply: string | null) => {

@@ -23,9 +23,29 @@ pub(super) fn named(cli: &Cli, dir: &Path, branch: &str) -> Result<serde_json::V
     let commands: Vec<_> = String::from_utf8_lossy(&config.stdout)
         .split_terminator('\0')
         .filter_map(|field| field.split_once('\n'))
-        .map(|(key, command)| serde_json::json!({"name": key.trim_start_matches("hook.").trim_end_matches(".command"), "command": ade_core::log::redact(&cli.redact(command))}))
+        .map(|(key, command)| serde_json::json!({"name": key.strip_prefix("hook.").and_then(|key| key.strip_suffix(".command")), "command": ade_core::log::redact(&cli.redact(command))}))
         .collect();
     Ok(serde_json::json!({"branch": branch, "files": files, "commands": commands}))
+}
+
+/// The arguments that make a push run no hook: neither the files nor what Git's configuration names. For when nobody can
+/// be asked about them.
+pub(super) fn off(cli: &Cli, dir: &Path) -> Result<Vec<String>, String> {
+    let config = cli.run(Program::Git, dir, &["config", "--null", "--name-only", "--get-regexp", r"^hook\..*\.command$"], None, READ)?;
+    if !config.status.success() && config.status.code() != Some(1) {
+        return Err("Cannot inspect Git hook configuration. Nothing was pushed.".into());
+    }
+    let keys = std::str::from_utf8(&config.stdout).map_err(|_| "Cannot read Git hook configuration. Nothing was pushed.")?;
+    let mut args = vec!["-c".to_string(), "core.hooksPath=/dev/null".to_string()];
+    for key in keys.split_terminator('\0') {
+        let hook = key.strip_suffix(".command").unwrap_or(key);
+        // `-c` ends the key at the first `=`, so this hook would still run.
+        if hook.contains('=') {
+            return Err(format!("Git cannot turn off {hook} for one push. Nothing was pushed."));
+        }
+        args.extend(["-c".to_string(), format!("{hook}.enabled=false")]);
+    }
+    Ok(args)
 }
 
 fn runs(path: &Path) -> bool {

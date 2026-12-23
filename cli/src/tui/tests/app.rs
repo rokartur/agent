@@ -1894,7 +1894,7 @@ fn memory_lists_the_snapshot_and_grants_only_the_selected_import() {
 
 #[test]
 fn mcp_panel_shows_sources_and_keeps_connection_values_hidden() {
-    let home = std::env::temp_dir().join(format!("agent-mcp-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("agent-mcp-panel-{}", std::process::id()));
     let app = test_app(&home);
     let screen = || app.mcp_panel(&0, &false, 120).iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(screen().contains("Checked ~/.agents/mcp.json"));

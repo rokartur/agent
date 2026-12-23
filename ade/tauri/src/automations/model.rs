@@ -311,6 +311,12 @@ pub struct Question {
     #[serde(default)]
     pub reason_field: Option<String>,
     pub asked_at: u64,
+    /// When a workflow stops waiting for an answer and goes on without one.
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+    /// What the workflow calls questions of this `kind`.
+    #[serde(default)]
+    pub kind_label: Option<String>,
     #[serde(default)]
     pub answered_at: Option<u64>,
     #[serde(default)]
@@ -470,7 +476,8 @@ pub struct Upcoming {
 
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct View {
-    pub webhooks_allowed: bool,
+    /// Why the policy keeps webhook tasks off, naming who set it; null when it does not.
+    pub webhook_denial: Option<String>,
     pub tasks: Vec<TaskView>,
     pub settings: Settings,
     pub listener: ListenerView,

@@ -30,6 +30,7 @@ import { useFeedbackRequests, type FeedbackRequest } from "./diagnostics-ipc";
 import { FEEDBACK_TRACKER_URL } from "./diagnostics-model";
 import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
+import { PanelText } from "./panel-text";
 import { pushHooks } from "./push-hooks";
 import { PushHooks } from "./push-hooks-view";
 import { secretOutcome, secretRequest } from "./secret-request";
@@ -192,6 +193,7 @@ export function ThreadView(props: Props) {
   const markdown = useMemo<MarkdownOptions>(() => ({ wordWrap, math }), [wordWrap, math]);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
+  const scrolledTo = useRef(0);
   const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [override, setOverride] = useState<boolean>();
@@ -450,6 +452,11 @@ export function ThreadView(props: Props) {
     // Without the room under a held prompt the end is where the next frame pins it.
     if (anchored.current) setAnchor(null);
     else scroller.current!.scrollTop = scroller.current!.scrollHeight;
+  };
+
+  const follow = () => {
+    following.current = true;
+    if (anchored.current) setAnchor(null);
   };
 
   // CHAT-60: the turns, and the row at the top of the view they step from.
@@ -728,12 +735,17 @@ export function ThreadView(props: Props) {
             const atEnd =
               element.scrollHeight - roomRef.current - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
             const held = anchored.current?.held ?? false;
-            if (atEnd && !held) {
-              following.current = true;
-              if (anchored.current) setAnchor(null);
-            }
+            // The first steps up are still within the slack. To follow again there would take the user back down.
+            const up = element.scrollTop < scrolledTo.current;
+            scrolledTo.current = element.scrollTop;
+            if (atEnd && !held && !up) follow();
             setBehind(!atEnd && !held);
             if (picked) reselect.current();
+          }}
+          onScrollEnd={(event) => {
+            const element = event.currentTarget;
+            const left = element.scrollHeight - roomRef.current - element.scrollTop - element.clientHeight;
+            if (left < FOLLOW_SLACK && !anchored.current?.held) follow();
           }}
           // A formula copies as its TeX.
           onCopy={(event) => {
@@ -1347,7 +1359,11 @@ const RowView = memo(function RowView({
     return (
       <div>
         <Disclosure open={isOpen()} icon="inbox" label={sender} onClick={() => flip()} />
-        {isOpen() && <p className="ps-5 text-[13px] break-words whitespace-pre-wrap text-secondary">{row.text}</p>}
+        {isOpen() && (
+          <p className="ps-5 text-[13px] break-words whitespace-pre-wrap text-secondary">
+            <PanelText text={row.text} />
+          </p>
+        )}
       </div>
     );
   switch (row.kind) {

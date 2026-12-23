@@ -13,7 +13,7 @@
 //! An agent of this computer gets the link tools through `ade --linked-hosts-mcp` (`mcp.rs`), with a token for its
 //! own session; a session a link started gets none, so links do not chain.
 
-mod access;
+pub(crate) mod access;
 pub(crate) mod acp_bridge;
 mod address;
 mod batch;
@@ -49,6 +49,7 @@ pub use batch::BatchReport;
 pub use hosts::{Hosts, InvitationTicket, LinkResult, LinkedHostsView, SessionEvent};
 pub use model::Pr;
 pub use peer::Forgotten;
+pub(crate) use peer::said;
 pub use place::Placement;
 pub use requests::{Answer, RequestView};
 
@@ -78,11 +79,11 @@ pub struct LinkedHosts {
 /// Why the managed policy keeps linked environments off, if it does. ade-core reads `policy.json` into settings that
 /// do not name this key, so a value other than true or false gets there unrefused: it keeps them off, as false does.
 pub fn locked_by(policy: &ade_core::policy::Policy) -> Option<String> {
-    let path = ade_core::policy::PATH;
+    let owner = policy.owner();
     match policy.settings.get(KEY) {
         None | Some(Value::Bool(true)) => None,
-        Some(Value::Bool(false)) => Some(format!("{path} turns linked environments off on this computer.")),
-        Some(_) => Some(format!("{path} sets {KEY} to something other than true or false, so linked environments stay off on this computer.")),
+        Some(Value::Bool(false)) => Some(format!("{owner} turns linked environments off on this computer.")),
+        Some(_) => Some(format!("{owner} sets {KEY} to something other than true or false, so linked environments stay off on this computer.")),
     }
 }
 
@@ -315,6 +316,14 @@ impl hosts::App for Adapter {
         }
     }
 
+    fn voice(&self) -> Value {
+        crate::speech::lends(&self.app)
+    }
+
+    fn transcribe(&self, wav: &[u8], language: &str, translate: bool, silence_filtering: bool) -> Value {
+        crate::speech::lend(&self.app, wav, language, translate, silence_filtering)
+    }
+
     fn mode_of(&self, session: &str) -> String {
         let Ok(transcript) = crate::thread::session_records(self.app.state(), self.app.state(), session.to_string()) else { return String::new() };
         let records: Vec<Value> = transcript.records.iter().filter_map(|record| serde_json::to_value(record).ok()).collect();
@@ -344,6 +353,17 @@ impl hosts::App for Adapter {
     fn emit(&self, what: &str, payload: Value) {
         let _ = self.app.emit(what, payload);
     }
+}
+
+/// The linked environments voice input may choose: each link's id and name, and why it cannot be used now. What is
+/// known here, read without reaching anyone. None are listed while linked environments are off.
+pub(crate) fn voice_places(app: &AppHandle) -> Vec<(String, String, Option<String>)> {
+    app.try_state::<LinkedHosts>().map(|state| state.hosts.places()).unwrap_or_default()
+}
+
+/// Asks the linked computer `link` through its route `name`, once linked environments are on here.
+pub(crate) fn ask(app: &AppHandle, link: &str, name: &str, params: Value) -> Result<Value, String> {
+    app.try_state::<LinkedHosts>().ok_or("Linked environments are off.")?.hosts.call(link, name, params)
 }
 
 async fn blocking<T: Send + 'static>(hosts: Arc<Hosts>, work: impl FnOnce(&Hosts) -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -650,7 +670,7 @@ mod adapter_tests {
         for value in [json!(false), json!("no"), json!("false"), json!("true"), json!(0), json!(1), Value::Null, json!({}), json!([])] {
             let settings = json!({"linked_environments": value});
             let reason = locked_by(&policy(settings.clone())).unwrap_or_else(|| panic!("{value} must keep them off"));
-            assert!(reason.starts_with(ade_core::policy::PATH), "{reason}");
+            assert!(reason.starts_with(&policy(Value::Null).owner()), "{reason}");
             assert!(reason.contains(if value == json!(false) { "turns linked environments off" } else { "stay off" }), "{value}: {reason}");
             // Turned on here before the policy came: the policy still wins, and they cannot be turned on or off.
             let root = tempfile::tempdir().unwrap();

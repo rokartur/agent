@@ -150,7 +150,7 @@ pub async fn usage_credits(store: State<'_, Mutex<Store>>, request: Value) -> Re
     let (root, command, launch) = {
         let store = store.lock().unwrap();
         if ["usage", "usageLimitSources", "providers"].iter().any(|key| store.locked(&[key])) {
-            return Err(DENIED.into());
+            return Err(store.policy.manages("usage access"));
         }
         let granted = access::read(&store.root);
         if request["action"] == "list" {

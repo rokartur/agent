@@ -26,7 +26,7 @@ import {
 } from "./environment-ipc";
 import { useTranslation } from "./internationalization";
 import { useHostAction } from "./environment-job";
-import { WEIGHTS, ago, hostStatus, localStatus, weightSummary } from "./environment-model";
+import { WEIGHTS, ago, hostStatus, localStatus, weightSummary, type Status } from "./environment-model";
 
 export const ENVIRONMENTS_QUERY = ["environments"] as const;
 
@@ -170,7 +170,11 @@ export function EnvironmentsSettings({ start }: Props) {
       >
         {shown.hosts.length === 0 ? (
           <p className="text-sm text-secondary">
-            No other computer yet. Add one by its Tailscale name, or set one up over ssh.
+            {shown.local.tailscale?.kind === "missing"
+              ? t(
+                  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.",
+                )
+              : "No other computer yet. Add one by its Tailscale name, or set one up over ssh."}
           </p>
         ) : (
           <ul aria-label="Environments" className="grid gap-1">
@@ -426,8 +430,16 @@ function HostRow({
   makeDefault: (on: boolean) => void;
   describe: () => void;
 }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
-  const status = hostStatus(host, checked);
+  const status: Status =
+    host.kind !== "tailnet" && host.facts?.unsupported
+      ? {
+          label: t("Unsupported system"),
+          tone: "warning",
+          detail: t("Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up."),
+        }
+      : hostStatus(host, checked);
   const route = host.route;
   const via = route
     ? route.kind === "ssh"
@@ -497,7 +509,10 @@ function HostRow({
                   {facts.os} {facts.arch}
                 </dd>
                 <dt className="text-secondary">agent</dt>
-                <dd className="truncate">{facts.agent || "not installed"}</dd>
+                <dd className="truncate">
+                  {facts.agent || "not installed"}
+                  {facts.latest && ` · ${t("{version} is available", { version: facts.latest })}`}
+                </dd>
                 <dt className="text-secondary">Listener</dt>
                 <dd className="truncate">{facts.service || "none"}</dd>
                 <dt className="text-secondary">Tailscale name</dt>
@@ -518,6 +533,14 @@ function HostRow({
               onClick={() => void run({ kind: "service_install", id: host.id })}
             >
               Set up…
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run({ kind: "agent_update", id: host.id })}
+            >
+              {t("Update agent…")}
             </Button>
             <Button
               size="sm"

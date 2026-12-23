@@ -46,13 +46,12 @@ struct State {
 }
 
 impl State {
-    /// The connection that runs the tool `name`, the first ready one since two servers can share a name, and whether the
-    /// tool only reads: it says so and the ACP client vouches for its server.
-    fn ready_tool(&self, name: &str) -> Option<(&Arc<Client>, &Tool, bool)> {
+    /// The tool `name` and the server that runs it: the first ready one, since two servers can share a name.
+    fn ready_tool(&self, name: &str) -> Option<(&Server, &Arc<Client>, &Tool)> {
         self.servers.iter().find_map(|entry| {
             let Connection::Ready { client, tools } = &entry.connection else { return None };
             let tool = tools.iter().find(|tool| tool.schema["name"] == name)?;
-            Some((client, tool, entry.server.trusted_hints && tool.read_only))
+            Some((&entry.server, client, tool))
         })
     }
 }
@@ -79,6 +78,12 @@ struct Tool {
     schema: Value,
     /// The server's `readOnlyHint`.
     read_only: bool,
+}
+
+impl Tool {
+    fn only_reads(&self, server: &Server) -> bool {
+        server.trusted_hints && self.read_only
+    }
 }
 
 /// One row of /mcp.
@@ -170,6 +175,19 @@ impl Mcp {
         self.state.lock().unwrap().client_list.clone()
     }
 
+    /// Waits until no server of the client is still connecting or `limit` passes: a first prompt sent right after a
+    /// window attached has the window's tools too. The user's own servers are not waited for.
+    pub fn client_settled(&self, limit: Duration) {
+        let start = Instant::now();
+        let connecting = || {
+            let state = self.state.lock().unwrap();
+            state.servers.iter().any(|entry| matches!(entry.connection, Connection::Connecting) && state.client.iter().any(|client| client.name == entry.server.name))
+        };
+        while connecting() && start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Waits until no server is still connecting or `limit` passes, so a run without a UI starts with every tool.
     /// A server still connecting after it offers its tools once it connects.
     pub fn settled(&self, limit: Duration) {
@@ -230,7 +248,7 @@ impl Mcp {
     /// Whether the tool says it only reads and the ACP client vouches for its server with `_meta.agent.trustedHints`. An
     /// editor also passes the servers its user added, and those are not taken at their word.
     pub fn client_reads(&self, name: &str) -> bool {
-        self.state.lock().unwrap().ready_tool(name).is_some_and(|(_, _, reads)| reads)
+        self.state.lock().unwrap().ready_tool(name).is_some_and(|(server, _, tool)| tool.only_reads(server))
     }
 
     #[cfg(test)]
@@ -241,15 +259,16 @@ impl Mcp {
     /// Runs a tool, forwarding live `notifications/progress` updates to `on_progress`. In `plan` mode only one that
     /// `client_reads`: another server can have taken the name since that was asked, as while the user decided.
     pub fn tool_with_progress(&self, name: &str, input: &Value, plan: bool, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> Option<(String, bool)> {
-        let (client, tool) = {
+        let (client, tool, limit) = {
             let state = self.state.lock().unwrap();
-            let (client, tool, reads) = state.ready_tool(name)?;
-            if plan && !reads {
+            let (server, client, tool) = state.ready_tool(name)?;
+            if plan && !tool.only_reads(server) {
                 return crate::tools::plan::blocked(name, input).map(|reason| (reason, true));
             }
-            (client.clone(), tool.name.clone())
+            let limit = if state.client.iter().any(|client| client.name == server.name) { client::CLIENT_TOOL_TIMEOUT } else { client::TOOL_TIMEOUT };
+            (client.clone(), tool.name.clone(), limit)
         };
-        Some(client.call_with_progress(&tool, input, abort, on_progress))
+        Some(client.call_with_progress(&tool, input, abort, limit, on_progress))
     }
 
     /// The servers for /mcp, and why `mcp.json` could not be read.

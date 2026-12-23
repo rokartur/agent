@@ -15,6 +15,8 @@ export const VOICE_ERRORS = {
   "start-failed": "Could not start",
   "no-speech": "No speech heard",
   "transcription-failed": "Transcription failed",
+  "cloud-failed": "Transcription failed",
+  "environment-failed": "Transcription failed",
   interrupted: "Recording interrupted",
 } as const;
 
@@ -146,12 +148,15 @@ export const DICTATION_REFUSALS = {
   busy: "Voice input is recording in another thread. Stop it first.",
 } as const;
 
-/** Why no engine can hear the user: the reason of the engine the user chose, else of the last one listed, which is
- * the one a start without a choice would name (speech.rs, `choose`). */
-export function unavailableReason(engines: Pick<VoiceEngine, "id" | "reason">[], chosen: string) {
-  const reasons = engines.map((engine) => ({ id: engine.id, reason: engine.reason?.trim() || null }));
+/** Why no engine can hear the user: the reason of the engine the user chose, else of the last one of this device,
+ * which is the one a start without a choice would name (speech.rs, `choose`). */
+export function unavailableReason(
+  engines: (Pick<VoiceEngine, "id" | "reason"> & Partial<Pick<VoiceEngine, "kind">>)[],
+  chosen: string,
+) {
+  const reasons = engines.map(({ id, kind, reason }) => ({ id, kind, reason: reason?.trim() || null }));
   const own = reasons.find((engine) => engine.id === chosen)?.reason;
-  return own ?? reasons.findLast((engine) => engine.reason)?.reason ?? null;
+  return own ?? reasons.findLast((engine) => engine.reason && (engine.kind ?? "local") === "local")?.reason ?? null;
 }
 
 /** What a start from outside the button needs of the composer that asks. */

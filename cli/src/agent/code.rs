@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use super::permissions::{self, Mode};
 use super::subagent::{self, Launch};
 use super::{ABORTED, Agent, Event, Plan, edit_hooks, prompt};
+use crate::process::Shell;
 use crate::tools::{self, conflicts, rtk::Rtk};
 
 const HARNESS: &str = include_str!("code-harness.js");
@@ -172,7 +173,7 @@ impl Agent {
     /// One call of the script, run as a call from the model runs. `blocks` collects the images and frames it returned.
     fn script_call(&mut self, id: &str, ran: &mut Vec<String>, name: &str, input: &Value, blocks: &mut Vec<Value>, emit: &mut dyn FnMut(Event)) -> Result<Result<String, String>, String> {
         if !self.offers_to_script(name) {
-            return Ok(Err(format!("No tool named {name} is offered to this script.")));
+            return Ok(Err(format!("No tool named {} is offered to this script.", Shell::active().offered(name))));
         }
         ran.push(self.call_line(name, input));
         let number = ran.len();
@@ -245,7 +246,7 @@ impl Agent {
             Some(file) => file.strip_prefix(&self.cwd).unwrap_or(file).display().to_string(),
             None => ["command", "file_path"].iter().find_map(|key| input[*key].as_str()).and_then(|text| text.lines().next()).unwrap_or_default().chars().take(SUBJECT_CHARS).collect(),
         };
-        format!("{name} {subject}")
+        format!("{} {subject}", Shell::active().offered(name))
     }
 
     /// A script calls only what the model may call directly, so --tools and a subagent's narrower list hold inside it.
@@ -297,12 +298,12 @@ fn install(ctx: &Ctx, inbox: &Rc<RefCell<Inbox>>, code: &str) -> Result<(), Stri
     let js = |e: rquickjs::Error| format!("JavaScript runtime: {e}");
     let globals = ctx.globals();
     let calls = inbox.clone();
-    let request = move |id: u32, name: String, input: String| calls.borrow_mut().calls.push((id, name, serde_json::from_str(&input).unwrap_or(Value::Null)));
+    let request = move |id: u32, name: String, input: String| calls.borrow_mut().calls.push((id, Shell::active().own(&name).to_string(), serde_json::from_str(&input).unwrap_or(Value::Null)));
     globals.set("__request", Function::new(ctx.clone(), request).map_err(js)?).map_err(js)?;
     let finished = inbox.clone();
     let finish = move |ok: bool, text: String| finished.borrow_mut().outcome = Some(if ok { Ok(text) } else { Err(text) });
     globals.set("__finish", Function::new(ctx.clone(), finish).map_err(js)?).map_err(js)?;
-    globals.set("__shell", crate::process::Shell::active().tool()).map_err(js)?;
+    globals.set("__shell", Shell::active().tool()).map_err(js)?;
     ctx.eval::<(), _>(HARNESS).catch(ctx).map_err(|e| format!("Code harness: {e}"))?;
     let main = format!("(async function () {{{code}\n}})().then((value) => __done(true, value), (error) => __done(false, error));");
     ctx.eval::<(), _>(main).catch(ctx).map_err(|e| format!("The script failed: {e}"))

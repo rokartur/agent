@@ -94,6 +94,7 @@ function limits(patch: Partial<SessionLimits> = {}): SessionLimits {
     agent_cli: false,
     slash_commands: false,
     accounts_supported: true,
+    chatgpt: false,
     limits: { windows: [{ window: "5h", used: 100, resets_at: SECONDS + 2 * 3600 }], credits: "", reached: true },
     seq: 7,
     resets_at: SECONDS + 2 * 3600,

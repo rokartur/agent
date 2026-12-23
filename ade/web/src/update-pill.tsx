@@ -1,12 +1,18 @@
 // The update pill at the bottom of the sidebar, beside the bell (T3 Code's SidebarUpdatePill): it shows only when an
-// update needs the user, opens a popover with the release notes, the progress and the one action that fits, and
-// counts down a restart that Later stops. Mounting it also tells the app its window is up after an update. While a
-// command runs its buttons wait, and the state shown is the newest Rust sent, whichever of answer and event came last.
+// update needs the user, of this app or one already known for another computer or a provider CLI, opens a popover with
+// the release notes, the progress and the one action that fits, and counts down a restart that Later stops. Mounting it
+// also tells the app its window is up after an update. While a command runs its buttons wait, and the state shown is
+// the newest Rust sent, whichever of answer and event came last.
 import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
+import { environmentsView } from "./environment-ipc";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
+import { knownElsewhere, type ProviderRelease } from "./update-everything";
+import { openUpdateEverything } from "./update-everything-dialog";
 import {
   cancelUpdate,
   confirmLaunch,
@@ -99,7 +105,21 @@ export function UpdatePill({ prepareRestart }: { prepareRestart: () => Promise<v
     else if (action === "dismiss") setDismissed(state?.message ?? null);
   };
 
-  const view = pillView(state, dismissed);
+  const t = useTranslation();
+  // Both are answers already here: the first reads two local files, the second is what a provider check left.
+  const environments = useQuery({ queryKey: ["environments"], queryFn: environmentsView, retry: false });
+  const providers = useQuery<ProviderRelease[]>({ queryKey: ["provider-releases"], queryFn: skipToken });
+  const elsewhere: PillView | null = knownElsewhere(environments.data, providers.data, Date.now())
+    ? {
+        tone: "ready",
+        label: t("Update"),
+        title: t("Updates are available"),
+        detail: t("For the CLIs here or agent on another computer."),
+        primary: null,
+        percent: null,
+      }
+    : null;
+  const view = pillView(state, dismissed) ?? elsewhere;
   if (!view || !state) return null;
   return (
     <UpdatePillFace
@@ -126,9 +146,10 @@ type FaceProps = {
 /** The pill and its popover for one state, without the app around it. */
 export function UpdatePillFace(props: FaceProps) {
   const { view, countdown } = props;
+  const [open, setOpen] = useState(false);
   const label = countdown === null ? view.label : `${Math.max(countdown, 0)}s`;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         aria-label={`${view.title}${countdown === null ? "" : `, ${countdownLabel(countdown)}`}`}
         title={view.title}
@@ -145,14 +166,30 @@ export function UpdatePillFace(props: FaceProps) {
         <span>{label}</span>
       </PopoverTrigger>
       <PopoverContent>
-        <UpdatePanel {...props} />
+        <UpdatePanel
+          {...props}
+          onEverything={() => {
+            // Its window is modal: the popover would stay open under it.
+            setOpen(false);
+            openUpdateEverything();
+          }}
+        />
       </PopoverContent>
     </Popover>
   );
 }
 
 /** The popover's content: what happens, the progress, the notes and the one action that fits. */
-export function UpdatePanel({ state, view, countdown, failure, pending, onAction }: FaceProps) {
+export function UpdatePanel({
+  state,
+  view,
+  countdown,
+  failure,
+  pending,
+  onAction,
+  onEverything,
+}: FaceProps & { onEverything: () => void }) {
+  const t = useTranslation();
   return (
     <section aria-label="Agent update" className="flex w-80 flex-col gap-2 p-1">
       <h2 className="text-sm font-medium">{view.title}</h2>
@@ -192,16 +229,23 @@ export function UpdatePanel({ state, view, countdown, failure, pending, onAction
             </Button>
           </>
         ) : (
-          view.primary && (
-            <Button
-              size="sm"
-              variant={view.primary === "cancel" || view.primary === "dismiss" ? "ghost" : undefined}
-              disabled={pending}
-              onClick={() => onAction(view.primary!)}
-            >
-              {ACTION_LABELS[view.primary]}
-            </Button>
-          )
+          <>
+            {view.tone !== "progress" && view.primary !== "dismiss" && (
+              <Button size="sm" variant={view.primary ? "ghost" : undefined} disabled={pending} onClick={onEverything}>
+                {t("Update everything…")}
+              </Button>
+            )}
+            {view.primary && (
+              <Button
+                size="sm"
+                variant={view.primary === "cancel" || view.primary === "dismiss" ? "ghost" : undefined}
+                disabled={pending}
+                onClick={() => onAction(view.primary!)}
+              >
+                {ACTION_LABELS[view.primary]}
+              </Button>
+            )}
+          </>
         )}
       </div>
     </section>

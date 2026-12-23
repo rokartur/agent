@@ -26,6 +26,9 @@ struct FakeHost {
     full: Mutex<HashSet<String>>,
     queues: Mutex<HashSet<String>>,
     answers: Mutex<Vec<RecordedAnswer>>,
+    /// What the CLI answers for each workflow's input, and how often it was asked.
+    script: Mutex<HashMap<String, serde_json::Value>>,
+    advanced: Mutex<usize>,
 }
 
 impl FakeHost {
@@ -87,6 +90,14 @@ impl Host for FakeHost {
         self.answers.lock().unwrap().push((session.into(), question.id.clone(), choice.map(String::from), reason.map(String::from)));
         Ok(())
     }
+
+    fn advance(&self, dir: &Path, run: &Run, file: &str, store: &BTreeMap<String, serde_json::Value>) -> Result<serde_json::Value, String> {
+        *self.advanced.lock().unwrap() += 1;
+        match self.script.lock().unwrap().get(&run.prompt) {
+            Some(state) => Ok(state.clone()),
+            None => durable::advance(dir, run, file, store),
+        }
+    }
 }
 
 struct Lab {
@@ -98,11 +109,11 @@ struct Lab {
 impl Lab {
     fn new(name: &str) -> Lab {
         let root = scratch(name);
-        Lab { engine: Engine::open(&root, true), root, host: FakeHost::default() }
+        Lab { engine: Engine::open(&root, None), root, host: FakeHost::default() }
     }
 
     fn reopen(&mut self) {
-        self.engine = Engine::open(&self.root, true);
+        self.engine = Engine::open(&self.root, None);
     }
 
     fn tick(&self, now: u64) {
@@ -795,6 +806,8 @@ fn a_question_is_answered_once_through_the_host_and_checked_first() {
         field: Some("decision".into()),
         reason_field: Some("decision_typed".into()),
         asked_at: T0 + 1,
+        expires_at: None,
+        kind_label: None,
         answered_at: None,
         answer: None,
         reason: None,
@@ -822,12 +835,176 @@ fn a_question_is_answered_once_through_the_host_and_checked_first() {
 }
 
 #[test]
+fn a_workflow_question_closes_at_its_deadline_even_after_a_restart_and_an_answer_in_time_wins() {
+    let mut lab = Lab::new("expiry");
+    workflow(&lab);
+    let state = serde_json::json!({"name":"ship","history":{"notes":"kept"},"question":{"title":"Ship?","choices":["Ship","Hold"],"timeoutMs":2 * MINUTE,"kind":"gate","kindLabel":"Release gate"}});
+    let asked = durable::question(&state, T0).unwrap();
+    assert_eq!((asked.expires_at, asked.kind_label.as_deref()), (Some(T0 + 2 * MINUTE), Some("Release gate")));
+    let ids: Vec<String> = ["late", "answered"].iter().map(|key| lab.engine.start_workflow("triage.js", "", Some(key.to_string()), "", Vec::new(), T0).unwrap().id).collect();
+    lab.engine
+        .write(|data| {
+            for run in &mut data.runs {
+                (run.status, run.checkpoint, run.question) = (RunStatus::Waiting, Some(state.clone()), Some(asked.clone()));
+            }
+            Ok(())
+        })
+        .unwrap();
+    let find = |lab: &Lab, id: &str| lab.runs().into_iter().find(|run| run.id == id).unwrap();
+    assert_eq!(lab.engine.next_wake(T0), Some(T0 + 2 * MINUTE));
+    // The app is closed past the deadline of nothing yet, then opened again: the question is still open.
+    lab.reopen();
+    lab.tick(T0 + 2 * MINUTE - 1);
+    assert!(ids.iter().all(|id| find(&lab, id).status == RunStatus::Waiting));
+    lab.engine.answer(&lab.host, &ids[1], Some("Ship"), None, T0 + 2 * MINUTE).unwrap();
+    lab.tick(T0 + 2 * MINUTE);
+    let late = find(&lab, &ids[0]);
+    assert_eq!(late.checkpoint.unwrap()["history"], serde_json::json!({"notes":"kept","ship":null}));
+    let question = late.question.unwrap();
+    assert_eq!((question.answered_at, question.answer, question.reason.as_deref()), (Some(T0 + 2 * MINUTE), None, Some("Timed out")));
+    assert_eq!(late.status, RunStatus::Running, "the run went on in the same pass");
+    assert_eq!(find(&lab, &ids[1]).checkpoint.unwrap()["history"]["ship"]["choice"], "Ship");
+    assert!(lab.engine.answer(&lab.host, &ids[0], Some("Ship"), None, T0 + 3 * MINUTE).is_err(), "too late to answer");
+}
+
+/// A lab with a TypeScript workflow and a run of it for each input, made in that order.
+fn scripted(name: &str, inputs: &[&str]) -> Lab {
+    let lab = Lab::new(name);
+    workflow(&lab);
+    std::fs::write(lab.engine.workflows_dir().join("deploy.ts"), "// the host plays it").unwrap();
+    for input in inputs {
+        lab.engine.start_workflow("deploy.ts", input, None, "", Vec::new(), T0).unwrap();
+    }
+    lab
+}
+
+impl Lab {
+    /// What the workflow does next for `input`.
+    fn plays(&self, input: &str, state: serde_json::Value) {
+        self.host.script.lock().unwrap().insert(input.into(), state);
+    }
+
+    fn statuses(&self) -> Vec<RunStatus> {
+        self.runs().iter().map(|run| run.status).collect()
+    }
+}
+
+fn retrying(rest: serde_json::Value) -> serde_json::Value {
+    let mut state = json!({"name":"flaky","history":{},"failure":"not yet","retry":{"tries":{"flaky":1},"afterMs":MINUTE}});
+    state.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+    state
+}
+
+fn asks(rest: serde_json::Value) -> serde_json::Value {
+    let mut state = json!({"name":"gate","history":{},"question":{"title":"Go?","choices":["Yes"]}});
+    state.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+    state
+}
+
+#[test]
+fn a_run_that_waits_to_retry_a_step_keeps_its_place_in_the_pool_and_under_the_limit() {
+    use RunStatus::*;
+    for held in [json!({"pools":{"deploy":1}}), json!({"concurrency":1})] {
+        let mut lab = scripted("retry-holds", &["a", "b"]);
+        lab.plays("a", retrying(held.clone()));
+        lab.plays("b", asks(held.clone()));
+        lab.tick(T0);
+        assert_eq!(lab.statuses(), [Queued, Queued], "{held}");
+        assert_eq!(lab.runs()[1].checkpoint, None, "b is not let in while a waits");
+        lab.reopen();
+        lab.plays("a", asks(held.clone()));
+        lab.tick(T0 + MINUTE);
+        assert_eq!(lab.statuses(), [Waiting, Queued], "a goes on in the place it kept");
+        // Between the answer and the next step the place is still a's.
+        let run = lab.runs()[0].id.clone();
+        lab.engine.answer(&lab.host, &run, Some("Yes"), None, T0 + MINUTE).unwrap();
+        lab.plays("a", json!({"history":{},"done":true}));
+        lab.tick(T0 + 2 * MINUTE);
+        assert_eq!(lab.statuses(), [Succeeded, Waiting], "b follows once a is out");
+    }
+}
+
+#[test]
+fn a_retry_that_comes_due_without_a_free_place_waits_without_waking_the_timer() {
+    use RunStatus::*;
+    let lab = scripted("retry-queue", &["a", "b"]);
+    // The step stands before the pool, which b takes while a waits to retry it.
+    lab.plays("a", retrying(json!({"pools":{"build":1}})));
+    lab.plays("b", asks(json!({"pools":{"deploy":1}})));
+    lab.tick(T0);
+    assert_eq!((lab.statuses(), lab.engine.next_wake(T0)), (vec![Queued, Waiting], Some(T0 + MINUTE)));
+    lab.plays("a", asks(json!({"pools":{"deploy":1}})));
+    lab.tick(T0 + MINUTE);
+    let a = &lab.runs()[0];
+    assert_eq!((a.status, a.retry_at, a.error.as_deref()), (Queued, None, None));
+    assert_eq!(a.checkpoint.as_ref().unwrap()["pools"], json!({}), "it has left the pool the step was in");
+    assert_eq!(a.checkpoint.as_ref().unwrap()["retry"]["tries"]["flaky"], 1);
+    assert_eq!(lab.engine.next_wake(T0 + MINUTE), None);
+    let b = lab.runs()[1].id.clone();
+    lab.engine.cancel(&lab.host, &b, None, T0 + 2 * MINUTE).unwrap();
+    lab.tick(T0 + 2 * MINUTE);
+    assert_eq!(lab.statuses(), [Waiting, Cancelled]);
+}
+
+#[test]
+fn a_paused_run_gives_its_place_up_and_waits_for_it_once_resumed() {
+    use RunStatus::*;
+    let lab = scripted("pause-place", &["a", "b"]);
+    lab.plays("a", json!({"name":"write","history":{},"pools":{"deploy":1},"invalidAgent":"No answer"}));
+    lab.plays("b", asks(json!({"pools":{"deploy":4}})));
+    lab.tick(T0);
+    assert_eq!(lab.statuses(), [Paused, Waiting]);
+    let (a, b) = (lab.runs()[0].id.clone(), lab.runs()[1].id.clone());
+    lab.plays("a", asks(json!({"pools":{"deploy":1}})));
+    lab.engine.resume(&a).unwrap();
+    lab.tick(T0 + MINUTE);
+    assert_eq!(lab.statuses(), [Queued, Waiting], "a's lock waits for an empty pool");
+    // b is not kept out of the pool it is in by the run that waits for it.
+    lab.engine.answer(&lab.host, &b, Some("Yes"), None, T0 + MINUTE).unwrap();
+    lab.tick(T0 + 2 * MINUTE);
+    assert_eq!(lab.statuses(), [Queued, Waiting]);
+    lab.engine.cancel(&lab.host, &b, None, T0 + 2 * MINUTE).unwrap();
+    lab.tick(T0 + 3 * MINUTE);
+    assert_eq!(lab.statuses(), [Waiting, Cancelled]);
+    // Nobody joins a lock, whatever limit they ask for.
+    lab.engine.start_workflow("deploy.ts", "b", None, "", Vec::new(), T0 + 3 * MINUTE).unwrap();
+    lab.tick(T0 + 3 * MINUTE);
+    assert_eq!(lab.statuses(), [Waiting, Cancelled, Queued]);
+}
+
+#[test]
+fn a_task_limit_counts_a_run_between_its_steps_and_a_due_retry_behind_it_does_not_spin() {
+    use RunStatus::*;
+    let lab = Lab::new("retry-limit");
+    workflow(&lab);
+    std::fs::write(lab.engine.workflows_dir().join("deploy.ts"), "// the host plays it").unwrap();
+    let task = lab.save(TaskDraft { workflow: Some("deploy.ts".into()), prompt: "a".into(), concurrency: Some(1), ..draft("Deploy", every(60)) }, T0);
+    lab.plays("a", retrying(json!({})));
+    lab.engine.run_now(&task.id, T0).unwrap();
+    lab.engine.run_now(&task.id, T0).unwrap();
+    lab.tick(T0);
+    assert_eq!((lab.statuses(), *lab.host.advanced.lock().unwrap()), (vec![Queued, Queued], 1), "the second does not start");
+    // The first run's retry comes due behind a run that took the place while it was paused.
+    let first = lab.runs()[0].id.clone();
+    lab.engine
+        .write(|data| {
+            data.runs[1].status = Waiting;
+            Ok(())
+        })
+        .unwrap();
+    lab.tick(T0 + MINUTE);
+    let run = lab.runs().into_iter().find(|run| run.id == first).unwrap();
+    assert_eq!((run.status, run.retry_at, run.error.as_deref()), (Queued, None, Some("not yet")));
+    assert_eq!(lab.engine.next_wake(T0 + MINUTE), Some(T0 + 60 * MINUTE), "only the schedule wakes it");
+}
+
+#[test]
 fn a_file_that_does_not_read_turns_writes_off_and_is_left_alone() {
     let root = scratch("broken");
     std::fs::create_dir_all(root.join("automations")).unwrap();
     let newer = r#"{"format": 2, "tasks": []}"#;
     std::fs::write(root.join("automations/tasks.json"), newer).unwrap();
-    let engine = Engine::open(&root, true);
+    let engine = Engine::open(&root, None);
     let host = FakeHost::default();
     let error = engine.save_task(draft("Build watch", every(10)), T0).unwrap_err();
     assert!(error.contains("tasks.json") && error.contains("Agent left the file unchanged"), "{error}");
@@ -862,14 +1039,16 @@ fn managed_webhook_denial_blocks_saved_listener_new_requests_and_pending_launche
     receiving(&lab);
     let address = token(&lab, &task.id);
     assert_eq!(lab.engine.deliver(&address, &post("{}"), T0).status, 202);
-    lab.engine = Engine::open(&lab.root, false);
+    let denial = "Orchard (https://example.org/help) turned webhook tasks off.";
+    lab.engine = Engine::open(&lab.root, Some(denial.into()));
     assert!(!lab.engine.settings().webhooks);
-    assert_eq!(lab.task(&task.id).unwrap().blocked.as_deref(), Some(WEBHOOK_POLICY));
-    assert!(lab.engine.set_settings(SettingsPatch { webhooks: Some(true), ..Default::default() }).is_err());
-    assert_eq!(lab.engine.deliver(&address, &post("{}"), T0).status, 403);
+    assert_eq!(lab.task(&task.id).unwrap().blocked.as_deref(), Some(denial));
+    assert!(lab.engine.set_settings(SettingsPatch { webhooks: Some(true), ..Default::default() }).is_err_and(|error| error == denial));
+    let refused = lab.engine.deliver(&address, &post("{}"), T0);
+    assert!(refused.status == 403 && !refused.body.contains("Orchard"), "{}", refused.body);
     lab.tick(T0 + MINUTE);
     assert!(lab.host.launches().is_empty());
-    assert_eq!(lab.runs()[0].status, RunStatus::Failed);
+    assert_eq!((lab.runs()[0].status, lab.runs()[0].error.as_deref()), (RunStatus::Failed, Some(denial)));
     lab.reopen();
     assert!(lab.engine.settings().webhooks, "a policy must not rewrite the device preference");
 }

@@ -80,7 +80,7 @@ For a known name that needs a key, an API key saved in `/login` does the same wi
 Rerun the install command to fill in missing tools. Set `AGENT_INSTALL_DEPS` in the environment of the installer to choose what it installs.
 
 - `all` (default) includes the core tools plus Poppler (`pdftotext`), FFmpeg (`ffmpeg` and `ffprobe`), yt-dlp and ImageMagick (macOS uses its built-in `sips`). On macOS and Linux it also checks for SSH and rsync. With Homebrew it installs whisper-cpp for transcription.
-- `core` checks for Bun, Git, Bash, grep, ripgrep and fd.
+- `core` checks for Bun, ripgrep and fd. On macOS and Linux it also checks for Git, Bash and grep. On Windows these three are optional and the installer leaves them alone.
 - `none` installs only the agent.
 
 Both `core` and `all` try to install Blood on Apple Silicon and glibc Linux (arm64 and x86_64). Agent checks each archive against a pinned SHA-256 and runs the tool before enabling it. Set `AGENT_INSTALL_BLOOD=0` to skip this step. Intel Macs and musl Linux keep the regular tools. Windows uses ripgrep, fd and the usual shell commands.
@@ -89,6 +89,22 @@ Agent looks in `.agent-blood` beside its executable for `bgrep`, `bfd`, `bdu`, `
 
 On macOS and Linux the installer verifies the SHA-256 of Bun, ripgrep and fd before installing them alongside the agent. Add that directory to your PATH. Other packages use Homebrew, apt-get, dnf, pacman or apk and may require sudo on Linux. On Windows the installer uses winget or Chocolatey. Open a new terminal after installation. If a package fails, the installer warns and continues. Features that need that package remain unavailable until you install it.
 
+## Choose a version
+
+`agent update` installs the newest release of your update channel. You can ask for something else:
+
+```sh
+agent update --check                       # say whether there is a newer release, change nothing
+agent update --channel pre-release         # look in the other channel, this once
+agent update 0.1.158 --allow-downgrade     # install an older release
+```
+
+An installed listener restarts so that it runs the new release. In a terminal, `agent update` asks first; `--yes` skips the question. Your sessions keep running either way.
+
+An older release has to be able to read the sessions you already saved. If it cannot, or if it is from before this check existed, the downgrade is refused and nothing changes. The next start installs a newer release again, so set `auto_update` to `false` in `~/.agents/settings.json` to stay on an older one.
+
+`--unattended` is for updates that nobody watches in a terminal, such as one started from the app or over SSH. It refuses to convert more than 32 GiB of sessions and names the command to run in a terminal on that computer.
+
 ## Windows
 
-Windows 10 1803 or later: `install.ps1` puts `agent.exe` in `%LOCALAPPDATA%\Programs\agent` and adds that folder to your user `PATH`. Windows runs a tool such as `git.exe` from the agent's folder before `PATH`. Git for Windows is optional. The Bash tool, background tasks, hooks and `!` use Git Bash if present, then PowerShell 7, then Windows PowerShell 5.1. Set `"shell": "auto"` (default), `"bash"`, `"pwsh"`, `"powershell"` or `"cmd"` in your global `~/.agents/settings.json` and restart to change shells. Both PowerShell versions show `PS>`. Use PowerShell syntax in hooks and rules such as `PowerShell(Get-ChildItem*)` or `Cmd(dir*)` for cmd.exe. Bash deny and ask rules and hooks still apply to native shells. Bash allow rules only grant Bash commands. `agent service` is macOS and Linux only; run `agent serve --tailnet` instead, or `agent service install --on <host>` to set it up on a Mac or Linux host. `/voice` does not work on Windows yet. In Windows Terminal its own paste key (Ctrl+V) pastes text of any length and, from version 1.24.10921, an image; Alt+V pastes an image in any console. Other consoles report a paste as typed keys, so a line of it can send on its own; paste one line at a time there. A sign-in link opens in your browser. If no browser is running yet and the terminal runs the agent in a job object its children cannot leave, the browser the agent starts closes when the agent exits; open your browser first.
+Windows 10 1803 or later: `install.ps1` puts `agent.exe` in `%LOCALAPPDATA%\Programs\agent` and adds that folder to your user `PATH`. Windows runs a tool such as `git.exe` from the agent's folder before `PATH`. Git for Windows is optional. The Bash tool, background tasks, hooks and `!` use Git Bash if present, then PowerShell 7, then Windows PowerShell 5.1. Set `"shell": "auto"` (default), `"bash"`, `"pwsh"`, `"powershell"` or `"cmd"` in your global `~/.agents/settings.json` and restart to change shells. The model sees the shell tool as `Bash`, `PowerShell` or `Cmd`, after the shell the session started with, and `--tools` takes that name too. Saved sessions, `PreToolUse` and `PostToolUse` hooks and plugins call it `Bash` in every shell, so a session continues under another shell or on another computer. Both PowerShell versions show `PS>`. Use PowerShell syntax in hooks and rules such as `PowerShell(Get-ChildItem*)` or `Cmd(dir*)` for cmd.exe. Bash deny and ask rules and hooks still apply to native shells. Bash allow rules only grant Bash commands. `agent service` is macOS and Linux only; run `agent serve --tailnet` instead, or `agent service install --on <host>` to set it up on a Mac or Linux host. `/voice` does not work on Windows yet. In Windows Terminal its own paste key (Ctrl+V) pastes text of any length and, from version 1.24.10921, an image; Alt+V pastes an image in any console. Other consoles report a paste as typed keys, so a line of it can send on its own; paste one line at a time there. A sign-in link opens in your browser. If no browser is running yet and the terminal runs the agent in a job object its children cannot leave, the browser the agent starts closes when the agent exits; open your browser first.

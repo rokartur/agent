@@ -567,7 +567,7 @@ test("NAV-15: rebound Jump palette omits single-value filter categories", async 
   await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
   await app.page.keyboard.press("ControlOrMeta+Shift+u");
   await expect(app.page.getByPlaceholder("Jump to a session...")).toBeFocused();
-  await expect(app.page.getByRole("option", { name: /A/ }).first()).toBeVisible();
+  await expect(app.page.getByRole("dialog").getByRole("option", { name: /A/ }).first()).toBeVisible();
   await expect(app.page.getByRole("group", { name: /Filter by/ })).toHaveCount(0);
   await app.page.keyboard.press("Escape");
   await app.quit();

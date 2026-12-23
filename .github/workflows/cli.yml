@@ -4,7 +4,7 @@ name: cli
 on:
   push:
     branches: [main]
-    paths-ignore: &other [ade/**, .github/workflows/ade.yml, .github/workflows/codex-schema.yml, docs/**, plans/**, site/**, .agents/**, "*.md"]
+    paths-ignore: &other [ade/**, .github/workflows/ade.yml, .github/workflows/codex-schema.yml, docs/**, plans/**, site/open/**, site/index.html, "site/*.png", "site/*.svg", .agents/**, "*.md"]
   pull_request:
     paths-ignore: *other
   # release.yml runs these checks before it publishes.
@@ -137,3 +137,12 @@ jobs:
           status=0; wait "$integration" || status=$?
           cat "$RUNNER_TEMP/integration.log"
           exit $((units || status))
+      # What the tests above keep off a computer in use: `agent service` under the runner's own launchd or systemd, and
+      # install.ps1, which changes the user's PATH.
+      - run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+            sudo loginctl enable-linger "$USER"
+            timeout 30 sh -c 'until systemctl --user show-environment > /dev/null 2>&1; do sleep 1; done'
+          fi
+          AGENT_TEST_REAL_SERVICE=1 cargo test --locked --test service --test install -- --ignored

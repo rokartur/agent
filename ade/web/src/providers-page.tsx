@@ -28,6 +28,7 @@ import { ProviderSessions } from "./provider-sessions";
 import { ProviderModelOptions } from "./provider-model-options";
 import { ProviderLaunchOptions } from "./provider-launch-options";
 import { AntigravityAuth } from "./antigravity-auth";
+import { ChatGptUsageButton } from "./chatgpt-plan";
 import { OpenCodeServer } from "./opencode-server";
 import { GrokKey } from "./grok-key";
 import { AntigravityRuntime } from "./antigravity-runtime";
@@ -62,6 +63,8 @@ import {
   sessionLimits,
   sessionSwitchAccount,
 } from "./providers-ipc";
+import { ManagedBy } from "./managed-policy";
+import { PanelText } from "./panel-text";
 
 // xterm loads with the first sign-in.
 const ProviderAuthTerminal = lazy(async () => ({
@@ -283,7 +286,7 @@ export function ProvidersPage({
       setSetupBusy(false);
     }
   };
-  const chatGpt = async (action: "connect" | "usage" | "activate" | "existing", name = account) => {
+  const chatGpt = async (action: "connect" | "activate" | "existing", name = account) => {
     setSetupBusy(true);
     setError("");
     try {
@@ -291,14 +294,14 @@ export function ProvidersPage({
       if (action === "connect") {
         const command = await invoke<TerminalCommand>("provider_chatgpt", args);
         setSignIn({ command, id: "codex", account: name, verifyChatGpt: true });
-      } else if (action === "usage") {
-        await invoke("provider_chatgpt", args);
       } else {
         const updated = await invoke<{ active: boolean; locked: boolean }>("provider_chatgpt", args);
         await client.cancelQueries({ queryKey: ["codex-chatgpt", name] });
         client.setQueryData(["codex-chatgpt", name], updated);
         void client.invalidateQueries({ queryKey: ["providers"] });
         void client.invalidateQueries({ queryKey: ["session-limits"] });
+        // The other login's bars must not show again until the new ones come.
+        void client.resetQueries({ queryKey: ["usage-limits"] });
         await check("codex", name);
       }
     } catch (failure) {
@@ -372,7 +375,9 @@ export function ProvidersPage({
           <AlertIcon />
           <AlertContent>
             <AlertTitle>Not done</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>
+              <PanelText text={error} session="" />
+            </AlertDescription>
           </AlertContent>
           <AlertDismiss />
         </AlertRoot>
@@ -435,7 +440,7 @@ export function ProvidersPage({
                 <p className="text-muted-foreground">
                   {managed
                     ? "ChatGPT manages usage and credits for this account. Switching back keeps the separate ChatGPT sign-in."
-                    : "Sign in with the installed Codex CLI in a separate profile. Changes apply to new connections."}
+                    : "Sign in with the installed Codex CLI in a separate profile. Your threads move to it, with their history, at their next message."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -445,11 +450,7 @@ export function ProvidersPage({
                   >
                     {managed ? "Use existing CLI" : "Connect a ChatGPT account instead"}
                   </Button>
-                  {managed && (
-                    <Button size="sm" variant="ghost" disabled={setupBusy} onClick={() => void chatGpt("usage")}>
-                      Manage usage
-                    </Button>
-                  )}
+                  {managed && <ChatGptUsageButton />}
                 </div>
               </section>
             )}
@@ -757,11 +758,13 @@ function ProviderRow({
 function Locks({ view }: { view: ProvidersView }) {
   const lines: string[] = [];
   if (view.providers_locked) {
-    lines.push("policy.json sets providers: which ones are on, the local agents and the failover are read-only.");
+    lines.push("The policy sets providers: which ones are on, the local agents and the failover are read-only.");
   }
-  if (view.agents_locked) lines.push("policy.json sets agents: their accounts and variables are read-only.");
+  if (view.agents_locked) lines.push("The policy sets agents: their accounts and variables are read-only.");
   if (view.max_mode) {
-    lines.push(`policy.json lets a session run in ${view.max_mode} mode at most; a switch after a limit keeps it.`);
+    lines.push(
+      `The policy lets a session run in ${view.max_mode} mode at most, so program paths and launch arguments are read-only. A switch after a limit keeps the mode.`,
+    );
   }
   if (lines.length === 0) return null;
   return (
@@ -769,7 +772,9 @@ function Locks({ view }: { view: ProvidersView }) {
       <AlertIcon />
       <AlertContent>
         <AlertTitle>Set by policy</AlertTitle>
-        <AlertDescription>{lines.join(" ")}</AlertDescription>
+        <AlertDescription>
+          {lines.join(" ")} <ManagedBy />
+        </AlertDescription>
       </AlertContent>
     </AlertRoot>
   );

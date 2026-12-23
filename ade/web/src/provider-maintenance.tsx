@@ -4,6 +4,8 @@ import { Switch } from "@rokartur/ui/switch";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { PanelText } from "./panel-text";
+import { ManagedBy } from "./managed-policy";
 import { useBackgroundRepeat } from "./background-probe";
 
 interface Options {
@@ -69,7 +71,7 @@ export function ProviderMaintenance({ compact = false }: { compact?: boolean }) 
     onSuccess: (result) => {
       setConfirm(undefined);
       client.setQueryData(preferences, result);
-      if (!result.checks) client.removeQueries({ queryKey: releases });
+      if (!result.checks) void client.resetQueries({ queryKey: releases });
       void client.invalidateQueries({ queryKey: ["provider-status"] });
     },
   });
@@ -106,8 +108,12 @@ export function ProviderMaintenance({ compact = false }: { compact?: boolean }) 
       <p className="text-xs text-secondary">
         Turning checks off also stops model catalog refreshes and automatic CLI updates.
       </p>
-      {data.locked && <p>Managed by policy.</p>}
-      {problem && <p role="alert">{String(problem)}</p>}
+      {data.locked && <ManagedBy />}
+      {problem && (
+        <p role="alert">
+          <PanelText text={String(problem)} session="" />
+        </p>
+      )}
     </>
   );
   if (compact)

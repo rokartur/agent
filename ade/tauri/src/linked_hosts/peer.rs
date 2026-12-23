@@ -28,11 +28,14 @@ const SAID_MAX: usize = 500;
 /// How long a call that makes the other computer work may take to answer: starting a session there waits for its
 /// agent to start, as that computer's own window does.
 const WORK_TIMEOUT: Duration = Duration::from_secs(200);
+/// The same for a recording: a model there gets a minute to load and ten to answer (speech/transcriber.rs), and may be
+/// at work on another one first.
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(25 * 60);
 
 /// Routes that change nothing there, so a second try after a lost answer does no harm. Any other is sent once: a
 /// prompt sent twice would run twice.
 fn repeatable(name: &str) -> bool {
-    matches!(name, "me" | "load" | "sessions" | "projects" | "records")
+    matches!(name, "me" | "load" | "sessions" | "projects" | "records" | "voice")
 }
 
 pub fn path(name: &str) -> String {
@@ -369,7 +372,8 @@ impl Hosts {
         let (link, token) = self.usable(named)?;
         let origin = self.route(&link, &token)?;
         let call = Call::post(&path(name), body).with_token(token.expose());
-        let sent = if repeatable(name) { wire::send_retrying(&*self.net, &origin, &call, origin.timeout(), PAUSE) } else { self.net.send(&origin, &call, WORK_TIMEOUT) };
+        let patience = if name == "transcribe" { TRANSCRIBE_TIMEOUT } else { WORK_TIMEOUT };
+        let sent = if repeatable(name) { wire::send_retrying(&*self.net, &origin, &call, origin.timeout(), PAUSE) } else { self.net.send(&origin, &call, patience) };
         let answer = match sent {
             Ok(answer) => answer,
             Err(fault) => return Err(self.unreached(&link, &[(origin.origin(), fault.message().to_string())])),

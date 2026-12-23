@@ -2,8 +2,12 @@
 // settings do to the real window (the computed colors, attributes and sizes of the thread, the composer, the sidebar
 // and the settings themselves), not what the code says they do. The last groups check what a theme must never do:
 // stand between the user and something Agent asks them, or reach outside the app.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
+import { newHome } from "./app";
 import { PERMISSION, answers, cancels, holds, release } from "./appearance-agent";
 import { appearance, expect, rootVar, saved, settled, test, type Session } from "./appearance-host";
 
@@ -2359,4 +2363,147 @@ test("CFG-16 install a color collection from Open VSX and reopen it", async ({ s
     .toContain("Catppuccin Mocha");
   const next = await session.restart();
   expect((await saved(next))?.themes.map((t) => t.name)).toContain("Catppuccin Latte");
+});
+
+test.describe("CFG-18 themes published for this computer", () => {
+  const themes = (home: string) => join(home, ".agents", "app", "themes");
+  /** The command line of the built app, beside the window that runs. */
+  const theme = (home: string, ...args: string[]) => {
+    const done = spawnSync(process.env.ADE_APP!, ["theme", ...args], {
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+      encoding: "utf8",
+    });
+    return { code: done.status, said: `${done.stdout}${done.stderr}` };
+  };
+  const sea = {
+    name: "Sea",
+    appearance: "dark",
+    canvas: "#0b1220",
+    accent: "#4ea1ff",
+    css: ".chat-body { background: var(--theme-background-image) center / cover no-repeat; }",
+  };
+  const PIXEL = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const chosen = async (page: Page) => (await saved(page))?.settings.darkTheme;
+  /** The picture `--theme-background-image` holds, once it decodes: its width. */
+  const picture = (page: Page) =>
+    page.evaluate(async () => {
+      const url = /^url\("(blob:[^"]+)"\)$/.exec(
+        document.documentElement.style.getPropertyValue("--theme-background-image"),
+      )?.[1];
+      if (!url) return null;
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return image.naturalWidth;
+    });
+
+  test("the command line publishes and sets one in the open window, with a background of 16 MB, and clears it", async ({
+    session,
+  }) => {
+    const { home } = session;
+    let { page } = session;
+    await page.emulateMedia({ colorScheme: "light" });
+    const file = join(home, "sea.json");
+    writeFileSync(file, JSON.stringify(sea));
+    mkdirSync(themes(home), { recursive: true });
+    const background = join(themes(home), "sea.png");
+    writeFileSync(background, PIXEL);
+    truncateSync(background, 16 * 1024 * 1024);
+
+    expect(theme(home, "set", file)).toEqual({ code: 0, said: expect.stringContaining('as "sea"') });
+    // The window that is open turns to it, with the mode of its one palette, though the system is light.
+    await expect(card(page, "sea")).toHaveAttribute("aria-checked", "true");
+    await expect(card(page, "sea")).toContainText("Published");
+    await expect.poll(() => rootColor(page, "--background")).toBe("#0b1220");
+    expect(await attr(page, "data-theme")).toBe("dark");
+    await expect.poll(() => picture(page)).toBe(1);
+    const bytes = await page.evaluate(async () => {
+      type Tauri = { __TAURI_INTERNALS__: { invoke: (command: string, args: unknown) => Promise<ArrayBuffer> } };
+      const { invoke } = (window as unknown as Tauri).__TAURI_INTERNALS__;
+      return (await invoke("theme_background", { id: "sea" })).byteLength;
+    });
+    expect(bytes).toBe(16 * 1024 * 1024);
+
+    // Its CSS waits for the person, as any theme's.
+    expect(await computed(page, ".chat-body", "background-image")).toBe("none");
+    await appearance(page).getByRole("button", { name: "Customize…" }).click();
+    const editor = page.getByTestId("theme-editor");
+    await expect(editor).toContainText("the published theme stays as it is");
+    await editor.getByRole("switch", { name: "Allow custom CSS" }).click();
+    await expect.poll(() => computed(page, ".chat-body", "background-image")).toMatch(/^url\("blob:/);
+    await editor.getByRole("button", { name: "Cancel" }).click();
+    await expect(appearance(page).getByRole("button", { name: "Delete…" })).toHaveCount(0);
+    if (process.env.ADE_SHOTS) {
+      await session.leave();
+      await page.screenshot({ path: join(process.env.ADE_SHOTS, "cfg18-background.png") });
+      await session.open();
+    }
+
+    // One byte more is no background, and the theme stays.
+    truncateSync(background, 16 * 1024 * 1024 + 1);
+    await expect.poll(() => picture(page)).toBeNull();
+    await expect(card(page, "sea")).toHaveAttribute("aria-checked", "true");
+    truncateSync(background, 16 * 1024 * 1024);
+    await expect.poll(() => picture(page)).toBe(1);
+
+    // The ids of the modes and of the built-in themes stay theirs.
+    const before = readFileSync(join(home, ".agents", "app", "theme.json"), "utf8");
+    for (const id of ["system", "light", "dark", "agent", "grove", "ocean", "ember", "iris"]) {
+      const refused = theme(home, "set", file, "--id", id);
+      expect(refused, id).toEqual({ code: 1, said: expect.stringContaining("is not a valid theme id") });
+      expect(existsSync(join(themes(home), `${id}.json`))).toBe(false);
+    }
+    expect(readFileSync(join(home, ".agents", "app", "theme.json"), "utf8")).toBe(before);
+    expect(theme(home, "show").said).toMatch(/computer: "sea"\.\nPublished themes: sea\./);
+
+    // What the person chooses after a set stays, over a clear and a restart too; the same set again is heard.
+    await card(page, "ember").click();
+    await expect.poll(() => chosen(page)).toBe("ember");
+    page = await session.restart();
+    expect(await chosen(page)).toBe("ember");
+    expect(theme(home, "set", "sea").code).toBe(0);
+    await expect.poll(() => chosen(page)).toBe("sea");
+    expect(theme(home, "clear").said).toContain("keep the one they show");
+    expect(theme(home, "show").said).toContain("computer: not set");
+    page = await session.restart();
+    expect(await chosen(page)).toBe("sea");
+    await expect.poll(() => rootColor(page, "--background")).toBe("#0b1220");
+
+    // A file edited by hand shows at once; a broken one is named with the reason and hides nothing else.
+    writeFileSync(join(themes(home), "sea.json"), JSON.stringify({ ...sea, canvas: "#201018" }));
+    await expect.poll(() => rootColor(page, "--background")).toBe("#201018");
+    writeFileSync(join(themes(home), "light.json"), JSON.stringify(sea));
+    await expect(appearance(page)).toContainText('light.json: Theme "light" is not a valid theme id');
+    await expect(card(page, "light")).toHaveCount(0);
+  });
+
+  test("a command prints in the Windows console it is typed in", () => {
+    test.skip(process.platform !== "win32", "Only Windows starts a windowed program without its console.");
+    const home = newHome();
+    const [script, screen] = [join(home, "type.ps1"), join(home, "screen.txt")];
+    // A console of its own, whose text the script reads back. No stream is redirected.
+    writeFileSync(
+      script,
+      `$start = New-Object Diagnostics.ProcessStartInfo $env:ADE_APP, 'theme show'
+$start.UseShellExecute = $false
+[Diagnostics.Process]::Start($start).WaitForExit()
+$raw = $Host.UI.RawUI
+$area = New-Object Management.Automation.Host.Rectangle 0, 0, ($raw.BufferSize.Width - 1), $raw.CursorPosition.Y
+-join $raw.GetBufferContents($area).ForEach({ $_.Character }) | Set-Content '${screen}'
+`,
+    );
+    spawnSync(
+      "cmd.exe",
+      ["/d", "/c", `start "" /wait powershell -NoProfile -ExecutionPolicy Bypass -File "${script}"`],
+      {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        windowsVerbatimArguments: true,
+        timeout: 60_000,
+      },
+    );
+    expect(readFileSync(screen, "utf8")).toContain("Theme for this computer: not set.");
+  });
 });

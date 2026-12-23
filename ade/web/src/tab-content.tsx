@@ -52,6 +52,7 @@ import { foldLive, openRequest, storedThread, type LiveThread } from "./thread";
 import { TerminalView } from "./terminal-view";
 import { ForwardedPorts, loopbackLink } from "./preview-ports";
 import { useAppearance } from "./appearance";
+import type { AgentBrowser } from "./agent-browsers";
 import type { BrowserRequest } from "./browser-tab";
 import type { BrowserView } from "./panel-tabs";
 import { tabKey } from "./layout";
@@ -126,6 +127,9 @@ type Props = Actions & {
   visible?: boolean;
   browserRequest?: BrowserRequest;
   browserView?: BrowserView;
+  /** The tab an agent opened, for a browser tab that shows one. */
+  agentBrowser?: AgentBrowser;
+  agentBrowsers?: readonly AgentBrowser[];
   patchBrowser?: (fields: Partial<BrowserView>) => void;
   browserCovered?: boolean;
   chatInset?: number;
@@ -175,6 +179,8 @@ function TabBody({
   onClose,
   browserRequest,
   browserView,
+  agentBrowser,
+  agentBrowsers,
   patchBrowser,
   browserCovered,
   chatInset,
@@ -289,6 +295,8 @@ function TabBody({
           <BrowserTab
             key={tabKey(tab)}
             profile={tab.profile ?? undefined}
+            agent={agentBrowser}
+            agents={agentBrowsers}
             session={session?.id}
             request={browserRequest}
             active={visible}
@@ -1170,7 +1178,10 @@ function SessionThread({
       )}
       {!detached && !moveBlock && offline && (
         <p role="status" className="mx-auto flex items-center gap-3 p-4 text-sm">
-          Disconnected. This thread is read-only. Your draft is saved here.
+          <span className="min-w-0 break-words">
+            Disconnected. This thread is read-only. Your draft is saved here.
+            {warm.isError && ` ${String(warm.error)}`}
+          </span>
           <Button variant="ghost" size="sm" disabled={warm.isFetching} onClick={() => void warm.refetch()}>
             Reconnect
           </Button>

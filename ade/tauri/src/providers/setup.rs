@@ -9,8 +9,11 @@ use std::time::{Duration, Instant};
 use tauri::State;
 
 fn install(store: &Store, id: &str) -> Result<TerminalCommand, String> {
-    if store.locked(&["providers"]) || store.locked(&["agents"]) || config::read(store).disabled.iter().any(|entry| entry == id) {
-        return Err("Installation is unavailable for managed or disabled providers.".into());
+    if store.locked(&["providers"]) || store.locked(&["agents"]) {
+        return Err(store.policy.manages("provider settings"));
+    }
+    if config::read(store).disabled.iter().any(|entry| entry == id) {
+        return Err("Turn this provider on to install it.".into());
     }
     if id == "cursor" {
         return super::grok::install(store);

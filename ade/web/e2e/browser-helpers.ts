@@ -75,10 +75,8 @@ const ANSWER_MS = 5_000;
 export async function nativePages(browser: Browser) {
   const devtools = await browser.newBrowserCDPSession();
   let nextMessage = 1;
-  const targets = async () =>
-    ((await devtools.send("Target.getTargets")) as { targetInfos: Target[] }).targetInfos.filter(
-      (target) => target.type === "page",
-    );
+  const all = async () => ((await devtools.send("Target.getTargets")) as { targetInfos: Target[] }).targetInfos;
+  const targets = async () => (await all()).filter((target) => target.type === "page");
   const find = async (prefix: string) => (await targets()).find((target) => target.url.startsWith(prefix));
 
   /** Sends `method` to the page at `prefix` over a session of the test's own; the app's session is another. */
@@ -117,6 +115,9 @@ export async function nativePages(browser: Browser) {
 
   return {
     targets,
+    /** The titles of the open DevTools windows, which name the page each inspects. */
+    inspectors: async () =>
+      (await all()).filter((target) => target.url.startsWith("devtools://")).map((target) => target.title),
     find,
     /** One DevTools call to the page at `prefix`; what it set for its session ends with the call. */
     send,

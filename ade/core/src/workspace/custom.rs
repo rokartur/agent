@@ -39,9 +39,9 @@ pub fn allow(root: &Path, repo: &Path, kind: &str, text: &str) -> Result<(), Str
 
 pub fn checked(root: &Path, repo: &Path, layers: &Layers, kind: &str) -> Result<Option<String>, String> {
     let Some(text) = declared(repo, kind)? else { return Ok(None) };
-    let policy = crate::policy::read(Path::new(crate::policy::PATH))?;
+    let policy = crate::policy::read(&crate::policy::file())?;
     if policy.worktree_layout_commands == Some(false) || layers.policy["worktreeLayoutCommands"] == false || policy.settings["worktreeLayoutCommands"] == false {
-        return Err(format!("Your administrator disabled {kind}."));
+        return Err(format!("{} turned {kind} off.", policy.owner()));
     }
     if !approved(root, repo, &key(kind, &text))? {
         return Err(format!("Review and approve {kind} in Project settings before continuing."));
@@ -66,7 +66,7 @@ mod tests {
         assert_eq!(checked(&root, &repo, &layers, CREATE).unwrap().as_deref(), Some("echo ok"));
         assert!(checked(&root, &repo, &layers, REMOVE).is_err());
         let blocked = Layers { policy: serde_json::json!({"worktreeLayoutCommands":false}), ..Layers::default() };
-        assert!(checked(&root, &repo, &blocked, CREATE).unwrap_err().contains("administrator"));
+        assert!(checked(&root, &repo, &blocked, CREATE).unwrap_err().ends_with("turned worktreeLayout.create off."));
         set("echo ok ");
         assert!(allow(&root, &repo, CREATE, "echo ok").is_err());
         assert!(checked(&root, &repo, &layers, CREATE).is_err());

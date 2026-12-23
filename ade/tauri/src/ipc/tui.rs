@@ -43,6 +43,7 @@ pub(crate) fn attach(app: &AppHandle, id: &str) -> Result<Arc<Terminal>, String>
                             {
                                 meta.unread = true;
                                 meta.updated = ade_core::store::now_ms();
+                                meta.worked = meta.updated;
                                 let _ = store.save_session(meta);
                             }
                         }

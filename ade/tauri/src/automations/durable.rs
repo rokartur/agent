@@ -135,6 +135,7 @@ pub fn advance(dir: &std::path::Path, run: &Run, file: &str, store: &std::collec
         "opened": run.cause == super::model::Cause::Opened,
         "scheduled": run.cause == super::model::Cause::Schedule,
         "store": store,
+        "tries": run.checkpoint.as_ref().map(|state| &state["retry"]["tries"]),
         "source": script.text,
         "payload": payload,
         "history": run.checkpoint.as_ref().map(|state| &state["history"])
@@ -173,6 +174,8 @@ pub fn question(state: &Value, now: u64) -> Result<Question, String> {
         field: Some("choice".into()),
         reason_field: Some("reason".into()),
         asked_at: now,
+        expires_at: ask["timeoutMs"].as_u64().map(|ms| now.saturating_add(ms)),
+        kind_label: ask["kindLabel"].as_str().map(String::from),
         answered_at: None,
         answer: None,
         reason: None,
@@ -194,17 +197,48 @@ pub fn complete(run: &mut Run, value: Value) {
     }
 }
 
-pub fn available(runs: &[Run], run: &Run, state: &Value) -> bool {
-    let occupied = |other: &&Run| other.id != run.id && matches!(other.status, super::model::RunStatus::Waiting | super::model::RunStatus::Running) && other.checkpoint.is_some();
-    if let Some(cap) = state["concurrency"].as_u64()
-        && runs.iter().filter(occupied).filter(|other| other.workflow == run.workflow).count() as u64 >= cap
+/// A workflow's question nobody answered in time, which its `ask` reads as no answer.
+pub fn expired(run: &Run, now: u64) -> bool {
+    deadline(run).is_some_and(|at| at <= now)
+}
+
+/// When the workflow's open question closes by itself.
+pub fn deadline(run: &Run) -> Option<u64> {
+    run.question.as_ref().filter(|asked| run.status == super::model::RunStatus::Waiting && asked.answered_at.is_none() && asking(run)).and_then(|asked| asked.expires_at)
+}
+
+/// Whether the run has its places: one under its workflow's limit, and one in each pool its last checkpoint is inside.
+/// It keeps them between its steps and while it waits to retry one. A paused run gives them up and, once resumed, is
+/// `away` until it gets them back.
+pub fn holds(run: &Run) -> bool {
+    !run.status.ended() && run.status != super::model::RunStatus::Paused && run.checkpoint.as_ref().is_some_and(|state| state["away"] != true)
+}
+
+/// Whether the run may go on to `state`. It takes only the places it does not have yet.
+pub fn available(runs: &[Run], run: &str, state: &Value) -> bool {
+    let holding = || runs.iter().filter(|other| holds(other));
+    let own = holding().find(|other| other.id == run);
+    let workflow = runs.iter().find(|other| other.id == run).and_then(|run| run.workflow.as_ref());
+    if own.is_none()
+        && let Some(cap) = state["concurrency"].as_u64()
+        && holding().filter(|other| other.workflow.as_ref() == workflow).count() as u64 >= cap
     {
         return false;
     }
+    let place = |run: &Run, pool: &str| run.checkpoint.as_ref().and_then(|held| held["pools"][pool].as_u64());
     state["pools"].as_object().is_none_or(|pools| {
-        pools.iter().all(|(name, limit)| {
-            let used = runs.iter().filter(occupied).filter(|other| other.checkpoint.as_ref().is_some_and(|held| !held["pools"][name].is_null())).count();
-            limit.as_u64().is_some_and(|limit| (used as u64) < limit)
+        pools.iter().filter(|(pool, _)| own.is_none_or(|run| place(run, pool).is_none())).all(|(pool, limit)| {
+            // The smallest limit inside holds for all, so nobody joins a lock.
+            let inside: Vec<u64> = holding().filter_map(|other| place(other, pool)).collect();
+            limit.as_u64().is_some_and(|limit| (inside.len() as u64) < inside.iter().copied().fold(limit, u64::min))
         })
     })
+}
+
+/// Has the run wait for a place on the way to `state`, without the pools it has left by then.
+pub fn queue(run: &mut Run, state: &Value) {
+    (run.retry_at, run.error) = (None, None);
+    if let Some(held) = run.checkpoint.as_mut().and_then(|held| held["pools"].as_object_mut()) {
+        held.retain(|pool, _| !state["pools"][pool].is_null());
+    }
 }

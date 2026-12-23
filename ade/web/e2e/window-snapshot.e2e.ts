@@ -1,6 +1,9 @@
 // Pictures and recordings of a chosen window or device, from the composer's add menu to the draft's attachments
 // (plans/ade-t3-evidence/media.md, CP-01…CP-07). The windows, devices and tools are the fakes of media-fixtures.ts.
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
 import {
   FAKE_VIDEO,
@@ -157,7 +160,7 @@ test("a window snapshot attaches the picture and the note of the chosen window a
   await expect(draft).toHaveValue("Keep this draft");
   // Silent, without the shadow, and of the one window that was chosen.
   expect(tools.asked().filter((line) => line.startsWith("-x"))).toEqual([
-    expect.stringMatching(/^-x -o -l42 \S+\/shot\.png$/),
+    expect.stringMatching(/^-x -o -l42 \S+\/snapshot-\d+\.png$/),
   ]);
   await expect
     .poll(() => storedBlobs(home, ".md").map((path) => readFileSync(path, "utf8")))
@@ -481,6 +484,87 @@ test("VOX-15: snapshot sound, flash and motion are independent, including a fail
     await expect(body).toHaveAttribute("data-test-flights", "x");
     expect(existsSync(flash)).toBe(false);
   } finally {
+    await quit();
+  }
+});
+
+test("VOX-15: the flash lights up another app's window for a moment and takes neither clicks nor focus, with an audible pop", async ({
+  launch,
+}) => {
+  test.skip(process.platform !== "darwin", "window snapshots use macOS");
+  test.setTimeout(90_000);
+  const home = newHome(),
+    tools = fakeTools();
+  const watcher = join(tools.dir, "watch-flash");
+  execFileSync("swiftc", ["e2e/snapshot-flash.swift", "-o", watcher]);
+  seedIndex(home, [session(home)]);
+  const { page, quit, process: app } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const watch = spawn(watcher, [String(app.pid)], { stdio: ["pipe", "pipe", "inherit"] });
+  try {
+    type Seen = { alpha: number; bounds: number[]; hit: number; front: number };
+    type Line = { window?: number; bounds?: number[]; front?: number; flash?: Seen; gone?: number };
+    const lines: Line[] = [];
+    createInterface({ input: watch.stdout }).on("line", (line) => lines.push(JSON.parse(line) as Line));
+    await expect.poll(() => lines.length).toBe(1);
+    const target = lines[0]!;
+    tools.file("windows.json", JSON.stringify([{ id: target.window, app: "Flash target", title: "" }]));
+    tools.file("show-flash", "");
+    // Listen to what the cue's own AudioContext renders, and let no loudspeaker have it.
+    await page.evaluate(() => {
+      const connect = AudioNode.prototype.connect as (this: AudioNode, to: AudioNode) => AudioNode;
+      AudioBufferSourceNode.prototype.connect = function (this: AudioBufferSourceNode, to: AudioNode) {
+        const context = this.context as AudioContext;
+        const tap = context.createAnalyser();
+        const mute = context.createGain();
+        mute.gain.value = 0;
+        connect.call(this, tap);
+        connect.call(tap, mute);
+        connect.call(mute, to);
+        const heard = new Float32Array(tap.fftSize);
+        let peak = 0;
+        const timer = setInterval(() => {
+          tap.getFloatTimeDomainData(heard);
+          peak = heard.reduce((most, sample) => Math.max(most, Math.abs(sample)), peak);
+          document.body.dataset.testPeak = String(peak);
+        }, 15);
+        context.addEventListener("statechange", () => {
+          if (context.state !== "closed") return;
+          clearInterval(timer);
+          document.body.dataset.testCues = String(Number(document.body.dataset.testCues ?? 0) + 1);
+        });
+        return to;
+      } as typeof AudioNode.prototype.connect;
+    });
+    const capture = async () => {
+      await addMenu(page, "Attach a window snapshot");
+      const picker = page.getByRole("dialog", { name: "Attach a window snapshot" });
+      await picker.getByRole("button", { name: "Flash target", exact: true }).click();
+      await expect(picker).toHaveCount(0);
+    };
+    await capture();
+    await expect.poll(() => lines.length).toBe(3);
+    const { flash } = lines[1]!;
+    // The whole window and nothing else, faintly; a click there still reaches the window, and the app in front stays.
+    expect(flash!.bounds).toEqual(target.bounds);
+    expect(flash!.alpha).toBeCloseTo(0.16, 2);
+    expect(flash!.hit).toBe(target.window);
+    expect(flash!.front).toBe(target.front);
+    const { gone } = lines[2]!;
+    test.info().annotations.push({ type: "flash", description: JSON.stringify(lines) });
+    expect(gone).toBeGreaterThan(80);
+    expect(gone).toBeLessThan(500);
+    // The pop is heard once, and its context is closed after it.
+    const body = page.locator("body");
+    await expect(body).toHaveAttribute("data-test-cues", "1");
+    expect(Number(await body.getAttribute("data-test-peak"))).toBeGreaterThan(0.05);
+    // A capture without a picture flashes nothing.
+    tools.tool("screencapture", "exit 1\n");
+    await capture();
+    await expect(page.getByRole("status").filter({ hasText: "Attached the window note only." }).first()).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(lines).toHaveLength(3);
+  } finally {
+    watch.kill();
     await quit();
   }
 });

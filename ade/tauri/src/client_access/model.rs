@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use super::address::{Address, Via};
 use super::scope::Scope;
 use super::secret::{self, Secret};
+use crate::linked_hosts::Access as Level;
 
 pub const FILE: &str = "client-access.json";
 const VERSION: u64 = 1;
@@ -57,11 +58,34 @@ pub struct Client {
     /// A legacy file can contain unknown scopes. The scope name alone must never grant a shell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal_grant: bool,
+    /// The loosest permission mode of the sessions an outside app may start and act on. Empty for every other kind,
+    /// for an app that only reads, and for one that paired before this was kept: `ceiling` says what that means.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub max_mode: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+/// What an app's saved limit stands for. One that is missing or unknown was never approved as more than supervised.
+fn app_level(operates: bool, max_mode: &str) -> Level {
+    if !operates {
+        return Level::ReadOnly;
+    }
+    Level::named(max_mode).filter(|level| level.operates()).unwrap_or(Level::Ask)
+}
+
 impl Client {
+    /// What the owner let an outside app do. None for a device and a linked computer.
+    pub fn level(&self) -> Option<Level> {
+        (self.kind == "agent").then(|| app_level(self.allows(Scope::Operate), &self.max_mode))
+    }
+
+    /// The loosest mode of the sessions an outside app may start and act on. None when the client has no such limit of
+    /// its own, or changes nothing.
+    pub fn ceiling(&self) -> Option<&'static str> {
+        self.level()?.mode()
+    }
+
     pub fn scopes(&self) -> Vec<Scope> {
         self.scopes.iter().filter_map(|name| if name == Scope::Terminal.name() { self.allows(Scope::Terminal).then_some(Scope::Terminal) } else { Scope::named(name) }).collect()
     }
@@ -131,6 +155,8 @@ pub struct Pairing {
     code: Secret,
     pub label: String,
     pub scopes: Vec<Scope>,
+    /// For an outside app, `Client::max_mode` of the client it makes.
+    pub max_mode: String,
     /// The origin its link opens.
     pub address: String,
     pub created: u64,
@@ -138,6 +164,11 @@ pub struct Pairing {
 }
 
 impl Pairing {
+    /// `Client::level` of the client it makes.
+    pub fn level(&self) -> Option<Level> {
+        (self.kind == "agent").then(|| app_level(self.scopes.contains(&Scope::Operate), &self.max_mode))
+    }
+
     /// The code, for the owner's own window.
     pub fn code(&self) -> &Secret {
         &self.code
@@ -170,11 +201,19 @@ pub enum AuthRefusal {
     Expired(String),
 }
 
+/// One kind of connection the managed policy refuses: this computer's own address or every declared one.
+struct Denied {
+    loopback: bool,
+    reason: String,
+}
+
 pub struct Access {
     path: PathBuf,
     stored: Stored,
     /// Why the file is not used; nothing is written while it is set.
     locked: Option<String>,
+    /// The connections the managed policy refuses while the others work, and why.
+    denied: Option<Denied>,
     pairings: Vec<Pairing>,
     /// Each client's `last_seen` as the file has it.
     saved_seen: Vec<(String, u64)>,
@@ -186,7 +225,8 @@ impl Access {
     /// Reads the file under `root`. Nothing is written and nothing listens yet.
     pub fn open(root: &Path, now: u64) -> Access {
         let path = root.join(FILE);
-        let mut access = Access { path, stored: Stored { version: VERSION, ..Stored::default() }, locked: None, pairings: Vec::new(), saved_seen: Vec::new(), attempts: ATTEMPTS, attempts_at: now };
+        let mut access =
+            Access { path, stored: Stored { version: VERSION, ..Stored::default() }, locked: None, denied: None, pairings: Vec::new(), saved_seen: Vec::new(), attempts: ATTEMPTS, attempts_at: now };
         match read_json::<Value>(&access.path) {
             Ok(None) => {}
             Ok(Some(value)) => match value.get("version").and_then(Value::as_u64) {
@@ -202,8 +242,23 @@ impl Access {
         access
     }
 
-    pub(super) fn restrict(&mut self, now: u64, owner: &str) -> Result<(), String> {
-        if self.locked.is_some() {
+    /// Applies the policy at the start: `local` lets this computer's own address in, `remote` the declared ones. A
+    /// client that came the way now refused is revoked, so a later policy does not let it back in.
+    pub(super) fn restrict(&mut self, now: u64, local: bool, remote: bool, owner: &str) -> Result<(), String> {
+        if self.locked.is_some() || (local && remote) {
+            return Ok(());
+        }
+        if local || remote {
+            let own = Via::Loopback.shown();
+            let ids: Vec<_> = self.stored.clients.iter().filter(|client| (client.via == own) == remote).map(|client| client.id.clone()).collect();
+            if !ids.is_empty() {
+                self.save(|stored| {
+                    stored.end(&ids, false, now);
+                    Ok(())
+                })?;
+            }
+            let reason = if remote { "allows client access through added addresses only, not through this computer's own." } else { "allows client access through this computer's own address only." };
+            self.denied = Some(Denied { loopback: remote, reason: format!("{owner} {reason}") });
             return Ok(());
         }
         if self.stored.enabled || !self.stored.clients.is_empty() || self.stored.terminals {
@@ -216,8 +271,18 @@ impl Access {
             })?;
         }
         self.pairings.clear();
-        self.locked = Some(format!("{owner} disables remote clients on this device."));
+        self.locked = Some(format!("{owner} turned client access off on this computer."));
         Ok(())
+    }
+
+    /// Which connections the managed policy refuses, and why.
+    pub fn restricted(&self) -> Option<&str> {
+        self.denied.as_ref().map(|denied| denied.reason.as_str())
+    }
+
+    /// Whether the managed policy refuses requests that arrive `via`.
+    pub fn denies(&self, via: &Via) -> bool {
+        self.denied.as_ref().is_some_and(|denied| denied.loopback == (*via == Via::Loopback))
     }
 
     pub fn locked(&self) -> Option<&str> {
@@ -313,6 +378,7 @@ impl Access {
 
     pub fn add_address(&mut self, text: &str) -> Result<String, String> {
         let origin = Address::parse(text)?.origin();
+        self.permit(false)?;
         let added = origin.clone();
         self.save(move |stored| {
             if stored.addresses.contains(&origin) {
@@ -325,6 +391,14 @@ impl Access {
             Ok(())
         })?;
         Ok(added)
+    }
+
+    /// Refuses a change that needs the kind of connection the managed policy denies.
+    fn permit(&self, loopback: bool) -> Result<(), String> {
+        match &self.denied {
+            Some(denied) if denied.loopback == loopback => Err(denied.reason.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Removes a declared address. Requests under it are refused from now on, and a pairing whose link opens it is
@@ -353,17 +427,23 @@ impl Access {
         if !allowed {
             return Err("That pairing cannot grant these permissions. Nothing was created.".into());
         }
-        self.make_pairing(kind, label, scopes, address, now)
+        self.make_pairing(kind, label, scopes, "", address, now)
+    }
+
+    /// Makes a pairing for an outside app at `level`: reading alone, or sessions that run in its mode at most.
+    pub fn pair_app(&mut self, label: &str, level: Level, address: Option<&str>, now: u64) -> Result<Pairing, String> {
+        let scopes = if level.operates() { vec![Scope::Read, Scope::Operate] } else { vec![Scope::Read] };
+        self.make_pairing("agent", label, scopes, level.mode().unwrap_or_default(), address, now)
     }
 
     pub fn pair_terminal(&mut self, label: &str, address: Option<&str>, confirmed: bool, now: u64) -> Result<Pairing, String> {
         if !confirmed || !self.terminals() {
             return Err("Enable terminals and confirm access for this browser first. Nothing was created.".into());
         }
-        self.make_pairing("", label, vec![Scope::Read, Scope::Terminal], address, now)
+        self.make_pairing("", label, vec![Scope::Read, Scope::Terminal], "", address, now)
     }
 
-    fn make_pairing(&mut self, kind: &str, label: &str, scopes: Vec<Scope>, address: Option<&str>, now: u64) -> Result<Pairing, String> {
+    fn make_pairing(&mut self, kind: &str, label: &str, scopes: Vec<Scope>, max_mode: &str, address: Option<&str>, now: u64) -> Result<Pairing, String> {
         if let Some(reason) = &self.locked {
             return Err(reason.clone());
         }
@@ -383,10 +463,21 @@ impl Access {
             Some(origin) => self.addresses().iter().map(Address::origin).find(|declared| declared == origin).ok_or("That address is no longer in the list. Choose another. Nothing was created.")?,
             None => own,
         };
+        self.permit(address == super::address::loopback(self.stored.port))?;
         if (kind == "agent" || scopes.contains(&Scope::Terminal)) && address != super::address::loopback(self.stored.port) && !address.starts_with("https://") {
             return Err("Choose an HTTPS address or this computer's local address. Nothing was created.".into());
         }
-        let pairing = Pairing { id: secret::id()?, kind: kind.to_string(), code: secret::code()?, label: label_of(label)?, scopes, address, created: now, expires: now + PAIRING_LIFE_MS };
+        let pairing = Pairing {
+            id: secret::id()?,
+            kind: kind.to_string(),
+            code: secret::code()?,
+            label: label_of(label)?,
+            scopes,
+            max_mode: max_mode.to_string(),
+            address,
+            created: now,
+            expires: now + PAIRING_LIFE_MS,
+        };
         self.pairings.push(pairing.clone());
         Ok(pairing)
     }
@@ -471,6 +562,7 @@ impl Access {
             device,
             kind: pairing.kind,
             terminal_grant: pairing.scopes.contains(&Scope::Terminal),
+            max_mode: pairing.max_mode,
             extra: Map::new(),
         };
         let added = client.clone();
@@ -670,6 +762,30 @@ mod tests {
     }
 
     #[test]
+    fn an_apps_level_is_kept_with_it_and_one_saved_without_is_supervised() {
+        let root = tempfile::tempdir().unwrap();
+        let mut access = on(root.path());
+        for level in Level::ALL {
+            let pairing = access.pair_app("App", level, None, NOW).unwrap();
+            assert_eq!(pairing.level(), Some(level));
+            let code = pairing.code().expose().to_string();
+            assert_eq!(access.redeem(&code, "", "agent", &Via::Loopback, NOW).unwrap().0.level(), Some(level));
+        }
+        paired(&mut access, &[Scope::Read, Scope::Operate], NOW);
+        let path = root.path().join(FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["clients"][3]["max_mode"], "auto");
+        assert!(saved["clients"][0].get("max_mode").is_none() && saved["clients"][5].get("max_mode").is_none(), "no limit is written where there is none");
+        // As the version before levels saved two apps that could operate, and as a damaged or later one might.
+        saved["clients"][4].as_object_mut().unwrap().remove("max_mode");
+        saved["clients"][3]["max_mode"] = "yolo".into();
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let read = Access::open(root.path(), NOW);
+        assert_eq!(read.clients().iter().map(Client::level).collect::<Vec<_>>(), [Some(Level::ReadOnly), Some(Level::Ask), Some(Level::AcceptEdits), Some(Level::Ask), Some(Level::Ask), None]);
+        assert_eq!(read.clients().iter().map(Client::ceiling).collect::<Vec<_>>(), [None, Some("ask"), Some("accept-edits"), Some("ask"), Some("ask"), None]);
+    }
+
+    #[test]
     fn the_file_is_private_and_holds_no_token_and_no_code() {
         let root = tempfile::tempdir().unwrap();
         let mut access = on(root.path());
@@ -737,7 +853,8 @@ mod tests {
         for kind in ["", "agent", "link", "unknown"] {
             assert!(access.pair_as(kind, "", vec![Scope::Read, Scope::Terminal], None, NOW).is_err());
         }
-        for (kind, scope) in [("agent", Scope::Files), ("agent", Scope::Diagnostics), ("link", Scope::Operate), ("other", Scope::Read)] {
+        for (kind, scope) in [("agent", Scope::Files), ("agent", Scope::Diagnostics), ("agent", Scope::SourceControl), ("link", Scope::SourceControl), ("link", Scope::Operate), ("other", Scope::Read)]
+        {
             assert!(access.pair_as(kind, "", vec![Scope::Read, scope], None, NOW).is_err());
         }
         let lan = access.add_address("http://192.168.1.12:3000").unwrap();
@@ -809,13 +926,41 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut access = on(root.path());
         let (_, token) = paired(&mut access, &[Scope::Read], NOW);
-        access.restrict(NOW, "IT").unwrap();
+        access.restrict(NOW, false, false, "IT").unwrap();
         assert!(!access.enabled() && access.clients().is_empty());
         assert!(access.set_enabled(true, None).is_err());
         let mut again = Access::open(root.path(), NOW);
         assert!(!again.enabled());
         again.set_enabled(true, None).unwrap();
         assert_eq!(again.authenticate(token.expose(), NOW), Err(AuthRefusal::Revoked));
+    }
+
+    /// `limits.clients` names the local browser and remote devices apart: each combination but "none" keeps its own.
+    #[test]
+    fn a_policy_that_names_one_kind_of_client_refuses_the_other() {
+        const ORIGIN: &str = "https://orchard.ts.net";
+        let declared = Via::Declared(ORIGIN.into());
+        for (local, remote) in [(true, true), (true, false), (false, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let mut access = on(root.path());
+            access.add_address(ORIGIN).unwrap();
+            let mut join = |address: Option<&str>, via: &Via| {
+                let code = access.pair("Device", vec![Scope::Read], address, NOW).unwrap().code().expose().to_string();
+                access.redeem(&code, "", "", via, NOW).unwrap().1
+            };
+            let tokens = [join(None, &Via::Loopback), join(Some(ORIGIN), &declared)];
+            let mut access = Access::open(root.path(), NOW);
+            access.restrict(NOW, local, remote, "IT").unwrap();
+            assert!(access.enabled(), "the listener stays for the kind that is left");
+            assert_eq!((access.denies(&Via::Loopback), access.denies(&declared)), (!local, !remote));
+            assert_eq!(access.restricted().is_some(), !(local && remote));
+            for (token, allowed) in tokens.iter().zip([local, remote]) {
+                assert_eq!(access.authenticate(token.expose(), NOW).err(), (!allowed).then_some(AuthRefusal::Revoked));
+            }
+            assert_eq!(access.pair("Next", vec![Scope::Read], None, NOW).is_ok(), local);
+            assert_eq!(access.pair("Next", vec![Scope::Read], Some(ORIGIN), NOW).is_ok(), remote);
+            assert_eq!(access.add_address("https://pear.ts.net").is_ok(), remote);
+        }
     }
 
     #[test]

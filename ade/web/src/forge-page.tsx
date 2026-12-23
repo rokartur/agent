@@ -4,7 +4,6 @@
 // session's linked items, with the watch on each pull request, sit above the list.
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import { Textarea } from "@rokartur/ui/textarea";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,8 +11,6 @@ import { Detail, type PullRequestRef } from "./forge-detail";
 import {
   forgeAct,
   linkSession,
-  forgeIssueCreate,
-  forgeIssueTemplates,
   forgeQuery,
   forgeRepo,
   forgeSettings,
@@ -38,6 +35,7 @@ import {
   type Sorting,
 } from "./forge-model";
 import { ForgeLinkedItems } from "./forge-links";
+import { NewIssue } from "./forge-new-issue";
 import { ConfirmBar, KindTab, Pick, useConfirmed } from "./forge-parts";
 import { TrackerPage, type Tracker } from "./forge-tracker";
 import { openLink, projects as loadProjects, sessions, saveDraft, startInWorktree, startSession } from "./ipc";
@@ -96,6 +94,7 @@ export function ForgePage({
   const [state, setState] = useState("open");
   const [group, setGroup] = useState("");
   const [author, setAuthor] = useState("");
+  const [assignee, setAssignee] = useState("");
   const [label, setLabel] = useState("");
   const [grouping, setGrouping] = useState<Grouping>("review");
   const [sorting, setSorting] = useState<Sorting>("updated");
@@ -124,7 +123,13 @@ export function ForgePage({
   const all = list.data ?? [];
   const prs = kind === "pull_requests";
   const rows = sortRows(
-    filterRows(all, { text: parseItemUrl(text) ? "" : text, group: prs ? group : "", author, label }),
+    filterRows(all, {
+      text: parseItemUrl(text) ? "" : text,
+      group: prs ? group : "",
+      author,
+      assignee: prs ? "" : assignee,
+      label,
+    }),
     sorting,
   );
   const groups = groupRows(rows, prs ? grouping : "none");
@@ -193,6 +198,7 @@ export function ForgePage({
     if (pendingView.state && pendingView.state !== state) restored.dropped.unshift("state");
     setText(pendingView.search);
     setAuthor(restored.author);
+    setAssignee(restored.assignee);
     setLabel(restored.label);
     setGroup(restored.group);
     setGrouping(restored.grouping);
@@ -201,7 +207,7 @@ export function ForgePage({
   }, [pendingView, list.data, list.isFetching, state]);
   const saveView = async (remove = false) => {
     if (!settings.data || saving) return;
-    const view = viewOf(viewName, kind, { text, state, author, label, group }, grouping, sorting);
+    const view = viewOf(viewName, kind, { text, state, author, assignee, label, group }, grouping, sorting);
     if (!view.name) return;
     const others = settings.data.views.filter((each) => !(each.kind === kind && each.name === view.name));
     setSaving(true);
@@ -282,7 +288,7 @@ export function ForgePage({
       const target = pr.dir || project;
       if (!target) throw new Error("Open a local project first.");
       if (work && !pr.revision) throw new Error("Reload the pull request to get its head commit.");
-      const id = work ? await startInWorktree(target, null, pr.revision) : await startSession([], target);
+      const id = work ? await startInWorktree(target, null, pr.revision, pr.head) : await startSession([], target);
       const text = work
         ? `Work on pull request #${pr.number}: ${pr.title}`
         : `Explain pull request #${pr.number}: ${pr.title}. Summarize the changes and flag risks. Do not edit files.`;
@@ -300,6 +306,7 @@ export function ForgePage({
       ? (pr: PullRequestRef) => handoff.mutate({ work, pr: { ...pr, dir } })
       : undefined;
   const authors = [...new Set(all.map((row) => row.author))].filter(Boolean).sort();
+  const assignees = [...new Set(all.flatMap((row) => row.assignees))].sort();
   const labels = [...new Set(all.flatMap((row) => row.labels))].sort();
   const trackers: Tracker[] = [
     ...(settings.data?.linear ?? []).map((linear): Tracker => ({ type: "linear", account: linear.name })),
@@ -357,6 +364,14 @@ export function ForgePage({
               />
             )}
             <Pick label="Author" value={author} options={[["", "All authors"], ...authors]} onChange={setAuthor} />
+            {!prs && (
+              <Pick
+                label="Assignee"
+                value={assignee}
+                options={[["", "All assignees"], ...assignees]}
+                onChange={setAssignee}
+              />
+            )}
             <Pick label="Label" value={label} options={[["", "All labels"], ...labels]} onChange={setLabel} />
             {prs && (
               <Pick
@@ -565,7 +580,7 @@ function ListRow({
   const place = row.stack.indexOf(row.number) + 1;
   const facts = row.group
     ? [row.author, row.checks, row.review, row.ready ? "Ready" : "Blocked", `+${row.additions} -${row.deletions}`]
-    : [row.author, row.labels.join(", ")];
+    : [row.author, row.assignees.join(", "), row.labels.join(", ")];
   return (
     <button
       aria-current={shown === row.number ? "true" : undefined}
@@ -582,76 +597,5 @@ function ListRow({
       </span>
       <span className="truncate text-xs text-secondary">{facts.filter(Boolean).join(" · ")}</span>
     </button>
-  );
-}
-
-/** A new issue on the host, from one of the repository's templates when it has them. */
-function NewIssue({ scope, session, done }: { scope: ForgeScope; session: string; done: () => void }) {
-  const templates = useQuery({
-    queryKey: ["forge-issue-templates", scope],
-    queryFn: () => forgeIssueTemplates(scope),
-  });
-  const [template, setTemplate] = useState("");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [labels, setLabels] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [made, setMade] = useState("");
-  const file = async () => {
-    setBusy(true);
-    try {
-      const outcome = await forgeIssueCreate(scope, { title, body, labels });
-      setError("");
-      setMade(outcome.url || outcome.message);
-      setTitle("");
-      setBody("");
-    } catch (failure) {
-      setError(String(failure));
-    }
-    setBusy(false);
-  };
-  return (
-    <div
-      role="group"
-      aria-label="New issue"
-      className="flex flex-none flex-col gap-2 rounded-md border border-border p-2"
-    >
-      {(templates.data?.length ?? 0) > 0 && (
-        <Pick
-          label="Template"
-          value={template}
-          options={[["", "Blank issue"], ...(templates.data ?? []).map((each) => each.name)]}
-          onChange={(name) => {
-            setTemplate(name);
-            const picked = templates.data?.find((each) => each.name === name);
-            setTitle(picked?.title ?? "");
-            setBody(picked?.body ?? "");
-            setLabels(picked?.labels ?? []);
-          }}
-        />
-      )}
-      <Input label="Issue title" value={title} onChange={(event) => setTitle(event.target.value)} />
-      <Textarea label="Issue description" rows={6} value={body} onChange={(event) => setBody(event.target.value)} />
-      {labels.length > 0 && <p className="text-xs text-secondary">{`Labels: ${labels.join(", ")}`}</p>}
-      {error && (
-        <p role="alert" className="text-sm whitespace-pre-wrap text-danger">
-          {error}
-        </p>
-      )}
-      {made && (
-        <p role="status" className="text-sm text-secondary">
-          {isWeb(made) ? <button onClick={() => void openLink(session, made)}>{`Filed: ${made}`}</button> : made}
-        </p>
-      )}
-      <span className="flex gap-2">
-        <Button variant="secondary" disabled={busy || !title.trim()} onClick={() => void file()}>
-          File issue
-        </Button>
-        <Button variant="ghost" onClick={done}>
-          {made ? "Close" : "Cancel"}
-        </Button>
-      </span>
-    </div>
   );
 }

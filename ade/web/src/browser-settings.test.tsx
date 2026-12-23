@@ -182,7 +182,7 @@ describe("Settings → Browser", () => {
     expect(text(line(two, "default")).match(/Default/g)).toHaveLength(1);
   });
 
-  test("no profile is added past the limit, and the button says why", () => {
+  test("no profile is added past the limit, while the menu still imports into one there is", () => {
     let preferences = browserPreferences.get();
     for (let index = 0; index < PROFILE_MAX_COUNT; index += 1) {
       const added = withProfileAdded(preferences, "Work", `profile-${index}`)!;
@@ -192,14 +192,7 @@ describe("Settings → Browser", () => {
     expect(withProfileAdded(browserPreferences.get(), "Work")).toBeNull();
     const markup = renderToStaticMarkup(<BrowserSettings readOnly={false} />);
     expect(listed(markup)).toHaveLength(PROFILE_MAX_COUNT + 1);
-    const add = markup.split("Add profile")[0]!;
-    expect(lastDisabled(add, "button")).toBe(true);
-    expect(add.split("<button").pop()).toContain('title="You’ve reached the profile limit"');
-    // With room for more it takes a click and says nothing.
-    browserPreferences.set({ profiles: preferences.profiles.slice(1) });
-    const room = renderToStaticMarkup(<BrowserSettings readOnly={false} />).split("Add profile")[0]!;
-    expect(lastDisabled(room, "button")).toBe(false);
-    expect(room.split("<button").pop()).not.toContain("title=");
+    expect(lastDisabled(markup.split("Add profile")[0]!, "button")).toBe(false);
   });
 
   test("the fold holds a new tab's viewport, zoom and appearance, each with T3 Code's words", () => {

@@ -18,6 +18,7 @@ import type {
   Found,
   SessionHit,
   SettingField,
+  ManagedPolicy,
   SettingsView,
   ReviewComment,
   Command_Serialize as Command,
@@ -30,7 +31,7 @@ import type {
   PreviousHistory_Serialize as PreviousHistory,
   SessionRecord_Serialize as SessionRecord,
   Tokens_Serialize as Tokens,
-  Filed,
+  Filed_Serialize as Filed,
   Group_Serialize,
   LaunchInfo_Serialize as LaunchInfo,
   Listing_Serialize as Listing,
@@ -79,6 +80,7 @@ export type {
   Section,
   SessionRecord,
   SettingField,
+  ManagedPolicy,
   SettingsView,
   Status,
   Stop,
@@ -207,7 +209,11 @@ export async function snapshotWindow(id: number) {
 /** First call returns the identity of the running turn. Only that turn may be stopped after confirmation. */
 export const forceStopTurn = (id: string, expected: string | null = null) =>
   invoke<string>("force_stop_turn", { id, expected });
-export const cancelTurn = (id: string) => invoke("cancel_turn", { id });
+/**
+ * The user's Stop: ends the turn and the session's pull request watches. `replace` ends the turn only to make room for
+ * the message that follows, and leaves the watches.
+ */
+export const cancelTurn = (id: string, replace = false) => invoke("cancel_turn", { id, replace });
 
 export const answer = (id: string, request: unknown, answer: unknown) => invoke("answer", { id, request, answer });
 
@@ -222,8 +228,8 @@ export const setupToAsk = (project: string) => invoke<SetupAsk | null>("setup_to
 
 /** A new session in a new worktree of `project`; `consent` is the setup script the user approved, null to skip it. */
 export const continueAfterSetup = (id: string) => invoke("continue_after_setup", { id });
-export const startInWorktree = (project: string, consent: string | null, prHead?: string) =>
-  invoke<string>("start_in_worktree", { project, consent, prHead });
+export const startInWorktree = (project: string, consent: string | null, prHead?: string, prBranch?: string) =>
+  invoke<string>("start_in_worktree", { project, consent, prHead, prBranch });
 
 /** Starts session `id`'s agent before its first prompt, so its pickers show (mechanic 22). */
 export const restartTerminalAgent = (id: string, terminal: "restart" | "chat") =>
@@ -386,6 +392,9 @@ export const loadLayout = () => invoke<Layout>("layout");
 
 export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
 
+/** Who manages this computer, or null when nobody does. */
+export const managedPolicy = () => invoke<ManagedPolicy | null>("managed_policy");
+
 /** The settings pages for `project`'s override, or for this device's settings.json when null. */
 export const settingsView = (project: string | null) => invoke<SettingsView>("settings_view", { project });
 
@@ -479,9 +488,21 @@ export const activity = () => invoke<ActivityEntry[]>("activity");
 /** The unread count on the app's icon. */
 export const setBadge = (count: number) => invoke("set_badge", { count });
 
-/** Puts `dragged` just above `target`, filed into `section` when the drop names one. */
-export const dropSession = (dragged: string, target: string, section: Section | null, byProject: boolean) =>
-  invoke("drop_session", { dragged, target, section, byProject });
+/**
+ * Puts `dragged` just above `target`, filed into `section` when the drop names one. `from` is the section it was shown
+ * in: a session filed elsewhere meanwhile stays there.
+ */
+export const dropSession = (
+  dragged: string,
+  target: string,
+  section: Section | null,
+  byProject: boolean,
+  from: Section | null = null,
+) => invoke("drop_session", { dragged, target, section, byProject, from });
+
+/** Puts `dragged` just above `target`, or just below it with `after`, in the section both are in. */
+export const moveBeside = (dragged: string, target: string, after: boolean, from: Section) =>
+  invoke("drop_session", { dragged, target, after, from });
 
 export const sleepProject = (path: string) => invoke<number>("sleep_project", { path });
 

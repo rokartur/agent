@@ -364,6 +364,7 @@ impl Session {
         let mut session = Session { path: save.then(|| dir.join(format!("{id}.jsonl"))), id, forked_from: None, lock: None };
         if save {
             std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+            mark_store(dir)?;
         }
         let branch = current_git_branch(cwd);
         session.append(&json!({"type": "session", "id": session.id, "cwd": cwd, "model": model, "branch": branch, "timestamp": now_ms()}))?;
@@ -395,6 +396,7 @@ impl Session {
                 // Read under the journal lock. A stale message count could
                 // remove a file accepted just before the old process closed.
                 let saved = Session::history(&path)?;
+                mark_store(dir)?;
                 answer_files::clean(&path, saved.history.messages.len());
                 Ok((Session { id, path: Some(path), forked_from: None, lock: Some(Arc::new(SessionLock(file))) }, saved))
             }
@@ -781,6 +783,11 @@ impl Session {
         })?;
         Ok(id.to_string())
     }
+}
+
+/// `dir` is `~/.agents/sessions`; the mark sits beside it.
+fn mark_store(dir: &Path) -> Result<(), String> {
+    dir.parent().map_or(Ok(()), crate::update::mark_store)
 }
 
 /// Writes `text` to a new 0600 file; a failed write removes it, since a partial file would pass as "already here" on the next import.

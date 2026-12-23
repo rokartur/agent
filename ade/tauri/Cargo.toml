@@ -3,10 +3,19 @@ name = "ade-tauri"
 version.workspace = true
 edition.workspace = true
 publish = false
+default-run = "ade-tauri"
 
 [[bin]]
 name = "ade-tauri"
 path = "src/main.rs"
+
+# The engine of the local voices, a program of its own on macOS (src/speech/engine.rs). Tauri's bundler puts it beside the
+# app; package-tauri.sh leaves it out elsewhere.
+[[bin]]
+name = "ade-voice"
+path = "src/bin/ade-voice.rs"
+# The app's own tests hold the same modules.
+test = false
 
 [build-dependencies]
 tauri-build = { version = "=3.0.0-alpha.5", features = [] }
@@ -16,10 +25,14 @@ ade-core = { path = "../core", features = ["specta"] }
 async-channel = "2"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system", "disk"] }
 tempfile = "3"
+aes = "0.9"
 base64 = "0.23"
+cbc = { version = "0.2", features = ["alloc"] }
 open = "5"
 portable-pty = "0.9"
 ring = "0.17"
+# Reads the cookie databases of other browsers; the bundled SQLite is the same on every system.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustls = "0.23"
 rustls-native-certs = "0.8"
 webpki-roots = "1"
@@ -27,18 +40,25 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jiff = "0.2"
 specta = { version = "=2.0.0-rc.29", features = ["derive"] }
-tauri = { version = "=3.0.0-alpha.7", features = ["unstable"] }
-tauri-plugin-notification = "=3.0.0-alpha.3"
+# "devtools" is for the browser tab's pages; the app's own windows turn it off outside a debug build (main.rs).
+tauri = { version = "=3.0.0-alpha.7", features = ["devtools", "unstable"] }
+# The Parakeet, Canary and Moonshine speech models, from source with CMake like CEF; ../.cargo/config.toml says for which
+# processors.
+transcribe-cpp = "=0.6.0"
+# Opens audio.cpp, the library of the local voices, which the user downloads (speech/engine.rs).
+libloading = "0.9"
 # Depending on it selects the CEF runtime for tauri-build and the Tauri CLI as well (ADR 0008).
-tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["unstable"] }
+tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["devtools", "unstable"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 cpal = "0.18"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSUserDefaults"] }
+security-framework = "3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSURL", "NSUserDefaults"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -46,9 +66,20 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 glib-sys = "0.22"
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+gtk4 = { version = "0.11", features = ["v4_10"] }
 raw-window-handle = "0.6"
 dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }
+
+[target.'cfg(not(windows))'.dependencies]
+tauri-plugin-notification = "=3.0.0-alpha.3"
+
+[target.'cfg(windows)'.dependencies]
+# Toasts, the name Windows shows on them, which window is in front, and the folder chooser; both already in the tree through tauri and ade-core.
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 # The bindings test writes the TypeScript side of the IPC contract. Tauri Specta would type the commands too, but
 # collect_commands! needs tauri-apps/tauri#15326, in Tauri 3.0.0-alpha.7 and later, not adopted here yet.

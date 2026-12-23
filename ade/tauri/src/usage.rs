@@ -284,6 +284,8 @@ pub struct UsageLimits {
     pub local: Vec<UsageLocalRow>,
     /// How each source was read, so a limit that is missing can say why.
     pub sources: Vec<UsageSource>,
+    /// A Codex account runs on its ChatGPT connection: only ChatGPT shows its limits.
+    pub chatgpt: bool,
 }
 
 /// Where the data sits. The commands fill it from the home folder and the store; the tests from a temp folder.
@@ -296,6 +298,8 @@ pub struct Paths {
     pub claude: PathBuf,
     pub codex: PathBuf,
     pub access: UsageAccess,
+    /// Codex accounts on their ChatGPT connection.
+    pub chatgpt: BTreeSet<String>,
 }
 
 // --- Prices, ported from the CLI's `api::models` and `agent::usage` so a total here equals /usage ---
@@ -1022,6 +1026,11 @@ impl LimitKey {
         Self { provider: provider.into(), account: account.into(), host: host.into() }
     }
 
+    /// The login that reported these limits is not the one the account uses now.
+    fn replaced(&self, chatgpt: &BTreeSet<String>) -> bool {
+        self.provider == "codex" && self.host.is_empty() && chatgpt.contains(&self.account)
+    }
+
     fn tag(&self) -> String {
         if self.account.is_empty() { String::new() } else { mask(&self.account) }
     }
@@ -1042,7 +1051,7 @@ pub fn limits(paths: &Paths, now: u64) -> Result<UsageLimits, String> {
         let Some((observed_at, limits)) = last else { continue };
         let provider = agent_id(&meta.command);
         let key = LimitKey::new(&provider, Some(meta));
-        if groups.get(&key).is_some_and(|group| group.observed_at >= observed_at) {
+        if key.replaced(&paths.chatgpt) || groups.get(&key).is_some_and(|group| group.observed_at >= observed_at) {
             continue;
         }
         let account = key.tag();
@@ -1114,7 +1123,7 @@ pub fn limits(paths: &Paths, now: u64) -> Result<UsageLimits, String> {
         let provider = "codex".to_string();
         let meta = paths.metas.iter().find(|meta| !observed.session.is_empty() && meta.agent_session == observed.session && ade_core::agents::speaks_codex(&meta.command));
         let key = LimitKey::new(&provider, meta);
-        if !groups.get(&key).is_some_and(|group| group.observed_at >= observed.at) {
+        if !key.replaced(&paths.chatgpt) && !groups.get(&key).is_some_and(|group| group.observed_at >= observed.at) {
             let account = key.tag();
             groups.insert(
                 key,
@@ -1134,18 +1143,18 @@ pub fn limits(paths: &Paths, now: u64) -> Result<UsageLimits, String> {
     }
     let mut sources = vec![cli];
     sources.extend(outside.sources);
-    Ok(UsageLimits { read_at: now, groups: groups.into_values().collect(), accounts, local: local.into_values().collect(), sources })
+    Ok(UsageLimits { read_at: now, groups: groups.into_values().collect(), accounts, local: local.into_values().collect(), sources, chatgpt: !paths.chatgpt.is_empty() })
 }
 
 fn paths(store: &Mutex<Store>) -> Result<Paths, String> {
     let home = std::env::home_dir().ok_or("Agent cannot find your home folder, so no usage was read. Check the HOME setting, then refresh.")?;
-    let (root, metas) = {
+    let (root, metas, chatgpt) = {
         let store = store.lock().unwrap();
-        (store.root.clone(), store.sessions())
+        (store.root.clone(), store.sessions(), crate::providers::chatgpt::connected(&store))
     };
     let (claude, codex) = outside_dirs(&home, |name| std::env::var(name).ok());
     let access = access::read(&root);
-    Ok(Paths { cli_sessions: home.join(".agents/sessions"), catalog: home.join(".agents/cache/models.json"), root, metas, claude, codex, access })
+    Ok(Paths { cli_sessions: home.join(".agents/sessions"), catalog: home.join(".agents/cache/models.json"), root, metas, claude, codex, access, chatgpt })
 }
 
 /// Where the agents keep their history: their own variables when set to an absolute folder, else under the home folder.
@@ -1229,6 +1238,7 @@ mod tests {
                 access,
                 root,
                 metas,
+                chatgpt: BTreeSet::new(),
             }
         }
 
@@ -1612,7 +1622,7 @@ mod tests {
                 usage("m", now - H, 5, 0, json!({"provider": "openrouter"})),
             ],
         );
-        let out = limits(&home.paths(metas), now).unwrap();
+        let out = limits(&home.paths(metas.clone()), now).unwrap();
         assert_eq!(out.groups.len(), 1);
         let group = &out.groups[0];
         assert_eq!((group.provider.as_str(), group.session.as_str(), group.observed_at, group.reached, group.credits.as_str()), ("codex", "new", now - H, true, "$5"));
@@ -1621,6 +1631,12 @@ mod tests {
         let row = &out.accounts[0];
         assert_eq!((row.provider.as_str(), row.account.as_str(), row.requests_5h, row.requests_7d, row.tokens_5h, row.tokens_7d), ("anthropic", "…uuid", 1, 2, 4, 6));
         assert!(!serde_json::to_string(&out).unwrap().contains(account));
+        assert!(!out.chatgpt);
+        // The default login runs on its ChatGPT connection now: what the CLI's login reported is not its limit.
+        let mut paths = home.paths(metas);
+        paths.chatgpt.insert(String::new());
+        let out = limits(&paths, now).unwrap();
+        assert!(out.chatgpt && out.groups.is_empty() && out.accounts.len() == 1);
     }
 
     // USG-09

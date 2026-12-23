@@ -4,6 +4,8 @@
 //!
 //! Every run forbids forwarding and local commands, whatever `~/.ssh/config` says, so a route opens no tunnel. Host
 //! key checking is `ask`, never weaker: an unknown key is a question in the window and a changed key ends the run.
+//! Connection sharing is the user's own: a live `ControlMaster` from `~/.ssh/config` is used, so a host that asks for
+//! a second factor asks once, in the user's terminal.
 //! The script goes to the host's `sh` on stdin, so the user's login shell there, fish or another, never parses it.
 
 use std::path::{Path, PathBuf};
@@ -147,6 +149,8 @@ pub fn arguments(home: &Path, own: Option<&Path>, target: &str, asks: bool) -> V
         "ForwardAgent=no",
         "ForwardX11=no",
         "PermitLocalCommand=no",
+        // An alias's own command would take the place of the script.
+        "RemoteCommand=none",
         "RequestTTY=no",
         "ConnectTimeout=10",
         "ServerAliveInterval=5",
@@ -167,8 +171,9 @@ pub fn command(home: &Path, target: &str, asks: bool) -> Result<Command, String>
     Ok(command)
 }
 
-/// A preview is an explicit, separate action. No shell, configured forwards, interactive authentication or
-/// connection sharing. OpenSSH's stdio mode connects only to the loopback port selected by the owner.
+/// A preview is an explicit, separate action: no shell, configured forwards or interactive authentication. OpenSSH's
+/// stdio mode connects only to the loopback port selected by the owner. It goes over the user's live `ControlMaster`
+/// when there is one, the only way to a host that wants a password or a code, and never becomes one itself.
 pub(crate) fn preview(home: &Path, target: &str, port: u16) -> Result<Command, String> {
     valid_target(target)?;
     let mut command = attach::isolated("ssh");
@@ -176,11 +181,12 @@ pub(crate) fn preview(home: &Path, target: &str, port: u16) -> Result<Command, S
     for option in [
         "BatchMode=yes",
         "StrictHostKeyChecking=yes",
-        "ControlPath=none",
+        "ControlMaster=no",
         "ClearAllForwardings=yes",
         "ForwardAgent=no",
         "ForwardX11=no",
         "PermitLocalCommand=no",
+        "RemoteCommand=none",
         "ConnectTimeout=10",
         "ServerAliveInterval=10",
         "ServerAliveCountMax=2",
@@ -205,6 +211,32 @@ pub fn failure(target: &str, reason: &str) -> String {
     format!("ssh to {target} failed: {reason}. {advice}")
 }
 
+/// Why a preview got nothing from `port` on `target`, from what its `ssh` wrote.
+pub(crate) fn preview_failure(target: &str, port: u16, said: &str) -> String {
+    let reason = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("it wrote no reason");
+    // Over a shared connection ssh gives the second, shorter reason.
+    if said.contains("open failed") || said.contains("Session open refused by peer") {
+        return format!("Nothing answers on port {port} of {target}. Start the server there, then reload.");
+    }
+    if said.contains("Permission denied") {
+        return format!(
+            "ssh to {target} failed: {reason}. A forwarded port cannot ask for a password or a code. Add your key to the host, or set ControlMaster and ControlPath for it in ~/.ssh/config, sign in with `ssh {target}` in a terminal and keep it open, then reload."
+        );
+    }
+    failure(target, reason)
+}
+
+/// The systems `site/install.sh` has a release for. Both scripts ask it, so a check says what the setup would refuse.
+const PLATFORM: &str = r#"supported() {
+  os=$(uname -s 2>/dev/null)
+  arch=$(uname -m 2>/dev/null)
+  case "$os:$arch" in
+    Linux:x86_64|Linux:aarch64|Linux:arm64|Darwin:arm64|Darwin:aarch64|Darwin:x86_64) ;;
+    *) return 1 ;;
+  esac
+}
+"#;
+
 /// Finds agent as a login shell does, since a non-interactive `ssh` command gets a short PATH, then where the
 /// installer puts it.
 const FIND: &str = r#"find_agent() {
@@ -217,13 +249,19 @@ const FIND: &str = r#"find_agent() {
 /// Reads what the host is and runs; changes nothing there.
 pub fn check_script() -> String {
     format!(
-        r#"{FIND}main() {{
+        r#"{FIND}{PLATFORM}main() {{
   say() {{ printf '{FACT}%s=%s\n' "$1" "$2"; }}
-  say os "$(uname -s 2>/dev/null)"
-  say arch "$(uname -m 2>/dev/null)"
+  supported || say unsupported yes
+  say os "$os"
+  say arch "$arch"
   find_agent
   if [ -x "$bin" ]; then
     say agent "$("$bin" --version 2>/dev/null | head -n 1)"
+    # A release without --check would take it as an unknown word, so its help is read first.
+    # Its answer and its reason for having none are both the last line.
+    if "$bin" --help 2>/dev/null | grep -q -e "--check only says"; then
+      say update "$("$bin" update --check 2>&1 | grep . | tail -n 1)"
+    fi
     say service "$("$bin" service status 2>&1 | head -n 1)"
   else
     say agent ""
@@ -243,13 +281,11 @@ main </dev/null
 /// `agent service`, then installs the listener from the login shell, whose PATH the sessions there get.
 pub fn install_script() -> String {
     format!(
-        r#"{FIND}main() {{
-  os=$(uname -s 2>/dev/null)
-  arch=$(uname -m 2>/dev/null)
-  case "$os:$arch" in
-    Linux:x86_64|Linux:aarch64|Linux:arm64|Darwin:arm64|Darwin:aarch64|Darwin:x86_64) ;;
-    *) echo "Unsupported Agent host ($os $arch). Choose macOS or Linux on arm64 or x86_64. Nothing was downloaded." >&2; exit 1 ;;
-  esac
+        r#"{FIND}{PLATFORM}main() {{
+  if ! supported; then
+    echo "Unsupported Agent host ($os $arch). Choose macOS or Linux on arm64 or x86_64. Nothing was downloaded." >&2
+    exit 1
+  fi
   find_agent
   if [ ! -x "$bin" ]; then
     echo "Installing agent..."
@@ -266,6 +302,45 @@ pub fn install_script() -> String {
 main </dev/null
 "#
     )
+}
+
+/// `agent update` on the host. A release that knows `--unattended` refuses, before it changes anything, sessions too
+/// large to convert while a connection waits; an older one updates as it always did. One from before `agent update`
+/// would take the word as a message and run an agent turn, so it is refused first.
+pub fn update_script() -> String {
+    format!(
+        r#"{FIND}main() {{
+  find_agent
+  if [ ! -x "$bin" ]; then
+    echo "agent is not installed here." >&2
+    exit 1
+  fi
+  printf '{FACT}before=%s\n' "$("$bin" --version 2>/dev/null | head -n 1)"
+  help=$("$bin" --help 2>/dev/null)
+  case "$help" in
+    *--unattended*) exec "$bin" update --unattended ;;
+    *"  update "*) exec "$bin" update ;;
+  esac
+  echo "$("$bin" --version) here has no agent update; install it again with curl -fsSL {INSTALLER} | sh" >&2
+  exit 1
+}}
+main </dev/null
+"#
+    )
+}
+
+/// The version `agent update --check` offers: empty when there is none, None when `answer` says neither.
+pub fn offered(answer: &str) -> Option<String> {
+    if answer.ends_with(" is up to date.") {
+        return Some(String::new());
+    }
+    answer.strip_prefix("agent v")?.split_once(" is available.").map(|(version, _)| version.to_string())
+}
+
+/// Why `answer` names no version, as `agent update --check` said it: None when it does, or when nothing was said.
+pub fn refused(answer: &str) -> Option<String> {
+    let reason = answer.trim().trim_start_matches("error: ");
+    (!reason.is_empty() && offered(answer).is_none()).then(|| ade_core::log::redact(reason))
 }
 
 /// `agent service <verb>` on the host, for `restart` and `uninstall`.
@@ -309,7 +384,7 @@ mod tests {
         let home = Path::new("/home/me");
         let args = arguments(home, Some(Path::new("/home/me/.ssh")), "me@box", true);
         let options: Vec<&str> = args.iter().map(String::as_str).collect();
-        for needed in ["StrictHostKeyChecking=ask", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "BatchMode=no"] {
+        for needed in ["StrictHostKeyChecking=ask", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "RemoteCommand=none", "BatchMode=no"] {
             assert!(options.contains(&needed), "{needed}");
         }
         assert_eq!(&options[options.len() - 3..], ["--", "me@box", "sh"]);
@@ -319,6 +394,21 @@ mod tests {
             assert!(!joined.contains(forbidden), "{forbidden}");
         }
         assert!(arguments(home, None, "box", false).contains(&"BatchMode=yes".to_string()));
+        // A live master of the user's own carries both kinds of run; neither turns that off.
+        assert!(!joined.contains("Control"));
+        let preview = format!("{:?}", preview(home, "box", 6789).unwrap());
+        assert!(preview.contains("ControlMaster=no") && !preview.contains("ControlPath") && preview.contains("BatchMode=yes"), "{preview}");
+    }
+
+    #[test]
+    fn a_preview_that_got_nothing_says_what_to_do_about_it() {
+        let closed = preview_failure("box", 6789, "channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\n");
+        assert_eq!(closed, "Nothing answers on port 6789 of box. Start the server there, then reload.");
+        assert_eq!(preview_failure("box", 6789, "Stdio forwarding request failed: Session open refused by peer\r\n"), closed);
+        let refused = preview_failure("me@box", 6789, "Authorized use only.\nme@box: Permission denied (password,keyboard-interactive).\n\n");
+        assert!(refused.contains("Permission denied (password,keyboard-interactive).") && refused.contains("`ssh me@box`") && refused.contains("ControlMaster"), "{refused}");
+        assert!(preview_failure("box", 1, "Host key verification failed.\n").contains("ssh-keygen -R"));
+        assert!(preview_failure("box", 1, "").contains("it wrote no reason"));
     }
 
     #[test]
@@ -385,8 +475,77 @@ mod tests {
             assert!(!out.status.success());
             assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("Unsupported Agent host ({os} {arch})")));
             assert!(!home.join("download").exists());
+            let check = |os: &str, arch: &str| {
+                let out = std::process::Command::new("/bin/sh")
+                    .args(["-c", &check_script()])
+                    .env_clear()
+                    .env("PATH", format!("{}:/usr/bin:/bin", home.display()))
+                    .env("HOME", &home)
+                    .env("SHELL", "/bin/false")
+                    .env("OS_TEST", os)
+                    .env("ARCH_TEST", arch)
+                    .output()
+                    .unwrap();
+                facts(&String::from_utf8_lossy(&out.stdout))
+            };
+            let found = check(os, arch);
+            assert_eq!((found["os"].as_str(), found["arch"].as_str(), found["unsupported"].as_str()), (os, arch, "yes"));
+            assert!(!check("Linux", "aarch64").contains_key("unsupported"));
         }
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_answer_of_a_check_is_a_version_none_or_unknown() {
+        assert_eq!(offered("agent v0.2.0-beta.1 is available. Install it with agent update."), Some("0.2.0-beta.1".into()));
+        assert_eq!(offered("agent v0.1.159 is up to date."), Some(String::new()));
+        assert_eq!(offered("error: Only release builds update themselves."), None);
+        assert_eq!(offered(""), None);
+        assert_eq!(refused("error: Only release builds update themselves."), Some("Only release builds update themselves.".into()));
+        for answered in ["", "agent v0.1.159 is up to date.", "agent v0.1.160 is available. Install it with agent update."] {
+            assert_eq!(refused(answered), None, "{answered}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_reports_the_answer_of_agent_or_why_it_has_none() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let found = |help: &str, update: &str| {
+            let agent = bin.join("agent");
+            std::fs::write(&agent, format!("#!/bin/sh\ncase \"$1\" in --help) echo '{help}';; --version) echo 'agent 0.0.1';; update) {update};; *) echo 'Not installed.';; esac\n")).unwrap();
+            std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("/bin/sh").args(["-c", &check_script()]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", home.path()).env("SHELL", "/bin/sh").output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            facts(&String::from_utf8(out.stdout).unwrap())
+        };
+        let help = "  --check only says whether there is a newer one";
+        assert_eq!(found(help, "echo Checking >&2; echo 'agent v0.0.1 is up to date.'")["update"], "agent v0.0.1 is up to date.");
+        assert_eq!(found(help, "echo 'error: Cannot check for updates: GitHub answered 403.' >&2; exit 1")["update"], "error: Cannot check for updates: GitHub answered 403.");
+        // A release from before --check is not asked: it would install.
+        assert!(!found("  update  Install the newest release", "echo installed").contains_key("update"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_update_asks_the_hosts_agent_only_for_what_its_help_names() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let run = |help: &str| {
+            let agent = bin.join("agent");
+            std::fs::write(&agent, format!("#!/bin/sh\ncase \"$1\" in --help) echo '{help}';; --version) echo 'agent 0.0.1';; *) echo \"ran: $*\";; esac\n")).unwrap();
+            std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let out = std::process::Command::new("/bin/sh").args(["-c", &update_script()]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", home.path()).env("SHELL", "/bin/sh").output().unwrap();
+            (out.status.success(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+        };
+        let before = "agent-env:before=agent 0.0.1\n";
+        assert_eq!(run("  update [version]  Check. --unattended is"), (true, format!("{before}ran: update --unattended\n"), String::new()));
+        assert_eq!(run("  update            Check for a newer release"), (true, format!("{before}ran: update\n"), String::new()));
+        let (ok, out, err) = run("  attach [id]");
+        assert!(!ok && out == before && err.contains("agent 0.0.1 here has no agent update"), "{out}{err}");
     }
 
     #[test]
@@ -397,7 +556,7 @@ mod tests {
         assert!(failure("box", "Host key verification failed.").contains("was not confirmed"));
         assert!(failure("box", "me@box: Permission denied (publickey).").contains("refused the sign-in"));
         assert!(failure("box", "ssh: connect to host box port 22: Connection refused").contains("was not reached"));
-        for script in [check_script(), install_script(), service_script("restart")] {
+        for script in [check_script(), install_script(), update_script(), service_script("restart")] {
             assert!(script.ends_with("main </dev/null\n") && script.contains("find_agent"));
         }
         assert!(!check_script().contains("install") && install_script().contains(INSTALLER));

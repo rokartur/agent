@@ -4,9 +4,17 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef } from "react";
-import { LevelMeter, VoiceNote, holdsVoice, startVoice, useElapsed, useVoice } from "./dictation";
+import {
+  LevelMeter,
+  VoiceNote,
+  holdsVoice,
+  openMicrophoneSettings,
+  startVoice,
+  useElapsed,
+  useVoice,
+} from "./dictation";
 import { formatDuration } from "./media";
-import { mediaOpenPrivacy, voiceStatus } from "./media-ipc";
+import { voiceStatus } from "./media-ipc";
 import type { VoiceError, VoicePhase, VoiceSink } from "./voice";
 
 /** The dialog's body for each moment of a recording. */
@@ -34,7 +42,7 @@ export function RecorderFace({
   onStart: () => void;
   onStop: () => void;
   onCancel: () => void;
-  onSettings: () => void;
+  onSettings?: () => void;
   onDismiss: () => void;
 }) {
   const recording = phase === "preparing" || phase === "recording";
@@ -134,7 +142,7 @@ export function RecordAudioDialog({ open, onClose, onAudio }: Props) {
             }}
             onStop={() => void voice.stop()}
             onCancel={discard}
-            onSettings={() => void mediaOpenPrivacy("microphone").catch(() => {})}
+            onSettings={openMicrophoneSettings()}
             onDismiss={voice.dismiss}
           />
         </DialogBody>
