@@ -6,12 +6,12 @@ import { expect, test, type Shared } from "./serve-fixture";
 
 const windows = process.platform === "win32";
 
-/** The tool's name, a command that prints `mark` in that shell alone, and the mark. */
-type Shell = { name: "Bash" | "PowerShell" | "Cmd"; command: string; mark: string };
-const bash: Shell = { name: "Bash", command: "echo mark-${BASH_VERSION:+bash}", mark: "mark-bash" };
+/** The tool's name, a command that prints `mark` and its argument in that shell alone, and the mark. */
+type Shell = { name: "Bash" | "PowerShell" | "Cmd"; command: (step: string) => string; mark: string };
+const bash: Shell = { name: "Bash", command: (step) => "echo mark-${BASH_VERSION:+bash}-" + step, mark: "mark-bash" };
 const powershell = (version: number): Shell => ({
   name: "PowerShell",
-  command: '"mark-$($PSVersionTable.PSVersion.Major)"',
+  command: (step) => `"mark-$($PSVersionTable.PSVersion.Major)-${step}"`,
   mark: `mark-${version}`,
 });
 // The runner has Git for Windows, so auto takes its Bash.
@@ -20,7 +20,7 @@ const SHELLS = {
   bash,
   pwsh: powershell(7),
   powershell: powershell(5),
-  cmd: { name: "Cmd", command: "echo mark-%CMDEXTVERSION%", mark: "mark-2" } satisfies Shell,
+  cmd: { name: "Cmd", command: (step) => "echo mark-%CMDEXTVERSION%-" + step, mark: "mark-2" } satisfies Shell,
 };
 
 function configure(shared: Shared, shell: string) {
@@ -40,11 +40,17 @@ async function openGeneral(page: Page) {
     .getByRole("navigation", { name: "Settings pages" })
     .getByRole("button", { name: "General", exact: true })
     .click();
+  // The page opens for the chat's project, where the values of this device are read-only.
+  await settings.getByRole("tab", { name: "This device" }).click();
   return settings;
 }
 
 /** A tool call from the model, then a `!` command: both run in `shell`, and the model reads both outputs. */
-async function runsIn({ model }: Shared, page: Page, { name, command, mark }: Shell, step: string) {
+async function runsIn({ model }: Shared, page: Page, shell: Shell, step: string) {
+  const { name } = shell;
+  // Each step prints a mark of its own, or the wait for the `!` command would end at an earlier step's output.
+  const command = shell.command(step);
+  const mark = `${shell.mark}-${step}`;
   const from = model.requests.length;
   model.replies.push(
     { tool: { id: `toolu_${step}`, name, input: { command } } },
