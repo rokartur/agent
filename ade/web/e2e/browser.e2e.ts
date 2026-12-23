@@ -246,6 +246,8 @@ test("a picked element and a screenshot reach the message as attachments", async
       await tab.getByRole("button", { name: "Draw on a screenshot" }).click();
       const dialog = app.page.getByRole("dialog", { name: /^Draw on browser-\d+\.png$/ });
       await expect(dialog).toBeVisible();
+      // A look at the very moment the view goes would keep the page "visible"; see WEB-09 below.
+      await app.page.waitForTimeout(1000);
       await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
       const picture = dialog.getByRole("img", { name: /^Drawing on browser-\d+\.png$/ });
       await expect(picture).toBeVisible();
@@ -393,6 +395,9 @@ test("WEB-09 comments on an area or an element stay in the draft", async ({ laun
       await area.click();
       const image = dialog.getByRole("img", { name: "Page preview" });
       await expect(image).toBeVisible();
+      // The view goes just after the dialog comes. Chromium keeps a page "visible" for good when another DevTools session
+      // attaches at that very moment, as each look of this test does.
+      await app.page.waitForTimeout(1000);
       await expect.poll(() => pages.evaluate(url, "document.visibilityState")).toBe("hidden");
       await dialog.getByRole("textbox", { name: "Comment" }).fill("Adjust this region");
       await expect(attach).toBeDisabled();
