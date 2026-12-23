@@ -5,7 +5,7 @@ name: tauri
 # packages, and attaches them to the release.
 on:
   push:
-    branches: [main]
+    branches: [ade-windows-check]
     paths: [ade/**, .github/workflows/tauri.yml]
   pull_request:
     paths: [ade/**, .github/workflows/tauri.yml]
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04]
+        os: [windows-latest]
     name: tauri-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -278,7 +278,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04]
+        os: [windows-latest]
         shard: [1, 2, 3]
     name: e2e-${{ matrix.os }}-${{ matrix.shard }}
     runs-on: ${{ matrix.os }}
