@@ -517,9 +517,10 @@ test("the panel holds many teams and long names at 295 px and at any other width
   };
   for (const shown of ["Faces", "Rows"] as const) {
     if (shown === "Rows") await layout("Rows");
-    for (const width of [295, 240, 420]) {
+    // 257 is the narrowest the panel gets: 256 px and its border.
+    for (const width of [295, 257, 420]) {
       const real = await widen(width);
-      if (width === 295) expect(real).toBe(295);
+      expect(real).toBe(width);
       const seen = await drawn();
       expect(seen, `${shown} at ${real} px`).toMatchObject({ out: [], scrolls: false });
       expect(seen.bots, "only the bots in sight are drawn").toBeLessThan(90);

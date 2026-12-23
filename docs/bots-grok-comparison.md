@@ -74,7 +74,7 @@ The bot's computer, integrations and learning are separate. The browser is in ro
 
 ## The panel
 
-At 295, 240 and 420 px, as tiles and as rows, with 180 bots, 29 groups, long names and 300 sessions, nothing stands out of the panel, only the bots in sight are drawn, and the keys reach the last one. At 295 px the light and dark themes were looked at too (acceptance "the panel holds many teams"). Menu, keys and read-only are in e2e "keys and the menu reach every bot", dragging in "faces show who works".
+At 295, 257 (the narrowest it gets) and 420 px, as tiles and as rows, with 180 bots, 29 groups, long names and 300 sessions, nothing stands out of the panel, only the bots in sight are drawn, and the keys reach the last one. At 295 px the light and dark themes were looked at too (acceptance "the panel holds many teams"). Menu, keys and read-only are in e2e "keys and the menu reach every bot", dragging in "faces show who works".
 
 
 The panel does not copy the [reference picture](https://pbs.twimg.com/media/HaEIhOqaMAAHiVV.jpg?name=orig). It started from its measures and was made smaller and simpler:
