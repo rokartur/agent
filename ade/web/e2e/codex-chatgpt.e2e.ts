@@ -35,7 +35,7 @@ if(process.argv[2]==="login"){
   fs.appendFileSync(__dirname+"/prompts",JSON.stringify({who,text})+"\n");
   send({id,result:{turn}});
   send({method:"account/rateLimits/updated",params:{rateLimits}});
-  if(text.includes("Use it up")){
+  if(text.endsWith("Use it up")){
    send({method:"error",params:{...at,willRetry:false,error:{message:"You've hit your usage limit.",codexErrorInfo:"usageLimitExceeded"}}});
    return send({method:"turn/completed",params:{threadId:params.threadId,turn:{...turn,status:"failed",error:{message:"You've hit your usage limit.",codexErrorInfo:"usageLimitExceeded"}}}});
   }
@@ -235,7 +235,7 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
 
   // A used-up plan says so without a bar, and is over once Codex answers again.
   await send("Use it up");
-  const banner = page.getByLabel("Usage limit reached");
+  const banner = page.getByRole("alert", { name: "Usage limit reached", exact: true });
   await expect(banner).toContainText("ChatGPT usage limit reached");
   await expect(banner.getByRole("progressbar")).toHaveCount(0);
   await banner.getByRole("button", { name: "Manage usage" }).click();
@@ -252,8 +252,16 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   await expect(page.getByRole("button", { name: "Connect a ChatGPT account instead" })).toBeVisible();
   await closeSettings();
   await send("Make a pie");
-  await expect(chat.getByText("Answer from the existing login")).toHaveCount(2);
-  expect(prompts().at(-1)).toMatchObject({ who: "existing", text: expect.stringContaining("Pick the apples") });
+  await expect(chat.getByText("Handed off from the ChatGPT connection to the Codex CLI login")).toBeVisible();
+  await expect
+    .poll(() => prompts().at(-1))
+    .toMatchObject({ who: "existing", text: expect.stringContaining("Pick the apples") });
+  const answers = () =>
+    readSession(home, "chat").filter((record) => JSON.stringify(record).includes("Answer from the existing login"));
+  await expect.poll(answers).toHaveLength(2);
+  // The list keeps only the end of a long thread, so the first answer may be gone from it.
+  await expect(chat.getByText("Answer from the existing login").last()).toBeVisible();
+  await expect(banner).toHaveCount(0);
   await expect(speed).toBeVisible();
   await expect(limits.getByRole("button", { name: /^Session: 58% left/ })).toBeVisible();
   menu = await models();
