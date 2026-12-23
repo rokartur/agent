@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use ade_core::agents;
 use ade_core::sidebar::{Kind, Status, View};
-use ade_core::store::{Section, Store};
+use ade_core::store::{Section, Store, read_json, write_json};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -81,28 +81,44 @@ pub struct App {
 }
 
 /// The answers of the last changes sent under a key. A device that lost an answer sends the change again: it is not
-/// made twice, and the device learns how to undo it.
-#[derive(Default)]
-struct Answered(std::collections::VecDeque<(String, Value)>);
+/// made twice, and the device learns how to undo it. They are kept in a file, as the app may start again in between.
+struct Answered {
+    path: PathBuf,
+    kept: std::collections::VecDeque<(String, Value)>,
+}
 
 impl Answered {
     const KEPT: usize = 256;
 
+    fn open(path: PathBuf) -> Answered {
+        // A file that does not read only costs the undo of a change whose answer was lost.
+        let kept = read_json(&path).unwrap_or_else(|error| {
+            eprintln!("ade: {error}");
+            None
+        });
+        Answered { path, kept: kept.unwrap_or_default() }
+    }
+
     fn once(&mut self, key: Option<String>, change: impl FnOnce() -> Result<Value, Failure>) -> Result<Value, Failure> {
         let Some(key) = key else { return change() };
-        if let Some((_, answer)) = self.0.iter().find(|(known, _)| *known == key) {
+        if let Some((_, answer)) = self.kept.iter().find(|(known, _)| *known == key) {
             return Ok(answer.clone());
         }
         let answer = change()?;
-        self.0.truncate(Self::KEPT - 1);
-        self.0.push_front((key, answer.clone()));
+        self.kept.truncate(Self::KEPT - 1);
+        self.kept.push_front((key, answer.clone()));
+        // The change is made either way.
+        if let Err(error) = write_json(&self.path, &json!(self.kept)) {
+            eprintln!("ade: {error}");
+        }
         Ok(answer)
     }
 }
 
 impl App {
     pub fn new(app: &AppHandle) -> App {
-        App { app: app.clone(), name: std::sync::OnceLock::new(), filed: Mutex::default() }
+        let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
+        App { app: app.clone(), name: std::sync::OnceLock::new(), filed: Mutex::new(Answered::open(root.join("client-access-answers.json"))) }
     }
 }
 
@@ -827,7 +843,9 @@ mod tests {
 
     #[test]
     fn a_change_sent_again_under_its_key_is_answered_and_not_made_again() {
-        let mut answered = Answered::default();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("answers.json");
+        let mut answered = Answered::open(path.clone());
         let mut made = 0;
         let mut change = |key: Option<&str>| {
             answered.once(key.map(str::to_string), || {
@@ -841,7 +859,14 @@ mod tests {
         for n in 0..Answered::KEPT {
             answered.once(Some(format!("more {n}")), || Ok(json!(n))).unwrap();
         }
-        assert_eq!(answered.0.len(), Answered::KEPT);
+        assert_eq!(answered.kept.len(), Answered::KEPT);
+        // The app started again: the change is still known. A file that does not read starts empty.
+        let mut again = Answered::open(path.clone());
+        assert_eq!(again.once(Some("more 255".into()), || Ok(json!("made twice"))), Ok(json!(255)));
+        assert_eq!(again.kept.len(), Answered::KEPT);
+        std::fs::write(&path, "{ not json").unwrap();
+        let mut unread = Answered::open(path);
+        assert_eq!(unread.once(Some("more 255".into()), || Ok(json!("new"))), Ok(json!("new")));
     }
 
     #[test]
