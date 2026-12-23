@@ -237,7 +237,7 @@ impl App {
                 *confirm = true;
                 return;
             }
-            KeyCode::Char('d') if view.installed => crate::plugins::remove(&self.home, &view.name),
+            KeyCode::Char('d') if view.installed => self.remove_plugin(&view.name),
             // shortcut: reads main on the UI thread, a pause of a GitHub round trip; move it to a thread if that shows.
             KeyCode::Char('u') if view.installed => crate::plugins::update(&self.home, std::slice::from_ref(&view.name), &crate::plugins::fetch_from_main).map(|updates| {
                 for update in updates {
@@ -254,11 +254,24 @@ impl App {
         self.refresh_controls(None);
     }
 
-    pub(super) fn restart_plugin(&mut self, name: &str) {
-        // `sync` starts only stopped plugins, so stop this one before starting the new copy.
+    fn stop_plugin(&self, name: &str) {
         let mut stopped = self.settings.disabled_plugins.clone();
         stopped.push(name.to_string());
         self.plugins.sync(&stopped, &self.settings.plugin_settings);
+    }
+
+    pub(super) fn remove_plugin(&self, name: &str) -> Result<(), String> {
+        // Windows does not delete a folder that a running process has as its current directory.
+        self.stop_plugin(name);
+        let removed = crate::plugins::remove(&self.home, name);
+        // Starts the plugin again if its folder stayed.
+        self.plugins.sync(&self.settings.disabled_plugins, &self.settings.plugin_settings);
+        removed
+    }
+
+    pub(super) fn restart_plugin(&mut self, name: &str) {
+        // `sync` starts only stopped plugins, so stop this one before starting the new copy.
+        self.stop_plugin(name);
         self.plugins.sync(&self.settings.disabled_plugins, &self.settings.plugin_settings);
         self.refresh_controls(None);
     }
