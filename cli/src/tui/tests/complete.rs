@@ -73,3 +73,18 @@ fn at_menu_lists_a_directory_then_nested_names_with_folders_first_and_dotfiles_w
     assert!(paths("nope/").is_empty());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn a_directory_completes_with_either_separator_on_windows() {
+    let root = std::env::temp_dir().join(format!("agent-separators-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    let (back, forward) = (format!("{}\\", root.display()), format!("{}/", root.display()));
+    for typed in [&back, &forward] {
+        let query = format!("{typed}no");
+        assert_eq!(matching_directories(&root, &query, matching_paths(&root, &query)), [(format!("{typed}notes/"), String::new())]);
+        let added = root.join("notes");
+        assert_eq!(added_directories(std::slice::from_ref(&added), &query), [(added.display().to_string(), String::new())]);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

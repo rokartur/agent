@@ -66,7 +66,7 @@ pub fn create(cwd: &Path, name: &str) -> Result<Created, String> {
     }
     let (worktrees, _) = list(cwd)?;
     let main = &worktrees.first().ok_or("No worktrees listed.")?.path;
-    let path = main.join(".agents/worktrees").join(name);
+    let path = main.join(".agents").join("worktrees").join(name);
     let branch = format!("worktree-{name}");
     let start = if git(cwd, &["rev-parse", "--verify", "--quiet", "origin/HEAD"]).is_ok() { "origin/HEAD" } else { "HEAD" };
     let base = git(cwd, &["rev-parse", start])?.trim().to_string();

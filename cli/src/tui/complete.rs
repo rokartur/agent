@@ -371,12 +371,14 @@ pub(super) fn matching_args(name: &str, arg: &str) -> Vec<(String, String)> {
 
 pub(super) fn added_directories(extra_dirs: &[PathBuf], query: &str) -> Vec<(String, String)> {
     let added = extra_dirs.iter().map(|dir| dir.display().to_string());
-    added.filter(|dir| dir.starts_with(query)).map(|dir| (dir, String::new())).collect()
+    // Windows lists `C:\notes` and also takes `C:/notes`.
+    let query = if cfg!(windows) { query.replace('/', "\\") } else { query.to_string() };
+    added.filter(|dir| dir.starts_with(&query)).map(|dir| (dir, String::new())).collect()
 }
 
 pub(super) fn matching_directories(cwd: &Path, query: &str, entries: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut dirs = Vec::new();
-    if query.ends_with('/') && crate::tools::hashline::resolve(cwd, query).is_dir() {
+    if query.ends_with(std::path::is_separator) && crate::tools::hashline::resolve(cwd, query).is_dir() {
         dirs.push((query.to_string(), "this directory".to_string()));
     }
     dirs.extend(entries.into_iter().filter(|(path, _)| path.ends_with('/')));
@@ -387,7 +389,7 @@ pub(super) fn matching_directories(cwd: &Path, query: &str, entries: Vec<(String
 /// A dotfile matches with or without its dot typed; `.git` shows only once the dot is typed.
 /// A query without a `/` also lists deeper paths whose names start with it, after the top-level ones.
 pub(super) fn matching_paths(cwd: &Path, query: &str) -> Vec<(String, String)> {
-    let (dir, prefix) = query.split_at(query.rfind('/').map_or(0, |slash| slash + 1));
+    let (dir, prefix) = query.split_at(query.rfind(std::path::is_separator).map_or(0, |slash| slash + 1));
     let Ok(entries) = std::fs::read_dir(crate::tools::hashline::resolve(cwd, dir)) else { return Vec::new() };
     let prefix = prefix.to_lowercase();
     let mut paths = Vec::new();

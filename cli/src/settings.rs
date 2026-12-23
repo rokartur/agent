@@ -513,7 +513,7 @@ fn apply_changes(saved: &mut Value, before: &Value, after: &Value) {
 }
 
 pub fn path(home: &Path) -> PathBuf {
-    home.join(".agents/settings.json")
+    home.join(".agents").join("settings.json")
 }
 
 /// `match` is a permission rule, `Tool` or `Tool(pattern)`; `{call}` in `command` is a file holding the call as JSON.
