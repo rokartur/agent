@@ -396,6 +396,10 @@ export function createTransport(options: TransportOptions = {}) {
       attempt = 0;
       void connect();
     },
+    /** The browser lost its network: the stream would say so only after a silence. */
+    lost() {
+      if (running && connection.state === "online") schedule("This device has no network connection.");
+    },
     me,
     async pair(code: string, label: string): Promise<Me> {
       const result = (await read(await send("/pair", json({ code, label })))) as Me;

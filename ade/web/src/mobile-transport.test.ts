@@ -210,8 +210,16 @@ describe("transport", () => {
     await settle();
     streams[2]?.send("hello", { ...ME, epoch: "epoch-2" });
     expect(transport.connection.state).toBe("online");
+    // The browser lost its network: offline at once, though the stream has not noticed.
+    transport.lost();
+    expect(transport.connection).toMatchObject({ state: "offline", problem: "This device has no network connection." });
+    expect(streams[2]?.closed).toBe(true);
+    transport.wake();
+    await settle();
+    streams[3]?.send("hello", { ...ME, epoch: "epoch-2" });
+    expect(transport.connection.state).toBe("online");
     // Thirty days unused: the pairing is over.
-    streams[2]?.send("bye", { reason: "expired" });
+    streams[3]?.send("bye", { reason: "expired" });
     expect(transport.connection).toEqual({ state: "unpaired", reason: "expired" });
     expect(transport.known).toBeNull();
     transport.stop();

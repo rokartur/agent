@@ -1,7 +1,7 @@
 // The paired device's IPC (MOB-01, MOB-02, MOB-04) and its privacy rules: a session whose server runs with
 // `--no-session` leaves nothing on the device, not in IndexedDB, the queue, a draft or a kept file. Fake data only.
-import { describe, expect, it } from "vitest";
-import { createMobileIpc, privateCommand, routeOf } from "./mobile-ipc";
+import { describe, expect, it, vi } from "vitest";
+import { createMobileIpc, FLUSH_RETRY_MS, privateCommand, routeOf } from "./mobile-ipc";
 import { createOffline, isOfflinePath } from "./mobile-offline";
 import { memoryStore } from "./mobile-store";
 import {
@@ -367,6 +367,205 @@ describe("the paired device's IPC", () => {
     expect(second.calls.filter((call) => call.method === "send_prompt")).toEqual([]);
     expect((await offline.queued(HOST)).map((item) => item.text)).toEqual(["for the first computer"]);
     expect(await offline.queued("host-other")).toEqual([]);
+  });
+
+  /** The computer's list: one session in Active, or where `state` says. */
+  const listing = (state: { section: string; archived?: boolean; version: string }, id = PUBLIC) => ({
+    groups: [
+      {
+        title: "Pinned",
+        kind: { kind: "section", section: "pinned" },
+        rows: [{ id: "top", section: "pinned", status: "idle", version: "0" }],
+      },
+      {
+        title: state.section[0]!.toUpperCase() + state.section.slice(1),
+        kind: { kind: "section", section: state.section },
+        rows: [{ id, title: "Fix it", status: "idle", nested: false, archived: false, ...state }],
+      },
+    ],
+    notices: [],
+  });
+  const shown = async (ipc: ReturnType<typeof setup>["ipc"]) =>
+    ((await ipc.invoke("sidebar", { view: {} })) as ReturnType<typeof listing>).groups.map((group) => [
+      group.title,
+      group.rows.map((row) => row.id),
+    ]);
+
+  it("BAR-33: files offline, shows it at once, and tells the computer what it was made against", async () => {
+    const filed = { id: PUBLIC, section: "active", archived: false, times: {}, after: "after-1" };
+    const { ipc, offline, calls, ...fake } = setup({
+      ...answers,
+      sidebar: () => listing({ section: "active", version: "v1" }),
+      file_sessions: () => [filed],
+      send_prompt: () => "sent",
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    fake.disconnect();
+    const before = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+    expect(before).toMatchObject([{ id: PUBLIC, section: "active", archived: false }]);
+    expect(await shown(ipc)).toEqual([
+      ["Pinned", ["top"]],
+      ["Settled", [PUBLIC]],
+    ]);
+    // Settled, then archived: one entry with both.
+    await ipc.invoke("file_sessions", { ids: [PUBLIC], section: null, archived: true });
+    expect(await offline.filings(HOST)).toMatchObject([
+      { session: PUBLIC, section: "settled", archived: true, seen: "v1" },
+    ]);
+    await ipc.invoke("send_prompt", { id: PUBLIC, text: "later" });
+    fake.reconnect();
+    await ipc.flush();
+    expect(calls.filter((call) => ["file_sessions", "send_prompt"].includes(call.method))).toMatchObject([
+      { args: { ids: [PUBLIC], section: "settled", archived: true, seen: { [PUBLIC]: "v1" } } },
+      { method: "send_prompt" },
+    ]);
+    expect(await offline.filings(HOST)).toEqual([]);
+    // An undo pressed after it went takes the computer's own answer back to it.
+    await ipc.invoke("restore_sessions", { filed: before });
+    expect(calls.at(-1)).toMatchObject({ method: "restore_sessions", args: { filed: [filed] } });
+  });
+
+  it("BAR-33: an undo while offline cancels the waiting change, and nothing is sent", async () => {
+    const { ipc, offline, calls, ...fake } = setup({
+      ...answers,
+      sidebar: () => listing({ section: "pinned", version: "v1" }),
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    fake.disconnect();
+    const unpinned = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "active", archived: false });
+    const settled = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+    await ipc.invoke("restore_sessions", { filed: settled });
+    expect(await offline.filings(HOST)).toMatchObject([{ section: "active", from: { section: "pinned" } }]);
+    await ipc.invoke("restore_sessions", { filed: unpinned });
+    expect(await offline.filings(HOST)).toEqual([]);
+    fake.reconnect();
+    await ipc.flush();
+    expect(calls.some((call) => call.method.includes("file") || call.method === "restore_sessions")).toBe(false);
+  });
+
+  it("BAR-33: a waiting change loses to a newer one of the computer, and its undo says so", async () => {
+    let state = { section: "active", version: "v1" };
+    const { ipc, offline, calls, ...fake } = setup({
+      ...answers,
+      sidebar: () => listing(state),
+      // As ade_core::sidebar::unchanged: a session that changed since is left out of the answer.
+      file_sessions: (args) =>
+        (args.seen as Record<string, string>)[PUBLIC] === state.version ? [{ id: PUBLIC }] : [],
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    fake.disconnect();
+    const before = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+    state = { section: "pinned", version: "v2" };
+    fake.reconnect();
+    await ipc.flush();
+    expect(await offline.filings(HOST)).toEqual([]);
+    expect((await shown(ipc)).at(-1)).toEqual(["Pinned", [PUBLIC]]);
+    await expect(ipc.invoke("restore_sessions", { filed: before })).rejects.toThrow("Nothing was undone");
+    expect(calls.some((call) => call.method === "restore_sessions")).toBe(false);
+  });
+
+  it("BAR-33: a change whose answer was lost is sent again under its key, and an undo made meanwhile holds", async () => {
+    const filed = [{ id: PUBLIC, section: "active", archived: false, times: {}, after: "after-1" }];
+    let lost = true;
+    const { ipc, offline, calls, ...fake } = setup({
+      ...answers,
+      sidebar: () => listing({ section: "active", version: "v1" }),
+      file_sessions: () => {
+        if (lost) throw new TransportError("network", "The answer was lost.");
+        return filed;
+      },
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    const before = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+    const key = calls.find((call) => call.method === "file_sessions")!.args.key;
+    expect(key).toMatch(/^[0-9a-f]{24}$/);
+    expect(await offline.filings(HOST)).toMatchObject([{ section: "settled", seen: "v1", sent: { key } }]);
+    fake.disconnect();
+    // The computer may have settled it: the undo waits too, and the list shows it done.
+    await ipc.invoke("restore_sessions", { filed: before });
+    expect((await shown(ipc)).at(-1)).toEqual(["Active", [PUBLIC]]);
+    expect(await offline.filings(HOST)).toHaveLength(1);
+    lost = false;
+    calls.length = 0;
+    fake.reconnect();
+    await ipc.flush();
+    expect(calls.filter((call) => call.method !== "sessions")).toEqual([
+      {
+        method: "file_sessions",
+        args: { ids: [PUBLIC], section: "settled", archived: false, key, seen: { [PUBLIC]: "v1" } },
+      },
+      { method: "restore_sessions", args: { filed } },
+    ]);
+    expect(await offline.filings(HOST)).toEqual([]);
+
+    // Filed elsewhere instead of undone: the first change is taken back, and the last one is made.
+    lost = true;
+    await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+    fake.disconnect();
+    await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "pinned", archived: false });
+    lost = false;
+    calls.length = 0;
+    fake.reconnect();
+    await ipc.flush();
+    const sent = calls.filter((call) => call.method !== "sessions");
+    expect(sent).toMatchObject([
+      { method: "file_sessions", args: { section: "settled" } },
+      { method: "restore_sessions", args: { filed } },
+      { method: "file_sessions", args: { section: "pinned", seen: { [PUBLIC]: "v1" } } },
+    ]);
+    expect(sent[2]!.args.key).not.toBe(sent[0]!.args.key);
+    expect(await offline.filings(HOST)).toEqual([]);
+  });
+
+  it("BAR-33: a change lost on a connection that still stands is sent again by itself", async () => {
+    vi.useFakeTimers();
+    try {
+      let lost = true;
+      const { ipc, offline, calls } = setup({
+        ...answers,
+        sidebar: () => listing({ section: "active", version: "v1" }),
+        file_sessions: () => {
+          if (lost) throw new TransportError("network", "The answer was lost.");
+          return [];
+        },
+      });
+      await ipc.invoke("sessions");
+      await shown(ipc);
+      await vi.advanceTimersByTimeAsync(0);
+      await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+      await vi.advanceTimersByTimeAsync(FLUSH_RETRY_MS);
+      expect(await offline.filings(HOST)).toHaveLength(1);
+      lost = false;
+      calls.length = 0;
+      await vi.advanceTimersByTimeAsync(FLUSH_RETRY_MS);
+      expect(calls.filter((call) => call.method === "file_sessions")).toHaveLength(1);
+      expect(await offline.filings(HOST)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("BAR-33: a private session's change never waits on the device", async () => {
+    const { ipc, store, ...fake } = setup({
+      ...answers,
+      sidebar: () => listing({ section: "active", version: "v1" }, PRIVATE),
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    fake.disconnect();
+    await expect(
+      ipc.invoke("file_sessions", { ids: [PRIVATE], section: "settled", archived: false }),
+    ).rejects.toMatchObject({ code: "private" });
+    expect(await store.keys("filing/")).toEqual([]);
   });
 
   it("opens only web and mail links on the device", async () => {

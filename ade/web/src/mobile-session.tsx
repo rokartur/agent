@@ -8,11 +8,12 @@ import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Icon } from "./icon";
-import { fileSessions, restoreSessions, sessions, sidebar, type SessionInfo } from "./ipc";
-import { RenameDialog, homeView, rowsOf, STATUS_LABELS, useHomeView } from "./mobile-home";
+import { sessions, sidebar, type SessionInfo } from "./ipc";
+import { useFiling } from "./mobile-filing";
+import { FilingActions, PendingBadge, RenameDialog, homeView, rowsOf, STATUS_LABELS, useHomeView } from "./mobile-home";
 import { isOfflinePath, offlineName, type Queued } from "./mobile-offline";
 import { back, go, useScreen } from "./mobile-routes";
-import { runtime, useIsPrivate, useKnown, useLocalDraft, useOutbox, useStaleAt } from "./mobile-runtime";
+import { runtime, useFilings, useIsPrivate, useKnown, useLocalDraft, useOutbox, useStaleAt } from "./mobile-runtime";
 import { canOperate, offers, PRIVATE_ATTACHMENTS, TERMINAL } from "./mobile-transport";
 import { StaleNote, copyText } from "./mobile-ui";
 import { TabContent } from "./tab-content";
@@ -32,7 +33,6 @@ const DESKTOP_COMMANDS = new Set([
 
 export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
   const screen = useScreen();
-  const client = useQueryClient();
   const { toast } = useToastStack();
   const known = useKnown();
   const host = known?.host.id;
@@ -60,23 +60,12 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
   const secret = useIsPrivate(id);
   const title = info?.title || "New session";
 
+  const file = useFiling();
+  const pending = useFilings(host).some((filing) => filing.session === id);
+  // A list filtered on Home may leave the session out; it keeps its section then.
+  const filable = row ?? { id, title, section: "active" as const, archived: false };
   const archive = async () => {
-    try {
-      const filed = await fileSessions([id], null, true);
-      await client.invalidateQueries({ queryKey: ["sidebar"] });
-      toast({
-        type: "success",
-        title: "Archived",
-        description: title,
-        action: {
-          label: "Undo",
-          onClick: () => void restoreSessions(filed).then(() => client.invalidateQueries({ queryKey: ["sidebar"] })),
-        },
-      });
-      go({ name: "home" });
-    } catch (error) {
-      toast({ type: "error", title: "Could not archive", description: String(error) });
-    }
+    if (await file(filable, { archived: true }, "Archived")) go({ name: "home" });
   };
 
   return (
@@ -94,6 +83,7 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
               {row.project_label} · {STATUS_LABELS[row.status]}
             </span>
           )}
+          {pending && <PendingBadge />}
         </div>
         <button
           type="button"
@@ -187,6 +177,7 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
                 }
                 close={setMenu}
               />
+              {row && <FilingActions row={row} file={file} close={setMenu} />}
               <MenuAction
                 disabled={!canOperate(known, "file_sessions")}
                 icon="archive"

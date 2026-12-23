@@ -52,6 +52,7 @@ const METHODS: Record<string, string> = {
   rename_session: OPERATE,
   file_sessions: OPERATE,
   restore_sessions: OPERATE,
+  drop_session: OPERATE,
   set_unread: OPERATE,
   link_session: OPERATE,
   unlink_session: OPERATE,
@@ -712,6 +713,7 @@ export class FakeHost {
       coordinator: false,
       nested: false,
       children: 0,
+      version: `${session.archived}`,
     };
   }
 
@@ -825,6 +827,9 @@ export class FakeHost {
           const target = this.session(filed.id);
           if (target) target.archived = filed.archived;
         }
+        return null;
+      // Its one project group keeps no order: the move is only recorded.
+      case "drop_session":
         return null;
       case "agents_on_path":
         return [{ name: "Agent", command: ["agent", "acp"] }];
