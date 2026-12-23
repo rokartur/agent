@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use ade_core::projects::Form;
 use ade_core::store::Store;
+use ade_core::workspace::plain_path;
 use serde::Serialize;
 use tauri::State;
 
@@ -145,7 +146,7 @@ fn workspace_json(source: &str) -> Result<serde_json::Value, String> {
 }
 
 fn attached(root: &std::path::Path, folder: &std::path::Path) -> Result<String, String> {
-    let path = folder.canonicalize().map_err(|error| format!("{}: {error}", folder.display()))?;
+    let path = plain_path(folder.canonicalize().map_err(|error| format!("{}: {error}", folder.display()))?);
     if !path.is_dir() || path.parent().is_none() || root.starts_with(&path) || path.join(".git").is_file() {
         return Err(format!("{} is unavailable, an ancestor, a submodule or a linked checkout.", path.display()));
     }
@@ -154,7 +155,7 @@ fn attached(root: &std::path::Path, folder: &std::path::Path) -> Result<String, 
 
 fn inspect_folders(project: &str, previous: Vec<String>, preview: Option<String>, add: Option<Vec<String>>, remove: Option<String>) -> Result<Folders, String> {
     use std::{fs::File, io::Read, path::Path};
-    let root = Path::new(project).canonicalize().map_err(|err| err.to_string())?;
+    let root = plain_path(Path::new(project).canonicalize().map_err(|err| err.to_string())?);
     if !root.is_dir() {
         return Err("Choose an existing project.".into());
     }
@@ -275,6 +276,7 @@ fn workspace_import_requires_a_selection_and_detaching_never_removes_files() {
     assert_eq!(list.proposed.len(), 1);
     assert_eq!(list.skipped.len(), 3);
     let path = list.proposed[0].clone();
+    assert!(!path.starts_with(r"\\?\"), "git and the user read the path as Windows shows it: {path}");
     assert!(read(vec![], None, Some(vec![path.clone(); 129]), None).is_err());
     let saved = read(vec![], None, Some(list.proposed), None).unwrap();
     assert!(read(saved.attached, None, None, Some(path)).unwrap().attached.is_empty());
