@@ -293,6 +293,9 @@ test("the command palette runs a command, and the jump palette opens a session",
   await app.page.keyboard.type("Toggle terminal");
   await app.page.keyboard.press("Enter");
   await expect(bottom).toHaveAttribute("aria-pressed", was === "true" ? "false" : "true");
+  // The terminal takes the focus, and off macOS its shell takes Ctrl+K with it.
+  await expect(app.page.getByRole("textbox", { name: "Terminal input" })).toBeFocused();
+  await app.page.getByRole("textbox", { name: "Message" }).focus();
   // T3 Code gives mod-j to the terminal, so the jumper has no key of its own; the command palette opens it.
   const jump = async () => {
     await app.page.keyboard.press("ControlOrMeta+k");
