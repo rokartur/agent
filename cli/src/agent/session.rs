@@ -590,7 +590,7 @@ impl Session {
         const MIN_PREFIX: usize = 4;
         let free = |id: &str| lock_file(&dir.join(format!("{id}.jsonl"))).is_ok_and(|file| file.try_lock().is_ok() && file.unlock().is_ok());
         let mut named = Session::list(dir);
-        named.retain(|s| to.len() >= MIN_PREFIX && s.id.starts_with(to) || s.name.as_deref() == Some(to));
+        named.retain(|s| s.id == to || to.len() >= MIN_PREFIX && s.id.starts_with(to) || s.name.as_deref() == Some(to));
         if named.iter().any(|s| s.id == to) {
             named.retain(|s| s.id == to);
         }

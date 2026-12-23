@@ -341,6 +341,9 @@ mod tests {
             assert!(answer.starts_with(&format!("{to} matches 2 saved sessions")) && answer.contains(&format!("- session {id}0 ")), "{answer}");
         }
         assert_eq!(not_running(&home, &id).as_ref(), Some(&expected), "the whole id names one");
+        // An imported session's id can be shorter than any prefix.
+        std::fs::copy(dir.join(format!("{id}.jsonl")), dir.join("s1.jsonl")).unwrap();
+        assert!(not_running(&home, "s1").unwrap().starts_with("Session s1 "));
         std::fs::remove_dir_all(&home).unwrap();
     }
 
