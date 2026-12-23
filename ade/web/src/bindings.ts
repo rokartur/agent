@@ -4894,8 +4894,21 @@ export type SessionLimits_Serialize = {
 	suggestion: Suggestion,
 };
 
-export type SessionModel = {
+export type SessionModel = SessionModel_Serialize | SessionModel_Deserialize;
+
+export type SessionModel_Deserialize = {
 	id: string,
+	/**  Empty from an older agent. */
+	provider?: string,
+	levels: string[],
+	current: string,
+	pinned: boolean,
+};
+
+export type SessionModel_Serialize = {
+	id: string,
+	/**  Empty from an older agent. */
+	provider: string,
 	levels: string[],
 	current: string,
 	pinned: boolean,
@@ -4925,7 +4938,7 @@ export type SessionReply = SessionReply_Serialize | SessionReply_Deserialize;
 export type SessionReply_Deserialize = {
 	text?: string,
 	choices?: SessionChoice_Deserialize[],
-	model_options?: SessionModel[] | null,
+	model_options?: SessionModel_Deserialize[] | null,
 	copy?: string | null,
 	draft?: string | null,
 	started?: boolean,
@@ -4944,12 +4957,13 @@ export type SessionReply_Deserialize = {
 	maxMode?: string | null,
 	detached?: boolean | null,
 	branches?: string[] | null,
+	saved_sessions?: SavedSession[] | null,
 };
 
 export type SessionReply_Serialize = {
 	text: string,
 	choices: SessionChoice_Serialize[],
-	model_options?: SessionModel[],
+	model_options?: SessionModel_Serialize[],
 	copy: string | null,
 	draft: string | null,
 	started: boolean,
@@ -4957,7 +4971,6 @@ export type SessionReply_Serialize = {
 	panel: PluginPanel | null,
 	document: MemoryDocument | null,
 	git?: SessionGit_Serialize,
-	saved_sessions?: SavedSession[] | null,
 	workflows?: SessionWorkflow_Serialize[],
 	tasks?: SessionTask[],
 	session: string | null,
@@ -4971,6 +4984,7 @@ export type SessionReply_Serialize = {
 	maxMode?: string,
 	detached?: boolean,
 	branches?: string[],
+	saved_sessions?: SavedSession[],
 };
 
 export type SessionTask = {
@@ -4984,7 +4998,6 @@ export type SessionWorkflow = SessionWorkflow_Serialize | SessionWorkflow_Deseri
 
 export type SessionWorkflowPhase = SessionWorkflowPhase_Serialize | SessionWorkflowPhase_Deserialize;
 
-	saved_sessions?: SavedSession[],
 export type SessionWorkflowPhase_Deserialize = {
 	title: string,
 	summary: string,

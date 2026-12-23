@@ -1900,6 +1900,9 @@ pub struct SessionTask {
 #[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
 pub struct SessionModel {
     id: String,
+    /// Empty from an older agent.
+    #[serde(default)]
+    provider: String,
     levels: Vec<String>,
     current: String,
     pinned: bool,
@@ -1942,9 +1945,6 @@ pub struct SessionReply {
     pub detached: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branches: Option<Vec<String>>,
-}
-
-impl SessionReply {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_sessions: Option<Vec<SavedSession>>,
 }
@@ -1956,6 +1956,9 @@ pub struct SavedSession {
     branch: String,
     /// The newest messages as role and first line, only in a preview.
     messages: Vec<(String, String)>,
+}
+
+impl SessionReply {
     fn redacted(mut self) -> Self {
         use ade_core::log::redact;
         self.text = redact(&self.text);
@@ -1965,11 +1968,11 @@ pub struct SavedSession {
         if let Some(git) = self.git.as_mut() {
             git.redact();
         }
-        if let Some(runs) = self.workflows.as_mut() {
-            runs.iter_mut().for_each(SessionWorkflow::redact);
-        }
         for saved in self.saved_sessions.iter_mut().flatten() {
             saved.messages.iter_mut().for_each(|(_, text)| *text = redact(text));
+        }
+        if let Some(runs) = self.workflows.as_mut() {
+            runs.iter_mut().for_each(SessionWorkflow::redact);
         }
         if let Some(tasks) = self.tasks.as_mut() {
             tasks.retain_mut(|task| {

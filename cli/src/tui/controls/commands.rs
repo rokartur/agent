@@ -358,7 +358,7 @@ impl App {
                 .filter(|model| usable(model))
                 .map(|model| {
                     let efforts = Efforts::new(Some(model), &self.settings.thinking);
-                    json!({"id":model.id,"levels":efforts.levels,"current":efforts.current,"pinned":self.settings.pinned_models.contains(&model_key(model))})
+                    json!({"id":model.id,"provider":model.provider,"levels":efforts.levels,"current":efforts.current,"pinned":self.settings.pinned_models.contains(&model_key(model))})
                 })
                 .collect::<Vec<_>>();
             reply["model_options"] = json!(options);
