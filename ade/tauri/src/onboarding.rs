@@ -390,7 +390,7 @@ pub(crate) fn open_url(url: &str) -> Result<(), String> {
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&file).map_err(|error| error.to_string())?;
         return writeln!(file, "{url}").map_err(|error| error.to_string());
     }
-    open::that_detached(url).map_err(|error| error.to_string())
+    crate::outside::open(url).map_err(|error| error.to_string())
 }
 
 /// The star prompt's check, its Star and its Dismiss. A star found, a star made and the page opened all close the

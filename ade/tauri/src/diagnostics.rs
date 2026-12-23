@@ -503,7 +503,7 @@ pub async fn diagnostics_logs(diagnostics: State<'_, Diagnostics>, lines: Option
 #[tauri::command]
 pub fn diagnostics_open_logs(diagnostics: State<'_, Diagnostics>) -> Result<(), String> {
     let folder = &diagnostics.0.env.root;
-    open::that_detached(folder).map_err(|error| format!("Could not open {}: {error}. Open it in your file manager instead.", folder.display()))
+    crate::outside::open(folder).map_err(|error| format!("Could not open {}: {error}. Open it in your file manager instead.", folder.display()))
 }
 
 #[tauri::command]

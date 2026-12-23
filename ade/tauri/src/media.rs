@@ -523,9 +523,9 @@ fn open(tools: &Tools, what: &OsStr, reveal: bool) -> Result<(), String> {
         // `open` on the folder would launch it when the folder is an app bundle: the Finder selects the file instead.
         Command::new("open").arg("-R").arg(what).status().map(drop)
     } else if reveal {
-        open::that_detached(Path::new(what).parent().unwrap_or(Path::new(what)))
+        crate::outside::open(Path::new(what).parent().unwrap_or(Path::new(what)))
     } else {
-        open::that_detached(what)
+        crate::outside::open(what)
     };
     opened.map_err(|error| error.to_string())
 }

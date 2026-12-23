@@ -33,6 +33,7 @@ mod mobile_terminal;
 mod notice;
 mod onboarding;
 mod os;
+mod outside;
 mod pasted_keys;
 #[cfg(test)]
 mod permissions;

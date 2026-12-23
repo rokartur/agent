@@ -320,6 +320,7 @@ fn run(launch: &editors::Launch) -> Result<(), String> {
         use std::os::unix::process::CommandExt;
         // The editor outlives a closed window; its own group keeps our signals away from it.
         command.process_group(0);
+        ade_core::prepare_spawn();
     }
     let shown = launch.command.display().to_string();
     if launch.wait {
@@ -364,7 +365,7 @@ pub async fn open_in_editor(app: tauri::AppHandle, store: State<'_, Mutex<Store>
             if editors::Env::current().fake.is_some() {
                 return run(&editors::Launch { command: program, args: vec![url], raw: false, wait: true });
             }
-            open::that(url).map_err(|_| "spawn-failed: Could not open a remote editor link. Check the editor's SSH integration.".to_string())
+            crate::outside::open(url).map_err(|_| "spawn-failed: Could not open a remote editor link. Check the editor's SSH integration.".to_string())
         })
         .await
         .map_err(|error| error.to_string())?;

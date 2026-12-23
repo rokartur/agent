@@ -3,8 +3,8 @@
 // the top while its reply streams, the last turn's error, and what the window does with a reply: Cite, Reply, Retry
 // and Open diff. Fork, side chat and the settings have their unit tests.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { memoryClipboard } from "./desktop-fixtures";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
@@ -174,6 +174,26 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   await expect.poll(tools.opened).toEqual(["https://example.com/docs"]);
   await app.quit();
   removeFakeTools();
+});
+
+test("the browser that shows a link keeps no socket or file of Agent's (CHAT-49)", async ({ launch }) => {
+  test.skip(process.platform !== "linux", "macOS and Windows start the browser through a system service");
+  const home = newHome();
+  const bin = join(home, "bin");
+  const inherited = join(home, "inherited");
+  mkdirSync(bin);
+  // Stands in for a browser that was not running yet: it is Agent's child, and stays open after Agent quits.
+  writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nls -l /proc/$$/fd > '${inherited}'\necho end >> '${inherited}'\n`, {
+    mode: 0o755,
+  });
+  seedIndex(home, [session(home, "t", 1)]);
+  const text = "Read [docs](https://example.com/docs).";
+  seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
+  const app = await launch(home, { PATH: [bin, process.env.PATH].join(delimiter) });
+  await app.page.getByTestId("chat").getByRole("link", { name: "docs" }).click();
+  await expect.poll(() => (existsSync(inherited) ? readFileSync(inherited, "utf8") : "")).toMatch(/end\n$/);
+  expect(readFileSync(inherited, "utf8")).not.toMatch(/socket:|cef-profile|ade-remote-debugging/);
+  await app.quit();
 });
 
 test("a send_to_user message is the agent's words, and stays after a reopen (CHAT-77)", async ({ launch }) => {

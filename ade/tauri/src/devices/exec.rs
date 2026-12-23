@@ -274,7 +274,10 @@ impl Exec {
                 let err = out.try_clone().map_err(|error| error.to_string())?;
                 command.stdin(Stdio::null()).stdout(out).stderr(err);
                 #[cfg(unix)]
-                std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                {
+                    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+                    ade_core::prepare_spawn();
+                }
                 let child = command.spawn().map_err(|error| format!("Cannot start {program}: {error}"))?;
                 // Reaped by a thread of its own, so it never lingers as a zombie of the app.
                 std::thread::spawn(move || {

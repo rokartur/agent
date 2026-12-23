@@ -1375,6 +1375,8 @@ pub fn openers(path: &Path, applications: &[PathBuf]) -> Vec<(String, Vec<String
 /// Runs `command`, an opener's, and waits for it: `open` and `xdg-open` hand the app over and exit.
 pub fn launch(command: &[String]) -> Result<(), String> {
     let (program, args) = command.split_first().expect("an opener has a program");
+    #[cfg(unix)]
+    crate::prepare_spawn();
     let status = Command::new(program).args(args).status().map_err(|error| format!("Cannot run {program}: {error}"))?;
     if status.success() { Ok(()) } else { Err(format!("{} failed: {status}", command.join(" "))) }
 }

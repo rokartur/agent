@@ -88,7 +88,7 @@ pub async fn secret_provider(app: AppHandle, request: Value) -> Result<Value, St
             tauri::async_runtime::spawn_blocking(move || onepassword::read(std::process::Command::new("op"), &reference).map(|_| Value::Null)).await.map_err(|_| "Could not check the reference.")?
         }
         "unlock" if mode == Mode::Desktop => {
-            open::that_detached("onepassword://").map_err(|_| "Open the 1Password app and unlock it.")?;
+            crate::outside::open("onepassword://").map_err(|_| "Open the 1Password app and unlock it.")?;
             Ok(Value::Null)
         }
         _ => Err("Choose a 1Password connection in Settings → Secrets.".into()),

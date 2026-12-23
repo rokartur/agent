@@ -334,7 +334,7 @@ fn view(home: &Path, settings: &Value) -> ProviderRouting {
 pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
     if let Some(RoutingEdit::OpenCustomProviders) = change {
         let path = custom::editable_path(home)?;
-        open::that_detached(path).map_err(|e| format!("Cannot open the CLI settings file: {e}"))?;
+        crate::outside::open(path).map_err(|e| format!("Cannot open the CLI settings file: {e}"))?;
     } else if let Some(change) = change {
         update_settings(home, move |settings| {
             match change {
