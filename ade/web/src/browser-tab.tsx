@@ -346,6 +346,7 @@ export function BrowserTab({
     // The profile asked for, or this device's default when none is or the one asked for is gone.
     const inProfile = (profile !== undefined && findProfile(start, profile)?.id) || start.defaultProfileId;
     const beside = sessionRef.current ?? null;
+    if (fresh) setViewProfile(inProfile);
     enqueue(async () => {
       try {
         // A new view is silent before its page can play; an open one is made to agree with the panel again.
@@ -366,7 +367,6 @@ export function BrowserTab({
             : { remember, muted: quiet, session: beside },
         );
         sound.current = quiet;
-        if (fresh) setViewProfile(inProfile);
         setOpened(true);
       } finally {
         setArriving(false);
@@ -869,11 +869,13 @@ export function BrowserTab({
     opened && shownDevice && area && !replacesPage(problem)
       ? deviceViewportLayout(area, shownDevice, currentZoom)
       : null;
+  // The entries are the same while a page opens and once it is there: one that came in between would move the others
+  // under the pointer, and a click on Start page would clear the history.
   const more = browserMenuEntries({
     opened,
-    devTools: state?.devTools ?? false,
+    devTools: state?.devTools ?? true,
     deviceToolbar: device !== null,
-    profile: opened ? findProfile(preferences, viewProfile)?.name : undefined,
+    profile: opened || arriving ? findProfile(preferences, viewProfile)?.name : undefined,
     agent: !!agent,
     mac: isMac(),
   });
