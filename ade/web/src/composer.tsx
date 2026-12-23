@@ -84,11 +84,11 @@ import { NO_SLOT, placeSlot, settleFocus, type QuestionSlot } from "./composer-q
 import { registerRestart } from "./session-restart";
 import { dispatchQueue, nextQueueId, queueOf, useQueue } from "./composer-queue-store";
 import {
-  afterRefusal,
   followUp,
   isLostAttachment,
   primaryAction,
   requiresModifier,
+  sendFollowUp,
   sendShortcutOf,
   type FollowUp,
   type SendShortcut,
@@ -1170,16 +1170,11 @@ export function Composer({
     });
     if (plan.where === "server") {
       const action = followUpOverride ? plan.action : intent === "alternate" ? "alternate_follow_up" : "follow_up";
-      try {
-        await sessionAction(id, action, message);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        const next = afterRefusal(reason, action);
-        if (!next) throw error;
-        if (next === "window") enqueue(message, attached);
-        else await sessionAction(id, "queue", message);
-      }
-      if (after) latest.current.onSendIntent?.(after);
+      await sendFollowUp(action, {
+        server: (action) => sessionAction(id, action, message),
+        wait: () => enqueue(message, attached),
+        taken: () => after && latest.current.onSendIntent?.(after),
+      });
       return;
     }
     enqueue(message, attached);

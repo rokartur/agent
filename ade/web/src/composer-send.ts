@@ -135,6 +135,29 @@ export function afterRefusal(
   return steers && reason === "A message is already waiting. Queue this one to keep them in order." ? "server" : null;
 }
 
+/**
+ * Sends a follow-up to the session's server. One that the server takes calls `taken`, which opens the next session if
+ * the key asked for that. One that waits in the window's queue calls `wait` alone: this window still has to send it.
+ */
+export async function sendFollowUp(
+  action: FollowUp | "follow_up" | "alternate_follow_up",
+  to: {
+    server: (action: FollowUp | "follow_up" | "alternate_follow_up") => Promise<unknown>;
+    wait: () => void;
+    taken: () => void;
+  },
+) {
+  try {
+    await to.server(action);
+  } catch (error) {
+    const next = afterRefusal(error instanceof Error ? error.message : String(error), action);
+    if (!next) throw error;
+    if (next === "window") return to.wait();
+    await to.server("queue");
+  }
+  to.taken();
+}
+
 export type PrimaryKind = "unavailable" | "retry" | "update" | "stop" | "resume" | "run" | "steer" | "queue" | "send";
 
 /**
