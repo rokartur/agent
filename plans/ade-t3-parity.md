@@ -66,7 +66,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Komendy kompozytora (`/`) | 93 | 32 | 61 | 0 | 0 | 0 |
 | Dynamiczne wejścia kompozytora | 15 | 4 | 11 | 0 | 0 | 0 |
 | Klawisze | 43 | 13 | 30 | 0 | 0 | 0 |
-| Klawisze w panelach | 34 | 8 | 26 | 0 | 0 | 0 |
+| Klawisze w panelach | 36 | 10 | 26 | 0 | 0 | 0 |
 | Mysz | 4 | 1 | 3 | 0 | 0 | 0 |
 | Polecenia `agent <command>` | 16 | 1 | 15 | 0 | 0 | 0 |
 | Flagi i tryby nieinteraktywne | 17 | 1 | 16 | 0 | 0 | 0 |
@@ -108,7 +108,7 @@ Blok odnawia `parity.py --summary`; kontrola zgłasza błąd, gdy jest nieaktual
 | Wyłączone ze względu na T3 Connect | 13 | 0 | 0 | 13 | 0 | 0 |
 | Geometria okna (zarezerwowane WIN-101..WIN-106) | 10 | 0 | 10 | 0 | 0 | 0 |
 | Sesja w oknie (zarezerwowane SES-14..SES-23, GIT-02..GIT-04, PRV-12, PRV-13) | 26 | 0 | 26 | 0 | 0 | 0 |
-| razem | 1009 | 130 | 853 | 13 | 3 | 10 |
+| razem | 1011 | 132 | 853 | 13 | 3 | 10 |
 <!-- /parity:summary -->
 
 ## Otwarte różnice
@@ -140,7 +140,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `cli` | podkomendy `agent <command>` i ich argumenty | 58 |
 | `flag` | flagi `agent [flags]` | 35 |
 | `tool` | narzędzia modelu | 47 |
-| `toolparam` | parametry narzędzi (zagnieżdżone, z wartościami enum) | 240 |
+| `toolparam` | parametry narzędzi (zagnieżdżone, z wartościami enum) | 239 |
 | `setting` | ustawienia settings.json (zagnieżdżone, z wartościami enum) | 265 |
 | `setting-project` | klucze, które może ustawić zaufany projekt (PROJECT_KEYS) | 17 |
 | `settings-row` | wiersze panelu /settings (enum Setting) | 57 |
@@ -149,7 +149,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `item` | rodzaje wpisów transkryptu (enum Item) | 12 |
 | `hotkey` | skróty z /hotkeys (HOTKEYS) | 46 |
 | `key` | klawisze obsługiwane w kodzie edytora i TUI (input.rs, editor.rs) | 80 |
-| `panelkey` | klawisze obsługiwane w panelach i pozostałych plikach TUI | 384 |
+| `panelkey` | klawisze obsługiwane w panelach i pozostałych plikach TUI | 401 |
 | `mouse` | zdarzenia myszy obsługiwane w TUI | 20 |
 | `event` | zdarzenia agenta (enum Event) | 22 |
 | `headless` | zdarzenia JSONL `--headless` | 21 |
@@ -176,7 +176,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `harness` | API skryptów Workflow i Code | 19 |
 | `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 110 |
 | `doc` | sekcje dokumentacji CLI | 135 |
-| razem | wszystkie klucze | 2281 |
+| razem | wszystkie klucze | 2297 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -401,7 +401,7 @@ Klucze `panelkey:<plik>.<obsługa> <klawisz>` pochodzą z funkcji, które obsłu
 | PKEY-24 | CLI: `panelkey:git_sidebar.git_sidebar_key {Down,End,Enter,Esc,Home,Left,PageDown,PageUp,Q,Right,Up}`, `panelkey:git_sidebar.pick_git_row {Enter,Left,Right}`, `panelkey:git_sidebar.git_sidebar_mouse {Enter}` | Kolumna `/git`: ↑ ↓ Home End po plikach, Enter otwiera diff (kliknięcie też), ← → zwijają repozytorium lub worktree, PageUp/PageDown przewijają diff, Esc zamyka diff, potem kolumnę, Q zamyka kolumnę. | Panel Git | zweryfikowane | `plans/ade-t3-evidence/pkey-session559.md` |
 | PKEY-25 | CLI: `panelkey:workflow_panels.workflow_key {Down,Enter,Esc,Left,P,Right,S,Tab,Up,X}` | `/workflows`: Enter lub → wchodzi w przebieg, fazę i agenta, Esc lub ← wraca, X zatrzymuje przebieg albo agenta, P wstrzymuje/wznawia, S zapisuje przebieg jako komendę (Tab przełącza osobistą/projektu, Enter zapisuje). | Panel workflow | zweryfikowane | `plans/ade-t3-evidence/pkey-session559.md` |
 | PKEY-26 | CLI: `panelkey:client.confirm {Ctrl+C,Esc,N,Y}`, `panelkey:client.ctrl_c_within {Ctrl+C}`, `panelkey:client.typed_char {Enter,Tab}` | Terminal przed połączeniem: pytanie y/n (np. „… is not on <komputer>. Copy it there with rsync? y/n”; Esc i Ctrl+C = nie), Ctrl+C przerywa ponowne łączenie („Ctrl+C leaves; the session keeps running there.”). Seria wpisanych znaków z Enter (wklejenie bez bracketed paste: VS Code, konsola Windows, upuszczona ścieżka obrazu) staje się jednym wklejeniem. | Łączenie z sesją, wklejanie | zweryfikowane | `plans/ade-t3-evidence/pkey-session559.md` |
-| PKEY-27 | CLI: `panelkey:ask.AskPanel.review_key {Enter,Esc,Left}` | Po ostatnim z kilku pytań formularz pokazuje podsumowanie: Enter wysyła, ← wraca, Esc zamyka. | Sesja, formularz pytania | do sprawdzenia | do uzupełnienia |
+| PKEY-27 | CLI: `panelkey:ask.AskPanel.review_key {1,2,Down,Enter,Left,Shift+Tab,Up}` | Po ostatnim z kilku pytań formularz pokazuje podsumowanie: 1 albo Enter na pierwszej pozycji wysyła odpowiedzi, 2 albo Enter na drugiej odrzuca pytania, ↑ ↓ wybierają, ← i Shift+Tab wracają do pytania. | Sesja, formularz pytania | do sprawdzenia | do uzupełnienia |
 | PKEY-28 | CLI: `panelkey:keybindings.KeyStroke.format {Backspace,Delete,Down,End,Enter,Esc,Home,Left,PageDown,PageUp,Right,Shift+Tab,Space,Tab,Up}`, `panelkey:keybindings.parse_stroke {Backspace,Delete,Down,End,Esc,Home,Left,PageDown,PageUp,Right,Shift+Enter,Shift+Tab,Space,Tab,Up}`, `panelkey:keybindings.windows_terminal_warning Ctrl+Shift+{C,T,V,W}` | Nazwy klawiszy w `keybindings.json` czytane i zapisywane w tej samej postaci. | Tylko terminal | do sprawdzenia | do uzupełnienia |
 | PKEY-29 | CLI: `panelkey:memory.memory_key {Ctrl+E,Ctrl+G}` | W `/memory` Ctrl+E i Ctrl+G otwierają plik w edytorze. | Ustawienia → Instrukcje | do sprawdzenia | do uzupełnienia |
 | PKEY-30 | CLI: `panel:ImagePreview`, `panelkey:panels.panel_key {Enter,O,Q}`, `mouse:input.mouse Moved`, `env:{AGENT_IMAGE_THUMBNAILS,STY}` | Miniatura wklejonego obrazu i jego podgląd. Brzegowe: `AGENT_IMAGE_THUMBNAILS=0`, tmux i screen zostawiają sam tekst. | Kompozytor, załączniki | do sprawdzenia | do uzupełnienia |
@@ -409,6 +409,8 @@ Klucze `panelkey:<plik>.<obsługa> <klawisz>` pochodzą z funkcji, które obsłu
 | PKEY-32 | CLI: `panelkey:session_panels.ResumePanel.key {Ctrl+A,Ctrl+B,Ctrl+D,Ctrl+Enter,Ctrl+P,Ctrl+R,Esc,Space}` | `/resume`: podgląd, zmiana nazwy, usuwanie, filtr gałęzi i wszystkich projektów. | Pasek boczny, sesje | do sprawdzenia | do uzupełnienia |
 | PKEY-33 | CLI: `panelkey:settings_panels.models_key Shift+Tab` | Shift+Tab w wyborze modelu przechodzi po kartach dostawców. | Kompozytor, wybór modelu | do sprawdzenia | do uzupełnienia |
 | PKEY-34 | CLI: `panelkey:console/decoder.Decoder.control {Delete,Down,End,F(end as u8 - b'O'),F(number - 10),F(number - 11),F(number - 12),Home,Insert,Left,PageDown,PageUp,Right,Shift+Shift+Tab,Up}`, `panelkey:console/decoder.Decoder.flush Esc`, `panelkey:console/decoder.Decoder.native {Delete,Down,End,Enter,Esc,F((key.vk - 0x6f),Home,Insert,Left,PageDown,PageUp,Right,Shift+Backspace,Shift+Tab,Tab,Up}`, `panelkey:console/decoder.Decoder.terminal Esc`, `panelkey:console/decoder.Decoder.text {Backspace,Ctrl+A,Ctrl+Space,Enter,Tab}` | Konsola Windows: klawisze zapisane jako sekwencje terminala i jako natywne zdarzenia dają te same naciśnięcia co na macOS i Linuksie. Brzegowe: samotny Esc, po którym nic nie przychodzi, to klawisz Esc. | Terminal (Windows) | do sprawdzenia | do uzupełnienia |
+| PKEY-35 | CLI: `panelkey:ask.AskPanel.key {1..5,Alt+Shift+Enter,Ctrl+Down,Ctrl+J,Ctrl+N,Ctrl+P,Shift+Tab,Tab}`, `panelkey:panels.ask_key Ctrl+Alt+G` | Formularz pytań: cyfra 1–5 wybiera opcję wprost, Tab i Shift+Tab zmieniają pytanie, Ctrl+N i Ctrl+P działają jak strzałki, Shift+Enter, Alt+Enter i Ctrl+J łamią wiersz własnej odpowiedzi, a Ctrl+G otwiera ją w edytorze. Brzegowe: pisanie na opcji przechodzi do własnej odpowiedzi; Esc odrzuca pytania i kończy turę. | Sesja, formularz pytania | do sprawdzenia | do uzupełnienia |
+| PKEY-36 | CLI: `panelkey:panels.panel_key {PageDown,PageUp}`, `panelkey:panels.ask_key {Enter,Space}` | Prośba o zgodę i pytanie wyższe niż ekran przewijają się PageUp, PageDown i kółkiem, a odpowiedzi zostają widoczne. Brzegowe: gdy zaznaczona opcja pytania jest poza ekranem, Enter i spacja najpierw ją pokazują, zamiast wybrać. | Sesja, karta zgody i formularz pytania | do sprawdzenia | do uzupełnienia |
 
 ## Mysz
 
@@ -552,7 +554,7 @@ Każde narzędzie ma kartę w transkrypcie (nazwa, podgląd wejścia, wynik zwij
 | TOOL-17 | CLI: `tool:{CronCreate,CronDelete,CronList}`, `toolparam:CronCreate.{cron,prompt,recurring}`, `toolparam:CronDelete.id`; T3 Code: `docs/user/project-settings.md`; ADE: `ade/src/ui/schedules.rs`; alias: `T3-104`, `ADE-057`; ADE: `ade/web/src/automations-tasks.tsx`, `ade/web/e2e/serve-tasks.e2e.ts` | CronCreate planuje prompt na 5-polowym wyrażeniu cron w czasie lokalnym (jednorazowo albo cyklicznie); w terminie prompt przychodzi jako wiadomość albo zaczyna turę, gdy sesja stoi; CronList wypisuje zadania, CronDelete je usuwa. Brzegowe: zadania żyją do końca procesu sesji; wyrażenie bez 5 pól → „cron needs 5 fields (minute hour day-of-month month day-of-week), got …”. Okno: zadania z `CronCreate` i strony harmonogramów to ten sam magazyn. | Ustawienia → Zaplanowane zadania; Dziennik aktywności | zweryfikowane | `plans/ade-t3-evidence/session-cron559.md` |
 | TOOL-18 | CLI: `tool:ScheduleWakeup`, `toolparam:ScheduleWakeup.{delay_seconds,prompt}`; ADE: `Event.Woke`; T3 Code: `mcp/toolkits/pullRequests/tools.ts` (`link_pull_request`, `link_pull_requests`, `unlink_pull_request`, `unlink_pull_requests`, `list_thread_pull_requests`, `watch_pull_request`, `unwatch_pull_request`, `write_pull_request_guides`, `read_pull_request_guide`, `pull_request_read`, `pull_request_list`, `pull_request_create`, `pull_request_update`, `pull_request_respond`, `pull_request_review`, `pull_request_merge`, `ci_logs`, `ci_rerun`); alias: `ADE-056`, `T3-130` | ScheduleWakeup kończy turę i po `delay_seconds` dostarcza `prompt` jako wiadomość (zamiast blokującego czekania); CronDelete go anuluje. Okno: ScheduleWakeup i Wake budzą sesję raz. Okno (T3 Code): obserwacja PR budzi sesję raz na zdarzenie. | Dziennik aktywności, zaplanowane wybudzenia | zweryfikowane | `plans/ade-t3-evidence/wake-skills559.md` |
 | TOOL-19 | CLI: `tool:Page`, `toolparam:Page.{title,html,mocks,wait}`, `toolparam:Page.mocks[].{name,difference,width,html}`, `doc:docs/features.md@it-shows-pages` | Page otwiera stronę HTML w przeglądarce użytkownika (raport, wykres `data-chart`, formularz, porównanie makiet), zapisaną z sesją i serwowaną tylko użytkownikowi; `wait` czeka na odpowiedź formularza lub wybór makiety. Brzegowe: strona nie ładuje nic z sieci; obrazy tylko jako data URL. | Przeglądarka wbudowana / odpowiedzi wizualne | zweryfikowane | `plans/ade-t3-evidence/tools-read559.md` |
-| TOOL-20 | CLI: `tool:AskUserQuestion`, `toolparam:AskUserQuestion.questions`, `toolparam:AskUserQuestion.questions[].{question,header,options,multiSelect}`, `toolparam:AskUserQuestion.questions[].options[].{label,description,preview}`, `panel:Ask`, `event:Ask` | AskUserQuestion pokazuje formularz pytań z opcjami (opis, podgląd, wielokrotny wybór) i zawsze z „Other” na własny tekst; tura czeka na odpowiedź. Brzegowe: odpowiedź z okna lub terminala rozstrzyga raz (SES-01); w `-p` i `--headless` pytanie nie może się pojawić. | Sesja, formularz pytania | zweryfikowane | `plans/ade-t3-evidence/tools-questions559.md` |
+| TOOL-20 | CLI: `tool:AskUserQuestion`, `toolparam:AskUserQuestion.questions`, `toolparam:AskUserQuestion.questions[].{question,header,options,multiSelect}`, `toolparam:AskUserQuestion.questions[].options[].{label,description}`, `panel:Ask`, `event:Ask` | AskUserQuestion pokazuje formularz pytań z opcjami (opis, wielokrotny wybór) i zawsze z „Other” na własny tekst; tura czeka na odpowiedź. Brzegowe: odpowiedź z okna lub terminala rozstrzyga raz (SES-01); w `-p` i `--headless` pytanie nie może się pojawić. | Sesja, formularz pytania | zweryfikowane | `plans/ade-t3-evidence/tools-questions559.md` |
 | TOOL-21 | CLI: `tool:Skill`, `toolparam:Skill.{skill,args}` | Skill wczytuje instrukcje umiejętności z listy do tury (umiejętności wtyczek jako `plugin:skill`, zakresowe z prefiksem katalogu) albo uruchamia ją w subagencie. Brzegowe: nazwa spoza listy → błąd; komenda wbudowana nie jest umiejętnością. | Sesja, karta umiejętności | zweryfikowane | `plans/ade-t3-evidence/wake-skills559.md` |
 | TOOL-22 | CLI: `tool:EnterWorktree`, `toolparam:EnterWorktree.{name,path}`; ADE: `TauriCmd.worktree_job_start`; alias: `ADE-061` | EnterWorktree (tylko na wyraźną prośbę) tworzy worktree w `.agents/worktrees/` na gałęzi `worktree-<nazwa>` od `origin/<domyślna>` (bez origin od HEAD) i przenosi sesję; `path` wchodzi do istniejącego. Brzegowe: poza repozytorium git → błąd; tworzenie, gdy sesja już jest w worktree → odmowa. Okno: worktree tworzony w tle z kartą postępu. | Panel Git i worktree | zweryfikowane | `plans/ade-t3-evidence/tools-worktrees559.md` |
 | TOOL-23 | CLI: `tool:ExitWorktree`, `toolparam:ExitWorktree.{action,discard_changes}`, `toolparam:ExitWorktree.action={keep,remove}`; ADE: `TauriCmd.worktree_remove`; alias: `ADE-063` | ExitWorktree wraca do katalogu sprzed EnterWorktree: `keep` zostawia worktree i gałąź, `remove` je usuwa. Brzegowe: niezatwierdzone pliki lub commity → odmowa usunięcia bez `discard_changes: true`; poza sesją EnterWorktree → no-op z komunikatem. Okno: usunięcie worktree zamyka jego agenta. | Panel Git i worktree | zweryfikowane | `plans/ade-t3-evidence/tools-worktrees559.md` |

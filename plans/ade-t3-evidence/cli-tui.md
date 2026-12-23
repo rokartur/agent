@@ -1,9 +1,9 @@
 # Dowód: /help i /hotkeys w prawdziwym TUI na testowym HOME
 
-- Data: 2026-12-23 11:29 UTC
-- Program: `/Volumes/Kingston/offload.noindex/developer/agent/.agents/worktrees/ade-int/cli/target/debug/agent` (sha256 `d171856a8a4dcdb2…`)
-- Rewizja niedostępna w kopii bez metadanych Git.
-- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-0305799j/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-23 11:46 UTC
+- Program: `cli/target/debug/agent` (sha256 `d02fdb9455dfae27…`)
+- Rewizja: `72c89799969221c23a00b665124b7838ed5c7384`
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-ko9yb768/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Terminal: tmux 200×150, `TERM=xterm-256color`, macOS (etykiety skrótów w wariancie macOS)
 - Kroki: start `agent` → `/help` → `/clear` → `/hotkeys` → `/quit`
 - Procesy z tym HOME po `/quit`: 0
@@ -159,7 +159,7 @@
     Down                        walk shells, agents, sessions and workflows below the prompt (empty editor)
     Cmd+Shift+B                 switch branch or move session to another worktree
   Panels
-    /effort                     Left/Right adjust · s session only · Tab toggle Ultracode
+    /effort                     Left/Right adjust · Enter set default · s session only · Tab toggle Ultracode
     /model                      Tab pin · Left/Right adjust effort
     /config                     Up/Down across tabs, search and settings · Left/Right tabs
     /git                        Enter open diff · Left/Right fold checkout · q close sidebar
@@ -184,10 +184,10 @@
 .agents/modes
 .agents/modes/ponytail.md
 .agents/peers
-.agents/peers/75328.json
-.agents/peers/75328.sock
+.agents/peers/78064.json
+.agents/peers/78064.sock
 .agents/serve
 .agents/sessions
-.agents/sessions/c277be30.jsonl
-.agents/sessions/fa721108.jsonl
+.agents/sessions/7cb08f0a.jsonl
+.agents/sessions/b55423dd.jsonl
 ```
