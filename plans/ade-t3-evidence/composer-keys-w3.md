@@ -10,7 +10,8 @@ Wspólne dla sekcji niżej:
 Przebiegi na Studio:
 
 - E2E, jeden proces, port 47600: pliki `thread`, `serve`, `serve-follow-ups`, `serve-history`, `serve-model-keys`, `serve-pr-mentions`, `serve-question-files` i `serve-answer` z filtrem wierszy tej fali. Przeszło 46 z 47 testów. „KEY-38 KEY-39 KEY-40” wykonał wszystkie kroki, ale aplikacja przekroczyła czas zamykania (`Teardown watchdog expired`). Powtórzony przeszedł.
-- Ten sam błąd zamykania miało wcześniej 16 z 91 uruchomień przy trzech aplikacjach naraz i obciążeniu Studia około 45. Żaden krok testu tam nie zawiódł. Opisuje go już `handoff-window.md`.
+- Ten sam błąd zamykania miało wcześniej 16 z 81 uruchomień przy trzech aplikacjach naraz i obciążeniu Studia około 45. Innych błędów tam nie było. Opisuje go już `handoff-window.md`.
+- „ArrowUp reads an older page…” zawiódł raz w jeszcze wcześniejszym przebiegu: po 5 s okno pokazywało odpowiedź 50 z 51. W dwóch późniejszych uruchomieniach kroki przeszły. Przyczyny nie ustalono.
 - Całe pliki `serve`, `serve-answer`, `serve-question-files` i `question`, wcześniejsze CLI z tej gałęzi (SHA-256 `1a0db70427f5033e1e7ddc40db50f982e192216cdb928e97691f18ee4d465b73`): 68 z 68.
 - Terminal: skrypt w tmux przeszedł w całości w jednym przebiegu.
 - CLI: `cargo fmt --check`, clippy i `cargo test --locked` bez błędów (1413 testów, 5 pominiętych na stałe). Przy domyślnym limicie 256 otwartych plików testy padały na „Too many open files”, więc użyto `ulimit -n 8192`.
