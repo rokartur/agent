@@ -25,7 +25,7 @@ Ten sam test sprawdza resztę wiersza: narzędzie tylko do odczytu działa bez p
 
 Drugi test używa prawdziwego `codex-cli` 0.180.0. Po restarcie agenta żądanie Codeksa do modelu zawierało „Row 2 is picked” i wcześniejszą rozmowę. Po `/clear` nie zawierało żadnego z nich, także gdy aplikacja sprzed `/clear` ponowiła swój tekst.
 
-`/clear` odmawia w trakcie tury, przy niepustej kolejce zatrzymanej przyciskiem Stop i z załącznikiem. Tekst zostaje wtedy w polu, a agent nie startuje od nowa. Odmowa w prywatnym wątku wynika tylko z kodu: sprawdza ją pole wiadomości i `restart_provider` w Rust. Po `/clear` wcześniejszej rozmowy nie dostaje też agent, na którego użytkownik później przełączy wątek, ani podsumowanie dla odgałęzienia. Zakres historii sprawdza test w `ade-core`; samego przełączenia agenta po `/clear` w oknie nie uruchamiano.
+`/clear` odmawia w trakcie tury, przy niepustej kolejce zatrzymanej przyciskiem Stop i z załącznikiem. Tekst zostaje wtedy w polu, a agent nie startuje od nowa. Odmowa w prywatnym wątku wynika tylko z kodu: sprawdza ją pole wiadomości i `restart_provider` w Rust. Po `/clear` wcześniejszej rozmowy nie dostaje też agent, na którego użytkownik później przełączy wątek, ani podsumowanie dla odgałęzienia od odpowiedzi pod linią. Zakres historii sprawdza test w `ade-core`; samego przełączenia agenta po `/clear` w oknie nie uruchamiano.
 
 ### Błędy znalezione w przeglądzie
 
