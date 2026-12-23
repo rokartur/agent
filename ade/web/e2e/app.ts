@@ -280,12 +280,16 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     process: child,
     /** Quits the way cmd-q does, so the app closes CEF and its helpers before the next launch takes its profile. */
     async quit() {
-      await invoke(page, "quit").catch(() => {});
-      await browser.close();
+      // Started first and naming the step: a quit stuck in its first two ran into the test's own timeout without a word.
+      let step = "answering the command";
       const stuck = setTimeout(() => {
-        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit`);
+        console.error(`ADE ${child.pid} did not exit within 30 seconds of its quit, stuck at ${step}`);
         child.kill("SIGKILL");
       }, 30_000);
+      await invoke(page, "quit").catch(() => {});
+      step = "closing the DevTools connection";
+      await browser.close();
+      step = "ending the process";
       const code = await exited;
       clearTimeout(stuck);
       if (watchdog || code !== 0)
