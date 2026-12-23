@@ -49,6 +49,7 @@ pub use batch::BatchReport;
 pub use hosts::{Hosts, InvitationTicket, LinkResult, LinkedHostsView, SessionEvent};
 pub use model::Pr;
 pub use peer::Forgotten;
+pub(crate) use peer::said;
 pub use place::Placement;
 pub use requests::{Answer, RequestView};
 
@@ -315,6 +316,14 @@ impl hosts::App for Adapter {
         }
     }
 
+    fn voice(&self) -> Value {
+        crate::speech::lends(&self.app)
+    }
+
+    fn transcribe(&self, wav: &[u8], language: &str, translate: bool, silence_filtering: bool) -> Value {
+        crate::speech::lend(&self.app, wav, language, translate, silence_filtering)
+    }
+
     fn mode_of(&self, session: &str) -> String {
         let Ok(transcript) = crate::thread::session_records(self.app.state(), self.app.state(), session.to_string()) else { return String::new() };
         let records: Vec<Value> = transcript.records.iter().filter_map(|record| serde_json::to_value(record).ok()).collect();
@@ -344,6 +353,17 @@ impl hosts::App for Adapter {
     fn emit(&self, what: &str, payload: Value) {
         let _ = self.app.emit(what, payload);
     }
+}
+
+/// The linked environments voice input may choose: each link's id and name, and why it cannot be used now. What is
+/// known here, read without reaching anyone. None are listed while linked environments are off.
+pub(crate) fn voice_places(app: &AppHandle) -> Vec<(String, String, Option<String>)> {
+    app.try_state::<LinkedHosts>().map(|state| state.hosts.places()).unwrap_or_default()
+}
+
+/// Asks the linked computer `link` through its route `name`, once linked environments are on here.
+pub(crate) fn ask(app: &AppHandle, link: &str, name: &str, params: Value) -> Result<Value, String> {
+    app.try_state::<LinkedHosts>().ok_or("Linked environments are off.")?.hosts.call(link, name, params)
 }
 
 async fn blocking<T: Send + 'static>(hosts: Arc<Hosts>, work: impl FnOnce(&Hosts) -> Result<T, String> + Send + 'static) -> Result<T, String> {

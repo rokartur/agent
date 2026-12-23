@@ -182,6 +182,8 @@ test("the mic button is there exactly when an engine of this machine can hear th
   expect(status.engines.map(({ id, live }) => ({ id, live }))).toEqual([
     ...(process.platform === "darwin" ? [{ id: "apple", live: true }] : []),
     { id: "whisper", live: false },
+    // The cloud providers are listed for the user to choose, never picked by the app.
+    ...["openai", "xai", "openrouter", "elevenlabs"].map((id) => ({ id, live: false })),
   ]);
   expect(status.engine).toBe(status.engines.find((engine) => engine.available)?.id ?? null);
   const available = await invoke(page, "dictation_available");

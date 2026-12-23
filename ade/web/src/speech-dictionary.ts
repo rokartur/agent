@@ -51,6 +51,13 @@ export function vocabulary(personal: Term[], project: Term[]) {
   return lookup;
 }
 
+/** The words a cloud provider is told to listen for: the dictionaries' terms, the project's first, and its name. */
+export function speechHints(project?: string) {
+  const terms = [...new Set(vocabulary(dictionary(), project ? dictionary(project) : []).values())];
+  const name = project?.split(/[\\/]/).findLast(Boolean);
+  return name && !terms.includes(name) ? [name, ...terms] : terms;
+}
+
 export function correctSpeech(text: string, personal: Term[], project: Term[]) {
   const words = vocabulary(personal, project);
   if (!words.size) return text;

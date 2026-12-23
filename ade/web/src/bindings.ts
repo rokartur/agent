@@ -704,6 +704,11 @@ export type CloneSnapshot_Serialize = {
 
 export type CloneStage = "connecting" | "counting" | "receiving" | "resolving" | "checkout";
 
+export type CloudModel = {
+	id: string,
+	name: string,
+};
+
 export type Command = Command_Serialize | Command_Deserialize;
 
 export type Command_Deserialize = {
@@ -880,7 +885,8 @@ export type DictationEvent =
 { kind: "audio"; name: string; seconds: number | null } | 
 /**
  *  `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
- *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`.
+ *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
+ *  `environment-failed` when the place the recording was for did not take it.
  */
 { kind: "error"; code: string; message: string } | 
 /**  Always the last event of a recording. */
@@ -907,6 +913,10 @@ export type DictationOptions_Deserialize = {
 	streaming?: boolean | null,
 	microphones?: string[] | null,
 	silence_filtering?: boolean | null,
+	/**  The words of the user's dictionaries, for a cloud provider that takes hints. */
+	words?: string[] | null,
+	/**  The OpenRouter model; None is `openai/whisper-large-v3-turbo`. */
+	cloud_model?: string | null,
 };
 
 export type DictationOptions_Serialize = {
@@ -922,6 +932,10 @@ export type DictationOptions_Serialize = {
 	streaming: boolean | null,
 	microphones: string[] | null,
 	silence_filtering: boolean | null,
+	/**  The words of the user's dictionaries, for a cloud provider that takes hints. */
+	words: string[] | null,
+	/**  The OpenRouter model; None is `openai/whisper-large-v3-turbo`. */
+	cloud_model: string | null,
 };
 
 export type DiffKind = "same" | "add" | "remove" | 
@@ -1044,6 +1058,11 @@ export type Effect = {
 	level: Level,
 	text: string,
 };
+
+/**  Where an engine hears the user. */
+export type EngineKind = "local" | 
+/**  A linked environment. */
+"environment" | "cloud";
 
 export type Entry = {
 	kind: EntryKind,
@@ -3922,6 +3941,61 @@ export type QuotaWindow_Serialize = {
 	resetsAt: string | null,
 };
 
+export type ReadingModel = ReadingModel_Serialize | ReadingModel_Deserialize;
+
+export type ReadingModel_Deserialize = {
+	id: string,
+	name: string,
+	/**  The size of all it needs, with the engine and what it shares with other models. */
+	bytes: number,
+	/**  How much of that is on this device. */
+	received: number,
+	state: ModelState,
+	/**  Why its last download ended without it, until the next try. */
+	problem?: string | null,
+	voices: ReadingVoice[],
+	languages: string[],
+	license: string,
+};
+
+export type ReadingModel_Serialize = {
+	id: string,
+	name: string,
+	/**  The size of all it needs, with the engine and what it shares with other models. */
+	bytes: number,
+	/**  How much of that is on this device. */
+	received: number,
+	state: ModelState,
+	/**  Why its last download ended without it, until the next try. */
+	problem: string | null,
+	voices: ReadingVoice[],
+	languages: string[],
+	license: string,
+};
+
+export type ReadingModels = ReadingModels_Serialize | ReadingModels_Deserialize;
+
+export type ReadingModels_Deserialize = {
+	models: ReadingModel_Deserialize[],
+	/**  The model that finds the word that sounds; not a voice. */
+	word_timing: ReadingModel_Deserialize,
+	/**  Why this computer cannot run any of them; None when it can. */
+	unavailable?: string | null,
+};
+
+export type ReadingModels_Serialize = {
+	models: ReadingModel_Serialize[],
+	/**  The model that finds the word that sounds; not a voice. */
+	word_timing: ReadingModel_Serialize,
+	/**  Why this computer cannot run any of them; None when it can. */
+	unavailable: string | null,
+};
+
+export type ReadingVoice = {
+	id: string,
+	name: string,
+};
+
 /**  A page the user opened, for the start page. */
 export type RecentPage = RecentPage_Serialize | RecentPage_Deserialize;
 
@@ -5027,6 +5101,19 @@ export type SourcesInfo_Serialize = {
 	platform: string,
 };
 
+/**  What a provider can read with; the first of each is what a device starts with. */
+export type SpeechChoices = {
+	models: SpeechModel[],
+	voices: CloudModel[],
+};
+
+export type SpeechModel = {
+	id: string,
+	name: string,
+	/**  The voices of this model alone; empty when `SpeechChoices::voices` are for every model. */
+	voices: string[],
+};
+
 /**  Where in the creation something happened. */
 export type Stage = 
 /**  agent.json, the branch name, the start ref, the approvals: nothing exists yet. */
@@ -5653,6 +5740,7 @@ export type VoiceEngine = VoiceEngine_Serialize | VoiceEngine_Deserialize;
 
 export type VoiceEngine_Deserialize = {
 	id: string,
+	kind: EngineKind,
 	label: string,
 	available: boolean,
 	/**  It reports words while the user still speaks. */
@@ -5663,6 +5751,7 @@ export type VoiceEngine_Deserialize = {
 
 export type VoiceEngine_Serialize = {
 	id: string,
+	kind: EngineKind,
 	label: string,
 	available: boolean,
 	/**  It reports words while the user still speaks. */
@@ -5677,7 +5766,7 @@ export type VoiceModel_Deserialize = {
 	name: string,
 	/**  Its size when complete; of a model the list does not know, the size of its file. */
 	bytes: number,
-	/**  The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+	/**  Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
 	speed: number,
 	accuracy: number,
 	/**  Whether the list knows it, and so can fetch it. */
@@ -5687,13 +5776,21 @@ export type VoiceModel_Deserialize = {
 	received: number,
 	/**  Why its last download ended without the model, until the next try. */
 	problem?: string | null,
+	/**  The languages it hears; none stands for every language of whisper. */
+	languages: string[],
+	/**  It tells the language by itself. */
+	detects: boolean,
+	/**  It can translate what it hears to English. */
+	translates: boolean,
+	/**  What the model is published under; empty for a model the list does not know. */
+	license: string,
 };
 
 export type VoiceModel_Serialize = {
 	name: string,
 	/**  Its size when complete; of a model the list does not know, the size of its file. */
 	bytes: number,
-	/**  The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+	/**  Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
 	speed: number,
 	accuracy: number,
 	/**  Whether the list knows it, and so can fetch it. */
@@ -5703,6 +5800,14 @@ export type VoiceModel_Serialize = {
 	received: number,
 	/**  Why its last download ended without the model, until the next try. */
 	problem: string | null,
+	/**  The languages it hears; none stands for every language of whisper. */
+	languages: string[],
+	/**  It tells the language by itself. */
+	detects: boolean,
+	/**  It can translate what it hears to English. */
+	translates: boolean,
+	/**  What the model is published under; empty for a model the list does not know. */
+	license: string,
 };
 
 export type VoiceStatus = VoiceStatus_Serialize | VoiceStatus_Deserialize;
@@ -5714,8 +5819,10 @@ export type VoiceStatus_Deserialize = {
 	/**  Why raw audio cannot be recorded; None when it can. */
 	recorder?: string | null,
 	model: string,
+	/**  The model `/voice` in the CLI uses; it stays on this device while it does. */
+	cli_model: string,
 	language: string,
-	/**  The whisper models the CLI lists and the ones this device has, for the settings page. */
+	/**  The models the app can fetch and the ones this device has, for the settings page. */
 	models: VoiceModel_Deserialize[],
 };
 
@@ -5726,8 +5833,10 @@ export type VoiceStatus_Serialize = {
 	/**  Why raw audio cannot be recorded; None when it can. */
 	recorder: string | null,
 	model: string,
+	/**  The model `/voice` in the CLI uses; it stays on this device while it does. */
+	cli_model: string,
 	language: string,
-	/**  The whisper models the CLI lists and the ones this device has, for the settings page. */
+	/**  The models the app can fetch and the ones this device has, for the settings page. */
 	models: VoiceModel_Serialize[],
 };
 

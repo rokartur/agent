@@ -1554,7 +1554,7 @@ impl Store {
         if mode.is_some_and(|s| !matches!(s, "desktop" | "service" | "connect")) {
             return Err("Choose a 1Password connection.".into());
         }
-        let groups = ["secretProviders", "agents", "providers", "textGenerators", "env"];
+        let groups = ["secretProviders", "agents", "providers", "textGenerators", "cloudSpeechCredentials", "env"];
         if groups.iter().any(|key| self.locked(&[key])) {
             return Err(self.policy.manages("secret settings"));
         }
@@ -1575,6 +1575,7 @@ impl Store {
                 }
             }
             clean(user.get_mut("env"));
+            clean(user.get_mut("cloudSpeechCredentials"));
             if let Some(agents) = user.get_mut("agents").and_then(Value::as_object_mut) {
                 for agent in agents.values_mut() {
                     clean(agent.get_mut("env"));
@@ -3038,6 +3039,7 @@ mod tests {
         store.set_key(None, &["agents", "A", "env"], Some(value.clone())).unwrap();
         store.set_key(Some(&project), &["agents", "A", "env"], Some(value.clone())).unwrap();
         store.set_key(None, &["textGenerators", "items"], Some(serde_json::json!([{"id":"abc","credential":{"reference":"op://work/model/key"}}]))).unwrap();
+        store.set_key(None, &["cloudSpeechCredentials"], Some(serde_json::json!({"xai":"op://work/xai/key","openai":"keychain:agent-voice-openai"}))).unwrap();
         store.set_onepassword(Some("service")).unwrap();
         assert_eq!(store.layers("").user["secretProviders"]["onepassword"], "service");
         store.set_onepassword(None).unwrap();
@@ -3046,6 +3048,7 @@ mod tests {
         assert_eq!(layers.user["agents"]["A"]["env"], serde_json::json!({"NAME":"user","ALT":"keychain:stored"}));
         assert_eq!(layers.project["agents"]["A"]["env"], value);
         assert_eq!(layers.user["textGenerators"]["items"], serde_json::json!([{"id":"abc"}]));
+        assert_eq!(layers.user["cloudSpeechCredentials"], serde_json::json!({"openai":"keychain:agent-voice-openai"}));
         fs::remove_dir_all(store.root.clone()).unwrap();
     }
 

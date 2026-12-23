@@ -3597,6 +3597,8 @@ mod tests {
                 .register::<crate::speech::DictationOptions>()
                 .register::<crate::speech::DictationEvent>()
                 .register::<crate::speech::VoiceStatus>()
+                .register::<crate::speech::reading::SpeechChoices>()
+                .register::<crate::speech::voices::ReadingModels>()
                 .register::<crate::providers::ProvidersView>()
                 .register::<crate::providers::ProviderStatus>()
                 .register::<crate::providers::ProviderChange>()

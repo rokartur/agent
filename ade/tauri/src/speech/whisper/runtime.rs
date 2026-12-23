@@ -1,5 +1,6 @@
-//! At most one idle whisper-server. A recording takes the process out of the
+//! At most one idle model: a whisper-server, or this app's own engine (transcriber.rs). A recording takes the process out of the
 //! cache, so expiry or an Unload click never interrupts an active inference.
+use super::super::transcriber::Transcriber;
 use super::{DictationEvent, Duration, Events, Failure, PathBuf, Server, pcm, spoken_text};
 use std::sync::{
     Arc, Mutex, Weak,
@@ -10,7 +11,21 @@ use std::sync::{
 struct Idle {
     generation: u64,
     timer: Option<std::sync::mpsc::Sender<()>>,
-    server: Option<(Key, Server, bool)>,
+    server: Option<(Key, Engine, bool)>,
+}
+
+/// The program that runs a model.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::speech) enum Program {
+    WhisperServer(PathBuf),
+    /// This app, as a process of its own.
+    Own(PathBuf),
+}
+
+/// That program with a model.
+enum Engine {
+    Server(Server),
+    Own(Transcriber),
 }
 #[derive(Clone, Default)]
 pub(in crate::speech) struct Cache(Arc<Mutex<Idle>>);
@@ -29,7 +44,7 @@ impl Cache {
 #[derive(Clone, PartialEq)]
 struct Key {
     vad: Option<PathBuf>,
-    binary: PathBuf,
+    program: Program,
     model: PathBuf,
     modified: Option<std::time::SystemTime>,
     translate: bool,
@@ -66,15 +81,15 @@ impl Profile {
 pub(super) struct Job {
     key: Key,
     socket: PathBuf,
-    server: Option<Server>,
+    server: Option<Engine>,
     cpu: bool,
     generation: u64,
     profile: Profile,
 }
 
 impl Job {
-    pub(super) fn acquire(binary: PathBuf, model: PathBuf, socket: PathBuf, translate: bool, profile: Profile) -> Result<Job, Failure> {
-        let key = Key { vad: profile.vad.clone(), binary, modified: std::fs::metadata(&model).and_then(|m| m.modified()).ok(), model, translate, acceleration: profile.acceleration.clone() };
+    pub(super) fn acquire(program: Program, model: PathBuf, socket: PathBuf, translate: bool, profile: Profile) -> Result<Job, Failure> {
+        let key = Key { vad: profile.vad.clone(), program, modified: std::fs::metadata(&model).and_then(|m| m.modified()).ok(), model, translate, acceleration: profile.acceleration.clone() };
         let mut idle = profile.cache.0.lock().unwrap();
         idle.generation = idle.generation.wrapping_add(1);
         idle.timer.take();
@@ -93,16 +108,24 @@ impl Job {
         Ok(job)
     }
 
-    fn load(&mut self) -> Result<&mut Server, Failure> {
+    fn load(&mut self) -> Result<&mut Engine, Failure> {
         if self.server.is_none() {
-            self.server = Some(Server::start(&self.key.binary, &self.key.model, self.socket.clone(), self.key.translate, self.cpu, self.key.vad.as_deref())?);
+            let (model, vad) = (&self.key.model, self.key.vad.as_deref());
+            self.server = Some(match &self.key.program {
+                Program::WhisperServer(binary) => Engine::Server(Server::start(binary, model, self.socket.clone(), self.key.translate, self.cpu, vad)?),
+                Program::Own(app) => Engine::Own(Transcriber::start(app, model, self.cpu, vad)?),
+            });
         }
         Ok(self.server.as_mut().unwrap())
     }
 
     pub(super) fn transcribe(&mut self, wav: &[u8], language: &str, cancelled: &mut dyn FnMut() -> bool) -> Result<Option<String>, String> {
         loop {
-            let result = self.load().map_err(|error| error.message)?.transcribe(wav, language, cancelled);
+            let translate = self.key.translate;
+            let result = match self.load().map_err(|error| error.message)? {
+                Engine::Server(server) => server.transcribe(wav, language, cancelled),
+                Engine::Own(own) => own.transcribe(wav, language, translate, cancelled),
+            };
             if result.is_ok() || self.cpu {
                 return result;
             }
@@ -213,7 +236,7 @@ mod tests {
         let cache = Cache::default();
         let profile = Profile::new(cache.clone(), "gpu:default", "immediately", false).unwrap();
         let binary = backend(dir.path(), r#"echo "$@" >> "$(dirname "$0")/calls"; exit 1"#);
-        let mut job = Job::acquire(binary, dir.path().join("model"), dir.path().join("sock"), false, profile).unwrap();
+        let mut job = Job::acquire(Program::WhisperServer(binary), dir.path().join("model"), dir.path().join("sock"), false, profile).unwrap();
         assert!(job.server.is_none());
         assert!(job.transcribe(b"abc", "pl", &mut || false).is_err());
         let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
@@ -229,7 +252,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let binary = backend(dir.path(), "exec sleep 30");
         let cache = Cache::default();
-        let job = || Job::acquire(binary.clone(), dir.path().join("model"), dir.path().join("sock"), false, Profile::new(cache.clone(), "cpu", "min_2", true).unwrap()).unwrap();
+        let job =
+            || Job::acquire(Program::WhisperServer(binary.clone()), dir.path().join("model"), dir.path().join("sock"), false, Profile::new(cache.clone(), "cpu", "min_2", true).unwrap()).unwrap();
         let first = job();
         let old = first.generation;
         first.save();

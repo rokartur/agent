@@ -274,6 +274,40 @@ A terminal can run programs and change files with your operating system privileg
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
 
+## Choose where dictation is transcribed
+
+Open **Settings → Voice** and pick a place under **Transcribe with**. **Automatic** uses an engine on this computer and never sends a recording away.
+
+- **On-device (Apple)** needs macOS 26 or later. **Whisper (local model)** needs `ffmpeg`, a downloaded model and, on macOS and Linux, `whisper-server`. With a Parakeet, Canary or Moonshine model the entry carries that name and needs only `ffmpeg` and the model.
+- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the local model chosen on that computer transcribes it. The link must allow more than reading sessions, and both computers need this version of Agent or later.
+- **OpenAI**, **Grok**, **OpenRouter** and **ElevenLabs** need your own API key, and the provider charges your account. Paste a key, or give a `keychain:` or `op://` reference. For OpenRouter you can choose **Sign in with OpenRouter** instead. Agent offers only the OpenRouter models listed with zero data retention.
+
+A key you paste or sign in for goes to the system keychain: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. `settings.json` holds only a reference to it.
+
+If the place you chose cannot be reached, dictation ends with an error that names it. Agent does not send the recording anywhere else and does not switch to an engine on this computer. Choose another place yourself, or try again. Dictation also ends with an error, and the recording is not sent, when you replace or remove the provider’s key while you speak.
+
+### Pick a local model
+
+**Settings → Voice → Local models** lists the models Agent can download: Whisper, Parakeet, Canary and Moonshine. **Filter by language** leaves those that hear a language. Each row shows the languages, the license, the size, and marks for speed and accuracy.
+
+Before a download Agent looks for the same file in the caches of Handy and Hugging Face. **Use existing** copies a file you already have: a Whisper GGML `.bin` file, or a Parakeet, Canary or Moonshine `.gguf` file. A file is kept only when its size and SHA-256 are those of a model in the list. Core ML, ONNX and MLX models cannot be imported.
+
+A Whisper model is shared with `/voice` in the CLI. The CLI cannot run the other families, so choosing one of them leaves its `voice_model` as it is. Parakeet, Canary and Moonshine use the GPU on a Mac and the processor on Linux and Windows. On an Intel or AMD computer they need AVX2, and so does Whisper on Windows.
+
+## Choose what reads replies aloud
+
+Open **Settings → Voice → Read aloud** and pick a voice under **Read with**. **Play preview** lets you hear it. The choice is saved on this device.
+
+- **System voices** come with your operating system. **Off** removes the **Read aloud** button from replies.
+- **Local voice** reads on this computer and sends nothing anywhere. Download one of Kokoro, Qwen3-TTS, Piper, Kitten TTS or Pocket TTS; each row shows its languages, license and size. The first download also fetches the engine that runs them.
+- **Grok TTS**, **OpenRouter** and **ElevenLabs** get the text of each reply you read aloud, and the provider charges your account. They use the same key as dictation. Agent switches to the provider only after you save a key or, when there is one already, confirm the choice. An `op://` or `keychain:` reference is not opened until you read something or choose **Choose a voice**.
+
+If a cloud provider has no key, or the local voice is not on this device, **Read aloud** opens this page, which says what is missing. It does not read with another voice instead. If a file of the engine that runs local voices was changed on disk, Agent does not run it. It removes the engine and asks you to download the voice again, which fetches only the engine.
+
+The word being read is marked in the reply, and a click on a word goes on reading from there. For a voice whose sound Agent plays, a local or a cloud one, that word is an estimate unless you download **Word timing** (about 200 MB) on the same page. With it Agent finds each word in the sound, on this device, so the mark follows the voice and reading starts right at the word you pick. Words outside the Latin alphabet, and numbers, are still estimated between the ones it finds. Without a graphics processor finding them can take longer than the sentence lasts, and then its words stay estimated. The model is licensed for non-commercial use only (CC BY-NC 4.0). A system voice tells Agent itself which word it says, or the word is estimated.
+
+Before a download Agent looks for the same file in the Hugging Face cache. **Use existing** takes a `.gguf` file you already have, when its size and SHA-256 are those of a model in the list, and downloads only what it needs beside it. Voices are kept in `~/.agents/models/voices`, which can hold several gigabytes; **Delete** removes one that is not in use. Qwen3-TTS 1.7B needs a graphics processor and about 7 GB of free memory.
+
 ## Use Agent in another app
 
 Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.

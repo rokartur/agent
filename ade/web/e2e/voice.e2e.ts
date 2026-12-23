@@ -72,8 +72,8 @@ test("the Voice page lists this home's models, and the one chosen there is the C
   });
   const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
   const settings = await openVoicePage(page);
-  const whisper = settings.getByRole("region", { name: "Whisper", exact: true });
-  const models = whisper.getByRole("list", { name: "Whisper models" });
+  const whisper = settings.getByRole("region", { name: "Local models", exact: true });
+  const models = whisper.getByRole("list", { name: "Local models" });
   const row = (name: string) => models.getByRole("listitem", { name, exact: true });
   const state = (name: string) => row(name).locator("[data-model-state]");
   const button = (name: string, label: string) =>
@@ -82,9 +82,9 @@ test("the Voice page lists this home's models, and the one chosen there is the C
   const names = () =>
     models.getByRole("listitem").evaluateAll((rows) => rows.map((item) => item.getAttribute("aria-label")));
 
-  // The CLI's list in its order, then what the folder holds besides. The voice-activity model of the CLI's video
+  // The CLI's list in its order, the models this app runs itself, then what the folder holds besides. The voice-activity model of the CLI's video
   // tool lives in the same folder and is no whisper model.
-  await expect(models.getByRole("listitem")).toHaveCount(33);
+  await expect(models.getByRole("listitem")).toHaveCount(55);
   expect((await names()).slice(0, 2)).toEqual(["large-v3-turbo-q5_0", "large-v3-turbo-q8_0"]);
   expect((await names()).at(-1)).toBe("my-own");
   await expect(row("silero-v5.1.2")).toHaveCount(0);
@@ -224,7 +224,7 @@ test("a model is fetched by curl alone: a cut transfer keeps its part, a cancel 
   seedIndex(home, [session(home)]);
   const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_MEDIA_TOOLS: tools.dir });
   const settings = await openVoicePage(page);
-  const whisper = settings.getByRole("region", { name: "Whisper", exact: true });
+  const whisper = settings.getByRole("region", { name: "Local models", exact: true });
   const row = whisper.getByRole("listitem", { name: MODEL, exact: true });
   const state = row.locator("[data-model-state]");
   const button = (label: string) => row.getByRole("button", { name: `${label} ${MODEL}`, exact: true });
@@ -400,14 +400,14 @@ test("the voice commands answer for the test's home and refuse what is not a lan
 
   const status = (await invoke(page, "voice_status")) as Status;
   expect(status).toMatchObject({
-    engines: [{ id: "fake", label: "Test voice", available: true, live: true, reason: null }],
+    engines: [{ id: "fake", label: "Test voice", available: true, live: true, reason: null, kind: "local" }],
     engine: "fake",
     recorder: null,
     model: "tiny",
     language: "pt-BR",
   });
   expect(await invoke(page, "dictation_available")).toBe(true);
-  expect(status.models).toHaveLength(32);
+  expect(status.models).toHaveLength(54);
   expect(status.models.find((model) => model.name === "tiny")).toEqual({
     name: "tiny",
     bytes: 77_691_713,
@@ -417,6 +417,10 @@ test("the voice commands answer for the test's home and refuse what is not a lan
     state: "installed",
     received: 0,
     problem: null,
+    languages: [],
+    detects: true,
+    translates: true,
+    license: "MIT",
   });
   expect(status.models.filter((model) => model.state === "installed").map((model) => model.name)).toEqual([
     "base",
@@ -902,64 +906,165 @@ test("VOX-04: Whisper runtime controls persist, unload and switch off dictation"
   }
 });
 
-test("VOX-03: filter by language and reject incompatible model files without switching", async ({ launch }) => {
+// The native chooser cannot be driven: the app is told what was picked.
+for (const file of ["parakeet.onnx", "ParakeetEncoder.mlmodelc", "canary.safetensors"])
+  test(`VOX-03: ${file} cannot be imported, with the formats that can`, async ({ launch }) => {
+    const home = newHome();
+    seedIndex(home, [session(home)]);
+    seedSettings(home, { voice_model: "tiny" });
+    const source = join(home, file);
+    // A compiled Core ML model is a folder.
+    if (file.endsWith(".mlmodelc")) mkdirSync(source);
+    else writeFileSync(source, "test");
+    const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_FAKE_PICKED_VOICE_MODEL: source });
+    try {
+      const settings = await openVoicePage(page);
+      await settings.getByRole("button", { name: "Use existing" }).click();
+      await expect(settings.locator("[data-voice-settings] > [role=alert]")).toHaveText(
+        "Use a model of the list: a Whisper GGML .bin file, or a Parakeet, Canary or Moonshine .gguf file. Core ML, ONNX and MLX models cannot be imported here.",
+      );
+      await expect(settings.locator("p", { hasText: "Model in use:" })).toHaveText("Model in use: tiny");
+      expect(settingsOf(home)).toEqual({ voice_model: "tiny" });
+      expect(existsSync(join(agents(home), "models"))).toBe(false);
+    } finally {
+      await quit();
+    }
+  });
+
+test("VOX-03: the four families are filtered by language, and one the CLI cannot run is the app's choice alone", async ({
+  launch,
+}) => {
   const home = newHome();
   seedIndex(home, [session(home)]);
-  seedSettings(home, { voice_model: "tiny" });
-  seedModels(home, { "ggml-small.en.bin": "test" });
-  const source = join(home, "parakeet.onnx");
-  writeFileSync(source, "test");
-  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_FAKE_PICKED_VOICE_MODEL: source });
+  seedSettings(home, { voice_model: "tiny", voice_language: "sv" });
+  seedModels(home, {
+    "ggml-tiny.bin": "made-up",
+    "ggml-small.en.bin": "made-up",
+    "moonshine-tiny-Q8_0.gguf": "made-up",
+    "canary-180m-flash-Q8_0.gguf": "made-up",
+  });
+  const env = { ADE_FAKE_DICTATION: WORDS };
+  const { page, quit } = await launch(home, env);
   try {
     const settings = await openVoicePage(page);
-    const english = settings.getByRole("button", { name: "Use small.en", exact: true });
-    await expect(english).toBeVisible();
-    await settings.getByRole("combobox", { name: "Filter by language" }).click();
-    await page.getByRole("option", { name: "Polish", exact: true }).click();
-    await expect(english).toHaveCount(0);
-    await settings.getByRole("button", { name: "Use existing" }).click();
-    await expect(settings.getByText(/Core ML, ONNX and MLX models cannot be imported/)).toBeVisible();
-    expect(settingsOf(home).voice_model).toBe("tiny");
+    const local = settings.getByRole("region", { name: "Local models", exact: true });
+    const row = (name: string) => local.getByRole("listitem", { name, exact: true });
+    const inUse = local.locator("p", { hasText: "Model in use:" });
+    const filter = async (name: string) => {
+      await local.getByRole("combobox", { name: "Filter by language" }).click();
+      await page.getByRole("option", { name, exact: true }).click();
+    };
+    const shown = async (...names: string[]) => {
+      const seen: string[] = [];
+      for (const name of names) if ((await row(name).count()) > 0) seen.push(name);
+      return seen;
+    };
+    const one = ["tiny", "small.en", "parakeet-tdt-0.6b-v3", "canary-180m-flash", "canary-1b-v2", "moonshine-tiny"];
+    await expect(row("parakeet-tdt-0.6b-v3")).toContainText("25 languages");
+    await expect(row("parakeet-tdt-0.6b-v3")).toContainText("CC BY 4.0");
+    await expect(row("moonshine-tiny")).toContainText("English only");
+    expect(await shown(...one)).toEqual(one);
+    // Swedish is no language of the CLI's list: the models bring it.
+    await filter("Swedish");
+    await expect(row("moonshine-tiny")).toHaveCount(0);
+    expect(await shown(...one)).toEqual(["tiny", "parakeet-tdt-0.6b-v3", "canary-1b-v2"]);
+    await filter("French");
+    await expect(row("canary-180m-flash")).toHaveCount(1);
+    expect(await shown(...one)).toEqual(["tiny", "parakeet-tdt-0.6b-v3", "canary-180m-flash", "canary-1b-v2"]);
+    await filter("All languages");
+
+    await row("moonshine-tiny").getByRole("button", { name: "Use moonshine-tiny", exact: true }).click();
+    await expect(inUse).toHaveText("Model in use: moonshine-tiny");
+    await expect(
+      local.getByText("moonshine-tiny hears English only, so Voice language sv does not apply."),
+    ).toBeVisible();
+    await expect(local.getByRole("switch", { name: "Translate to English" })).toBeDisabled();
+    // /voice in the CLI, which would look for ggml-moonshine-tiny.bin, keeps its model, and that model its file.
+    expect(settingsOf(home)).toEqual({ voice_model: "tiny", voice_language: "sv" });
+    await expect(row("tiny").locator("[data-model-state]")).toHaveText("Installed, used by /voice in Agent CLI");
+    expect(await buttonsOf(row("tiny"))).toEqual(["Use tiny"]);
+    await expect(invoke(page, "voice_model_delete", { name: "tiny" })).rejects.toThrow(
+      "/voice in the Agent CLI uses tiny",
+    );
+
+    // Canary cannot tell a language, takes only its own four, and translates.
+    await row("canary-180m-flash").press("Enter");
+    await expect(inUse).toHaveText("Model in use: canary-180m-flash");
+    await expect(
+      local.getByText("canary-180m-flash does not hear Voice language sv, so it listens for English."),
+    ).toBeVisible();
+    await expect(local.getByRole("switch", { name: "Translate to English" })).toBeEnabled();
+    const language = local.getByRole("combobox", { name: "Language", exact: true });
+    await language.click();
+    await expect(page.getByRole("option", { name: "Polish", exact: true })).toBeDisabled();
+    await page.getByRole("option", { name: "German", exact: true }).click();
+    await expect(local.getByText("canary-180m-flash does not hear")).toHaveCount(0);
   } finally {
     await quit();
+  }
+  const again = await launch(home, env);
+  try {
+    // Kept over a restart; a Whisper model is one for both again.
+    const settings = await openVoicePage(again.page);
+    const inUse = settings.locator("p", { hasText: "Model in use:" });
+    await expect(inUse).toHaveText("Model in use: canary-180m-flash");
+    await settings.getByRole("button", { name: "Use small.en", exact: true }).click();
+    await expect(inUse).toHaveText("Model in use: small.en");
+    expect(settingsOf(home)).toEqual({ voice_model: "small.en", voice_language: "de" });
+  } finally {
+    await again.quit();
   }
 });
 
 const ggml = process.env.ADE_E2E_GGML_TINY;
-if (ggml)
-  for (const source of ["picker", "Handy", "HF"]) {
-    test("VOX-03: verify real tiny-q5_1 before installing from " + source, async ({ launch }) => {
+const REAL = [
+  {
+    file: ggml,
+    name: "tiny-q5_1",
+    filename: "ggml-tiny-q5_1.bin",
+    cache: "models--ggerganov--whisper.cpp",
+    sha256: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+  },
+  {
+    file: process.env.ADE_E2E_MOONSHINE_TINY,
+    name: "moonshine-tiny",
+    filename: "moonshine-tiny-Q8_0.gguf",
+    cache: "models--handy-computer--moonshine-tiny-gguf",
+    sha256: "2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1",
+  },
+];
+for (const { file, name, filename, cache, sha256 } of REAL)
+  for (const source of file ? ["picker", "Handy", "HF"] : []) {
+    test(`VOX-03: verify real ${name} before installing from ${source}`, async ({ launch }) => {
       const home = newHome();
       seedIndex(home, [session(home)]);
       seedSettings(home, { voice_model: "tiny" });
-      const name = "tiny-q5_1",
-        filename = "ggml-" + name + ".bin";
       if (source !== "picker") {
         const dir = join(
           home,
           source === "Handy"
             ? ".local/share/com.pais.handy/models"
-            : ".cache/huggingface/hub/models--ggerganov--whisper.cpp/snapshots/revision",
+            : `.cache/huggingface/hub/${cache}/snapshots/revision`,
         );
         mkdirSync(dir, { recursive: true });
-        copyFileSync(ggml, join(dir, filename));
+        copyFileSync(file!, join(dir, filename));
       }
-      const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_FAKE_PICKED_VOICE_MODEL: ggml });
+      const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS, ADE_FAKE_PICKED_VOICE_MODEL: file! });
       try {
         const settings = await openVoicePage(page);
         if (source === "picker") {
           await settings.getByRole("button", { name: "Use existing" }).click();
-          await expect.poll(() => settingsOf(home).voice_model).toBe(name);
         } else {
-          await invoke(page, "voice_model_download", { name });
-          await expect.poll(() => existsSync(modelFile(home, filename))).toBe(true);
-          await expect.poll(() => settingsOf(home).voice_model).toBe(name);
+          // Under the fake the app has no curl, so only the cache can give it the model.
+          await settings.getByRole("button", { name: `Download ${name}`, exact: true }).click();
         }
+        await expect(settings.locator("p", { hasText: "Model in use:" })).toHaveText(`Model in use: ${name}`);
+        expect(settingsOf(home).voice_model).toBe(filename.endsWith(".bin") ? name : "tiny");
         expect(
           createHash("sha256")
             .update(readFileSync(modelFile(home, filename)))
             .digest("hex"),
-        ).toBe("818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7");
+        ).toBe(sha256);
       } finally {
         await quit();
       }
@@ -1144,6 +1249,58 @@ dd bs=1 count=1 >/dev/null 2>&1`,
         timeout: 30000,
       });
       await settings.getByRole("button", { name: "Unload now" }).click();
+    } finally {
+      await quit();
+    }
+  });
+
+// Opt-in, over the network: the smallest model of each family, fetched by the app itself from Hugging Face into the
+// test's own home, hears the same synthetic speech. There is no whisper-server on PATH: the app runs them itself.
+if (syntheticSpeech && process.env.ADE_E2E_DOWNLOAD_MODELS)
+  test("VOX-03: Moonshine, Canary and Parakeet are fetched and transcribe synthetic speech", async ({ launch }) => {
+    test.setTimeout(600_000);
+    const home = newHome(),
+      tools = fakeTools();
+    tools.file("sample.wav", readFileSync(syntheticSpeech));
+    tools.tool(
+      "ffmpeg",
+      `for last; do :; done
+cat "$(dirname "$0")/sample.wav" > "$last"
+touch "$(dirname "$0")/captured"
+dd bs=1 count=1 >/dev/null 2>&1`,
+    );
+    seedIndex(home, [session(home)]);
+    seedSettings(home, { voice_model: "tiny", voice_language: "en" });
+    const { page, quit } = await launch(home, { PATH: `${tools.dir}:/usr/bin:/bin` });
+    try {
+      const settings = await openVoicePage(page);
+      const local = settings.getByRole("region", { name: "Local models", exact: true });
+      const mic = settings.getByRole("region", { name: "Microphone tests" });
+      const heard = mic.getByText(/This is a test of the local speech recognition system/i);
+      const inUse = local.locator("p", { hasText: "Model in use:" });
+      const engine = settings.getByRole("combobox", { name: "Transcribe with", exact: true });
+      for (const [family, name] of [
+        ["Moonshine", "moonshine-tiny"],
+        ["Canary", "canary-180m-flash"],
+        ["Parakeet", "parakeet-tdt_ctc-110m"],
+      ] as const) {
+        await local.getByRole("button", { name: `Download ${name}`, exact: true }).click();
+        await expect(inUse).toHaveText(`Model in use: ${name}`, { timeout: 180_000 });
+        await engine.click();
+        await page.getByRole("option", { name: `${family} (local model)`, exact: true }).click();
+        rmSync(join(tools.dir, "captured"), { force: true });
+        await mic.getByRole("button", { name: "Test transcription" }).click();
+        await expect.poll(() => existsSync(join(tools.dir, "captured"))).toBe(true);
+        await mic.getByRole("button", { name: "Stop test" }).click();
+        await expect(heard).toBeVisible({ timeout: 60_000 });
+      }
+      expect(settingsOf(home)).toEqual({ voice_model: "tiny", voice_language: "en" });
+      // Unloading ends the process that holds the model, and the next recording starts another.
+      await local.getByRole("button", { name: "Unload now" }).click();
+      await mic.getByRole("button", { name: "Test transcription" }).click();
+      await expect(heard).toHaveCount(0);
+      await mic.getByRole("button", { name: "Stop test" }).click();
+      await expect(heard).toBeVisible({ timeout: 60_000 });
     } finally {
       await quit();
     }

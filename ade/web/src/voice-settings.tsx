@@ -1,18 +1,11 @@
 import { GeneratorChoice, useTextGenerators } from "./text-generators";
 // The Voice page of Settings, and where the composer's `/voice settings` leads: the engine voice input uses on this
-// device, the CLI's `/voice settings` (the language and the whisper model, with its downloads) and how replies are
-// read aloud. The language and the model live in ~/.agents/settings.json, so the CLI and the app share them; the
-// engine and the read-aloud choices are this device's own (media-prefs.ts).
+// device, the CLI's `/voice settings` (the language and the local model, with its downloads) and how replies are read
+// aloud. The language and a whisper model live in ~/.agents/settings.json, so the CLI and the app share them; a model
+// the CLI cannot run is the app's own setting, and the engine and the read-aloud choices are this device's own
+// (media-prefs.ts).
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import {
-  SelectControl,
-  SelectDescription,
-  SelectLabel,
-  SelectPopup,
-  SelectRoot,
-  SelectTrigger,
-} from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -32,25 +25,22 @@ import {
   type VoiceStatus,
 } from "./media-ipc";
 import { savePrefs, useMediaPrefs, unloadTimes, type MediaPrefs } from "./media-prefs";
+import { VoiceDestination } from "./voice-settings-destination";
+import { Choose, ModelLine } from "./voice-settings-parts";
+import { ReadAloudVoice } from "./voice-settings-reading";
 import { SpeechDictionary } from "./settings-speech-dictionary";
 import { MicrophoneTests } from "./microphone-tests";
 import { useTranslation } from "./internationalization";
-import { localVoices, readAloud } from "./read-aloud";
+import { readAloud } from "./read-aloud";
 import {
-  VOICE_LANGUAGES,
   SPEED_CHOICES,
-  actionLabel,
   engineChoices,
   engineLine,
-  englishOnly,
+  filterChoices,
   languageChoices,
   languageNote,
-  meter,
   modelRows,
-  modelSize,
-  type Choice,
   type ModelAction,
-  type ModelRow,
 } from "./voice-settings-model";
 
 /** What the page asks for; each is one press or one choice. */
@@ -71,117 +61,6 @@ export type VoiceSettingsActions = {
   skipCode(skip: boolean): void;
   privacy(pane: PrivacyPane): void;
 };
-
-function Choose({
-  label,
-  description,
-  choices,
-  value,
-  onChange,
-}: {
-  label: string;
-  description?: string;
-  choices: Choice[];
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <SelectRoot label={label} description={description} options={choices} value={value} onValueChange={onChange}>
-      <SelectLabel />
-      <SelectControl>
-        <SelectTrigger />
-        <SelectPopup />
-      </SelectControl>
-      <SelectDescription />
-    </SelectRoot>
-  );
-}
-
-function SystemVoice({ selected }: { selected?: string }) {
-  const t = useTranslation();
-  const [voices, setVoices] = useState(localVoices);
-  useEffect(() => {
-    const synth = window.speechSynthesis;
-    const refresh = () => setVoices(localVoices());
-    synth?.addEventListener?.("voiceschanged", refresh);
-    refresh();
-    return () => synth?.removeEventListener?.("voiceschanged", refresh);
-  }, []);
-  const missing = selected && !voices.some((v) => v.voiceURI === selected);
-  return (
-    <Choose
-      label={t("System voice")}
-      description={
-        missing
-          ? t("This voice is no longer available. Choose another voice to read aloud.")
-          : t("Word timing is estimated when the voice does not report word boundaries.")
-      }
-      value={selected ? "local:" + selected : "auto"}
-      onChange={(v) => savePrefs({ readAloudVoice: v === "auto" ? undefined : v.slice(6) })}
-      choices={[
-        { value: "auto", label: t("System default") },
-        ...(missing ? [{ value: "local:" + selected, label: t("Voice unavailable"), disabled: true }] : []),
-        ...voices.map((v) => ({ value: "local:" + v.voiceURI, label: v.name + " (" + v.lang + ")" })),
-      ]}
-    />
-  );
-}
-function ModelLine({
-  row,
-  confirming,
-  onAction,
-}: {
-  row: ModelRow;
-  /** Its Delete was pressed once: the next press deletes. */
-  confirming: boolean;
-  onAction: (action: ModelAction) => void;
-}) {
-  const { model } = row;
-  const size = modelSize(model.bytes);
-  return (
-    <li
-      aria-label={model.name}
-      tabIndex={-1}
-      className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-surface-muted focus:bg-surface-muted"
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="min-w-44 flex-1 font-mono text-xs">{model.name}</span>
-        {englishOnly(model.name) && <span className="text-xs text-secondary">English only</span>}
-        {model.known && (
-          <span
-            role="img"
-            aria-label={`Speed ${model.speed} of 5, accuracy ${model.accuracy} of 5`}
-            className="text-xs whitespace-nowrap text-secondary"
-          >
-            speed {meter(model.speed)} accuracy {meter(model.accuracy)}
-          </span>
-        )}
-        {size && <span className="w-16 text-right text-xs text-secondary tabular-nums">{size}</span>}
-        {row.status && (
-          <span data-model-state={model.state} className="text-xs font-medium whitespace-nowrap">
-            {row.status}
-          </span>
-        )}
-        {row.actions.map((action) => (
-          <Button
-            key={action}
-            size="sm"
-            variant={action === "use" || action === "download" || action === "resume" ? "secondary" : "ghost"}
-            aria-label={`${actionLabel(action, confirming)} ${model.name}`}
-            onClick={() => onAction(action)}
-          >
-            {actionLabel(action, confirming)}
-          </Button>
-        ))}
-      </div>
-      {model.problem && (
-        <p role="alert" className="text-xs break-words text-danger">
-          {model.problem}
-        </p>
-      )}
-    </li>
-  );
-}
 
 function Cleanup({ apple }: { apple: boolean }) {
   const generators = useTextGenerators().data;
@@ -293,6 +172,7 @@ export function VoiceSettingsView({
   problem,
   privacy,
   microphone,
+  destination,
   actions,
 }: {
   status: VoiceStatus;
@@ -303,6 +183,8 @@ export function VoiceSettingsView({
   /** Whether this system has privacy pages to open for the microphone and for speech recognition. */
   privacy: boolean;
   microphone?: React.ReactNode;
+  /** What the chosen place away from this device needs. */
+  destination?: React.ReactNode;
   actions: VoiceSettingsActions;
 }) {
   const [query, setQuery] = useState("");
@@ -311,7 +193,8 @@ export function VoiceSettingsView({
   const [notice, setNotice] = useState("");
   const [filter, setFilter] = useState("auto");
   const rows = modelRows(status, query, filter);
-  const note = languageNote(status);
+  const model = status.models.find((model) => model.name === status.model);
+  const note = model && languageNote(model, status.language);
   const act = (action: ModelAction, name: string) => {
     // A model is hundreds of megabytes that take minutes to fetch again, so deleting takes a second press.
     if (action === "delete" && (confirmation?.name !== name || confirmation.action !== action))
@@ -320,7 +203,7 @@ export function VoiceSettingsView({
     actions.model(action, name);
   };
   const t = useTranslation();
-  const canTranslate = !englishOnly(status.model) && !status.model.includes("turbo");
+  const canTranslate = !!model?.translates;
   const heading = "text-sm font-medium";
   return (
     <div className="flex flex-col gap-6" data-voice-settings="">
@@ -341,6 +224,7 @@ export function VoiceSettingsView({
           value={prefs.voiceEngine}
           onChange={actions.engine}
         />
+        {destination}
         <ul aria-label="Voice engines" className="flex flex-col gap-1 text-sm">
           {status.engines.map((engine) => (
             <li key={engine.id} data-available={engine.available}>
@@ -393,11 +277,11 @@ export function VoiceSettingsView({
         />
         {project && <SpeechDictionary key={project} project={project} />}
       </section>
-      <section aria-label="Whisper" className="flex flex-col gap-3">
-        <h2 className={heading}>Whisper</h2>
+      <section aria-label={t("Local models")} className="flex flex-col gap-3">
+        <h2 className={heading}>{t("Local models")}</h2>
         <Choose
           label={t("Speech acceleration")}
-          description={t("If acceleration fails, Whisper retries once on CPU.")}
+          description={t("If acceleration fails, the model runs once more on CPU.")}
           choices={[
             { value: "auto", label: t("Auto") },
             { value: "gpu:default", label: t("GPU") },
@@ -439,13 +323,14 @@ export function VoiceSettingsView({
           onCheckedChange={(speechStreaming) => actions.runtime({ speechStreaming })}
         />
         <p className="text-sm text-secondary">
-          The local model of /voice in Agent CLI. Its language and model are shared with the CLI; the models are kept in
-          ~/.agents/models.
+          {t(
+            "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.",
+          )}
         </p>
         <Choose
           label="Language"
-          description="The language whisper listens for."
-          choices={languageChoices(status.language, status.model)}
+          description={t("The language the model listens for.")}
+          choices={languageChoices(status.language, model)}
           value={status.language}
           onChange={actions.language}
         />
@@ -456,11 +341,11 @@ export function VoiceSettingsView({
           onCheckedChange={actions.translate}
         />
         <p className="text-xs text-secondary">
-          {t("Translation requires a multilingual Whisper model other than Turbo.")}
+          {t("Translation requires a multilingual Whisper model other than Turbo, or a Canary model.")}
         </p>
         {note && (
           <p role="status" className="text-sm text-secondary">
-            {note}
+            {t(...note)}
           </p>
         )}
         <p className="text-sm">
@@ -470,11 +355,13 @@ export function VoiceSettingsView({
           {actions.importing ? t("Checking model…") : t("Use existing")}
         </Button>
         <p className="text-xs text-secondary">
-          {t("Select a Whisper GGML file from the catalog. Downloads check Handy and Hugging Face caches first.")}
+          {t(
+            "Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.",
+          )}
         </p>
         <Choose
           label={t("Filter by language")}
-          choices={[{ value: "auto", label: t("All languages") }, ...VOICE_LANGUAGES.slice(1)]}
+          choices={[{ value: "auto", label: t("All languages") }, ...filterChoices(status.models)]}
           value={filter}
           onChange={setFilter}
         />
@@ -545,7 +432,7 @@ export function VoiceSettingsView({
               setNotice("");
               setQuery(event.target.value);
             }}
-            placeholder="tiny, small, medium, large, q5, en"
+            placeholder="tiny, large, q5, parakeet, canary, moonshine"
           />
           <p className="text-xs text-secondary">
             ↑ ↓ to select · Enter to use or download · Ctrl+D twice to delete or cancel
@@ -555,7 +442,7 @@ export function VoiceSettingsView({
               {notice}
             </p>
           )}
-          <ul aria-label="Whisper models" data-voice-models="" className="flex flex-col">
+          <ul aria-label={t("Local models")} data-voice-models="" className="flex flex-col">
             {rows.map((row) => (
               <ModelLine
                 key={row.model.name}
@@ -568,9 +455,9 @@ export function VoiceSettingsView({
           {rows.length === 0 && <p className="text-sm text-secondary">No matching models.</p>}
         </div>
       </section>
-      <section aria-label="Read aloud" className="flex flex-col gap-3">
+      <section id="read-aloud" aria-label="Read aloud" className="flex flex-col gap-3">
         <h2 className={heading}>Read aloud</h2>
-        <SystemVoice selected={prefs.readAloudVoice} />
+        <ReadAloudVoice prefs={prefs} />
         <Choose
           label="Speed"
           choices={SPEED_CHOICES}
@@ -651,7 +538,7 @@ export function VoiceSettingsPanel({ project }: { project?: string }) {
     translate: (speechTranslateToEnglish) => void savePrefs({ speechTranslateToEnglish }),
     engine: (id) => {
       savePrefs({ voiceEngine: id });
-      if (id === "off" || id === "apple") unload();
+      if (id !== "auto" && id !== "whisper") unload();
     },
     language: (language) => void apply(voiceSettingsSet({ language })),
     model: (action, name) => {
@@ -690,6 +577,7 @@ export function VoiceSettingsPanel({ project }: { project?: string }) {
           <Cleanup apple={(prefs.voiceEngine === "auto" ? status.data.engine : prefs.voiceEngine) === "apple"} />
         </>
       }
+      destination={<VoiceDestination engine={prefs.voiceEngine} engines={status.data.engines} />}
       prefs={prefs}
       problem={problem}
       privacy={/Mac/.test(navigator.userAgent)}

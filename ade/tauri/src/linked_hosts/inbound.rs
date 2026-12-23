@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
+use base64::Engine as _;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -36,6 +37,8 @@ use super::{pr, secret};
 /// A prompt may be long; nothing else comes near this.
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_SMALL: usize = 16 * 1024;
+/// A recording, five minutes and a little of 16 kHz speech in base64.
+const MAX_RECORDING: usize = 16 * 1024 * 1024;
 /// A quiet stream is written to this often.
 const PING: Duration = Duration::from_secs(15);
 /// How many sessions one stream follows.
@@ -233,6 +236,23 @@ struct Back {
     access: Access,
 }
 
+fn yes() -> bool {
+    true
+}
+
+/// A recording to transcribe. What a later version adds is passed over, not refused.
+#[derive(Deserialize)]
+struct Recording {
+    /// The WAV file in base64.
+    audio: String,
+    #[serde(default)]
+    language: String,
+    #[serde(default)]
+    translate: bool,
+    #[serde(default = "yes")]
+    silence_filtering: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PrCall {
@@ -401,6 +421,13 @@ impl Links {
                 Err(refused) => answer(refused),
             },
             "pr" => result(read::<PrCall>(head, body, MAX_BODY).and_then(|call| self.pr(gate, &client, &inbound, call))),
+            "voice" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.voice(&inbound).map(|app| app.voice()))),
+            // Refused before its recording is read: a link that may not, sends none.
+            "transcribe" => result(self.voice(&inbound).cloned().and_then(|app| {
+                let sent: Recording = read(head, body, MAX_RECORDING)?;
+                let wav = base64::engine::general_purpose::STANDARD.decode(&sent.audio).map_err(|_| Response::error(400, "invalid", "The recording does not read."))?;
+                Ok(app.transcribe(&wav, &sent.language, sent.translate, sent.silence_filtering))
+            })),
             "connect" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.connect(gate, &inbound))),
             "back" => result(read::<Back>(head, body, MAX_SMALL).and_then(|back| self.back(gate, &inbound, back))),
             "unlink" => {
@@ -638,6 +665,14 @@ impl Links {
         }
         self.hosts.wrong_code(now);
         Err(Response::error(409, "unreachable", &format!("This computer could not link back to {} at the addresses given.", inbound.label)))
+    }
+
+    /// The app, for a link that may put this computer to work: transcribing takes its processor.
+    fn voice(&self, inbound: &Inbound) -> Result<&Arc<dyn super::hosts::App>, Response> {
+        if !inbound.access.operates() {
+            return Err(forbidden("read_only", "This link reads only. It starts and changes nothing on this computer."));
+        }
+        self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))
     }
 
     fn connect(&self, gate: &Gate<'_>, inbound: &Inbound) -> Result<Value, Response> {

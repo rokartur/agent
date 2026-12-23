@@ -32,9 +32,9 @@ import {
   voiceCleanup,
   voiceStatus,
 } from "./media-ipc";
-import { transcriptWords } from "./voice-filler";
-import { correctSpeech, dictionary, SpeechProject } from "./speech-dictionary";
-import { loadPrefs, useMediaPrefs } from "./media-prefs";
+import { awayEngine, cloudEngine, transcriptWords } from "./voice-filler";
+import { correctSpeech, dictionary, speechHints, SpeechProject } from "./speech-dictionary";
+import { DEFAULT_OPENROUTER_MODEL, loadPrefs, useMediaPrefs } from "./media-prefs";
 import { platformContext } from "./keys-context";
 import { browserAudio, browserRecorderAvailable } from "./browser-audio";
 import {
@@ -64,6 +64,8 @@ let holder: string | null = null;
 let generation = 0;
 let starting: Promise<void> = Promise.resolve();
 let clearHeld: (() => void) | undefined;
+/** The project of the recording that starts, for its words. */
+let speaking: string | undefined;
 
 // T3's auto mode treats a 300 ms press as push-to-talk. macOS can omit KeyD's
 // keyup under Command, so releasing any chord modifier also ends the press.
@@ -122,6 +124,10 @@ export function voiceInput() {
                 streaming: prefs.speechStreaming,
                 microphones: prefs.voiceMicrophones,
                 silence_filtering: prefs.speechSilenceFiltering !== false,
+                ...(cloudEngine(options.engine) && {
+                  words: speechHints(speaking),
+                  cloud_model: prefs.voiceOpenRouterModel ?? DEFAULT_OPENROUTER_MODEL,
+                }),
               },
               onEvent,
             );
@@ -143,6 +149,7 @@ export function startVoice(owner: string, mode: VoiceMode, sink: VoiceSink, proj
   clearHeld?.();
   generation++;
   holder = owner;
+  speaking = project;
   const prefs = loadPrefs();
   const engine = prefs.voiceEngine;
   let language = "auto";
@@ -161,7 +168,7 @@ export function startVoice(owner: string, mode: VoiceMode, sink: VoiceSink, proj
       const actual = voice.state().engine;
       const model = prefs.speechPostProcessingModelSelection;
       const cue = prefs.speechCorrectionWord ?? "";
-      const eligible = actual === "whisper" || actual === "fake" || actual === "apple";
+      const eligible = actual === "whisper" || actual === "fake" || actual === "apple" || awayEngine(actual);
       const clean = eligible && !!model && !platformContext().isWeb;
       const text = transcriptWords(
         raw,
@@ -200,7 +207,16 @@ export function useVoice(owner: string) {
   return { voice, mine, state, busy: !mine && voice.active() };
 }
 
-const RETRIABLE: VoiceErrorCode[] = ["transcription-failed", "start-failed", "microphone-failed", "interrupted"];
+const RETRIABLE: VoiceErrorCode[] = [
+  "transcription-failed",
+  "start-failed",
+  "microphone-failed",
+  "interrupted",
+  "cloud-failed",
+  "environment-failed",
+];
+/** Where the recording was to go is the user's own choice: that it failed there, and what to do, is said in full. */
+const NAMED: VoiceErrorCode[] = ["cloud-failed", "environment-failed"];
 
 /** A level as the height of its bar, in percent: quiet speech still shows, loud speech does not clip early. */
 export function barHeight(level: number) {
@@ -351,16 +367,20 @@ export function VoiceNote({
   onDismiss: () => void;
 }) {
   const link = "rounded px-1 font-medium text-foreground underline-offset-2 hover:underline";
+  const named = NAMED.includes(error.code);
   return (
     <div
       role="alert"
       title={error.message}
-      className="flex min-w-0 items-center gap-1.5 rounded-full bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary"
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary",
+        named ? "rounded-lg" : "rounded-full",
+      )}
     >
       <IconAlertTriangle className="size-3.5 shrink-0" />
-      <span className="truncate">
+      <span className={named ? "min-w-0 break-words" : "truncate"}>
         <span className="font-medium text-foreground">{error.label}</span>
-        {error.message !== error.label && <span className="sr-only">. {error.message}</span>}
+        {error.message !== error.label && <span className={named ? undefined : "sr-only"}>. {error.message}</span>}
       </span>
       {onRetry && RETRIABLE.includes(error.code) && (
         <button type="button" className={link} onClick={onRetry}>
