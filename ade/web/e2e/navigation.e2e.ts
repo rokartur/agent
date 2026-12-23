@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { session, lastRecord, rowMenu } from "./sidebar-helpers";
-import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test, workspaceViewport } from "./app";
 
 test("the sidebar header uses the sidebar theme without a decorative banner", async ({ launch }) => {
   const app = await launch(newHome());
@@ -160,13 +160,8 @@ test("choosing a history entry in the narrow drawer returns to the composer", as
   await page.getByRole("button", { name: "New thread", exact: true }).click();
   await expect(message).toHaveValue("");
   await message.fill("next draft");
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 720,
-    height: 620,
-    deviceScaleFactor: 2,
-    mobile: false,
-  });
+  // It waits for the narrow layout: until then the sidebar's own toggle has the same name, and it stays in the hidden sidebar.
+  await workspaceViewport(page, 720);
   const drawer = page.getByRole("dialog", { name: "Threads" });
   for (const [name, draft] of [
     ["Go back", "previous draft"],
