@@ -853,15 +853,19 @@ impl Editor {
             let room = width.saturating_sub(display_width(first)).max(1);
             let mut shown = String::new();
             let mut used = 0;
+            let mut ends_in_code = false;
             for (step, hidden) in steps(ghost) {
                 let w = step_width(step, hidden);
                 if used + w > room {
                     // As in `wrap`: without its next letter a joiner would show as a code.
-                    shown.truncate(shown.trim_end_matches(JOINERS).len());
+                    if !ends_in_code {
+                        shown.truncate(shown.trim_end_matches(JOINERS).len());
+                    }
                     break;
                 }
                 used += w;
                 shown.push_str(step);
+                ends_in_code = hidden;
             }
             if !shown.is_empty() {
                 first_line.push(span(shown, super::render::DIM));
@@ -1183,6 +1187,8 @@ mod tests {
         let mut empty = Editor::new();
         empty.ghost = Some("CPU\u{200C}ها".into());
         assert_eq!(rows(&empty.render(5).0), ["❯ CPU"]);
+        empty.ghost = Some("a\u{200C}b".into());
+        assert_eq!(rows(&empty.render(9).0), ["❯ aU+200C"], "one that joins nothing keeps its code");
     }
 
     #[test]
