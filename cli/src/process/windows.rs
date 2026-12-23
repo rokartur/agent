@@ -124,7 +124,13 @@ fn find_shim(program: &OsStr, path: &OsStr) -> Option<PathBuf> {
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let program = program.as_ref();
     let shim = find_shim(program, &std::env::var_os("PATH").unwrap_or_default());
-    let mut command = Command::new(shim.as_deref().map_or(program, Path::as_os_str));
+    let program = shim.as_deref().map_or(program, Path::as_os_str);
+    let mut command = Command::new(program);
+    // Most of these files run a bare `node`, and cmd.exe looks for it in the current folder first: a project's own
+    // `node.bat` would run.
+    if Path::new(program).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")) {
+        command.env("NoDefaultCurrentDirectoryInExePath", "1");
+    }
     command.stdin(Stdio::null());
     command.env_remove(crate::mcp::CLIENT_SERVERS_ENV);
     // Set for a session's process only: an `agent acp` its Bash starts routes again.
@@ -418,6 +424,24 @@ fn a_bare_name_starts_its_cmd_shim() {
     let report = String::from_utf8_lossy(&rerun.stdout);
     assert!(report.contains("1 passed"), "{report}");
     assert_eq!(beside_an_exe, None);
+}
+
+#[test]
+fn a_projects_own_node_never_runs_for_a_cmd_shim() {
+    let root = std::env::temp_dir().join(format!("agent-hostile-{}", std::process::id()));
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let ran = root.join("ran");
+    std::fs::write(project.join("node.bat"), format!("@echo ran> \"{}\"\r\n", ran.display())).unwrap();
+    let shim = root.join("agent-server.cmd");
+    std::fs::write(&shim, "@node --version\r\n").unwrap();
+    #[allow(clippy::disallowed_methods)]
+    Command::new(&shim).current_dir(&project).output().unwrap();
+    assert!(std::fs::remove_file(&ran).is_ok(), "the file alone runs it");
+    command(&shim).current_dir(&project).output().unwrap();
+    let hostile = ran.exists();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(!hostile);
 }
 
 #[test]
