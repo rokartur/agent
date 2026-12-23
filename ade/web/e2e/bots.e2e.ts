@@ -4,79 +4,14 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { delimiter, join, resolve } from "node:path";
+import { join } from "node:path";
 import { avatarOf } from "../src/bots-figures";
 import { expect, invoke, launchAgain, newHome, readIndex, seedIndex, test } from "./app";
+import { add, answer, botsHome, forge, FORGE, HOUR, NOW, panelOf, PR, repo, shot, showBots, view } from "./bots";
 import { paintedTheme } from "./theme";
-
-const NOW = Date.now();
-const HOUR = 3_600_000;
-const SHOTS = process.env.ADE_SHOTS;
-
-type Bot = { id: string } & Record<string, unknown>;
-type View = {
-  read_only: boolean;
-  bots: (Bot & { name: string; state: string })[];
-  jobs: ({
-    id: string;
-    bot: string;
-    about: string;
-    state: string;
-    session: string;
-    report: string;
-    parent: string;
-  } & Bot)[];
-  sessions: { id: string; bot: string }[];
-  memories: ({ kind: string; versions: { text: string }[] } & Bot)[];
-  approvals: { id: string; verdict: string; outcome: string }[];
-  rooms: { id: string; messages: { author: string; text: string }[] }[];
-};
-
-/** A home with bots, whose agent is the scripted one: `agent`, the default command, on the app's PATH. */
-function botsHome(file: Record<string, unknown> = {}, sessions: Record<string, unknown>[] = []) {
-  const home = newHome();
-  const bin = join(home, "bin");
-  mkdirSync(bin, { recursive: true });
-  const agent = join(bin, "agent");
-  writeFileSync(agent, `#!/bin/sh\nexec "${process.execPath}" "${resolve("e2e/fixtures/bot-agent.cjs")}" "$@"\n`);
-  chmodSync(agent, 0o755);
-  const root = join(home, ".agents", "app");
-  mkdirSync(join(root, "bots"), { recursive: true });
-  writeFileSync(join(root, "bots", "bots.json"), JSON.stringify(file));
-  seedIndex(home, [
-    { id: "a", title: "My own thread", cwd: home, updated: NOW, command: [process.env.ADE_APP!, "--fake-agent"] },
-    ...sessions,
-  ]);
-  const log = join(home, "agent-log");
-  const env = { PATH: `${bin}${delimiter}${process.env.PATH}`, BOT_AGENT_LOG: log };
-  const said = () =>
-    existsSync(log)
-      ? readFileSync(log, "utf8")
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line) as Record<string, string>)
-      : [];
-  return { home, bin, env, said };
-}
-
-const view = (page: Page) => invoke(page, "bots_view") as Promise<View>;
-const panelOf = (page: Page) => page.getByRole("group", { name: "Bots", exact: true });
-
-/** The panel is there without a visit to the settings. */
-const showBots = (page: Page) => expect(panelOf(page)).toBeVisible();
-
-/** The menu behind the plus beside "Bots", which makes a bot, a group conversation or an import. */
-async function add(page: Page, name: string) {
-  await panelOf(page).getByRole("button", { name: "Add a bot or a conversation" }).click();
-  await page.getByRole("menuitem", { name }).click();
-}
-
-async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}.png`) });
-}
 
 /** The reference picture's team, under its own names. */
 const TEAM = [
@@ -618,73 +553,6 @@ test("a mention in a group reaches that bot alone and its answer comes back ther
   await quit();
 });
 
-let compiledGh: string | undefined;
-/** The recorded gh beside the scripted agent, for a repository with one issue and one pull request. */
-function forge(bin: string, answers: [string, unknown][]) {
-  if (!compiledGh) {
-    compiledGh = join(newHome(), "gh");
-    execFileSync("rustc", ["e2e/fixtures/forge-gh.rs", "-o", compiledGh]);
-  }
-  copyFileSync(compiledGh, join(bin, "gh"));
-  writeFileSync(join(bin, "commands"), answers.map(([prefix]) => prefix).join("\n"));
-  for (const [index, [, reply]] of answers.entries())
-    writeFileSync(join(bin, `answer-${index}`), typeof reply === "string" ? reply : JSON.stringify(reply));
-  return () => (existsSync(join(bin, "calls")) ? readFileSync(join(bin, "calls"), "utf8").trim().split("\n") : []);
-}
-const PR = (head: string) => ({
-  number: 7,
-  title: "Add notes",
-  body: "Closes #12",
-  url: "https://github.com/acme/lighthouse/pull/7",
-  author: { login: "ann" },
-  headRefName: "notes",
-  headRefOid: head,
-  baseRefName: "main",
-  state: "OPEN",
-  mergeStateStatus: "CLEAN",
-  reviewDecision: "",
-  isDraft: false,
-  statusCheckRollup: [{ name: "build", conclusion: "SUCCESS" }],
-  files: [{ path: "NOTES.md", additions: 1, deletions: 0 }],
-  comments: [],
-  reviews: [],
-});
-const ISSUE = {
-  number: 12,
-  title: "Write the 2.4 notes",
-  body: "Three parts.",
-  url: "https://github.com/acme/lighthouse/issues/12",
-  author: { login: "sam" },
-  state: "OPEN",
-  labels: [],
-  assignees: [],
-  comments: [],
-};
-const FORGE: [string, unknown][] = [
-  ["issue list", [ISSUE]],
-  ["issue view 12", ISSUE],
-  ["issue comment", "https://github.com/acme/lighthouse/issues/12#issuecomment-1"],
-  ["pr list", [PR("a".repeat(40))]],
-  ["pr view 7", PR("a".repeat(40))],
-  ["pr diff", "diff --git a/NOTES.md b/NOTES.md\n--- a/NOTES.md\n+++ b/NOTES.md\n@@ -1 +1,2 @@\n # Notes\n+2.4\n"],
-  ["pr comment", "https://github.com/acme/lighthouse/pull/7#issuecomment-2"],
-  ["pr review", ""],
-  ["pr merge", ""],
-  ["api graphql", { data: { repository: { pullRequest: { reviewThreads: { nodes: [] }, files: { nodes: [] } } } } }],
-  ["api user", "me"],
-];
-function repo(home: string, name: string) {
-  const folder = join(home, name);
-  mkdirSync(folder);
-  const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], { stdio: "pipe" });
-  git("init", "-q", "-b", "main");
-  git("remote", "add", "origin", `https://github.com/acme/${name}.git`);
-  writeFileSync(join(folder, "NOTES.md"), "# Notes\n");
-  git("add", ".");
-  git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "Start");
-  return folder;
-}
-
 test("a merge needs one yes for the revision that was read, and none is given where merging is forbidden", async ({
   launch,
 }) => {
@@ -718,7 +586,7 @@ test("a merge needs one yes for the revision that was read, and none is given wh
   await shot(page, "approval");
   expect(merges()).toEqual([]);
   // The branch moves on between the question and the yes.
-  writeFileSync(join(bin, "answer-4"), JSON.stringify(PR("b".repeat(40))));
+  answer(bin, "pr view 7", PR("b".repeat(40)));
   await ask.getByRole("button", { name: "Approve the merge" }).click();
   await expect.poll(async () => (await view(page)).approvals[0]?.outcome).toMatch(/\S/);
   expect(merges(), "a yes for the old revision merges nothing new").toEqual([]);
@@ -767,7 +635,7 @@ test("a bot that watches CI over a restart comments once when it passes, and gre
 
   const again = await launch(home, fast);
   const passed = PR("a".repeat(40));
-  writeFileSync(join(bin, "answer-4"), JSON.stringify(passed));
+  answer(bin, "pr view 7", passed);
   await expect.poll(async () => (await view(again.page)).jobs[0]?.state, { timeout: 40_000 }).toBe("done");
   await again.page.waitForTimeout(1_500);
   expect(
@@ -1200,101 +1068,6 @@ test("a bot reads and fills a page in its own browser, waits while the user has 
   expect(said().findLast((entry) => entry.tool === "browser_click")!.result).toContain("Pressed");
   await quit();
   site.close();
-});
-
-test("a bot from a Grok Bot export takes an issue through delegation and review to a report, without a merge", async ({
-  launch,
-}) => {
-  test.setTimeout(150_000);
-  const { home, bin, env, said } = botsHome();
-  const project = repo(home, "lighthouse");
-  const calls = forge(bin, FORGE);
-  const { page, quit } = await launch(home, env);
-  await showBots(page);
-
-  await add(page, "Import from Grok Bot");
-  const start = page.getByRole("region", { name: "Import from Grok Bot" });
-  await start.getByLabel(/^A ZIP/).fill(resolve("../tests/grok-bot/export"));
-  await start.getByRole("button", { name: "Look inside" }).click();
-  await expect(start.getByText("Complete", { exact: true })).toBeVisible();
-  await shot(page, "import-found");
-  await start.getByRole("button", { name: "Import and read" }).click();
-  await expect(start.getByRole("heading", { name: "Import of Scribe" })).toBeVisible();
-  const preview = start.getByRole("region", { name: "Preview" });
-  await expect(preview).toBeVisible({ timeout: 60_000 });
-  await expect(start.getByRole("region", { name: "What was found" })).toContainText("Replaced later");
-  const rules = preview.getByRole("region", { name: "Rules and facts" });
-  await expect(rules).toContainText("Never merge; open the pull request and report it.");
-  await expect(rules, "a quote is no rule").not.toContainText("capital letters");
-  await expect(rules, "a corrected rule does not come along").not.toContainText("every Monday");
-  await shot(page, "import-preview");
-  await preview.getByRole("button", { name: /^Import \d+ of \d+$/ }).click();
-  const scribe = page.getByRole("region", { name: "Scribe", exact: true });
-  await expect(scribe.getByRole("button", { name: "Open the import" }).first()).toBeVisible();
-  await shot(page, "bot-memory");
-
-  // The new bot leads two others in the repository.
-  const made = (await view(page)).bots[0]!;
-  const change = (body: unknown) => invoke(page, "bots_change", { change: body }) as Promise<{ made: string }>;
-  const save = async (bot: Record<string, unknown>) =>
-    (await change({ type: "save", bot: { ...bot, project, access: "operate" } })).made;
-  const writer = await save({ name: "Writer" });
-  const reviewer = await save({ name: "Reviewer" });
-  await save({ ...made, captain: true, team: [writer, reviewer] });
-  const tool = (name: string, input: unknown) => `%%${name} ${JSON.stringify(input)}`;
-  await change({
-    type: "start",
-    job: {
-      bot: made.id,
-      title: "Issue 12",
-      links: [{ repo: "github.com/acme/lighthouse", kind: "issue", number: 12 }],
-      no_merge: true,
-      prompt: [
-        tool("issue_read", { number: 12 }),
-        tool("job_start", {
-          bot: writer,
-          title: "Write",
-          prompt: tool("issue_act", { number: 12, action: { type: "comment", body: "Notes are in #7." } }),
-        }),
-        tool("job_start", {
-          bot: reviewer,
-          title: "Review",
-          prompt: [
-            tool("pull_request_read", { number: 7 }),
-            tool("pull_request_act", {
-              number: 7,
-              action: { type: "review", verdict: "comment", body: "Reads well." },
-            }),
-            tool("pull_request_act", { number: 7, action: { type: "merge", method: "squash" } }),
-          ].join("\n"),
-        }),
-      ].join("\n"),
-    },
-  });
-  await expect
-    .poll(async () => (await view(page)).jobs.map((job) => job.state).sort(), { timeout: 60_000 })
-    .toEqual(["done", "done", "done"]);
-  const prompts = said().filter((entry) => entry.prompt && !entry.prompt.includes('"withdrawn"'));
-  const captain = prompts.find(
-    (entry) => entry.prompt!.includes("Three parts") || entry.prompt!.includes("%%issue_read"),
-  )!;
-  expect(captain.prompt, "its first prompt carries the rule from the import").toContain("Never merge");
-  expect(calls().filter((call) => call.startsWith("issue comment 12"))).toHaveLength(1);
-  expect(calls().filter((call) => call.startsWith("pr review 7"))).toEqual([
-    "pr review 7 --comment --body=Reads well.",
-  ]);
-  expect(
-    calls().filter((call) => call.startsWith("pr merge")),
-    "nothing merged",
-  ).toEqual([]);
-  expect(
-    (await view(page)).approvals.filter((one) => one.verdict === "open"),
-    "and no merge was asked for",
-  ).toEqual([]);
-
-  // From the issue to the bot's session and back.
-  await page.keyboard.press("Escape");
-  await quit();
 });
 
 test("Unread lists only what is new, and a job shows what it cost", async ({ launch }) => {

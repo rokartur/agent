@@ -184,11 +184,12 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
     if !project.is_empty() && !Path::new(project).is_dir() {
         return Err(format!("{project} is not a folder on this computer."));
     }
+    let command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
     let mut meta = if worktree {
         if project.is_empty() {
             return Err("A worktree needs a project. Choose one for the bot or for this job.".into());
         }
-        tauri::async_runtime::block_on(ipc::worktree_session(app, project.to_string(), id.to_string()))?;
+        tauri::async_runtime::block_on(ipc::worktree_session(app, project.to_string(), id.to_string(), command.clone()))?;
         app.state::<Mutex<Store>>().lock().unwrap().session(id).ok_or("The worktree's session was not kept.")?
     } else if project.is_empty() {
         let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
@@ -199,7 +200,7 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
         let of = beside.map(|beside| beside.project.clone()).unwrap_or_default();
         SessionMeta { id: id.into(), cwd: project.into(), project: of, ..SessionMeta::default() }
     };
-    meta.command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
+    meta.command = command;
     (meta.bot, meta.account, meta.updated) = (bot.id.clone(), bot.account.clone(), now_ms());
     meta.extra.insert(UNSET.into(), true.into());
     meta.title = if title.is_empty() { meta.title } else { title.into() };

@@ -127,7 +127,7 @@ export function useBots(enabled = true) {
   return useQuery({ queryKey: BOTS_KEY, queryFn: botsView, enabled });
 }
 
-/** Reads the bots again whenever Rust or a session says something changed. Mounted once, by the window. */
+/** Reads the bots again whenever Rust says something changed; the window does so when a turn starts or ends. Mounted once. */
 export function useBotEvents(enabled: boolean) {
   const client = useQueryClient();
   useEffect(() => {

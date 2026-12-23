@@ -7,12 +7,16 @@
 //   %%say <text>            says it
 //   %%cost <dollars>        prices the session so far
 //   %%fail <text>           fails the turn
+//   %%commit <JSON>         writes `text` to `file` in the session's folder and commits it as `message`
+//   %%told <line>           runs the line when the bot hears that the jobs it handed on ended
 //   %%later <line>          runs the line when a pull request watch wakes the session
 // A prompt without such a line gets "Read: <its last line>". It reads an old conversation as `analysis.rs`'s test
-// agent does. With BOT_AGENT_LATE it says when a session opens, and offers the model "late" once that file is there.
+// agent does; with BOT_AGENT_HOLD it waits while it was asked for more parts than the number in that file.
+// With BOT_AGENT_LATE it says when a session opens, and offers the model "late" once that file is there.
 // Every prompt and every tool result is appended to BOT_AGENT_LOG, one JSON object a line.
-const { spawn } = require("node:child_process");
-const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const { execFileSync, spawn } = require("node:child_process");
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
 const { createInterface } = require("node:readline");
 
 const log = (entry) => {
@@ -48,6 +52,7 @@ function connect({ command, args, env }) {
 
 const late = process.env.BOT_AGENT_LATE;
 const sessions = new Map();
+const folders = new Map();
 /** The pickers of a session, as an agent with models, levels and modes has them. The level only the deep model has. */
 const chosen = new Map();
 const picker = (id, name, category, currentValue, options) => ({
@@ -82,8 +87,9 @@ const pickers = (sessionId) => {
 };
 const cancelled = new Set();
 const answers = new Map();
-/** `%%later <line>` of a session: run when the pull request's watch wakes it. On disk, for a restart in between. */
-const later = (sessionId) => `${process.env.BOT_AGENT_LOG}-${sessionId}`;
+/** What a session does on a later message: its `%%later` and `%%told` lines. On disk, for a restart in between. */
+const kept = (sessionId, when) => `${process.env.BOT_AGENT_LOG}-${sessionId}-${when}`;
+const WHEN = { later: "pull request watch", told: "Every job you handed on has ended" };
 let questions = 0;
 
 const say = (sessionId, text) =>
@@ -97,8 +103,9 @@ async function turn(sessionId, text, asked) {
   const servers = sessions.get(sessionId) ?? [];
   const lines = asked.split("\n").filter((line) => line.startsWith("%%"));
   log({ session: sessionId, prompt: text });
-  if (!lines.length && text.includes("pull request watch") && existsSync(later(sessionId)))
-    lines.push(...readFileSync(later(sessionId), "utf8").trim().split("\n"));
+  for (const [when, words] of Object.entries(WHEN))
+    if (!lines.length && text.includes(words) && existsSync(kept(sessionId, when)))
+      lines.push(...readFileSync(kept(sessionId, when), "utf8").trim().split("\n"));
   if (!lines.length) return say(sessionId, `Read: ${text.trim().split("\n").at(-1)}`);
   for (const line of lines) {
     if (cancelled.has(sessionId)) return;
@@ -106,8 +113,17 @@ async function turn(sessionId, text, asked) {
     if (name === "wait") {
       for (let left = Number(rest); left > 0 && !cancelled.has(sessionId); left -= 50)
         await new Promise((resolve) => setTimeout(resolve, 50));
-    } else if (name === "later") appendFileSync(later(sessionId), `%%${rest}\n`);
-    else if (name === "cost")
+    } else if (name in WHEN) appendFileSync(kept(sessionId, name), `%%${rest}\n`);
+    else if (name === "commit") {
+      const { file, text: written, message } = JSON.parse(rest);
+      const folder = folders.get(sessionId);
+      const git = (...args) => execFileSync("git", ["-C", folder, ...args], { encoding: "utf8" }).trim();
+      writeFileSync(join(folder, file), written);
+      git("add", file);
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message);
+      log({ session: sessionId, commit: git("rev-parse", "HEAD"), folder });
+      say(sessionId, `Committed ${message}.\n\n`);
+    } else if (name === "cost")
       send({
         method: "session/update",
         params: {
@@ -172,10 +188,24 @@ function analysis(prompt) {
       .find((line) => line.includes("Monday"))
       ?.replace(/^- /, "")
       .split(" ")[0];
+    // The bot's own idea, which nobody took up.
+    add(63, "rule", "Post the notes on the public blog.", { origin: "bot" });
     add(118, "rule", "Send the report every Friday at 15:00, Warsaw time.", { replaces: monday ? [monday] : [] });
     add(152, "open", "Screenshots for the 2.4 notes are missing.");
   }
   return { findings, routines: [], summary: "Notes for Lighthouse." };
+}
+
+/** Waits while BOT_AGENT_HOLD holds back the reading of an old conversation, and says which part is asked for. */
+async function reading(text) {
+  const parts = () =>
+    readFileSync(process.env.BOT_AGENT_LOG, "utf8")
+      .split("\n")
+      .filter((line) => line.includes('"part":')).length;
+  log({ part: `${text.slice(0, 48)} ${/\n\[(\d+)\] /.exec(text)?.[1] ?? ""}` });
+  const hold = process.env.BOT_AGENT_HOLD;
+  while (hold && parts() > Number(readFileSync(hold, "utf8"))) await new Promise((resolve) => setTimeout(resolve, 50));
+  return analysis(text);
 }
 
 // The app is gone: the tools' server must not keep this alive.
@@ -204,12 +234,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/new": {
       const sessionId = `bot-${process.pid}`;
       sessions.set(sessionId, params.mcpServers ?? []);
+      folders.set(sessionId, params.cwd);
       if (late) log({ session: sessionId, opened: true });
       return reply({ sessionId, configOptions: pickers(sessionId) });
     }
     case "session/resume":
     case "session/load":
       sessions.set(params.sessionId, params.mcpServers ?? []);
+      folders.set(params.sessionId, params.cwd);
       return reply({ configOptions: pickers(params.sessionId) });
     case "session/set_config_option": {
       const { sessionId, configId, value } = params;
@@ -235,7 +267,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       }
       const work =
         text.includes('"withdrawn"') || text.startsWith("These are the summaries")
-          ? Promise.resolve(say(sessionId, JSON.stringify(analysis(text))))
+          ? reading(text).then((found) => say(sessionId, JSON.stringify(found)))
           : turn(
               sessionId,
               text,

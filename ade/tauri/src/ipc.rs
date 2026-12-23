@@ -885,10 +885,11 @@ enum WorkspaceSource {
     FirstPrompt(Vec<String>),
 }
 
-/// A new session for `project` in a worktree of its own, under an id the caller chose.
-pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String) -> Result<String, String> {
+/// A new session of `command` for `project` in a worktree of its own, under an id the caller chose. The command is set
+/// from the start: preparing the worktree opens the session, and one opened for a session server keeps no log here.
+pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String, command: Vec<String>) -> Result<String, String> {
     let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
-    new_workspace(app, None, project, id, pick, None, false).await
+    new_workspace(app, Some(WorkspaceSource::Unattended(command)), project, id, pick, None, false).await
 }
 
 async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project: String, id: String, pick: Pick, consent: Option<String>, review_only: bool) -> Result<String, String> {
