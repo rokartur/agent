@@ -470,6 +470,7 @@ macro_rules! all {
             speech::voice_openrouter_finish,
             speech::voice_openrouter_cancel,
             speech::reading::read_aloud_speak,
+            speech::reading::read_aloud_words,
             speech::reading::read_aloud_stop,
             speech::reading::read_aloud_choices,
             speech::reading::read_aloud_models,

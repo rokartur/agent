@@ -45,6 +45,8 @@ pub struct ReadingModel {
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct ReadingModels {
     pub models: Vec<ReadingModel>,
+    /// The model that finds the word that sounds; not a voice.
+    pub word_timing: ReadingModel,
     /// Why this computer cannot run any of them; None when it can.
     pub unavailable: Option<String>,
 }
@@ -55,15 +57,16 @@ struct Part {
     url: String,
     bytes: u64,
     sha256: &'static str,
-    /// Its place in the repository on Hugging Face, where a copy may be in the user's cache.
-    cached: Option<String>,
+    /// Its repository on Hugging Face and its place there: a copy may be in the user's cache.
+    cached: Option<(&'static str, String)>,
 }
 
 const ESPEAK_FILE: &str = "espeak-ng-data.bin";
 
 impl Model {
     fn own(&self) -> Part {
-        Part::repository(format!("{}.gguf", self.id), self.path.into(), self.bytes, self.sha256)
+        let source = if self.id == catalog::WORD_TIMING.id { catalog::WORD_TIMING_SOURCE } else { (catalog::REPOSITORY, catalog::REVISION) };
+        Part::repository(source, format!("{}.gguf", self.id), self.path.into(), self.bytes, self.sha256)
     }
 
     /// The file of voice `id`, when it has one of its own.
@@ -74,7 +77,8 @@ impl Model {
             return Some(Part { file: format!("{}-{}.wav", self.id, voice.id), url, bytes, sha256, cached: None });
         }
         let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        Some(Part::repository(format!("{}-{}.safetensors", self.id, voice.id), format!("{folder}/embeddings/{}.safetensors", voice.id), bytes, sha256))
+        let source = (catalog::REPOSITORY, catalog::REVISION);
+        Some(Part::repository(source, format!("{}-{}.safetensors", self.id, voice.id), format!("{folder}/embeddings/{}.safetensors", voice.id), bytes, sha256))
     }
 
     /// Its own files, the model first, then eSpeak's data if it reads through that.
@@ -95,9 +99,9 @@ impl Model {
 }
 
 impl Part {
-    fn repository(file: String, path: String, bytes: u64, sha256: &'static str) -> Part {
-        let url = format!("https://huggingface.co/{}/resolve/{}/{path}", catalog::REPOSITORY, catalog::REVISION);
-        Part { file, url, bytes, sha256, cached: Some(path) }
+    fn repository((repository, revision): (&'static str, &str), file: String, path: String, bytes: u64, sha256: &'static str) -> Part {
+        let url = format!("https://huggingface.co/{repository}/resolve/{revision}/{path}");
+        Part { file, url, bytes, sha256, cached: Some((repository, path)) }
     }
 
     fn here(&self, dir: &Path) -> bool {
@@ -142,6 +146,16 @@ pub(super) fn model(id: &str) -> Option<&'static Model> {
     catalog::MODELS.iter().find(|model| model.id == id)
 }
 
+/// The voices and the word timing: all that is fetched, kept and removed here.
+fn all() -> impl Iterator<Item = &'static Model> {
+    catalog::MODELS.iter().chain([&catalog::WORD_TIMING])
+}
+
+/// One of `all`.
+fn known(id: &str) -> Option<&'static Model> {
+    all().find(|model| model.id == id)
+}
+
 const NO_ENGINE: &str = "Local voices do not run on this computer: there is no voice engine for its system and processor.";
 
 /// Whether everything `model` needs is here.
@@ -163,7 +177,7 @@ struct Inner {
 impl Downloads {
     /// Starts fetching what `id` still needs, on a thread of its own.
     pub(super) fn start(&self, home: &Path, curl: Option<&Path>, id: &str) -> Result<(), String> {
-        let model = model(id).ok_or_else(|| format!("{id} is not a voice Agent can download."))?;
+        let model = known(id).ok_or_else(|| format!("{id} is not a voice Agent can download."))?;
         let runtime = catalog::runtime().ok_or(NO_ENGINE)?;
         let curl = curl.ok_or("Downloading a voice needs curl, and this device has none.")?.to_path_buf();
         let cancel = {
@@ -229,8 +243,8 @@ fn fetch(home: &Path, curl: &Path, model: &Model, runtime: &Runtime, cancel: &At
 
 /// Copies of `part` in the user's Hugging Face cache.
 fn in_cache(home: &Path, part: &Part) -> Vec<PathBuf> {
-    let Some(cached) = &part.cached else { return Vec::new() };
-    let snapshots = home.join(format!(".cache/huggingface/hub/models--{}/snapshots", catalog::REPOSITORY.replace('/', "--")));
+    let Some((repository, cached)) = &part.cached else { return Vec::new() };
+    let snapshots = home.join(format!(".cache/huggingface/hub/models--{}/snapshots", repository.replace('/', "--")));
     let copies = std::fs::read_dir(snapshots).into_iter().flatten().flatten().take(128).map(|entry| entry.path().join(cached));
     copies.filter(|copy| size(copy) == part.bytes).collect()
 }
@@ -260,7 +274,7 @@ pub(super) fn list(home: Option<&Path>, downloads: &Downloads) -> ReadingModels 
     let inner = downloads.0.lock().unwrap();
     let (dir, runtime) = (home.map(dir), catalog::runtime());
     let short = |bytes: u64| u32::try_from(bytes).unwrap_or(u32::MAX);
-    let models = catalog::MODELS.iter().map(|model| {
+    let row = |model: &Model| {
         let parts = model.parts();
         let received = |part: &Part| dir.as_deref().map_or(0, |dir| part.received(dir));
         let engine = match (&dir, &runtime) {
@@ -289,11 +303,11 @@ pub(super) fn list(home: Option<&Path>, downloads: &Downloads) -> ReadingModels 
             state,
             problem: inner.problems.get(model.id).cloned(),
             voices: model.voices.iter().map(|voice| ReadingVoice { id: voice.id.into(), name: voice.name.into() }).collect(),
-            languages: model.languages.split(' ').map(str::to_string).collect(),
+            languages: model.languages.split_whitespace().map(str::to_string).collect(),
             license: model.license.into(),
         }
-    });
-    ReadingModels { models: models.collect(), unavailable: runtime.is_none().then(|| NO_ENGINE.into()) }
+    };
+    ReadingModels { models: catalog::MODELS.iter().map(row).collect(), word_timing: row(&catalog::WORD_TIMING), unavailable: runtime.is_none().then(|| NO_ENGINE.into()) }
 }
 
 /// Takes the file the user picked as the model it is, by its size and SHA-256. What else that model needs is still to
@@ -311,7 +325,7 @@ pub(super) fn import(home: &Path, source: &Path, downloads: &Downloads) -> Resul
 
 /// Removes model `id`, whole or cut, and what no other model here needs any more.
 pub(super) fn delete(home: &Path, id: &str, downloads: &Downloads) -> Result<(), String> {
-    let model = model(id).ok_or_else(|| format!("{id} is not a voice of the list."))?;
+    let model = known(id).ok_or_else(|| format!("{id} is not a voice of the list."))?;
     let mut inner = downloads.0.lock().unwrap();
     if inner.running.is_some() {
         return Err("A voice is being downloaded. Wait for it to end, or cancel it.".into());
@@ -322,7 +336,7 @@ pub(super) fn delete(home: &Path, id: &str, downloads: &Downloads) -> Result<(),
 }
 
 fn remove_files(dir: &Path, model: &Model) -> Result<(), String> {
-    let others: Vec<&Model> = catalog::MODELS.iter().filter(|other| other.id != model.id && other.own().received(dir) > 0).collect();
+    let others: Vec<&Model> = all().filter(|other| other.id != model.id && other.own().received(dir) > 0).collect();
     for part in model.parts() {
         if part.file == ESPEAK_FILE && others.iter().any(|other| other.espeak) {
             continue;
@@ -365,9 +379,18 @@ pub(super) fn reading(home: &Path, id: &str, voice: Option<&str>, text: &str) ->
         (None, None) if model.voices.len() == 1 => {}
         (None, None) => ask.options.push(("voice_id".into(), voice.id.into())),
     }
+    Ok((engine(model, &dir, &runtime), dir.join(model.own().file), ask))
+}
+
+fn engine(model: &Model, dir: &Path, runtime: &Runtime) -> Engine {
     let espeak = model.espeak.then(|| (dir.join(ESPEAK_FILE), dir.join("espeak")));
-    let engine = Engine { library: runtime.library(&dir), sha256: runtime.library_sha256, backend: runtime.backend, espeak };
-    Ok((engine, dir.join(model.own().file), ask))
+    Engine { library: runtime.library(dir), sha256: runtime.library_sha256, backend: runtime.backend, espeak }
+}
+
+/// What finds words in a sound; None until it is on this device.
+pub(super) fn word_timing(home: &Path) -> Option<(Engine, PathBuf)> {
+    let (dir, model, runtime) = (dir(home), &catalog::WORD_TIMING, catalog::runtime()?);
+    installed(model, &dir, &runtime).then(|| (engine(model, &dir, &runtime), dir.join(model.own().file)))
 }
 
 #[cfg(test)]
@@ -387,7 +410,7 @@ mod tests {
     /// Puts files of the right sizes where `id` needs them.
     fn place(home: &Path, id: &str) {
         let dir = dir(home);
-        for part in model(id).unwrap().parts() {
+        for part in known(id).unwrap().parts() {
             sized(&dir.join(part.file), part.bytes);
         }
         sized(&catalog::runtime().unwrap().library(&dir), 1);
@@ -403,8 +426,9 @@ mod tests {
             assert!(catalog::MODELS.iter().any(|model| model.id.starts_with(family)), "{family}");
         }
         let mut sizes = std::collections::HashSet::new();
-        for model in &catalog::MODELS {
-            assert!(!model.voices.is_empty() && !model.license.is_empty() && !model.languages.is_empty(), "{}", model.id);
+        assert!(catalog::MODELS.iter().all(|model| !model.voices.is_empty() && !model.languages.is_empty()));
+        for model in all() {
+            assert!(!model.license.is_empty(), "{}", model.id);
             assert!(sizes.insert(model.bytes), "a picked file is told by its size: {}", model.id);
             for part in model.parts() {
                 assert!(part.url.starts_with("https://") && part.sha256.len() == 64 && part.bytes > 0, "{}", part.url);
@@ -418,6 +442,37 @@ mod tests {
         let clips = model("qwen3-tts-0.6b").unwrap().parts();
         assert_eq!(clips[1].url, "https://github.com/pingdotgg/audio.cpp/releases/download/t3-2026.11.17/audio-t3-2026.11.17-voice-female-1.wav");
         assert!(catalog::runtime().is_some(), "every system the tests run on has an engine");
+    }
+
+    #[test]
+    fn the_word_timing_is_kept_as_a_voice_is_but_is_none() {
+        let home = home();
+        let (dir, downloads) = (dir(home.path()), Downloads::default());
+        let timing = catalog::WORD_TIMING.parts();
+        assert_eq!(timing.len(), 1);
+        assert_eq!(timing[0].url, "https://huggingface.co/yashsingh1/mms-forced-aligner-gguf/resolve/27a009eb567352da0f88adc3e4c02184dd8fe9fe/mms-forced-aligner-q4_k.gguf");
+        assert!(word_timing(home.path()).is_none());
+        let fresh = list(Some(home.path()), &downloads);
+        assert_eq!((fresh.word_timing.state, fresh.word_timing.license.as_str(), fresh.word_timing.languages.len()), (ModelState::Missing, "CC BY-NC 4.0", 0));
+        assert!(fresh.models.iter().all(|model| model.id != "word-timing"));
+
+        for id in ["word-timing", "piper-lessac"] {
+            place(home.path(), id);
+        }
+        assert_eq!(list(Some(home.path()), &downloads).word_timing.state, ModelState::Installed);
+        let (engine, path) = word_timing(home.path()).unwrap();
+        assert_eq!((path, engine.espeak), (dir.join("word-timing.gguf"), None));
+        assert!(reading(home.path(), "word-timing", None, "Hi.").is_err(), "it reads nothing");
+        // The engine stays for it when the last voice goes, and goes with it.
+        delete(home.path(), "piper-lessac", &downloads).unwrap();
+        assert!(engine.library.exists() && !dir.join(ESPEAK_FILE).exists());
+        delete(home.path(), "word-timing", &downloads).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+
+        // A copy in the user's Hugging Face cache is found under its own repository.
+        let cached = home.path().join(".cache/huggingface/hub/models--yashsingh1--mms-forced-aligner-gguf/snapshots/one/mms-forced-aligner-q4_k.gguf");
+        sized(&cached, timing[0].bytes);
+        assert_eq!(in_cache(home.path(), &timing[0]), [cached]);
     }
 
     #[test]

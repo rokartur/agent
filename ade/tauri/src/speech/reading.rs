@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ade_core::store::Store;
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager as _, State};
 
 use super::cloud::{Body, Client, CloudModel, Provider, Request, Why, named};
-use super::speaker::{Ask, Engine, Speaker};
+use super::speaker::{Ask, Engine, Span, Speaker};
 use super::voices::{self, ReadingModels};
 use super::{NO_HOME, Setup, Speech, keys, pcm};
 
@@ -61,7 +61,10 @@ struct Piece {
     voice: Option<String>,
 }
 
-/// The local voice that is loaded.
+/// A process with a local model loaded, kept for the next piece.
+#[derive(Clone, Default)]
+struct Slot(Arc<Mutex<Option<Loaded>>>);
+
 struct Loaded {
     engine: Engine,
     model: PathBuf,
@@ -79,18 +82,77 @@ struct Key {
 #[derive(Default)]
 pub(super) struct Reading {
     downloads: voices::Downloads,
-    loaded: Arc<Mutex<Option<Loaded>>>,
+    voice: Slot,
+    /// The word timing has a process of its own, so words are found while the next piece is made.
+    word_timing: Slot,
     /// The last readings the page dropped.
     stopped: Mutex<VecDeque<String>>,
     key: Mutex<Option<Key>>,
     listed: Mutex<HashMap<&'static str, (Instant, SpeechChoices)>>,
 }
 
+impl Slot {
+    fn lock(&self) -> MutexGuard<'_, Option<Loaded>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `ask` of the process with `model`, loaded first when another one or none is.
+    fn asked<T>(&self, app: &Path, engine: &Engine, model: &Path, cancelled: &dyn Fn() -> bool, ask: &dyn Fn(&mut Speaker) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
+        let mut loaded = self.lock();
+        if cancelled() {
+            return Ok(None);
+        }
+        // The same model may run on the processor by now, after it failed on the graphics one.
+        let same = |loaded: &Loaded| loaded.model == model && loaded.engine.library == engine.library;
+        let engine = loaded.as_ref().filter(|loaded| same(loaded)).map_or_else(|| engine.clone(), |loaded| loaded.engine.clone());
+        if !loaded.as_ref().is_some_and(same) {
+            // The one before goes first: two models may not fit in the memory.
+            loaded.take();
+            *loaded = Some(Loaded { speaker: Speaker::start(app, &engine, model)?, engine: engine.clone(), model: model.into(), used: Instant::now() });
+            self.watch();
+        }
+        let mut said = ask(&mut loaded.as_mut().expect("just loaded").speaker);
+        if said.is_err() {
+            loaded.take();
+            if engine.backend != "cpu" && !cancelled() {
+                let engine = Engine { backend: "cpu", ..engine };
+                let mut speaker = Speaker::start(app, &engine, model)?;
+                said = ask(&mut speaker);
+                if said.is_ok() {
+                    *loaded = Some(Loaded { speaker, engine, model: model.into(), used: Instant::now() });
+                    self.watch();
+                }
+            }
+        }
+        if let Some(loaded) = &mut *loaded {
+            loaded.used = Instant::now();
+        }
+        said
+    }
+
+    /// Ends the process just started once nobody has listened to it for a while.
+    fn watch(&self) {
+        let loaded = Arc::downgrade(&self.0);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(IDLE / 10);
+                let Some(slot) = loaded.upgrade().map(Slot) else { return };
+                let mut loaded = slot.lock();
+                if loaded.as_ref().is_none_or(|loaded| loaded.used.elapsed() >= IDLE) {
+                    loaded.take();
+                    return;
+                }
+            }
+        });
+    }
+}
+
 impl Reading {
-    /// Ends the local voice's process; one that is speaking ends its piece first.
+    /// Ends the local models' processes; one that is at work ends its piece first.
     pub(super) fn unload(&self) {
-        let loaded = self.loaded.clone();
-        std::thread::spawn(move || drop(loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()));
+        for slot in [self.voice.clone(), self.word_timing.clone()] {
+            std::thread::spawn(move || drop(slot.lock().take()));
+        }
     }
 
     pub(super) fn forget_key(&self) {
@@ -123,55 +185,20 @@ impl Reading {
         Ok(key)
     }
 
-    /// `ask` in the voice of `model`, loaded first when another one or none is.
+    /// `ask` in the voice of `model`.
     fn local(&self, app: &Path, engine: &Engine, model: &Path, ask: &Ask, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>, String> {
-        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cancelled() {
-            return Ok(None);
-        }
-        // The same voice may run on the processor by now, after it failed on the graphics one.
-        let same = |loaded: &Loaded| loaded.model == model && loaded.engine.library == engine.library;
-        let engine = loaded.as_ref().filter(|loaded| same(loaded)).map_or_else(|| engine.clone(), |loaded| loaded.engine.clone());
-        if !loaded.as_ref().is_some_and(same) {
-            // The one before goes first: two models may not fit in the memory.
-            loaded.take();
-            *loaded = Some(Loaded { speaker: Speaker::start(app, &engine, model)?, engine: engine.clone(), model: model.into(), used: Instant::now() });
-            self.watch();
-        }
-        let voice = loaded.as_mut().expect("just loaded");
-        let mut said = voice.speaker.speak(ask, cancelled);
-        if said.is_err() {
-            loaded.take();
-            if engine.backend != "cpu" && !cancelled() {
-                let engine = Engine { backend: "cpu", ..engine };
-                let mut speaker = Speaker::start(app, &engine, model)?;
-                said = speaker.speak(ask, cancelled);
-                if said.is_ok() {
-                    *loaded = Some(Loaded { speaker, engine, model: model.into(), used: Instant::now() });
-                    self.watch();
-                }
-            }
-        }
-        if let Some(loaded) = &mut *loaded {
-            loaded.used = Instant::now();
-        }
-        said
+        self.voice.asked(app, engine, model, cancelled, &|speaker| speaker.speak(ask, cancelled))
     }
 
-    /// Ends the voice just loaded once nobody has listened to it for a while.
-    fn watch(&self) {
-        let loaded = Arc::downgrade(&self.loaded);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(IDLE / 10);
-                let Some(loaded) = loaded.upgrade() else { return };
-                let mut loaded = loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if loaded.as_ref().is_none_or(|loaded| loaded.used.elapsed() >= IDLE) {
-                    loaded.take();
-                    return;
-                }
-            }
-        });
+    /// Where each of `words`, spelled in lowercase ASCII letters and apart by a space, is in the WAV `sound`. None when
+    /// `cancelled` said so, and when the model did not place every word: a place then may be another word's.
+    fn words(&self, app: &Path, engine: &Engine, model: &Path, words: &str, sound: &[u8], cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<Span>>, String> {
+        let layout = pcm::layout(sound).ok_or("The sound is not a WAV.")?;
+        // A star before every word lets it pass over what the words leave out, such as a number.
+        let options = [("text_normalization", "pre_romanized"), ("star_frequency", "segment")].map(|(key, value)| (key.to_string(), value.to_string()));
+        let ask = Ask { text: words.into(), options: options.into(), rate: layout.byte_rate / 2, sound: sound[layout.data..].to_vec(), ..Ask::default() };
+        let found = self.word_timing.asked(app, engine, model, cancelled, &|speaker| speaker.align(&ask, cancelled))?;
+        Ok(found.filter(|found| found.len() == words.split(' ').count()))
     }
 
     fn choices(&self, client: &Client, provider: Provider, key: &dyn Fn() -> Result<String, Why>) -> Result<SpeechChoices, Why> {
@@ -326,6 +353,34 @@ pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, m
     .map_err(|error| error.to_string())?
 }
 
+/// Where words are in the sound that comes as the body, each as the seconds it starts and ends at. The header `words` has
+/// them as the page spells them for the model, and `reading` the reading they are of. None without the word timing on
+/// this device or a place for each word: the page then estimates.
+#[tauri::command]
+pub async fn read_aloud_words(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<Vec<Span>>, String> {
+    let tauri::ipc::InvokeBody::Raw(sound) = request.body() else { return Err("The sound comes as raw bytes.".into()) };
+    let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or_default().to_string();
+    let (reading, words) = (header("reading"), header("words"));
+    if !is_spelled(&words) {
+        return Err("These are not words the timing can find.".into());
+    }
+    let setup = Setup::read();
+    let Some((engine, model)) = setup.home.as_deref().and_then(voices::word_timing) else { return Ok(None) };
+    let sound = sound.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let own = &app.state::<Speech>().reading;
+        own.words(setup.app.as_deref().ok_or("The app does not know where it is.")?, &engine, &model, &words, &sound, &|| own.stopped(&reading))
+            .inspect_err(|error| eprintln!("ade: word timing: {}", ade_core::log::redact(error)))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Whether `words` are what the word timing takes: lowercase ASCII letters and apostrophes, one space between two.
+fn is_spelled(words: &str) -> bool {
+    words.len() <= MOST_TEXT && words.split(' ').all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'\''))
+}
+
 /// Ends the work on the reading `reading`.
 #[tauri::command]
 pub fn read_aloud_stop(speech: State<Speech>, reading: String) {
@@ -396,7 +451,8 @@ pub async fn read_aloud_model_delete(app: AppHandle, id: String) -> Result<Readi
     tauri::async_runtime::spawn_blocking(move || {
         let speech = app.state::<Speech>();
         // Its files are open while it is loaded, and Windows then keeps them.
-        speech.reading.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        speech.reading.voice.lock().take();
+        speech.reading.word_timing.lock().take();
         voices::delete(Setup::read().home.as_deref().ok_or(NO_HOME)?, &id, &speech.reading.downloads)?;
         Ok(models(&speech))
     })
@@ -562,6 +618,38 @@ while read -r ask; do id=$((id + 1)); printf '{"id":%s,"error":null,"rate":24000
         assert_eq!(std::fs::read_to_string(dir.path().join("backends")).unwrap(), "metal\ncpu\n");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_place_for_each_word_or_none_and_the_voice_stays_loaded_beside_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::Builder::new().prefix("ade-w2-voice-reading-").tempdir().unwrap();
+        let app = dir.path().join("engine");
+        let body = r#"#!/bin/sh
+echo '{"id":null}'
+read -r ask; echo "$ask" >> "$(dirname "$0")/asked"; dd bs=1 count=4 >/dev/null 2>&1
+echo '{"id":1,"words":[[0.0,0.5],[0.5,1.0]]}'
+read -r ask; dd bs=1 count=4 >/dev/null 2>&1
+echo '{"id":2,"words":[[0.0,0.5]]}'; exec sleep 30
+"#;
+        std::fs::write(&app, body).unwrap();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let engine = Engine { library: "/lib/one".into(), sha256: "aa", backend: "cpu", espeak: None };
+        let own = Reading::default();
+        let sound = pcm::wav(&[1, 2], 22_050);
+        let words = |words: &str, cancelled: bool| own.words(&app, &engine, Path::new("/models/timing.gguf"), words, &sound, &|| cancelled);
+        assert_eq!(words("it's here", false), Ok(Some(vec![(0.0, 0.5), (0.5, 1.0)])));
+        assert_eq!(words("two words", false), Ok(None), "one place for two words is none for either");
+        assert_eq!(words("too late", true), Ok(None));
+        assert!(own.words(&app, &engine, Path::new("/models/timing.gguf"), "a", b"no sound", &|| false).is_err());
+        assert!(own.voice.lock().is_none() && own.word_timing.lock().is_some());
+        let asked: Value = serde_json::from_str(std::fs::read_to_string(dir.path().join("asked")).unwrap().trim()).unwrap();
+        assert_eq!((&asked["rate"], &asked["bytes"], &asked["options"][1][1]), (&json!(22_050), &json!(4), &json!("segment")));
+        for refused in ["", "Upper", "two  spaces", "zażółć", "a1", "a\nb"] {
+            assert!(!is_spelled(refused), "{refused:?}");
+        }
+        assert!(is_spelled("it's a word"));
+    }
+
     /// Opt-in: a built app, a home with voices in it and their ids. tauri.yml runs it on Windows with the smallest one.
     #[test]
     #[ignore = "needs ADE_TEST_APP, ADE_TEST_VOICES_HOME and ADE_TEST_VOICES; run with --ignored"]
@@ -572,22 +660,77 @@ while read -r ask; do id=$((id + 1)); printf '{"id":%s,"error":null,"rate":24000
         for id in var("ADE_TEST_VOICES").split(' ') {
             let known = voices::model(id).unwrap_or_else(|| panic!("{id} is listed"));
             if voices::reading(&home, id, None, "Hi.").is_err() {
-                own.downloads.start(&home, crate::speech::find_tool("curl", std::env::var_os("PATH").as_deref()).as_deref(), id).unwrap();
-                while voices::list(Some(&home), &own.downloads).models.iter().any(|model| model.id == id && model.state == crate::speech::models::ModelState::Downloading) {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
+                fetch(&own, &home, id);
             }
             for voice in [known.voices[0].id, known.voices[known.voices.len() - 1].id] {
                 let (engine, path, ask) = voices::reading(&home, id, Some(voice), "The parser is fixed, and all the tests pass.").unwrap();
                 let started = Instant::now();
                 let wav = own.local(&app, &engine, &path, &ask, &|| false).unwrap_or_else(|error| panic!("{id} {voice}: {error}")).unwrap();
                 let (seconds, level) = (pcm::seconds(&wav), pcm::level_of(&wav[44..]));
-                println!("{id} {voice}: {seconds:.2} s of sound, level {level:.2}, in {:.2} s, on {}", started.elapsed().as_secs_f32(), own.loaded.lock().unwrap().as_ref().unwrap().engine.backend);
+                println!("{id} {voice}: {seconds:.2} s of sound, level {level:.2}, in {:.2} s, on {}", started.elapsed().as_secs_f32(), own.voice.lock().as_ref().unwrap().engine.backend);
                 if let Ok(kept) = std::env::var("ADE_TEST_VOICES_KEEP") {
                     std::fs::write(Path::new(&kept).join(format!("{id}-{voice}.wav")), &wav).unwrap();
                 }
                 assert!((1.2..12.0).contains(&seconds) && level > 0.05, "{id} {voice}: {seconds} s, level {level}");
             }
+        }
+    }
+
+    /// Fetches `id` as Settings does.
+    fn fetch(own: &Reading, home: &Path, id: &str) {
+        own.downloads.start(home, crate::speech::find_tool("curl", std::env::var_os("PATH").as_deref()).as_deref(), id).unwrap();
+        loop {
+            let listed = voices::list(Some(home), &own.downloads);
+            let row = listed.models.iter().chain([&listed.word_timing]).find(|model| model.id == id).unwrap();
+            match row.state {
+                crate::speech::models::ModelState::Downloading => std::thread::sleep(Duration::from_millis(200)),
+                crate::speech::models::ModelState::Installed => return,
+                _ => panic!("{id}: {:?}", row.problem),
+            }
+        }
+    }
+
+    /// Opt-in, as the one above and with its voices: the word timing finds words where they are and not where a guess by
+    /// their length has them. Two sentences are said apart and joined with a silence, so the place of the second is known.
+    #[test]
+    #[ignore = "needs a built app and the network: ADE_TEST_APP, ADE_TEST_VOICES_HOME, ADE_TEST_VOICES"]
+    fn a_built_app_finds_the_words_of_real_voices() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is set"));
+        let (app, home) = (PathBuf::from(var("ADE_TEST_APP")), PathBuf::from(var("ADE_TEST_VOICES_HOME")));
+        let own = Reading::default();
+        if voices::word_timing(&home).is_none() {
+            fetch(&own, &home, "word-timing");
+        }
+        let (aligner, timing) = voices::word_timing(&home).unwrap();
+        for id in var("ADE_TEST_VOICES").split(' ') {
+            if voices::reading(&home, id, None, "Hi.").is_err() {
+                fetch(&own, &home, id);
+            }
+            let say = |text: &str| {
+                let (engine, path, ask) = voices::reading(&home, id, None, text).unwrap();
+                own.local(&app, &engine, &path, &ask, &|| false).unwrap().unwrap()
+            };
+            let (first, second) = (say("The parser is fixed."), say("Nothing else has failed."));
+            let layout = pcm::layout(&first).unwrap();
+            let rate = layout.byte_rate / 2;
+            let samples = |wav: &[u8]| wav[pcm::layout(wav).unwrap().data..].as_chunks::<2>().0.iter().map(|two| i16::from_le_bytes(*two)).collect::<Vec<i16>>();
+            let joined: Vec<i16> = samples(&first).into_iter().chain(std::iter::repeat_n(0, 2 * rate as usize)).chain(samples(&second)).collect();
+            let wav = pcm::wav(&joined, rate);
+            let started = Instant::now();
+            let words = "the parser is fixed nothing else has failed";
+            let found = own.words(&app, &aligner, &timing, words, &wav, &|| false).unwrap().expect("a place for each word");
+            let took = started.elapsed().as_secs_f32();
+            let started = Instant::now();
+            assert_eq!(own.words(&app, &aligner, &timing, words, &wav, &|| false).unwrap().as_ref(), Some(&found));
+            let (spoken, resumed, whole) = (pcm::seconds(&first), pcm::seconds(&first) + 2.0, pcm::seconds(&wav));
+            println!(
+                "{id}: first {spoken:.2} s, second from {resumed:.2} s of {whole:.2} s; {found:.2?}; {took:.2} s to load and find, {:.2} s to find, on {}",
+                started.elapsed().as_secs_f32(),
+                own.word_timing.lock().as_ref().unwrap().engine.backend
+            );
+            assert!(found.iter().all(|(start, end)| start < end) && found.windows(2).all(|two| two[0].1 <= two[1].0 + 0.03), "{found:?}");
+            assert!(found[3].1 <= spoken + 0.1, "the first sentence ends before the silence: {found:?}");
+            assert!(found[4].0 >= resumed - 0.1 && found[4].0 <= resumed + 0.6 && found[7].1 <= whole + 0.05, "the second starts after it: {found:?}");
         }
     }
 }

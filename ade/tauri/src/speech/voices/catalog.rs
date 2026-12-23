@@ -34,6 +34,25 @@ pub(in crate::speech) struct Model {
     pub(in crate::speech) voices: &'static [Voice],
 }
 
+/// The model that finds each word in a sound, so the word marked is the word heard whatever voice says it: Meta's MMS
+/// forced aligner, made smaller by audio.cpp's converter. It is no voice, and has none.
+///
+/// CC BY-NC 4.0, checked 2026-12-23: the page says that it is for non-commercial use. It is not part of the app, which
+/// only fetches it for a user who asks.
+pub(super) static WORD_TIMING: Model = Model {
+    id: "word-timing",
+    name: "Word timing",
+    path: "mms-forced-aligner-q4_k.gguf",
+    bytes: 205171744,
+    sha256: "fe9fddf7040a98e3ed5d8792663556b1d35d58f82790917ed600367a6ec1e9c3",
+    languages: "",
+    license: "CC BY-NC 4.0",
+    espeak: false,
+    voices: &[],
+};
+/// Its repository and the revision of it.
+pub(super) const WORD_TIMING_SOURCE: (&str, &str) = ("yashsingh1/mms-forced-aligner-gguf", "27a009eb567352da0f88adc3e4c02184dd8fe9fe");
+
 pub(super) const REPOSITORY: &str = "audio-cpp/audio.cpp-gguf";
 pub(super) const REVISION: &str = "dac3915042a8ddfbb79f87b108214fda57e4b753";
 /// The release of the library, and of the recordings Qwen3-TTS imitates.

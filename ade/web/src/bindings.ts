@@ -3932,12 +3932,16 @@ export type ReadingModels = ReadingModels_Serialize | ReadingModels_Deserialize;
 
 export type ReadingModels_Deserialize = {
 	models: ReadingModel_Deserialize[],
+	/**  The model that finds the word that sounds; not a voice. */
+	word_timing: ReadingModel_Deserialize,
 	/**  Why this computer cannot run any of them; None when it can. */
 	unavailable?: string | null,
 };
 
 export type ReadingModels_Serialize = {
 	models: ReadingModel_Serialize[],
+	/**  The model that finds the word that sounds; not a voice. */
+	word_timing: ReadingModel_Serialize,
 	/**  Why this computer cannot run any of them; None when it can. */
 	unavailable: string | null,
 };

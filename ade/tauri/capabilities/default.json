@@ -473,6 +473,7 @@
     "allow-voice-openrouter-finish",
     "allow-voice-openrouter-cancel",
     "allow-read-aloud-speak",
+    "allow-read-aloud-words",
     "allow-read-aloud-stop",
     "allow-read-aloud-choices",
     "allow-read-aloud-models",

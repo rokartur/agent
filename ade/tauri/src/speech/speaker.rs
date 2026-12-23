@@ -4,7 +4,8 @@
 //! anywhere: the two talk over the process's pipes, and a process whose app is gone ends.
 //!
 //! The app writes a line of JSON, `Ask`. The process writes lines of JSON, `Reply`, each followed by its 16-bit mono
-//! samples: that the model is loaded, then one reply for each ask. A new ask ends the work on the one before it. How a
+//! samples: that the model is loaded, then one reply for each ask. A new ask ends the work on the one before it. The
+//! word timing model is asked the other way round: the samples follow the ask, and the reply has the words. How a
 //! model is asked follows T3 Code's packages/audio-cpp/src/bindings.ts and apps/server/src/speech/localSynthesisWorker.ts
 //! at 3f4e5a218213c8885d9fe10f2c4478829385e5fc (Copyright 2026 T3 Tools Inc., MIT).
 
@@ -20,7 +21,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use libloading::Library;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::pcm;
 
@@ -42,16 +43,28 @@ pub(super) struct Ask {
     pub(super) options: Vec<(String, String)>,
     /// A recording of the speaker, for a model that imitates one.
     pub(super) clip: Option<PathBuf>,
+    /// For the word timing model, the sound `text` is said in: its rate, and the length of its samples, which follow the
+    /// line and which `Speaker` sets.
+    pub(super) rate: u32,
+    pub(super) bytes: u64,
+    #[serde(skip)]
+    pub(super) sound: Vec<u8>,
 }
+
+/// Where a word starts and ends in a sound, in seconds.
+pub(super) type Span = (f32, f32);
 
 /// `id` is None for what the process says of itself: ready, or why it cannot be.
 #[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
 struct Reply {
     id: Option<u64>,
     error: Option<String>,
     rate: u32,
     /// The length of the samples that follow the line.
     bytes: u64,
+    /// Where the words of the ask are in its sound.
+    words: Vec<Span>,
 }
 
 /// The library, and what it needs beside a model.
@@ -85,7 +98,7 @@ impl Speaker {
         let (send, replies) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut output = BufReader::new(output);
-            while let Some(reply) = read_reply(&mut output) {
+            while let Some(reply) = framed(&mut output, |reply: &Reply| reply.bytes) {
                 if send.send(reply).is_err() {
                     break;
                 }
@@ -96,6 +109,18 @@ impl Speaker {
 
     /// `ask` as a WAV; None when `cancelled` said so, and then the process stops working on it.
     pub(super) fn speak(&mut self, ask: &Ask, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.answer(ask, cancelled)?.map(|(reply, sound)| {
+            let samples: Vec<i16> = sound.as_chunks::<2>().0.iter().map(|two| i16::from_le_bytes(*two)).collect();
+            pcm::wav(&samples, reply.rate)
+        }))
+    }
+
+    /// Where the words of `ask` are in its sound; None as in `speak`.
+    pub(super) fn align(&mut self, ask: &Ask, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<Span>>, String> {
+        Ok(self.answer(ask, cancelled)?.map(|(reply, _)| reply.words))
+    }
+
+    fn answer(&mut self, ask: &Ask, cancelled: &dyn Fn() -> bool) -> Result<Option<(Reply, Vec<u8>)>, String> {
         if self.ask(ask).is_err() {
             return Err(self.ended());
         }
@@ -104,13 +129,7 @@ impl Speaker {
             match self.replies.recv_timeout(Duration::from_millis(50)) {
                 Ok((Reply { id: None, error: None, .. }, _)) => self.loaded = true,
                 Ok((Reply { id: None, error: Some(error), .. }, _)) => return Err(error),
-                Ok((reply, sound)) if reply.id == Some(self.asked) => {
-                    if let Some(error) = reply.error {
-                        return Err(error);
-                    }
-                    let samples: Vec<i16> = sound.as_chunks::<2>().0.iter().map(|two| i16::from_le_bytes(*two)).collect();
-                    return Ok(Some(pcm::wav(&samples, reply.rate)));
-                }
+                Ok((mut reply, sound)) if reply.id == Some(self.asked) => return reply.error.take().map_or(Ok(Some((reply, sound))), Err),
                 Ok(_) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(self.ended()),
                 Err(RecvTimeoutError::Timeout) => {
@@ -132,9 +151,12 @@ impl Speaker {
 
     fn ask(&mut self, ask: &Ask) -> std::io::Result<()> {
         self.asked += 1;
-        let mut line = serde_json::to_vec(&Ask { id: self.asked, ..ask.clone() })?;
+        // Its sound is not copied, only sent.
+        let head = Ask { id: self.asked, text: ask.text.clone(), options: ask.options.clone(), clip: ask.clip.clone(), rate: ask.rate, bytes: ask.sound.len() as u64, sound: Vec::new() };
+        let mut line = serde_json::to_vec(&head)?;
         line.push(b'\n');
         self.input.write_all(&line)?;
+        self.input.write_all(&ask.sound)?;
         self.input.flush()
     }
 
@@ -154,13 +176,15 @@ impl Drop for Speaker {
     }
 }
 
-fn read_reply(output: &mut impl BufRead) -> Option<(Reply, Vec<u8>)> {
+/// The next line of `input`, and the samples after it, whose length `bytes` reads from the line.
+fn framed<T: DeserializeOwned>(input: &mut impl BufRead, bytes: impl Fn(&T) -> u64) -> Option<(T, Vec<u8>)> {
     let mut line = String::new();
-    output.read_line(&mut line).ok()?;
-    let reply: Reply = serde_json::from_str(&line).ok().filter(|reply: &Reply| reply.bytes <= MOST_BYTES)?;
+    input.read_line(&mut line).ok()?;
+    let head: T = serde_json::from_str(&line).ok()?;
+    let bytes = Some(bytes(&head)).filter(|bytes| *bytes <= MOST_BYTES)?;
     let mut sound = Vec::new();
-    output.take(reply.bytes).read_to_end(&mut sound).ok()?;
-    (sound.len() as u64 == reply.bytes).then_some((reply, sound))
+    input.take(bytes).read_to_end(&mut sound).ok()?;
+    (sound.len() as u64 == bytes).then_some((head, sound))
 }
 
 fn say(reply: &Reply, samples: &[i16]) {
@@ -180,9 +204,10 @@ pub fn run() {
     let (send, asks) = std::sync::mpsc::channel::<Ask>();
     let latest = last.clone();
     std::thread::spawn(move || {
-        for ask in std::io::stdin().lock().lines().map_while(Result::ok).map_while(|line| serde_json::from_str::<Ask>(&line).ok()) {
+        let mut input = std::io::stdin().lock();
+        while let Some((ask, sound)) = framed(&mut input, |ask: &Ask| ask.bytes) {
             latest.store(ask.id, Ordering::Relaxed);
-            if send.send(ask).is_err() {
+            if send.send(Ask { sound, ..ask }).is_err() {
                 break;
             }
         }
@@ -205,11 +230,16 @@ pub fn run() {
         if ask.text.is_empty() || !current() {
             continue;
         }
-        match voice.speak(&ask, &current) {
-            Ok(sound) => {
+        let answer = if ask.sound.is_empty() {
+            voice.speak(&ask, &current).map(|sound| {
                 let samples = sixteen(&sound.samples);
-                say(&Reply { id: Some(ask.id), rate: sound.rate, bytes: samples.len() as u64 * 2, error: None }, &samples);
-            }
+                (Reply { rate: sound.rate, bytes: samples.len() as u64 * 2, ..Reply::default() }, samples)
+            })
+        } else {
+            voice.align(&ask).map(|words| (Reply { words, ..Reply::default() }, Vec::new()))
+        };
+        match answer {
+            Ok((reply, samples)) => say(&Reply { id: Some(ask.id), ..reply }, &samples),
             Err(error) => say(&Reply { id: Some(ask.id), error: Some(error), ..Reply::default() }, &[]),
         }
     }
@@ -227,6 +257,11 @@ struct Sound {
 fn sixteen(samples: &[f32]) -> Vec<i16> {
     let peak = samples.iter().fold(1.0_f32, |peak, sample| peak.max(sample.abs()));
     samples.iter().map(|sample| (sample / peak * f32::from(i16::MAX)) as i16).collect()
+}
+
+/// 16-bit samples as they lie in a WAV, -1 to 1.
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    bytes.as_chunks::<2>().0.iter().map(|two| f32::from(i16::from_le_bytes(*two)) / 32768.0).collect()
 }
 
 /// `text` in two, after a sentence, a clause or a word near its middle; None when there is nothing to part.
@@ -304,11 +339,14 @@ library! {
     event_as_result(Handle) -> Handle;
     result_named_audio_count(Handle) -> usize;
     result_named_audio(Handle, usize, *mut *const c_char, *mut *const f32, *mut usize, *mut c_int, *mut c_int) -> c_int;
+    result_word_count(Handle) -> usize;
+    result_word(Handle, usize, *mut *const c_char, *mut i64, *mut i64, *mut f32) -> c_int;
     result_audio(Handle, *mut *const f32, *mut usize, *mut c_int, *mut c_int) -> c_int;
     request_create() -> Handle;
     request_free(Handle);
     request_set_text(Handle, *const c_char, *const c_char) -> c_int;
     request_set_option(Handle, *const c_char, *const c_char) -> c_int;
+    request_set_audio(Handle, *const f32, usize, c_int, c_int) -> c_int;
     request_set_voice_audio(Handle, *const f32, usize, c_int, c_int) -> c_int;
 }
 
@@ -359,19 +397,20 @@ impl Voice {
     fn open(library: &Path, sha256: &str, backend: &str, model: &Path) -> Result<Voice, String> {
         let native = open(library, sha256)?;
         let path = c(model.to_str().ok_or("The model's path is not text.")?);
-        let (tts, streaming, offline) = (c("tts"), c("streaming"), c("offline"));
+        let (tts, align, streaming, offline) = (c("tts"), c("align"), c("streaming"), c("offline"));
         let (mut registry, mut loaded, mut session) = (null_mut(), null_mut(), null_mut());
         // SAFETY: every pointer is alive for its call, and null where the header allows it.
         unsafe {
             native.check((native.registry_create)(null(), &mut registry), "start")?;
             native.check((native.model_load)(registry, path.as_ptr(), null(), null(), &mut loaded), "load the voice")?;
+            let task = if (native.model_supports)(loaded, align.as_ptr(), offline.as_ptr()) == 1 { &align } else { &tts };
             let streams = (native.model_supports)(loaded, tts.as_ptr(), streaming.as_ptr()) == 1;
             let threads = std::thread::available_parallelism().map_or(2, usize::from).saturating_sub(1).clamp(1, 8) as c_int;
             let mode = if streams { &streaming } else { &offline };
             let mut open = |backend: &str| {
                 let backend = c(backend);
                 let config = Backend { backend: backend.as_ptr(), device: 0, threads };
-                native.check((native.session_create)(loaded, tts.as_ptr(), mode.as_ptr(), &config, null(), &mut session), "start the voice")
+                native.check((native.session_create)(loaded, task.as_ptr(), mode.as_ptr(), &config, null(), &mut session), "start the voice")
             };
             // A computer without a graphics processor it can use reads on its processor.
             if let Err(error) = open(backend) {
@@ -389,12 +428,36 @@ impl Voice {
             Some(path) => {
                 let wav = std::fs::read(path).map_err(|error| format!("Cannot read the voice's recording: {error}"))?;
                 let layout = pcm::layout(&wav).ok_or("The voice's recording is not a WAV file.")?;
-                let samples: Vec<f32> = wav[layout.data..].as_chunks::<2>().0.iter().map(|two| f32::from(i16::from_le_bytes(*two)) / 32768.0).collect();
-                Some(Sound { samples, rate: layout.byte_rate / 2 })
+                Some(Sound { samples: floats(&wav[layout.data..]), rate: layout.byte_rate / 2 })
             }
             None => None,
         };
         whole(&ask.text, current, &mut |text| self.piece(text, &ask.options, clip.as_ref(), current))
+    }
+
+    /// Where each word of `ask` is in its sound, in their order.
+    fn align(&self, ask: &Ask) -> Result<Vec<Span>, String> {
+        let native = &self.native;
+        let samples = floats(&ask.sound);
+        // SAFETY: as in `piece`.
+        unsafe {
+            let request = (native.request_create)();
+            if request.is_null() {
+                return Err("The word timing has no memory left.".into());
+            }
+            // The words come spelled in ASCII, so the language is of no use to it.
+            let mut asked = native
+                .check((native.request_set_text)(request, c(&ask.text).as_ptr(), c("und").as_ptr()), "read the text")
+                .and_then(|()| native.check((native.request_set_audio)(request, samples.as_ptr(), samples.len(), ask.rate as c_int, 1), "read the sound"));
+            for (key, value) in &ask.options {
+                asked = asked.and_then(|()| native.check((native.request_set_option)(request, c(key).as_ptr(), c(value).as_ptr()), key));
+            }
+            let mut result = null_mut();
+            let words = asked.and_then(|()| native.check((native.session_run)(self.session, request, &mut result), "find the words")).and_then(|()| native.words(result, ask.rate));
+            (native.result_free)(result);
+            (native.request_free)(request);
+            words
+        }
     }
 
     fn piece(&self, text: &str, options: &[(String, String)], clip: Option<&Sound>, current: &dyn Fn() -> bool) -> Result<Sound, String> {
@@ -462,6 +525,24 @@ impl Native {
         Err(format!("The voice engine could not {doing}: {}", if detail.is_empty() { name } else { detail }))
     }
 
+    /// Where the words of `result` are in a sound of `rate`.
+    ///
+    /// # Safety
+    /// `result` is a result of this library.
+    unsafe fn words(&self, result: Handle, rate: u32) -> Result<Vec<Span>, String> {
+        let seconds = |sample: i64| (sample as f64 / f64::from(rate.max(1))) as f32;
+        // SAFETY: the caller's; every out pointer is alive.
+        unsafe {
+            (0..(self.result_word_count)(result))
+                .map(|at| {
+                    let (mut word, mut start, mut end, mut sure) = (null(), 0, 0, 0.0);
+                    self.check((self.result_word)(result, at, &mut word, &mut start, &mut end, &mut sure), "give a word")?;
+                    Ok((seconds(start), seconds(end)))
+                })
+                .collect()
+        }
+    }
+
     /// The sound of `result` as mono. A model that speaks in pieces names each; one that does not has a single sound.
     ///
     /// # Safety
@@ -490,10 +571,11 @@ mod tests {
 
     #[test]
     fn a_reply_comes_over_the_pipe_with_its_samples_and_anything_else_ends_it() {
+        let read_reply = |output: &mut &[u8]| framed(output, |reply: &Reply| reply.bytes);
         let sent = [&b"{\"id\":null,\"error\":null,\"rate\":0,\"bytes\":0}\n{\"id\":1,\"error\":null,\"rate\":24000,\"bytes\":4}\n\n{}\n"[..], b"{\"id\":2"].concat();
         let mut output = &sent[..];
         assert_eq!(read_reply(&mut output), Some((Reply::default(), Vec::new())));
-        assert_eq!(read_reply(&mut output), Some((Reply { id: Some(1), rate: 24_000, bytes: 4, error: None }, b"\n{}\n".to_vec())));
+        assert_eq!(read_reply(&mut output), Some((Reply { id: Some(1), rate: 24_000, bytes: 4, ..Reply::default() }, b"\n{}\n".to_vec())));
         assert_eq!(read_reply(&mut output), None);
         assert_eq!(read_reply(&mut &b"{\"id\":1,\"error\":null,\"rate\":1,\"bytes\":99999999999}\n"[..]), None);
     }
@@ -582,8 +664,26 @@ printf '%s\nab' '{{"id":1,"error":null,"rate":8000,"bytes":2}}'; printf '%s\nabc
             assert_eq!((pcm::layout(&wav).unwrap().byte_rate, &wav[44..]), (48_000, &b"abcd"[..]));
             let kept = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
             assert_eq!(kept("args"), "--speaker /lib/one aa metal /models/one.gguf /data.bin /cache\n");
-            assert_eq!(kept("one"), "{\"id\":1,\"text\":\"left\",\"options\":[[\"voice_id\",\"af_heart\"]],\"clip\":null}\n");
+            assert_eq!(kept("one"), "{\"id\":1,\"text\":\"left\",\"options\":[[\"voice_id\",\"af_heart\"]],\"clip\":null,\"rate\":0,\"bytes\":0}\n");
             assert!(kept("two").starts_with("{\"id\":2,\"text\":\"\""), "an empty text ends the work on the one before it");
+        }
+
+        #[test]
+        fn a_sound_goes_after_the_words_to_find_in_it_and_their_places_come_back() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut own = engine(
+                dir.path(),
+                &format!(
+                    r#"{READY}
+read ask; echo "$ask" > "$(dirname "$0")/ask"; dd bs=1 count=6 of="$(dirname "$0")/sound" 2>/dev/null
+echo '{{"id":1,"words":[[0.1,0.5],[0.75,1.25]]}}'; exec sleep 30"#
+                ),
+            );
+            let ask = Ask { text: "one two".into(), rate: 24_000, sound: b"a\nb{\"c".to_vec(), ..Ask::default() };
+            assert_eq!(own.align(&ask, &|| false), Ok(Some(vec![(0.1, 0.5), (0.75, 1.25)])));
+            assert_eq!(std::fs::read(dir.path().join("sound")).unwrap(), ask.sound);
+            let sent: Ask = serde_json::from_slice(&std::fs::read(dir.path().join("ask")).unwrap()).unwrap();
+            assert_eq!((sent.text.as_str(), sent.rate, sent.bytes), ("one two", 24_000, 6));
         }
 
         #[test]
