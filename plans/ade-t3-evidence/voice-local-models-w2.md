@@ -46,6 +46,7 @@ Silnik `transcribe-cpp` 0.6.0 i dołączone do niego ggml, miniz i Silero VAD: M
 
 ### Wyniki uruchomień
 
+- Po poprawkach z niezależnego przeglądu, które w tym silniku przeniosły tylko funkcję kończącą proces (commit `8b85df2c`, paczki z [VOX-10](read-aloud-engines-w2.md#po-niezależnym-przeglądzie)): `voice.e2e.ts` 20/20 na macOS i 20/20 na Linuksie arm64, bez testów prawdziwych modeli w oknie. `a_built_app_transcribes_speech_with_real_models` na paczce macOS przeszedł z Moonshine tiny i Whisper tiny-q5_1.
 - macOS: `voice.e2e.ts` z włączonymi testami prawdziwych modeli 29/29; `voice-settings`, `voice-destinations`, `dictation` i `voice-command` 14/14. Testy stron ustawień i `linked-hosts` przeszły na wcześniejszej paczce `ae5bfaa3…321fd41`, 47/47 razem z powyższymi czterema.
 - Linux arm64: `voice.e2e.ts` 20/20. Testy pobierania i importu prawdziwych plików nie były tam włączone.
 - Rust: ade-tauri 1657 (1 pominięty, wymaga paczki i modeli), ade-core 550, `ade` 270. `cargo fmt --check` i `clippy -D warnings` czyste. Test pominięty domyślnie, `a_built_app_transcribes_speech_with_real_models`, przeszedł osobno na macOS z sześcioma modelami z tabeli i nagraniem `jfk.wav`.

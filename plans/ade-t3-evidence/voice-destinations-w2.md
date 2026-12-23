@@ -13,7 +13,7 @@ Rewizja: gałąź `ade-w2-voice` z bazy `d5e2b573`, commity `1a228d7e`, `4c7deb9
 
 Wynik: częściowy. Wybór każdego miejsca, klucze, logowanie OpenRouter, modele z ZDR i przypadek brzegowy działają w spakowanej aplikacji na macOS i Linuksie wobec lokalnych serwerów zastępczych. Nie wykonano żadnego wywołania prawdziwego dostawcy, rozpoznania mowy przez Apple Speech ani uruchomienia na Windows.
 
-Test: [`voice-destinations.e2e.ts`](../../ade/web/e2e/voice-destinations.e2e.ts), [`voice.e2e.ts`](../../ade/web/e2e/voice.e2e.ts), [`dictation.e2e.ts`](../../ade/web/e2e/dictation.e2e.ts), testy Rust `keychain::tests`, `speech::` i `linked_hosts`.
+Test: [`voice-destinations.e2e.ts`](../../ade/web/e2e/voice-destinations.e2e.ts), [`voice.e2e.ts`](../../ade/web/e2e/voice.e2e.ts), [`dictation.e2e.ts`](../../ade/web/e2e/dictation.e2e.ts), testy Rust `keychain::tests`, `speech::` (w tym `speech::away` i `speech::keys`) i `linked_hosts`.
 
 ### Kroki i to, co pokazały
 
@@ -25,7 +25,20 @@ Test: [`voice-destinations.e2e.ts`](../../ade/web/e2e/voice-destinations.e2e.ts)
 6. Off i Apple Speech. `voice.e2e.ts` (VOX-04) wybiera Off i pokazuje wyłączone dyktowanie, a `dictation.e2e.ts` potwierdza, że na macOS silnik `apple` jest na liście. Rozpoznania mowy przez Apple nie uruchomiono.
 7. Pęk kluczy. Test `the_system_store_keeps_replaces_and_forgets_a_key` przeszedł na tymczasowym pęku kluczy macOS; lista pęków właściciela pozostała bez zmian. W kontenerze Ubuntu 24.04 z gnome-keyring 46.1 i libsecret-tools 0.21.4 te same wywołania `secret-tool`, wykonane ze skryptu, zapisały, odczytały, zastąpiły i usunęły wartość.
 
+### Po niezależnym przeglądzie
+
+Poprawka to commit `2ffad924`, sprawdzona na nowych paczkach:
+
+- macOS arm64, podpisana paczka debug: `ade-tauri` SHA-256 `1e32ce3b7ad0ea2c816d9cdef6b64b8d8ec4abfab716149465884d96f3fa8b3d`, `ade-voice` SHA-256 `df25c57f9dcd71ac7a307dc6ab2f69b43db7524835d6065f69eb54a12fb3218b`.
+- Linux arm64, paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `e9a62da28102656920af4961c0db72dea73d63a13532f2f577e607acc1d3fda9`, program `ade-tauri` SHA-256 `306ab1056dcf28656cad886c1ff733496f9196387a2b6fbb20b21ae82cc29e76`.
+
+1. Klucz zastąpiony w trakcie mówienia (macOS i Linux, w aplikacji). Nowy klucz trafia pod to samo odwołanie, więc aplikacja wcześniej tego nie zauważała i wysyłała nagranie starym. Teraz dyktowanie kończy się błędem „The ElevenLabs key changed before your recording was sent. Try again.”, serwer nie dostaje żądania, a następne nagranie idzie z nowym kluczem.
+2. Długa transkrypcja w połączonym środowisku. Limit wynosi 25 minut zamiast 200 s. Co 20 s aplikacja pyta, czy komputer nadal odpowiada, i po dwóch pytaniach bez odpowiedzi kończy błędem z jego nazwą. Sprawdza to test Rust ze skróconym odstępem, nie prawdziwe długie nagranie.
+3. Anulowanie nie dociera do połączonego komputera: zaczęta tam transkrypcja biegnie do końca, a ponowna próba czeka na nią. Tego nie zmieniono.
+
 ### Wyniki uruchomień
+
+- Po poprawkach z przeglądu: macOS `voice-destinations` 3/3 z nowym krokiem oraz `voice` 20/20, `dictation`, `voice-settings` i `linked-hosts` razem 12/12. Linux arm64: `voice-destinations` 3/3 z nowym krokiem; reszta tego uruchomienia i jedno niepowodzenie są w [VOX-10](read-aloud-engines-w2.md#vox-10). ade-tauri 1685, vitest 2956.
 
 - macOS: `voice-destinations` i `voice` z `--repeat-each 2`: 52/52. `voice-destinations` po poprawce `040fcf78`: 3/3 (test z prawdziwym Whisperem nie był wtedy włączony). `dictation`, `voice-settings`, `voice-command`, `linked-hosts` i testy ustawień: 43/43.
 - Linux arm64: `voice-destinations` i `dictation`: 10/10.

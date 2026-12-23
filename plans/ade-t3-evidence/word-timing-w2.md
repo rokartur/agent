@@ -13,7 +13,7 @@ Rewizja: gałąź `ade-w2-voice`, commity `3fb9c511`, `84cb9d5e` i `9cfab54c` (o
 
 Wynik: spełnione na macOS arm64, razem z przypadkiem brzegowym. Na Linuksie arm64 stronę i estymację sprawdzono w aplikacji, a prawdziwy model w silniku paczki. Windows czeka na CI.
 
-Test: [`read-aloud-voices.e2e.ts`](../../ade/web/e2e/read-aloud-voices.e2e.ts) (dwa testy „word timing”), [`read-aloud-words.test.ts`](../../ade/web/src/read-aloud-words.test.ts), [`read-aloud-sound.test.ts`](../../ade/web/src/read-aloud-sound.test.ts), testy Rust `speech::reading`, `speech::speaker` i `speech::voices` w `ade-tauri`.
+Test: [`read-aloud-voices.e2e.ts`](../../ade/web/e2e/read-aloud-voices.e2e.ts) (dwa testy „word timing”), [`read-aloud-words.test.ts`](../../ade/web/src/read-aloud-words.test.ts), [`read-aloud-sound.test.ts`](../../ade/web/src/read-aloud-sound.test.ts), testy Rust `speech::engine`, `speech::reading`, `speech::speaker` i `speech::voices` w `ade-tauri`.
 
 ### Kroki i to, co pokazały
 
@@ -47,6 +47,16 @@ Test: [`read-aloud-voices.e2e.ts`](../../ade/web/e2e/read-aloud-voices.e2e.ts) (
 
 Test macOS z tej tabeli szedł na wcześniejszej paczce `8a5e8b7de73a2654770097a4749966acd8b1d500d4e6576973e39448eb4c30f9` z tym samym kodem Rust.
 
+### Po niezależnym przeglądzie
+
+Silnik wczytuje teraz osobny program `ade-voice` (macOS), a suma wszystkich jego bibliotek jest wpisana w program. Opis i paczki są w [VOX-10](read-aloud-engines-w2.md#vox-10). Po zmianie na macOS:
+
+- Prawdziwy moduł w oknie aplikacji zaznaczył „files” w 2,90 s, „привет” w 4,04 s i „ends” w 5,78 s, tak jak wcześniej, i znów oszacował 設定, 25 i привет.
+- W samym silniku paczki pierwsze słowo po ciszy zaczęło się w 3,32 s (Piper) i 3,82 s (Pocket TTS Small), tak jak w tabeli.
+- Uszkodzony silnik zostaje usunięty, wiersz „Word timing” proponuje „Resume”, a czytanie idzie dalej z estymacją.
+
+Na Linuksie po zmianie sprawdzono stronę i estymację, a prawdziwego modelu Word timing nie uruchamiano ponownie.
+
 ### Szybkość
 
 - Mac Studio, Metal: znalezienie słów w kilku sekundach dźwięku trwa 0,07–0,11 s, a na samym procesorze 0,8–1,0 s. Pierwsze wczytanie modelu na danym komputerze trwało ponad 10 s, następne około 0,2 s. Pierwsze czytanie po instalacji może więc iść z estymacją.
@@ -60,6 +70,7 @@ Test macOS z tej tabeli szedł na wcześniejszej paczce `8a5e8b7de73a2654770097a
 
 - macOS: `read-aloud-voices.e2e.ts` z prawdziwymi modelami 6/6; `voice`, `voice-destinations` i `voice-settings` 24/24.
 - Linux arm64: `dictation`, `read-aloud-voices`, `voice-destinations` i `voice` 33/33.
+- Po poprawkach z przeglądu: macOS `read-aloud-voices.e2e.ts` z prawdziwymi modelami 6/6. Linux: oba testy bez prawdziwych modeli dotyczące tej strony przeszły; jedno niepowodzenie testu chmury opisuje [VOX-10](read-aloud-engines-w2.md#vox-10).
 - Rust i web: te same uruchomienia co w [VOX-10](read-aloud-engines-w2.md#vox-10), razem z dwoma niezwiązanymi błędami opisanymi tam.
 - Wcześniej wykryte i poprawione: kliknięcie słowa w chwili, gdy moduł szukał czasów, czekało na anulowane zapytanie.
 
