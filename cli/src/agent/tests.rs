@@ -446,7 +446,9 @@ fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
     let background = next(&requests);
     agent.push(user("three")).unwrap();
     agent.last_context_tokens = 190_000;
+    agent.nested_instructions.insert(home.join("sub/CLAUDE.md"));
     let swapped = agent.compact(None);
+    assert!(agent.nested_instructions.is_empty());
     let asked_again = requests.try_recv().is_ok();
     let view = agent.compacted();
 
@@ -2063,8 +2065,12 @@ fn refused_edits_do_not_consume_rules_and_a_new_session_loads_them_again() {
         assert!(check(&mut agent, tool).unwrap().contains("edit marker"));
         assert!(check(&mut agent, tool).is_none());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
-        agent.load(Saved::default());
-        assert!(agent.instructions.lock().unwrap().nested.is_empty());
+        if tool == "InsertLines" {
+            agent.forget_from(0).unwrap()
+        } else {
+            agent.load(Saved::default())
+        }
+        assert!(agent.instructions.lock().unwrap().nested.is_empty() && agent.nested_instructions.is_empty());
     }
     std::fs::remove_dir_all(home).unwrap();
 }

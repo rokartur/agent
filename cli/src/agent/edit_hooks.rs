@@ -128,13 +128,22 @@ pub fn shell_quote(text: &str) -> String {
 
 /// Glob over `/`-separated paths: `*` and `?` stay within a segment, `**` crosses them, `{a,b}` picks one.
 pub(crate) fn matches(pattern: &str, path: &str) -> bool {
+    matches_braces(pattern, path, false)
+}
+
+/// `matches` where `[a-z]` is a character class and `\[` a bracket; the other callers' patterns name folders such as `app/[slug]`.
+pub(crate) fn matches_with_classes(pattern: &str, path: &str) -> bool {
+    matches_braces(pattern, path, true)
+}
+
+fn matches_braces(pattern: &str, path: &str, classes: bool) -> bool {
     if let Some((open, close, choices)) = brace_group(pattern) {
         let (head, tail) = (&pattern[..open], &pattern[close + 1..]);
-        return choices.iter().any(|choice| matches(&format!("{head}{choice}{tail}"), path));
+        return choices.iter().any(|choice| matches_braces(&format!("{head}{choice}{tail}"), path, classes));
     }
     let pattern: Vec<char> = pattern.chars().collect();
     let path: Vec<char> = path.chars().collect();
-    matches_chars(&pattern, &path, &mut HashSet::new())
+    matches_chars(&pattern, &path, classes, &mut HashSet::new())
 }
 
 /// The first `{...}` group: its byte range and its top-level choices, so `{a,{b,c}}` gives `a` and `{b,c}`.
@@ -160,25 +169,40 @@ fn brace_group(pattern: &str) -> Option<(usize, usize, Vec<&str>)> {
 }
 
 /// `failed` remembers (pattern, path) suffix lengths that did not match, so many stars cannot backtrack exponentially.
-fn matches_chars(pattern: &[char], path: &[char], failed: &mut HashSet<(usize, usize)>) -> bool {
+fn matches_chars(pattern: &[char], path: &[char], classes: bool, failed: &mut HashSet<(usize, usize)>) -> bool {
     if failed.contains(&(pattern.len(), path.len())) {
         return false;
     }
     let matched = match pattern {
         [] => path.is_empty(),
-        ['*', '*', '/', rest @ ..] => matches_chars(rest, path, failed) || (0..path.len()).any(|i| path[i] == '/' && matches_chars(rest, &path[i + 1..], failed)),
-        ['*', '*', rest @ ..] => (0..=path.len()).any(|i| matches_chars(rest, &path[i..], failed)),
+        ['*', '*', '/', rest @ ..] => matches_chars(rest, path, classes, failed) || (0..path.len()).any(|i| path[i] == '/' && matches_chars(rest, &path[i + 1..], classes, failed)),
+        ['*', '*', rest @ ..] => (0..=path.len()).any(|i| matches_chars(rest, &path[i..], classes, failed)),
         ['*', rest @ ..] => {
             let segment_end = path.iter().position(|c| *c == '/').unwrap_or(path.len());
-            (0..=segment_end).any(|i| matches_chars(rest, &path[i..], failed))
+            (0..=segment_end).any(|i| matches_chars(rest, &path[i..], classes, failed))
         }
-        ['?', rest @ ..] => path.first().is_some_and(|c| *c != '/') && matches_chars(rest, &path[1..], failed),
-        [c, rest @ ..] => path.first() == Some(c) && matches_chars(rest, &path[1..], failed),
+        ['?', rest @ ..] => path.first().is_some_and(|c| *c != '/') && matches_chars(rest, &path[1..], classes, failed),
+        ['[', rest @ ..] if classes => {
+            let Some(end) = rest.iter().position(|c| *c == ']') else { return false };
+            path.first().is_some_and(|c| *c != '/' && in_class(&rest[..end], *c)) && matches_chars(&rest[end + 1..], &path[1..], classes, failed)
+        }
+        ['\\', c, rest @ ..] if classes => path.first() == Some(c) && matches_chars(rest, &path[1..], classes, failed),
+        [c, rest @ ..] => path.first() == Some(c) && matches_chars(rest, &path[1..], classes, failed),
     };
     if !matched {
         failed.insert((pattern.len(), path.len()));
     }
     matched
+}
+
+/// Whether `c` is in the class `ab`, `a-z` or, negated, `!a-z`.
+fn in_class(class: &[char], c: char) -> bool {
+    match class {
+        ['!' | '^', rest @ ..] => !in_class(rest, c),
+        [first, '-', last, rest @ ..] => (*first..=*last).contains(&c) || in_class(rest, c),
+        [first, rest @ ..] => *first == c || in_class(rest, c),
+        [] => false,
+    }
 }
 
 pub fn failure(command: &str, output: &str) -> String {

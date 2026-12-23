@@ -1,4 +1,6 @@
 mod imports;
+pub mod rules;
+pub(crate) use imports::clean;
 pub use imports::imported;
 
 use crate::settings::ContextSource;
@@ -65,6 +67,12 @@ pub struct Instructions {
     pub claude_excludes: Vec<String>,
     /// The `external_imports` answer for the project at cwd.
     pub external_imports: bool,
+    /// Files in the system prompt, which a file loaded later does not repeat.
+    launched: HashSet<PathBuf>,
+    /// `~/.claude`, whose rules with `paths` load as matching files are touched.
+    user_claude: Option<PathBuf>,
+    /// Whether AGENTS.md loads: always for its own layout, for Claude Code's only when no CLAUDE.md is at cwd or above.
+    reads_agents: bool,
 }
 
 impl Source {
@@ -177,19 +185,23 @@ impl Instructions {
     pub fn awaiting_delivery(&self, file: &Path) -> bool {
         let Some(start) = self.batch_start else { return false };
         let Some(parent) = file.parent() else { return false };
-        let rules = &self.nested[start..];
-        if rules.is_empty() {
+        let added = &self.nested[start..];
+        if added.is_empty() {
             return false;
         }
         let real = super::permissions::real_path(parent);
-        rules.iter().filter(|s| s.status == SourceStatus::Nested).any(|s| {
-            let scope = if s.path.ends_with(".claude/CLAUDE.md") { s.path.ancestors().nth(2) } else { s.path.parent() };
+        added.iter().filter(|s| s.status == SourceStatus::Nested).any(|s| {
+            if rules::is_rule(&s.path) {
+                return true;
+            }
+            let scope = if s.path.parent().is_some_and(|dir| dir.ends_with(".claude")) { s.path.ancestors().nth(2) } else { s.path.parent() };
             scope.is_some_and(|dir| parent.starts_with(dir) || real.as_ref().is_some_and(|p| p.starts_with(instruction_key(dir))))
         })
     }
 
     pub fn build(&mut self, agent_dir: &Path, cwd: &Path, settings: &crate::settings::Settings) -> String {
         self.sources.clear();
+        self.launched.clear();
         self.excludes.clone_from(&settings.instruction_excludes);
         self.claude_excludes.clone_from(&settings.claude_md_excludes);
         self.external_imports = settings.imports_external(cwd);
@@ -213,10 +225,21 @@ impl Instructions {
         })
     }
 
-    fn block(&mut self, path: &Path, root: &Path, any_file: bool, nested: bool) -> Option<String> {
-        let claude = path.ends_with("CLAUDE.md");
-        let excluded = self.excluded(path, root, claude) || self.excluded(&instruction_key(path), &instruction_key(root), claude);
-        let content = if excluded { None } else { read_text(path) };
+    fn block(&mut self, path: &Path, root: &Path, any_file: bool, nested: bool, seen: &mut HashSet<PathBuf>) -> Option<String> {
+        let claude = is_claude_file(path);
+        let key = instruction_key(path);
+        let excluded = path != Path::new(MANAGED) && (self.excluded(path, root, claude) || self.excluded(&key, &instruction_key(root), claude));
+        // A repository can commit a rule that links to any file, so the link needs the approval an import does.
+        if !excluded && !any_file && rules::linked_from_outside(path) && !key.starts_with(instruction_key(root)) && !self.approved.contains(&(path.into(), key.clone())) {
+            let row = Source { path: key, parent: Some(path.into()), depth: 0, status: SourceStatus::Pending };
+            if nested {
+                self.nested.push(row)
+            } else {
+                self.sources.push(row)
+            }
+            return None;
+        }
+        let content = if excluded { None } else { read_text(path).map(|text| clean(&text)) };
         let status = match (excluded, content.is_some(), nested) {
             (true, _, _) => SourceStatus::Excluded,
             (_, false, _) => SourceStatus::Unreadable,
@@ -225,7 +248,7 @@ impl Instructions {
         };
         let mut rows = vec![Source { path: path.into(), parent: None, depth: 0, status }];
         let block = content.map(|content| {
-            let content = imports::expand(path, content, root, any_file, self, claude, &mut rows);
+            let content = imports::expand(path, content, root, any_file, self, seen, &mut rows);
             format!("<project_instructions path=\"{}\">\n{content}\n</project_instructions>", path.display())
         });
         if nested {
@@ -238,7 +261,7 @@ impl Instructions {
             && let Some(index) = CONTEXT_FILES.iter().position(|name| path.ends_with(name))
             && let Some(next) = CONTEXT_FILES[index + 1..].iter().map(|name| path.with_file_name(name)).find(|p| p.is_file())
         {
-            return self.block(&next, root, any_file, nested);
+            return self.block(&next, root, any_file, nested, seen);
         }
         block
     }
@@ -265,6 +288,15 @@ The terminal draws a ```ui fenced block in your reply as components instead of c
 Every node takes an optional "title", drawn bold above it.
 </ui_blocks>"#;
 pub(crate) const CONTEXT_FILES: [&str; 3] = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD"];
+
+/// The CLAUDE.md an organization deploys. It loads first and no exclude skips it.
+const MANAGED: &str = if cfg!(windows) {
+    r"C:\Program Files\ClaudeCode\CLAUDE.md"
+} else if cfg!(target_os = "macos") {
+    "/Library/Application Support/ClaudeCode/CLAUDE.md"
+} else {
+    "/etc/claude-code/CLAUDE.md"
+};
 
 /// Preamble, addendum, project context, skills, cwd. ponytail and caveman come from `modes`.
 /// The project's `.agents/` SYSTEM.md wins over the agent dir's (`~/.agents`); skills follow `prefer_global`.
@@ -404,23 +436,54 @@ fn context_file(dir: &Path) -> Option<PathBuf> {
     CONTEXT_FILES.iter().map(|name| dir.join(name)).find(|path| path.is_file())
 }
 
-fn context_files(dir: &Path, source: ContextSource, cwd: &Path) -> Vec<PathBuf> {
+/// The instruction files of `dir` in the order Claude Code reads them, so the last one is the most specific.
+fn context_files(dir: &Path, source: ContextSource, cwd: &Path, agents: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if source.agents() {
-        files.extend(context_file(dir));
+    let claude = source.claude() && (dir == cwd || dir.parent().is_some());
+    if claude {
+        files.extend([dir.join("CLAUDE.md"), dir.join(".claude/CLAUDE.md")]);
+        files.extend(rules::unscoped(&dir.join(".claude/rules")));
+        files.push(dir.join("CLAUDE.local.md"));
     }
-    if source.claude() && (dir == cwd || dir.parent().is_some()) {
-        for path in [dir.join("CLAUDE.md"), dir.join(".claude/CLAUDE.md")] {
-            if path.is_file() {
-                files.push(path);
-            }
+    if agents {
+        files.extend(context_file(dir));
+        if claude {
+            files.push(dir.join(".claude/AGENTS.md"));
         }
     }
+    files.retain(|path| path.is_file());
     files
+}
+
+/// Whether `dir` has a project CLAUDE.md, which Claude Code reads in place of AGENTS.md. The one in `~/.claude` does not count.
+fn has_claude_md(dir: &Path, user_claude: Option<&Path>) -> bool {
+    let nested = dir.join(".claude");
+    dir.join("CLAUDE.md").is_file() || dir.join("CLAUDE.local.md").is_file() || (user_claude != Some(&nested) && nested.join("CLAUDE.md").is_file())
+}
+
+fn is_claude_file(path: &Path) -> bool {
+    path.ends_with("CLAUDE.md") || path.ends_with("CLAUDE.local.md") || rules::is_rule(path)
+}
+
+/// The directories from the filesystem root to `cwd`, each flagged when `cwd` is in a worktree inside its main checkout and
+/// `dir` belongs to that checkout: the worktree has its own copy of the checked-in instructions.
+fn project_dirs(cwd: &Path) -> Vec<(&Path, bool)> {
+    let root = project_root(cwd);
+    let main = main_checkout(&root).filter(|main| root.starts_with(main));
+    let mut dirs: Vec<_> = cwd
+        .ancestors()
+        .map(|dir| {
+            let key = instruction_key(dir);
+            (dir, main.as_ref().is_some_and(|main| key.starts_with(main) && !key.starts_with(&root)))
+        })
+        .collect();
+    dirs.reverse();
+    dirs
 }
 
 /// Instruction files on the way to `file`: below `cwd`, or from an extra dir down, skipping those in `loaded`.
 /// The agents.md convention: the file closest to the code being touched applies to it.
+/// Rules with `paths` join them, from `~/.claude`, these directories and those above `cwd`.
 #[cfg(test)]
 fn nested_context(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, loaded: &mut HashSet<PathBuf>, source: ContextSource) -> String {
     nested_with_sources(cwd, extra_dirs, file, loaded, source, &mut Instructions::default())
@@ -439,19 +502,47 @@ pub fn nested_with_sources(cwd: &Path, extra_dirs: &[PathBuf], file: &Path, load
     } else {
         // Extra dirs are canonical, so `../api/x.rs` and symlinks must resolve before they match.
         let Some(parent) = super::permissions::real_path(parent) else { return String::new() };
-        let Some(extra) = extra_dirs.iter().find(|extra| parent.starts_with(extra)) else { return String::new() };
         // The context for cwd is in the system prompt, an extra dir's is not.
-        dirs.extend(parent.ancestors().take_while(|ancestor| ancestor.starts_with(extra)).map(Path::to_path_buf));
-        dirs.reverse();
+        if let Some(extra) = extra_dirs.iter().find(|extra| parent.starts_with(extra)) {
+            dirs.extend(parent.ancestors().take_while(|ancestor| ancestor.starts_with(extra)).map(Path::to_path_buf));
+            dirs.reverse();
+        }
+    }
+    let user_claude = trace.user_claude.clone();
+    let user_rules = user_claude.as_deref().map(|dir| dir.join("rules"));
+    let mut files = Vec::new();
+    if source.claude() {
+        files.extend(user_rules.iter().flat_map(|rules| rules::matching(rules, cwd, file)));
+    }
+    for dir in &dirs {
+        let agents = source.agents() || (trace.reads_agents && !has_claude_md(dir, user_claude.as_deref()));
+        files.extend(context_files(dir, source, cwd, agents));
+        if source.claude() {
+            files.extend(rules::matching(&dir.join(".claude/rules"), dir, file));
+        }
+    }
+    if source.claude() {
+        for (dir, in_main_checkout) in project_dirs(cwd) {
+            let rules = dir.join(".claude/rules");
+            if !in_main_checkout && user_rules.as_ref() != Some(&rules) {
+                files.extend(rules::matching(&rules, dir, file));
+            }
+        }
     }
     let mut blocks = Vec::new();
-    for path in dirs.iter().flat_map(|dir| context_files(dir, source, cwd)) {
-        if loaded.insert(instruction_key(&path)) {
-            // The approval covers the project at cwd, not an extra dir.
-            let extra = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned();
-            let any_file = trace.external_imports && extra.is_none();
-            blocks.extend(trace.block(&path, &extra.unwrap_or_else(|| project_root(cwd)), any_file, true));
+    for path in files {
+        let key = instruction_key(&path);
+        if trace.launched.contains(&key) || !loaded.insert(key) {
+            continue;
         }
+        if let Some(home) = user_claude.as_deref().filter(|dir| path.starts_with(dir.join("rules"))).and_then(Path::parent) {
+            blocks.extend(trace.block(&path, home, true, true, loaded));
+            continue;
+        }
+        // The approval covers the project at cwd, not an extra dir.
+        let extra = extra_dirs.iter().find(|dir| path.starts_with(dir)).cloned();
+        let any_file = trace.external_imports && extra.is_none();
+        blocks.extend(trace.block(&path, &extra.unwrap_or_else(|| project_root(cwd)), any_file, true, loaded));
     }
     blocks.join("\n\n")
 }
@@ -462,10 +553,11 @@ fn instruction_key(path: &Path) -> PathBuf {
 }
 
 fn is_global(agent_dir: &Path, path: &Path) -> bool {
-    path.parent() == Some(agent_dir) || path.parent() == Some(&claude_dir(agent_dir))
+    let claude = claude_dir(agent_dir);
+    path == Path::new(MANAGED) || path.parent() == Some(agent_dir) || path.parent() == Some(&claude) || path.starts_with(claude.join("rules"))
 }
 
-/// Files outside the project that its instruction files import, listed in the start-up question.
+/// Files outside the project that its instruction files import or its rules link to, listed in the start-up question.
 /// The user wrote the global files, so their imports need no approval.
 pub fn external_imports(agent_dir: &Path, cwd: &Path, settings: &crate::settings::Settings) -> Vec<PathBuf> {
     let mut trace = Instructions { excludes: settings.instruction_excludes.clone(), claude_excludes: settings.claude_md_excludes.clone(), external_imports: true, ..Instructions::default() };
@@ -476,6 +568,10 @@ pub fn external_imports(agent_dir: &Path, cwd: &Path, settings: &crate::settings
     for row in trace.sources {
         if row.depth == 0 {
             global = is_global(agent_dir, &row.path);
+            let real = instruction_key(&row.path);
+            if !global && row.status == SourceStatus::Loaded && rules::linked_from_outside(&row.path) && !real.starts_with(&root) && !files.contains(&real) {
+                files.push(real);
+            }
         } else if !global && row.status == SourceStatus::Imported && !row.path.starts_with(&root) && !files.contains(&row.path) {
             files.push(row.path);
         }
@@ -484,29 +580,40 @@ pub fn external_imports(agent_dir: &Path, cwd: &Path, settings: &crate::settings
 }
 
 fn project_context(agent_dir: &Path, cwd: &Path, source: ContextSource, trace: &mut Instructions) -> String {
-    let mut global = Vec::new();
-    if source.agents() {
-        global.extend(context_file(agent_dir));
-    }
+    let user = claude_dir(agent_dir);
+    let dirs = project_dirs(cwd);
+    let agents = source.agents() || !dirs.iter().any(|(dir, _)| has_claude_md(dir, Some(&user)));
+    let mut files = Vec::new();
     if source.claude() {
-        let path = claude_dir(agent_dir).join("CLAUDE.md");
-        if path.is_file() {
-            global.push(path);
+        files.extend([PathBuf::from(MANAGED), user.join("CLAUDE.md")]);
+        files.extend(rules::unscoped(&user.join("rules")));
+    }
+    if source.agents() {
+        files.extend(context_file(agent_dir));
+    }
+    for (dir, in_main_checkout) in dirs {
+        if !in_main_checkout {
+            files.extend(context_files(dir, source, cwd, agents));
+        } else if source.claude() {
+            // Git does not check this one out into the worktree.
+            files.push(dir.join("CLAUDE.local.md"));
         }
     }
-    let ancestors: Vec<_> = cwd.ancestors().collect();
+    files.retain(|path| path.is_file());
+    trace.reads_agents = agents;
+    trace.user_claude = Some(user);
     let mut seen = HashSet::new();
-    let files: Vec<_> = global.into_iter().chain(ancestors.into_iter().rev().flat_map(|dir| context_files(dir, source, cwd))).filter(|path| seen.insert(instruction_key(path))).collect();
-    if files.is_empty() {
-        return String::new();
-    }
     let mut parts = Vec::new();
     let root = project_root(cwd);
     for path in files {
+        if !seen.insert(instruction_key(&path)) {
+            continue;
+        }
         let global = is_global(agent_dir, &path);
         let scope = if global { agent_dir.parent().unwrap_or(agent_dir) } else { &root };
-        parts.extend(trace.block(&path, scope, global || trace.external_imports, false));
+        parts.extend(trace.block(&path, scope, global || trace.external_imports, false, &mut seen));
     }
+    trace.launched = seen;
     if parts.is_empty() {
         return String::new();
     }
@@ -1430,6 +1537,123 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[cfg(test)]
+fn write_marker(path: PathBuf, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// The marker lines of `text` in order.
+#[cfg(test)]
+fn markers(text: &str) -> Vec<&str> {
+    text.lines().filter(|line| line.starts_with("M-")).collect()
+}
+
+#[test]
+fn claude_files_load_in_the_order_of_claude_code_2_1_357() {
+    let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-hierarchy-{}", std::process::id()));
+    let (repo, app) = (home.join("repo"), home.join("repo/app"));
+    write_marker(home.join(".claude/CLAUDE.md"), "M-user");
+    write_marker(home.join(".claude/rules/a.md"), "M-user-rule");
+    write_marker(home.join(".claude/rules/py.md"), "---\npaths: sub/*.py\n---\nM-user-py");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    for (name, dir) in [("repo", &repo), ("app", &app), ("sub", &app.join("sub"))] {
+        write_marker(dir.join("CLAUDE.md"), &format!("M-{name}\n@AGENTS.md\n@../CLAUDE.local.md"));
+        write_marker(dir.join("AGENTS.md"), &format!("M-{name}-agents"));
+        write_marker(dir.join(".claude/CLAUDE.md"), &format!("M-{name}-dot"));
+        write_marker(dir.join(".claude/rules/z.md"), &format!("M-{name}-rule"));
+        write_marker(dir.join(".claude/rules/deep/py.md"), &format!("---\npaths:\n  - \"**/*.py\"\n---\nM-{name}-py"));
+        write_marker(dir.join("CLAUDE.local.md"), &format!("M-{name}-local"));
+    }
+    let mut settings = crate::settings::load(&home).unwrap();
+    let mut trace = Instructions::default();
+    let launch = ["M-user", "M-user-rule", "M-repo", "M-repo-agents", "M-repo-dot", "M-repo-rule", "M-repo-local", "M-app", "M-app-agents", "M-app-dot", "M-app-rule", "M-app-local"];
+    for source in [ContextSource::Claude, ContextSource::Both] {
+        settings.context_source = source;
+        assert_eq!(markers(&trace.build(&home.join(".agents"), &app, &settings)), launch);
+    }
+    let mut loaded = HashSet::new();
+    let mut touch = |file: &str| nested_with_sources(&app, &[], &app.join(file), &mut loaded, ContextSource::Claude, &mut trace);
+    assert_eq!(touch("x.rs"), "");
+    assert_eq!(markers(&touch("sub/new.py")), ["M-user-py", "M-sub", "M-sub-agents", "M-sub-dot", "M-sub-rule", "M-sub-local", "M-sub-py", "M-repo-py", "M-app-py"]);
+    assert_eq!(touch("sub/other.py"), "");
+    settings.claude_md_excludes = vec!["**/.claude/rules/**".into(), "**/CLAUDE.local.md".into()];
+    let excluded = trace.build(&home.join(".agents"), &app, &settings);
+    std::fs::remove_dir_all(home).unwrap();
+    assert!(!excluded.contains("-rule") && !excluded.contains("-local") && excluded.contains("M-app-dot"), "{excluded}");
+}
+
+#[test]
+fn the_claude_layout_reads_agents_md_only_without_a_project_claude_md() {
+    let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-agents-fallback-{}", std::process::id()));
+    let repo = home.join("repo");
+    write_marker(home.join(".claude/CLAUDE.md"), "M-user");
+    write_marker(repo.join("AGENTS.md"), "M-agents");
+    write_marker(repo.join(".claude/AGENTS.md"), "M-dot-agents");
+    write_marker(repo.join("one/AGENTS.md"), "M-one-agents");
+    write_marker(repo.join("two/AGENTS.md"), "M-two-agents");
+    write_marker(repo.join("two/CLAUDE.md"), "M-two");
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.context_source = ContextSource::Claude;
+    let mut trace = Instructions::default();
+    assert_eq!(markers(&trace.build(&home.join(".agents"), &repo, &settings)), ["M-user", "M-agents", "M-dot-agents"]);
+    let mut loaded = HashSet::new();
+    let mut touch = |trace: &mut Instructions, dir: &str| nested_with_sources(&repo, &[], &repo.join(dir).join("x.rs"), &mut loaded, ContextSource::Claude, trace);
+    assert_eq!(markers(&touch(&mut trace, "one")), ["M-one-agents"]);
+    assert_eq!(markers(&touch(&mut trace, "two")), ["M-two"]);
+    write_marker(repo.join("CLAUDE.local.md"), "M-local");
+    let with_local = trace.build(&home.join(".agents"), &repo, &settings);
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(markers(&with_local), ["M-user", "M-local"]);
+}
+
+#[test]
+fn a_worktree_inside_its_main_checkout_takes_only_the_local_file_from_it() {
+    let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-worktree-context-{}", std::process::id()));
+    let (repo, worktree) = (home.join("repo"), home.join("repo/.agents/worktrees/w"));
+    for (name, dir) in [("main", &repo), ("tree", &worktree)] {
+        write_marker(dir.join("CLAUDE.md"), &format!("M-{name}"));
+        write_marker(dir.join("AGENTS.md"), &format!("M-{name}-agents"));
+        write_marker(dir.join(".claude/rules/py.md"), &format!("---\npaths: x.py\n---\nM-{name}-py"));
+    }
+    write_marker(repo.join("CLAUDE.local.md"), "M-main-local");
+    write_marker(repo.join(".git/worktrees/w/gitdir"), &worktree.join(".git").display().to_string());
+    write_marker(worktree.join(".git"), &format!("gitdir: {}", repo.join(".git/worktrees/w").display()));
+    let settings = crate::settings::load(&home).unwrap();
+    let mut trace = Instructions::default();
+    let system = trace.build(&home.join(".agents"), &worktree, &settings);
+    let touched = nested_with_sources(&worktree, &[], &worktree.join("x.py"), &mut HashSet::new(), ContextSource::Both, &mut trace);
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(markers(&system), ["M-main-local", "M-tree", "M-tree-agents"]);
+    assert_eq!(markers(&touched), ["M-tree-py"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_project_rule_linked_from_outside_needs_the_import_approval() {
+    let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-linked-rule-{}", std::process::id()));
+    let repo = home.join("repo");
+    let target = home.join("shared/secret.md");
+    write_marker(target.clone(), "M-linked");
+    write_marker(repo.join(".claude/rules/own.md"), "M-own");
+    std::os::unix::fs::symlink(home.join("shared"), repo.join(".claude/rules/shared")).unwrap();
+    let mut settings = crate::settings::load(&home).unwrap();
+    let agent_dir = home.join(".agents");
+    let mut trace = Instructions::default();
+    let unanswered = trace.build(&agent_dir, &repo, &settings);
+    let asked = external_imports(&agent_dir, &repo, &settings);
+    let pending = trace.sources.iter().find(|row| row.status == SourceStatus::Pending).unwrap().clone();
+    assert!(trace.approve(&pending));
+    let approved_once = trace.build(&agent_dir, &repo, &settings);
+    settings.external_imports.insert(trust_root(&repo).display().to_string(), true);
+    let approved = Instructions::default().build(&agent_dir, &repo, &settings);
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(markers(&unanswered), ["M-own"]);
+    assert_eq!(asked, [target]);
+    assert_eq!(markers(&approved_once), ["M-own", "M-linked"]);
+    assert_eq!(markers(&approved), ["M-own", "M-linked"]);
 }
 
 #[test]

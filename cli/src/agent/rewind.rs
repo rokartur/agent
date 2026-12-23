@@ -56,6 +56,8 @@ impl Agent {
         // Saved first: a rewind only in memory would come back on resume.
         self.record(json!({"type": "rewind", "index": index}))?;
         self.instructions.lock().unwrap().rewind(self.history.messages.len());
+        // The messages that carried them can be gone, so a later read loads them again.
+        self.nested_instructions.clear();
         if let Some(path) = &self.session.path {
             answer_files::clean(path, index);
         }

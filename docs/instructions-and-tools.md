@@ -12,6 +12,32 @@ After a no, **/memory → Instruction sources** can still allow a single import.
 
 Agent loads global instructions and then walks down the ancestor directories to the working directory. A Git boundary does not stop that walk. For Claude instructions, the filesystem root is skipped unless you start there. Choose the sources in **/settings → Skills, instructions & memory source**.
 
+### Load order
+
+The order below is the one Claude Code 2.1.357 uses. Later files are more specific.
+
+1. The managed `CLAUDE.md` of your organization, for example `/Library/Application Support/ClaudeCode/CLAUDE.md` on macOS. Exclusions do not apply to it.
+2. `~/.claude/CLAUDE.md`, then `~/.claude/rules/**/*.md`, then `~/.agents/AGENTS.md`.
+3. Each directory from the top down to the working directory: `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules/**/*.md`, `CLAUDE.local.md`, then `AGENTS.md` and `.claude/AGENTS.md`.
+
+A file loads once, also when another file imports it. The later `@path` stays as text.
+
+Directories below the working directory load when the agent reads or edits a file in them. A rule with `paths` in its frontmatter loads when the agent reads or edits a matching file. Patterns work as in `.gitignore`, relative to the directory that holds `.claude`, or to the working directory for `~/.claude/rules`. After a compaction or a rewind these files load again.
+
+```md
+---
+paths:
+  - "src/api/**/*.ts"
+---
+Validate every input.
+```
+
+With the `.claude` source, `AGENTS.md` loads only when no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` exists in the working directory or above it. With `both`, both load.
+
+In a Git worktree inside its main checkout, only `CLAUDE.local.md` loads from the main checkout, because the worktree has its own copy of the other files.
+
+Frontmatter and block HTML comments are left out of what the model receives, also from `MEMORY.md`. `MEMORY.md` does not expand `@path`.
+
 For example, start in `3D/tablet` with `3D/CLAUDE.md` containing this line.
 
 ```md
