@@ -351,7 +351,8 @@ pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>)
     let entry = provider(&app, &id)?;
     let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), entry.default_account.clone(), crate::providers::AuthAction::Login, None)?;
     let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Sign in from Settings → Providers instead.")?;
-    let launch = view::launch(&command.command, &home).ok_or_else(|| format!("{} signs in from a terminal here: use Open terminal.", entry.name))?;
+    let mut launch = view::launch(&command.command, &home).ok_or_else(|| format!("{} signs in from a terminal here: use Open terminal.", entry.name))?;
+    launch.program = ade_core::agents::to_start(&launch.program).to_string_lossy().into_owned();
     let handle = app.clone();
     let account = entry.default_account.clone();
     let (marking, marked) = (app.clone(), account.clone());

@@ -84,12 +84,12 @@ fn reviewer(selection: &str) -> Result<Command, String> {
     let (provider, model) = selection.split_once(':').unwrap_or((selection, ""));
     let mut command = match provider {
         "" | "codex" => {
-            let mut command = Command::new("codex");
+            let mut command = Command::new(ade_core::agents::to_start("codex"));
             command.args(["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "approval_policy=\"never\""]);
             command
         }
         "claude" => {
-            let mut command = Command::new("claude");
+            let mut command = Command::new(ade_core::agents::to_start("claude"));
             command.args(["-p", "--restricted", "--safe-mode", "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"]);
             command
         }

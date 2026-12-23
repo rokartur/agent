@@ -290,6 +290,12 @@ pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path).map(|dir| dir.join(program)).find(|candidate| runnable(candidate))
 }
 
+/// What `Command` starts for `program`. It finds only `codex.exe` for `codex` on Windows, and npm installs `codex.cmd`.
+pub fn to_start(program: &str) -> PathBuf {
+    let found = if cfg!(windows) { find_program(program, &path()) } else { None };
+    found.unwrap_or_else(|| program.into())
+}
+
 fn runnable(path: &Path) -> bool {
     #[cfg(unix)]
     {
