@@ -4,7 +4,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
 use super::{SIGHUP, SIGKILL, SIGTERM, output_within};
@@ -181,6 +181,12 @@ pub fn wait_unreaped(pid: u32) -> std::io::Result<ExitStatus> {
 }
 
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a signal is ending the agent. No tool may start then: its turn goes on during the grace the children get.
+pub fn exiting() -> bool {
+    EXITING.load(Ordering::Relaxed)
+}
 
 /// Ends the agent and its children on SIGHUP, SIGINT or SIGTERM, then runs `cleanup`. Children from `command` sit in
 /// their own sessions, so neither the kernel's SIGHUP nor a signal to the agent reaches them.
@@ -202,6 +208,7 @@ pub fn exit_on_signal(cleanup: fn()) {
     std::thread::spawn(move || {
         let mut signum = [0];
         if std::io::Read::read(&mut receiver, &mut signum).is_ok_and(|n| n == 1) {
+            EXITING.store(true, Ordering::Relaxed);
             hang_up_children();
             cleanup();
             std::process::exit(128 + i32::from(signum[0]));
@@ -217,23 +224,7 @@ pub fn hang_up_children() {
 
 /// `hang_up_children`, leaving the groups of `keep` running; returns the children it signalled.
 pub fn hang_up_children_except(keep: &[u32]) -> Vec<u32> {
-    // Bounded: a hung `ps` on a loaded host must not keep the agent from killing its children and exiting.
-    let Ok(Some(output)) = output_within(command("ps").args(["-A", "-o", "pid=,ppid=,comm="]), Duration::from_secs(2)) else { return Vec::new() };
-    let agent = std::process::id().to_string();
-    let mut groups: Vec<u32> = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let mut fields = line.split_whitespace();
-        // `ps` lists itself as our child; it is reaped by now, so its pid may already belong to someone else.
-        if let (Some(pid), Some(parent), Some(program)) = (fields.next(), fields.next(), fields.next())
-            && parent == agent
-            && program != "ps"
-            && !program.ends_with("/ps")
-            && let Ok(pid) = pid.parse()
-            && !keep.contains(&pid)
-        {
-            groups.push(pid);
-        }
-    }
+    let mut groups = children_except(keep);
     for &group in &groups {
         signal_group(group, SIGHUP);
     }
@@ -244,7 +235,35 @@ pub fn hang_up_children_except(keep: &[u32]) -> Vec<u32> {
     for &group in &groups {
         signal_group(group, SIGKILL);
     }
+    // A command that was just starting when the first list was read.
+    let late: Vec<u32> = children_except(keep).into_iter().filter(|pid| !groups.contains(pid)).collect();
+    for &group in &late {
+        signal_group(group, SIGKILL);
+    }
+    groups.extend(late);
     groups
+}
+
+/// The direct children of this process, each the leader of its group, without `keep`.
+fn children_except(keep: &[u32]) -> Vec<u32> {
+    // Bounded: a hung `ps` on a loaded host must not keep the agent from killing its children and exiting.
+    let Ok(Some(output)) = output_within(command("ps").args(["-A", "-o", "pid=,ppid=,comm="]), Duration::from_secs(2)) else { return Vec::new() };
+    let agent = std::process::id().to_string();
+    let mut children = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut fields = line.split_whitespace();
+        // `ps` lists itself as our child; it is reaped by now, so its pid may already belong to someone else.
+        if let (Some(pid), Some(parent), Some(program)) = (fields.next(), fields.next(), fields.next())
+            && parent == agent
+            && program != "ps"
+            && !program.ends_with("/ps")
+            && let Ok(pid) = pid.parse()
+            && !keep.contains(&pid)
+        {
+            children.push(pid);
+        }
+    }
+    children
 }
 
 /// Whether `binary` is an executable file in some PATH directory; rtk and headroom are optional installs.
