@@ -6,18 +6,26 @@ Wiersz: WEB-11
 
 Data: 2026-12-23
 
-Rewizja: ebec83e14379e0e50f7d991ed0210f3fe0e53f98. Kod aplikacji: d3697aa005ecf565019cd9313dff6a98d2c4b79d.
+Rewizja: 383ab3af4334d29f843cb4daa9f58c1b94e9c4c8. Kod aplikacji: 020fc7237c7044ee8f35157e16902e3f224509a7.
 
 Wynik: przeszedł na macOS i Linuksie, dla sesji lokalnych. Windows czeka na CI.
 
-Test: `ade/web/e2e/agent-browser.e2e.ts` (cztery testy „WEB-11”), `ade/web/e2e/claude-integration.e2e.ts` (warianty „without agent browser access”), `browser::automation` i `browser::page` w `ade-tauri`, `store::tests` w `ade-core`, `agent-browsers.test.ts`, `browser-agent-strip.test.tsx`, `layout.test.ts`, `panel-tabs.test.ts`, `settings-fields.test.tsx` w `ade/web`.
+Test: `ade/web/e2e/agent-browser.e2e.ts` (siedem testów „WEB-11”), `ade/web/e2e/claude-integration.e2e.ts` (warianty „without agent browser access”), `browser::automation` i `browser::page` w `ade-tauri`, `store::tests` w `ade-core`, `agent-browsers.test.ts`, `browser-agent-strip.test.tsx`, `layout.test.ts`, `panel-tabs.test.ts`, `settings-fields.test.tsx` w `ade/web`.
 
 Paczki, wersja 0.1.138:
 
-- macOS 27.3 arm64 na Mac Studio, `Agent.app` w wersji debug, podpis ad hoc (`scripts/sign-tauri.sh`). SHA-256 pliku `ade-tauri`: `25b6e11a0a5edd26417c03b403886a76cfc272526633b530664a194f721ff4da`.
-- Ubuntu 24.04 arm64 w kontenerze bez sieci (uid 1000, bez dodatkowych uprawnień, Xvfb), `ADE-linux-aarch64.tar.gz` w wersji release. SHA-256 archiwum: `b8fdfa5afb877c10bb3dce9c06de3a361dd5c507fdf284e1194c0a2aa4286ddd`, pliku `ade-tauri`: `33959f212bb5446f8096bfc5b400771579c0adcec66ec710cb5b15effb20cfd1`.
+- macOS 27.3 arm64 na Mac Studio, `Agent.app` w wersji debug, podpis ad hoc (`scripts/sign-tauri.sh`). SHA-256 pliku `ade-tauri`: `dc771884dbaa7de17fa0c4a200c1e27a47541365839e1e34f611713b6a4d1cad`.
+- Ubuntu 24.04 arm64 w kontenerze bez sieci (uid 1000, bez dodatkowych uprawnień, Xvfb), `ADE-linux-aarch64.tar.gz` w wersji release. SHA-256 archiwum: `b3b72334ee1ee5650b13b43df9ff35432adf5a923999185cec82d9b2f6f9e5b3`, pliku `ade-tauri`: `5a86478947edc4f27929a952aad51ca9a47c789d51d58bd300e3387413e9c42a`.
 
 Luka przed zmianą: sesja agenta nie miała żadnych narzędzi przeglądarki (miały je tylko boty), nie było `enableAgentBrowserAccess` ani „Take control”.
+
+Przegląd pierwszej wersji (d3697aa0, paczka macOS `25b6e11a…`) znalazł błędy, które ta rewizja poprawia. Każdy ma swój krok niżej:
+
+- Strona, która stale pisze do konsoli lub odpytuje serwer, mogła zablokować narzędzie i całe okno (krok 3).
+- Czynność czekająca na element działała dalej po „Take control” (krok 4).
+- „Take control” nie działało, gdy strona pokazywała okno dialogowe (krok 4).
+- Agent nie widział karty, którą użytkownik sam otworzył przy rozmowie (krok 5).
+- Karty agenta zostawały w panelu po przejściu do innej rozmowy (krok 2).
 
 Kroki i wyniki:
 
@@ -30,24 +38,33 @@ Kroki i wyniki:
    - Nagranie jest plikiem WebM o podanym rozmiarze.
    - Karta w tle przyjmuje kliknięcie i daje zrzut w szerokości 1100 punktów, choć jej nie widać.
    - Kartę zamkniętą przez użytkownika agent traci i dostaje o tym komunikat.
-   - macOS: 10,7 s. Linux: 14,3 s.
-2. „Take control stops the agent until the user releases the tab”. Użytkownik wybiera „Take control” w trakcie działania narzędzia: to wywołanie kończy się błędem o zmianie kontroli. Siedem sprawdzonych narzędzi, które zmieniają kartę, odmawia. `preview_status` i `preview_snapshot` działają. Okno `prompt` strony odpowiada wtedy tylko użytkownik. Po „Release control” dawny odnośnik jest nieaktualny, a nowe kliknięcie działa. Druga sesja nie widzi tej karty i nie może jej użyć. macOS: 3,3 s. Linux: 3,8 s.
-3. „access turned off keeps a running session's browser and gives the next none, by project too”. Przełącznik „Agent browser access” wyłączono w Ustawieniach. Działająca sesja nadal otwiera strony. Sesja uruchomiona później nie dostaje serwera, a pierwsza nie ma go po ponownym uruchomieniu aplikacji. Włączenie dla jednego projektu przywraca narzędzia tylko w nim, a ustawienie urządzenia zostaje wyłączone. Codex dostaje ten sam serwer przez swoją konfigurację. macOS: 6,0 s. Linux: 5,0 s.
-4. „Agent's own CLI session opens a page for its model and has no browser once access is off”. Prawdziwe `agent serve` pokazuje modelowi narzędzie, pyta użytkownika o zgodę („Allow once”), otwiera stronę i przekazuje wynik modelowi. Po wyłączeniu dostępu następna sesja nie ma tych narzędzi. macOS: 8,0 s. Linux: 7,1 s.
-5. Claude in Chrome (`claude-integration.e2e.ts`, macOS). Przy włączonym dostępie wykryte rozszerzenie daje `--chrome`. Przy wyłączonym Agent nie dodaje tej opcji. Własne `--chrome` użytkownika nadal działa. Tak samo opisuje to `docs/user/browser.md` w T3 Code. Sześć wariantów: przeszły.
+   - macOS: 9,3 s. Linux: 20,2 s.
+2. „Take control stops the agent until the user releases the tab”. Użytkownik wybiera „Take control” w trakcie działania narzędzia: to wywołanie kończy się błędem o zmianie kontroli. Siedem sprawdzonych narzędzi, które zmieniają kartę, odmawia. `preview_status` i `preview_snapshot` działają. Okno `prompt` strony odpowiada wtedy tylko użytkownik. Po „Release control” dawny odnośnik jest nieaktualny, a nowe kliknięcie działa. Druga sesja nie widzi tej karty i nie może jej użyć. Po przejściu do innej rozmowy karta znika z panelu, a po powrocie jest znowu z przodu. macOS: 5,5 s. Linux: 13,0 s.
+3. „a page that logs, polls and throws all the time leaves the tools and the window answering”. Strona stale pisze do konsoli, pobiera zasób i rzuca wyjątki. Dziesięć razy z rzędu odpowiada `preview_status` i samo okno aplikacji, a potem `preview_snapshot` i `preview_navigate`. macOS: 2,7 s. Linux: 4,8 s.
+4. „Take control ends an action that waits for the page, and gets past a dialog”. `click`, `type` i `select` czekają na element, którego jeszcze nie ma. Użytkownik wybiera „Take control”, a dopiero potem element się pojawia. Wywołanie kończy się błędem o zmianie kontroli, a strona zostaje bez zmian, także gdy użytkownik od razu oddał kartę. Gdy strona pokazuje okno `prompt`, „Take control” działa, odpowiada użytkownik, a po oddaniu karty wybór pliku znowu trafia do agenta. macOS: 10,9 s. Linux: 14,3 s.
+5. „an agent reads the tab the user opened beside it, and acts there only once the user lets it”. Agent widzi kartę użytkownika jako `owner: human`, czyta ją i robi zrzut. `preview_act`, `preview_navigate`, `preview_open` i `preview_evaluate` odmawiają, dopóki użytkownik nie wybierze „Release control”. Zamknąć jej agent nie może. Agent innej rozmowy jej nie widzi, dopóki użytkownik nie otworzy strony przy tamtej rozmowie. macOS: 4,7 s. Linux: 4,6 s.
+6. „access turned off keeps a running session's browser and gives the next none, by project too”. Przełącznik „Agent browser access” wyłączono w Ustawieniach. Działająca sesja nadal otwiera strony. Sesja uruchomiona później nie dostaje serwera, a pierwsza nie ma go po ponownym uruchomieniu aplikacji. Włączenie dla jednego projektu przywraca narzędzia tylko w nim, a ustawienie urządzenia zostaje wyłączone. Codex dostaje ten sam serwer przez swoją konfigurację. macOS: 6,3 s. Linux: 6,6 s.
+7. „Agent's own CLI session opens a page for its model and has no browser once access is off”. Prawdziwe `agent serve` pokazuje modelowi narzędzie, pyta użytkownika o zgodę („Allow once”), otwiera stronę i przekazuje wynik modelowi. Po wyłączeniu dostępu następna sesja nie ma tych narzędzi. macOS: 8,3 s. Linux: 8,1 s.
+8. Claude in Chrome (`claude-integration.e2e.ts`, macOS). Przy włączonym dostępie wykryte rozszerzenie daje `--chrome`. Przy wyłączonym Agent nie dodaje tej opcji. Własne `--chrome` użytkownika nadal działa. Tak samo opisuje to `docs/user/browser.md` w T3 Code. Sześć wariantów: przeszły.
 
-Symulowane: w punktach 1–3 agent jest skryptem ACP lub app-server, a narzędzia woła test. W punkcie 4 skryptem jest tylko odpowiedź modelu. W punkcie 5 skryptem jest adapter Claude, a rozszerzenie to pusty katalog w profilu testowym. Strony podaje lokalny serwer. Żadne prawdziwe konto nie brało udziału.
+Symulowane: w punktach 1–6 agent jest skryptem ACP lub app-server, a narzędzia woła test. W punkcie 7 skryptem jest tylko odpowiedź modelu. W punkcie 8 skryptem jest adapter Claude, a rozszerzenie to pusty katalog w profilu testowym. Strony podaje lokalny serwer. Żadne prawdziwe konto nie brało udziału.
 
 Różnice względem T3 Code:
 
 - `t3_preview_list` i `t3_preview_close` nazywają się `agent_preview_list` i `agent_preview_close`. Serwer MCP nazywa się `ade-browser`.
-- Agent widzi tylko karty swojej sesji.
+- Karta otwarta przez użytkownika należy do rozmowy, przy której ostatnio otworzył w niej stronę, i zaczyna w rękach użytkownika. Pasek kontroli pojawia się w niej, gdy agent pierwszy raz na nią spojrzy.
+- Skrypt, który `preview_evaluate` już uruchomiło na stronie, może się dokończyć po „Take control”.
 - Sesje prywatne, zarchiwizowane, zdalne i sesje botów nie dostają tych narzędzi. Zdalne zależą od WEB-01, bot ma własną przeglądarkę.
 - Lokatory nie sięgają do ramek z innego źródła. Strony z logowaniem HTTP nie są obsługiwane. `loadError` ma opis bez numeru kodu.
 
 ## Stabilność i sąsiednie testy
 
-- macOS: po ostatniej zmianie kodu cztery testy powtórzono pięć razy, 20 z 20 przeszło. W dwóch wcześniejszych przebiegach, przy obciążonym Studiu, po jednym teście skończyło się przez `Teardown watchdog expired` przy zamykaniu ([znany objaw](teardown.md)). Ten błąd zasłania wynik kroków, więc tych dwóch przebiegów nie liczę jako udanych.
-- macOS, sąsiednie pliki (`bots`, `browser`, `browser-tabs`, `browser-web`, `panel-tabs`, `terminal-browser`, `devices`, `settings`, `external-mcp`, `desktop-links`, `agent-pull-requests` i inne pasujące do tych nazw): 127 przeszło, 1 pominięty, 3 nie przeszły. Pierwszy to „a page that cannot be reached is tried again where it was” (WEB-03), niestabilny także bez tej zmiany ([opis](browser-w1.md)); powtórzony cztery razy przeszedł cztery razy. Drugi to watchdog w `agent-pull-requests`; powtórzony przeszedł. Trzeci to błędne oczekiwanie w nowym wariancie testu Claude in Chrome, poprawione; powtórzony przeszedł.
-- Linux: `agent-browser`, `browser-web`, `browser` i `terminal-browser`: 22 z 22.
-- Testy jednostkowe `ade-tauri`: macOS 1636, Linux 1650, wszystkie przeszły. `cargo clippy --all-targets -- -D warnings` bez uwag na obu systemach. Vitest: 2931 przeszło, 2 pominięte.
+Wszystko poniżej na paczkach tej rewizji, chyba że napisano inaczej.
+
+- macOS: siedem testów „WEB-11” uruchomiono trzy razy z ostateczną treścią testów, 21 z 21 przeszło. Wcześniej w jednym przebiegu test z punktu 5 nie przeszedł: tytuł karty w stanie aplikacji pojawia się chwilę po tytule strony, a test na to nie czekał. Poprawiono test, nie aplikację.
+- macOS, sąsiednie pliki: `browser`, `browser-tabs`, `browser-web` i `terminal-browser` 23 z 23; `bots`, `claude-integration` i `panel-tabs` 39 z 39; `desktop-links` 18 z 18 ([dwa niepowodzenia pierwszego przebiegu](browser-w1.md#web-08) leżały w teście i w sposobie uruchomienia).
+- Linux: `agent-browser`, `browser`, `browser-tabs`, `browser-web`, `desktop-links` i `terminal-browser`: 47 przeszło, 1 pominięty (macOS). Pierwsza próba budowania paczki przerwała się z braku pamięci przy limicie 8 GB. Z limitem 10 GB paczka powstała.
+- macOS: testy jednostkowe `ade-tauri` 1638, `cargo clippy --all-targets -- -D warnings` i `cargo fmt --check` bez uwag. Vitest: 2931 przeszło, 2 pominięte; typy, lint i format bez uwag.
+- Linux: testy jednostkowe (1650) i clippy przeszły na wcześniejszej rewizji ebec83e1. Po poprawkach ich nie powtórzono.
+- Paczki macOS w wersji release z poprawkami nie budowano.
+- Windows: niczego nie uruchomiono.
