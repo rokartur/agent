@@ -628,14 +628,17 @@ impl Removing {
             return Err("This worktree is already being removed.".into());
         }
         paths.push(path.clone());
-        drop(paths);
-        let removing = Self(path);
+        Ok(Self(path))
+    }
+
+    /// Ends what runs in the folder. Called once nothing but Windows can refuse the removal any more.
+    fn vacate(&self) -> Result<(), String> {
         #[cfg(windows)]
         {
-            VACATE.get().map_or(Ok(()), |vacate| vacate(&removing.0))?;
-            crate::windows::wait_unused(&removing.0, Duration::from_secs(10))?;
+            VACATE.get().map_or(Ok(()), |vacate| vacate(&self.0))?;
+            crate::windows::wait_unused(&self.0, Duration::from_secs(10))?;
         }
-        Ok(removing)
+        Ok(())
     }
 }
 
@@ -646,7 +649,7 @@ impl Drop for Removing {
 }
 
 /// Whether the folder `cwd` is `folder`, a path of `canonicalize`, or below it.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub fn inside(cwd: &str, folder: &Path) -> bool {
     canonicalize(cwd).is_ok_and(|dir| dir.starts_with(folder))
 }
@@ -1010,10 +1013,15 @@ pub fn discard(worktree: &Worktree, confirmed: &[String], consent: Option<&str>,
     if risk.iter().any(|item| !confirmed.contains(item)) {
         return Ok(Discard::Confirm(risk));
     }
+    let (cleanup, run_cleanup, layout) = removal_commands(worktree, consent, root, layers)?;
+    remove(worktree, &cleanup, run_cleanup, true, layout.as_deref()).map(Discard::Removed)
+}
+
+/// The cleanup script, whether it runs, and the project's own remove command. An error refuses the removal.
+fn removal_commands(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &Layers) -> Result<(String, bool, Option<String>), String> {
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
     let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
-    let layout = custom::preflight_remove(root, worktree, layers)?;
-    remove(worktree, &cleanup, run_cleanup, true, layout.as_deref()).map(Discard::Removed)
+    Ok((cleanup, run_cleanup, custom::preflight_remove(root, worktree, layers)?))
 }
 
 /// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json.
@@ -1031,9 +1039,7 @@ pub fn merge_check(worktree: &Worktree, layers: &Layers) -> Result<(), String> {
 /// cleanup script's failure, if any. The target is merged in its own checkout when it has one, else as a ref update.
 pub fn merge(worktree: &Worktree, consent: Option<&str>, root: &Path, layers: &Layers) -> Result<Option<String>, String> {
     merge_check(worktree, layers)?;
-    let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
-    let run_cleanup = will_run(root, &worktree.repo, &cleanup, consent)?;
-    let layout = custom::preflight_remove(root, worktree, layers)?;
+    let (cleanup, run_cleanup, layout) = removal_commands(worktree, consent, root, layers)?;
     let target = merge_target(worktree)?;
     match checkout_of(&worktree.repo, &target)? {
         Some(checkout) => {
@@ -1137,7 +1143,7 @@ fn merge_without_checkout(repo: &Path, target: &str, branch: &str) -> Result<(),
 /// Bulk deletion never forces Git, never removes ignored files and never approves scripts.
 /// Revalidate after cleanup, which can run arbitrary approved project commands.
 pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers) -> Result<(), String> {
-    let _removing = Removing::begin(&worktree.path)?;
+    let removing = Removing::begin(&worktree.path)?;
     if custom::declared(&worktree.repo, custom::REMOVE)?.is_some() {
         return Err("Use the individual worktree removal to review this project's layout command.".into());
     }
@@ -1155,7 +1161,9 @@ pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
     if will_run(root, &worktree.repo, &cleanup, None)? {
         run_script(&cleanup, &worktree.repo, &worktree.path, &mut |_| {})?;
+        check()?;
     }
+    removing.vacate()?;
     let _writing = writing();
     check()?;
     git(&worktree.repo, &["worktree", "remove", &worktree.path.to_string_lossy()])?;
@@ -1168,7 +1176,8 @@ pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers
 }
 
 fn remove(worktree: &Worktree, cleanup: &str, run_cleanup: bool, force: bool, layout: Option<&str>) -> Result<Option<String>, String> {
-    let _removing = Removing::begin(&worktree.path)?;
+    let removing = Removing::begin(&worktree.path)?;
+    removing.vacate()?;
     let notice = if run_cleanup { run_script(cleanup, &worktree.repo, &worktree.path, &mut |_| {}).err() } else { None };
     if let Some(text) = layout {
         let head = git(&worktree.path, &["rev-parse", "HEAD"])?;
@@ -1449,6 +1458,19 @@ pub mod test_support {
         }
     }
 
+    /// Whether a removal asked the app to end what runs in `folder`. The first call starts the record.
+    #[cfg(windows)]
+    pub fn vacated(folder: &Path) -> bool {
+        static ASKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+        VACATE.get_or_init(|| {
+            Box::new(|folder| {
+                ASKED.lock().unwrap().push(folder.to_path_buf());
+                Ok(())
+            })
+        });
+        ASKED.lock().unwrap().iter().any(|asked| asked == folder)
+    }
+
     impl Creation {
         pub fn new(repo: &Path, path: &Path, name: &str, start_from: &str) -> Creation {
             Creation { repo: repo.to_path_buf(), path: path.to_path_buf(), name: name.into(), start_from: start_from.into() }
@@ -1569,6 +1591,30 @@ mod tests {
         assert!(!tree.path.exists());
         assert!(git(&repo, &["config", "--get", &format!("branch.{}.{START_KEY}", tree.branch)]).is_err());
         assert!(git(&repo, &["rev-parse", "--verify", &format!("refs/heads/{}", tree.branch)]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_sweep_ends_nothing_that_runs_in_the_worktree() {
+        let repo = repo("sweep-vacate");
+        let root = app_root(&repo);
+        let tree = new_worktree(&repo, "s1");
+        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
+        let sweep = |head: &str| sweep_clean(&tree, head, &root, &Layers::default());
+        assert!(!vacated(&tree.path));
+        assert!(sweep("another").is_err(), "the checkout changed");
+        let layout = repo.join("t3.json");
+        std::fs::write(&layout, serde_json::json!({"worktreeLayout": {"remove": "echo removed"}}).to_string()).unwrap();
+        assert!(sweep(&head).is_err(), "the project has a remove command");
+        std::fs::remove_file(layout).unwrap();
+        project(&repo, serde_json::json!({"scripts": {"cleanup": "echo late > late.txt"}}));
+        approve(&root, &repo, "echo late > late.txt").unwrap();
+        assert!(sweep(&head).is_err(), "the cleanup script wrote a file");
+        assert!(!vacated(&tree.path));
+        std::fs::remove_file(repo.join("agent.json")).unwrap();
+        std::fs::remove_file(tree.path.join("late.txt")).unwrap();
+        sweep(&head).unwrap();
+        assert!(vacated(&tree.path));
     }
 
     #[test]

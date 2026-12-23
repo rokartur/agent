@@ -193,7 +193,8 @@ pub fn remove(root: &Path, repo: &Path, path: &Path, confirmed: &[String], conse
             if entry.risk.iter().any(|item| !confirmed.contains(item)) {
                 return Ok(Discard::Confirm(entry.risk.clone()));
             }
-            let _removing = super::Removing::begin(path)?;
+            let removing = super::Removing::begin(path)?;
+            removing.vacate()?;
             let _writing = writing();
             git(repo, &["worktree", "remove", "--force", &path.to_string_lossy()])?;
             git(repo, &["branch", "-D", &entry.branch])?;
