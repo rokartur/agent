@@ -22,15 +22,23 @@ A webhook task runs when a program sends a POST request to its address. Turn on 
 
 An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting and blocks pending webhook runs. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
 
-## Work with Forgejo issues
+## Work with issues
 
-Sign in with `gt` on the host named in the Git remote. Open **Issues** to create an issue or update its title, description and labels. Agent reads Markdown templates from `.forgejo/ISSUE_TEMPLATE` and `.gitea/ISSUE_TEMPLATE`. Choose labels that already exist in the repository.
+Choose **Show issues** in the command palette to see the issues of the session's repository on GitHub, GitLab or Forgejo, or the work items of its Azure DevOps project. Agent signs in through each host's own tool: `gh`, `glab`, `gt`, or `az` with its `azure-devops` extension. Bitbucket Cloud issues are not supported.
 
-You can comment, react to a comment, close an issue or reopen it. If someone updates the issue while the close prompt is open, Agent asks you to confirm again.
+Narrow the list by state, author, assignee, label or text, then name the filters and choose **Save view** to return to them. Paste an issue's URL into the filter to open it.
 
-## Link issues from a session
+**New issue** files one. It offers the repository's Markdown templates from `.github`, `.gitlab`, `.forgejo` or `.gitea`. Choose labels that already exist in the repository. An open issue lets you change its title, description, assignees and labels, comment, react to a comment, close and reopen it. In Azure DevOps you can also move a work item to any state of its type, and labels are its tags. If someone updates the issue while the close prompt is open, Agent asks you to confirm again.
 
-In a trusted local ACP session, an agent can use `link_issue` with a GitHub, GitLab or Forgejo issue URL or a numeric key from the session’s repository. `list_thread_issues` shows linked issues and distinguishes links added by hand from those added by the agent. `unlink_issue` removes the link without changing the issue. These tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+## Let an agent work with issues
+
+An ACP agent in a trusted local session gets tools for the same hosts:
+
+- `list_issues` and `read_issue` read issues of the session's repository.
+- `create_issue`, `comment_on_issue` and `set_issue_state` write to the host as you.
+- `link_issue` links an issue to the session by its URL or number. `list_thread_issues` shows the links and who added them. `unlink_issue` removes a link and leaves the issue as it is.
+
+The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
 
 ## Review and merge a pull request
 
@@ -46,6 +54,12 @@ Each host offers what its own tools allow:
 - **Forgejo and Gitea**: merge, auto-merge, reviews, comments, reactions, reviewers and labels. Replying to a thread, resolving it, drafts and the base branch are changed on the host.
 - **Bitbucket Cloud**: merge, close, reviews, comments, threads and reviewers. Bitbucket does not reopen a declined pull request. Sign in with an access token, or an Atlassian email and API token, in **Settings → Source control & issues**.
 - **Azure DevOps**: merge, auto-complete, draft, title, description, reviewers, close and reopen, through `az` with its `azure-devops` extension. Agent shows the comments and opens the pull request on the host when you want to write, edit or review.
+
+### Let an agent work with pull requests
+
+An ACP agent in a trusted local session can list, read, create, update, review and merge pull requests of its repository, answer review threads, link pull requests to the session and write a review guide for one. A merge names the commit the agent read. If someone pushed since, Agent refuses it and the agent has to read the pull request again.
+
+`ci_logs` reads the log of a check and `ci_rerun` runs it again. They work with GitHub Actions, GitLab pipelines and Bitbucket Pipelines. On Azure DevOps and Forgejo, open the check's page instead.
 
 ## Watch a pull request
 
@@ -200,6 +214,8 @@ For local app automation, Agent can use an existing `agent-device` executable on
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
 
 Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
+
+**Change pull requests and issues** lets the device file, edit, comment on, close and merge on the repository's host, as you. Without it the device only reads them. A device you paired before this permission existed does not have it, so pair it again to add it.
 
 ### Give a browser terminal access
 
