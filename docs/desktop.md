@@ -190,7 +190,7 @@ Quit Chrome, Firefox, Zen or Helium before the import. Safari can stay open. mac
 
 Safari's cookies are behind **Full Disk Access**. The wizard opens the page in System Settings and continues once Agent has the access. If it does not notice, quit and reopen Agent. You can turn the access off again after the import.
 
-Some cookies stay behind, and the summary counts them and names their sites: partitioned cookies, which work only inside another site, cookies of a Firefox container, and ones that cannot be decrypted. Agent never shows or logs a cookie's value. It reads the other browser's files without changing them.
+Some cookies stay behind, and the summary counts them and names their sites: partitioned cookies, which work only inside another site, cookies of a Firefox container, and ones that cannot be decrypted or read. Agent never shows or logs a cookie's value. It reads the other browser's files without changing them.
 
 An administrator can set `browserCookieImport` to `false` under `limits` in the managed `policy.json`. The menu then says whose policy forbids the import, and Agent refuses one that is asked for in any other way.
 

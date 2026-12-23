@@ -94,7 +94,8 @@ pub struct BrowserImportSources {
 pub enum BrowserImportOutcome {
     Imported {
         imported: u32,
-        /// The cookies left behind: partitioned ones, those of a container, and those no key opened or Chromium refused.
+        /// The cookies left behind: partitioned ones, those of a container, and those that could not be read or that
+        /// Chromium refused.
         skipped: u32,
         /// The sites of the skipped ones, the first few.
         skipped_domains: Vec<String>,
@@ -226,9 +227,17 @@ fn journals(database: &Path) -> Vec<&'static str> {
     ["-wal", "-journal"].into_iter().filter(|suffix| std::fs::metadata(beside(database, suffix)).is_ok_and(|file| file.len() > 0)).collect()
 }
 
+/// Where SQLite finds the file at `file`, to read it as one that does not change. It takes no server in an address, so a
+/// Windows share is written as the path it is: `file:////server/share/…`.
+fn unchanging(file: &Url) -> String {
+    let server = file.host_str().map(|host| format!("//{host}")).unwrap_or_default();
+    format!("file://{server}{}?immutable=1", file.path())
+}
+
 /// Opens a browser's database without writing beside it. One the browser closed is read where it is, as a file that does
-/// not change. One a crash left with a journal needs the journal played back: that happens to a copy, in a folder of its
-/// own under `copies` that only the user can open and that is deleted with the result.
+/// not change. One with a journal needs the journal played back: a crash left the cookies with it, and the list of tabs
+/// that names Safari's profiles has one whenever Safari runs. That happens to a copy, in a folder of its own under
+/// `copies` that only the user can open and that is deleted with the result.
 fn open(path: &Path, copies: &Path) -> Result<Database, BrowserImportFailure> {
     let failed = |error: String| {
         eprintln!("ade: a browser's cookies could not be read: {error}");
@@ -236,10 +245,9 @@ fn open(path: &Path, copies: &Path) -> Result<Database, BrowserImportFailure> {
     };
     let journals = journals(path);
     if journals.is_empty() {
-        let mut url = Url::from_file_path(path).map_err(|()| failed("not an absolute path".into()))?;
-        url.set_query(Some("immutable=1"));
+        let file = Url::from_file_path(path).map_err(|()| failed("not an absolute path".into()))?;
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = Connection::open_with_flags(url.as_str(), flags).map_err(|error| failed(error.to_string()))?;
+        let connection = Connection::open_with_flags(unchanging(&file), flags).map_err(|error| failed(error.to_string()))?;
         return Ok(Database { connection, _copy: None });
     }
     let copied = || -> std::io::Result<TempDir> {
@@ -262,6 +270,21 @@ fn open(path: &Path, copies: &Path) -> Result<Database, BrowserImportFailure> {
 fn unreadable(error: rusqlite::Error) -> BrowserImportFailure {
     eprintln!("ade: a browser's cookies could not be read: {error}");
     BrowserImportFailure::ReadFailed
+}
+
+/// The cookies `query` finds, its first column the host of each. `take` reads one row and hands it to the jar last. A row
+/// it cannot read, such as one with a name a site sent in another encoding, is left behind alone.
+fn read_rows(connection: &Connection, query: &str, mut take: impl FnMut(&rusqlite::Row<'_>, &mut Jar) -> rusqlite::Result<()>) -> Result<Jar, BrowserImportFailure> {
+    let mut jar = Jar::default();
+    let mut statement = connection.prepare(query).map_err(unreadable)?;
+    let mut rows = statement.query([]).map_err(unreadable)?;
+    while let Some(row) = rows.next().map_err(unreadable)? {
+        if take(row, &mut jar).is_err() {
+            let host = row.get_ref(0).ok().and_then(|host| host.as_bytes().ok()).unwrap_or_default();
+            jar.skip(&String::from_utf8_lossy(host));
+        }
+    }
+    Ok(jar)
 }
 
 /// Deletes the copies an import that was killed left. Called once, when the app starts.
@@ -527,6 +550,27 @@ mod tests {
         assert_eq!(shown(&jar), ["https://example.test/ .example.test sid=made-up / secure=true http=true Lax Some(4000000000)"]);
         assert!(files(&profile) == before, "reading changed the browser's own files");
         assert_eq!(files(&places.copies).len(), 0);
+    }
+
+    #[test]
+    fn a_database_is_found_under_any_name_and_on_a_share() {
+        let address = |url: &str| unchanging(&Url::parse(url).unwrap());
+        assert_eq!(address("file:///C:/Users/x/cookies.sqlite"), "file:///C:/Users/x/cookies.sqlite?immutable=1");
+        assert_eq!(address("file://server/share/a%20b"), "file:////server/share/a%20b?immutable=1");
+
+        let home = folder();
+        let named = home.path().join("50% #1 żółć");
+        let store = named.join("cookies.sqlite");
+        drop(made(&store, "create table a (b); insert into a values (7)"));
+        let read = |store: &Path| open(store, home.path()).unwrap_or_else(|reason| panic!("{reason:?}")).connection.query_row("select b from a", [], |row| row.get(0));
+        assert_eq!(read(&store), Ok(7));
+        #[cfg(windows)]
+        {
+            // The same file, through the share Windows has for each drive.
+            let store = store.to_string_lossy().into_owned();
+            let (drive, rest) = store.split_once(':').unwrap();
+            assert_eq!(read(Path::new(&format!(r"\\127.0.0.1\{drive}${rest}"))), Ok(7));
+        }
     }
 
     #[test]

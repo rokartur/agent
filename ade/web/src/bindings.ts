@@ -317,7 +317,10 @@ export type BrowserCapture = {
 export type BrowserImportFailure = "browserRunning" | "needsFullDiskAccess" | "needsKeychainApproval" | "keychainItemMissing" | "keychainUnavailable" | "unsupportedPlatform" | "unknownSourceProfile" | "sessionUnavailable" | "readFailed";
 
 export type BrowserImportOutcome = { kind: "imported"; imported: number; 
-/**  The cookies left behind: partitioned ones, those of a container, and those no key opened or Chromium refused. */
+/**
+ *  The cookies left behind: partitioned ones, those of a container, and those that could not be read or that
+ *  Chromium refused.
+ */
 skipped: number; 
 /**  The sites of the skipped ones, the first few. */
 skippedDomains: string[] } | { kind: "blocked"; reason: BrowserImportFailure };

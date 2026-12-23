@@ -158,7 +158,8 @@ pub(super) fn unavailable(id: BrowserImportSourceId, places: &Places) -> Option<
 fn count(id: BrowserImportSourceId, store: &Path, places: &Places) -> Option<u32> {
     let query = match id.engine() {
         Engine::Chromium => "select count(*) from cookies",
-        Engine::Firefox => "select count(*) from moz_cookies",
+        // Those of a container or of one site under another never come over.
+        Engine::Firefox => "select count(*) from moz_cookies where originAttributes = ''",
         Engine::Safari => return None,
     };
     let database = if journals(store).is_empty() { open(store, &places.copies).ok()? } else { return None };
@@ -507,7 +508,7 @@ mod tests {
         std::fs::create_dir_all(places.roots(Id::Zen)[0].join("Profiles")).unwrap();
         assert_eq!(list(&places, None), []);
         let profile = places.roots(Id::Zen)[0].join("Profiles/abc.Default (release)");
-        made(&profile.join("cookies.sqlite"), "create table moz_cookies (a); insert into moz_cookies values (1), (2)");
+        made(&profile.join("cookies.sqlite"), "create table moz_cookies (originAttributes text); insert into moz_cookies values (''), (''), ('^userContextId=2')");
         let zen = BrowserImportSource {
             id: Id::Zen,
             name: "Zen".into(),

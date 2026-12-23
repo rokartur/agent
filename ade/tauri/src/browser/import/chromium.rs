@@ -12,7 +12,7 @@ use rusqlite::OptionalExtension as _;
 use serde::Deserialize;
 
 use super::sources::{Os, Places};
-use super::{BrowserImportFailure, BrowserImportSourceId, CHROMIUM_EPOCH_SECONDS, Jar, Row, SameSite, open, unreadable};
+use super::{BrowserImportFailure, BrowserImportSourceId, CHROMIUM_EPOCH_SECONDS, Jar, Row, SameSite, open, read_rows, unreadable};
 
 /// The first bytes of a key Windows wrapped for the user.
 const DPAPI: &[u8] = b"DPAPI";
@@ -179,45 +179,39 @@ fn opened(sealed: &[u8], keys: &Keys, host: &str, schema: i64, os: Os) -> Option
 pub(super) fn read(store: &Path, copies: &Path, keys: &Keys, os: Os, now: i64) -> Result<Jar, BrowserImportFailure> {
     let database = open(store, copies)?;
     let connection = &database.connection;
-    let mut jar = Jar::default();
     // Chromium empties a store it finds damaged and makes its tables with the next cookie.
     if connection.query_row("select 1 from sqlite_master where type = 'table' and name = 'cookies'", [], |_| Ok(())).optional().map_err(unreadable)?.is_none() {
-        return Ok(jar);
+        return Ok(Jar::default());
     }
     let schema: i64 = connection.query_row("select cast(value as integer) from meta where key = 'version'", [], |row| row.get(0)).map_err(unreadable)?;
     let partition = if schema >= 15 { "top_frame_site_key" } else { "''" };
     let query = format!("select host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite, {partition} from cookies");
-    let mut statement = connection.prepare(&query).map_err(unreadable)?;
-    let mut rows = statement.query([]).map_err(unreadable)?;
     let mut locked = false;
-    while let Some(row) = rows.next().map_err(unreadable)? {
-        let mut cookie = || -> rusqlite::Result<()> {
-            let host: String = row.get(0)?;
-            // A cookie that counts only under another site: as a plain one it would count everywhere.
-            if !row.get::<_, String>(9)?.is_empty() {
-                jar.skip(&host);
-                return Ok(());
-            }
-            let sealed = row.get_ref(3)?.as_bytes()?;
-            locked |= os == Os::Linux && keys.v11.is_err() && sealed.starts_with(b"v11");
-            let value = if sealed.is_empty() { Some(row.get(2)?) } else { opened(sealed, keys, &host, schema, os) };
-            let Some(value) = value else {
-                jar.skip(&host);
-                return Ok(());
-            };
-            let expires: i64 = row.get(5)?;
-            let same_site = match row.get::<_, i64>(8)? {
-                0 => SameSite::None,
-                1 => SameSite::Lax,
-                2 => SameSite::Strict,
-                _ => SameSite::Unspecified,
-            };
-            let expires = (expires > 0).then_some(expires / 1_000_000 - CHROMIUM_EPOCH_SECONDS);
-            jar.take(Row { host, name: row.get(1)?, path: row.get(4)?, secure: row.get(6)?, http_only: row.get(7)?, same_site, expires }, value, now);
-            Ok(())
+    let jar = read_rows(connection, &query, |row, jar| {
+        let host: String = row.get(0)?;
+        // A cookie that counts only under another site: as a plain one it would count everywhere.
+        if !row.get::<_, String>(9)?.is_empty() {
+            jar.skip(&host);
+            return Ok(());
+        }
+        let sealed = row.get_ref(3)?.as_bytes()?;
+        locked |= os == Os::Linux && keys.v11.is_err() && sealed.starts_with(b"v11");
+        let value = if sealed.is_empty() { Some(row.get(2)?) } else { opened(sealed, keys, &host, schema, os) };
+        let Some(value) = value else {
+            jar.skip(&host);
+            return Ok(());
         };
-        cookie().map_err(unreadable)?;
-    }
+        let expires: i64 = row.get(5)?;
+        let same_site = match row.get::<_, i64>(8)? {
+            0 => SameSite::None,
+            1 => SameSite::Lax,
+            2 => SameSite::Strict,
+            _ => SameSite::Unspecified,
+        };
+        let expires = (expires > 0).then_some(expires / 1_000_000 - CHROMIUM_EPOCH_SECONDS);
+        jar.take(Row { host, name: row.get(1)?, path: row.get(4)?, secure: row.get(6)?, http_only: row.get(7)?, same_site, expires }, value, now);
+        Ok(())
+    })?;
     match keys.v11 {
         // Nothing could be opened for want of the keyring: that is what the user is told.
         Err(reason) if locked && jar.cookies.is_empty() => Err(reason),
@@ -305,6 +299,26 @@ mod tests {
         let jar = read_of(24, &rows, &keys, Os::Mac).unwrap_or_else(|reason| panic!("{reason:?}"));
         assert_eq!(shown(&jar), [line("sid", "made-up"), line("open", "plain")]);
         assert_eq!(jar.skipped, ["embed.test", "moved.test", "other.test"]);
+    }
+
+    #[test]
+    fn a_cookie_whose_text_cannot_be_read_stays_behind_alone() {
+        let home = folder();
+        let store = home.path().join("Cookies");
+        let row = |host: &str, name: &str, value: &str, path: &str| format!("insert into cookies values ('{host}', {name}, {value}, x'', {path}, 0, 0, 0, 1, '');");
+        let bytes = "cast(x'636166e9' as text)";
+        let rows = [row("name.test", bytes, "'1'", "'/'"), row("value.test", "'sid'", bytes, "'/'"), row("path.test", "'sid'", "'1'", bytes), row("good.test", "'sid'", "'made-up'", "'/'")];
+        made(
+            &store,
+            &format!(
+                "create table meta (key text, value text); insert into meta values ('version', '24');
+                create table cookies (host_key text, name text, value text, encrypted_value blob, path text, expires_utc integer, is_secure integer, is_httponly integer, samesite integer, top_frame_site_key text); {}",
+                rows.concat()
+            ),
+        );
+        let jar = read(&store, home.path(), &mac_keys(b"x"), Os::Mac, NOW).unwrap_or_else(|reason| panic!("{reason:?}"));
+        assert_eq!(shown(&jar), ["http://good.test/ - sid=made-up / secure=false http=false Lax None"]);
+        assert_eq!(jar.skipped, ["name.test", "value.test", "path.test"]);
     }
 
     #[test]

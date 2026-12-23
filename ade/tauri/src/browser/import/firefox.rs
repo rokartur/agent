@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{BrowserImportFailure, Jar, Row, SameSite, open, unreadable};
+use super::{BrowserImportFailure, Jar, Row, SameSite, open, read_rows, unreadable};
 
 /// `schema` is Firefox's version of the table. In versions 10 to 14 a cookie that did not say reads as Lax, and what it
 /// said is in a column of its own; the rows of version 9 and older that nobody wrote since hold no answer.
@@ -22,28 +22,21 @@ pub(super) fn read(store: &Path, root: &Path, now: i64) -> Result<Jar, BrowserIm
     let schema: i64 = connection.query_row("pragma user_version", [], |row| row.get(0)).map_err(unreadable)?;
     let raw = if (10..=14).contains(&schema) { "rawSameSite" } else { "null" };
     let query = format!("select host, name, value, path, expiry, isSecure, isHttpOnly, sameSite, {raw}, originAttributes from moz_cookies");
-    let mut jar = Jar::default();
-    let mut statement = connection.prepare(&query).map_err(unreadable)?;
-    let mut rows = statement.query([]).map_err(unreadable)?;
-    while let Some(row) = rows.next().map_err(unreadable)? {
-        let mut cookie = || -> rusqlite::Result<()> {
-            let host: String = row.get(0)?;
-            // A container's cookie, or one that counts only under another site: a profile of Agent's has neither, and as a
-            // plain cookie it would sign the user in where they are not.
-            if !row.get::<_, String>(9)?.is_empty() {
-                jar.skip(&host);
-                return Ok(());
-            }
-            let expiry: i64 = row.get(4)?;
-            // In milliseconds since version 16.
-            let expires = (expiry > 0).then_some(if schema >= 16 { expiry / 1000 } else { expiry });
-            let same_site = same_site(row.get(7)?, row.get(8)?);
-            jar.take(Row { host, name: row.get(1)?, path: row.get(3)?, secure: row.get(5)?, http_only: row.get(6)?, same_site, expires }, row.get(2)?, now);
-            Ok(())
-        };
-        cookie().map_err(unreadable)?;
-    }
-    Ok(jar)
+    read_rows(connection, &query, |row, jar| {
+        let host: String = row.get(0)?;
+        // A container's cookie, or one that counts only under another site: a profile of Agent's has neither, and as a
+        // plain cookie it would sign the user in where they are not.
+        if !row.get::<_, String>(9)?.is_empty() {
+            jar.skip(&host);
+            return Ok(());
+        }
+        let expiry: i64 = row.get(4)?;
+        // In milliseconds since version 16.
+        let expires = (expiry > 0).then_some(if schema >= 16 { expiry / 1000 } else { expiry });
+        let same_site = same_site(row.get(7)?, row.get(8)?);
+        jar.take(Row { host, name: row.get(1)?, path: row.get(3)?, secure: row.get(5)?, http_only: row.get(6)?, same_site, expires }, row.get(2)?, now);
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -106,6 +99,26 @@ mod tests {
             said,
             [("undeclared", SameSite::Unspecified, Some(LATER)), ("lax", SameSite::Lax, Some(LATER)), ("unknown", SameSite::Unspecified, Some(LATER)), ("none", SameSite::None, Some(LATER))]
         );
+    }
+
+    #[test]
+    fn a_cookie_whose_text_cannot_be_read_stays_behind_alone() {
+        let odd = |host: &str, name: &str, value: &str, path: &str| format!("{host}, {name}, {value}, {path}, 0, 0, 0, 0, ''");
+        // What a site sent in another encoding, in each of the parts.
+        let bytes = "cast(x'636166e9' as text)";
+        let jar = read_of(
+            17,
+            &[
+                &odd("'name.test'", bytes, "'1'", "'/'"),
+                &odd("'value.test'", "'sid'", bytes, "'/'"),
+                &odd("'path.test'", "'sid'", "'1'", bytes),
+                &odd(bytes, "'sid'", "'1'", "'/'"),
+                &odd("'good.test'", "'sid'", "'made-up'", "'/'"),
+            ],
+        )
+        .unwrap_or_else(|reason| panic!("{reason:?}"));
+        assert_eq!(shown(&jar), ["http://good.test/ - sid=made-up / secure=false http=false Unspecified None"]);
+        assert_eq!(jar.skipped, ["name.test", "value.test", "path.test", "caf\u{fffd}"]);
     }
 
     #[test]

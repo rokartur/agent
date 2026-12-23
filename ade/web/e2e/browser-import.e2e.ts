@@ -4,7 +4,7 @@
 // page that says which cookies it was sent is a server on 127.0.0.1.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
+import { createCipheriv, createHash, pbkdf2Sync, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -54,9 +54,14 @@ const firefoxRoot = (home: string) =>
       ? join(home, "Roaming", "Mozilla", "Firefox")
       : join(home, ".mozilla", "firefox");
 
-/** Firefox with one profile, "Main", whose cookies are for `*.shop.localhost` and two sites that keep theirs apart. */
-async function makeFirefox(home: string) {
-  const root = firefoxRoot(home);
+const zenRoot = (home: string) =>
+  platform === "darwin"
+    ? join(home, "Library", "Application Support", "zen")
+    : join(home, platform === "win32" ? "Roaming" : ".config", "zen");
+
+/** Firefox, or Zen under its own `root`, with one profile, "Main", whose cookies are for `*.shop.localhost` and for
+ * three sites whose cookies stay behind: two keep theirs apart, and one named its cookie in Latin-1. */
+async function makeFirefox(home: string, root = firefoxRoot(home)) {
   const profile = join(root, "Profiles", "a1b2c3d4.default-release");
   const ms = soon * 1000;
   write(join(root, "profiles.ini"), "[Profile0]\nName=Main\nIsRelative=1\nPath=Profiles/a1b2c3d4.default-release\n");
@@ -72,7 +77,8 @@ async function makeFirefox(home: string) {
         ('', 'visit', 'until-quit', 'www.shop.localhost', '/', 0, 0, 0, 0),
         ('', 'stale', 'expired', 'www.shop.localhost', '/', 1000000000000, 0, 0, 0),
         ('^partitionKey=%28http%2Ctop.localhost%29', 'part', 'left', 'www.shop.localhost', '/', ${ms}, 0, 0, 0),
-        ('^userContextId=2', 'boxed', 'left', '.work.localhost', '/', ${ms}, 0, 0, 0);`),
+        ('^userContextId=2', 'boxed', 'left', '.work.localhost', '/', ${ms}, 0, 0, 0),
+        ('', CAST(x'636166e9' AS TEXT), 'left', 'odd.localhost', '/', ${ms}, 0, 0, 0);`),
   );
   return profile;
 }
@@ -131,14 +137,14 @@ test("cookies come from Firefox into a new profile, without the partitioned ones
       const wizard = page.getByRole("dialog", { name: "Import from Firefox" });
       const from = wizard.getByRole("radiogroup", { name: "From" });
       const into = wizard.getByRole("radiogroup", { name: "Into" });
-      await expect(from.getByRole("radio", { name: "Main", checked: true })).toHaveAccessibleDescription("Cookies: 6");
+      await expect(from.getByRole("radio", { name: "Main", checked: true })).toHaveAccessibleDescription("Cookies: 5");
       await expect(into.getByRole("radio", { name: "New profile", checked: true })).toBeVisible();
       await expect(into.getByRole("radio", { name: "Default", checked: false })).toBeVisible();
       await wizard.getByRole("button", { name: "Import", exact: true }).click();
 
       const done = page.getByRole("dialog", { name: "Cookies imported: 3" });
-      await expect(done).toContainText("Added to Firefox. Skipped: 2.");
-      await expect(done).toContainText("www.shop.localhost, work.localhost");
+      await expect(done).toContainText("Added to Firefox. Skipped: 3.");
+      await expect(done).toContainText("www.shop.localhost, work.localhost, odd.localhost");
       await done.getByRole("button", { name: "Done", exact: true }).click();
       await expect(done).toHaveCount(0);
       const added = adding.row.locator('[data-browser-profile^="profile-"]');
@@ -186,7 +192,7 @@ test("cookies come from Firefox into a new profile, without the partitioned ones
       await again.menu.getByRole("menuitem", { name: "Firefox" }).click();
       await into.getByRole("radio", { name: "Default" }).click();
       await wizard.getByRole("button", { name: "Import", exact: true }).click();
-      await expect(done).toContainText("Added to Default. Skipped: 2.");
+      await expect(done).toContainText("Added to Default. Skipped: 3.");
       await done.getByRole("button", { name: "Done", exact: true }).click();
       await expect(again.row.locator("[data-browser-profile]")).toHaveCount(2);
       const standard = again.row.locator('[data-browser-profile="default"]');
@@ -227,6 +233,60 @@ test("cookies come from Firefox into a new profile, without the partitioned ones
     expect(stores.filter((path) => !/[\\/]browser(-profile-[^\\/]+)?[\\/]/.test(path))).toEqual([]);
   } finally {
     await server.close();
+    removeHome(home);
+  }
+});
+
+test("cookies come from Zen, and the window goes on with all it did before", async ({ launch }) => {
+  const { home, env } = throwaway();
+  await makeFirefox(home, zenRoot(home));
+  const picked = join(home, "picked");
+  mkdirSync(picked);
+  try {
+    const app = await start(launch, home, { ...env, ADE_FAKE_PICKED_FOLDER: picked, ADE_FAKE_PICKED_VOICE_MODEL: "" });
+    const { page } = app;
+    // What asks the system for something on the window's behalf. A second page in the window must not get in its way,
+    // be it the one an import leaves open, which nobody sees, or a browser tab.
+    const works = async () => {
+      expect(await invoke(page, "project_pick_folder", { initialPath: null })).toBe(picked);
+      expect(await invoke(page, "voice_model_import")).toBeNull();
+      expect(await invoke(page, "snapshot_watch", { modifiers: [] })).toBeNull();
+      await expect(invoke(page, "snapshot_take", { flash: false, includeAccessibility: false })).rejects.toThrow(
+        "No pending snapshot.",
+      );
+      const login = invoke(page, "provider_acp_login", { id: "custom:none", request: { action: "discover" } });
+      await expect(login).rejects.toThrow("Choose an enabled local ACP provider.");
+    };
+    await works();
+    const { menu, row, close } = await addProfile(page);
+    await expect(menu.getByRole("menuitem")).toHaveText(["Blank profile", "Zen"]);
+    await menu.getByRole("menuitem", { name: "Zen" }).click();
+    const wizard = page.getByRole("dialog", { name: "Import from Zen" });
+    await expect(wizard.getByRole("radio", { name: "Main", checked: true })).toBeVisible();
+    await wizard.getByRole("button", { name: "Import", exact: true }).click();
+    const done = page.getByRole("dialog", { name: "Cookies imported: 3" });
+    await expect(done).toContainText("Added to Zen. Skipped: 3.");
+    await done.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(row.getByRole("textbox", { name: "Rename Zen" })).toHaveValue("Zen");
+    await close();
+    await works();
+
+    // Folders dropped from Finder, which the system hands to the window (sidebar-drop.swift).
+    const helper = platform === "darwin" && process.env.ADE_TEST_NATIVE_DROP;
+    if (helper) {
+      const sidebar = page.getByRole("complementary", { name: "Sessions" });
+      const box = (await sidebar.boundingBox())!;
+      const at = [box.x + box.width / 2, box.y + box.height - 80].map(String);
+      execFileSync(helper, [String(app.process.pid), ...at, picked], { timeout: 10_000 });
+      await expect
+        .poll(() => invoke(page, "projects"))
+        .toEqual(expect.arrayContaining([expect.objectContaining({ path: picked })]));
+    }
+
+    await openBrowser(page);
+    await works();
+    await app.quit();
+  } finally {
     removeHome(home);
   }
 });
@@ -275,89 +335,130 @@ test("a browser that runs is to be quit first, and one that quit is read without
   }
 });
 
-test("Chrome's cookies open with the key its keychain has, and only once it has it", async ({ launch }) => {
-  test.skip(platform === "win32", "Chrome on Windows gives its cookies to no other program");
-  const { home, env } = throwaway();
-  const mac = platform === "darwin";
-  // On Linux Chromium has a fixed password unless the desktop has a keyring, which a runner's does not. Where one was
-  // started for this test the cookies are sealed as Chrome seals them there, with what the keyring keeps.
-  const keyring = !mac && !!process.env.ADE_E2E_KEYRING;
-  const password = mac || keyring ? "made-up password" : "peanuts";
-  const key = pbkdf2Sync(password, "saltysalt", mac ? 1003 : 1, 16, "sha1");
-  const seal = (host: string, value: string) => {
-    const cipher = createCipheriv("aes-128-cbc", key, Buffer.alloc(16, " "));
-    const bound = Buffer.concat([createHash("sha256").update(host).digest(), Buffer.from(value)]);
-    return Buffer.concat([Buffer.from(keyring ? "v11" : "v10"), cipher.update(bound), cipher.final()]).toString("hex");
-  };
-  const root = mac
-    ? join(home, "Library", "Application Support", "Google", "Chrome")
-    : join(home, ".config", "google-chrome");
-  const expires = (BigInt(soon) + 11_644_473_600n) * 1_000_000n;
-  const row = (host: string, name: string, value: string, site: string) =>
-    `('${host}', '${site}', '${name}', '', x'${seal(host, value)}', '/', ${expires}, 1, 1, 1)`;
-  write(
-    join(root, "Local State"),
-    JSON.stringify({ profile: { info_cache: { "Profile 1": { name: "Work" }, Default: { name: "Person 1" } } } }),
-  );
-  for (const [folder, value] of [
-    ["Default", SECRET],
-    ["Profile 1", "of-work"],
-  ] as const) {
+/** The browsers made from Chromium: where each keeps its profiles, and under what names a system keeps its password. */
+const CHROMIUMS = [
+  {
+    name: "Chrome",
+    folder: { darwin: ["Google", "Chrome"], linux: ["google-chrome"], win32: [] },
+    item: { service: "Chrome Safe Storage", account: "Chrome", application: "chrome" },
+  },
+  {
+    name: "Helium",
+    folder: { darwin: ["net.imput.helium"], linux: ["net.imput.helium"], win32: ["imput", "Helium", "User Data"] },
+    item: { service: "Helium Storage Key", account: "Helium", application: "chromium" },
+  },
+];
+
+/** `key` as Windows wraps it for the user who runs this. */
+function wrapped(key: Buffer) {
+  const script = `Add-Type -AssemblyName System.Security
+    $key = [Convert]::FromBase64String('${key.toString("base64")}')
+    [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($key, $null, 'CurrentUser'))`;
+  const answer = execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8" });
+  return Buffer.from(answer.trim(), "base64");
+}
+
+for (const { name: browser, folder: folders, item } of CHROMIUMS)
+  test(`${browser}'s cookies open with the key its keychain has, and only once it has it`, async ({ launch }) => {
+    const windows = platform === "win32";
+    test.skip(windows && browser === "Chrome", "Chrome on Windows gives its cookies to no other program");
+    const { home, env } = throwaway();
+    const mac = platform === "darwin";
+    // On Linux Chromium has a fixed password unless the desktop has a keyring, which a runner's does not. Where one was
+    // started for this test the cookies are sealed as Chrome seals them there, with what the keyring keeps.
+    const keyring = !mac && !!process.env.ADE_E2E_KEYRING;
+    const password = mac || keyring ? "made-up password" : "peanuts";
+    // Windows keeps the key itself, in the browser's own settings, wrapped for the user.
+    const key = windows ? randomBytes(32) : pbkdf2Sync(password, "saltysalt", mac ? 1003 : 1, 16, "sha1");
+    const seal = (host: string, value: string) => {
+      const bound = Buffer.concat([createHash("sha256").update(host).digest(), Buffer.from(value)]);
+      if (windows) {
+        const nonce = randomBytes(12);
+        const cipher = createCipheriv("aes-256-gcm", key, nonce);
+        const sealed = [cipher.update(bound), cipher.final()];
+        return Buffer.concat([Buffer.from("v10"), nonce, ...sealed, cipher.getAuthTag()]).toString("hex");
+      }
+      const cipher = createCipheriv("aes-128-cbc", key, Buffer.alloc(16, " "));
+      return Buffer.concat([Buffer.from(keyring ? "v11" : "v10"), cipher.update(bound), cipher.final()]).toString(
+        "hex",
+      );
+    };
+    const root = mac
+      ? join(home, "Library", "Application Support", ...folders.darwin)
+      : windows
+        ? join(home, "Local", ...folders.win32)
+        : join(home, ".config", ...folders.linux);
+    const expires = (BigInt(soon) + 11_644_473_600n) * 1_000_000n;
+    const row = (host: string, name: string, value: string, site: string) =>
+      `('${host}', '${site}', '${name}', '', x'${seal(host, value)}', '/', ${expires}, 1, 1, 1)`;
     write(
-      join(root, folder, "Network", "Cookies"),
-      await makeDatabase(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('version', '24');
+      join(root, "Local State"),
+      JSON.stringify({
+        profile: { info_cache: { "Profile 1": { name: "Work" }, Default: { name: "Person 1" } } },
+        ...(windows && {
+          os_crypt: { encrypted_key: Buffer.concat([Buffer.from("DPAPI"), wrapped(key)]).toString("base64") },
+        }),
+      }),
+    );
+    for (const [folder, value] of [
+      ["Default", SECRET],
+      ["Profile 1", "of-work"],
+    ] as const) {
+      write(
+        join(root, folder, "Network", "Cookies"),
+        await makeDatabase(`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('version', '24');
         CREATE TABLE cookies (host_key TEXT, top_frame_site_key TEXT, name TEXT, value TEXT, encrypted_value BLOB,
           path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER);
         INSERT INTO cookies VALUES ${row(".shop.localhost", "sid", value, "")},
           ${row("embed.localhost", "part", "left", "https://top.localhost")};`),
-    );
-  }
-  const server = await shop();
-  if (mac) makeKeychain(home);
-  try {
-    const app = await start(launch, home, env);
-    const { page } = app;
-    const { menu, row: profiles, close } = await addProfile(page);
-    await expect(menu.getByRole("menuitem")).toHaveText(["Blank profile", "Chrome"]);
-    await menu.getByRole("menuitem", { name: "Chrome" }).click();
-    const wizard = page.getByRole("dialog", { name: "Import from Chrome" });
-    await expect(wizard.getByRole("radiogroup", { name: "From" }).getByRole("radio")).toHaveCount(2);
-    await expect(wizard.getByRole("radio", { name: "Person 1", checked: true })).toBeVisible();
-    await wizard.getByRole("button", { name: "Import", exact: true }).click();
-    if (mac || keyring) {
-      // The keychain has no item of Chrome's yet.
-      const blocked = page.getByRole("dialog", { name: "Couldn’t import from Chrome" });
-      await expect(blocked).toContainText(/Keychain|keyring/);
-      await expect(profiles.locator("[data-browser-profile]")).toHaveCount(1);
-      if (mac) keepInKeychain(home, password);
-      else {
-        const item = ["store", "--label=Chrome Safe Storage", "application", "chrome"];
-        execFileSync("secret-tool", item, { input: password });
-      }
-      await blocked.getByRole("button", { name: "Try again" }).click();
+      );
     }
-    const done = page.getByRole("dialog", { name: "Cookies imported: 1" });
-    await expect(done).toContainText("Added to Chrome. Skipped: 1.");
-    await expect(done).toContainText("embed.localhost");
-    await done.getByRole("button", { name: "Done", exact: true }).click();
-    const added = profiles.locator('[data-browser-profile^="profile-"]');
-    await added.getByRole("button", { name: "Chrome options" }).click();
-    await page.getByRole("menuitem", { name: "Set as default", exact: true }).click();
-    await expect(added).toContainText("Default");
-    await close();
-    await openBrowser(page);
-    const address = page.locator("[data-browser-tab]:visible").getByRole("textbox", { name: "Address" });
-    await address.fill(`http://a.shop.localhost:${server.port}/`);
-    await address.press("Enter");
-    await expect.poll(() => server.named("a.shop.localhost")).toEqual([`sid=${SECRET}`]);
-    await app.quit();
-    expect(app.printed()).not.toContain(SECRET);
-    expect(app.printed()).not.toContain(password);
-  } finally {
-    await server.close();
-    removeHome(home);
-  }
-});
+    const server = await shop();
+    if (mac) makeKeychain(home);
+    try {
+      const app = await start(launch, home, env);
+      const { page } = app;
+      const { menu, row: profiles, close } = await addProfile(page);
+      await expect(menu.getByRole("menuitem")).toHaveText(["Blank profile", browser]);
+      await menu.getByRole("menuitem", { name: browser }).click();
+      const wizard = page.getByRole("dialog", { name: `Import from ${browser}` });
+      await expect(wizard.getByRole("radiogroup", { name: "From" }).getByRole("radio")).toHaveCount(2);
+      await expect(wizard.getByRole("radio", { name: "Person 1", checked: true })).toBeVisible();
+      await wizard.getByRole("button", { name: "Import", exact: true }).click();
+      if (mac || keyring) {
+        // The keychain has no item of the browser's yet.
+        const blocked = page.getByRole("dialog", { name: `Couldn’t import from ${browser}` });
+        await expect(blocked).toContainText(/Keychain|keyring/);
+        await expect(profiles.locator("[data-browser-profile]")).toHaveCount(1);
+        if (mac) keepInKeychain(home, item, password);
+        else {
+          const stored = ["store", `--label=${item.service}`, "application", item.application];
+          execFileSync("secret-tool", stored, { input: password });
+        }
+        await blocked.getByRole("button", { name: "Try again" }).click();
+      }
+      const done = page.getByRole("dialog", { name: "Cookies imported: 1" });
+      await expect(done).toContainText(`Added to ${browser}. Skipped: 1.`);
+      await expect(done).toContainText("embed.localhost");
+      await done.getByRole("button", { name: "Done", exact: true }).click();
+      const added = profiles.locator('[data-browser-profile^="profile-"]');
+      await added.getByRole("button", { name: `${browser} options` }).click();
+      await page.getByRole("menuitem", { name: "Set as default", exact: true }).click();
+      await expect(added).toContainText("Default");
+      await close();
+      await openBrowser(page);
+      const address = page.locator("[data-browser-tab]:visible").getByRole("textbox", { name: "Address" });
+      await address.fill(`http://a.shop.localhost:${server.port}/`);
+      await address.press("Enter");
+      await expect.poll(() => server.named("a.shop.localhost")).toEqual([`sid=${SECRET}`]);
+      await app.quit();
+      expect(app.printed()).not.toContain(SECRET);
+      expect(app.printed()).not.toContain(password);
+    } finally {
+      await server.close();
+      removeHome(home);
+    }
+  });
 
 const security = (home: string, ...args: string[]) =>
   execFileSync("/usr/bin/security", args, { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home } });
@@ -379,10 +480,10 @@ function makeKeychain(home: string) {
   security(home, "unlock-keychain", "-p", "fixture", keychain);
 }
 
-/** Chrome's item, which the keychain gives the app under test without a question: nobody is here to answer one. */
-function keepInKeychain(home: string, password: string) {
+/** The browser's item, which the keychain gives the app under test without a question: nobody is here to answer one. */
+function keepInKeychain(home: string, { service, account }: { service: string; account: string }, password: string) {
   const keychain = keychainOf(home);
-  const item = ["-s", "Chrome Safe Storage", "-a", "Chrome"];
+  const item = ["-s", service, "-a", account];
   security(home, "add-generic-password", "-A", ...item, "-w", password, keychain);
   const hash = /^CDHash=(\w+)$/m.exec(signature())?.[1];
   const allowed = `apple-tool:,apple:,cdhash:${hash}`;
