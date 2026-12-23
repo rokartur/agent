@@ -558,6 +558,7 @@
   "Toggle": "Przełączaj",
   "voiceShortcutMode keyboard hotkey auto hold toggle": "voiceShortcutMode klawiatura skrót automatycznie przytrzymaj przełączaj",
   "Translate to English": "Tłumacz na angielski",
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Język, którego słucha Whisper. Automatyczne wykrywanie trwa około 0,2 s dłużej i może źle rozpoznać nagranie trwające sekundę lub dwie.",
   "Translation requires a multilingual Whisper model other than Turbo.": "Tłumaczenie wymaga wielojęzycznego modelu Whisper. Wersja Turbo nie obsługuje tłumaczenia.",
   "Your dictionary": "Twój słownik",
   "Project dictionary": "Słownik projektu",

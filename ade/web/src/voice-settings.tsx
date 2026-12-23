@@ -444,7 +444,9 @@ export function VoiceSettingsView({
         </p>
         <Choose
           label="Language"
-          description="The language whisper listens for."
+          description={t(
+            "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.",
+          )}
           choices={languageChoices(status.language, status.model)}
           value={status.language}
           onChange={actions.language}
