@@ -550,9 +550,7 @@ pub async fn worktree_layout_discard(app: AppHandle, project: String, folder: St
     let removed = PathBuf::from(&folder);
     let result = blocking(move || {
         let layout: Layout = layout::load_with_layers(&context.root, &dir, Path::new(&folder), &context.layers)?;
-        if layout.repos.iter().any(|repo| context.busy.iter().any(|busy| busy.starts_with(&repo.worktree.path))) {
-            return Err("A turn runs in this layout; wait until it ends.".to_string());
-        }
+        workspace::check_occupancy(&[PathBuf::from(&layout.root)], &context.busy)?;
         layout::discard_project_layout(&context.root, &dir, &layout, &confirmed, &context.layers).map(Removal::from)
     })
     .await??;
