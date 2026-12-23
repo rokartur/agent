@@ -19,6 +19,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -265,10 +267,31 @@ fn start_failure(environment: &str, refusal: String) -> String {
 }
 
 /// TaskStop for a session on `environment` that session `by` here started; false when the host says it still runs.
-pub fn stop(settings: &Settings, environment: &str, session: &str, by: &str) -> Result<bool, String> {
+/// Setting `abort` ends the wait, not the stop.
+pub fn stop(settings: &Settings, environment: &str, session: &str, by: &str, abort: &AtomicBool) -> Result<bool, String> {
     let body = json!({"stop": {"session": session, "by": by}});
+    // The host answers once the session exited, up to `STOP_TIMEOUT` later.
+    let (settings, host) = (settings.clone(), environment.to_string());
+    let answer = unless_aborted(abort, move || request(&settings, &host, body, REQUEST_TIMEOUT).map(|(_, _, answer)| answer))
+        .ok_or_else(|| format!("{environment} was asked to stop session {session} and had not answered when the user interrupted the wait."))?;
     // A host up to 0.1.159 answers before the exit and says nothing of it.
-    request(settings, environment, body, REQUEST_TIMEOUT).map(|(_, _, answer)| answer["ended"] != false).map_err(|refusal| too_old(environment, refusal, "sessions another session starts"))
+    answer.map(|answer| answer["ended"] != false).map_err(|refusal| too_old(environment, refusal, "sessions another session starts"))
+}
+
+/// What `work` returns, on a thread of its own; None once `abort` is set, which ends the wait and not the work.
+fn unless_aborted<T: Send + 'static>(abort: &AtomicBool, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (sent, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(work());
+    });
+    loop {
+        match received.recv_timeout(Duration::from_millis(50)) {
+            Ok(result) => return Some(result),
+            Err(RecvTimeoutError::Timeout) if !abort.load(Ordering::Relaxed) => {}
+            Err(RecvTimeoutError::Timeout) => return None,
+            Err(RecvTimeoutError::Disconnected) => panic!("the request thread panicked"),
+        }
+    }
 }
 
 /// Copies `dir` to `environment` when it is missing there and lies in a git project, except from Windows.
@@ -947,7 +970,7 @@ fn stop_here(home: &Path, device: &str, stop: &Value) -> Result<Value, String> {
         Some(by) => serve::find_managed(home, session, &format!("{device}:{by}"))?,
         None => serve::find(home, session)?.ok_or_else(|| format!("No session {session} runs here."))?,
     };
-    let ended = serve::stop_and_wait(home, peer.pid)?;
+    let ended = serve::stop_and_wait(home, peer.pid, &AtomicBool::new(false))?;
     Ok(json!({"ok": true, "ended": ended}))
 }
 
@@ -1923,6 +1946,20 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
         assert_eq!(rename_here(&home, &json!({"session": "ab-12", "name": "fix login"})), Ok(json!({"ok": true})));
         assert!(std::fs::read_to_string(dir.join("ab-12.jsonl")).unwrap().contains("fix login"));
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn esc_ends_the_wait_for_another_computer_and_not_its_work() {
+        assert_eq!(unless_aborted(&AtomicBool::new(false), || 7), Some(7));
+        let (finish, held) = mpsc::channel::<()>();
+        let (sent, finished) = mpsc::channel();
+        let waited = unless_aborted(&AtomicBool::new(true), move || {
+            held.recv().unwrap();
+            sent.send("stopped").unwrap();
+        });
+        assert_eq!(waited, None);
+        finish.send(()).unwrap();
+        assert_eq!(finished.recv().unwrap(), "stopped");
     }
 
     #[test]

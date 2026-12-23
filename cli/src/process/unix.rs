@@ -135,11 +135,19 @@ pub fn signal_of(status: ExitStatus) -> Option<i32> {
     status.signal()
 }
 
-/// Signal 0 checks the process exists; EPERM means it does, under another user.
+/// Signal 0 checks the process exists; EPERM means it does, under another user. On Linux a zombie is not alive: in a
+/// container whose PID 1 reaps nothing, a session server that exited stays one for good.
 pub fn alive(pid: u32) -> bool {
     // SAFETY: kill with signal 0 sends nothing.
     let sent = unsafe { kill(pid as i32, 0) == 0 };
-    sent || std::io::Error::last_os_error().raw_os_error() == Some(1)
+    let exists = sent || std::io::Error::last_os_error().raw_os_error() == Some(1);
+    exists && !(cfg!(target_os = "linux") && zombie(pid))
+}
+
+/// Whether /proc gives `pid` the state Z, the field after the program's name in parentheses.
+fn zombie(pid: u32) -> bool {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).unwrap_or_default();
+    String::from_utf8_lossy(&stat).rsplit_once(") ").is_some_and(|(_, state)| state.starts_with('Z'))
 }
 
 /// Sends `signal` to every process in group `group`; a group that is already gone needs no handling.

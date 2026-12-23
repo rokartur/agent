@@ -50,7 +50,7 @@ Every anchor is four ASCII letters so a long session can hold one per line read 
 
 `tools/guard.rs` refuses destructive or wasteful command shapes before they run (in every permission mode): catastrophic deletion of `/`, home, or top-level system folders (bypassable only via `AGENT_ALLOW_DANGEROUS_RM`), recursive PowerShell `Remove-Item`, a blind `sleep` (>= 15 s outside a loop), `gh pr merge` chained after `gh pr checks` with `;` or a pipe (drops the exit status), and one-file in-place `sed -i` / `perl -i` edits outside scratch dirs. A direct Bash call that is only plain file reads (`cat`, `head`, `sed -n`) runs as `Read` in the same turn so the lines come back with anchors.
 
-`run_in_background: true` starts the command in its own process group tracked by `tools/bg.rs`; its exit arrives as a follow-up message, `TaskOutput` peeks, or with `block` waits for the exit up to `timeout` ms, `TaskStop` sends SIGTERM then SIGKILL; on Windows it ends the process tree with taskkill at once. For a subagent, a workflow and a started session too, `TaskStop` waits up to 5 s for the exit and returns the final state.
+`run_in_background: true` starts the command in its own process group tracked by `tools/bg.rs`; its exit arrives as a follow-up message, `TaskOutput` peeks, or with `block` waits for the exit up to `timeout` ms, `TaskStop` sends SIGTERM then SIGKILL; on Windows it ends the process tree with taskkill at once. For a subagent, a workflow and a started session too, `TaskStop` waits up to 5 s for the exit and returns the final state; Esc ends the wait, not the stop.
 
 ## Code mode
 

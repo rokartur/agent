@@ -80,7 +80,7 @@ impl Agent {
             }
             run.stop();
             if !self.ended(|| !run.is_running() && run.live_agents() == 0) {
-                return Ok(format!("{} ({}) did not end within {}s; its agents still running: {}.", run.id, run.name, bg::STOP_TIMEOUT.as_secs(), run.live_agents()));
+                return Ok(format!("{} ({}) did not end {}; its agents still running: {}.", run.id, run.name, bg::still_running(&self.abort), run.live_agents()));
             }
             if run.status() != "stopped" {
                 return Ok(format!("{} ({}) ended on its own before the stop landed: {}. Its result arrives as a message.", run.id, run.name, run.status()));
@@ -95,7 +95,7 @@ impl Agent {
             }
             run.stop();
             if !self.ended(|| !run.is_running()) {
-                return Ok(format!("{} ({}) did not exit within {}s.", run.id, run.label, bg::STOP_TIMEOUT.as_secs()));
+                return Ok(format!("{} ({}) did not exit {}.", run.id, run.label, bg::still_running(&self.abort)));
             }
             if run.status() != "stopped" {
                 return Ok(format!("{} ({}) ended on its own before the stop landed: {}. Its result arrives as a message.", run.id, run.label, run.status()));
@@ -138,12 +138,12 @@ impl Agent {
         if let Some((environment, session)) = id.split_once(':') {
             let settings = crate::settings::load(&self.home)?;
             tailnet::check(&settings, environment)?;
-            let ended = tailnet::stop(&settings, environment, session, &self.first_session)?;
+            let ended = tailnet::stop(&settings, environment, session, &self.first_session, &self.abort)?;
             let state = if ended { "Stopped" } else { "Asked to stop, still running:" };
             return Ok(format!("{state} session {id}. It stays saved on {environment}, with its worktree and branch."));
         }
         let peer = crate::serve::find_managed(&self.home, id, &self.first_session)?;
-        let state = if crate::serve::stop_and_wait(&self.home, peer.pid)? { "Stopped" } else { "Asked to stop, still running:" };
+        let state = if crate::serve::stop_and_wait(&self.home, peer.pid, &self.abort)? { "Stopped" } else { "Asked to stop, still running:" };
         Ok(format!("{state} session {}. It stays saved, with its worktree and branch; `agent attach {}` opens it again.", peer.session, peer.session))
     }
 
