@@ -3,8 +3,8 @@
 //! becomes one of a few sentences of this file, so nothing a provider writes about an account reaches the page.
 //!
 //! The requests follow T3 Code's apps/server/src/speech/CloudSpeech.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc
-//! (Copyright 2026 T3 Tools Inc., MIT). Speech recognition is the first user of `Client::send`; anything else that
-//! needs one of these accounts, such as reading aloud, sends through it too.
+//! (Copyright 2026 T3 Tools Inc., MIT). Speech recognition is here; reading aloud (speech/reading.rs) sends through
+//! `Client::send` too.
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,8 @@ const TRANSCRIBING: Duration = Duration::from_secs(120);
 const LISTING: Duration = Duration::from_secs(10);
 /// How long the list of OpenRouter's models is trusted.
 const LISTED: Duration = Duration::from_secs(10 * 60);
-const MAX_ANSWER: usize = 2 * 1024 * 1024;
+/// More than the sound of any text the app sends at once: a minute of it is under 6 MB.
+const MAX_ANSWER: usize = 32 * 1024 * 1024;
 const MAX_TERMS: usize = 100;
 /// A body up to this long goes in curl's configuration; a longer one, a recording, through a private file.
 const INLINE: usize = 8 * 1024;
@@ -98,12 +99,25 @@ impl Provider {
                 Why::ModelUnavailable => format!("The chosen model isn’t available on {name}. Choose another model in Settings → Voice."),
                 Why::Unreachable => format!("Couldn’t reach {name}. Check your connection and try again."),
                 Why::Unavailable => format!("{name} couldn’t transcribe this recording. Try again later."),
+                Why::NoCurl => "Voice input could not run curl.".into(),
             },
         )
     }
 
+    /// `failure`, for a text that was to be read aloud.
+    pub(super) fn unread(self, why: Why) -> String {
+        let name = self.company();
+        match why {
+            Why::UnreadableKey => format!("Couldn’t read the {name} API key. Unlock the keychain or 1Password, or update the key in Settings → Voice. No text was sent to {name}."),
+            Why::ModelUnavailable => format!("The chosen model or voice isn’t available on {name}. Choose another in Settings → Voice."),
+            Why::Unavailable => format!("{name} couldn’t read this text. Try again later."),
+            Why::NoCurl => "Reading aloud could not run curl.".into(),
+            why => self.failure(why).message,
+        }
+    }
+
     /// What a refused request means, by its status alone: the text of a refusal may carry details of the account.
-    fn refused(self, status: u16) -> Why {
+    pub(super) fn refused(self, status: u16) -> Why {
         match status {
             429 => Why::RateLimit,
             401..=403 => Why::RejectedKey,
@@ -123,6 +137,7 @@ pub(super) enum Why {
     ModelUnavailable,
     Unreachable,
     Unavailable,
+    NoCurl,
 }
 
 /// One line of printable ASCII that is no address: what each of these providers gives.
@@ -173,6 +188,8 @@ pub(super) struct Request<'a> {
 
 pub(super) struct Answer {
     pub(super) status: u16,
+    /// Its `Content-Type`.
+    pub(super) kind: String,
     pub(super) body: Vec<u8>,
 }
 
@@ -208,9 +225,8 @@ impl Client {
     }
 
     /// One request, no redirect followed. None when `cancelled` said so; an error when no answer came.
-    pub(super) fn send(&self, request: &Request, cancelled: &mut dyn FnMut() -> bool) -> Result<Option<Answer>, Failure> {
+    pub(super) fn send(&self, request: &Request, cancelled: &mut dyn FnMut() -> bool) -> Result<Option<Answer>, Why> {
         let provider = request.provider;
-        let failed = |_| provider.failure(Why::Unavailable);
         let mut config = format!("url = \"{}{}\"\nheader = \"Expect:\"\n", quoted(&self.origin(provider)), quoted(request.path));
         if let Some(key) = request.key {
             let header = if provider == Provider::Elevenlabs { "xi-api-key: " } else { "Authorization: Bearer " };
@@ -226,8 +242,8 @@ impl Client {
                 if json.len() <= INLINE {
                     config.push_str(&format!("data-raw = \"{}\"\n", quoted(&json)));
                 } else {
-                    let mut file = tempfile::Builder::new().prefix("cloud-").tempfile_in(&self.dir).map_err(|error| failed(error.to_string()))?;
-                    file.write_all(json.as_bytes()).and_then(|()| file.flush()).map_err(|error| failed(error.to_string()))?;
+                    let mut file = tempfile::Builder::new().prefix("cloud-").tempfile_in(&self.dir).map_err(|_| Why::Unavailable)?;
+                    file.write_all(json.as_bytes()).and_then(|()| file.flush()).map_err(|_| Why::Unavailable)?;
                     let name = file.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
                     config.push_str(&format!("data-binary = \"@{}\"\n", quoted(&name)));
                     kept = Some(file);
@@ -247,18 +263,17 @@ impl Client {
         answer
     }
 
-    fn run(&self, config: &str, request: &Request, cancelled: &mut dyn FnMut() -> bool) -> Result<Option<Answer>, Failure> {
-        let unreachable = || request.provider.failure(Why::Unreachable);
+    fn run(&self, config: &str, request: &Request, cancelled: &mut dyn FnMut() -> bool) -> Result<Option<Answer>, Why> {
         let mut child = super::quiet(ade_core::agents::onepassword::child_command(&self.curl.to_string_lossy()))
             .args(["-q", "--silent", "--globoff", "--proto", if self.stand_in.is_some() { "=http" } else { "=https" }])
             .args(["--connect-timeout", "20", "--max-time", &request.limit.as_secs().to_string()])
-            .args(["--write-out", "\\n%{http_code}", "--config", "-"])
+            .args(["--write-out", "\\n%{http_code} %{content_type}", "--config", "-"])
             .current_dir(&self.dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| Failure::new(FAILED, "Voice input could not run curl."))?;
+            .map_err(|_| Why::NoCurl)?;
         let sent = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(config.as_bytes()).is_ok());
         let stdout = child.stdout.take();
         let reading = std::thread::spawn(move || {
@@ -271,21 +286,22 @@ impl Client {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = reading.join();
-                return if sent { Ok(None) } else { Err(unreachable()) };
+                return if sent { Ok(None) } else { Err(Why::Unreachable) };
             }
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(_) => return Err(unreachable()),
+                Err(_) => return Err(Why::Unreachable),
             }
         };
         let said = reading.join().unwrap_or_default();
-        let end = said.iter().rposition(|byte| *byte == b'\n').ok_or_else(unreachable)?;
-        let code = std::str::from_utf8(&said[end + 1..]).ok().and_then(|code| code.trim().parse::<u16>().ok()).unwrap_or(0);
+        let end = said.iter().rposition(|byte| *byte == b'\n').ok_or(Why::Unreachable)?;
+        let (code, kind) = std::str::from_utf8(&said[end + 1..]).ok().and_then(|told| told.trim().split_once(' ').or(Some((told.trim(), "")))).unwrap_or_default();
+        let code = code.parse::<u16>().unwrap_or(0);
         if !status.success() || code == 0 {
-            return Err(unreachable());
+            return Err(Why::Unreachable);
         }
-        Ok(Some(Answer { status: code, body: said[..end].to_vec() }))
+        Ok(Some(Answer { status: code, kind: kind.to_string(), body: said[..end].to_vec() }))
     }
 
     /// The words of the recording `wav`; None when `cancelled` said so.
@@ -299,7 +315,7 @@ impl Client {
             Provider::Xai => ("/v1/stt", Body::Form(xai_fields(hearing), wav)),
             Provider::Elevenlabs => ("/v1/speech-to-text", Body::Form(elevenlabs_fields(hearing), wav)),
         };
-        let Some(answer) = self.send(&Request { provider, path, key: Some(key), body, limit: TRANSCRIBING }, cancelled)? else { return Ok(None) };
+        let Some(answer) = self.send(&Request { provider, path, key: Some(key), body, limit: TRANSCRIBING }, cancelled).map_err(|why| provider.failure(why))? else { return Ok(None) };
         if !(200..300).contains(&answer.status) {
             return Err(provider.failure(provider.refused(answer.status)));
         }
@@ -311,18 +327,22 @@ impl Client {
     fn list(&self) -> Result<Vec<CloudModel>, Failure> {
         let provider = Provider::Openrouter;
         let request = Request { provider, path: "/api/v1/models?output_modalities=transcription&zdr=true", key: None, body: Body::None, limit: LISTING };
-        let answer = self.send(&request, &mut || false)?.filter(|answer| (200..300).contains(&answer.status));
+        let answer = self.send(&request, &mut || false).map_err(|why| provider.failure(why))?.filter(|answer| (200..300).contains(&answer.status));
         let body = answer.and_then(|answer| serde_json::from_slice::<Value>(&answer.body).ok());
         let listed = body.as_ref().and_then(|body| body["data"].as_array()).ok_or_else(|| provider.failure(Why::Unreachable))?;
         Ok(listed
             .iter()
             .filter_map(|model| {
                 let id = model["id"].as_str().filter(|id| is_model(id))?;
-                let name = model["name"].as_str().map(str::trim).filter(|name| !name.is_empty() && name.len() <= 200 && !name.chars().any(char::is_control)).unwrap_or(id);
-                Some(CloudModel { id: id.into(), name: name.into() })
+                Some(CloudModel { id: id.into(), name: named(&model["name"], id) })
             })
             .collect())
     }
+}
+
+/// The name a provider gives what has `id`, when it is one to show.
+pub(super) fn named(name: &Value, id: &str) -> String {
+    name.as_str().map(str::trim).filter(|name| !name.is_empty() && name.len() <= 200 && !name.chars().any(char::is_control)).unwrap_or(id).to_string()
 }
 
 /// OpenRouter's list as last read.

@@ -8,7 +8,6 @@ use std::sync::Mutex;
 use ade_core::store::Store;
 use serde::Serialize;
 
-use super::Failure;
 use super::cloud::{Provider, Why, is_key};
 
 /// T3 Code's name for them in the settings.
@@ -76,12 +75,12 @@ fn locked(store: &Store) -> Option<String> {
     store.locked(&[SETTING]).then(|| format!("{} locks the voice keys.", store.policy.owner()))
 }
 
-/// The key `reference` leads to. Its failure names the provider, never the value or what a tool said of it.
-pub(super) fn read(provider: Provider, reference: Option<&str>) -> Result<String, Failure> {
-    let reference = reference.ok_or_else(|| provider.failure(Why::MissingKey))?;
+/// The key `reference` leads to. Its failure is never the value or what a tool said of it.
+pub(super) fn read(provider: Provider, reference: Option<&str>) -> Result<String, Why> {
+    let reference = reference.ok_or(Why::MissingKey)?;
     let read = ade_core::agents::secrets(&[(provider.id().to_string(), reference.to_string())]);
     let key = read.ok().and_then(|mut read| read.pop()).map(|(_, key)| key.trim().to_string());
-    key.filter(|key| is_key(key)).ok_or_else(|| provider.failure(Why::UnreadableKey))
+    key.filter(|key| is_key(key)).ok_or(Why::UnreadableKey)
 }
 
 /// Keeps what the user gave as `provider`'s key: a key goes to the keychain, a reference is tried and then kept as it
@@ -171,8 +170,9 @@ mod tests {
     #[test]
     fn a_missing_or_unreadable_key_names_the_provider_and_nothing_else() {
         let missing = read(Provider::Openai, None).unwrap_err();
-        assert_eq!(missing.to_string(), "cloud-failed: Add your OpenAI API key in Settings → Voice.");
+        assert_eq!(Provider::Openai.failure(missing).to_string(), "cloud-failed: Add your OpenAI API key in Settings → Voice.");
         let gone = read(Provider::Xai, Some("keychain:ade-w2-voice-nothing-here")).unwrap_err();
+        let gone = Provider::Xai.failure(gone);
         assert!(gone.message.starts_with("Couldn’t read the xAI API key.") && gone.message.ends_with("No audio was sent to xAI."), "{gone}");
         assert!(!gone.message.contains("ade-w2-voice-nothing-here"));
     }

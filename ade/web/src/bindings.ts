@@ -698,6 +698,11 @@ export type CloneSnapshot_Serialize = {
 
 export type CloneStage = "connecting" | "counting" | "receiving" | "resolving" | "checkout";
 
+export type CloudModel = {
+	id: string,
+	name: string,
+};
+
 export type Command = Command_Serialize | Command_Deserialize;
 
 export type Command_Deserialize = {
@@ -3891,6 +3896,57 @@ export type QuotaWindow_Serialize = {
 	resetsAt: string | null,
 };
 
+export type ReadingModel = ReadingModel_Serialize | ReadingModel_Deserialize;
+
+export type ReadingModel_Deserialize = {
+	id: string,
+	name: string,
+	/**  The size of all it needs, with the engine and what it shares with other models. */
+	bytes: number,
+	/**  How much of that is on this device. */
+	received: number,
+	state: ModelState,
+	/**  Why its last download ended without it, until the next try. */
+	problem?: string | null,
+	voices: ReadingVoice[],
+	languages: string[],
+	license: string,
+};
+
+export type ReadingModel_Serialize = {
+	id: string,
+	name: string,
+	/**  The size of all it needs, with the engine and what it shares with other models. */
+	bytes: number,
+	/**  How much of that is on this device. */
+	received: number,
+	state: ModelState,
+	/**  Why its last download ended without it, until the next try. */
+	problem: string | null,
+	voices: ReadingVoice[],
+	languages: string[],
+	license: string,
+};
+
+export type ReadingModels = ReadingModels_Serialize | ReadingModels_Deserialize;
+
+export type ReadingModels_Deserialize = {
+	models: ReadingModel_Deserialize[],
+	/**  Why this computer cannot run any of them; None when it can. */
+	unavailable?: string | null,
+};
+
+export type ReadingModels_Serialize = {
+	models: ReadingModel_Serialize[],
+	/**  Why this computer cannot run any of them; None when it can. */
+	unavailable: string | null,
+};
+
+export type ReadingVoice = {
+	id: string,
+	name: string,
+};
+
 /**  A page the user opened, for the start page. */
 export type RecentPage = RecentPage_Serialize | RecentPage_Deserialize;
 
@@ -4954,6 +5010,19 @@ export type SourcesInfo_Serialize = {
 	ghq_clone_layout: boolean,
 	/**  `macos`, `windows` or `linux`. */
 	platform: string,
+};
+
+/**  What a provider can read with; the first of each is what a device starts with. */
+export type SpeechChoices = {
+	models: SpeechModel[],
+	voices: CloudModel[],
+};
+
+export type SpeechModel = {
+	id: string,
+	name: string,
+	/**  The voices of this model alone; empty when `SpeechChoices::voices` are for every model. */
+	voices: string[],
 };
 
 /**  Where in the creation something happened. */

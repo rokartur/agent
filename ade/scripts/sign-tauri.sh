@@ -16,7 +16,11 @@ sign() { codesign --force "${flags[@]}" --sign "$identity" "$@"; }
 framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
 for library in "$framework"/Libraries/*.dylib; do sign "$library"; done
 sign "$framework"
-for helper in "$app"/Contents/Frameworks/*Helper*.app; do sign --entitlements "$entitlements" "$helper"; done
+# Only the app itself loads another team's library (audio.cpp); the helpers, which run web pages, may not.
+helpers=$(mktemp)
+trap 'rm -f "$helpers"' EXIT
+grep -v disable-library-validation "$entitlements" >"$helpers"
+for helper in "$app"/Contents/Frameworks/*Helper*.app; do sign --entitlements "$helpers" "$helper"; done
 sign --entitlements "$entitlements" "$app"
 # The installed gpui updater checks this identifier when it accepts the signed replacement.
 requirement='identifier "com.rokartur.agent"'

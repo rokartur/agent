@@ -30,7 +30,11 @@ pub(in crate::speech) fn import(home: &Path, source: &Path) -> Result<String, St
 }
 
 pub(super) fn install(home: &Path, source: &Path, model: &Known, cancel: &AtomicBool) -> Result<(), String> {
-    let path = file(home, model.name);
+    copy(source, &file(home, model.name), model, cancel)
+}
+
+/// Copies `source` to `path` once its bytes are those of `model`.
+pub(in crate::speech) fn copy(source: &Path, path: &Path, model: &Known, cancel: &AtomicBool) -> Result<(), String> {
     let dir = path.parent().unwrap();
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let matches = |path: &Path| -> Result<bool, String> {
@@ -40,7 +44,7 @@ pub(super) fn install(home: &Path, source: &Path, model: &Known, cancel: &Atomic
         Ok(digest(path, cancel)?.is_some_and(|(bytes, sha)| bytes == model.bytes && sha == model.sha256))
     };
     if path.exists() {
-        if matches(&path)? {
+        if matches(path)? {
             return Ok(());
         }
         return Err("The installed file differs from the catalog. Remove it before importing another copy.".into());
@@ -71,7 +75,7 @@ pub(super) fn install(home: &Path, source: &Path, model: &Known, cancel: &Atomic
         return Err("The selected file does not match the catalog SHA-256.".into());
     }
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
-    tmp.persist_noclobber(&path).map_err(|e| e.to_string())?;
+    tmp.persist_noclobber(path).map_err(|e| e.to_string())?;
     Ok(())
 }
 

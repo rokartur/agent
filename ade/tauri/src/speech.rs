@@ -18,6 +18,9 @@
 //! Whisper model to `~/.agents/settings.json`, where the CLI reads them too, and the `voice_model_*` commands fetch and
 //! remove the models (speech/models.rs). A model the CLI cannot run is kept in this app's own settings, so `/voice` goes
 //! on with the Whisper model it has.
+//!
+//! A reply is read aloud by the system's voices in the page, or here (speech/reading.rs): by a local voice
+//! (speech/voices.rs, speech/speaker.rs) or by a cloud provider with the same keys.
 
 mod away;
 mod cleanup;
@@ -27,8 +30,11 @@ mod keys;
 mod models;
 mod native;
 mod pcm;
+pub mod reading;
 mod sign_in;
+pub mod speaker;
 pub mod transcriber;
+pub mod voices;
 mod whisper;
 
 use std::path::{Path, PathBuf};
@@ -514,6 +520,7 @@ pub struct Speech {
     sign_ins: sign_in::SignIns,
     /// Held while this computer transcribes for a linked one: one at a time, so its own dictation keeps up.
     lending: Mutex<()>,
+    reading: reading::Reading,
 }
 
 /// Asks a linked environment: the link's id, the route's name and its parameters.
@@ -546,6 +553,7 @@ impl Speech {
             listed: Arc::default(),
             sign_ins: sign_in::SignIns::default(),
             lending: Mutex::new(()),
+            reading: reading::Reading::default(),
         }
     }
 
@@ -736,9 +744,10 @@ pub async fn voice_inputs() -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(|| inputs::available(&Setup::read()).map(|devices| devices.into_iter().map(|(name, _)| name).collect())).await.map_err(|e| e.to_string())?
 }
 
-/// Releases an idle model and invalidates the current recording's cache lease.
+/// Releases the idle speech model and the local voice, and invalidates the current recording's cache lease.
 #[tauri::command]
 pub fn voice_model_unload(speech: State<Speech>) {
+    speech.reading.unload();
     speech.models.unload();
 }
 
@@ -784,8 +793,9 @@ async fn cloud_change(app: AppHandle, change: impl FnOnce(&Mutex<Store>) -> Resu
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<Mutex<Store>>();
         change(&store)?;
-        // The composer's microphone may come or go with a key.
+        // The composer's microphone may come or go with a key, and a key taken back reads no further.
         *app.state::<Speech>().available.lock().unwrap() = None;
+        app.state::<Speech>().reading.forget_key();
         let view = keys::view(&store.lock().unwrap());
         Ok(view)
     })

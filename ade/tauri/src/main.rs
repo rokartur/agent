@@ -162,6 +162,9 @@ fn main() {
     if args.get(1).is_some_and(|argument| argument == speech::transcriber::FLAG) {
         return speech::transcriber::run();
     }
+    if args.get(1).is_some_and(|argument| argument == speech::speaker::FLAG) {
+        return speech::speaker::run();
+    }
     if args.get(1).is_some_and(|argument| argument == visual_mcp::FLAG) {
         return visual_mcp::run();
     }

@@ -48,7 +48,7 @@ impl Cloud {
             return Ok(read.clone());
         }
         let at = (self.reference)();
-        let read = keys::read(self.provider, at.as_deref())?;
+        let read = keys::read(self.provider, at.as_deref()).map_err(|why| self.provider.failure(why))?;
         Ok(key.insert((read, at.unwrap_or_default())).clone())
     }
 }

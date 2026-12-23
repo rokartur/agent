@@ -166,7 +166,7 @@ fn say(reply: &Reply) {
 }
 
 /// Ends the process without the engine's own teardown, which crashes under a running inference.
-fn end() -> ! {
+pub(super) fn end() -> ! {
     #[cfg(unix)]
     // SAFETY: ends the process and runs nothing of it.
     unsafe {

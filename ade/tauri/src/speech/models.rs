@@ -128,7 +128,7 @@ pub(super) fn file(home: &Path, name: &str) -> PathBuf {
 }
 
 /// Where a download of the model at `path` is kept until it is whole: the CLI's own name, so either resumes the other's.
-fn part_of(path: &Path) -> PathBuf {
+pub(super) fn part_of(path: &Path) -> PathBuf {
     let mut part = path.as_os_str().to_owned();
     part.push(".part");
     part.into()
@@ -344,7 +344,7 @@ pub(super) fn install_vad(home: &Path, curl: &Path) -> Result<(), String> {
 
 /// Fetches `model` from `url` to `path` with `curl`. The part stays after a cut transfer, for the next try; it goes
 /// after a cancel and when what arrived is not the model.
-fn download(curl: &Path, url: &str, path: &Path, model: &Known, cancel: &AtomicBool) -> Result<(), String> {
+pub(super) fn download(curl: &Path, url: &str, path: &Path, model: &Known, cancel: &AtomicBool) -> Result<(), String> {
     let cancelled = || format!("Cancelled the download of {}.", model.name);
     let dir = path.parent().ok_or_else(|| format!("{} has no folder.", path.display()))?;
     std::fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
@@ -403,7 +403,7 @@ fn download(curl: &Path, url: &str, path: &Path, model: &Known, cancel: &AtomicB
 }
 
 /// The size of the file at `path` and its SHA-256 in hex; None when `cancel` is set before its end.
-fn digest(path: &Path, cancel: &AtomicBool) -> Result<Option<(u64, String)>, String> {
+pub(super) fn digest(path: &Path, cancel: &AtomicBool) -> Result<Option<(u64, String)>, String> {
     let failed = |error: std::io::Error| format!("Cannot read {}: {error}", path.display());
     let mut file = std::fs::File::open(path).map_err(failed)?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
