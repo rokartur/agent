@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { accountGroups, accountProvider, freeName } from "./agent-accounts";
+import { accountGroups, accountProvider, freeName, usedFirst } from "./agent-accounts";
 import type { DeviceAccount } from "./bindings";
 
 const account = (provider: string, name: string): DeviceAccount => ({
@@ -17,6 +17,14 @@ describe("Agent's accounts", () => {
       ["openai", ["work", "home"]],
       ["anthropic", ["max"]],
     ]);
+  });
+
+  test("a provider's default account is used first, and its first one without a default", () => {
+    const rows = [account("openai", "work"), account("openai", "home")];
+    expect(usedFirst(rows, "home").name).toBe("home");
+    expect(usedFirst(rows, undefined).name).toBe("work");
+    // A removed account can stay the default in the settings file.
+    expect(usedFirst(rows, "gone").name).toBe("work");
   });
 
   test("a second key of a provider gets a name of its own", () => {

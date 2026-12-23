@@ -3,7 +3,8 @@ import { once } from "node:events";
 import { statSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { dialog, openSource, submit } from "./serve-command-fixture";
+import { invoke, show } from "./app";
+import { chat, dialog, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 function prompt({ home, cwd, env }: { home: string; cwd: string; env: NodeJS.ProcessEnv }, model: string) {
@@ -333,6 +334,89 @@ test("PRV-05: named presets use their declared key, including 302AI, or no key f
       });
       expect(calls.at(-1)).toBe("/" + name + "/chat/completions " + (key ? "Bearer example-" + key : "anonymous"));
     }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test("PRV-14: an OpenAI API key saved in Settings answers at OPENAI_BASE_URL, and a wrong one shows OpenAI's error", async ({
+  shared,
+}) => {
+  const good = "sk-orchard-good";
+  const refusal = "Incorrect API key provided: sk-orch*****-bad. You can find your API key in your dashboard.";
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    req.resume();
+    const key = req.headers.authorization ?? "";
+    function json(body: object, status = 200) {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    }
+    // OpenAI's list has no sizes; OpenRouter's says which models chat and how much they hold.
+    if (req.url === "/router/v1/models")
+      return json({ data: [{ id: "openai/gpt-7", context_length: 400000, supported_parameters: ["tools"] }] });
+    if (!req.url?.startsWith("/openai/")) return json({}, 404);
+    calls.push(`${req.method} ${req.url} ${key}`);
+    if (key !== "Bearer " + good)
+      return json({ error: { message: refusal, type: "invalid_request_error", code: "invalid_api_key" } }, 401);
+    if (req.method === "GET") return json({ data: [{ id: "gpt-7" }, { id: "text-embedding-9" }] });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const event of [
+      { type: "response.output_item.added", output_index: 0, item: { type: "message", id: "msg_1" } },
+      { type: "response.output_text.delta", output_index: 0, delta: "Pears from OpenAI." },
+      { type: "response.completed", response: { id: "resp_1", status: "completed", usage: { input_tokens: 9 } } },
+    ])
+      res.write("data: " + JSON.stringify(event) + "\n\n");
+    res.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing server port");
+    const base = "http://127.0.0.1:" + address.port;
+    Object.assign(shared.env, {
+      // As in a release, where Agent opens first on the page.
+      ADE_ALL_PROVIDERS: "off",
+      OPENAI_BASE_URL: base + "/openai",
+      OPENROUTER_BASE_URL: base + "/router",
+    });
+    const { page, id } = await openSource(shared);
+    const accounts = page
+      .getByRole("region", { name: "Providers", exact: true })
+      .getByRole("region", { name: "Accounts" });
+    const save = async (key: string) => {
+      await accounts.getByRole("button", { name: "Add API key" }).click();
+      const form = accounts.getByRole("form", { name: "Add API key" });
+      await form.getByRole("combobox", { name: "API key provider" }).click();
+      await page.getByRole("option", { name: "OpenAI (Codex models)", exact: true }).click();
+      await form.getByLabel("API key", { exact: true }).fill(key);
+      await form.getByRole("button", { name: "Save API key" }).click();
+      await expect(form).toHaveCount(0);
+    };
+    const thread = await page.evaluate(() => location.hash.slice(1));
+    await show(page, "/settings/providers");
+    await save(good);
+    await expect.poll(() => calls).toContain(`GET /openai/models Bearer ${good}`);
+    expect(JSON.stringify(await invoke(page, "device_accounts", { change: null }))).not.toContain(good);
+
+    await show(page, thread);
+    await expect(chat(page)).toHaveAttribute("data-thread", id);
+    await chat(page).getByRole("button", { name: "Model: fixture/first", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: /gpt-7/i }).click();
+    await submit(page, "Ask OpenAI about pears.");
+    await expect(replies(page).last()).toContainText("Pears from OpenAI.");
+    expect(calls).toContain(`POST /openai/responses Bearer ${good}`);
+
+    await show(page, "/settings/providers");
+    await accounts.getByRole("button", { name: "Remove openai-codex…" }).click();
+    await accounts.getByRole("button", { name: "Remove openai-codex", exact: true }).click();
+    await save("sk-orchard-bad");
+    await show(page, thread);
+    await submit(page, "Ask again with the wrong key.");
+    await expect(chat(page)).toContainText(refusal);
+    expect(calls.at(-1)).toBe("POST /openai/responses Bearer sk-orchard-bad");
   } finally {
     server.closeAllConnections();
     server.close();

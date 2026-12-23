@@ -7,7 +7,7 @@ import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { lazy, Suspense, useRef, useState } from "react";
-import type { DeviceAccount, DeviceAccountEdit, DeviceAccounts } from "./bindings";
+import type { DeviceAccount, DeviceAccountEdit, DeviceAccounts, ProviderRouting } from "./bindings";
 import type { AccountMode } from "./device-accounts";
 import { Icon } from "./icon";
 import type { TerminalCommand } from "./providers";
@@ -19,6 +19,7 @@ const ProviderAuthTerminal = lazy(async () => ({
 }));
 
 export const ACCOUNTS_KEY = ["device-accounts"] as const;
+const ROUTING_KEY = ["provider-routing"] as const;
 const call = (change: DeviceAccountEdit | null) => invoke<DeviceAccounts>("device_accounts", { change });
 
 const NAMES: Record<string, string> = {
@@ -71,6 +72,13 @@ const NAMES: Record<string, string> = {
 };
 export const accountProvider = (id: string) => NAMES[id] ?? id;
 
+/** The name in the key form: an OpenAI key can serve the models of a ChatGPT subscription or OpenAI's own list. */
+const keyProvider = (id: string) => (id === "openai-codex" ? "OpenAI (Codex models)" : accountProvider(id));
+
+/** The account a new thread starts on: the provider's default, else its first one, as Agent's CLI picks it. */
+export const usedFirst = (rows: readonly DeviceAccount[], chosen: string | undefined) =>
+  rows.find((row) => row.name === chosen) ?? rows[0];
+
 /** The accounts under their providers, each provider's in the order Agent tries them. */
 export function accountGroups(accounts: readonly DeviceAccount[]) {
   const groups = new Map<string, DeviceAccount[]>();
@@ -101,6 +109,12 @@ export function AgentAccounts({
 }) {
   const client = useQueryClient();
   const view = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: () => call(null), retry: false, enabled: !locked });
+  const routing = useQuery({
+    queryKey: ROUTING_KEY,
+    queryFn: () => invoke<ProviderRouting>("provider_routing", { change: null }),
+    retry: false,
+    enabled: !locked,
+  });
   const [adding, add] = useState(false);
   const [error, fail] = useState("");
   const [busy, working] = useState(false);
@@ -109,6 +123,11 @@ export function AgentAccounts({
   const [dialog, open] = useState<AccountMode>();
   const saving = useRef(false);
   const accounts = view.data?.accounts ?? [];
+  // "Default account for …" on this page lists the accounts too.
+  const changed = () => {
+    void client.invalidateQueries({ queryKey: ROUTING_KEY });
+    onChanged();
+  };
   // The key stays out of query keys, mutation variables and query data.
   const save = async (change: DeviceAccountEdit) => {
     if (saving.current) return false;
@@ -120,7 +139,7 @@ export function AgentAccounts({
       await client.cancelQueries({ queryKey: ACCOUNTS_KEY });
       client.setQueryData(ACCOUNTS_KEY, next);
       ask("");
-      onChanged();
+      changed();
       return true;
     } catch (cause) {
       fail(String(cause));
@@ -132,7 +151,7 @@ export function AgentAccounts({
   };
   const reread = () => {
     void client.invalidateQueries({ queryKey: ACCOUNTS_KEY });
-    onChanged();
+    changed();
   };
   const subscribe = async () => {
     fail("");
@@ -168,8 +187,8 @@ export function AgentAccounts({
         </Button>
       </div>
       <p className="text-xs text-secondary">
-        Add as many as you like, several to a provider too. A thread uses a provider’s first account and moves to the
-        next one when it reaches its limit. Antigravity’s accounts are on its own page.
+        Add as many as you like, several to a provider too. A thread uses a provider’s default account, or its first
+        one, and moves to the next one when it reaches its limit. Antigravity’s accounts are on its own page.
       </p>
       {adding && view.data && (
         <KeyForm
@@ -202,7 +221,7 @@ export function AgentAccounts({
                       {account.server && ` · ${account.server}`}
                     </span>
                   </div>
-                  {place === 0 && rows.length > 1 && (
+                  {rows.length > 1 && account === usedFirst(rows, routing.data?.limits?.defaults[provider]) && (
                     <Badge size="sm" tone="info">
                       Used first
                     </Badge>
@@ -331,7 +350,7 @@ function KeyForm({
       <div className="flex flex-wrap items-end gap-3">
         <SelectRoot
           label="Provider"
-          options={providers.map((id) => ({ value: id, label: accountProvider(id) }))}
+          options={providers.map((id) => ({ value: id, label: keyProvider(id) }))}
           value={provider}
           onValueChange={(next) => {
             pick(next);

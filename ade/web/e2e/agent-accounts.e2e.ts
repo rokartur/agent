@@ -76,6 +76,16 @@ test("Providers offers Agent and Antigravity only; API keys are added, ordered a
   await openai.getByRole("button", { name: "Move work up" }).click();
   await expect.poll(names).toEqual(["work", "openai"]);
   await expect(openai.locator('[data-account="openai/work"]')).toContainText("Used first");
+  // SET-57: the default account goes first, whatever the order.
+  const fallback = region.getByRole("combobox", { name: "Default account for openai" });
+  await fallback.click();
+  await page.getByRole("option", { name: "openai", exact: true }).click();
+  await expect.poll(() => json("settings.json").accounts?.default).toEqual({ openai: "openai" });
+  await expect(openai.locator('[data-account="openai/openai"]')).toContainText("Used first");
+  await expect(openai.locator('[data-account="openai/work"]')).not.toContainText("Used first");
+  await fallback.click();
+  await page.getByRole("option", { name: "Account order", exact: true }).click();
+  await expect(openai.locator('[data-account="openai/work"]')).toContainText("Used first");
   // The window lists the accounts and never the keys.
   expect(JSON.stringify(await invoke(page, "device_accounts", { change: null }))).not.toContain("fixture");
   await expect(page.locator("body")).not.toContainText("sk-first-fixture");
