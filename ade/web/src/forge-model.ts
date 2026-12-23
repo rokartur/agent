@@ -11,7 +11,7 @@ import type {
   ForgeWatchState,
 } from "./forge-ipc";
 
-export type RowFilter = { text?: string; group?: string; author?: string; label?: string };
+export type RowFilter = { text?: string; group?: string; author?: string; assignee?: string; label?: string };
 export type Grouping = "review" | "author" | "none";
 export type Sorting = "updated" | "number" | "title";
 
@@ -25,6 +25,7 @@ export function filterRows(rows: ForgeRow[], filter: RowFilter): ForgeRow[] {
       `#${row.number} ${row.title} ${row.author}`.toLowerCase().includes(text) &&
       (!filter.group || row.group === filter.group) &&
       (!filter.author || row.author === filter.author) &&
+      (!filter.assignee || row.assignees.includes(filter.assignee)) &&
       (!filter.label || row.labels.includes(filter.label)),
   );
 }
@@ -66,6 +67,7 @@ export function viewOf(
     state: filter.state ?? "open",
     search: filter.text ?? "",
     author: filter.author ?? "",
+    assignee: kind === "issues" ? (filter.assignee ?? "") : "",
     label: filter.label ?? "",
     group: kind === "pull_requests" ? (filter.group ?? "") : "",
     grouping: kind === "pull_requests" ? group : "review",
@@ -89,6 +91,11 @@ export function restoreView(view: ForgeView, rows: ForgeRow[]) {
       "author",
       view.author,
       rows.some((row) => row.author === view.author),
+    ),
+    assignee: keep(
+      "assignee",
+      view.assignee ?? "",
+      rows.some((row) => row.assignees.includes(view.assignee ?? "")),
     ),
     label: keep(
       "label",
@@ -139,9 +146,11 @@ export function parseItemUrl(text: string): { kind: ForgeKind; number: number } 
   const trimmed = text.trim();
   const bare = /^#?(\d+)$/.exec(trimmed);
   if (bare) return { kind: "pull_requests", number: Number(bare[1]) };
-  const found = /\/(pull|pulls|merge_requests|pullrequest|issues)\/(\d+)(?:[/?#]|$)/.exec(trimmed);
+  const found =
+    /\/(pull|pulls|pull-requests|merge_requests|pullrequest|issues|_workitems\/edit)\/(\d+)(?:[/?#]|$)/.exec(trimmed);
   if (!found || !isWeb(trimmed)) return null;
-  return { kind: found[1] === "issues" ? "issues" : "pull_requests", number: Number(found[2]) };
+  const kind = found[1] === "issues" || found[1] === "_workitems/edit" ? "issues" : "pull_requests";
+  return { kind, number: Number(found[2]) };
 }
 
 export function checksSummary(checks: ForgeCheck[]) {

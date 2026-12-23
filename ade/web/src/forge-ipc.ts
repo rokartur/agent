@@ -40,6 +40,7 @@ export type ForgeRow = {
   stack: number[];
   base: string;
   labels: string[];
+  assignees: string[];
   state: string;
   url: string;
   updated: string;
@@ -99,7 +100,10 @@ export type ForgeAction =
   | { type: "maintainer_edits"; allow: boolean }
   | { type: "delete_branch" }
   | { type: "revert" }
-  | { type: "approve_workflows" };
+  | { type: "approve_workflows" }
+  | { type: "add_assignee"; login: string }
+  | { type: "remove_assignee"; login: string }
+  | { type: "set_state"; name: string };
 
 export type ForgeQuery = {
   state?: string;
@@ -152,6 +156,8 @@ export type ForgeView = {
   state: string;
   search: string;
   author: string;
+  /** Of an issue; views saved before the filter existed have none. */
+  assignee?: string;
   label: string;
   group: string;
   grouping?: string;

@@ -33,13 +33,12 @@ import {
   type ForgeKind,
   type ForgeOutcome,
   type ForgeRow,
-  type ForgeSettings,
   type ForgeStackOutcome,
   type Stop,
 } from "./forge-ipc";
 import { useReviewDraft, type ReviewDraft } from "./forge-drafts";
 import { artifactDocument, checksSummary, isWeb, lineComments } from "./forge-model";
-import { Body, ConfirmBar, Field, KindTab, useConfirmed, type Confirmed } from "./forge-parts";
+import { Body, ConfirmBar, Field, KindTab, Pick, useConfirmed, type Confirmed } from "./forge-parts";
 import { notStarted, toggleWatch, useForgeWatches } from "./forge-watch";
 import { openLink, type SessionInfo } from "./ipc";
 
@@ -73,6 +72,11 @@ type GhItem = {
   maintainerCanModify?: boolean;
   reviewRequests?: Login[];
   labels?: { name: string }[];
+  /** Of an issue. */
+  assignees?: Login[];
+  /** Where the issue stands, by its tracker's own name, and the states it may move to (Azure Boards). */
+  stateName?: string;
+  states?: { category: string; name: string }[];
   comments?: GhComment[];
   threads?: GhThread[] | null;
   changedSinceViewed?: string[];
@@ -112,6 +116,7 @@ export function Detail({
   number,
   rows,
   settings,
+  writes = true,
   open,
   onWorkOn,
   onExplain,
@@ -120,7 +125,9 @@ export function Detail({
   kind: ForgeKind;
   number: number;
   rows: ForgeRow[];
-  settings: Pick<ForgeSettings, "review_guides"> | undefined;
+  settings: { review_guides: boolean } | undefined;
+  /** Unset on a paired device that may only read: it shows no control that would change the item on its host. */
+  writes?: boolean;
   open: (number: number) => void;
   onWorkOn?: (pr: PullRequestRef) => void;
   onExplain?: (pr: PullRequestRef) => void;
@@ -132,7 +139,8 @@ export function Detail({
   const read = useQuery({ queryKey: key, queryFn: () => forgeItem(session, kind, number), refetchInterval: every });
   const client = useQueryClient();
   const [tab, setTab] = useState<Tab>("summary");
-  const [shown, setShown] = useState<ForgeItem>();
+  const [loaded, setShown] = useState<ForgeItem>();
+  const shown = useMemo(() => (loaded && !writes ? { ...loaded, can: [] } : loaded), [loaded, writes]);
   const owner = client.getQueryData<SessionInfo[]>(["sessions"])?.find((row) => row.id === session);
   const kept = owner !== undefined && !owner.private;
   const review = useReviewDraft((shown?.item as GhItem | undefined)?.url || `${session}#${number}`, kept);
@@ -143,8 +151,8 @@ export function Detail({
   const watches = useForgeWatches();
   // What is shown stays on the commit it was loaded at: a newer head waits behind "Load new commits".
   useEffect(() => {
-    if (read.data && (!shown || shown.head === read.data.head)) setShown(read.data);
-  }, [read.data, shown]);
+    if (read.data && (!loaded || loaded.head === read.data.head)) setShown(read.data);
+  }, [read.data, loaded]);
   const refresh = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: key }),
@@ -225,6 +233,7 @@ export function Detail({
     !closed && can("close") && { label: "Close", onSelect: () => void act({ type: "close" }) },
     kind === "issues" &&
       !closed &&
+      can("close") &&
       shown.provider === "github" && {
         label: "Close as not planned",
         onSelect: () => void act({ type: "close", reason: "not planned" }),
@@ -307,22 +316,63 @@ export function Detail({
       />
       {kind === "issues" ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-          <Field
-            label="Title"
-            initial={fields.title ?? ""}
-            action="Rename"
+          {can("edit") && (
+            <Field
+              label="Title"
+              initial={fields.title ?? ""}
+              action="Rename"
+              busy={state.busy}
+              send={(title, taken) => act({ type: "rename", title }, taken)}
+            />
+          )}
+          {can("states") && (fields.states?.length ?? 0) > 0 && (
+            <span>
+              <Pick
+                label="Issue state"
+                value={fields.stateName ?? ""}
+                options={(fields.states ?? []).map((each) => each.name)}
+                onChange={(name) => {
+                  if (!state.busy && name !== fields.stateName) void act({ type: "set_state", name });
+                }}
+              />
+            </span>
+          )}
+          <BodyEditor
+            session={session}
+            text={fields.body ?? ""}
             busy={state.busy}
-            send={(title, taken) => act({ type: "rename", title }, taken)}
+            act={can("edit") ? act : undefined}
           />
-          <BodyEditor session={session} text={fields.body ?? ""} busy={state.busy} act={act} />
-          <Labels labels={fields.labels ?? []} busy={state.busy} act={act} />
+          <Removable
+            label="Assignees"
+            none="none"
+            names={(fields.assignees ?? []).map((each) => each.login ?? "").filter(Boolean)}
+            busy={state.busy}
+            remove={can("assignees") ? (login) => act({ type: "remove_assignee", login }) : undefined}
+          />
+          {can("assignees") && (
+            <Field
+              label="Assignee"
+              action="Assign"
+              busy={state.busy}
+              send={(login, taken) => act({ type: "add_assignee", login }, taken)}
+            />
+          )}
+          <Labels labels={fields.labels ?? []} busy={state.busy} act={can("labels") ? act : undefined} />
+          {fields.commentsError && (
+            <p role="alert" className="text-sm whitespace-pre-wrap text-danger">
+              {fields.commentsError}
+            </p>
+          )}
           <Comments session={session} shown={shown} busy={state.busy} act={act} />
-          <Field
-            label="Comment"
-            action="Comment"
-            busy={state.busy}
-            send={(body, taken) => act({ type: "comment", body }, taken)}
-          />
+          {can("comment") && (
+            <Field
+              label="Comment"
+              action="Comment"
+              busy={state.busy}
+              send={(body, taken) => act({ type: "comment", body }, taken)}
+            />
+          )}
         </div>
       ) : (
         <>
@@ -453,13 +503,15 @@ function Summary({
       <p className="text-xs text-secondary">
         {`${pr.author?.login ?? ""} wants to merge ${pr.headRefName ?? ""} into ${pr.baseRefName ?? ""}`}
       </p>
-      <Field
-        label="Title"
-        initial={pr.title ?? ""}
-        action="Rename"
-        busy={busy}
-        send={(title, taken) => act({ type: "rename", title }, taken)}
-      />
+      {can("edit") && (
+        <Field
+          label="Title"
+          initial={pr.title ?? ""}
+          action="Rename"
+          busy={busy}
+          send={(title, taken) => act({ type: "rename", title }, taken)}
+        />
+      )}
       {can("base") && (
         <Field
           label="Base branch"
@@ -474,37 +526,39 @@ function Summary({
           <StackMenu session={session} number={number} stack={stack} rows={rows} open={open} refresh={refresh} />
         )}
         <Checks session={session} number={number} shown={shown} />
-        <DropdownMenuRoot>
-          <DropdownMenuTrigger label="Merge" />
-          <DropdownMenuPanel
-            items={[
-              ...methods.map(([method, label]) => ({
-                label,
-                disabled: busy || !canMerge,
-                onSelect: merge(method, false),
-              })),
-              ...(can("update_branch")
-                ? [
-                    {
-                      label: "Update branch",
-                      disabled: busy || isClosed(shown),
-                      separatorBefore: true,
-                      onSelect: () => void act({ type: "update_branch" }),
-                    },
-                  ]
-                : []),
-              ...(can("auto_merge")
-                ? [
-                    {
-                      label: "Merge when ready (auto-merge)",
-                      disabled: busy || canMerge || isClosed(shown) || shown.auto_merge,
-                      onSelect: merge(methods[0]?.[0] ?? "squash", true),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </DropdownMenuRoot>
+        {methods.length > 0 && (
+          <DropdownMenuRoot>
+            <DropdownMenuTrigger label="Merge" />
+            <DropdownMenuPanel
+              items={[
+                ...methods.map(([method, label]) => ({
+                  label,
+                  disabled: busy || !canMerge,
+                  onSelect: merge(method, false),
+                })),
+                ...(can("update_branch")
+                  ? [
+                      {
+                        label: "Update branch",
+                        disabled: busy || isClosed(shown),
+                        separatorBefore: true,
+                        onSelect: () => void act({ type: "update_branch" }),
+                      },
+                    ]
+                  : []),
+                ...(can("auto_merge")
+                  ? [
+                      {
+                        label: "Merge when ready (auto-merge)",
+                        disabled: busy || canMerge || isClosed(shown) || shown.auto_merge,
+                        onSelect: merge(methods[0]?.[0] ?? "squash", true),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </DropdownMenuRoot>
+        )}
       </div>
       <p role="status" className={canMerge ? "text-sm text-success" : "text-sm text-warning"}>
         {shown.state === "MERGED"
@@ -542,7 +596,7 @@ function Summary({
         />
       )}
       <Labels labels={pr.labels ?? []} busy={busy} act={can("labels") ? act : undefined} />
-      <BodyEditor session={session} text={pr.body ?? ""} busy={busy} act={act} />
+      <BodyEditor session={session} text={pr.body ?? ""} busy={busy} act={can("edit") ? act : undefined} />
     </div>
   );
 }
@@ -595,10 +649,11 @@ function Labels({ labels, busy, act }: { labels: { name: string }[]; busy: boole
   );
 }
 
-/** The description, and its editor behind Edit. */
-function BodyEditor({ session, text, busy, act }: { session: string; text: string; busy: boolean; act: Act }) {
+/** The description, and its editor behind Edit where it may be changed. */
+function BodyEditor({ session, text, busy, act }: { session: string; text: string; busy: boolean; act?: Act }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(text);
+  if (!act) return <Body session={session} text={text} />;
   if (!editing) {
     return (
       <div className="flex flex-col gap-1">
