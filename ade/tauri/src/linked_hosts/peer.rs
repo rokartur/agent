@@ -32,7 +32,7 @@ const WORK_TIMEOUT: Duration = Duration::from_secs(200);
 /// Routes that change nothing there, so a second try after a lost answer does no harm. Any other is sent once: a
 /// prompt sent twice would run twice.
 fn repeatable(name: &str) -> bool {
-    matches!(name, "me" | "load" | "sessions" | "projects" | "records")
+    matches!(name, "me" | "load" | "sessions" | "projects" | "records" | "voice")
 }
 
 pub fn path(name: &str) -> String {

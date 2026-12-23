@@ -5,6 +5,11 @@
 //! ffmpeg records, whisper-server transcribes when the recording ends (speech/whisper.rs). `fake` answers with the
 //! words of `ADE_FAKE_DICTATION` and never opens a microphone: the tests and the e2e suite run on it.
 //!
+//! The user may also send the finished recording away (speech/away.rs): to a linked environment, which transcribes it
+//! with its own whisper model, or to a cloud provider (speech/cloud.rs) with a key kept in the system's keychain
+//! (speech/keys.rs, speech/sign_in.rs). Only a choice made in Settings does that, never the app's own choice of an
+//! engine, and a place that fails is an error that names it.
+//!
 //! The page starts a recording with `dictation_start` and gets its events on a channel, in order, ending with
 //! `Stopped`. One recording runs at a time: a new start ends the one before it without a result.
 //!
@@ -12,11 +17,15 @@
 //! model to `~/.agents/settings.json`, where the CLI reads them too, and the `voice_model_*` commands fetch and
 //! remove the models (speech/models.rs).
 
+mod away;
 mod cleanup;
+mod cloud;
 mod inputs;
+mod keys;
 mod models;
 mod native;
 mod pcm;
+mod sign_in;
 mod whisper;
 
 use std::path::{Path, PathBuf};
@@ -25,8 +34,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager as _, State};
+
+use ade_core::store::Store;
+use away::ENVIRONMENT;
+use cloud::Provider;
 
 /// How long `dictation_available` trusts its last answer. Answering looks for tools on `PATH` and, with the Apple
 /// engine, asks `tccd` over XPC, so the composer's button never pays for it on every render.
@@ -60,6 +73,12 @@ pub struct DictationOptions {
     pub streaming: Option<bool>,
     pub microphones: Option<Vec<String>>,
     pub silence_filtering: Option<bool>,
+    /// The words of the user's dictionaries, for a cloud provider that takes hints.
+    #[serde(default)]
+    pub words: Option<Vec<String>>,
+    /// The OpenRouter model; None is `openai/whisper-large-v3-turbo`.
+    #[serde(default)]
+    pub cloud_model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
@@ -88,7 +107,8 @@ pub enum DictationEvent {
         seconds: f32,
     },
     /// `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
-    /// `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`.
+    /// `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
+    /// `environment-failed` when the place the recording was for did not take it.
     Error {
         code: String,
         message: String,
@@ -97,9 +117,20 @@ pub enum DictationEvent {
     Stopped,
 }
 
+/// Where an engine hears the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineKind {
+    Local,
+    /// A linked environment.
+    Environment,
+    Cloud,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct VoiceEngine {
     pub id: String,
+    pub kind: EngineKind,
     pub label: String,
     pub available: bool,
     /// It reports words while the user still speaks.
@@ -205,6 +236,8 @@ struct Setup {
     /// The CLI's `voice_model` and `voice_language` settings.
     model: String,
     language: String,
+    /// The linked environments and cloud providers the user may choose.
+    places: away::Places,
 }
 
 impl Setup {
@@ -217,7 +250,43 @@ impl Setup {
         // A test never reaches the network: under the fake, curl is only the one a test put in its tools folder.
         let test_curl = || std::env::var_os("ADE_MEDIA_TOOLS").map(|tools| PathBuf::from(tools).join("curl")).filter(|curl| curl.is_file());
         let curl = if fake.is_some() { test_curl() } else { find_tool("curl", path.as_deref()) };
-        Setup { fake, ffmpeg: find_tool("ffmpeg", path.as_deref()), whisper_server: find_tool("whisper-server", path.as_deref()), curl, home, model, language }
+        Setup {
+            fake,
+            ffmpeg: find_tool("ffmpeg", path.as_deref()),
+            whisper_server: find_tool("whisper-server", path.as_deref()),
+            places: away::Places { curl: curl.clone(), ..away::Places::default() },
+            curl,
+            home,
+            model,
+            language,
+        }
+    }
+
+    /// `read`, with the places away from this device: the app's settings and links say which there are. Nobody is
+    /// reached and no keychain is opened.
+    fn of(app: &AppHandle) -> Setup {
+        let mut setup = Setup::read();
+        if setup.fake.is_none() {
+            setup.places.linked = crate::linked_hosts::voice_places(app).into_iter().map(|(id, label, reason)| away::Linked { id, label, reason }).collect();
+            let store = app.state::<Mutex<Store>>();
+            let store = store.lock().unwrap();
+            setup.places.keyed = Provider::ALL.into_iter().filter(|provider| keys::reference(&store, *provider).is_some()).collect();
+        }
+        setup
+    }
+}
+
+impl Setup {
+    /// The language and translation as the whisper model in use can do them.
+    fn whispered(&self, language: Option<&str>, translate: bool) -> (String, bool) {
+        let english = self.model.contains(".en");
+        let language = language.map(|language| language_code(Some(language))).unwrap_or_else(|| self.language.clone());
+        (if english { "en".into() } else { language }, translate && !english && !self.model.contains("turbo"))
+    }
+
+    fn client(&self) -> Result<cloud::Client, String> {
+        let (Some(curl), Some(home)) = (&self.places.curl, &self.home) else { return Err("Cloud voice needs curl and a home folder.".into()) };
+        cloud::Client::new(curl, home)
     }
 }
 
@@ -267,6 +336,18 @@ fn language_code(language: Option<&str>) -> String {
     language.map(str::trim).filter(|code| !code.is_empty() && code.len() <= 16 && code.chars().all(|ch| ch.is_ascii_alphabetic() || ch == '-')).unwrap_or("auto").to_string()
 }
 
+/// `command` without the console window Windows would open over the app for it.
+fn quiet(command: std::process::Command) -> std::process::Command {
+    #[cfg(windows)]
+    let command = {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = command;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+        command
+    };
+    command
+}
+
 /// `name` on `PATH`, or where Homebrew and the system keep their tools: an app opened from the Finder has a short
 /// `PATH` without them.
 fn find_tool(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
@@ -280,22 +361,37 @@ fn find_tool(name: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
 /// fake: a test never asks the system about a microphone.
 fn engines(setup: &Setup) -> Vec<VoiceEngine> {
     if setup.fake.is_some() {
-        return vec![VoiceEngine { id: "fake".into(), label: "Test voice".into(), available: true, live: true, reason: None }];
+        return vec![VoiceEngine { id: "fake".into(), label: "Test voice".into(), available: true, live: true, reason: None, kind: EngineKind::Local }];
     }
     let mut engines = Vec::new();
     if cfg!(target_os = "macos") {
         let reason = native::unavailable();
-        engines.push(VoiceEngine { id: "apple".into(), label: "On-device (Apple)".into(), available: reason.is_none(), live: true, reason });
+        engines.push(VoiceEngine { id: "apple".into(), label: "On-device (Apple)".into(), kind: EngineKind::Local, available: reason.is_none(), live: true, reason });
     }
     let reason = whisper::unavailable(setup);
-    engines.push(VoiceEngine { id: "whisper".into(), label: "Whisper (local model)".into(), available: reason.is_none(), live: false, reason });
+    engines.push(VoiceEngine { id: "whisper".into(), label: "Whisper (local model)".into(), kind: EngineKind::Local, available: reason.is_none(), live: false, reason });
+    // A place away from this device hears what this device records.
+    let recorder = whisper::recorder_unavailable(setup);
+    engines.extend(setup.places.linked.iter().map(|linked| {
+        let reason = linked.reason.clone().or_else(|| recorder.clone());
+        VoiceEngine { id: format!("{ENVIRONMENT}{}", linked.id), label: linked.label.clone(), kind: EngineKind::Environment, available: reason.is_none(), live: false, reason }
+    }));
+    engines.extend(Provider::ALL.into_iter().map(|provider| {
+        let reason = setup.places.missing(provider).or_else(|| recorder.clone());
+        VoiceEngine { id: provider.id().into(), label: provider.label().into(), kind: EngineKind::Cloud, available: reason.is_none(), live: false, reason }
+    }));
     engines
+}
+
+/// The engine a start without a choice uses: one of this device. The app never picks to send a voice away.
+fn pick(engines: &[VoiceEngine]) -> Option<&VoiceEngine> {
+    engines.iter().find(|engine| engine.available && engine.kind == EngineKind::Local)
 }
 
 fn status(setup: &Setup, downloads: &models::Downloads) -> VoiceStatus {
     let engines = engines(setup);
     VoiceStatus {
-        engine: engines.iter().find(|engine| engine.available).map(|engine| engine.id.clone()),
+        engine: pick(&engines).map(|engine| engine.id.clone()),
         recorder: if setup.fake.is_some() { None } else { whisper::recorder_unavailable(setup) },
         model: setup.model.clone(),
         language: setup.language.clone(),
@@ -310,6 +406,9 @@ enum Engine {
     Apple,
     Whisper,
     Recorder,
+    /// The link's id.
+    Environment(String),
+    Cloud(Provider),
 }
 
 /// The engine for `options`: the one asked for, else the first that can run. An engine that cannot run is an
@@ -326,14 +425,29 @@ fn choose(setup: &Setup, options: &DictationOptions) -> Result<Engine, Failure> 
     }
     let engines = engines(setup);
     let engine = match options.engine.as_deref() {
-        Some(id) => engines.iter().find(|engine| engine.id == id).ok_or_else(|| Failure::new("unavailable", format!("There is no voice engine named {id}.")))?,
-        // With none that can run, the last one's reason says what to install.
-        None => engines.iter().find(|engine| engine.available).or(engines.last()).ok_or_else(|| Failure::new("unavailable", "Voice input is not available on this device."))?,
+        Some(id) => engines.iter().find(|engine| engine.id == id).ok_or_else(|| {
+            if id.starts_with(ENVIRONMENT) {
+                return Failure::new(away::FAILED, "The environment chosen in Settings → Voice is no longer linked. Link it again or choose where to transcribe.");
+            }
+            Failure::new("unavailable", format!("There is no voice engine named {id}."))
+        })?,
+        // With none that can run, the last one of this device says what to install.
+        None => pick(&engines).or(engines.iter().rfind(|engine| engine.kind == EngineKind::Local)).ok_or_else(|| Failure::new("unavailable", "Voice input is not available on this device."))?,
     };
     if let Some(reason) = &engine.reason {
-        return Err(Failure::new("unavailable", reason.clone()));
+        let code = match engine.kind {
+            EngineKind::Local => "unavailable",
+            EngineKind::Environment => away::FAILED,
+            EngineKind::Cloud => cloud::FAILED,
+        };
+        return Err(Failure::new(code, reason.clone()));
     }
-    Ok(if engine.id == "apple" { Engine::Apple } else { Engine::Whisper })
+    Ok(match (engine.id.strip_prefix(ENVIRONMENT), Provider::named(&engine.id)) {
+        (Some(link), _) => Engine::Environment(link.to_string()),
+        (_, Some(provider)) => Engine::Cloud(provider),
+        _ if engine.id == "apple" => Engine::Apple,
+        _ => Engine::Whisper,
+    })
 }
 
 pub struct Speech {
@@ -342,11 +456,44 @@ pub struct Speech {
     clip: Clip,
     downloads: models::Downloads,
     models: whisper::runtime::Cache,
+    /// OpenRouter's models as last listed.
+    listed: Arc<cloud::Models>,
+    sign_ins: sign_in::SignIns,
+    /// Held while this computer transcribes for a linked one: one at a time, so its own dictation keeps up.
+    lending: Mutex<()>,
+}
+
+/// Asks a linked environment: the link's id, the route's name and its parameters.
+type AskLink = Arc<dyn Fn(&str, &str, serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
+
+/// How a recording reaches the places away from this device: the keys' references, and calls to linked environments.
+struct Reach {
+    reference: Arc<dyn Fn(Provider) -> Option<String> + Send + Sync>,
+    ask: AskLink,
+}
+
+impl Reach {
+    fn of(app: &AppHandle) -> Reach {
+        let (store, links) = (app.clone(), app.clone());
+        Reach {
+            reference: Arc::new(move |provider| keys::reference(&store.state::<Mutex<Store>>().lock().unwrap(), provider)),
+            ask: Arc::new(move |link, name, params| crate::linked_hosts::ask(&links, link, name, params)),
+        }
+    }
 }
 
 impl Speech {
     pub fn new() -> Speech {
-        Speech { available: Mutex::new(None), active: Mutex::new(None), clip: Clip::default(), downloads: models::Downloads::default(), models: whisper::runtime::Cache::default() }
+        Speech {
+            available: Mutex::new(None),
+            active: Mutex::new(None),
+            clip: Clip::default(),
+            downloads: models::Downloads::default(),
+            models: whisper::runtime::Cache::default(),
+            listed: Arc::default(),
+            sign_ins: sign_in::SignIns::default(),
+            lending: Mutex::new(()),
+        }
     }
 
     fn available_with(&self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
@@ -361,19 +508,48 @@ impl Speech {
         available
     }
 
-    fn start(&self, setup: &Setup, options: &DictationOptions, events: Events) -> Result<(), Failure> {
+    /// The place away from this device that `engine` stands for, None for an engine of this device.
+    fn away(&self, setup: &Setup, options: &DictationOptions, engine: &Engine, reach: &Reach) -> Result<Option<Arc<dyn away::Away>>, Failure> {
+        let language = options.language.as_deref().map(|language| language_code(Some(language))).unwrap_or_else(|| setup.language.clone());
+        let hearing = cloud::Hearing {
+            language,
+            words: options.words.clone().unwrap_or_default(),
+            silence_filtering: options.silence_filtering.unwrap_or(true),
+            model: options.cloud_model.clone().unwrap_or_else(|| cloud::DEFAULT_MODEL.into()),
+        };
+        Ok(match engine {
+            Engine::Environment(link) => {
+                let label = setup.places.linked.iter().find(|linked| linked.id == *link).map(|linked| linked.label.clone()).unwrap_or_default();
+                let (ask, id) = (reach.ask.clone(), link.clone());
+                let ask: away::Ask = Arc::new(move |name, params| ask(&id, name, params));
+                Some(Arc::new(away::Environment { id: link.clone(), label, hearing, translate: options.translate.unwrap_or(false), ask }))
+            }
+            Engine::Cloud(provider) => {
+                let client = setup.client().map_err(|error| Failure::new("start-failed", error))?;
+                let (reference, provider) = (reach.reference.clone(), *provider);
+                Some(Arc::new(away::Cloud { provider, client, hearing, models: self.listed.clone(), reference: Box::new(move || reference(provider)), key: Mutex::new(None) }))
+            }
+            _ => None,
+        })
+    }
+
+    fn start(&self, setup: &Setup, options: &DictationOptions, reach: &Reach, events: Events) -> Result<(), Failure> {
         // One microphone, one recording: the one before this ends without a result.
         self.cancel();
         self.clip.lock().unwrap().take();
         let (ask, control) = mpsc::channel();
-        match choose(setup, options)? {
+        let engine = choose(setup, options)?;
+        let away = self.away(setup, options, &engine, reach)?;
+        match engine {
+            Engine::Environment(_) | Engine::Cloud(_) => {
+                let take = away.map(whisper::Take::Sent).ok_or_else(|| Failure::new("start-failed", "There is nowhere to send the recording."))?;
+                whisper::start_with_inputs(setup, options.microphones.as_deref().unwrap_or_default(), take, events, control, self.clip.clone())?;
+            }
             Engine::Fake(words) if words == FAKE_BLOCKED => return Err(Failure::new("microphone-blocked", "Allow Microphone for Agent in System Settings, Privacy & Security.")),
             Engine::Fake(words) => start_fake(words, options.mode, events, control, self.clip.clone()),
             Engine::Apple => native::start(events, control)?,
             Engine::Whisper => {
-                let language = options.language.as_deref().map(|language| language_code(Some(language))).unwrap_or_else(|| setup.language.clone());
-                let translate = options.translate.unwrap_or(false) && !setup.model.contains(".en") && !setup.model.contains("turbo");
-                let language = if setup.model.contains(".en") { "en".into() } else { language };
+                let (language, translate) = setup.whispered(options.language.as_deref(), options.translate.unwrap_or(false));
                 let mut profile = whisper::runtime::Profile::new(
                     self.models.clone(),
                     options.acceleration.as_deref().unwrap_or("auto"),
@@ -404,47 +580,47 @@ impl Speech {
 
 /// Whether any engine can hear the user now. Asking never opens a system prompt.
 #[tauri::command]
-pub fn dictation_available(speech: State<Speech>) -> bool {
-    speech.available_with(Instant::now(), || engines(&Setup::read()).iter().any(|engine| engine.available))
+pub fn dictation_available(app: AppHandle, speech: State<Speech>) -> bool {
+    speech.available_with(Instant::now(), || engines(&Setup::of(&app)).iter().any(|engine| engine.available))
 }
 
 #[tauri::command]
-pub fn voice_status(speech: State<Speech>) -> VoiceStatus {
-    status(&Setup::read(), &speech.downloads)
+pub fn voice_status(app: AppHandle, speech: State<Speech>) -> VoiceStatus {
+    status(&Setup::of(&app), &speech.downloads)
 }
 
 const NO_HOME: &str = "Voice settings need a home folder, and this account has none.";
 
 /// Sets the CLI's `voice_language` and `voice_model`; what is None stays as it is. Answers with the state after it.
 #[tauri::command]
-pub fn voice_settings_set(speech: State<Speech>, language: Option<String>, model: Option<String>) -> Result<VoiceStatus, String> {
+pub fn voice_settings_set(app: AppHandle, speech: State<Speech>, language: Option<String>, model: Option<String>) -> Result<VoiceStatus, String> {
     let home = Setup::read().home.ok_or(NO_HOME)?;
     set_voice(&home, language.as_deref(), model.as_deref())?;
     if model.is_some() {
         speech.models.unload();
     }
-    Ok(status(&Setup::read(), &speech.downloads))
+    Ok(status(&Setup::of(&app), &speech.downloads))
 }
 
 /// Starts fetching a model of the CLI's list; `voice_status` then reports how far it is, and why it stopped if it did.
 /// Once here it is the model in use.
 #[tauri::command]
-pub fn voice_model_download(speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
-    let setup = Setup::read();
+pub fn voice_model_download(app: AppHandle, speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
+    let setup = Setup::of(&app);
     speech.downloads.start(setup.home.as_deref().ok_or(NO_HOME)?, setup.curl.as_deref(), &name)?;
     Ok(status(&setup, &speech.downloads))
 }
 
 /// Ends the fetch of a model and removes what it had so far.
 #[tauri::command]
-pub fn voice_model_cancel(speech: State<Speech>, name: String) -> VoiceStatus {
+pub fn voice_model_cancel(app: AppHandle, speech: State<Speech>, name: String) -> VoiceStatus {
     speech.downloads.cancel(&name);
-    status(&Setup::read(), &speech.downloads)
+    status(&Setup::of(&app), &speech.downloads)
 }
 
 /// Only the native file chooser may supply the source path, never a renderer or a paired device.
 #[tauri::command]
-pub async fn voice_model_import(speech: State<'_, Speech>, window: tauri::WebviewWindow) -> Result<Option<VoiceStatus>, String> {
+pub async fn voice_model_import(app: AppHandle, speech: State<'_, Speech>, window: tauri::WebviewWindow) -> Result<Option<VoiceStatus>, String> {
     let Some(source) = crate::folder_dialog::pick_model(&window).await? else {
         return Ok(None);
     };
@@ -456,7 +632,7 @@ pub async fn voice_model_import(speech: State<'_, Speech>, window: tauri::Webvie
     .await
     .map_err(|e| e.to_string())??;
     speech.models.unload();
-    Ok(Some(status(&Setup::read(), &speech.downloads)))
+    Ok(Some(status(&Setup::of(&app), &speech.downloads)))
 }
 
 #[tauri::command]
@@ -511,21 +687,21 @@ pub fn voice_model_unload(speech: State<Speech>) {
 
 /// Removes a model, or what a cut download left of it. The model in use stays.
 #[tauri::command]
-pub fn voice_model_delete(speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
-    let setup = Setup::read();
+pub fn voice_model_delete(app: AppHandle, speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
+    let setup = Setup::of(&app);
     models::delete(setup.home.as_deref().ok_or(NO_HOME)?, &setup.model, &name, &speech.downloads)?;
     Ok(status(&setup, &speech.downloads))
 }
 
 /// Starts a recording. A start that fails says why as `code: message`.
 #[tauri::command]
-pub fn dictation_start(speech: State<Speech>, channel: Channel<DictationEvent>, options: DictationOptions) -> Result<(), String> {
+pub fn dictation_start(app: AppHandle, speech: State<Speech>, channel: Channel<DictationEvent>, options: DictationOptions) -> Result<(), String> {
     // Behind a lock, so the sink is shared between the recording's threads whatever the channel itself allows.
     let channel = Mutex::new(channel);
     let events = Events::new(move |event| {
         let _ = channel.lock().unwrap().send(event);
     });
-    speech.start(&Setup::read(), &options, events).map_err(|failure| failure.to_string())
+    speech.start(&Setup::of(&app), &options, &Reach::of(&app), events).map_err(|failure| failure.to_string())
 }
 
 /// Ends the recording: `Transcribing`, then its text or audio or the reason there is none, then `Stopped`.
@@ -544,6 +720,129 @@ pub fn dictation_cancel(speech: State<Speech>) {
 #[tauri::command]
 pub fn dictation_audio(speech: State<Speech>) -> Result<tauri::ipc::Response, String> {
     speech.clip.lock().unwrap().take().map(tauri::ipc::Response::new).ok_or_else(|| "There is no recording to attach.".to_string())
+}
+
+async fn cloud_change(app: AppHandle, change: impl FnOnce(&Mutex<Store>) -> Result<(), String> + Send + 'static) -> Result<keys::CloudVoice, String> {
+    // The keychain may ask the user first, so none of this waits on the window's thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<Mutex<Store>>();
+        change(&store)?;
+        // The composer's microphone may come or go with a key.
+        *app.state::<Speech>().available.lock().unwrap() = None;
+        let view = keys::view(&store.lock().unwrap());
+        Ok(view)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The cloud providers and whether each has a key; never the keys.
+#[tauri::command]
+pub async fn voice_cloud(app: AppHandle) -> Result<keys::CloudVoice, String> {
+    cloud_change(app, |_| Ok(())).await
+}
+
+/// Keeps `key` for `provider`: a key in the system's keychain, or a `keychain:` or `op://` reference as it is.
+#[tauri::command]
+pub async fn voice_cloud_key_set(app: AppHandle, provider: Provider, key: String) -> Result<keys::CloudVoice, String> {
+    cloud_change(app, move |store| keys::save(store, provider, &key)).await
+}
+
+#[tauri::command]
+pub async fn voice_cloud_key_remove(app: AppHandle, provider: Provider) -> Result<keys::CloudVoice, String> {
+    cloud_change(app, move |store| keys::forget(store, provider)).await
+}
+
+/// The transcription models OpenRouter runs with zero data retention.
+#[tauri::command]
+pub async fn voice_cloud_models(app: AppHandle) -> Result<Vec<cloud::CloudModel>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Speech>().listed.read(&Setup::read().client()?).map_err(|failure| failure.message)).await.map_err(|error| error.to_string())?
+}
+
+/// What a sign-in's code becomes: a key from OpenRouter, kept as one typed by the user is.
+fn signing_in(app: &AppHandle) -> sign_in::Finish {
+    let app = app.clone();
+    Arc::new(move |code, verifier| {
+        let failed = |problem: String| (sign_in::SignInStatus::Unavailable, problem);
+        let key = sign_in::exchange(&Setup::read().client().map_err(failed)?, code, verifier)?;
+        keys::save(&app.state::<Mutex<Store>>(), Provider::Openrouter, &key).map_err(failed)?;
+        *app.state::<Speech>().available.lock().unwrap() = None;
+        Ok(())
+    })
+}
+
+/// Opens OpenRouter's sign-in page. It comes back by itself, or with `paste` shows a code for `voice_openrouter_finish`.
+#[tauri::command]
+pub async fn voice_openrouter_sign_in(app: AppHandle, paste: bool) -> Result<sign_in::SignIn, String> {
+    let locked = keys::view(&app.state::<Mutex<Store>>().lock().unwrap()).locked;
+    if let Some(reason) = locked {
+        return Err(reason);
+    }
+    let sign_ins = app.state::<Speech>().sign_ins.clone();
+    let (sign_in, url) = sign_ins.start(paste, signing_in(&app))?;
+    if crate::onboarding::open_url(&url).is_err() {
+        sign_ins.cancel(&sign_in.id);
+        return Err("Couldn’t start signing in with OpenRouter. Try again.".into());
+    }
+    Ok(sign_in)
+}
+
+/// Where a sign-in stands, and why it failed if it did.
+#[tauri::command]
+pub fn voice_openrouter_status(speech: State<Speech>, id: String) -> (sign_in::SignInStatus, Option<String>) {
+    let (status, problem) = speech.sign_ins.status(&id);
+    let problem = problem.or_else(|| (status == sign_in::SignInStatus::Expired).then(|| sign_in::sentence(status).to_string()));
+    (status, problem)
+}
+
+#[tauri::command]
+pub async fn voice_openrouter_finish(app: AppHandle, id: String, code: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Speech>().sign_ins.clone().finish(&id, None, &code, &signing_in(&app))).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn voice_openrouter_cancel(speech: State<Speech>, id: String) {
+    speech.sign_ins.cancel(&id);
+}
+
+/// What this computer can do for a linked one that asks to have a recording transcribed: `{}`, or a code and why not.
+pub(crate) fn lends(_app: &AppHandle) -> serde_json::Value {
+    let setup = Setup::read();
+    match whisper::model_unavailable(&setup).filter(|_| setup.fake.is_none()) {
+        Some(reason) => refusal(&Failure::new("unavailable", reason)),
+        None => serde_json::json!({}),
+    }
+}
+
+/// Transcribes a linked computer's recording with this computer's model: its text, or a code and why there is none.
+pub(crate) fn lend(app: &AppHandle, wav: &[u8], language: &str, translate: bool, silence_filtering: bool) -> serde_json::Value {
+    let speech = app.state::<Speech>();
+    let _one = speech.lending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match lent(&Setup::read(), speech.models.clone(), wav, language, translate, silence_filtering) {
+        Ok(text) => serde_json::json!({"text": text}),
+        Err(failure) => refusal(&failure),
+    }
+}
+
+fn refusal(failure: &Failure) -> serde_json::Value {
+    serde_json::json!({"code": failure.code, "message": failure.message})
+}
+
+fn lent(setup: &Setup, cache: whisper::runtime::Cache, wav: &[u8], language: &str, translate: bool, silence_filtering: bool) -> Result<String, Failure> {
+    if pcm::layout(wav).is_none() || pcm::seconds(wav) <= 0.0 {
+        return Err(Failure::new("microphone-failed", "The recording is not a WAV file."));
+    }
+    match setup.fake.as_deref() {
+        Some(FAKE_SILENCE) => return Err(Failure::new("no-speech", "Heard nothing.")),
+        Some(words) => return Ok(words.to_string()),
+        None => {}
+    }
+    let (language, translate) = setup.whispered(Some(language), translate);
+    let mut profile = whisper::runtime::Profile::new(cache, "auto", "min_5", false)?;
+    if silence_filtering {
+        profile.vad = setup.home.as_deref().and_then(models::verified_vad);
+    }
+    whisper::transcribe(setup, wav, &language, translate, profile)
 }
 
 /// The recording of a test: the words of `ADE_FAKE_DICTATION`, or half a second of a tone as audio. No microphone.
@@ -656,7 +955,24 @@ mod tests {
     }
 
     fn options(mode: DictationMode) -> DictationOptions {
-        DictationOptions { mode, engine: None, language: None, translate: None, acceleration: None, unload_timeout: None, streaming: None, microphones: None, silence_filtering: None }
+        DictationOptions {
+            mode,
+            engine: None,
+            language: None,
+            translate: None,
+            acceleration: None,
+            unload_timeout: None,
+            streaming: None,
+            microphones: None,
+            silence_filtering: None,
+            words: None,
+            cloud_model: None,
+        }
+    }
+
+    /// For the engines of this device, which reach nobody.
+    fn nowhere() -> Reach {
+        Reach { reference: Arc::new(|_| None), ask: Arc::new(|_, _, _| panic!("no linked environment is asked")) }
     }
 
     fn wait_for(events: &mpsc::Receiver<DictationEvent>, wanted: impl Fn(&DictationEvent) -> bool) {
@@ -780,18 +1096,17 @@ mod tests {
     #[test]
     fn under_the_fake_only_the_fake_engine_is_listed_and_it_can_record() {
         let status = status(&fake("spoken words"), &models::Downloads::default());
-        assert_eq!(status.engines, vec![VoiceEngine { id: "fake".into(), label: "Test voice".into(), available: true, live: true, reason: None }]);
+        assert_eq!(status.engines, vec![VoiceEngine { id: "fake".into(), label: "Test voice".into(), available: true, live: true, reason: None, kind: EngineKind::Local }]);
         assert_eq!((status.engine.as_deref(), status.recorder, status.model.as_str(), status.language.as_str()), (Some("fake"), None, DEFAULT_MODEL, "auto"));
         assert_eq!(choose(&fake("spoken words"), &options(DictationMode::Audio)), Ok(Engine::Fake("spoken words".into())));
     }
 
-    // Windows has no recorder at all yet, so there the reason is another one.
-    #[cfg(not(windows))]
+    // Windows cannot run whisper-server yet, but it records: only the engine's reason is another one there.
     #[test]
     fn a_device_without_tools_says_what_to_install() {
         let bare = Setup { home: Some(PathBuf::from("/nonexistent/ade-t3-6517-media-home")), model: DEFAULT_MODEL.into(), language: "auto".into(), ..Setup::default() };
         let status = status(&bare, &models::Downloads::default());
-        let whisper = status.engines.last().unwrap();
+        let whisper = status.engines.iter().rfind(|engine| engine.kind == EngineKind::Local).unwrap();
         assert_eq!((whisper.id.as_str(), whisper.available, whisper.live), ("whisper", false, false));
         assert!(whisper.reason.as_deref().unwrap().contains("ffmpeg"), "{whisper:?}");
         assert!(status.recorder.as_deref().unwrap().contains("ffmpeg"));
@@ -809,6 +1124,8 @@ mod tests {
                 streaming: None,
                 microphones: None,
                 silence_filtering: None,
+                words: None,
+                cloud_model: None,
             },
         )
         .unwrap_err();
@@ -825,6 +1142,8 @@ mod tests {
                 streaming: None,
                 microphones: None,
                 silence_filtering: None,
+                words: None,
+                cloud_model: None,
             },
         )
         .unwrap_err();
@@ -832,10 +1151,111 @@ mod tests {
     }
 
     #[test]
+    fn a_place_away_from_this_device_is_used_only_when_chosen() {
+        let linked = |id: &str, reason: Option<&str>| away::Linked { id: id.into(), label: "Studio".into(), reason: reason.map(str::to_string) };
+        let home = PathBuf::from("/nonexistent/ade-w2-voice-home");
+        let setup = Setup {
+            home: Some(home),
+            ffmpeg: Some("/usr/bin/true".into()),
+            model: DEFAULT_MODEL.into(),
+            language: "auto".into(),
+            places: away::Places { linked: vec![linked("up", None), linked("over", Some("The link ended."))], keyed: vec![Provider::Openai], curl: Some("/usr/bin/curl".into()) },
+            ..Setup::default()
+        };
+        let engines = engines(&setup);
+        let of = |id: &str| engines.iter().find(|engine| engine.id == id).unwrap();
+        assert_eq!((of("openai").available, of("openai").kind, of("openai").label.as_str()), (true, EngineKind::Cloud, "OpenAI"));
+        assert_eq!((of("xai").label.as_str(), of("xai").reason.as_deref()), ("Grok", Some("Add your xAI API key in Settings → Voice.")));
+        assert_eq!((of("environment:up").available, of("environment:up").label.as_str()), (true, "Studio"));
+        // No local engine can run here: the app says so, though two places away could take the recording.
+        let whisper = engines.iter().filter(|engine| engine.kind == EngineKind::Local).all(|engine| !engine.available);
+        if whisper {
+            assert_eq!(status(&setup, &models::Downloads::default()).engine, None);
+            assert_eq!(choose(&setup, &options(DictationMode::Transcribe)).unwrap_err().code, "unavailable");
+        }
+        let chosen = |id: &str| choose(&setup, &DictationOptions { engine: Some(id.into()), ..options(DictationMode::Transcribe) });
+        assert_eq!(chosen("environment:up"), Ok(Engine::Environment("up".into())));
+        assert_eq!(chosen("openai"), Ok(Engine::Cloud(Provider::Openai)));
+        assert_eq!(chosen("elevenlabs").unwrap_err().to_string(), "cloud-failed: Add your ElevenLabs API key in Settings → Voice.");
+        assert_eq!(chosen("environment:over").unwrap_err().to_string(), "environment-failed: The link ended.");
+        assert!(chosen("environment:gone").unwrap_err().message.contains("no longer linked"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_environment_that_fails_is_named_and_no_other_place_is_asked() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::Builder::new().prefix("ade-w2-voice-").tempdir_in("/tmp").unwrap();
+        std::fs::write(dir.path().join("tone.wav"), pcm::wav(&pcm::tone(0.5), pcm::RATE)).unwrap();
+        let tool = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let ffmpeg = tool("ffmpeg", "for last; do :; done\ncat \"$(dirname \"$0\")/tone.wav\" > \"$last\"\ndd bs=1 count=1 >/dev/null 2>&1\nexit 0\n");
+        // Every other way to words is there and would leave a trace.
+        let trace = "touch \"$(dirname \"$0\")/another-was-used\"\n";
+        let (server, curl) = (tool("whisper-server", trace), tool("curl", trace));
+        std::fs::create_dir_all(dir.path().join(".agents/models")).unwrap();
+        std::fs::write(dir.path().join(".agents/models/ggml-tiny.bin"), "").unwrap();
+        let linked = |id: &str, label: &str| away::Linked { id: id.into(), label: label.into(), reason: None };
+        let setup = Setup {
+            home: Some(dir.path().to_path_buf()),
+            ffmpeg: Some(ffmpeg),
+            whisper_server: Some(server),
+            model: "tiny".into(),
+            language: "auto".into(),
+            places: away::Places { linked: vec![linked("a", "Studio"), linked("b", "Laptop")], keyed: Provider::ALL.to_vec(), curl: Some(curl) },
+            ..Setup::default()
+        };
+        let asked = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let dictate = |answer: fn(&str) -> Result<serde_json::Value, String>| {
+            let kept = asked.clone();
+            let reach = Reach {
+                reference: Arc::new(|_| None),
+                ask: Arc::new(move |link, name, _| {
+                    kept.lock().unwrap().push((link.into(), name.into()));
+                    answer(name)
+                }),
+            };
+            let (events, seen) = recorded();
+            let speech = Speech::new();
+            speech.start(&setup, &DictationOptions { engine: Some("environment:a".into()), ..options(DictationMode::Transcribe) }, &reach, events).unwrap();
+            assert_eq!(seen.recv_timeout(Duration::from_secs(20)).unwrap(), DictationEvent::Started { engine: "environment:a".into() });
+            std::thread::sleep(Duration::from_millis(300));
+            speech.stop();
+            until_stopped(&seen).into_iter().find(|event| matches!(event, DictationEvent::Error { .. } | DictationEvent::Final { .. })).unwrap()
+        };
+        let failed = |message: &str| DictationEvent::Error { code: "environment-failed".into(), message: message.into() };
+        assert_eq!(dictate(|_| Err("Studio did not answer at http://127.0.0.1:1.".into())), failed("Studio did not answer at http://127.0.0.1:1."));
+        assert_eq!(
+            dictate(|name| Ok(if name == "voice" { serde_json::json!({}) } else { serde_json::json!({"code": "unavailable", "message": "No model."}) })),
+            failed("Studio could not transcribe: No model.")
+        );
+        assert_eq!(dictate(|_| Err("There is nothing at this address.".into())), failed("Studio runs a version of Agent that cannot transcribe for other computers. Update Agent there."));
+        assert_eq!(dictate(|name| Ok(if name == "voice" { serde_json::json!({}) } else { serde_json::json!({"text": "fix the parser"}) })), DictationEvent::Final { text: "fix the parser".into() });
+        assert!(asked.lock().unwrap().iter().all(|(link, _)| link == "a"), "{asked:?}");
+        assert!(!dir.path().join("another-was-used").exists(), "neither this device's model nor a provider stepped in");
+        assert_eq!(std::fs::read_dir(dir.path().join(".agents/voice")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_linked_computer_gets_text_or_a_code_for_its_recording() {
+        let wav = pcm::wav(&pcm::tone(0.5), pcm::RATE);
+        let lent = |setup: &Setup, wav: &[u8]| lent(setup, whisper::runtime::Cache::default(), wav, "pl", false, true);
+        assert_eq!(lent(&fake("fix the parser"), &wav), Ok("fix the parser".into()));
+        assert_eq!(lent(&fake(FAKE_SILENCE), &wav).unwrap_err().code, "no-speech");
+        assert_eq!(lent(&fake("fix the parser"), b"not a recording").unwrap_err().code, "microphone-failed");
+        let bare = Setup { model: DEFAULT_MODEL.into(), language: "auto".into(), ..Setup::default() };
+        assert_eq!(lent(&bare, &wav).unwrap_err().code, "unavailable");
+    }
+
+    #[test]
     fn a_fake_recording_reports_words_then_the_text() {
         let speech = Speech::new();
         let (events, seen) = recorded();
-        speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), events).unwrap();
+        speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Partial { .. }));
         speech.stop();
         assert_eq!(until_stopped(&seen), vec![DictationEvent::Transcribing, DictationEvent::Final { text: "fix the parser".into() }, DictationEvent::Stopped]);
@@ -845,7 +1265,7 @@ mod tests {
     fn a_fake_recording_starts_with_started_a_level_and_all_but_the_last_word() {
         let speech = Speech::new();
         let (events, seen) = recorded();
-        speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), events).unwrap();
+        speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         let first: Vec<_> = (0..3).map(|_| seen.recv_timeout(Duration::from_secs(20)).unwrap()).collect();
         assert_eq!(first, vec![DictationEvent::Started { engine: "fake".into() }, DictationEvent::Level { level: 0.45 }, DictationEvent::Partial { text: "fix the".into() }]);
         speech.cancel();
@@ -855,7 +1275,7 @@ mod tests {
     fn a_cancelled_recording_ends_without_a_result() {
         let speech = Speech::new();
         let (events, seen) = recorded();
-        speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), events).unwrap();
+        speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Partial { .. }));
         speech.cancel();
         assert_eq!(until_stopped(&seen), vec![DictationEvent::Stopped]);
@@ -867,10 +1287,10 @@ mod tests {
     fn a_new_start_ends_the_recording_before_it() {
         let speech = Speech::new();
         let (first_events, first) = recorded();
-        speech.start(&fake("one"), &options(DictationMode::Transcribe), first_events).unwrap();
+        speech.start(&fake("one"), &options(DictationMode::Transcribe), &nowhere(), first_events).unwrap();
         wait_for(&first, |event| matches!(event, DictationEvent::Partial { .. }));
         let (second_events, second) = recorded();
-        speech.start(&fake("two"), &options(DictationMode::Transcribe), second_events).unwrap();
+        speech.start(&fake("two"), &options(DictationMode::Transcribe), &nowhere(), second_events).unwrap();
         assert_eq!(until_stopped(&first), vec![DictationEvent::Stopped]);
         wait_for(&second, |event| matches!(event, DictationEvent::Partial { .. }));
         speech.stop();
@@ -881,7 +1301,7 @@ mod tests {
     fn a_fake_audio_recording_is_a_wav_the_page_takes_once() {
         let speech = Speech::new();
         let (events, seen) = recorded();
-        speech.start(&fake("spoken words"), &options(DictationMode::Audio), events).unwrap();
+        speech.start(&fake("spoken words"), &options(DictationMode::Audio), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Started { .. }));
         speech.stop();
         let ended = until_stopped(&seen);
@@ -898,12 +1318,12 @@ mod tests {
     fn the_fake_reaches_the_errors_the_page_shows() {
         let speech = Speech::new();
         let (events, seen) = recorded();
-        speech.start(&fake(FAKE_SILENCE), &options(DictationMode::Transcribe), events).unwrap();
+        speech.start(&fake(FAKE_SILENCE), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Started { .. }));
         speech.stop();
         assert_eq!(until_stopped(&seen), vec![DictationEvent::Transcribing, DictationEvent::Error { code: "no-speech".into(), message: "Heard nothing.".into() }, DictationEvent::Stopped]);
         let (events, _seen) = recorded();
-        let failure = speech.start(&fake(FAKE_BLOCKED), &options(DictationMode::Transcribe), events).unwrap_err();
+        let failure = speech.start(&fake(FAKE_BLOCKED), &options(DictationMode::Transcribe), &nowhere(), events).unwrap_err();
         assert_eq!(failure.code, "microphone-blocked");
     }
 

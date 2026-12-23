@@ -44,6 +44,8 @@ struct Fake {
     parents: Mutex<HashMap<String, Vec<String>>>,
     told: Mutex<Vec<(String, String)>>,
     forged: Mutex<Vec<(String, Value)>>,
+    /// What it was asked to transcribe: the recording, the language and whether to translate.
+    heard: Mutex<Vec<(Vec<u8>, String, bool)>>,
 }
 
 impl App for Fake {
@@ -96,6 +98,15 @@ impl App for Fake {
     fn forge(&self, method: &str, params: Value) -> Result<Value, String> {
         self.forged.lock().unwrap().push((method.into(), params));
         Ok(json!({"done": true}))
+    }
+
+    fn voice(&self) -> Value {
+        json!({})
+    }
+
+    fn transcribe(&self, wav: &[u8], language: &str, translate: bool, _: bool) -> Value {
+        self.heard.lock().unwrap().push((wav.to_vec(), language.into(), translate));
+        json!({"text": "fix the parser"})
     }
 
     fn mode_of(&self, session: &str) -> String {
@@ -422,6 +433,39 @@ fn a_read_only_link_reads_and_starts_nothing() {
         assert!(error.contains("reads only"), "{route}: {error}");
     }
     assert!(b.app.limits.lock().unwrap().is_empty() && inbound_of(&b).started.is_empty(), "nothing was started");
+}
+
+#[test]
+fn a_link_that_may_work_there_has_a_recording_transcribed_there_and_a_reading_one_does_not() {
+    use base64::Engine as _;
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    let id = link(&a, &b, Access::Ask, Pr::Off);
+    assert_eq!(a.hosts.places(), [(id.clone(), "Studio".to_string(), None)]);
+    assert_eq!(a.hosts.call(&id, "voice", json!({})), Ok(json!({})));
+    let audio = base64::engine::general_purpose::STANDARD.encode(b"RIFFdata");
+    let text = a.hosts.call(&id, "transcribe", json!({"audio": audio, "language": "pl", "translate": true, "of_a_later_version": 1})).unwrap();
+    assert_eq!(text, json!({"text": "fix the parser"}));
+    assert_eq!(*b.app.heard.lock().unwrap(), [(b"RIFFdata".to_vec(), "pl".to_string(), true)]);
+    assert!(a.hosts.call(&id, "transcribe", json!({"audio": "not base64!"})).unwrap_err().contains("does not read"));
+
+    // Away: the error names the computer, and the recording went to its address once and to no other.
+    world.net.down.lock().unwrap().insert(B.to_string());
+    let before = world.net.heard.lock().unwrap().len();
+    let error = a.hosts.call(&id, "transcribe", json!({"audio": audio})).unwrap_err();
+    assert_eq!(error, format!("Studio did not answer at {B}."));
+    assert!(world.net.heard.lock().unwrap()[before..].iter().all(|(at, _, _)| at == B));
+    world.net.down.lock().unwrap().clear();
+
+    let c = world.computer("Desk", None);
+    let reading = link(&c, &b, Access::ReadOnly, Pr::Off);
+    assert!(c.hosts.places()[0].2.as_deref().unwrap().contains("reads only"));
+    for route in ["voice", "transcribe"] {
+        assert!(c.hosts.call(&reading, route, json!({"audio": audio})).unwrap_err().contains("reads only"), "{route}");
+    }
+    assert_eq!(b.app.heard.lock().unwrap().len(), 1, "only the first link's recording was heard");
+    c.hosts.enable(false).unwrap();
+    assert!(c.hosts.places().is_empty(), "off lists nowhere to send a voice");
 }
 
 #[test]

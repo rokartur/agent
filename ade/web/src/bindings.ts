@@ -874,7 +874,8 @@ export type DictationEvent =
 { kind: "audio"; name: string; seconds: number | null } | 
 /**
  *  `code` is one the page has a label for: `microphone-blocked`, `microphone-missing`, `microphone-failed`,
- *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`.
+ *  `unavailable`, `start-failed`, `no-speech`, `transcription-failed`, `interrupted`; `cloud-failed` and
+ *  `environment-failed` when the place the recording was for did not take it.
  */
 { kind: "error"; code: string; message: string } | 
 /**  Always the last event of a recording. */
@@ -901,6 +902,10 @@ export type DictationOptions_Deserialize = {
 	streaming?: boolean | null,
 	microphones?: string[] | null,
 	silence_filtering?: boolean | null,
+	/**  The words of the user's dictionaries, for a cloud provider that takes hints. */
+	words?: string[] | null,
+	/**  The OpenRouter model; None is `openai/whisper-large-v3-turbo`. */
+	cloud_model?: string | null,
 };
 
 export type DictationOptions_Serialize = {
@@ -916,6 +921,10 @@ export type DictationOptions_Serialize = {
 	streaming: boolean | null,
 	microphones: string[] | null,
 	silence_filtering: boolean | null,
+	/**  The words of the user's dictionaries, for a cloud provider that takes hints. */
+	words: string[] | null,
+	/**  The OpenRouter model; None is `openai/whisper-large-v3-turbo`. */
+	cloud_model: string | null,
 };
 
 export type DiffKind = "same" | "add" | "remove" | 
@@ -1038,6 +1047,11 @@ export type Effect = {
 	level: Level,
 	text: string,
 };
+
+/**  Where an engine hears the user. */
+export type EngineKind = "local" | 
+/**  A linked environment. */
+"environment" | "cloud";
 
 export type Entry = {
 	kind: EntryKind,
@@ -5548,6 +5562,7 @@ export type VoiceEngine = VoiceEngine_Serialize | VoiceEngine_Deserialize;
 
 export type VoiceEngine_Deserialize = {
 	id: string,
+	kind: EngineKind,
 	label: string,
 	available: boolean,
 	/**  It reports words while the user still speaks. */
@@ -5558,6 +5573,7 @@ export type VoiceEngine_Deserialize = {
 
 export type VoiceEngine_Serialize = {
 	id: string,
+	kind: EngineKind,
 	label: string,
 	available: boolean,
 	/**  It reports words while the user still speaks. */

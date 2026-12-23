@@ -21,7 +21,7 @@ fn available() -> bool {
     enabled(&std::env::var("T3CODE_FEATURE_FLAGS").or_else(|_| std::env::var("AGENT_FEATURE_FLAGS")).unwrap_or_default())
 }
 fn locked(store: &Store) -> bool {
-    ["secretProviders", "providers", "agents", "env", "textGenerators", "forge"].iter().any(|key| store.locked(&[key]))
+    ["secretProviders", "providers", "agents", "env", "textGenerators", "cloudSpeechCredentials", "forge"].iter().any(|key| store.locked(&[key]))
 }
 fn current(store: &Store) -> Mode {
     if !available() {
