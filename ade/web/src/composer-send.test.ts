@@ -171,6 +171,11 @@ describe("afterRefusal", () => {
   });
 
   test("a message that would overtake one that waits is queued behind it", () => {
+  test("a message sent while a command runs waits in the window for its end", () => {
+    const command = "A command is running, not a turn. Send the message when it ends.";
+    for (const action of ["steer", "queue"] as const) expect(afterRefusal(command, action)).toBe("window");
+  });
+
     expect(afterRefusal(waiting, "steer")).toBe("server");
     expect(afterRefusal(waiting, "follow_up")).toBe("server");
     expect(afterRefusal(waiting, "queue")).toBeNull();

@@ -122,14 +122,15 @@ export function followUp(input: { setting: FollowUp; alternate: boolean; served:
 
 /**
  * Where a message goes that the session's server refused before anything read it: the server's queue behind a message
- * that waits there, or the window's queue when the turn ended while the message was on its way. Null for every other
- * error: the message may have arrived, so it is never sent again by itself.
+ * that waits there, or the window's queue when the turn ended while the message was on its way or a command runs
+ * instead of one. Null for every other error: the message may have arrived, so it is never sent again by itself.
  */
 export function afterRefusal(
   reason: string,
   action: FollowUp | "follow_up" | "alternate_follow_up",
 ): FollowUpPlace | null {
   if (reason === "The turn already ended. Send the message as a new prompt.") return "window";
+  if (reason === "A command is running, not a turn. Send the message when it ends.") return "window";
   const steers = action === "steer" || action === "follow_up";
   return steers && reason === "A message is already waiting. Queue this one to keep them in order." ? "server" : null;
 }

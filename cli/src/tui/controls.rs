@@ -397,8 +397,12 @@ impl App {
     }
 
     fn mid_turn_message(&mut self, client: u64, method: &str, text: &str) -> Result<Value, String> {
-        if self.working.is_none() || !self.accepts_follow_ups {
+        if self.working.is_none() {
             return Err("The turn already ended. Send the message as a new prompt.".into());
+        }
+        // Agent's `afterRefusal` (ade/web/src/composer-send.ts) knows both texts.
+        if !self.accepts_follow_ups {
+            return Err("A command is running, not a turn. Send the message when it ends.".into());
         }
         check_message(text)?;
         if method == "queue" {
