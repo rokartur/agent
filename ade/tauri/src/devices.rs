@@ -131,6 +131,10 @@ impl Env {
     }
 
     fn control_dir(&self) -> Option<PathBuf> {
+        // Windows' ssh cannot share a connection: asked to, it fails.
+        if cfg!(windows) {
+            return None;
+        }
         let dir = self.root.join("ssh");
         std::fs::create_dir_all(&dir).ok()?;
         #[cfg(unix)]
