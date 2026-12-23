@@ -323,7 +323,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 Event::Ask { questions, reply, .. } => {
                     let message = questions.iter().map(|question| question.question.as_str()).collect::<Vec<_>>().join("\n");
                     let content = elicit(&replies.lock().unwrap(), session_id, &message, question_form(&questions));
-                    // No answers at all is how the TUI declines.
+                    // No answers at all declines, as in the TUI.
                     let _ = reply.send((content.map_or_else(Vec::new, |content| form_answers(&questions, &content)), Vec::new()));
                 }
                 event => {
@@ -694,21 +694,11 @@ fn elicit(replies: &Receiver<Value>, session_id: &str, message: &str, schema: Va
     (reply["result"]["action"] == "accept").then(|| reply["result"]["content"].clone())
 }
 
-/// AskUserQuestion as a form: per question a pick of its options and a field to type an answer, like the TUI's "Type something.".
+/// AskUserQuestion as a form: per question a pick of its options and a field to type an answer, like the TUI's "Type something else".
 pub(crate) fn question_form(questions: &[Question]) -> Value {
     let mut properties = serde_json::Map::new();
     for (index, question) in questions.iter().enumerate() {
-        let options: Vec<Value> = question
-            .options
-            .iter()
-            .map(|choice| {
-                let mut option = json!({"const": choice.label, "title": choice.label, "description": choice.description});
-                if let Some(preview) = &choice.preview {
-                    option["x-agent-preview"] = json!(preview);
-                }
-                option
-            })
-            .collect();
+        let options: Vec<Value> = question.options.iter().map(|choice| json!({"const": choice.label, "title": choice.label, "description": choice.description})).collect();
         let pick = if question.multi {
             json!({"type": "array", "title": question.header, "description": question.question, "items": {"anyOf": options}})
         } else {
@@ -938,7 +928,7 @@ impl Turn {
     /// The tool call a permission request is about, titled with the question: the started call, or a new card for an
     /// edit hook's command, which no tool call runs.
     pub(crate) fn permission_tool_call(&self, call: Option<&str>, request: &Request) -> Value {
-        let title = format!("{} {}", request.question, request.detail);
+        let title = format!("{} {}", request.question, request.brief());
         let Some(mut tool_call) = call.and_then(|id| self.started.get(id)).cloned() else {
             let id = format!("edit-hook-{}-{}", std::process::id(), crate::process::now_ms());
             return json!({"toolCallId": id, "title": title, "kind": "execute", "status": "pending"});
@@ -1148,11 +1138,12 @@ mod tests {
 
     #[test]
     fn form_answers_read_picks_typed_text_and_multi_select() {
+        let options = |labels: [&str; 2]| labels.map(|label| json!({"label": label, "description": ""}));
         let questions = ask::parse(&json!({"questions": [
-            {"question": "One?", "header": "One", "options": [{"label": "A"}, {"label": "B"}]},
-            {"question": "Many?", "header": "Many", "multiSelect": true, "options": [{"label": "X"}, {"label": "Y"}]},
-            {"question": "Own?", "header": "Own", "options": [{"label": "C"}, {"label": "D"}]},
-            {"question": "Skip?", "header": "Skip", "options": [{"label": "E"}, {"label": "F"}]},
+            {"question": "One?", "header": "One", "options": options(["A", "B"])},
+            {"question": "Many?", "header": "Many", "multiSelect": true, "options": options(["X", "Y"])},
+            {"question": "Own?", "header": "Own", "options": options(["C", "D"])},
+            {"question": "Skip?", "header": "Skip", "options": options(["E", "F"])},
         ]}))
         .unwrap();
         let form = question_form(&questions);

@@ -319,7 +319,7 @@ impl App {
             "caveman" => self.push(Item::Error(format!("Unknown caveman level {args}. Levels: {}", CAVEMAN_LEVELS.join(", ")))),
             "auto-review" if self.auto_denials.is_empty() => self.system("auto-review", "The auto-mode reviewer has denied no calls in this session."),
             "auto-review" if args.is_empty() => {
-                let denials: Vec<String> = self.auto_denials.iter().rev().enumerate().map(|(n, request)| format!("{}. {}: {}", n + 1, request.kind.label(), request.detail)).collect();
+                let denials: Vec<String> = self.auto_denials.iter().rev().enumerate().map(|(n, request)| format!("{}. {}: {}", n + 1, request.kind.label(), request.brief())).collect();
                 self.system("auto-review", format!("{}\nAllow one with /auto-review <n> (once) or /auto-review <n> session", denials.join("\n")));
             }
             "auto-review" => {

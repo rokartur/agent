@@ -923,6 +923,25 @@ fn an_editor_with_forms_answers_ask_user_question() {
 }
 
 #[test]
+fn a_declined_question_ends_the_turn() {
+    let home = Home::new("ask-declined");
+    let options = ["Red", "Blue"].map(|label| json!({"label": label, "description": ""}));
+    let api = fake_api(vec![
+        reply(&[tool_use("toolu_ask", "AskUserQuestion", json!({"questions": [{"question": "Which color?", "header": "Color", "options": options}]}))], "tool_use"),
+        reply(&[text("Then what?")], "end_turn"),
+    ]);
+    let mut editor = Editor::start_with(&home, &api, json!({"elicitation": {"form": {}}}), "sk-fake");
+    let session_id = editor.new_session(&home.project());
+
+    assert_eq!(editor.prompt(&session_id, "Pick a color.").unwrap()["stopReason"], "end_turn");
+    assert_eq!(api.requests.try_iter().count(), 1, "the model is not asked to go on");
+
+    editor.prompt(&session_id, "Blue, but later.").unwrap();
+    let next = api.requests.recv_timeout(WAIT).unwrap()["messages"].to_string();
+    assert!(next.contains("The user doesn't want to proceed with this tool use.") && next.contains("Blue, but later."), "{next}");
+}
+
+#[test]
 fn an_approved_plan_is_implemented_in_the_same_prompt() {
     let home = Home::new("plan");
     let api = fake_api(vec![

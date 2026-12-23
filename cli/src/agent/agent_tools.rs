@@ -634,7 +634,7 @@ impl Agent {
                 let question = format!("{verb} ({limit})? The agent will keep working toward this objective:\n{objective}");
                 let questions = ask::parse(&json!({"questions": [{
                     "header": "Goal", "question": question,
-                    "options": [{"label": "Cancel"}, {"label": "Set goal"}]
+                    "options": [{"label": "Cancel", "description": ""}, {"label": "Set goal", "description": ""}]
                 }]}))?;
                 let (reply, answers) = mpsc::channel();
                 let asked = Instant::now();
@@ -759,6 +759,10 @@ impl Agent {
         self.report_wait("answer a question", &input["questions"].to_string(), emit);
         let (answers, blocks) = answers.recv().unwrap_or_default();
         self.waited_on_user += asked.elapsed();
+        if answers.is_empty() {
+            self.abort.store(true, Ordering::Relaxed);
+            return Err(ask::REJECTED.into());
+        }
         self.result_blocks = image_blocks(blocks);
         Ok(ask::response(&questions, &answers))
     }

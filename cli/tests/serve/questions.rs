@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL6UAAAAABJRU5ErkJggg==";
 
 fn ask() -> FakeApi {
-    let choice = json!({"question":"Which fruit?", "header":"Fruit","options":[{"label":"Apple"},{"label":"Pear"}]});
-    let comments = json!({"question":"Any notes?", "header":"Notes","multiSelect":true,"options":[{"label":"Sweet"},{"label":"Round"}]});
+    let choice = json!({"question":"Which fruit?", "header":"Fruit","options":[{"label":"Apple","description":""},{"label":"Pear","description":""}]});
+    let comments = json!({"question":"Any notes?", "header":"Notes","multiSelect":true,"options":[{"label":"Sweet","description":""},{"label":"Round","description":""}]});
     fake_api(vec![reply(&[tool_use("toolu_fruit", "AskUserQuestion", json!({"questions":[choice, comments]}))], "tool_use"), reply(&[text("Thank you.")], "end_turn")])
 }
 
@@ -343,21 +343,17 @@ fn closing_the_client_or_answering_in_the_terminal_disposes_all_unsubmitted_file
     refused(&mut next, submit(&request, json!([{"question":1,"ticket":ticket["ticket"]}])));
     let current = accepted(&mut next, upload(&request, 4, "YWJjZA=="));
     let mut terminal = Window::terminal(&server.socket);
-    for index in 0..2 {
-        if index == 1 {
-            terminal.send(&json!({"input":{"type":"key","char":" ","kind":"press","mods":0,"state":0}}));
-        }
-        terminal.send(&json!({"input":{"type":"key","code":"Enter","kind":"press","mods":0,"state":0}}));
+    // Enter picks Apple and Sweet, the third Down reaches Next, and the review submits on Enter.
+    for code in ["Enter", "Enter", "Down", "Down", "Down", "Enter", "Enter"] {
+        terminal.send(&json!({"input":{"type":"key","code":code,"kind":"press","mods":0,"state":0}}));
     }
-    // The review step after the last question submits on Enter.
-    terminal.send(&json!({"input":{"type":"key","code":"Enter","kind":"press","mods":0,"state":0}}));
     let finished = next.until(|line| line["turn"] == "end");
     assert_eq!(finished.iter().filter(|line| line["resolved"] == request).count(), 1);
     refused(&mut next, submit(&request, json!([{"question":1,"ticket":current["ticket"]}])));
     assert!(files(&dir).is_empty());
     api.requests.recv_timeout(WAIT).unwrap();
     let sent = api.requests.recv_timeout(WAIT).unwrap()["messages"].to_string();
-    assert!(sent.contains("Apple") && !sent.contains("orchard.txt"), "{sent}");
+    assert!(sent.contains("Apple") && sent.contains("Sweet\\\". You can now continue") && !sent.contains("orchard.txt"), "{sent}");
 }
 
 #[test]

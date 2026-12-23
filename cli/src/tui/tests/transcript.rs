@@ -121,12 +121,15 @@ fn a_scripts_calls_show_under_its_code_row_between_its_code_and_its_result() {
 }
 
 #[test]
-fn answered_question_shows_its_answer_under_a_hook() {
-    let input = json!({"questions": [{"question": "Which db?", "header": "DB", "options": []}]});
-    let result = ("User has answered your questions: \"Which db?\"=\"sqlite\". You can now continue.".to_string(), false);
-    let lines = render_tool("AskUserQuestion", &input, Some(&result), 40, false, Path::new("/repo"));
-    let rows: Vec<String> = lines.iter().map(text).collect();
-    assert_eq!(rows, [format!("{CIRCLE} AskUserQuestion Which db?"), "  ⎿ sqlite".into()]);
+fn a_question_call_shows_the_answers_or_what_was_declined() {
+    let options = json!([{"label": "pg"}, {"label": "sqlite"}]);
+    let input = json!({"questions": [{"question": "Which db?", "header": "DB", "options": options}, {"question": "Where?", "header": "Place", "options": options}]});
+    assert!(render_tool("AskUserQuestion", &input, None, 60, false, Path::new("/repo")).is_empty(), "the panel shows an open question");
+    let rows = |output: &str, is_error| render_tool("AskUserQuestion", &input, Some(&(output.to_string(), is_error)), 60, false, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
+    let answered = "Your questions have been answered: \"Which db?\"=\"sqlite\", \"Where?\"=\"pg\". You can now continue with these answers in mind.";
+    assert_eq!(rows(answered, false), [format!("{CIRCLE} Answered the agent's questions:"), "  ⎿  · Which db? → sqlite".into(), "     · Where? → pg".into()]);
+    let declined = [format!("{CIRCLE} Declined to answer the agent's questions:"), "  ⎿  · Which db? (pg / sqlite)".into(), "     · Where? (pg / sqlite)".into()];
+    assert_eq!(rows(crate::tools::ask::REJECTED, true), declined);
 }
 
 #[test]

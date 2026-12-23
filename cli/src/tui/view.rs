@@ -1,5 +1,6 @@
 use super::*;
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// A long pasted steering or queued message would push the editor off screen; Alt+Up shows it whole.
 const PENDING_LINES: usize = 3;
@@ -8,6 +9,8 @@ const PASTE_PREVIEW_LINES: usize = 6;
 /// Where the last frame put each part of the screen, so mouse and keys hit what is drawn.
 #[derive(Default)]
 pub(super) struct Layout {
+    /// Set while the open dialog is taller than the screen.
+    pub panel_scroll: Option<PanelScroll>,
     pub width: usize,
     /// Transcript wrap width: `width` less the gap and scrollbar columns.
     pub content_width: usize,
@@ -29,7 +32,39 @@ pub(super) struct Layout {
     pub jump_row: usize,
 }
 
+/// A dialog that waits for the user. When it does not fit, only its `body` rows scroll; a blank row follows them.
+#[derive(Default)]
+pub(super) struct Dialog {
+    pub lines: Vec<Line>,
+    pub body: Range<usize>,
+    /// The focused option's rows, inside `body`; empty when the options stay put below it.
+    pub focus: Range<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PanelScroll {
+    pub offset: usize,
+    pub max: usize,
+    /// Body rows on screen.
+    pub page: usize,
+    pub focus_hidden: bool,
+}
+
+impl PanelScroll {
+    /// `asked` is where the user scrolled to; without it the view moves just enough to show `focus`.
+    fn new(total: usize, page: usize, focus: Range<usize>, asked: Option<usize>, last: usize) -> PanelScroll {
+        let max = total - page;
+        let follow = if focus.is_empty() { last } else { last.max(focus.end.saturating_sub(page)).min(focus.start) };
+        let offset = asked.unwrap_or(follow).min(max);
+        PanelScroll { offset, max, page, focus_hidden: !focus.is_empty() && !(offset..offset + page).contains(&focus.start) }
+    }
+}
+
 impl Layout {
+    pub fn on_scrolling_panel(&self, row: usize) -> bool {
+        self.panel_scroll.is_some() && self.panel_line(row).is_some()
+    }
+
     pub fn on_input(&self, row: usize) -> bool {
         (self.input_top..self.input_top + self.input_rows).contains(&row)
     }
@@ -129,18 +164,23 @@ impl App {
         }
         // Agents moves focus among the background rows below the composer. Every other
         // panel owns the bottom of the screen and supplies its own cursor, if any.
-        let show_composer = matches!(self.panel, None | Some(Panel::Agents { .. }));
+        let show_composer = matches!(self.panel, None | Some(Panel::Agents { .. })) || self.writing_past_question();
         let mut panel_cursor = None;
-        let mut panel_view = (0, Vec::new());
+        let mut panel_top = 0;
+        let mut dialog = Dialog::default();
         match &self.panel {
             Some(panel) => {
                 if matches!(panel, Panel::Settings { .. } | Panel::SettingChoices { .. } | Panel::SettingsInfo(_)) {
                     bottom.clear();
                 }
-                let mut lines = self.render_panel(panel, width, height);
-                panel_cursor = take_cursor(&mut lines).map(|(x, y)| (x, bottom.len() + y));
-                panel_view = (bottom.len(), lines.clone());
-                bottom.extend(lines);
+                dialog = self.dialog(panel, width, height);
+                let at = take_cursor(&mut dialog.lines);
+                if let Some((_, y)) = at.filter(|(_, y)| dialog.body.contains(y)) {
+                    dialog.focus = y..y + 1;
+                }
+                panel_top = bottom.len();
+                panel_cursor = at.map(|(x, y)| (x, panel_top + y));
+                bottom.extend(dialog.lines.iter().cloned());
             }
             None => {
                 let menu = self.menu(width);
@@ -155,7 +195,11 @@ impl App {
         let output = self.prompt_usage.output + self.streamed_chars as u64 / 4;
         self.shown_output = if self.reduced_motion() { output } else { count_toward(self.shown_output, output) };
         // "turn" draws this status in the transcript, as the row the turn folds to.
-        let live = if !show_composer || self.settings.group_tools == "turn" { None } else { self.live_status(working_label(self.entries.last().map(|e| &e.item))) };
+        let live = if !show_composer || matches!(self.panel, Some(Panel::Ask(_))) || self.settings.group_tools == "turn" {
+            None
+        } else {
+            self.live_status(working_label(self.entries.last().map(|e| &e.item)))
+        };
         if let Some((mut status, stats)) = live {
             if bottom.last().is_some_and(|line| !line.is_empty()) {
                 bottom.push(Vec::new());
@@ -173,8 +217,8 @@ impl App {
         if show_composer && let Some((_, paste)) = self.editor.paste_at_cursor() {
             bottom.extend(paste_preview(paste, width, height));
         }
-        let box_top = bottom.len();
-        let (input_rows, editor_first, below, cursor) = if show_composer {
+        let mut box_top = bottom.len();
+        let (input_rows, editor_first, below, mut cursor) = if show_composer {
             let (mut editor_rows, (cursor_x, cursor_row)) = self.editor.render(width);
             if self.editor.is_empty() && self.editor.ghost().is_none() {
                 editor_rows[0].push(span("Ask, /command, @file", DIM));
@@ -216,6 +260,38 @@ impl App {
             (0, self.layout.editor_first, 0, panel_cursor)
         };
 
+        let mut panel_scroll = None;
+        if bottom.len() > height && !dialog.body.is_empty() {
+            // Queued messages and todos make room before the dialog has to scroll.
+            bottom.drain(..panel_top);
+            box_top -= panel_top;
+            cursor = cursor.map(|(x, y)| (x, y - panel_top));
+            panel_top = 0;
+            let body = dialog.body.clone();
+            // shortcut: under 3 body rows the options below are cut off instead, scroll the whole dialog if such small terminals matter.
+            let page = body.len().saturating_sub(bottom.len().saturating_sub(height)).max(body.len().min(3));
+            if page < body.len() {
+                let focus = dialog.focus.start.saturating_sub(body.start)..dialog.focus.end.saturating_sub(body.start);
+                let last = self.layout.panel_scroll.map_or(0, |scroll| scroll.offset);
+                let scroll = PanelScroll::new(body.len(), page, focus, self.panel_scroll, last);
+                let hidden = scroll.max;
+                bottom[body.end] = truncate(&vec![span(scroll_note(scroll), MUTED)], width);
+                bottom.drain(body.start + scroll.offset + page..body.end);
+                bottom.drain(body.start..body.start + scroll.offset);
+                for (row, glyph) in bottom[body.start..].iter_mut().zip(scrollbar(body.len(), page, hidden - scroll.offset)) {
+                    let pad = width.saturating_sub(line_width(row) + 1);
+                    row.push(span(format!("{}{glyph}", " ".repeat(pad)), DIM));
+                }
+                cursor = match cursor {
+                    Some((x, y)) if y >= body.end => Some((x, y - hidden)),
+                    Some((x, y)) if y >= body.start => (scroll.offset..scroll.offset + page).contains(&(y - body.start)).then(|| (x, y - scroll.offset)),
+                    above => above,
+                };
+                box_top -= hidden;
+                dialog.lines = bottom[..dialog.lines.len() - hidden].to_vec();
+                panel_scroll = Some(scroll);
+            }
+        }
         let room = height.saturating_sub(bottom.len());
         // The last two columns are kept for a gap and the scrollbar, so text does not rewrap when it appears.
         let content_width = width.saturating_sub(2);
@@ -286,7 +362,6 @@ impl App {
             let pad = content_width.saturating_sub(line_width(&rows[row]));
             rows[row].push(span(format!("{} {glyph}", " ".repeat(pad)), DIM));
         }
-        let (panel_top, panel_lines) = panel_view;
         // Everything above an open dialog fades, so the eye lands on the dialog.
         let dims = !show_composer && self.settings.dim_behind_dialogs;
         if dims {
@@ -303,7 +378,8 @@ impl App {
             input_below: below,
             editor_first,
             panel_top: rows.len() + panel_top,
-            panel_lines,
+            panel_lines: dialog.lines,
+            panel_scroll,
             jump_row,
         };
         let cursor = cursor.map(|(x, y)| (x as u16, (rows.len() + y).min(height.saturating_sub(1)) as u16));
@@ -878,14 +954,22 @@ pub(super) fn duration(d: Duration) -> String {
 }
 
 /// Claude Code's "Permission needed" dialog: top rule, question, command/detail, numbered options with `→`.
-pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<&Editor>, width: usize) -> Vec<Line> {
+pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<&Editor>, width: usize) -> Dialog {
     let title = vec![span("  ", PLAIN), span(request.kind.label(), PERMISSION.bold())];
     let always = request.kind.always();
     let mut lines = vec![vec![span("─".repeat(width), PERMISSION)], spread(title, vec![span("Permission needed  ", MUTED)], width), Vec::new()];
     lines.extend(wrap(&[span(request.question, BRIGHT.bold())], width, &vec![span("  ", PLAIN)]));
     lines.push(Vec::new());
+    let body = lines.len();
+    // The last two columns are kept for a gap and the scrollbar.
+    let detail_width = width.saturating_sub(2);
+    let fields = tool_fields(request);
+    for row in fields.iter().flatten() {
+        lines.extend(wrap(row, detail_width, &vec![span("    ", PLAIN)]));
+    }
+    let detail = if fields.is_some() { "" } else { request.detail.as_str() };
     let prefix = if request.kind == Kind::Command { crate::process::Shell::active().prompt() } else { "" };
-    for (index, line) in request.detail.lines().enumerate() {
+    for (index, line) in detail.lines().enumerate() {
         let lead = if index == 0 { prefix } else { "  " };
         let style = if request.kind == Kind::Edit && index > 0 {
             if line.starts_with('+') {
@@ -900,8 +984,9 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
         } else {
             BRIGHT
         };
-        lines.extend(wrap(&[span(format!("{lead}{line}"), style)], width, &vec![span("  ", PLAIN)]));
+        lines.extend(wrap(&[span(format!("{lead}{line}"), style)], detail_width, &vec![span("  ", PLAIN)]));
     }
+    let body = body..lines.len();
     lines.push(Vec::new());
     for (index, option) in ["Yes", always, "No", "No, and tell the agent what to do instead"].iter().enumerate() {
         let (marker, style) = if index == selected { ("→ ", BRIGHT.bold()) } else { ("  ", PLAIN) };
@@ -916,7 +1001,61 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
     lines.push(Vec::new());
     let hints = if note.is_some() { "enter to send · esc to go back" } else { "↑/↓ to navigate · enter to confirm · tab to add note · 1-4 to pick · esc to deny" };
     lines.extend(list::hints(hints, width));
-    lines
+    Dialog { lines, body, focus: 0..0 }
+}
+
+fn scroll_note(scroll: PanelScroll) -> String {
+    let mut parts = Vec::new();
+    if scroll.offset > 0 {
+        parts.push(format!("↑ {}", scroll.offset));
+    }
+    if scroll.offset < scroll.max {
+        parts.push(format!("↓ {}", scroll.max - scroll.offset));
+    }
+    format!("  {} more rows · pgup/pgdn or wheel to scroll", parts.join(" · "))
+}
+
+/// A `tool {json}` detail as a row per field. None for a detail that is not one: a Bash command must show exactly as it runs.
+fn tool_fields(request: &Request) -> Option<Vec<Line>> {
+    if !["subagent:", "mcp:", "plugin:", "delegate:", "session:", "worktree:"].iter().any(|kind| request.grant.starts_with(kind)) {
+        return None;
+    }
+    let (tool, input) = request.detail.split_at(request.detail.find('{')?);
+    let input: Value = serde_json::from_str(input).ok()?;
+    let mut rows = Vec::new();
+    if !tool.is_empty() {
+        rows.push(vec![span(tool.trim_end(), BRIGHT.bold())]);
+    }
+    push_fields(&mut rows, &input, 0);
+    Some(rows)
+}
+
+/// Only names are colored, so a text with `url: x` in it does not pass for a field.
+fn push_fields(rows: &mut Vec<Line>, value: &Value, depth: usize) {
+    let fields: Vec<(String, &Value)> = match value {
+        Value::Object(fields) => fields.iter().map(|(name, value)| (format!("{name}:"), value)).collect(),
+        Value::Array(items) => items.iter().map(|value| ("-".to_string(), value)).collect(),
+        _ => return,
+    };
+    for (name, value) in fields {
+        let mut row = vec![span("  ".repeat(depth), PLAIN), span(name, SYSTEM)];
+        let text = match value {
+            Value::Object(_) | Value::Array(_) => {
+                rows.push(row);
+                push_fields(rows, value, depth + 1);
+                continue;
+            }
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        if text.lines().count() < 2 {
+            row.push(span(format!(" {text}"), BRIGHT));
+            rows.push(row);
+            continue;
+        }
+        rows.push(row);
+        rows.extend(text.lines().map(|line| vec![span("  ".repeat(depth + 1), PLAIN), span(line, BRIGHT)]));
+    }
 }
 
 /// `<TITLE>_PLAN.md` from the plan's first `# ` heading: letters and digits upper-cased, runs of anything else become one `_`.

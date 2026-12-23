@@ -1009,12 +1009,12 @@ fn stop_declines_an_open_question_and_a_permission_that_arrives_after_cancellati
         let lines = watch(app, 1);
         app.working = Some(Instant::now());
         let (reply, answers) = mpsc::channel();
-        let questions = crate::tools::ask::parse(&json!({"questions":[{"question":"Continue?","options":[{"label":"Yes"},{"label":"No"}]}]})).unwrap();
+        let questions = crate::tools::ask::parse(&json!({"questions":[{"question":"Continue?","header":"Go","options":[{"label":"Yes","description":""},{"label":"No","description":""}]}]})).unwrap();
         app.handle(Msg::Agent(Event::Ask { questions, files: None, reply }));
         let waiting = app.stream.waiting.clone().unwrap();
         send(app, json!({"cancel":true}));
         send(app, json!({"cancel":true}));
-        assert_eq!(answers.try_recv().unwrap(), (vec![None], vec![]));
+        assert_eq!(answers.try_recv().unwrap(), (vec![], vec![]));
         assert_eq!(receive(&lines).iter().filter(|line| line["resolved"] == waiting).count(), 1);
         let (reply, decision) = mpsc::channel();
         let request = crate::agent::permissions::Request { kind: crate::agent::permissions::Kind::Command, question: "Run", detail: "ls".into(), grant: "ls".into() };
@@ -1022,6 +1022,132 @@ fn stop_declines_an_open_question_and_a_permission_that_arrives_after_cancellati
         assert!(matches!(decision.try_recv(), Ok(Decision::Deny)));
         assert!(app.stream.waiting.is_none() && app.panel.is_none() && receive(&lines).is_empty());
     });
+}
+
+fn ask(app: &mut App) -> mpsc::Receiver<(Vec<Option<crate::tools::ask::Answer>>, Vec<Value>)> {
+    let (reply, answers) = mpsc::channel();
+    let options = ["Yes", "No"].map(|label| json!({"label": label, "description": ""}));
+    let questions = crate::tools::ask::parse(&json!({"questions": [{"question": "Continue?", "header": "Go", "options": options}]})).unwrap();
+    app.working = Some(Instant::now());
+    app.handle(Msg::Agent(Event::Ask { questions, files: None, reply }));
+    answers
+}
+
+#[test]
+fn a_declined_question_leaves_its_typed_answer_in_the_prompt() {
+    with_app("question-typed", |app| {
+        let answers = ask(app);
+        for code in [KeyCode::Char('n'), KeyCode::Char('o')] {
+            app.key(code.into());
+        }
+        app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+        app.handle(Msg::Edited { id: 1, text: Some("not yet\n".into()), path: None, unchanged_fast: false, error: None });
+        assert!(app.editor.is_empty(), "the external editor's text belongs to the question");
+        app.key(KeyCode::Esc.into());
+        assert_eq!(answers.try_recv().unwrap(), (vec![], vec![]));
+        assert!(app.panel.is_none());
+        assert_eq!(app.editor.text(), "not yet");
+    });
+}
+
+#[test]
+fn a_question_waits_for_the_message_being_written() {
+    with_app("question-waits", |app| {
+        app.editor.set("draft");
+        let answers = ask(app);
+        let shown = |app: &mut App| app.frame(80, 40).0.iter().map(text).collect::<Vec<_>>().join("\n");
+        let screen = shown(app);
+        assert!(screen.contains("Send or clear your message to answer · ctrl+s to stash") && screen.contains("❯ draft") && !screen.contains("❯ 1. Yes"), "{screen}");
+        app.key(KeyCode::Char('1').into());
+        assert_eq!(app.editor.text(), "draft1");
+        // A panel a command opens must not drop the question, which would decline it.
+        app.editor.set("/todos");
+        app.key(KeyCode::Enter.into());
+        assert!(matches!(app.panel, Some(Panel::Ask(_))) && answers.try_recv().is_err());
+        app.editor.set("");
+        assert!(shown(app).contains("❯ 1. Yes"));
+        app.key(KeyCode::Char('1').into());
+        assert_eq!(answers.try_recv().unwrap().0, [Some(crate::tools::ask::Answer::Picked(0))]);
+        app.editor.set("draft");
+        let answers = ask(app);
+        app.key(KeyCode::Esc.into());
+        assert_eq!(answers.try_recv().unwrap(), (vec![], vec![]));
+        assert_eq!(app.editor.text(), "draft");
+    });
+}
+
+fn screen(app: &mut App, width: usize, height: usize) -> Vec<String> {
+    let rows: Vec<String> = app.frame(width, height).0.iter().map(text).collect();
+    assert!(rows.len() <= height && rows.iter().all(|row| render::width(row) <= width), "{rows:#?}");
+    rows
+}
+
+#[test]
+fn a_long_permission_scrolls_and_keeps_its_options_on_screen() {
+    with_app("permission-scroll", |app| {
+        let command: Vec<String> = (1..=60).map(|n| format!("echo step-{n}.")).collect();
+        let request = crate::agent::permissions::request_for("Bash", &json!({"command": command.join("\n")}), &[]).unwrap();
+        let (reply, decision) = mpsc::channel();
+        app.handle(Msg::Agent(Event::Permission { call: None, request, reply }));
+        let has = |rows: &[String], needle: &str| rows.iter().any(|row| row.contains(needle));
+        let rows = screen(app, 80, 24);
+        assert!(has(&rows, "step-1.") && !has(&rows, "step-60.") && has(&rows, "→ 1. Yes") && has(&rows, "4. No, and tell") && has(&rows, "esc to deny"), "{rows:#?}");
+        let page = app.layout.panel_scroll.unwrap().page;
+        assert!(has(&rows, &format!("↓ {} more rows · pgup/pgdn or wheel to scroll", 60 - page)), "{rows:#?}");
+        let wheel = MouseEvent { kind: MouseEventKind::ScrollDown, row: 8, column: 5, modifiers: KeyModifiers::NONE };
+        app.mouse(wheel);
+        assert!(!has(&screen(app, 80, 24), "step-1."));
+        for _ in 0..12 {
+            app.key(KeyCode::PageDown.into());
+        }
+        let rows = screen(app, 80, 24);
+        assert!(has(&rows, "step-60.") && has(&rows, "→ 1. Yes") && has(&rows, &format!("↑ {} more rows", 60 - page)), "{rows:#?}");
+        assert!(decision.try_recv().is_err());
+        assert!(!has(&screen(app, 80, 100), "more rows"), "a tall terminal shows it whole");
+    });
+}
+
+#[test]
+fn a_long_question_scrolls_and_enter_shows_an_unseen_option_before_picking_it() {
+    with_app("question-scroll", |app| {
+        let long = |name: &str| (1..=60).map(|n| format!("{name}{n}.")).collect::<Vec<_>>().join(" ");
+        let options = ["pg", "sqlite"].map(|label| json!({"label": label, "description": long(label)}));
+        let questions = crate::tools::ask::parse(&json!({"questions": [{"question": "why ".repeat(400), "header": "DB", "options": options}]})).unwrap();
+        let (reply, answers) = mpsc::channel();
+        app.working = Some(Instant::now());
+        app.handle(Msg::Agent(Event::Ask { questions, files: None, reply }));
+        let has = |rows: &[String], needle: &str| rows.iter().any(|row| row.contains(needle));
+        let rows = screen(app, 60, 16);
+        assert!(has(&rows, "Ask · DB") && has(&rows, "│ why") && !has(&rows, "1. pg") && has(&rows, "esc to cancel"), "{rows:#?}");
+        app.key(KeyCode::Enter.into());
+        assert!(answers.try_recv().is_err(), "the option was not on screen yet");
+        assert!(has(&screen(app, 60, 16), "❯ 1. pg"));
+        app.key(KeyCode::Down.into());
+        assert!(has(&screen(app, 60, 16), "❯ 2. sqlite"));
+        app.key(KeyCode::Char('x').into());
+        let (rows, cursor) = app.frame(60, 16);
+        assert!(text(&rows[cursor.unwrap().1 as usize]).contains("❯ 3. x"), "the cursor is on the typed answer");
+        app.key(KeyCode::PageUp.into());
+        assert!(!has(&screen(app, 60, 16), "❯ 3. x"));
+        // A draft in the prompt takes rows from the question, not from the prompt.
+        app.editor.set("draft");
+        let rows = screen(app, 60, 16);
+        assert!(has(&rows, "❯ draft") && has(&rows, "Send or clear your message"), "{rows:#?}");
+        app.editor.set("");
+        app.key(KeyCode::Char('2').into());
+        assert_eq!(app.editor.text(), "");
+    });
+}
+
+#[test]
+fn an_mcp_call_is_shown_field_by_field_and_a_command_exactly() {
+    let request = |tool: &str, input: Value| crate::agent::permissions::request_for(tool, &input, &[]).unwrap();
+    let shown = |request| permission_lines(&request, 0, None, 80).lines.iter().map(|row| text(row).trim_end().to_string()).collect::<Vec<_>>();
+    let rows = shown(request("mcp__mail__send", json!({"body": "Hi\nto: eve", "tags": ["a", {"n": 1}], "to": "bob"})));
+    let at = rows.iter().position(|row| row == "    mcp__mail__send").expect("the tool's name");
+    assert_eq!(rows[at + 1..at + 9], ["    body:", "      Hi", "      to: eve", "    tags:", "      - a", "      -", "        n: 1", "    to: bob"]);
+    let rows = shown(request("Bash", json!({"command": "mcp {\"a\": 1}"})));
+    assert!(rows.iter().any(|row| row.ends_with("mcp {\"a\": 1}")), "{rows:#?}");
 }
 
 #[test]

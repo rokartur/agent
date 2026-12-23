@@ -1,5 +1,5 @@
-/// Every variable `sequence`, `progress`, `palette::palette`, `Client::draw` and `Client::reduced_motion` read: a client sends them, since the session server's own came from whichever terminal started it.
-pub const TERMINAL_VARS: [&str; 25] = [
+/// Every variable `sequence`, `progress`, `palette::palette`, `Client::draw`, `Client::reduced_motion` and `App::editor_name` read: a client sends them, since the session server's own came from whichever terminal started it.
+pub const TERMINAL_VARS: [&str; 27] = [
     "KITTY_WINDOW_ID",
     "TERM",
     "GHOSTTY_RESOURCES_DIR",
@@ -24,6 +24,8 @@ pub const TERMINAL_VARS: [&str; 25] = [
     "AGENT_REDUCE_MOTION",
     "AGENT_IMAGE_THUMBNAILS",
     "STY",
+    "VISUAL",
+    "EDITOR",
     super::hidden::ENV,
 ];
 

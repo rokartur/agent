@@ -234,7 +234,7 @@ impl App {
 
     pub(super) fn report_to_rex(&mut self) {
         let status = match &self.panel {
-            Some(Panel::Permission { request, .. }) => notify::Status { state: "blocked", kind: Some("permission"), msg: format!("{} {}", request.question, request.detail) },
+            Some(Panel::Permission { request, .. }) => notify::Status { state: "blocked", kind: Some("permission"), msg: format!("{} {}", request.question, request.brief()) },
             Some(Panel::Ask(ask)) => notify::Status { state: "blocked", kind: Some("question"), msg: ask.first_question().to_string() },
             _ if self.working.is_some() => notify::Status { state: "working", kind: None, msg: String::new() },
             _ => self.outcome.clone(),

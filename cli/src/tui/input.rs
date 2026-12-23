@@ -27,6 +27,11 @@ impl App {
             }
         }
         let wheel = matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown);
+        if wheel && self.layout.on_scrolling_panel(row) {
+            let step = self.settings.scroll_lines as isize;
+            self.scroll_panel(if mouse.kind == MouseEventKind::ScrollUp { -step } else { step });
+            return;
+        }
         if wheel && self.layout.on_input(row) {
             let step = self.settings.scroll_lines as isize;
             self.editor.scroll(self.layout.width, if mouse.kind == MouseEventKind::ScrollUp { -step } else { step });
@@ -184,7 +189,10 @@ impl App {
         match self.panel.as_mut() {
             Some(Panel::Memory(memory)) => memory.paste(text),
             Some(Panel::Login(login)) => login.paste(text),
-            Some(Panel::Ask(ask)) => ask.paste(&line),
+            Some(Panel::Ask(ask)) if self.editor.is_empty() => {
+                self.panel_scroll = None;
+                ask.paste(text);
+            }
             Some(Panel::Permissions(PermissionsPanel { adding: Some(input), .. })) => input.insert(line.trim()),
             Some(Panel::Permission { note, .. }) => note.get_or_insert_with(|| Editor::document("")).insert(text),
             Some(
@@ -212,9 +220,9 @@ impl App {
                 query.insert(line.trim());
                 *index = 0;
             }
-            Some(_) => {}
-            None if text.is_empty() => self.paste_silently(),
-            None => match crate::image::pasted_video(text) {
+            Some(panel) if !matches!(panel, Panel::Ask(_)) => {}
+            _ if text.is_empty() => self.paste_silently(),
+            _ => match crate::image::pasted_video(text) {
                 Some(path) => {
                     let path = path.display().to_string();
                     self.video_frames.entry(path.clone()).or_insert_with(|| thumbnails::video_frame(Path::new(&path)));
@@ -227,6 +235,10 @@ impl App {
 
     pub(super) fn key(&mut self, key: KeyEvent) {
         self.user_active_for_suggestion = true;
+        if self.writing_past_question() {
+            self.key_past_question(key);
+            return;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -339,6 +351,50 @@ impl App {
             return;
         }
         self.edit(key, ctrl, alt, shift);
+    }
+
+    /// A question that arrives while the prompt holds a message waits until that message is sent, cleared or stashed.
+    pub(super) fn writing_past_question(&self) -> bool {
+        matches!(self.panel, Some(Panel::Ask(_))) && !self.editor.is_empty()
+    }
+
+    fn key_past_question(&mut self, key: KeyEvent) {
+        let question = self.panel.take();
+        self.key(key);
+        if self.abort.load(Ordering::Relaxed) {
+            if let Some(Panel::Ask(mut ask)) = question {
+                ask.decline();
+            }
+            return;
+        }
+        if let Some(Panel::Login(login)) = &self.panel {
+            login.cancel();
+        }
+        if self.panel.is_some() {
+            self.hint = Some((ANSWER_FIRST.into(), Instant::now()));
+        }
+        self.panel = question;
+    }
+
+    /// What was typed into a declined question goes to the prompt. The question had the keys, so the prompt was empty.
+    pub(super) fn keep_typed(&mut self, typed: &str, images: Vec<Value>) {
+        if !typed.is_empty() {
+            self.editor.insert(typed);
+            self.images = images;
+        }
+    }
+
+    /// The external editor of the terminal that types, as its user knows it.
+    pub(super) fn editor_name(&self) -> String {
+        let client = self.clients.iter().find(|client| Some(client.id) == self.typing_client).or(self.clients.last());
+        let command = client.and_then(|client| ["VISUAL", "EDITOR"].iter().find_map(|name| client.env(name).filter(|value| !value.trim().is_empty())));
+        let Some(command) = command else { return "$EDITOR".into() };
+        let program = command.split_whitespace().next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default();
+        match program {
+            "vi" | "vim" => "Vim".into(),
+            "code" => "VS Code".into(),
+            program => program.chars().take(1).flat_map(char::to_uppercase).chain(program.chars().skip(1)).collect(),
+        }
     }
 
     pub(super) fn edit(&mut self, key: KeyEvent, ctrl: bool, alt: bool, shift: bool) {
@@ -787,7 +843,10 @@ impl App {
     pub(super) fn attach(&mut self, image: Result<Value, String>) {
         let image = image.map(|block| self.with_file(block));
         match (image, self.panel.as_mut()) {
-            (Ok(block), Some(Panel::Ask(ask))) => ask.attach(block),
+            (Ok(block), Some(Panel::Ask(ask))) if self.editor.is_empty() => {
+                self.panel_scroll = None;
+                ask.attach(block);
+            }
             (Ok(block), _) => {
                 self.images.push(block);
                 self.editor.insert(&format!("[Image #{}] ", self.images.len()));

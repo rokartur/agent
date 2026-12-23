@@ -131,6 +131,7 @@ const HINT_LIFETIME: Duration = Duration::from_millis(1500);
 const GIT_REFRESH: Duration = Duration::from_secs(3);
 const RUN_VIEW_REFRESH: Duration = Duration::from_millis(250);
 const EDGE_SCROLL: Duration = Duration::from_millis(40);
+const ANSWER_FIRST: &str = "Answer the question first.";
 const PERMISSION_SETTLE: Duration = Duration::from_millis(400);
 const AUTO_DENIALS: usize = 5;
 
@@ -701,6 +702,10 @@ struct App {
     kitty_placements: Vec<thumbnails::KittyPlacement>,
     /// Draft stashed with Ctrl+S, restored on next Ctrl+S or after sending a prompt.
     stashed_draft: Option<StashedDraft>,
+    /// The external editor holds a question's typed answer, not the prompt.
+    editing_answer: bool,
+    /// First body row the user scrolled the open dialog to; None follows the focused option.
+    panel_scroll: Option<usize>,
     /// Keyboard transcript navigation / selection mode (`#563`).
     transcript_nav: TranscriptNav,
     /// `/raw` mode: disables mouse capture so the terminal's native selection works.
@@ -1165,6 +1170,8 @@ impl App {
             video_frames: HashMap::new(),
             kitty_placements: Vec::new(),
             stashed_draft: None,
+            editing_answer: false,
+            panel_scroll: None,
             transcript_nav: TranscriptNav::default(),
             raw_mode: false,
             user_active_for_suggestion: false,
