@@ -124,7 +124,10 @@ async function delegated(
   const { model } = shared;
   const source = await openSource(shared);
   const { page } = source;
-  model.scriptChild(TASK, { text: "Twelve pears." }, ...then);
+  // A report that comes while the parent still works joins that turn, and there is no "Twelve, noted.".
+  let finish!: () => void;
+  const wait = new Promise<void>((ready) => (finish = ready));
+  model.scriptChild(TASK, { text: "Twelve pears.", wait }, ...then);
   model.replies.push(
     {
       tool: {
@@ -138,6 +141,11 @@ async function delegated(
   );
   await submit(page, "Count the pears on the other computer for me.");
   await chat(page).getByRole("button", { name: "Allow once", exact: true }).click();
+  await expect(replies(page).last()).toContainText("Delegated the count.", { timeout: 30_000 });
+  // The scripted model says so after a delegation that failed as well.
+  const asked = model.requests.map(({ messages }) => JSON.stringify(messages.at(-1)));
+  expect(asked.find((message) => message.includes('"tool_use_id":"delegate"'))).toContain("Started session");
+  finish();
   // Its answer comes back to the parent over that computer's own connection.
   await expect(replies(page).last()).toContainText("Twelve, noted.", { timeout: 30_000 });
   expect(other.running()).toHaveLength(1);
