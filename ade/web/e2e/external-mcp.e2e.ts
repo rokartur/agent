@@ -1673,7 +1673,7 @@ test("CFG-18: an outside agent publishes a theme, sets it and undoes it; reserve
 
     const reader = (await invoke(page, "external_mcp_pair", {
       label: "Reader",
-      scopes: [READ],
+      level: "read-only",
       address: null,
     })) as PairingTicket_Serialize;
     const asked = await askToSignIn(on.port, "Reader", READ);
