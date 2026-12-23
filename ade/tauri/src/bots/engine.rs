@@ -76,7 +76,11 @@ fn running(app: &AppHandle, session: &str) -> bool {
 fn step(app: &AppHandle, bots: &Bots) -> Result<bool, String> {
     let _gate = bots.gate.lock().unwrap();
     let now = now_ms();
-    let file = bots.load()?;
+    let mut file = bots.load()?;
+    if !file.read_only && file.look(now)? {
+        bots.change(app, |bots| bots.look(now))?;
+        file = bots.load()?;
+    }
     // While the bots are read only nothing new starts and nothing more is sent; what runs is still followed.
     let mut ready = Vec::new();
     if !file.read_only {
@@ -131,8 +135,10 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
     let bot = file.bot(&job.bot)?;
     let known = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).is_some();
     let owner = |id: &str| app.state::<Mutex<Store>>().lock().unwrap().session(id).map(|meta| meta.bot);
-    // A group conversation goes on in a new session when the last one is gone or belongs to someone else now.
-    let anew = job.session.is_empty() || (!job.room.is_empty() && owner(&job.session).as_ref() != Some(&bot.id));
+    // A group conversation and a look for work go on in a new session when the last one is gone or belongs to someone
+    // else now, a look also when the user archived it or works in it, whose turn would lose the tools a look does not get.
+    let gone = |id: &str| (job.look && running(app, id)) || app.state::<Mutex<Store>>().lock().unwrap().session(id).is_none_or(|meta| meta.bot != bot.id || (job.look && meta.archived));
+    let anew = job.session.is_empty() || ((job.look || !job.room.is_empty()) && gone(&job.session));
     let session = if anew {
         let id = session_id(&job.id, &bot.id);
         if !known(&id) {
@@ -215,6 +221,8 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
 
 /// A session made for a bot whose agent was not put on the bot's settings yet.
 const UNSET: &str = "bot_unset";
+/// The mode an agent only reads in. It keeps a look for work from changing anything, also with full access.
+const READS_ONLY: &str = "plan";
 
 /// Puts the session's agent on the bot's model, and a new session's also on its thinking level and permission mode: the
 /// user may have changed the pickers of one that ran before.
@@ -259,10 +267,14 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
         return;
     }
     let author = super::Author { bot: bot.clone(), session: job.session.clone(), job: Some(job.id.clone()), owner: bot.id.clone() };
-    let (app, id, session, text) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone());
+    let (app, id, session, text, look) = (app.clone(), job.id.clone(), job.session.clone(), job.next.clone(), job.look);
     tauri::async_runtime::spawn(async move {
         let sent = async {
             settle(&app, &session, &author.bot).await?;
+            if look {
+                let limited = ipc::choose(app.clone(), session.clone(), &author.bot.id, "mode", READS_ONLY.into()).await;
+                limited.map_err(|error| format!("A bot looks for work on its own only in its agent's plan mode, so that it changes nothing. {error}"))?;
+            }
             ipc::send_as(app.clone(), session.clone(), text, Vec::new(), Some(author)).await
         }
         .await;
@@ -395,6 +407,8 @@ fn finish(app: &AppHandle, bots: &Bots, id: &str, state: JobState, text: &str, u
     if let Ok(job) = file.job(id)
         && job.parent.is_empty()
         && job.state != JobState::Cancelled
+        // A look for work speaks through what it suggests.
+        && !(job.look && job.state == JobState::Done)
         && let Ok(bot) = file.bot(&job.bot)
     {
         let failed = job.state == JobState::Failed;

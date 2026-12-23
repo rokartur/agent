@@ -304,6 +304,10 @@ const TOOLS: &[Tool] = &[
     tool("device_close", "computer", true, "Close your device", "Close the device's view. It keeps running.", &[]),
 ];
 
+/// The one tool a look for work has beside those that read. It is listed as reading too, or plan mode would block it: it
+/// leaves everything but the user's Inbox as it was.
+const OFFER: &str = "work_suggest";
+
 /// The tools as MCP lists them.
 pub fn listed() -> Vec<Value> {
     TOOLS
@@ -326,7 +330,7 @@ pub fn listed() -> Vec<Value> {
                 "title": tool.title,
                 "description": tool.description,
                 "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
-                "annotations": { "title": tool.title, "readOnlyHint": !tool.operate, "destructiveHint": matches!(tool.name, "job_cancel" | "session_stop"), "openWorldHint": !matches!(tool.group, "team" | "sessions") },
+                "annotations": { "title": tool.title, "readOnlyHint": !tool.operate || tool.name == OFFER, "destructiveHint": matches!(tool.name, "job_cancel" | "session_stop"), "openWorldHint": !matches!(tool.group, "team" | "sessions") },
             })
         })
         .collect()
@@ -386,6 +390,14 @@ fn check(bots: &core::Bots, bot: &str, tool: &Tool) -> Result<(), String> {
     if tool.operate { bots.writable() } else { Ok(()) }
 }
 
+/// Nobody asked for what a bot finds on its own look for work, so it may offer it and do nothing else.
+fn only_looks(bots: &core::Bots, session: &str, tool: &Tool) -> Result<(), String> {
+    if tool.operate && tool.name != OFFER && bots.job_of(session).is_some_and(|job| job.look) {
+        return Err("You only look for work now. Offer this with work_suggest.".into());
+    }
+    Ok(())
+}
+
 fn run(app: &AppHandle, session: &str, name: &str, input: &Value, user: bool) -> Result<Value, String> {
     let bots = state(app);
     let file = bots.load()?;
@@ -405,6 +417,9 @@ fn run(app: &AppHandle, session: &str, name: &str, input: &Value, user: bool) ->
         }
     } else {
         check(&file, &meta.bot, tool)?;
+    }
+    if !user {
+        only_looks(&file, session, tool)?;
     }
     let bot = file.bot(&meta.bot)?.clone();
     let call = Call { app, meta, bot, input, user };
@@ -722,13 +737,20 @@ impl Call<'_> {
     fn suggest(&self) -> Result<Done, String> {
         let (title, prompt) = (short(&self.text("title"), 80), self.text("prompt"));
         let job = Job { id: ipc::new_id(), bot: self.bot.id.clone(), title: title.clone(), prompt, project: self.bot.project.clone(), ..Job::default() };
-        state(self.app).change(self.app, |bots| {
+        let started = state(self.app).change(self.app, |bots| {
             // The same idea twice is one line in the Inbox.
             if bots.jobs.iter().any(|known| known.state == JobState::Suggested && known.bot == job.bot && known.title == job.title) {
                 return Err("The user has this suggestion already.".into());
             }
-            bots.suggest(job, now_ms())
+            match bots.job_of(&self.meta.id).filter(|job| job.look).map(|look| look.id.clone()) {
+                Some(look) => bots.found(&look, job, now_ms()),
+                None => bots.suggest(job, now_ms()).map(|()| false),
+            }
         })?;
+        if started {
+            return Ok(done(json!({ "message": "It starts in a session of its own. Do not do it here." }), title));
+        }
+        engine::notify(self.app, &self.bot, true, &self.meta.id, &format!("Suggests: {title}"));
         Ok(done(json!({ "message": "The user sees it in the Inbox." }), title))
     }
 
@@ -1255,6 +1277,18 @@ mod tests {
         assert!(may("issue_read") && may("job_start") && !may("issue_act") && !may("session_read") && !may("browser_read"));
         bots.set_state("a", BotState::Paused, 2).unwrap();
         assert!(TOOLS.iter().all(|tool| check(&bots, "a", tool).is_err()), "a paused bot uses none");
+    }
+
+    #[test]
+    fn a_look_for_work_offers_it_and_changes_nothing() {
+        let mut bots = core::Bots::default();
+        bots.save(Bot { id: "a".into(), name: "Ana".into(), access: Access::Operate, look_every: 1, ..Bot::default() }, 1).unwrap();
+        bots.look(1).unwrap();
+        bots.started("look-a-1", "s", 0, 1).unwrap();
+        assert!(TOOLS.iter().all(|tool| only_looks(&bots, "s", tool).is_ok() == (!tool.operate || tool.name == OFFER)));
+        assert!(TOOLS.iter().all(|tool| only_looks(&bots, "other", tool).is_ok()), "its other sessions go on");
+        bots.finish("look-a-1", JobState::Done, "", 0, 2).unwrap();
+        assert!(TOOLS.iter().all(|tool| only_looks(&bots, "s", tool).is_ok()), "the user may write there afterwards");
     }
 
     #[test]

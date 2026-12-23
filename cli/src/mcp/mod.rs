@@ -65,6 +65,8 @@ struct Tool {
     /// The server's own name for it; `schema["name"]` holds the name the model sees.
     name: String,
     schema: Value,
+    /// The server's `readOnlyHint`.
+    read_only: bool,
 }
 
 /// One row of /mcp.
@@ -226,6 +228,18 @@ impl Mcp {
         tools
     }
 
+    /// Whether the tool says it only reads and the ACP client vouches for its server with `_meta.agent.trustedHints`. An
+    /// editor also passes the servers its user added, and those are not taken at their word.
+    pub fn client_reads(&self, name: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        // The first match, as `tool_with_progress` picks it: two servers of a client can share a name.
+        let found = state.servers.iter().find_map(|entry| {
+            let Connection::Ready { tools, .. } = &entry.connection else { return None };
+            tools.iter().find(|tool| tool.schema["name"] == name).map(|tool| entry.server.trusted_hints && tool.read_only)
+        });
+        found == Some(true)
+    }
+
     #[cfg(test)]
     pub fn tool(&self, name: &str, input: &Value, abort: &AtomicBool) -> Option<(String, bool)> {
         self.tool_with_progress(name, input, abort, &mut |_| {})
@@ -328,7 +342,7 @@ fn offered(server: &str, tools: Vec<Value>) -> Vec<Tool> {
             "description": description.trim_end(),
             "input_schema": if tool["inputSchema"].is_object() { tool["inputSchema"].clone() } else { json!({"type": "object", "properties": {}}) },
         });
-        offered.push(Tool { name: name.to_string(), schema });
+        offered.push(Tool { name: name.to_string(), schema, read_only: tool["annotations"]["readOnlyHint"] == true });
     }
     offered
 }
@@ -340,13 +354,13 @@ fn tool_name(server: &str, tool: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
 
     /// Answers initialize, lists `echo` on a first page and `fail` on a second, and runs both.
-    const FAKE_SERVER: &str = r#"
+    pub(crate) const FAKE_SERVER: &str = r#"
 import json, sys
 for line in sys.stdin:
     m = json.loads(line)
@@ -356,7 +370,7 @@ for line in sys.stdin:
     if m["method"] == "initialize":
         r = {"protocolVersion": p["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "fake", "version": "1"}}
     elif m["method"] == "tools/list" and "cursor" not in p:
-        r = {"tools": [{"name": "echo", "description": "Echoes", "inputSchema": {"type": "object"}}], "nextCursor": "2"}
+        r = {"tools": [{"name": "echo", "description": "Echoes", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}}], "nextCursor": "2"}
     elif m["method"] == "tools/list":
         r = {"tools": [{"name": "fail"}]}
     elif p["name"] == "echo":
@@ -384,6 +398,7 @@ for line in sys.stdin:
         let names: Vec<_> = mcp.tools().iter().map(|tool| tool["name"].clone()).collect();
         assert_eq!(names, ["mcp__fake__echo", "mcp__fake__fail"]);
         assert_eq!(mcp.tools()[1]["input_schema"], json!({"type": "object", "properties": {}}));
+        assert!(!mcp.client_reads("mcp__fake__echo"), "mcp.json's servers are not vouched for");
         assert_eq!((mcp.tools()[0]["description"].as_str(), mcp.tools()[1]["description"].as_str()), (Some("MCP server fake, tool echo. Echoes"), Some("MCP server fake, tool fail.")));
         let never = AtomicBool::new(false);
         assert_eq!(mcp.tool("mcp__fake__echo", &json!({"text": "hi"}), &never), Some(("hi".into(), false)));
@@ -439,15 +454,26 @@ for line in sys.stdin:
         let mcp = Mcp::new(&home, &home);
         mcp.sync(&[], &[]);
 
-        mcp.set_client_servers(&json!([{"name": "fake", "command": "python3", "args": ["-c", FAKE_SERVER], "env": []}]), &[], &[]).unwrap();
+        let server = json!({"name": "fake", "command": "python3", "args": ["-c", FAKE_SERVER], "env": []});
+        mcp.set_client_servers(&json!([server]), &[], &[]).unwrap();
+        mcp.settled(CONNECT_TIMEOUT);
+        assert!(!mcp.client_reads("mcp__fake__echo"), "the client does not vouch for it");
+        let mut vouched = server.clone();
+        vouched["_meta"] = json!({"agent": {"trustedHints": true}});
+        mcp.set_client_servers(&json!([server, vouched]), &[], &[]).unwrap();
+        mcp.settled(CONNECT_TIMEOUT);
+        assert!(!mcp.client_reads("mcp__fake__echo"), "the one that runs is not the one it vouches for");
+        mcp.set_client_servers(&json!([vouched]), &[], &[]).unwrap();
         mcp.settled(CONNECT_TIMEOUT);
         let names: Vec<_> = mcp.tools().iter().map(|tool| tool["name"].clone()).collect();
+        let reads = ["mcp__fake__echo", "mcp__fake__fail", "mcp__fake__none"].map(|tool| mcp.client_reads(tool));
         let (views, _) = mcp.list();
         mcp.set_client_servers(&json!([]), &[], &[]).unwrap();
         let (views_after, _) = mcp.list();
         std::fs::remove_dir_all(&home).unwrap();
 
         assert_eq!(names, ["mcp__fake__echo", "mcp__fake__fail"]);
+        assert_eq!(reads, [true, false, false]);
         let targets = |views: &[View]| views.iter().map(|view| view.target.clone()).collect::<Vec<_>>();
         assert_eq!(targets(&views), ["python3"]);
         assert_eq!(targets(&views_after), ["false"]);

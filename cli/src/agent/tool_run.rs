@@ -232,7 +232,7 @@ impl Agent {
         if self.abort.load(Ordering::Relaxed) || crate::process::exiting() {
             return Some(ABORTED.into());
         }
-        if *self.plan.lock().unwrap() == Plan::Off { None } else { plan::blocked(name, input) }
+        if *self.plan.lock().unwrap() == Plan::Off || self.mcp.client_reads(name) { None } else { plan::blocked(name, input) }
     }
 
     /// Why a call `stopped` let through may not run: a Bash guard or the permission check.

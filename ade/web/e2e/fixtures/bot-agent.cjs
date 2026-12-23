@@ -80,6 +80,7 @@ const pickers = (sessionId) => {
         ]
       : []),
     picker("mode", "Permissions", "mode", mode, [
+      { value: "plan", name: "Plan" },
       { value: "ask", name: "Ask first" },
       { value: "full-access", name: "Full access" },
     ]),

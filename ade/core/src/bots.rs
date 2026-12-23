@@ -34,8 +34,16 @@ const MAX_LOG: usize = 1000;
 const MAX_KEPT: usize = 1000;
 /// How often a restart may cut a job's turn before the job waits for the user.
 pub const MAX_RESUMES: u32 = 3;
+const HOUR: u64 = 60 * 60 * 1000;
 /// What `Bot::daily_tokens` counts over.
-const DAY: u64 = 24 * 60 * 60 * 1000;
+const DAY: u64 = 24 * HOUR;
+/// What one look may offer or start.
+const MAX_FOUND: usize = 3;
+const LOOK: &str = "Nobody asked you for anything: you look for work on your own. By your role and instructions, see what changed since your last look here and what is worth doing: your open matters, your sessions, the project, its issues and pull requests.
+
+Only look: change nothing. Offer what is worth it with work_suggest, at most three things, the most useful first. Say in each what you would do and why, so that it can be done without this conversation. Leave out what you offered here before. You are in plan mode only to keep you from changing anything: write no plan and do not call ExitPlanMode.
+
+When nothing is worth it, offer nothing and say so in one line.";
 
 /// What a bot's tools may do. Merging is in none of them: it always takes the user's yes to one revision.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -108,6 +116,10 @@ pub struct Bot {
     /// The dollars its jobs may cost in 24 hours before the next one waits; 0 for no limit. It counts only what an
     /// agent prices.
     pub daily_cost: f64,
+    /// Every how many hours it looks for work on its own and offers it to the user; 0 for never.
+    pub look_every: u32,
+    /// It starts what it finds instead of offering it.
+    pub look_starts: bool,
     pub notify: Notify,
     /// The skills it is told to use when they fit.
     pub skills: Vec<String>,
@@ -284,6 +296,8 @@ pub struct Job {
     pub worktree: bool,
     /// The user said not to merge; no approval lifts it.
     pub no_merge: bool,
+    /// The bot's own look for work (`Bots::look`): its tools change nothing, and an end without a failure is no news.
+    pub look: bool,
     /// The result was not looked at yet.
     pub unread: bool,
     /// The captain was told how its jobs ended, so a restart does not tell it again.
@@ -613,13 +627,24 @@ impl Bots {
             .expect("one of endless names is free")
     }
 
-    /// A copy with the profile and its own memories, without the account, the permission mode and any access until the user
-    /// grants them.
+    /// A copy with the profile and its own memories, without the account, the permission mode, any access and work of its
+    /// own until the user grants them.
     pub fn clone_bot(&mut self, id: &str, new_id: &str, now: u64) -> Result<(), String> {
         let from = self.bot(id)?.clone();
         let name = self.free_name(&from.name, " copy");
-        let copy =
-            Bot { id: new_id.into(), name, account: String::new(), access: Access::None, mode: String::new(), computer: Computer::default(), state: BotState::Active, extra: Map::new(), ..from };
+        let copy = Bot {
+            id: new_id.into(),
+            name,
+            account: String::new(),
+            access: Access::None,
+            mode: String::new(),
+            look_every: 0,
+            look_starts: false,
+            computer: Computer::default(),
+            state: BotState::Active,
+            extra: Map::new(),
+            ..from
+        };
         self.save(copy, now)?;
         let memories: Vec<Memory> = self.memories.iter().filter(|memory| memory.bot == id && memory.current().is_some()).cloned().collect();
         for (index, memory) in memories.into_iter().enumerate() {
@@ -897,6 +922,38 @@ impl Bots {
         }
     }
 
+    /// Queues a look for work for every bot that is due one, in the conversation of its last look. True when it queued any.
+    pub fn look(&mut self, now: u64) -> Result<bool, String> {
+        let mut due = Vec::new();
+        for bot in self.bots.iter().filter(|bot| bot.look_every > 0 && bot.state == BotState::Active && !self.spent(&bot.id, now)) {
+            let own = || self.jobs.iter().filter(|job| job.bot == bot.id);
+            // While it works, or the user has a suggestion or a failure to see to, another look only costs.
+            if own().any(|job| !job.state.ended() || (job.state == JobState::Failed && job.unread)) {
+                continue;
+            }
+            let last = own().rfind(|job| job.look);
+            if last.is_none_or(|last| last.created + u64::from(bot.look_every) * HOUR <= now) {
+                // What it read of another project must not lead to work in this one.
+                let session = last.filter(|last| last.project == bot.project).map(|last| last.session.clone()).unwrap_or_default();
+                due.push((bot.id.clone(), bot.project.clone(), session));
+            }
+        }
+        for (bot, project, session) in &due {
+            let job = Job {
+                id: format!("look-{bot}-{now}"),
+                bot: bot.clone(),
+                title: "Look for work".into(),
+                prompt: LOOK.into(),
+                project: project.clone(),
+                session: session.clone(),
+                look: true,
+                ..Job::default()
+            };
+            self.add_job(job, now)?;
+        }
+        Ok(!due.is_empty())
+    }
+
     /// The jobs to start now. One whose dependency did not get done fails here instead of waiting for ever.
     pub fn ready(&mut self, now: u64) -> Vec<Job> {
         loop {
@@ -1073,6 +1130,20 @@ impl Bots {
         let job = self.job_mut(&id)?;
         (job.state, job.unread) = (JobState::Suggested, true);
         Ok(())
+    }
+
+    /// What look `look` found: offered to the user, or started when the bot may do that. True when it was started.
+    pub fn found(&mut self, look: &str, job: Job, now: u64) -> Result<bool, String> {
+        let ids = (1..=MAX_FOUND).map(|n| format!("{look}-{n}"));
+        let id = ids.into_iter().find(|id| self.job(id).is_err()).ok_or_else(|| format!("You offered {MAX_FOUND} things already. End your turn."))?;
+        let starts = self.bot(&job.bot)?.look_starts;
+        let job = Job { id, ..job };
+        if starts {
+            self.add_job(job, now)?
+        } else {
+            self.suggest(job, now)?
+        }
+        Ok(starts)
     }
 
     pub fn accept(&mut self, id: &str, yes: bool, now: u64) -> Result<(), String> {
@@ -1350,7 +1421,7 @@ impl Bots {
 }
 
 fn end(job: &mut Job, state: JobState, report: &str, now: u64) {
-    (job.state, job.report, job.updated, job.unread) = (state, report.to_string(), now, true);
+    (job.state, job.report, job.updated, job.unread) = (state, report.to_string(), now, !job.look || state == JobState::Failed);
 }
 
 #[cfg(test)]
@@ -1824,6 +1895,67 @@ mod tests {
         assert_eq!(bots.ready(22).len(), 1, "it cost nothing yet");
         bots.job_mut("a").unwrap().cost = 2.;
         assert!(bots.ready(22).is_empty());
+    }
+
+    #[test]
+    fn a_bot_looks_for_work_on_its_own_only_when_told_to_and_never_piles_it_up() {
+        let mut bots = team();
+        assert!(!bots.look(1).unwrap(), "off until the user turns it on");
+        bots.save(Bot { look_every: 4, daily_tokens: 100, ..bot("dan") }, 1).unwrap();
+        assert!(bots.look(10).unwrap());
+        assert!(!bots.look(10 + DAY).unwrap(), "the first one has not ended");
+        let first = bots.ready(10).remove(0);
+        assert!(first.look && first.bot == "dan" && first.session.is_empty());
+        bots.started(&first.id, "s1", 0, 10).unwrap();
+        assert!(!bots.found(&first.id, job("idea", "dan", ""), 11).unwrap());
+        let idea = format!("{}-1", first.id);
+        assert_eq!(bots.job(&idea).unwrap().state, JobState::Suggested);
+        bots.finish(&first.id, JobState::Done, "One idea.", 40, 12).unwrap();
+        assert!(!bots.job(&first.id).unwrap().unread, "the suggestion is the news, not the look");
+        assert!(!bots.look(10 + 4 * HOUR).unwrap(), "the user did not decide yet");
+        bots.accept(&idea, false, 13).unwrap();
+        assert!(!bots.look(9 + 4 * HOUR).unwrap());
+        assert!(bots.look(10 + 4 * HOUR).unwrap());
+        let second = bots.ready(10 + 4 * HOUR).remove(0);
+        assert_eq!(second.session, "s1", "it knows what it offered before");
+
+        bots.finish(&second.id, JobState::Failed, "No model.", 40, 10 + 4 * HOUR).unwrap();
+        assert!(!bots.look(DAY).unwrap(), "a failure waits for the user");
+        bots.read(&second.id).unwrap();
+        bots.job_mut(&second.id).unwrap().tokens = 100;
+        assert!(!bots.look(DAY).unwrap(), "the day's tokens are used up");
+        bots.bot_mut("dan").unwrap().project = "/other".into();
+        assert!(bots.look(2 * DAY).unwrap());
+        let moved = bots.job(&format!("look-dan-{}", 2 * DAY)).unwrap();
+        assert_eq!((moved.project.as_str(), moved.session.as_str()), ("/other", ""), "another project, another conversation");
+        bots.cancel(&format!("look-dan-{}", 2 * DAY), 2 * DAY).unwrap();
+        bots.set_state("dan", BotState::Paused, 2 * DAY).unwrap();
+        assert!(!bots.look(3 * DAY).unwrap(), "a paused bot rests");
+        bots.clone_bot("dan", "copy", 3 * DAY).unwrap();
+        assert_eq!(bots.bot("copy").unwrap().look_every, 0);
+    }
+
+    #[test]
+    fn a_bot_that_may_starts_what_it_finds_up_to_a_limit_and_waits_after_a_failure() {
+        let mut bots = team();
+        bots.save(Bot { look_every: 1, look_starts: true, ..bot("dan") }, 1).unwrap();
+        bots.look(1).unwrap();
+        bots.started("look-dan-1", "s", 0, 1).unwrap();
+        for _ in 0..MAX_FOUND {
+            assert!(bots.found("look-dan-1", job("", "dan", ""), 2).unwrap());
+        }
+        assert!(bots.found("look-dan-1", job("", "dan", ""), 2).is_err());
+        bots.finish("look-dan-1", JobState::Done, "", 0, 3).unwrap();
+        let started = bots.ready(3);
+        assert_eq!(started.len(), MAX_FOUND);
+        assert!(started.iter().all(|job| !job.look), "they work as any job does");
+        for job in &started {
+            bots.finish(&job.id, JobState::Done, "ok", 0, 4).unwrap();
+        }
+        bots.job_mut("look-dan-1-1").unwrap().state = JobState::Failed;
+        assert!(!bots.look(HOUR + 1).unwrap(), "it does not go on past a failure");
+        bots.read("look-dan-1-1").unwrap();
+        assert!(bots.look(HOUR + 1).unwrap());
     }
 
     #[test]

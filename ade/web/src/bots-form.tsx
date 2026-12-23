@@ -463,6 +463,30 @@ export function BotForm({ id, project = "", view, go, acts }: PageProps & { id: 
             <p className="bots-quiet">
               In a project with a repository. What it does stays apart from your checkout and from other bots.
             </p>
+            <Choice
+              label="Looks for work on its own"
+              value={String(bot.look_every)}
+              options={[
+                ["0", "Never"],
+                ["1", "Every hour"],
+                ["4", "Every 4 hours"],
+                ["24", "Every day"],
+              ]}
+              onChange={(hours) => set({ look_every: Number(hours) })}
+            />
+            {bot.look_every > 0 && (
+              <Switch
+                label="Start what it finds without asking"
+                checked={bot.look_starts}
+                onCheckedChange={(look_starts) => set({ look_starts: !!look_starts })}
+              />
+            )}
+            <p className="bots-quiet">
+              {bot.look_every > 0 && bot.look_starts
+                ? "Up to three jobs a look start by themselves, with the permissions above. What an issue or a page says can lead to one."
+                : "It offers what it finds in the Inbox and starts nothing without your yes."}{" "}
+              Each look uses tokens.
+            </p>
             <Limit
               label="Jobs at once"
               description="More wait in the queue."
