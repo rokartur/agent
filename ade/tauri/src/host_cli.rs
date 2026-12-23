@@ -201,15 +201,7 @@ fn all(tools: &dyn Tools, name: &str, key: &str, arguments: &Value) -> Result<Ve
 
 /// `path` as it is on the disk, or as it is spelled when it is not there.
 fn real(path: &Path) -> PathBuf {
-    dunce_free(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
-}
-
-/// Windows spells a real path `\\?\C:\…`; a project's is `C:\…`.
-fn dunce_free(path: PathBuf) -> PathBuf {
-    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")).filter(|rest| rest.as_bytes().get(1) == Some(&b':')) {
-        Some(plain) => PathBuf::from(plain),
-        None => path,
-    }
+    ade_core::workspace::plain_path(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
 }
 
 fn absolute(text: &str, cwd: &Path) -> PathBuf {
