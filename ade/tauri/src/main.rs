@@ -221,6 +221,8 @@ fn main() {
     let mut context = tauri::generate_context!();
     for window in &mut context.config_mut().app.windows {
         window.devtools = Some(desktop::DEVTOOLS);
+        #[cfg(windows)]
+        window::open_empty(window);
     }
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     if arg(background::stay::FLAG) {
@@ -344,7 +346,11 @@ fn main() {
     let app = builder
         .enable_macos_default_menu(false)
         .on_menu_event(desktop::menu_event)
-        .on_page_load(loopback_frames::on_page_load)
+        .on_page_load(|webview, payload| {
+            #[cfg(windows)]
+            window::show_app(webview);
+            loopback_frames::on_page_load(webview, payload);
+        })
         .on_permission_request(|webview, kind| window::permission(webview.label(), kind))
         .manage(desktop)
         .manage(linked_hosts)
@@ -420,6 +426,11 @@ fn main() {
                 keybindings::start(&handle);
                 themes::start(&handle);
                 ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
+            }
+            // The empty page can have loaded before Tauri knew its web view.
+            #[cfg(windows)]
+            if let Some(page) = app.get_webview("main") {
+                window::show_app(&page);
             }
             Ok(())
         })
