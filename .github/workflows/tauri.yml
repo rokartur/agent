@@ -271,12 +271,33 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # For the tests: xclip fills the primary selection, gsettings turns its paste off, xdg-utils opens links.
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
+          # For the tests: xclip fills the primary selection, gsettings turns its paste off, xdg-utils opens links, dunst
+          # shows the notifications xdotool clicks.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libxdo-dev xvfb xclip dunst xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils libnss3 libgbm1 libasound2t64 libxss1 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64
       - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
+      # folder-chooser.e2e.ts picks a folder of a WSL distribution. WSL 1 needs no virtual machine, which a runner may
+      # not start. Without the distribution only that test is skipped.
+      - name: WSL distribution for the end to end tests
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        working-directory: .
+        env:
+          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
+          ROOTFS_SHA256: 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5
+        run: |
+          set -e
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 3 "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/$ROOTFS"
+          echo "$ROOTFS_SHA256  $ROOTFS" | sha256sum -c
+          export WSL_UTF8=1
+          wsl.exe --import ade-e2e "$(cygpath -w "$RUNNER_TEMP/ade-e2e")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 1
+          wsl.exe --set-default ade-e2e
+          wsl.exe --list --verbose
+          wsl.exe --distribution ade-e2e --exec uname -a
+          echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
       - name: End to end tests
         working-directory: ade
         run: |

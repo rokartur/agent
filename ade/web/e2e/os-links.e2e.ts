@@ -6,23 +6,17 @@
 // every link is sent to by name (`open -a`) and which is unregistered at the end; that the bundle claims the scheme is
 // read from its Info.plist. Linux writes the entry and the default handler to
 // folders of the test's home. Windows has one place for both, the user's registry, so that part runs on CI alone.
-import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { execSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
 import { expect, invoke, pageTargets, sandboxEnv, test } from "./app";
 import { added, composer, desktopHome, FAST, front, sent, sessions } from "./desktop-fixtures";
+import { copyMacBundle, macBundle, run } from "./mac-bundle";
 
 test.describe.configure({ timeout: 180_000 });
 
 const SOON = { timeout: 20_000 };
-const PLIST = "/usr/libexec/PlistBuddy";
-const LSREGISTER =
-  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
-
-const run = (program: string, args: string[], env = process.env) =>
-  execFileSync(program, args, { env, encoding: "utf8", timeout: 60_000 }).trim();
 
 /** What the system runs `agent://` links with. */
 type System = {
@@ -48,20 +42,10 @@ const macDefault = () =>
   ]);
 
 function macSystem(home: string): System {
-  const original = process.env.ADE_APP!;
-  const bundle = dirname(dirname(dirname(original)));
   const before = macDefault();
-  const plist = join("Contents", "Info.plist");
-  expect(run(PLIST, ["-c", "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0", join(bundle, plist)])).toBe("agent");
-  // In a folder of the test's own: one beside the original may be on a disk macOS asks the user about.
-  const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "ade-t3-e2e-links-")));
-  const copy = join(folder, "Agent links test.app");
-  run("cp", ["-cR", bundle, copy]);
-  run(PLIST, ["-c", "Set :CFBundleIdentifier com.rokartur.agent.e2e-links", join(copy, plist)]);
-  // macOS gives a scheme to the app opened last of those that claim it, whatever its rank, so the copy claims none.
-  run(PLIST, ["-c", "Delete :CFBundleURLTypes", join(copy, plist)]);
-  run("codesign", ["--force", "--sign", "-", "--preserve-metadata=entitlements", copy]);
-  process.env.ADE_APP = join(copy, "Contents", "MacOS", basename(original));
+  const plist = join(macBundle(), "Contents", "Info.plist");
+  expect(run("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0", plist])).toBe("agent");
+  const { copy, remove } = copyMacBundle("com.rokartur.agent.e2e-links", "Agent links test");
   return {
     env: {},
     ready: async () => {},
@@ -73,15 +57,7 @@ function macSystem(home: string): System {
       run("open", ["-a", copy, ...start, link, "--args", `--remote-debugging-port=${port}`]);
     },
     restore: async () => {
-      process.env.ADE_APP = original;
-      // One the test started and never reached.
-      spawnSync("pkill", ["-KILL", "-f", copy]);
-      // Its helper for notifications is registered too, and a start by the system leaves preferences in the real home.
-      spawnSync(LSREGISTER, ["-u", join(copy, "Contents", "Frameworks", "ade-tauri Helper (Alerts).app")]);
-      spawnSync("defaults", ["delete", "com.rokartur.agent.e2e-links"]);
-      rmSync(join(homedir(), "Library", "Preferences", "com.rokartur.agent.e2e-links.plist"), { force: true });
-      run(LSREGISTER, ["-u", copy]);
-      rmSync(folder, { recursive: true, force: true });
+      remove();
       expect(macDefault(), "the links open where they did").toBe(before);
     },
   };
