@@ -869,14 +869,28 @@ fn read(server: &Server, mut reader: Reader, writer: &Mutex<Connection>, state: 
     state.finish_prompt(Err(failure.unwrap_or_else(|| "The session server stopped.".into())));
 }
 
-/// The server again while its process runs, for at most `START_TIMEOUT`.
-fn reconnect(server: &Server, pid: u32, seq: Option<Cursor>, state: &Mutex<State>) -> Option<(Connection, Reader)> {
+/// The server that took over from `pid`: Windows has no exec, so /reload starts one under a pid of its own, which the
+/// old one names here before it exits.
+fn successor(home: &Path, pid: u32) -> Option<u32> {
+    std::fs::read_to_string(socket(home, pid).with_extension("reloaded")).ok()?.trim().parse().ok()
+}
+
+/// The server again while its process or the one that took over runs, for at most `START_TIMEOUT`.
+fn reconnect(server: &Server, mut pid: u32, seq: Option<Cursor>, state: &Mutex<State>) -> Option<(Connection, Reader)> {
     let deadline = Instant::now() + START_TIMEOUT;
     let link = &server.link;
     while Instant::now() < deadline && !state.lock().unwrap().closed {
         let connected = match link {
-            Link::Here(home) if alive(pid) => connect(home, pid, seq, &server.max_mode, server.panels, &server.tools),
-            Link::Here(_) => return None,
+            Link::Here(home) => {
+                // Looked at before the file, which a server that has exited had already written.
+                let running = alive(pid);
+                match successor(home, pid) {
+                    Some(next) => pid = next,
+                    None if running => {}
+                    None => return None,
+                }
+                connect(home, pid, seq, &server.max_mode, server.panels, &server.tools)
+            }
             // shortcut: a host whose server has stopped is retried until the deadline, as the relay's exit does not
             // tell a refusal from a dropped network; give `agent connect` an exit code for refusals if that wait bites.
             Link::On { .. } => relay(link, &["--server", &pid.to_string()], seq.map(|seq| (pid, seq)), &server.max_mode),
@@ -1686,6 +1700,22 @@ mod tests {
         let entry = json!({"seq":7,"steered":"check tests"});
         let output = lines(&mut state, &[entry.clone(), entry]);
         assert!(matches!(output.as_slice(), [Event::Notice { text }] if text.contains("check tests")));
+    }
+
+    #[test]
+    fn a_window_follows_a_windows_reload_to_the_new_pid() {
+        let home = PathBuf::from(format!("/tmp/ade-t3-successor-{}", std::process::id()));
+        let (old, new) = (999_999_999, std::process::id());
+        let address = socket(&home, new);
+        std::fs::create_dir_all(address.parent().unwrap()).unwrap();
+        let _listener = std::os::unix::net::UnixListener::bind(&address).unwrap();
+        let server = Server { link: Link::Here(home.clone()), panels: false, max_mode: String::new(), tools: Vec::new() };
+        let state = Mutex::new(State::default());
+        assert!(reconnect(&server, old, None, &state).is_none(), "a server that stopped has no successor");
+        std::fs::write(socket(&home, old).with_extension("reloaded"), new.to_string()).unwrap();
+        let connected = reconnect(&server, old, None, &state);
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(connected.is_some());
     }
 
     #[test]
