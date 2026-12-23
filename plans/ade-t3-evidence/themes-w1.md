@@ -31,6 +31,7 @@ Testy `themes::tests` sprawdzają też limit 32 motywów i 2 MiB, 512 KiB na pli
 
 - `appearance.e2e.ts`, `pane-appearance.e2e.ts` i `external-mcp.e2e.ts`, port 45450: 66 przeszło, 3 nie, 1 pominięty (publiczny rejestr Open VSX wymaga osobnej zgody). Test CFG-18 w `external-mcp.e2e.ts` przeszedł. Wszystkie trzy niepowodzenia to watchdog Chromium przy zamykaniu aplikacji („Teardown watchdog expired”), opisany w [teardown.md](teardown.md): suwak kontrastu :332, lokalny SVG :131 i CFG-18 :2402, przerwany na drugim restarcie.
 - Powtórka tych trzech testów na tej samej paczce, port 45200 i 45450: CFG-18 3 z 3, kontrast 3 z 3, lokalny SVG 2 z 2. Dopiero ta powtórka pokazała kroki po drugim restarcie: motyw po `clear`, ręczną edycję i odrzucony `light.json`.
+- Po poprawkach z przeglądu, paczka z drzewa `d204c23f`, `ade-tauri` SHA-256 `ead2456f49464272537363f54d5918adf40f78cd9d3eb4886c9b06e2cfa39045`: test CFG-18 w `appearance.e2e.ts` 1 z 1 i całe `external-mcp.e2e.ts`. Wyniki Rust po poprawkach są w [managed-policy-w1.md](managed-policy-w1.md#cfg-22).
 - `cargo test -p ade-tauri --locked`: 1636 przeszło. Vitest: 2928 przeszło, 2 pominięte. Clippy z `-D warnings`, `cargo fmt --check`, typecheck i lint bez uwag.
 
 ### Kroki
@@ -41,6 +42,8 @@ Testy `themes::tests` sprawdzają też limit 32 motywów i 2 MiB, 512 KiB na pli
 ### Co było symulowane i czego nie sprawdzono
 
 Tło to obraz PNG 1×1 dopełniony zerami do 16 MiB. Klientem MCP był klient testowy, a agentem lokalny agent testowy. Każdy test miał własny, pusty HOME. Nie uruchamiałem tego na Windows ani Linuksie. Testy Rust z tej sekcji wykona tam zwykły przebieg `tauri.yml`.
+
+Przegląd zauważył, że paczka release na Windows jest programem okienkowym, więc `theme show` w cmd nic by nie wypisało. Od `7cbbea58` polecenie dołącza się do konsoli, z której je wpisano, a wyjście do pliku i potoku zostaje. Ta funkcja, wycięta do osobnego pakietu, przeszła `cargo xwin clippy --target x86_64-pc-windows-msvc -- -D warnings`. To kompilacja, nie przebieg. Prawdziwą konsolę sprawdzi w CI test „a command prints in the Windows console it is typed in”, na macOS pominięty.
 
 ### Różnice względem T3 Code
 

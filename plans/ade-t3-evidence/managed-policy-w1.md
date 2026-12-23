@@ -8,9 +8,9 @@ Wiersz: CFG-22
 
 Data: 2026-12-23
 
-Rewizja: commity `bf5f549f` i `57a82bbe` na bazie `d5e2b573`. ADE 0.1.138. macOS Studio: podpisana paczka debug, `ade-tauri` SHA-256 `48c52d278e72304dc6d2f7c01b8b8f52d0c2e80f9d8a4375d922f42d03d83717`. Linux arm64 w kontenerze: paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `b3bdeed636b143d943077c84b4c6ecae161600d039ad1c200331ff441b47215f`, `ade-tauri` SHA-256 `18fb429e3caebcddf63e3c2446d7e1baa230d25fa532a30395e6aef3a90748a4`.
+Rewizja: commity `bf5f549f`, `57a82bbe` i `55765068` na bazie `d5e2b573`. ADE 0.1.138. macOS Studio: podpisana paczka debug z drzewa `d204c23f`, `ade-tauri` SHA-256 `ead2456f49464272537363f54d5918adf40f78cd9d3eb4886c9b06e2cfa39045`. Pierwszy przebieg, sprzed `55765068`, miał paczkę `48c52d278e72304dc6d2f7c01b8b8f52d0c2e80f9d8a4375d922f42d03d83717`. Linux arm64 w kontenerze, tylko sprzed `55765068`: paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `b3bdeed636b143d943077c84b4c6ecae161600d039ad1c200331ff441b47215f`, `ade-tauri` SHA-256 `18fb429e3caebcddf63e3c2446d7e1baa230d25fa532a30395e6aef3a90748a4`.
 
-Wynik: macOS i Linux przeszły. Czeka przebieg na Windows w CI (Rejestr i GPO). Aplikacja czyta politykę z jednego źródła, a każda blokada nazywa organizację i prowadzi do `supportUrl`. Zła polityka zatrzymuje start z kodem 1.
+Wynik: macOS i Linux przeszły. Czeka przebieg na Windows w CI (Rejestr i GPO). Aplikacja czyta politykę z jednego źródła, a odmowa wynikająca z polityki nazywa organizację i podaje `supportUrl`. Zła polityka zatrzymuje start z kodem 1.
 
 Test: Playwright `managed-policy.e2e.ts` (testy 1 i 2) na obu paczkach, `policy::tests` i `policy::managed_tests` w `ade-core`, `managed-policy.test.tsx` w Vitest.
 
@@ -22,11 +22,24 @@ Test: Playwright `managed-policy.e2e.ts` (testy 1 i 2) na obu paczkach, `policy:
 | Nazwa organizacji i link | Zablokowany wiersz „Keep awake while agents work” ma „Managed by Orchard.” i link „Get help”. Kliknięcie oddaje systemowi adres `https://example.org/help`. Wiersz bez blokady nic nie dopisuje |
 | Blokada pola w obiekcie | Na stronie Notifications zablokowane pole pokazuje „Locked by Orchard (https://example.org/help)”, a adres jest linkiem |
 | Blokada w Rust | `set_setting` dla `keep_awake` i `notifications.finished` kończy się błędem z nazwą organizacji. W `settings.json` nie ma `keep_awake` |
+| Odmowy dostawców | Instalacja agenta ACP, połączenie ChatGPT oraz aktualizacje OpenCode i fx kończą się tekstem „Orchard (…) manages …”. Tak samo brzmią w kodzie odmowy dla ustawień serwera OpenCode, generatorów tekstu, umiejętności i serwerów MCP agentów, których w paczce nie wywołałem |
+| Powód w dzienniku | Zwykły start, bez portu debugowania, zapisuje powód odmowy w `~/.agents/app/ade.log` i na stderr |
 | Brzegowy: polityka błędna | Urwany JSON, nieznany limit, nieznane ustawienie, powtórzony klucz w nowym i starym formacie: aplikacja kończy się kodem 1, podaje plik i powód |
 | Brzegowy: polityka nieczytelna | Plik z prawami `000` („Permission denied”) i katalog w miejscu pliku także zatrzymują start |
 | Bez `desktop` w `clients` | Start kończy się kodem 1 i tekstem „Orchard (…) does not allow the Agent desktop app on this computer.” |
 
+### Poprawki po przeglądzie (`55765068`)
+
+- Kilka odmów nie nazywało nikogo, na przykład „Device policy locks ACP installation.” albo „OpenCode is disabled or managed.”. Teraz nazywają organizację, a wyłączony dostawca ma osobny komunikat.
+- Test 2 nie mógł przejść na Windows: polityka w Rejestrze zostawała na ostatnie sprawdzenie, a sprzątanie usuwało ten sam klucz dwa razy i przerywało się na błędzie. Teraz jedno sprzątanie usuwa oba źródła, także w środku testu, i sprawdza, że klucza nie ma.
+- Sam znalazłem trzeci błąd. Powód odmowy szedł przez potok dziennika, a proces kończył się, zanim ktoś go odczytał. Na starej paczce w 10 zwykłych startach ze złą polityką powód trafił do dziennika 0 razy, a na stderr 3 razy. Na nowej paczce 20 z 20 w obu miejscach. Wcześniejsze testy tego nie widziały, bo port debugowania wyłącza dziennik.
+
 ### Przebiegi
+
+- macOS, paczka debug po poprawkach, port 45200: `managed-policy.e2e.ts` 5 z 5 i `acp-registry.e2e.ts` 2 z 2. `codex-chatgpt`, `opencode-server`, `text-generators`, `fx-acp` i `secret-provider` razem 13 z 13. `external-mcp`, `agent-mcp`, `diagnostics` i `teardown` na porcie 45400 razem 20 z 20.
+- Po poprawkach: `cargo test -p ade-tauri --locked` 1643 przeszło. `cargo test -p ade-core --locked`: 548 przeszło, 6 pominiętych, 1 nie. `the_installed_codex_prints_the_committed_schema` porównuje schemat z Codexem na Studio, a ten 2026-12-23 o 02:26 dostał wersję 0.180.0. Ta gałąź nie rusza schematu. Vitest: 2931 przeszło, 2 pominięte. `cargo fmt --check`, clippy z `-D warnings` (też `-p ade-tauri`), oxfmt, typecheck i oxlint bez uwag.
+
+Przed poprawkami:
 
 - macOS, paczka debug, port 45200: `managed-policy.e2e.ts` 5 z 5.
 - Linux arm64, paczka release, `GITHUB_ACTIONS=true`, sieć wyłączona: `managed-policy.e2e.ts` 5 z 5. Etap `policy` tego samego kontenera: 9 z 9 kroków, w tym brak polityki, poprawna polityka i pięć odmów startu.
@@ -43,6 +56,7 @@ Test: Playwright `managed-policy.e2e.ts` (testy 1 i 2) na obu paczkach, `policy:
 ### Co było symulowane i czego nie sprawdzono
 
 - Na Studio nie powstał żaden plik w katalogu systemowym. Paczka debug na macOS brała politykę z `ADE_POLICY_FILE`. Ta zmienna działa tylko w kompilacji debug.
+- Po poprawkach z `55765068` nie powtórzyłem przebiegu na Linuksie.
 - W kontenerze `/etc/agent` był katalogiem w pamięci, własnością użytkownika testu, a nie roota.
 - Nie instalowałem profilu MDM. Odczyt `/Library/Managed Preferences/com.rokartur.agent.plist` pokazuje tylko test jednostkowy na pliku tymczasowym.
 - Windows nie był uruchamiany. Test `policy::managed_tests::a_registry_policy_is_one_unambiguous_json_text` (`ade.yml`) i gałęzie Windows w `managed-policy.e2e.ts` (`tauri.yml`) czekają na CI. Szablonu ADMX nie importowałem do konsoli GPO.
@@ -50,7 +64,7 @@ Test: Playwright `managed-policy.e2e.ts` (testy 1 i 2) na obu paczkach, `policy:
 
 ### Różnice względem T3 Code
 
-- Aplikacja uruchomiona z Findera ze złą polityką kończy się bez okna. Powód jest w dzienniku i na stderr.
+- Aplikacja uruchomiona z Findera ze złą polityką kończy się bez okna. Powód jest w dzienniku, a na macOS i Linuksie także na stderr.
 - Na Windows polityka jest jedną wartością `Policy` z JSON. T3 Code ma też osobne pola szablonu GPO.
 - Plik na Windows to `C:\ProgramData\Agent\policy.json`, w T3 Code `C:\Program Files\T3Code\policy.json`.
 
@@ -60,9 +74,9 @@ Wiersz: CFG-23
 
 Data: 2026-12-23
 
-Rewizja: te same commity i paczki co w [CFG-22](#cfg-22).
+Rewizja: te same commity i paczki co w [CFG-22](#cfg-22). Testy 3, 4 i 5 przeszły też na paczce po poprawkach.
 
-Wynik: częściowy. Wszystkie limity poza `browserCookieImport` działają po stronie Rust na macOS i Linuksie. Import ciasteczek należy do WEB-07 i na tej gałęzi go nie ma, więc jego limit nie ma czego zatrzymać.
+Wynik: częściowy. Wszystkie limity poza `browserCookieImport` działają po stronie Rust na macOS i Linuksie. Import ciasteczek należy do WEB-07 i na tej gałęzi go nie ma, więc jego limit nie ma czego zatrzymać. Egzekwuje go osobna gałąź `ade-w2-cookies` (`ade/tauri/src/browser/import.rs`, `denied_by`), której tu nie uruchamiałem. Po jej scaleniu trzeba powtórzyć ten wiersz.
 
 Test: Playwright `managed-policy.e2e.ts` (testy 3, 4 i 5) na obu paczkach oraz testy Rust wymienione w tabeli.
 
