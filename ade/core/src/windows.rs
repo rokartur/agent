@@ -2,13 +2,14 @@
 
 use std::fs::File;
 use std::io;
-use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
 use std::process::Child;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
+use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
@@ -211,6 +212,25 @@ pub fn redirect_stderr() -> io::Result<(Option<File>, File)> {
     });
     // SAFETY: CreatePipe returned a new read handle that nothing else owns.
     Ok((terminal, unsafe { File::from_raw_handle(reader) }))
+}
+
+/// Prints a command's answer in the terminal it was typed in. Windows starts a release build, which is a windowed
+/// program, without that console. Output sent to a pipe or a file keeps going there.
+pub fn attach_console() {
+    // SAFETY: plain integers. It fails, and nothing changes, without a parent console or with one attached already.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    for stream in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both calls only read; a handle that is not this process's own has no type.
+        if matches!(unsafe { GetFileType(GetStdHandle(stream)) }, FILE_TYPE_DISK | FILE_TYPE_PIPE) {
+            continue;
+        }
+        if let Ok(console) = File::options().read(true).write(true).open("CONOUT$") {
+            // SAFETY: the handle stays open as the stream for the life of the process.
+            unsafe { SetStdHandle(stream, console.into_raw_handle()) };
+        }
+    }
 }
 
 #[cfg(test)]

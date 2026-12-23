@@ -365,7 +365,7 @@ pub fn settings(env: &Env, layers: &Layers) -> FeedbackSettings {
         mode,
         effective_mode: if telemetry.enabled { mode } else { FeedbackMode::Off },
         locked,
-        off_because: telemetry.off_because(),
+        off_because: telemetry.off_because(&layers.owner),
         telemetry,
         reports_path: reports_path(&env.root).display().to_string(),
     }
@@ -927,7 +927,7 @@ mod tests {
     }
 
     fn layers(user: Value) -> Layers {
-        Layers { user, policy: json!({}) }
+        Layers { user, policy: json!({}), ..Default::default() }
     }
 
     fn auto() -> Layers {
@@ -982,7 +982,7 @@ mod tests {
 
     #[test]
     fn the_mode_is_when_i_ask_unless_saved_and_a_policy_only_lowers_it() {
-        let read = |user: Value, policy: Value| mode(&Layers { user, policy });
+        let read = |user: Value, policy: Value| mode(&Layers { user, policy, ..Default::default() });
         assert_eq!(read(json!({}), json!({})), (FeedbackMode::OnRequest, false));
         assert_eq!(read(json!({ "agent_feedback": "auto" }), json!({})), (FeedbackMode::Auto, false));
         assert_eq!(read(json!({ "agent_feedback": "off" }), json!({})), (FeedbackMode::Off, false));
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(on.reports_path, fixture.root.join("feedback").join("reports.json").display().to_string());
         let silenced = settings(&env(&fixture.root, &[("DO_NOT_TRACK", "1")]), &auto());
         assert_eq!((silenced.mode, silenced.effective_mode, silenced.off_because.as_deref()), (FeedbackMode::Auto, FeedbackMode::Off, Some("DO_NOT_TRACK is set")));
-        let policy = settings(&fixture.env, &Layers { user: json!({ "agent_feedback": "auto" }), policy: json!({ "telemetry": false }) });
+        let policy = settings(&fixture.env, &Layers { user: json!({ "agent_feedback": "auto" }), policy: json!({ "telemetry": false }), ..Default::default() });
         assert_eq!((policy.effective_mode, policy.telemetry.enabled, policy.locked), (FeedbackMode::Off, false, false));
     }
 
@@ -1021,13 +1021,13 @@ mod tests {
             (vec![("CI", "true")], json!({ "agent_feedback": "auto" }), json!({}), "CI says this is an automated run"),
         ] {
             let silenced = env(&fixture.root, &vars);
-            let layers = Layers { user, policy };
+            let layers = Layers { user, policy, ..Default::default() };
             for requested in [false, true] {
                 let input = Input { call: call(requested), source: FeedbackSource::Agent, thread: Some("thread-1"), records: &records, tool_call: None, sensitive: &[], tools: &fixture.tools };
                 assert_eq!(fixture.feedback.submit(&silenced, &layers, &input, 1), Err(format!("Agent feedback is off on this machine: {reason}. Nothing was saved.")));
             }
         }
-        let policy = Layers { user: json!({ "agent_feedback": "auto" }), policy: json!({ "telemetry": false }) };
+        let policy = Layers { user: json!({ "agent_feedback": "auto" }), policy: json!({ "telemetry": false }), ..Default::default() };
         assert!(fixture.submit(&policy, call(true), Some("thread-1"), &records).unwrap_err().starts_with("Agent feedback is off on this machine: "));
         assert!(!reports_path(&fixture.root).exists(), "a refused report touches no file");
         assert!(!fixture.root.join("feedback").exists());
@@ -1165,7 +1165,7 @@ mod tests {
         for (name, env_then, layers_then) in [
             ("the mode", env(&fixture.root, &[]), layers(json!({ "agent_feedback": "off" }))),
             ("the opt-out", env(&fixture.root, &[("DO_NOT_TRACK", "1")]), layers(json!({}))),
-            ("the policy", env(&fixture.root, &[]), Layers { user: json!({}), policy: json!({ "telemetry": false }) }),
+            ("the policy", env(&fixture.root, &[]), Layers { user: json!({}), policy: json!({ "telemetry": false }), ..Default::default() }),
         ] {
             let card = fixture.card(&layers(json!({})), call(true), &records);
             let settled = fixture.feedback.answer(&env_then, &layers_then, &card.id, FeedbackAnswer::Save, true, 6_000_000).unwrap();

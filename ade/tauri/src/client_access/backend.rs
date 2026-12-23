@@ -506,24 +506,73 @@ impl Backend for App {
                 self.shared(wait(LIMIT, async move { Ok(crate::window::sessions(app).await) }))
             }
             "theme_read" => {
-                let Nothing {} = read(params)?;
-                Ok(Reply::Json(crate::sidebar::layout::read(&self.store().lock().unwrap())))
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields, rename_all = "camelCase")]
+                struct Asked {
+                    #[serde(default)]
+                    theme_id: Option<String>,
+                }
+                let Asked { theme_id } = read(params)?;
+                let (mut answer, root) = {
+                    let store = self.store();
+                    let store = store.lock().unwrap();
+                    (crate::sidebar::layout::read(&store), store.root.clone())
+                };
+                let themes = crate::themes::for_agent(&root, theme_id.as_deref()).map_err(Failure::Refused)?;
+                if let Some(answer) = answer.as_object_mut() {
+                    answer.extend(themes);
+                }
+                Ok(Reply::Json(answer))
             }
             "theme_set" => {
                 use tauri::Emitter;
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-                struct Layout {
-                    sidebar_row_layout: Value,
+                struct Change {
+                    #[serde(default)]
+                    theme_id: Option<String>,
+                    #[serde(default)]
+                    theme: Option<Value>,
+                    #[serde(default)]
+                    appearance: Option<String>,
+                    #[serde(default)]
+                    sidebar_row_layout: Option<Value>,
                 }
-                let layout: Layout = read(params)?;
-                let saved = {
-                    let state = self.store();
-                    let mut store = state.lock().unwrap();
-                    crate::sidebar::layout::write(&mut store, layout.sidebar_row_layout, true).map_err(Failure::Refused)?;
-                    crate::sidebar::layout::read(&store)
+                let change: Change = read(params)?;
+                let file = change.theme.as_ref().map(serde_json::to_string_pretty).transpose().map_err(|error| Failure::Params(error.to_string()))?;
+                let set = crate::themes::Set { theme: change.theme_id.as_deref(), file: file.as_deref(), appearance: change.appearance.as_deref() };
+                let restyles = set.theme.is_some() || set.file.is_some() || set.appearance.is_some();
+                if !restyles && change.sidebar_row_layout.is_none() {
+                    return Err(Failure::Params("Give themeId, appearance, sidebarRowLayout, or several.".into()));
+                }
+                let state = self.store();
+                let root = {
+                    let store = state.lock().unwrap();
+                    if let Some(layout) = &change.sidebar_row_layout {
+                        crate::sidebar::layout::check(&store, layout, true).map_err(Failure::Refused)?;
+                    }
+                    store.root.clone()
                 };
-                let _ = app.emit("sidebar-layout-changed", ());
+                if restyles {
+                    crate::themes::apply(&root, set, ade_core::store::now_ms()).map_err(Failure::Refused)?;
+                }
+                let mut store = state.lock().unwrap();
+                let layout = change.sidebar_row_layout.is_some();
+                if let Some(layout) = change.sidebar_row_layout {
+                    crate::sidebar::layout::write(&mut store, layout, true).map_err(Failure::Refused)?;
+                }
+                let mut saved = crate::sidebar::layout::read(&store);
+                drop(store);
+                if layout {
+                    let _ = app.emit("sidebar-layout-changed", ());
+                }
+                if let Some(id) = change.theme_id {
+                    saved["themeId"] = json!(id);
+                }
+                if let Some(appearance) = change.appearance {
+                    saved["appearance"] = json!(appearance);
+                }
+                saved["published"] = json!(file.is_some());
                 Ok(Reply::Json(saved))
             }
             "sidebar" => {

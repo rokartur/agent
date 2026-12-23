@@ -22,6 +22,7 @@ import {
   freshIdentity,
   isThemeColor,
   isThemeName,
+  readPublishedTheme,
   supportsMode,
   type Mode,
   type Palette,
@@ -36,6 +37,10 @@ export type State = {
   settings: Settings;
   /** The user's own themes; the built-ins are `BUILTIN_THEMES`. */
   themes: Theme[];
+  /** The themes published for this computer, less those with the id of one of the user's own. */
+  published: Theme[];
+  /** Files in the themes folder that are not used, each with the reason. */
+  publishedProblems: string[];
   status: StoredStatus;
   /** Why the last write did not reach the storage, or null. */
   saveError: string | null;
@@ -69,6 +74,24 @@ export type StoreOptions = {
 };
 
 export const allThemes = (custom: readonly Theme[]): Theme[] => [...BUILTIN_THEMES, ...custom];
+/** Every theme there is to choose from. */
+export const knownThemes = (state: Pick<State, "published" | "themes">): Theme[] =>
+  allThemes([...state.published, ...state.themes]);
+
+/** What `themes.rs` answers: the themes published for this computer and what was last set for its windows. */
+export type Published = {
+  themes: { id: string; text: string; background: string | null }[];
+  selection: { theme: string | null; themeSetAt: number; appearance: string | null; appearanceSetAt: number };
+  skipped: string[];
+};
+
+/** The published themes as last read, so the first paint has them, and which sets this device has taken. */
+export const PUBLISHED_KEY = "agent.published-themes.v1";
+export const TAKEN_KEY = "agent.published-themes-taken.v1";
+type Taken = { theme?: string; appearance?: string };
+
+/** What a copy of a built-in or published theme takes with it. */
+const ownPart = ({ builtin: _builtin, published: _published, background: _background, ...rest }: Theme) => rest;
 
 /** Whether two previews ask for the same thing. */
 const samePatch = (a: Partial<Settings> | null, b: Partial<Settings> | null) => {
@@ -88,12 +111,16 @@ export function createAppearanceStore(options: StoreOptions) {
   let preview: Partial<Settings> | null = null;
   let editPreview: Theme | null = null;
   let editMode: Mode = "light";
+  let published: Theme[] = [];
+  let publishedFiles = "";
+  let publishedProblems: string[] = [];
+  let taken: Taken = {};
   let state: State;
   const listeners = new Set<() => void>();
 
   /** A slot holds a theme only if there is one with a palette for its mode; otherwise it holds the default. */
   const fitSlots = (settings: Settings, themes: readonly Theme[]): Settings => {
-    const all = allThemes(themes);
+    const all = allThemes([...published, ...themes]);
     const fit = (id: string, mode: Mode) =>
       all.some((theme) => theme.id === id && supportsMode(theme, mode)) ? id : DEFAULT_THEME_ID;
     const lightTheme = fit(settings.lightTheme, "light");
@@ -119,10 +146,12 @@ export function createAppearanceStore(options: StoreOptions) {
     const visible = visibleThemes();
     const shown = fitSlots(normalizeSettings({ ...committed.settings, ...preview }), visible);
     const effective = resolveEffective(shown, options.env());
-    const active = allThemes(visible).findLast((theme) => theme.id === effective.themeId);
+    const active = allThemes([...published, ...visible]).findLast((theme) => theme.id === effective.themeId);
     return {
-      settings: committed.settings,
+      settings: fitSlots(committed.settings, committed.themes),
       themes: committed.themes,
+      published: published.filter((theme) => customIndex(theme.id) < 0),
+      publishedProblems,
       status,
       saveError,
       canUndo: past.length > 0,
@@ -138,7 +167,7 @@ export function createAppearanceStore(options: StoreOptions) {
     state = compute();
     options.apply({
       settings: state.shown,
-      themes: visibleThemes(),
+      themes: [...published, ...visibleThemes()],
       preview: preview !== null || editPreview !== null,
       activeCss: state.activeCss,
       env: options.env(),
@@ -183,22 +212,58 @@ export function createAppearanceStore(options: StoreOptions) {
       text = null;
     }
     const loaded = readStored(text);
-    committed = { settings: fitSlots(loaded.settings, loaded.themes), themes: loaded.themes };
+    // A slot whose theme is not there is kept: a published theme can come back, and until then the default is shown.
+    committed = { settings: loaded.settings, themes: loaded.themes };
     status = loaded.status;
     extra = loaded.extra;
   };
 
+  const customIndex = (id: string) => committed.themes.findIndex((theme) => theme.id === id);
+
+  const readKept = (key: string): unknown => {
+    try {
+      return JSON.parse(options.storage?.getItem(key) ?? "null");
+    } catch {
+      return null;
+    }
+  };
+  const keep = (key: string, value: unknown) => {
+    try {
+      options.storage?.setItem(key, JSON.stringify(value));
+    } catch {
+      // The next window reads the folder again anyway.
+    }
+  };
+  const readPublished = (files: unknown): Theme[] =>
+    (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
+      const { id, text, background } = (file ?? {}) as Record<string, unknown>;
+      if (typeof id !== "string" || typeof text !== "string") return [];
+      const theme = readPublishedTheme({ id, text, background: typeof background === "string" ? background : null });
+      return theme ? [theme] : [];
+    });
+
   load();
+  const keptThemes = readKept(PUBLISHED_KEY);
+  published = readPublished(keptThemes);
+  publishedFiles = JSON.stringify(keptThemes ?? []);
   publish();
 
   const sameThemes = (a: readonly Theme[], b: readonly Theme[]) => JSON.stringify(a) === JSON.stringify(b);
 
   const withSettings = (patch: Partial<Settings>, themes = committed.themes): Snapshot => ({
-    settings: fitSlots(normalizeSettings({ ...committed.settings, ...patch }), themes),
+    settings: fitPatch(normalizeSettings({ ...committed.settings, ...patch }), patch, themes),
     themes,
   });
 
-  const customIndex = (id: string) => committed.themes.findIndex((theme) => theme.id === id);
+  /** Only a slot that is being set is fitted: a change of anything else leaves the choice of an absent theme alone. */
+  const fitPatch = (settings: Settings, patch: Partial<Settings>, themes: readonly Theme[]): Settings => {
+    const fitted = fitSlots(settings, themes);
+    return {
+      ...settings,
+      ...("lightTheme" in patch ? { lightTheme: fitted.lightTheme } : {}),
+      ...("darkTheme" in patch ? { darkTheme: fitted.darkTheme } : {}),
+    };
+  };
 
   const renameCheck = (name: string): string | null =>
     isThemeName(name) ? null : `A theme name has 1 to ${THEME_LIMITS.name} characters.`;
@@ -211,6 +276,34 @@ export function createAppearanceStore(options: StoreOptions) {
         return `The color for "${token}" is not a literal color such as #1a2b3c or oklch(0.6 0.2 280).`;
     }
     return null;
+  };
+
+  /**
+   * The settings a set asks for, once each: what the user chooses after it stays. A theme with one palette brings its
+   * mode, unless a mode was set with it or after it. A theme that is not here yet is taken when it comes.
+   */
+  const take = ({ theme, themeSetAt, appearance, appearanceSetAt }: Published["selection"]) => {
+    const patch: Partial<Settings> = {};
+    const next: Taken = { ...(readKept(TAKEN_KEY) as Taken | null), ...taken };
+    const mode = `${appearance}@${appearanceSetAt}`;
+    if ((appearance === "light" || appearance === "dark" || appearance === "system") && next.appearance !== mode) {
+      patch.scheme = appearance;
+      next.appearance = mode;
+    }
+    const set = `${theme}@${themeSetAt}`;
+    const found = theme && next.theme !== set ? knownThemes(state).findLast((known) => known.id === theme) : undefined;
+    if (found) {
+      const [light, dark] = [supportsMode(found, "light"), supportsMode(found, "dark")];
+      if (light) patch.lightTheme = found.id;
+      if (dark) patch.darkTheme = found.id;
+      if (light !== dark && !(appearance && appearanceSetAt >= themeSetAt)) patch.scheme = light ? "light" : "dark";
+      next.theme = set;
+    }
+    if (!Object.keys(patch).length) return;
+    taken = next;
+    const wanted = withSettings(patch);
+    // Not written down when the choice was not: the next window takes it then.
+    if (sameSettings(wanted.settings, committed.settings) || commit(wanted).ok) keep(TAKEN_KEY, next);
   };
 
   return {
@@ -230,6 +323,22 @@ export function createAppearanceStore(options: StoreOptions) {
       editPreview = null;
       saveError = null;
       publish();
+    },
+
+    /** Shows the themes published for this computer as they are now, and takes a theme or a mode set since. */
+    setPublished({ themes, selection, skipped }: Published) {
+      const files = JSON.stringify(themes);
+      const changed = files !== publishedFiles;
+      if (changed) {
+        publishedFiles = files;
+        published = readPublished(themes);
+        keep(PUBLISHED_KEY, themes);
+      }
+      if (changed || skipped.join("\n") !== publishedProblems.join("\n")) {
+        publishedProblems = skipped;
+        publish();
+      }
+      take(selection);
     },
 
     update(patch: Partial<Settings>): Result {
@@ -255,7 +364,7 @@ export function createAppearanceStore(options: StoreOptions) {
     previewEdit(id: string | null, mode?: Mode, palette?: Palette) {
       if (id === null || !mode || !palette) editPreview = null;
       else {
-        const source = allThemes(committed.themes).find((theme) => theme.id === id);
+        const source = knownThemes(state).findLast((theme) => theme.id === id);
         editPreview = source ? { ...source, [mode]: palette } : null;
         editMode = mode;
       }
@@ -288,34 +397,33 @@ export function createAppearanceStore(options: StoreOptions) {
       if (committed.themes.length + themes.length > THEME_LIMITS.themes) {
         return { ok: false, error: `Agent keeps at most ${THEME_LIMITS.themes} themes of your own; delete one first.` };
       }
-      const taken = new Set(allThemes(committed.themes).map((theme) => theme.id));
-      if (themes.some((theme) => taken.has(theme.id)))
+      const ids = new Set(knownThemes(state).map((theme) => theme.id));
+      if (themes.some((theme) => ids.has(theme.id)))
         return { ok: false, error: "A theme with that id already exists." };
       return commit({ settings: committed.settings, themes: [...committed.themes, ...themes] });
     },
     rename(id: string, name: string): Result {
       const index = customIndex(id);
-      if (index < 0)
-        return { ok: false, error: "A built-in theme keeps its name; duplicate it to make one of your own." };
+      if (index < 0) return { ok: false, error: "This theme keeps its name; duplicate it to make one of your own." };
       const problem = renameCheck(name);
       if (problem) return { ok: false, error: problem };
       const themes = committed.themes.map((theme, at) => (at === index ? { ...theme, name: name.trim() } : theme));
       return sameThemes(themes, committed.themes) ? { ok: true } : commit({ settings: committed.settings, themes });
     },
     duplicate(id: string): ResultWithId {
-      const source = allThemes(committed.themes).find((theme) => theme.id === id);
+      const source = knownThemes(state).findLast((theme) => theme.id === id);
       if (!source) return { ok: false, error: "That theme is not there any more." };
       if (committed.themes.length >= THEME_LIMITS.themes)
         return { ok: false, error: `Agent keeps at most ${THEME_LIMITS.themes} themes of your own; delete one first.` };
-      const identity = freshIdentity(`${source.name} copy`.slice(0, THEME_LIMITS.name), allThemes(committed.themes));
-      const { builtin: _builtin, ...rest } = source;
+      const identity = freshIdentity(`${source.name} copy`.slice(0, THEME_LIMITS.name), knownThemes(state));
+      const rest = ownPart(source);
       const copy: Theme = { ...structuredClone(rest), ...identity };
       const result = commit({ settings: committed.settings, themes: [...committed.themes, copy] });
       return result.ok ? { ok: true, id: copy.id } : { ok: false, error: result.error };
     },
     remove(id: string): Result {
       const index = customIndex(id);
-      if (index < 0) return { ok: false, error: "A built-in theme cannot be deleted." };
+      if (index < 0) return { ok: false, error: "Only a theme of your own can be deleted." };
       const themes = committed.themes.filter((_, at) => at !== index);
       const settings = { ...committed.settings };
       if (settings.lightTheme === id) settings.lightTheme = DEFAULT_THEME_ID;
@@ -323,21 +431,21 @@ export function createAppearanceStore(options: StoreOptions) {
       editPreview = editPreview?.id === id ? null : editPreview;
       return commit({ settings, themes });
     },
-    /** Saves `palette` as the colors of `id` for `mode`. A built-in is left as it is and its copy is saved. */
+    /** Saves `palette` as the colors of `id` for `mode`. A built-in or published theme stays as it is; its copy is saved. */
     saveEdit(id: string, mode: Mode, palette: Palette, assign = false): ResultWithId {
       const problem = checkPalette(palette);
       if (problem) return { ok: false, error: problem };
-      const source = allThemes(committed.themes).find((theme) => theme.id === id);
+      const source = knownThemes(state).findLast((theme) => theme.id === id);
       if (!source) return { ok: false, error: "That theme is not there any more." };
       editPreview = null;
-      if (source.builtin) {
+      if (source.builtin || source.published) {
         if (committed.themes.length >= THEME_LIMITS.themes)
           return {
             ok: false,
             error: `Agent keeps at most ${THEME_LIMITS.themes} themes of your own; delete one first.`,
           };
-        const identity = freshIdentity(source.name, allThemes(committed.themes));
-        const { builtin: _builtin, ...rest } = source;
+        const identity = freshIdentity(source.name, knownThemes(state));
+        const rest = ownPart(source);
         const copy: Theme = { ...structuredClone(rest), ...identity, [mode]: { ...palette } };
         const themes = [...committed.themes, copy];
         const settings = assign
@@ -356,7 +464,8 @@ export function createAppearanceStore(options: StoreOptions) {
     /** Saves `css`, cleaned, as the CSS of the custom theme `id`. */
     saveCss(id: string, css: string): { ok: true; removed: number } | { ok: false; error: string } {
       const index = customIndex(id);
-      if (index < 0) return { ok: false, error: "A built-in theme has no CSS of its own; duplicate it first." };
+      if (index < 0)
+        return { ok: false, error: "Only the CSS of your own theme can be changed; duplicate this one first." };
       const cleaned = sanitizeCss(css);
       const themes = committed.themes.map((theme, at) => {
         if (at !== index) return theme;

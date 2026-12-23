@@ -26,6 +26,8 @@ export type ClientAccessView_Deserialize = {
 	problem: string,
 	/**  The settings file cannot be used, so nothing can be changed here. */
 	locked: boolean,
+	/**  Which connections the managed policy refuses, and who set it. Empty when it refuses none or `locked` is set. */
+	restricted: string,
 	addresses: AddressView[],
 	clients: ClientView[],
 	pairings: PairingView_Deserialize[],
@@ -57,6 +59,8 @@ export type ClientAccessView_Serialize = {
 	problem: string,
 	/**  The settings file cannot be used, so nothing can be changed here. */
 	locked: boolean,
+	/**  Which connections the managed policy refuses, and who set it. Empty when it refuses none or `locked` is set. */
+	restricted: string,
 	addresses: AddressView[],
 	clients: ClientView[],
 	pairings: PairingView_Serialize[],

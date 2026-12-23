@@ -78,11 +78,11 @@ pub struct LinkedHosts {
 /// Why the managed policy keeps linked environments off, if it does. ade-core reads `policy.json` into settings that
 /// do not name this key, so a value other than true or false gets there unrefused: it keeps them off, as false does.
 pub fn locked_by(policy: &ade_core::policy::Policy) -> Option<String> {
-    let path = ade_core::policy::PATH;
+    let owner = policy.owner();
     match policy.settings.get(KEY) {
         None | Some(Value::Bool(true)) => None,
-        Some(Value::Bool(false)) => Some(format!("{path} turns linked environments off on this computer.")),
-        Some(_) => Some(format!("{path} sets {KEY} to something other than true or false, so linked environments stay off on this computer.")),
+        Some(Value::Bool(false)) => Some(format!("{owner} turns linked environments off on this computer.")),
+        Some(_) => Some(format!("{owner} sets {KEY} to something other than true or false, so linked environments stay off on this computer.")),
     }
 }
 
@@ -650,7 +650,7 @@ mod adapter_tests {
         for value in [json!(false), json!("no"), json!("false"), json!("true"), json!(0), json!(1), Value::Null, json!({}), json!([])] {
             let settings = json!({"linked_environments": value});
             let reason = locked_by(&policy(settings.clone())).unwrap_or_else(|| panic!("{value} must keep them off"));
-            assert!(reason.starts_with(ade_core::policy::PATH), "{reason}");
+            assert!(reason.starts_with(&policy(Value::Null).owner()), "{reason}");
             assert!(reason.contains(if value == json!(false) { "turns linked environments off" } else { "stay off" }), "{value}: {reason}");
             // Turned on here before the policy came: the policy still wins, and they cannot be turned on or off.
             let root = tempfile::tempdir().unwrap();

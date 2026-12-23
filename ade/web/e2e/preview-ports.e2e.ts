@@ -110,7 +110,7 @@ printf 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Type: text/html\\r\\
     await invoke(page, "set_setting", { project: null, path: ["enablePreviewTunnel"], value: false });
     await expect(fetch("http://127.0.0.1:" + restarted.items[0]!.local)).rejects.toThrow();
     expect((await forward("list")).items).toEqual([]);
-    await expect(forward("start", 6789)).rejects.toThrow(/disabled/);
+    await expect(forward("start", 6789)).rejects.toThrow(/Preview tunnels are off\. Turn them on in Settings\./);
   } finally {
     await app.quit();
   }

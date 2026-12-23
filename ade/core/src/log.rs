@@ -28,16 +28,11 @@ pub fn capture(log: &Path) -> Result<(), String> {
     }
     let mut file = open(log).map_err(|error| format!("Cannot open {}: {error}", log.display()))?;
     let (terminal, reader) = redirect_stderr().map_err(|error| format!("Cannot make a pipe for the log: {error}"))?;
-    // With panic = "abort" a panic's message in the pipe dies with the reader thread, so the hook writes it itself.
-    let panic_terminal = terminal.as_ref().map(std::fs::File::try_clone).transpose().map_err(|error| error.to_string())?;
-    let panic_file = file.try_clone().map_err(|error| error.to_string())?;
-    std::panic::set_hook(Box::new(move |info| {
+    let last_terminal = terminal.as_ref().map(std::fs::File::try_clone).transpose().map_err(|error| error.to_string())?;
+    let _ = LAST.set((last_terminal, file.try_clone().map_err(|error| error.to_string())?));
+    std::panic::set_hook(Box::new(|info| {
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
-        let text = redact(&format!("thread '{thread}' {info}\n{}", std::backtrace::Backtrace::capture()));
-        if let Some(terminal) = &panic_terminal {
-            let _ = writeln!(&*terminal, "{text}");
-        }
-        let _ = writeln!(&panic_file, "{} {text}", now());
+        last_words(&format!("thread '{thread}' {info}\n{}", std::backtrace::Backtrace::capture()));
     }));
     std::thread::spawn(move || {
         let mut lines = redact::Lines::default();
@@ -52,6 +47,25 @@ pub fn capture(log: &Path) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// The terminal and the log, past the pipe.
+static LAST: std::sync::OnceLock<(Option<std::fs::File>, std::fs::File)> = std::sync::OnceLock::new();
+
+/// Writes what the process says right before it ends. In the pipe it would die with the reader thread, as a panic's
+/// message does with panic = "abort".
+pub fn last_words(text: &str) {
+    use std::io::Write as _;
+
+    let text = redact(text);
+    let Some((terminal, file)) = LAST.get() else {
+        eprintln!("{text}");
+        return;
+    };
+    if let Some(mut terminal) = terminal.as_ref() {
+        let _ = writeln!(terminal, "{text}");
+    }
+    let _ = writeln!(&*file, "{} {text}", now());
 }
 
 /// The log open for appending, readable by its owner only.

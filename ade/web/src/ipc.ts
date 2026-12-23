@@ -18,6 +18,7 @@ import type {
   Found,
   SessionHit,
   SettingField,
+  ManagedPolicy,
   SettingsView,
   ReviewComment,
   Command_Serialize as Command,
@@ -75,6 +76,7 @@ export type {
   Section,
   SessionRecord,
   SettingField,
+  ManagedPolicy,
   SettingsView,
   Status,
   Stop,
@@ -381,6 +383,9 @@ export const resizeTerminal = (id: number, cols: number, rows: number) => invoke
 export const loadLayout = () => invoke<Layout>("layout");
 
 export const saveLayout = (layout: Layout) => invoke("save_layout", { layout });
+
+/** Who manages this computer, or null when nobody does. */
+export const managedPolicy = () => invoke<ManagedPolicy | null>("managed_policy");
 
 /** The settings pages for `project`'s override, or for this device's settings.json when null. */
 export const settingsView = (project: string | null) => invoke<SettingsView>("settings_view", { project });

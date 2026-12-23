@@ -172,6 +172,31 @@ describe("M-02 import: T3 Code theme files", () => {
     expect(theme!.syntax?.dark?.keyword).toBe("#ff79c6");
   });
 
+  test("a T3 Code file's canvas and accent alone make a whole palette, and its colors go over it", () => {
+    const parsed = parseThemeImport(
+      JSON.stringify({
+        name: "Sea",
+        appearance: "dark",
+        canvas: "#0b1220",
+        accent: "#4ea1ff",
+        colors: { border: "red" },
+      }),
+      [],
+    );
+    if (!parsed.ok) throw new Error(parsed.error);
+    const { dark, light } = parsed.themes[0]!;
+    expect(light).toBeUndefined();
+    expect(dark).toMatchObject({
+      background: "#0b1220",
+      foreground: "#fafafa",
+      border: "red",
+      "primary.background": "#4ea1ff",
+      "primary.foreground": "#171717",
+    });
+    expect(Object.values(dark!).every((color) => isThemeColor(color))).toBe(true);
+    expect(bad(JSON.stringify({ name: "Sea", appearance: "dark", canvas: "#0b1220" }))).toMatch(/canvas and an accent/);
+  });
+
   test("a file of a version this code does not know is refused, not guessed at", () => {
     expect(bad(JSON.stringify({ version: 2, name: "X", appearance: "dark", colors: { canvas: "#000" } }))).toMatch(
       /version/i,

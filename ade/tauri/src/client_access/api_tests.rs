@@ -362,6 +362,27 @@ fn code_of(body: &Value) -> &str {
     body["error"]["code"].as_str().unwrap_or_default()
 }
 
+/// Both ways in are refused before a page, a mounted module or a token is looked at, and the answer names nobody.
+#[test]
+fn a_policy_refuses_every_request_of_the_kind_of_client_it_denies() {
+    const NAME: &str = "orchard.ts.net";
+    for (local, remote) in [(true, false), (false, true)] {
+        let lab = Lab::new();
+        {
+            let mut access = lab.context.access.lock().unwrap();
+            access.add_address("https://orchard.ts.net").unwrap();
+            access.restrict(NOW, local, remote, "Orchard").unwrap();
+        }
+        for path in ["ping", "me", "/", "/pair"] {
+            for (host, allowed) in [(HOST, local), (NAME, remote)] {
+                let (status, body, _) = lab.send(request("GET", path).header("Host", host));
+                assert_eq!((status, code_of(&body)) == (403, "policy"), !allowed, "{host} {path}: {status} {body}");
+                assert!(!body.to_string().contains("Orchard"), "{body}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_request_under_an_undeclared_name_or_from_another_sites_page_is_refused() {
     let lab = Lab::new();

@@ -18,6 +18,7 @@ import {
   sshForward,
   until,
 } from "./client-access-model";
+import { PanelText } from "./panel-text";
 
 /** The switch, what it does, and where the server listens while it is on. */
 export function AccessSwitch({
@@ -51,9 +52,16 @@ export function AccessSwitch({
             <AlertTitle>
               {view.locked ? "The client access settings cannot be used" : "Client access is not running"}
             </AlertTitle>
-            <AlertDescription>{view.problem}</AlertDescription>
+            <AlertDescription>
+              <PanelText text={view.problem} session="" />
+            </AlertDescription>
           </AlertContent>
         </AlertRoot>
+      )}
+      {view.restricted && (
+        <p className="text-sm text-secondary">
+          <PanelText text={view.restricted} session="" />
+        </p>
       )}
       {view.running && (
         <p role="status" className="flex flex-wrap items-center gap-2 text-sm">

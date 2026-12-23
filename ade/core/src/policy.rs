@@ -1,7 +1,7 @@
 //! The managed policy file an administrator installs where the user cannot write: it locks settings and caps the
 //! permission mode of every session.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,6 +13,16 @@ pub const PATH: &str = "/Library/Application Support/Agent/policy.json";
 pub const PATH: &str = r"C:\ProgramData\Agent\policy.json";
 #[cfg(target_os = "linux")]
 pub const PATH: &str = "/etc/agent/policy.json";
+
+/// The policy file this process reads. A debug build, which is never shipped, takes another one from `ADE_POLICY_FILE`,
+/// so a test of the built app installs a policy without writing to the system's folders.
+pub fn file() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("ADE_POLICY_FILE") {
+        return path.into();
+    }
+    PATH.into()
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -107,14 +117,20 @@ impl Policy {
         self.allowed_drivers.as_ref().is_none_or(|drivers| drivers.iter().any(|driver| driver == id))
     }
 
+    /// Who set the policy, as every refusal names them: the organization with its support page, or the file.
     pub fn owner(&self) -> String {
         if self.organization.is_empty() {
-            return PATH.into();
+            return file().display().to_string();
         }
         match &self.support_url {
             Some(url) => format!("{} ({url})", self.organization),
             None => self.organization.clone(),
         }
+    }
+
+    /// The refusal of a change to something the policy sets.
+    pub fn manages(&self, what: &str) -> String {
+        format!("{} manages {what}.", self.owner())
     }
 }
 
@@ -301,7 +317,12 @@ fn managed_preferences(path: &Path) -> Result<Option<Value>, String> {
 }
 #[cfg(windows)]
 fn native() -> Result<Option<Value>, String> {
-    let value = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Policies\Rokartur\Agent").and_then(|k| k.get_string("Policy"));
+    registry(windows_registry::LOCAL_MACHINE, r"SOFTWARE\Policies\Rokartur\Agent")
+}
+
+#[cfg(windows)]
+fn registry(root: &windows_registry::Key, path: &str) -> Result<Option<Value>, String> {
+    let value = root.open(path).and_then(|k| k.get_string("Policy"));
     match value {
         Ok(s) => serde_json::from_str::<Document>(&s).map(|doc| Some(doc.0)).map_err(|e| format!("Registry Policy: {e}")),
         Err(e) if e.code().0 as u32 == 0x80070002 => Ok(None),
@@ -313,19 +334,19 @@ fn native() -> Result<Option<Value>, String> {
     Ok(None)
 }
 
-fn select(file: Option<Value>, native: Option<Value>) -> Result<Option<(&'static str, Value)>, String> {
+fn select(file: Option<Value>, native: Option<Value>) -> Result<Option<(String, Value)>, String> {
     match (file, native) {
         (Some(_), Some(_)) => Err("Both native policy and a policy file are installed. Choose one source.".into()),
-        (Some(doc), None) => Ok(Some((PATH, doc))),
-        (None, Some(doc)) => Ok(Some(("managed preferences / registry", doc))),
+        (Some(doc), None) => Ok(Some((self::file().display().to_string(), doc))),
+        (None, Some(doc)) => Ok(Some(("managed preferences / registry".into(), doc))),
         _ => Ok(None),
     }
 }
-pub fn installed() -> Result<Option<(&'static str, Value)>, String> {
-    select(read_document(Path::new(PATH))?, native()?)
+pub fn installed() -> Result<Option<(String, Value)>, String> {
+    select(read_document(&file())?, native()?)
 }
 pub fn read(path: &Path) -> Result<Policy, String> {
-    let doc = if path == Path::new(PATH) { installed()?.map(|(_, doc)| doc) } else { read_document(path)? };
+    let doc = if path == file() { installed()?.map(|(_, doc)| doc) } else { read_document(path)? };
     doc.map(parse).transpose().map(Option::unwrap_or_default).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -417,6 +438,29 @@ mod managed_tests {
         assert!(select(Some(doc.clone()), managed_preferences(&file).unwrap()).is_err());
         let (_, selected) = select(None, managed_preferences(&file).unwrap()).unwrap().unwrap();
         assert_eq!(parse(selected).unwrap().owner(), "Org (https://example.org/help)");
+    }
+
+    /// `native` reads the same key under HKEY_LOCAL_MACHINE; a value there would reach every other test's store.
+    #[cfg(windows)]
+    #[test]
+    fn a_registry_policy_is_one_unambiguous_json_text() {
+        let path = format!(r"Software\Rokartur\AgentPolicyTest-{}", std::process::id());
+        let root = windows_registry::CURRENT_USER;
+        assert_eq!(registry(root, &path).unwrap(), None, "no key");
+        let key = root.create(&path).unwrap();
+        assert_eq!(registry(root, &path).unwrap(), None, "a key without the value");
+        let doc = json!({"schemaVersion":1,"organization":"Org","supportUrl":"https://example.org/help"});
+        key.set_string("Policy", doc.to_string()).unwrap();
+        let read = registry(root, &path).unwrap();
+        assert!(select(Some(doc), read.clone()).is_err(), "a file beside it");
+        assert_eq!(parse(select(None, read).unwrap().unwrap().1).unwrap().owner(), "Org (https://example.org/help)");
+        for text in ["{", r#"{"settings":{},"settings":{}}"#] {
+            key.set_string("Policy", text).unwrap();
+            assert!(registry(root, &path).unwrap_err().starts_with("Registry Policy: "), "{text}");
+        }
+        key.set_u32("Policy", 1).unwrap();
+        assert!(registry(root, &path).is_err(), "not text");
+        root.remove_tree(&path).unwrap();
     }
 
     #[test]

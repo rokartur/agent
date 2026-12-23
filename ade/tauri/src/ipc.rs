@@ -2938,6 +2938,11 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
             .map_err(|error| error.to_string())?;
     }
     if agents::abilities(&meta.command).in_terminal {
+        // Its own interface sets the permissions, so Agent could neither see nor stop a wider mode there.
+        let limit = live.state.lock().unwrap().max_mode.clone();
+        if !limit.is_empty() && limit != "full-access" {
+            return Err(format!("This agent runs in its own terminal, where Agent cannot keep the {limit} permission limit. Choose another agent. No prompt was sent."));
+        }
         if meta.private || meta.remote_host().is_some() {
             return Err("Use a local session for a terminal agent.".into());
         }
@@ -3472,6 +3477,7 @@ mod tests {
                 .register::<ade_core::event::ThreadTransfer>()
                 .register::<ade_core::event::MoveDestination>()
                 .register::<crate::cli_sessions::CliSession>()
+                .register::<crate::themes::Themes>()
                 .register::<crate::LaunchInfo>()
                 .register::<crate::os::Opened>()
                 .register::<ade_core::layout::Layout>()
@@ -3611,6 +3617,7 @@ mod tests {
                 .register::<crate::worktrees::SweepEntry>()
                 .register::<crate::worktrees::ActionsView>()
                 .register::<crate::files::SessionHit>()
+                .register::<crate::settings::ManagedPolicy>()
                 .register::<crate::settings::SettingsView>()
                 .register::<crate::settings::Triage>()
                 .register::<crate::forge::ForgeKind>()

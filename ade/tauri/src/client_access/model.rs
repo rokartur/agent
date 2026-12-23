@@ -170,11 +170,19 @@ pub enum AuthRefusal {
     Expired(String),
 }
 
+/// One kind of connection the managed policy refuses: this computer's own address or every declared one.
+struct Denied {
+    loopback: bool,
+    reason: String,
+}
+
 pub struct Access {
     path: PathBuf,
     stored: Stored,
     /// Why the file is not used; nothing is written while it is set.
     locked: Option<String>,
+    /// The connections the managed policy refuses while the others work, and why.
+    denied: Option<Denied>,
     pairings: Vec<Pairing>,
     /// Each client's `last_seen` as the file has it.
     saved_seen: Vec<(String, u64)>,
@@ -186,7 +194,8 @@ impl Access {
     /// Reads the file under `root`. Nothing is written and nothing listens yet.
     pub fn open(root: &Path, now: u64) -> Access {
         let path = root.join(FILE);
-        let mut access = Access { path, stored: Stored { version: VERSION, ..Stored::default() }, locked: None, pairings: Vec::new(), saved_seen: Vec::new(), attempts: ATTEMPTS, attempts_at: now };
+        let mut access =
+            Access { path, stored: Stored { version: VERSION, ..Stored::default() }, locked: None, denied: None, pairings: Vec::new(), saved_seen: Vec::new(), attempts: ATTEMPTS, attempts_at: now };
         match read_json::<Value>(&access.path) {
             Ok(None) => {}
             Ok(Some(value)) => match value.get("version").and_then(Value::as_u64) {
@@ -202,8 +211,23 @@ impl Access {
         access
     }
 
-    pub(super) fn restrict(&mut self, now: u64, owner: &str) -> Result<(), String> {
-        if self.locked.is_some() {
+    /// Applies the policy at the start: `local` lets this computer's own address in, `remote` the declared ones. A
+    /// client that came the way now refused is revoked, so a later policy does not let it back in.
+    pub(super) fn restrict(&mut self, now: u64, local: bool, remote: bool, owner: &str) -> Result<(), String> {
+        if self.locked.is_some() || (local && remote) {
+            return Ok(());
+        }
+        if local || remote {
+            let own = Via::Loopback.shown();
+            let ids: Vec<_> = self.stored.clients.iter().filter(|client| (client.via == own) == remote).map(|client| client.id.clone()).collect();
+            if !ids.is_empty() {
+                self.save(|stored| {
+                    stored.end(&ids, false, now);
+                    Ok(())
+                })?;
+            }
+            let reason = if remote { "allows client access through added addresses only, not through this computer's own." } else { "allows client access through this computer's own address only." };
+            self.denied = Some(Denied { loopback: remote, reason: format!("{owner} {reason}") });
             return Ok(());
         }
         if self.stored.enabled || !self.stored.clients.is_empty() || self.stored.terminals {
@@ -216,8 +240,18 @@ impl Access {
             })?;
         }
         self.pairings.clear();
-        self.locked = Some(format!("{owner} disables remote clients on this device."));
+        self.locked = Some(format!("{owner} turned client access off on this computer."));
         Ok(())
+    }
+
+    /// Which connections the managed policy refuses, and why.
+    pub fn restricted(&self) -> Option<&str> {
+        self.denied.as_ref().map(|denied| denied.reason.as_str())
+    }
+
+    /// Whether the managed policy refuses requests that arrive `via`.
+    pub fn denies(&self, via: &Via) -> bool {
+        self.denied.as_ref().is_some_and(|denied| denied.loopback == (*via == Via::Loopback))
     }
 
     pub fn locked(&self) -> Option<&str> {
@@ -313,6 +347,7 @@ impl Access {
 
     pub fn add_address(&mut self, text: &str) -> Result<String, String> {
         let origin = Address::parse(text)?.origin();
+        self.permit(false)?;
         let added = origin.clone();
         self.save(move |stored| {
             if stored.addresses.contains(&origin) {
@@ -325,6 +360,14 @@ impl Access {
             Ok(())
         })?;
         Ok(added)
+    }
+
+    /// Refuses a change that needs the kind of connection the managed policy denies.
+    fn permit(&self, loopback: bool) -> Result<(), String> {
+        match &self.denied {
+            Some(denied) if denied.loopback == loopback => Err(denied.reason.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Removes a declared address. Requests under it are refused from now on, and a pairing whose link opens it is
@@ -383,6 +426,7 @@ impl Access {
             Some(origin) => self.addresses().iter().map(Address::origin).find(|declared| declared == origin).ok_or("That address is no longer in the list. Choose another. Nothing was created.")?,
             None => own,
         };
+        self.permit(address == super::address::loopback(self.stored.port))?;
         if (kind == "agent" || scopes.contains(&Scope::Terminal)) && address != super::address::loopback(self.stored.port) && !address.starts_with("https://") {
             return Err("Choose an HTTPS address or this computer's local address. Nothing was created.".into());
         }
@@ -809,13 +853,41 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut access = on(root.path());
         let (_, token) = paired(&mut access, &[Scope::Read], NOW);
-        access.restrict(NOW, "IT").unwrap();
+        access.restrict(NOW, false, false, "IT").unwrap();
         assert!(!access.enabled() && access.clients().is_empty());
         assert!(access.set_enabled(true, None).is_err());
         let mut again = Access::open(root.path(), NOW);
         assert!(!again.enabled());
         again.set_enabled(true, None).unwrap();
         assert_eq!(again.authenticate(token.expose(), NOW), Err(AuthRefusal::Revoked));
+    }
+
+    /// `limits.clients` names the local browser and remote devices apart: each combination but "none" keeps its own.
+    #[test]
+    fn a_policy_that_names_one_kind_of_client_refuses_the_other() {
+        const ORIGIN: &str = "https://orchard.ts.net";
+        let declared = Via::Declared(ORIGIN.into());
+        for (local, remote) in [(true, true), (true, false), (false, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let mut access = on(root.path());
+            access.add_address(ORIGIN).unwrap();
+            let mut join = |address: Option<&str>, via: &Via| {
+                let code = access.pair("Device", vec![Scope::Read], address, NOW).unwrap().code().expose().to_string();
+                access.redeem(&code, "", "", via, NOW).unwrap().1
+            };
+            let tokens = [join(None, &Via::Loopback), join(Some(ORIGIN), &declared)];
+            let mut access = Access::open(root.path(), NOW);
+            access.restrict(NOW, local, remote, "IT").unwrap();
+            assert!(access.enabled(), "the listener stays for the kind that is left");
+            assert_eq!((access.denies(&Via::Loopback), access.denies(&declared)), (!local, !remote));
+            assert_eq!(access.restricted().is_some(), !(local && remote));
+            for (token, allowed) in tokens.iter().zip([local, remote]) {
+                assert_eq!(access.authenticate(token.expose(), NOW).err(), (!allowed).then_some(AuthRefusal::Revoked));
+            }
+            assert_eq!(access.pair("Next", vec![Scope::Read], None, NOW).is_ok(), local);
+            assert_eq!(access.pair("Next", vec![Scope::Read], Some(ORIGIN), NOW).is_ok(), remote);
+            assert_eq!(access.add_address("https://pear.ts.net").is_ok(), remote);
+        }
     }
 
     #[test]

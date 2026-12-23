@@ -431,5 +431,12 @@
   "{time} observed CPU time": "관측된 CPU 시간 {time}",
   "{value}h": "{value}시간",
   "{value}m": "{value}분",
-  "{value}s": "{value}초"
+  "{value}s": "{value}초",
+  "Without an answer by {time}, the run goes on.": "{time}까지 답변이 없으면 실행이 계속됩니다.",
+  "Published": "게시됨",
+  "Files in the themes folder that are not used:": "테마 폴더에서 사용되지 않는 파일:",
+  "Saving makes a copy of your own; the published theme stays as it is.": "저장하면 내 사본이 만들어지고 게시된 테마는 그대로 유지됩니다.",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "게시된 테마의 CSS는 해당 파일에 있습니다. 색상 사본을 저장한 다음 사본을 편집하세요.",
+  "Managed by {organization}.": "{organization}에서 관리합니다.",
+  "Get help": "도움 받기"
 }

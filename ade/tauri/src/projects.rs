@@ -236,7 +236,7 @@ pub async fn project_folders(store: State<'_, Mutex<Store>>, project: String, pr
             return Err("Attached folders changed. Reload the list and try again.".into());
         }
         if store.locked(&["attachedFolders"]) {
-            return Err("Project folders are managed by policy.".into());
+            return Err(store.policy.manages("project folders"));
         }
         let mut record = store.project(&project).unwrap_or_else(|| ade_core::store::Project { path: project.clone(), ..Default::default() });
         let mut past: Vec<String> = record.settings.get("previousAttachedFolders").cloned().map(serde_json::from_value).transpose().map_err(|e| e.to_string())?.unwrap_or_default();

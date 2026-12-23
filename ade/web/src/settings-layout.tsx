@@ -6,6 +6,7 @@
 import "./settings-page.css";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { createContext, use, useId, useState, type MouseEvent, type ReactElement, type ReactNode } from "react";
+import { ManagedBy } from "./managed-policy";
 import { useTranslation } from "./internationalization";
 import { SettingsIcon, type SettingsIconName } from "./settings-icons";
 
@@ -86,6 +87,7 @@ export function SettingsRow({
   description,
   status,
   statusId,
+  managed,
   reset,
   inheritance,
   quietInheritance,
@@ -100,6 +102,8 @@ export function SettingsRow({
   /** Where the value comes from, or what state the row is in. */
   status?: ReactNode;
   statusId?: string;
+  /** A managed policy locks the row: its status says who set it. */
+  managed?: boolean;
   reset?: ReactNode;
   inheritance?: ReactNode;
   /** Shows the inheritance button only while the row is hovered or holds the focus. */
@@ -129,9 +133,10 @@ export function SettingsRow({
             )}
           </div>
           {description && <p className="settings-row-description">{description}</p>}
-          {status && (
+          {(status || managed) && (
             <div id={statusId} className="settings-row-status">
               {status}
+              {managed && <ManagedBy />}
             </div>
           )}
         </div>

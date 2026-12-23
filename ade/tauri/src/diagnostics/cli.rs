@@ -84,7 +84,7 @@ pub fn run(args: &[String]) -> Option<i32> {
     let (os, app) = if word == TRIAGE { (triage::os_description(), triage::app_process(&(process::Probe::system().table)(), &exe, env.pid)) } else { Default::default() };
     let host = Host {
         now_ms: time::now_ms(),
-        policy: PathBuf::from(ade_core::policy::PATH),
+        policy: ade_core::policy::file(),
         exe,
         os,
         app,

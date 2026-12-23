@@ -431,5 +431,12 @@
   "{time} observed CPU time": "已观测 CPU 时间 {time}",
   "{value}h": "{value} 小时",
   "{value}m": "{value} 分钟",
-  "{value}s": "{value} 秒"
+  "{value}s": "{value} 秒",
+  "Without an answer by {time}, the run goes on.": "如果在 {time} 之前没有回答，运行将继续。",
+  "Published": "已发布",
+  "Files in the themes folder that are not used:": "主题文件夹中未使用的文件：",
+  "Saving makes a copy of your own; the published theme stays as it is.": "保存时会创建你自己的副本；已发布的主题保持不变。",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "已发布主题的 CSS 位于其文件中。请先保存一份颜色副本，再编辑该副本。",
+  "Managed by {organization}.": "由 {organization} 管理。",
+  "Get help": "获取帮助"
 }

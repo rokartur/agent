@@ -54,7 +54,7 @@ pub fn mcp_gateway(store: tauri::State<'_, Mutex<Store>>, change: Option<Value>)
     let locked = locked(&store);
     if let Some(change) = change {
         if locked {
-            return Err("MCP sharing is controlled by policy.".into());
+            return Err(store.policy.manages("MCP sharing"));
         }
         let enabled = change["enabled"].as_bool().ok_or("Choose an MCP gateway setting.")?;
         if let Some(name) = change["name"].as_str() {

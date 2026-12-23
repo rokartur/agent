@@ -26,7 +26,7 @@ const PACKAGES: &[(&str, &str, &str)] = &[
 static JOB: Mutex<()> = Mutex::new(());
 const DAY: u64 = 86_400_000;
 const BUSY: &str = "A provider update check is already running.";
-const LOCKED: &str = "Provider updates are managed by policy or turned off.";
+const OFF: &str = "Provider updates are turned off.";
 const UNSUPPORTED: &str = "Only existing global npm installations can be updated here.";
 
 fn locked(store: &Store) -> bool {
@@ -44,7 +44,7 @@ pub(super) fn checks(store: &Store) -> bool {
 
 fn save(store: &mut Store, request: &Value) -> Result<Value, String> {
     if locked(store) {
-        return Err(LOCKED.into());
+        return Err(store.policy.manages("provider updates"));
     }
     let enabled = request["checks"].as_bool().ok_or("Choose whether to check for updates.")?;
     let automatic = enabled && request["automatic"] == true;
@@ -91,8 +91,11 @@ fn free(app: &AppHandle, store: &Store) -> bool {
 }
 fn allowed(store: &Store, automatic: bool) -> Result<(), String> {
     let prefs = values(store);
-    if locked(store) || prefs["checks"] != true || (automatic && prefs["automatic"] != true) {
-        return Err(LOCKED.into());
+    if locked(store) {
+        return Err(store.policy.manages("provider updates"));
+    }
+    if prefs["checks"] != true || (automatic && prefs["automatic"] != true) {
+        return Err(OFF.into());
     }
     Ok(())
 }

@@ -50,6 +50,7 @@ import {
   weightSummary,
   weightTitle,
 } from "./linked-hosts-model";
+import { PanelText } from "./panel-text";
 
 const SELECT =
   "min-w-0 rounded-md border border-border bg-background px-2 py-1 text-sm disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-accent";
@@ -116,7 +117,9 @@ export function LinkedSwitch({
           <AlertIcon />
           <AlertContent>
             <AlertTitle>Linked environments are managed on this computer</AlertTitle>
-            <AlertDescription>{view.locked}</AlertDescription>
+            <AlertDescription>
+              <PanelText text={view.locked} session="" />
+            </AlertDescription>
           </AlertContent>
         </AlertRoot>
       )}

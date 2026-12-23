@@ -431,5 +431,12 @@
   "{time} observed CPU time": "{time} de tiempo de CPU observado",
   "{value}h": "{value} h",
   "{value}m": "{value} min",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "Without an answer by {time}, the run goes on.": "Sin respuesta antes de {time}, la ejecución continúa.",
+  "Published": "Publicado",
+  "Files in the themes folder that are not used:": "Archivos de la carpeta de temas que no se usan:",
+  "Saving makes a copy of your own; the published theme stays as it is.": "Al guardar se crea una copia propia; el tema publicado no cambia.",
+  "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "El CSS de un tema publicado está en su archivo. Guarda una copia de los colores y edita la copia.",
+  "Managed by {organization}.": "Administrado por {organization}.",
+  "Get help": "Obtener ayuda"
 }

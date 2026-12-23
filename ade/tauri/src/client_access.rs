@@ -93,6 +93,8 @@ pub struct ClientAccessView {
     pub problem: String,
     /// The settings file cannot be used, so nothing can be changed here.
     pub locked: bool,
+    /// Which connections the managed policy refuses, and who set it. Empty when it refuses none or `locked` is set.
+    pub restricted: String,
     pub addresses: Vec<AddressView>,
     pub clients: Vec<ClientView>,
     pub pairings: Vec<PairingView>,
@@ -181,11 +183,8 @@ impl ClientAccess {
     }
 
     pub fn apply_policy(&self, policy: &ade_core::policy::Policy) -> Result<(), String> {
-        if !policy.allows("remote") {
-            // Revoke pairings before starting the listener, even if a later policy allows new devices.
-            self.context.access.lock().unwrap().restrict(self.context.now(), &policy.owner())?;
-        }
-        Ok(())
+        // Revoke pairings before starting the listener, even if a later policy allows new devices.
+        self.context.access.lock().unwrap().restrict(self.context.now(), policy.allows("local-browser"), policy.allows("remote"), &policy.owner())
     }
 
     fn view(&self) -> ClientAccessView {
@@ -207,6 +206,7 @@ impl ClientAccess {
             local: if access.port() == 0 { String::new() } else { address::loopback(access.port()) },
             problem,
             locked: access.locked().is_some(),
+            restricted: access.restricted().unwrap_or_default().into(),
             addresses: access.addresses().iter().map(|address| AddressView { origin: address.origin(), https: address.https }).collect(),
             clients: access
                 .clients()

@@ -1380,7 +1380,7 @@ impl Store {
         }
         let user = read_device_settings(&root.join("settings.json"))?;
         let schedules = crate::wake::load(root)?;
-        let policy = crate::policy::read(Path::new(crate::policy::PATH))?;
+        let policy = crate::policy::read(&crate::policy::file())?;
         Ok(Store {
             root: root.to_path_buf(),
             user,
@@ -1556,7 +1556,7 @@ impl Store {
         }
         let groups = ["secretProviders", "agents", "providers", "textGenerators", "env"];
         if groups.iter().any(|key| self.locked(&[key])) {
-            return Err("Secret settings are managed on this device.".into());
+            return Err(self.policy.manages("secret settings"));
         }
         self.update_user(None, |previous, user| {
             if groups.iter().any(|key| previous[*key] != user[*key]) {

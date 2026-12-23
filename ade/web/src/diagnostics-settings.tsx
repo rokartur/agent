@@ -9,6 +9,7 @@ import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } fr
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useId, useState } from "react";
+import { PanelText } from "./panel-text";
 import {
   errorText,
   FEEDBACK_SETTINGS_KEY,
@@ -226,6 +227,7 @@ export function AgentFeedbackRowView({
       title={title}
       titleId={titleId}
       description={feedbackModeDescription(settings.mode, t)}
+      managed={settings.locked}
       status={
         <>
           {error ? (
@@ -235,7 +237,7 @@ export function AgentFeedbackRowView({
           ) : null}
           {settings.off_because && settings.mode !== "off" ? (
             <span className="block text-warning">
-              {t("Off on this machine: {reason}.", { reason: settings.off_because })}
+              <PanelText text={t("Off on this machine: {reason}.", { reason: settings.off_because })} session="" />
             </span>
           ) : null}
           <span className="block break-all">{t("Saved reports: {path}", { path: settings.reports_path })}</span>

@@ -129,7 +129,10 @@ fn execute(inner: &Inner, args: &[String]) -> Result<Value, String> {
         ("store", [sub, key, value]) if sub == "set" && !key.trim().is_empty() => engine.workflow_store(Some((key, parse(value)?))),
         ("hooks", []) => {
             let view = engine.view(inner.listener_view(), now)?;
-            if !view.webhooks_allowed || !view.settings.webhooks {
+            if let Some(denial) = view.webhook_denial {
+                return Err(denial);
+            }
+            if !view.settings.webhooks {
                 return Err("Webhook tasks are disabled.".into());
             }
             let mut hooks = Vec::new();

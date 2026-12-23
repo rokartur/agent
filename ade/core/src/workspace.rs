@@ -475,7 +475,7 @@ pub fn git_ceiling(root: &Path) -> std::ffi::OsString {
 /// Only device settings and administrator policy determine managed locations.
 /// No project file can grant ownership of a different checkout.
 fn device_locations(root: &Path) -> crate::store::Settings {
-    let policy = crate::policy::read(Path::new(crate::policy::PATH)).unwrap_or_default();
+    let policy = crate::policy::read(&crate::policy::file()).unwrap_or_default();
     let user = read_json::<Value>(&root.join("settings.json")).ok().flatten().unwrap_or_default();
     crate::store::resolve(&[&policy.settings, &user, &policy.defaults]).unwrap_or_default()
 }

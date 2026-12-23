@@ -80,19 +80,22 @@ impl Env {
 pub struct Layers {
     pub user: Value,
     pub policy: Value,
+    /// Who set the policy.
+    pub owner: String,
 }
 
 impl Layers {
     pub fn of(store: &ade_core::store::Store) -> Layers {
         let layers = store.layers("");
-        Layers { user: layers.user, policy: layers.policy }
+        Layers { user: layers.user, policy: layers.policy, owner: store.policy.owner() }
     }
 
     /// The layers as the files hold them, for a command that runs without the window. A file that cannot be read is
     /// an error: a policy the command cannot read must not read as no policy.
     pub fn from_files(root: &Path, policy: &Path) -> Result<Layers, String> {
         let user = ade_core::store::read_json::<Value>(&root.join("settings.json"))?.unwrap_or_default();
-        Ok(Layers { user, policy: ade_core::policy::read(policy)?.settings })
+        let policy = ade_core::policy::read(policy)?;
+        Ok(Layers { user, owner: policy.owner(), policy: policy.settings })
     }
 }
 

@@ -533,6 +533,9 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
         Err(Refused::Host) => return answer(Response::error(421, "misdirected", "Agent does not answer under this address. Add it to the addresses in Agent's client access settings.")),
         Err(Refused::Origin) => return answer(other_site()),
     };
+    if context.access.lock().unwrap().denies(&via) {
+        return answer(Response::error(403, "policy", "The policy of this computer does not allow clients on this address."));
+    }
     let path = head.path.clone();
     let Some(rest) = path.strip_prefix(PREFIX) else {
         if !page::is_built_in(&path)

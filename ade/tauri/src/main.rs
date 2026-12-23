@@ -45,6 +45,8 @@ mod settings;
 mod sidebar;
 mod speech;
 mod term;
+mod theme_cli;
+mod themes;
 mod thread;
 mod tool_settings;
 mod updates;
@@ -145,6 +147,11 @@ fn main() {
     #[cfg(target_os = "macos")]
     ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
+    // A bare word such as `theme` is a command, not a flag, a link or a file.
+    #[cfg(windows)]
+    if args.get(1).is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_lowercase())) {
+        ade_core::windows::attach_console();
+    }
     #[cfg(target_os = "linux")]
     if matches!(args.as_slice(), [_, command, action, ..] if command == "browser" && action == "open") {
         std::process::exit(if term::open_browser(&args[3..]) { 0 } else { 1 });
@@ -174,7 +181,7 @@ fn main() {
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
-    if let Some(code) = policy_cli::run(&args).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
+    if let Some(code) = policy_cli::run(&args).or_else(|| theme_cli::run(&args)).or_else(|| doctor::cli::run(&args)).or_else(|| diagnostics::cli::run(&args)) {
         std::process::exit(code);
     }
     let bench = if arg("--bench-start") {
@@ -265,7 +272,7 @@ fn main() {
     let store = match ade_core::store::Store::open(&root) {
         Ok(store) => store,
         Err(error) => {
-            eprintln!("ade: {}", ade_core::log::redact(&error));
+            ade_core::log::last_words(&format!("ade: {error}"));
             if bench.is_none() && error.starts_with("Unrecognized or incomplete log ") {
                 // Do not initialise a replacement store, agents, integrations or
                 // the normal IPC surface when the index cannot be understood.
@@ -293,7 +300,7 @@ fn main() {
     }
     let desktop = desktop::Desktop::new(desktop::Env::detect(&root), &instance.args, &instance.cwd);
     if !store.policy.allows("desktop") {
-        eprintln!("Agent desktop is disabled by managed policy.");
+        ade_core::log::last_words(&format!("ade: {} does not allow the Agent desktop app on this computer.", store.policy.owner()));
         std::process::exit(1);
     }
     secret_provider::configure(&store);
@@ -377,6 +384,7 @@ fn main() {
                 }
                 background::start(&handle);
                 keybindings::start(&handle);
+                themes::start(&handle);
                 ade_core::instance::listen(&socket, move |launch| desktop::deliver(&handle, &launch.args, &launch.cwd))?;
             }
             Ok(())

@@ -22,6 +22,46 @@ A webhook task runs when a program sends a POST request to its address. Turn on 
 
 An administrator can set `"webhookTasks": false` in the managed `policy.json` and restart Agent. This prevents the listener from starting and blocks pending webhook runs. Other scheduled tasks keep their schedules. Removing the restriction restores the device preference on the next launch.
 
+## Write a workflow
+
+Turn on **Settings → Labs → Workflows**, open **Workflows** and choose **Definitions → New workflow**. A TypeScript workflow is a `.ts` file with one `export default T3.workflow(…)`. It is saved in `~/.agents/app/automations/workflows/`, and Agent picks up edits made in another editor. Turning Workflows off holds new work and keeps every saved step, so a run goes on from the same place when you turn it back on.
+
+```ts
+const { workflow, step, ask, agent } = T3;
+
+export default workflow("release", { version: 1, asks: { gate: "Release gate" } }, Effect.fn(function* () {
+  const notes = yield* step(
+    "notes",
+    { returns: Schema.String, retry: { times: 3, schedule: Schedule.exponential("30 seconds") } },
+    Effect.sync(() => "Notes for " + new Date().toDateString()),
+  );
+  const answer = yield* ask("ship", { title: notes, kind: "gate", choices: ["Ship", "Hold"], timeout: "2 days" });
+  if (Option.isNone(answer) || answer.value.choice !== "Ship") return "held";
+  return yield* agent("publish", { brief: "Publish the release." });
+}));
+```
+
+The API is a subset of T3 Code's. A file that uses a name or an option outside it stops with an error that names what is missing.
+
+| Call | Options |
+| --- | --- |
+| `workflow(name, options, body)` | `version`, `payload`, `returns`, `triggers`, `asks`, `concurrency` |
+| `step(name, options, effect)` | `returns`, `retry: { times, schedule }` |
+| `ask(name, options)` | `title`, `choices` (text, or `value`, `description` and `requireReason`), `kind`, `data`, `links` (`label`, `url`), `timeout` |
+| `agent(name, options)` | `brief`, `returns`, `title`, `project`, `thread` |
+| `within(pool, options, effect)` | `limit` |
+| `wait(name, options)` | `returns`, `channel` |
+| `stop(reason)`, `title(text)`, `subject(…)`, `tags(…)`, `store` | |
+| Triggers | `every(interval)` such as `"10 minutes"`, `daily(time, { weekdays })`, `webhook(name)`, `issues.opened` and `pullRequests.opened` (`project`, `query`; `labels` for issues) |
+| Schemas for `payload` | `Tick` for `every` and `daily`, `WebhookRequest`, `Issue`, `PullRequest` |
+
+`Effect` has `fn`, `gen`, `succeed`, `fail`, `sync`, `all`, `map` and `flatMap`. `Option` has `none`, `some`, `isNone` and `isSome`. `Schema` has `Unknown`, `String`, `Boolean`, `Number`, `Int`, `Void`, `Literal`, `Literals`, `optional`, `Array` and `Struct`. Write a duration as a number of milliseconds, as text such as `"5 minutes"`, or with `Duration.minutes(5)`.
+
+- **Retry.** A step that fails runs again up to `times` more. Without a `schedule` it runs again at once. `Schedule.spaced(gap)` waits the same time before each try, and `Schedule.exponential(gap, factor)` waits longer each time. The waits survive a restart. When the tries are used up, the run fails and Agent tries the whole run again after 5, 20 and 80 minutes. A result that does not match `returns` is not tried again.
+- **Limits.** `within("deploy", { limit: 1 }, …)` is a lock over the whole section: the run keeps its place while it waits for an answer, between steps and before a retry. `concurrency` limits the runs of one workflow the same way. A run that waits for a place reads **Queued**. A paused run gives its places up and waits for them again when you resume it.
+- **Timeout.** When nobody answers a question before its `timeout`, `ask` returns `Option.none()` and the run goes on, also if Agent was closed at that moment. Without a `timeout` the question stays open.
+- **Not supported.** `sleep`, `skip`, `invoke`, `signal`, `start`, `runs`, `step.try`, `agent.try`, a `timeout` for `wait` or `agent`, a model or a workspace for `agent`, `onEnd` and `resumeAfter`. A step name that starts with `@pool:` is reserved and refused.
+
 ## Work with Forgejo issues
 
 Sign in with `gt` on the host named in the Git remote. Open **Issues** to create an issue or update its title, description and labels. Agent reads Markdown templates from `.forgejo/ISSUE_TEMPLATE` and `.gitea/ISSUE_TEMPLATE`. Choose labels that already exist in the repository.
@@ -79,6 +119,32 @@ Use the clock on a conversation to move it to **Snoozed**. Choose **Wake** to br
 ## Choose a background for new sessions
 
 An empty session has a dotted picture behind it until its first message. In **Settings → Appearance → New session background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
+
+## Publish a theme for this computer
+
+A theme file is JSON. A canvas and an accent are enough, `colors` sets single colors over them, and `variants.light` or `variants.dark` holds the colors of the other mode:
+
+```json
+{ "name": "Sea", "appearance": "dark", "canvas": "#0b1220", "accent": "#4ea1ff" }
+```
+
+Publish it and show it in the open windows from a terminal, with the app running or not:
+
+```sh
+ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
+"$ade" theme set ~/sea.json   # publish as "sea" and show it; --id gives another id
+"$ade" theme set grove        # a built-in or published theme
+"$ade" theme show
+"$ade" theme clear            # set none; the windows keep the one they show
+```
+
+On Windows the program is `ade-tauri.exe`. The command prompt comes back before the answer is printed; `start /wait ade-tauri.exe theme show` waits for it.
+
+Published themes are files in `~/.agents/app/themes/`, and Agent picks up a change there at once. An id has lowercase letters, digits and hyphens. `system`, `light`, `dark` and the built-in names are reserved. The folder holds up to 32 themes and 2 MiB, 512 KiB each. For a background, put a WebP, PNG or JPEG image of up to 16 MB beside the file under the same id, such as `sea.png`, and place it with the theme's `css`: `.chat-body { background: var(--theme-background-image) center / cover no-repeat; }`. CSS stays off until you turn on **Allow custom CSS** for the window.
+
+A window takes each set once, so the theme and mode you choose after it stay. Under **Settings → Appearance → Themes** these themes read **Published**. **Customize** saves a copy of your own. A theme of your own with the same id is shown instead of the published one.
+
+An app connected through MCP can do the same with `agent_theme_read` and `agent_theme_set` when you allowed it to operate tasks.
 
 ## Read math in replies
 
@@ -199,3 +265,41 @@ Under **Device terminals**, end one shell or all of them. Ending a shell can los
 ## Use Agent in another app
 
 Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.
+
+## Manage Agent for an organization
+
+An administrator can lock settings and limit what Agent does on a computer. Agent reads one policy at its start, from one of these places:
+
+- **A file only an administrator can write.** `/Library/Application Support/Agent/policy.json` on macOS, `/etc/agent/policy.json` on Linux and `C:\ProgramData\Agent\policy.json` on Windows.
+- **Your management tool.** On macOS an MDM profile for the domain `com.rokartur.agent`, on Windows the registry value `Policy` in `HKLM\SOFTWARE\Policies\Rokartur\Agent`, which Group Policy sets. Both hold the same JSON as text.
+
+Agent does not start when both a file and a management tool give it a policy, or when the policy cannot be read, is not valid JSON, names a key twice or has a key Agent does not know. The reason goes to Agent's log, `~/.agents/app/ade.log`, and on macOS and Linux to the terminal it was started from.
+
+```json
+{
+  "schemaVersion": 1,
+  "organization": "Orchard",
+  "supportUrl": "https://example.org/agent-help",
+  "settings": {
+    "keep_awake": { "value": false, "locked": true },
+    "resume_on_start": { "value": true, "locked": false }
+  },
+  "limits": {
+    "maxRuntimeMode": "approval-required",
+    "clients": ["desktop"]
+  }
+}
+```
+
+A setting with `"locked": true` cannot be changed. Settings shows **Managed by Orchard** next to it with a link to `supportUrl`. With `"locked": false` the value is only a new default.
+
+| Limit | Effect |
+| --- | --- |
+| `maxRuntimeMode` | The loosest permission mode: `plan`, `approval-required`, `auto-accept-edits`, `auto` or `full-access`. A session set to start in a looser mode ends in an error and sends no prompt. Program paths, folders, launch arguments and environment variables of providers become read-only, and agents that run in their own terminal do not start. |
+| `clients` | Who may use Agent: `desktop` for the window, `local-browser` for clients on this computer's own address, `remote` for clients on an added address. An SSH forward arrives on the computer's own address. A client that is no longer allowed is unpaired. |
+| `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
+| `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
+| `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
+| `browserCookieImport` | `false` forbids importing cookies from another browser. |
+
+The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.

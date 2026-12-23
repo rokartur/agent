@@ -948,6 +948,70 @@ test("BAR-65: agent default, device edit and reload keep distinct layouts", asyn
   }
 });
 
+test("CFG-18: an outside agent publishes a theme, sets it and undoes it; reserved ids and a reader are refused", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: [] }]);
+  const { page, quit } = await launch(home);
+  try {
+    const { on, token } = await operator(page, "E2E Themes");
+    const night = { name: "Night", appearance: "dark", canvas: "#101418", accent: "#7aa2f7" };
+    const root = () =>
+      page.evaluate(() => {
+        const { documentElement } = document;
+        return [
+          documentElement.getAttribute("data-theme"),
+          getComputedStyle(documentElement).getPropertyValue("--background").trim(),
+        ];
+      });
+    const first = (await tool(on.port, token, "t3_theme_read")).value;
+    expect(first).toMatchObject({ current: "", published: [], builtIn: ["agent", "grove", "ocean", "ember", "iris"] });
+    expect(first.themesDir).toBe(join(home, ".agents", "app", "themes"));
+    expect(String(first.guide)).toContain("--theme-background-image");
+
+    for (const themeId of ["system", "light", "dark", "agent", "grove", "ocean", "ember", "iris", "Night"]) {
+      const { refused, value } = await tool(on.port, token, "t3_theme_set", { themeId, theme: night });
+      expect(refused, themeId).toBe(true);
+      expect(JSON.stringify(value), themeId).toContain("not a valid theme id");
+    }
+    for (const wrong of [{}, { theme: night }, { themeId: "missing" }, { appearance: "dim" }]) {
+      expect((await tool(on.port, token, "t3_theme_set", wrong)).refused, JSON.stringify(wrong)).toBe(true);
+    }
+    expect((await tool(on.port, token, "t3_theme_read")).value).toMatchObject({ current: "", published: [] });
+
+    const set = await tool(on.port, token, "t3_theme_set", { themeId: "night", theme: night });
+    expect(set).toMatchObject({ refused: false, value: { themeId: "night", published: true } });
+    await expect.poll(root).toEqual(["dark", "#101418"]);
+    expect((await tool(on.port, token, "t3_theme_read", { themeId: "night" })).value).toMatchObject({
+      current: "night",
+      published: [{ id: "night", name: "Night", hasCss: false, hasBackground: false }],
+      theme: night,
+    });
+    // The same id again updates it, and the stock theme with a mode is the way back.
+    await tool(on.port, token, "t3_theme_set", { themeId: "night", theme: { ...night, canvas: "#181014" } });
+    await expect.poll(root).toEqual(["dark", "#181014"]);
+    await tool(on.port, token, "t3_theme_set", { themeId: "agent", appearance: "light" });
+    await expect.poll(async () => (await root())[0]).toBe("light");
+    expect((await root())[1]).not.toBe("#181014");
+
+    const reader = (await invoke(page, "external_mcp_pair", {
+      label: "Reader",
+      scopes: [READ],
+      address: null,
+    })) as PairingTicket_Serialize;
+    const asked = await askToSignIn(on.port, "Reader", READ);
+    const approved = await decide(on.port, { request: asked.request, decision: "approve", code: reader.code });
+    const signed = await exchange(on.port, asked.clientId, at(approved.json, "result", "redirect") as string);
+    expect((await tool(on.port, signed.token, "t3_theme_read")).refused).toBe(false);
+    const denied = await tool(on.port, signed.token, "t3_theme_set", { themeId: "night" });
+    expect(denied).toMatchObject({ refused: true, value: { code: "capability_denied" } });
+    expect((await tool(on.port, token, "t3_theme_read")).value.current).toBe("agent");
+  } finally {
+    await quit();
+  }
+});
+
 test("OPS-12: feedback stays local until reviewed, with optional scrubbed conversation", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: [] }]);

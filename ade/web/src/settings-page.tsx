@@ -67,6 +67,7 @@ import { languageField, startSettings } from "./settings-start";
 import { SideChatOpenTargetSetting } from "./side-chat-settings";
 import { useDevicePreferences } from "./settings-store";
 import { ComposerSettings, OpeningThreadsSettings, TranscriptAppearanceSettings } from "./settings-transcript";
+import { PanelText } from "./panel-text";
 
 const ScheduledTasksSettings = lazy(async () => ({
   default: (await import("./automations-tasks")).ScheduledTasksSettings,
@@ -674,7 +675,7 @@ export function SettingsPage({
   const failed = error || (drawsView && view.isError ? String(view.error) : "");
   const alert = failed && (
     <p role="alert" className="settings-alert">
-      {failed}
+      <PanelText text={failed} session="" />
     </p>
   );
   const scopeStrip = sectionScope === "scoped" && (

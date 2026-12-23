@@ -19,7 +19,7 @@ pub fn provider_mcp_switches(store: tauri::State<'_, std::sync::Mutex<Store>>, n
         (None, None) => {}
         (Some(name), Some(disabled)) => {
             if locked {
-                return Err("Device policy locks MCP server visibility.".into());
+                return Err(store.policy.manages("MCP server visibility"));
             }
             if name.trim().is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
                 return Err("Use an exact MCP server name.".into());
