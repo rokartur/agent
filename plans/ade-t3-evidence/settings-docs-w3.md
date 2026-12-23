@@ -2,11 +2,13 @@
 
 Wiersze: SET-54, SET-55, SET-56, SET-57, SET-58, PRV-14, ENV-09, DOC-09, DOC-10, DOC-11, AUTO-17
 Data: 2026-12-23
-Rewizja: gałąź ade-w3-tools na bazie `82760c12`, kod programu z commitów `b319f472`–`9eacb2a4`. ADE 0.1.138, Agent CLI 0.1.160.
+Rewizja: gałąź ade-w3-tools na bazie `82760c12`, kod programu z commitów `b319f472`–`9eacb2a4`, po przeglądzie `68382a89`–`d7951468`. ADE 0.1.138, Agent CLI 0.1.160.
 
 Test: Pliki i nazwy testów są w sekcjach wierszy. Okno: podpisana wersja debug na Studio (macOS ARM64), `bunx playwright test` z `ADE_E2E_PORT=48200`. CLI: `cargo nextest run --locked` w `cli/`. Próby skryptem: `agent` w katalogach domowych na czas próby.
 
 Wynik: Wszystkie próby na macOS zaliczone. CLI: 1420 testów, 5 pominiętych. Biblioteki i aplikacja (`ade`): 2657 testów, 10 pominiętych. W oknie: testy nazwane niżej. ENV-09 czeka na testy Windows w CI.
+
+Po poprawkach z przeglądu CLI: 1421 z 1422 testów, 5 pominiętych. Padł `a_hung_mcp_server_delays_only_the_first_prompt_and_the_user_learns_of_it` (3,14 s przy limicie 3 s, obciążone Studio); uruchomiony osobno przeszedł. W oknie powtórzono SET-55 i `/trust`, oba zaliczone, a skrypt próby powtórzył SET-54 i DOC-09 bez błędów. Pozostałych testów okna nie powtarzano.
 
 Studio było w tym czasie mocno obciążone. W pierwszych przebiegach część innych testów okna padła, prawie zawsze na limicie 10 s, jaki Chromium ma na zamknięcie (zob. `teardown.md`). Po powtórzeniu wszystkie przeszły oprócz dwóch, które nie należą do tych wierszy: „Stop closes a pending AskUserQuestion request once and runs the queued turn” i „SES-01: the CLI receives several GUI choices in schema order and a typed answer once” oczekują starej odpowiedzi i starego formatu `AskUserQuestion`.
 
@@ -14,6 +16,7 @@ Pliki użyte w próbach (SHA-256):
 
 - `Agent.app/Contents/MacOS/ade-tauri`: `da60da51c6f30d698f8fa31b33c785b31bdd2e48cfeb7a81ddd5c3112439ed48`
 - `cli/target/debug/agent`, macOS: `97f50461a845d29bab508fdbace2740dfeab8d8e3fb24c6b740e90689261a47a`
+- po przeglądzie: `ade-tauri` `1e6f9fd8102af3773a3b7148ad917768918b45a48d18b1db9cf9d6ab1e163f20`, `agent` `25db3221dfe53965820cfff44d984985e8d0d72d34d3a799a2793bcd2d41f9c8`
 - wcześniejsze wersje CLI z tej gałęzi: `939a2db07696aa1ee574783d73f6e23d24e6204c58c3e5cbf953a90356b5e5cd` w próbie serwera z AUTO-17 i w testach okna z DOC-09–DOC-11, `4c775e89ffac0bcf8adaf29654d6992b70588f239fe9858e1a00161d625fd037` w ostatnim przebiegu SET-55, SET-56, SET-57 i AUTO-17
 
 Symulowane były modele i konta: lokalny serwer HTTP zamiast Anthropic, OpenAI i OpenRouter. Klucze były wymyślone. CLI, okno, serwer sesji, terminal, pliki, repozytorium Git i katalog domowy były prawdziwe. W próbach terminala schowek zastąpił skrypt `pbcopy`, który zapisuje tekst do pliku. Okna na Linuksie i Windows nie uruchomiono.
@@ -29,16 +32,19 @@ Test:
 - Skrypt próby w prawdziwym TUI: pseudoterminal, który odpowiada na pytanie o położenie kursora, oraz tmux.
 - `cli/src/tui/client.rs`: `parse_dsr_column_detects_ambiguous_wide_advance`, `ambiguous_probe_queries_the_cursor_only_where_the_answer_is_read`
 - `cli/src/tui/render.rs`: `ambiguous_wide_and_ascii_glyph_modes`
+- `cli/src/tui/tests/view.rs`: `ascii_glyphs_leave_no_symbol_in_an_animation_a_panel_or_a_cut_row`
 
 Kroki i wynik:
 
 - Terminal dostaje pytanie, jak szeroki jest znak „•”. Gdy odpowiada, że jedną kolumnę, linia bloku kodu ma 96 znaków „─”, a górna krawędź ramki stanu 17. Gdy odpowiada, że dwie, linia ma 48 znaków, a krawędź 9, więc obie zajmują tyle samo miejsca.
 - `unicode` rysuje 96 i 17 znaków także wtedy, gdy terminal odpowiada „dwie”.
-- `ascii`: linia ma 96 znaków „-”, a w całym wyjściu nie ma strzałki, ramki ani symbolu.
+- `ascii`: linia ma 96 znaków „-”. Ekran startowy, wszystkie animacje oraz ekrany `/settings`, `/model` z przypiętym modelem, `/usage`, `/stats`, `/permissions`, `/theme` i `/help` mają same znaki ASCII. Tekst odpowiedzi modelu i plików z literami spoza ASCII zostaje bez zmian.
 - `/model` otwarty nad rozmową przyciemnia jej wiersze, zamknięcie przywraca kolory. `AGENT_DIM_BEHIND_DIALOGS=0` i `dim_behind_dialogs: false` zostawiają je jasne. Z dwóch terminali przy jednej sesji przyciemnia się tylko ten bez zmiennej.
 - Odpowiedź z U+200B i U+202E ma na ekranie i w skopiowanym tekście `pearU+200BplumU+202Eend`. Z `AGENT_SHOW_HIDDEN_CHARACTERS=0` kodów nie ma w żadnym z nich.
 
 Próba znalazła dwa błędy, oba naprawione. W terminalu z szerokimi znakami krawędzie ramek były dwa razy szersze od ich wierszy. W trybie `ascii` zostawały ramki, romb, gwiazdki animacji i inne symbole. Pilnuje tego `cli/src/tui/tests/app.rs`: `a_paste_tag_previews_its_text_and_a_double_click_expands_it`.
+
+Przegląd znalazł kolejne znaki w trybie `ascii`: „›” w `/settings`, „★” przy przypiętym modelu, „⋄” w animacji `diamond` i „↗” przy odnośniku. Przy poprawce znalazły się też „…” na końcu uciętego wiersza i paski wykresów, a miniatura obrazu i wywołania ze skryptu Code szukały wiersza po znaku „⎿”, którego w tym trybie nie ma. Wszystko naprawiono i pilnuje tego test w `view.rs`.
 
 ## SET-55
 
@@ -49,7 +55,7 @@ Rewizja: jak wyżej
 Test:
 
 - `ade/web/e2e/serve.e2e.ts`: „SET-55: an edit's diff shows under its closed call with inline_diffs=true” i „…=false”
-- `ade/web/src/thread.test.ts`: „an edit's output is a diff only when every row has a mark and an anchor”
+- `ade/web/src/thread.test.ts`: „an edit's output is a diff only when every row has a mark and an anchor”, także z U+2028 i samotnym CR w wierszu
 - `cli/src/tui/tests/transcript.rs`: `edit_shows_compact_inline_diff_by_default_and_collapses_large_diffs`
 - `ade/core/src/agents/acp.rs`: test ustawień transkryptu z `inline_diffs` i bez niego
 
@@ -177,15 +183,28 @@ Test:
 - `cli/tests/automation_contracts.rs`, `cli/src/agent/prompt.rs`, `cli/src/agent/memory.rs`, `cli/src/settings/tests.rs`
 - `ade/web/e2e/agent-defaults.e2e.ts`: „SET-33–36: provider search limit, sources, memory and independent exclusions”; `ade/web/e2e/serve-controls.e2e.ts`: „/trust and /untrust gate project prompts, instructions, skills and edit hooks after a decline”; `ade/web/e2e/serve-panels.e2e.ts`: testy `/memory`
 
-Wynik: Skrypt sprawdził 50 zdań tych rozdziałów (wspólnie z DOC-10 i `TMPDIR`), wszystkie zgodne z programem po poprawkach niżej. Kolejność i zastępowanie plików instrukcji, importy, zaufanie, `conflict_priority`, limity `MEMORY.md`, `allowed-tools` i `context: fork` w skillach, zestaw narzędzi, odmowy `Bash`, `Edit` i `Agent`, wyjście i kody wyjścia `-p`, `--json`, `--headless`.
+Wynik: Skrypt sprawdził 50 zdań tych rozdziałów (wspólnie z DOC-10 i `TMPDIR`), zgodnych z programem po poprawkach niżej. Nie obejmował pamięci niezaufanego projektu; przegląd znalazł tam zdanie niezgodne z programem. Kolejność i zastępowanie plików instrukcji, importy, zaufanie, `conflict_priority`, limity `MEMORY.md`, `allowed-tools` i `context: fork` w skillach, zestaw narzędzi, odmowy `Bash`, `Edit` i `Agent`, wyjście i kody wyjścia `-p`, `--json`, `--headless`.
 
 Próba znalazła błąd programu, naprawiony: w uruchomieniu z `--trust` model widział skille projektu na liście, ale narzędzie `Skill` czytało zaufanie z pliku ustawień i zwracało błąd albo globalny skill o tej samej nazwie. To samo dotyczyło listy poleceń `agent acp --trust`. Pilnuje tego `cli/src/agent/tests.rs`: `skill_tool_only_expands_listed_scoped_and_enabled_plugin_skills`.
 
 Poprawiono dokumenty tam, gdzie opisywały coś innego niż program:
 
 - `configuration.md`: niezaufany projekt pomija też `swarm-prompt.md`, `.claude/skills/` i `.claude/commands/`. `AGENTS.override.md` zastępuje `AGENTS.md` obok siebie, więc plik zastępujący `CLAUDE.local.md` powinien zaczynać się od `@AGENTS.md`.
+- `configuration.md`, granica zaufania: niezaufany projekt daje modelowi nie tylko pliki instrukcji, ale przy włączonej pamięci także `.agents/memory/MEMORY.md`. Zaufania wymagają również `.agents/agents/`, `.claude/agents/` oraz `hooks` z `.agents/settings.json` i `.claude/settings.json`. To samo poprawiono w `README.md` i `docs/features.md`.
 - `tools.md`: parametr, którego narzędzie nie ma, daje błąd z jego nazwą. `subagent_type` przyjmuje tylko nazwy plików z `.agents/agents/` i `.claude/agents/`. Uruchomienia bez użytkownika nie dostają `AskUserQuestion`, `EnterPlanMode` ani narzędzi wymagających okna.
 - `run-modes.md`: `--headless --parent` wymaga identyfikatora. W `-p` i `--json` pytanie o zgodę jest odrzucane i kończy pracę z kodem 0.
+
+Druga próba skryptem, na nowym projekcie Git i z lokalnym serwerem modelu:
+
+| Uruchomienie | `AGENTS.md` | `MEMORY.md` | `SYSTEM.md` | skill | hook z `.claude` | hook z `.agents` |
+| --- | --- | --- | --- | --- | --- | --- |
+| bez zaufania | tak | tak | nie | nie | nie | nie |
+| bez zaufania, `memory_mode: false` | tak | nie | nie | nie | nie | nie |
+| `--trust` | tak | tak | tak | tak | tak | tak |
+
+Przy `context_source: ".claude"` treści `.agents/memory/MEMORY.md` w żądaniu nie było.
+
+Naprawiono też program: w zaufanym projekcie start zgłaszał „ignored "hooks"” dla `.agents/settings.json`, choć te hooki działały. Pilnuje tego `cli/src/settings/tests.rs`: `a_trusted_project_layers_its_allowed_keys_and_can_only_tighten_permissions`, a zaufania hooków `cli/src/agent/hooks.rs`: `untrusted_project_hooks_are_listed_as_skipped_and_never_run`.
 
 ## DOC-10
 
@@ -207,6 +226,7 @@ Poprawiono w `providers.md`:
 - Adres zmieniają też `CHATGPT_BASE_URL`, `OPENAI_BASE_URL` i `OLLAMA_BASE_URL`. Headroom dotyczy tylko Anthropic i ChatGPT.
 - Dopisano krótkie zapytania do małego modelu, obrazy, `WebFetch`, pobierane pliki, MCP i wtyczki.
 - Dopisano streszczenie dużej sesji po godzinie bez wiadomości.
+- Streszczenie rozmowy pisze mały model tylko wtedy, gdy jego okno kontekstu jest co najmniej tak duże jak okno sesji. W przeciwnym razie trafia ono do modelu sesji. Pilnuje tego `cli/src/agent/tests.rs`: `the_small_model_summarizes_only_a_session_that_fits_its_window`.
 
 Listę adresów pobierania i zapytań pomocniczych sprawdzono w kodzie; nie łączono się z prawdziwymi usługami.
 

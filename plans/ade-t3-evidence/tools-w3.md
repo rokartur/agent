@@ -14,6 +14,8 @@ Pliki użyte w próbach (SHA-256):
 - `cli/target/debug/agent`, macOS: `ec1ecee9b30faedbfec9f707021ff97fea4ca3ae3c42b74be66d6dbe3af1ea62`
 - `cli/target/debug/agent`, Linux: `f36fd1cbdadbddb6bbf00fc35994f1a78ee1ad945a56b9735d6b4f5521bd945d`
 
+Po poprawkach z przeglądu (`68382a89`–`d7951468`) powtórzono w oknie TOOL-08 i TOOL-38, oba zaliczone (`ade-tauri` `1e6f9fd8102af3773a3b7148ad917768918b45a48d18b1db9cf9d6ab1e163f20`, `agent` `25db3221dfe53965820cfff44d984985e8d0d72d34d3a799a2793bcd2d41f9c8`), oraz wszystkie testy CLI (zob. `settings-docs-w3.md`).
+
 Symulowany był model: lokalny serwer HTTP z przygotowanymi odpowiedziami. Symulowane były też SearXNG w TOOL-39 i serwer językowy w testach automatycznych TOOL-34. CLI, okno, procesy, pliki, repozytorium Git i katalog domowy na czas próby były prawdziwe. Na Linuksie (Docker `rust:1-trixie`, ARM64) przeszło 27 testów jednostkowych i 6 testów z `cli/tests/acp.rs` dotyczących tych wierszy. Program był sprzed commitu `a8d3b90c`, który zmienia tylko cel. Okna na Linuksie nie uruchomiono. Na Windows nie uruchomiono niczego; `cargo clippy --target x86_64-pc-windows-gnu` przeszedł.
 
 ## TOOL-33
@@ -132,7 +134,7 @@ Naprawiono w oknie:
 
 - Wiersz stanu nad polem tekstowym nie pokazywał celu niemożliwego. Teraz pokazuje „Goal impossible”.
 - Cel, który agent ustawił sam, pojawiał się dopiero po ponownym otwarciu sesji.
-- `/goal` zamieniał na `[secret]` każdy wiersz ze słowem takim jak „credentials” lub „token”. Znikało przez to najczęstsze uzasadnienie. Teraz ukryte są tylko wartości.
+- `/goal` zamieniał na `[secret]` każdy wiersz ze słowem takim jak „credentials” lub „token”. Znikało przez to najczęstsze uzasadnienie. Teraz ukryty jest wiersz z wartością, którą rozpoznaje `sensitive` (`cli/src/tui/controls/privacy.rs`): znany prefiks klucza, `klucz=wartość` albo po słowie takim jak „password” wartość od 8 znaków, która nie składa się z samych liter. Zdanie „The password is hunter2222” pozostaje widoczne. Rozmowa pokazuje ten sam tekst.
 
 Naprawiono w terminalu i oknie:
 
