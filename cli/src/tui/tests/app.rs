@@ -494,6 +494,16 @@ fn a_permission_answer_carries_a_note_and_option_four_says_what_to_do_instead() 
         decision.try_recv()
     };
     let enter = KeyEvent::from(KeyCode::Enter);
+    let pick = |app: &mut App, key| ask(app, &[KeyEvent::from(key)], "").unwrap();
+    for (digit, letter) in [('1', 'y'), ('2', 'a'), ('3', 'n')] {
+        let answers = [digit, letter].map(|key| match pick(&mut app, KeyCode::Char(key)) {
+            Decision::Allow => 'y',
+            Decision::AllowAlways => 'a',
+            Decision::Deny => 'n',
+            Decision::Redirect(_) => 'r',
+        });
+        assert_eq!(answers, [letter; 2]);
+    }
     let redirected = ask(&mut app, &[KeyEvent::from(KeyCode::Char('4')), KeyEvent::from(KeyCode::Char('x')), enter], "");
     assert!(matches!(redirected, Ok(Decision::Redirect(text)) if text == "The user denied this tool call and said what to do instead: x"));
     let esc_closes_the_note = ask(&mut app, &[KeyEvent::from(KeyCode::Tab), KeyEvent::from(KeyCode::Esc)], "");
@@ -657,6 +667,27 @@ fn an_image_with_a_hidden_character_in_its_file_name_keeps_its_thumbnail_and_pre
         app.mouse(MouseEvent { kind, column: 6, row: row as u16, modifiers: KeyModifiers::NONE });
     }
     assert!(matches!(&app.panel, Some(Panel::ImagePreview { tag: shown }) if *shown == tag));
+    let screen = app.frame(80, 30).0.iter().map(|row| text_in(row, 0, usize::MAX)).collect::<Vec<_>>().join("\n");
+    assert!(screen.contains("Image preview · [Image #1] /tmp/U+200EWhatsApp.png (8×8)"), "{screen}");
+    for key in [KeyCode::Enter, KeyCode::Char('q'), KeyCode::Esc] {
+        app.panel = Some(Panel::ImagePreview { tag: tag.clone() });
+        app.key(KeyCode::Char('x').into());
+        assert!(app.panel.is_some(), "another key keeps the preview");
+        app.key(key.into());
+        assert!(app.panel.is_none(), "{key:?} closes it");
+    }
+    // O hands the file to the computer the terminal is on.
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join("picture.png");
+    std::fs::write(&file, "png").unwrap();
+    app.attached_images.get_mut(&tag).unwrap().path = Some(file);
+    app.panel = Some(Panel::ImagePreview { tag: tag.clone() });
+    app.key(KeyCode::Char('o').into());
+    let opened = sent.try_iter().filter_map(|line| serde_json::from_str::<Value>(&line).unwrap()["open_file"].as_str().map(String::from)).collect::<Vec<_>>();
+    assert!(matches!(&opened[..], [url] if url.starts_with("file://") && url.ends_with("picture.png")), "{opened:?}");
     std::fs::remove_dir_all(&home).ok();
 }
 

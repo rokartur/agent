@@ -131,6 +131,7 @@ import { providerAgents } from "./providers";
 import { providersView } from "./providers-ipc";
 import { ReadAloudBar } from "./read-aloud-bar";
 import { useServeSideQuestion } from "./serve-side-question";
+import { ImagePreviews } from "./composer-image-preview";
 import { PermissionCard } from "./permission-card";
 import { secretRequest } from "./secret-request";
 import { SecretRequestCard } from "./secret-request-card";
@@ -2544,6 +2545,7 @@ function Surface({
         />
       )}
       <PromptInputAttachments />
+      <ImagePreviews />
       <PromptInputBody hidden={collapsed}>
         <TerminalContextInlineChip text={text} remove={removeCitation} />
         <CitationsRow
