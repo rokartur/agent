@@ -753,7 +753,8 @@ for (const version of readdirSync(fixtures)) {
     });
     expect(readFileSync(transcript)).toEqual(bytes);
     for (const [file, text] of kept) expect(readFileSync(file, "utf8")).toBe(text);
-    expect(git("worktree", "list", "--porcelain").toString()).toContain(worktree);
+    // Git writes forward slashes on Windows too.
+    expect(git("worktree", "list", "--porcelain").toString()).toContain(worktree.replaceAll("\\", "/"));
   });
 
   test(`a gpui ${version} store opens with its transcript and keeps device data`, async ({ launch }) => {
