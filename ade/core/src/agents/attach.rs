@@ -348,6 +348,12 @@ impl Attach {
         if state.offline || state.closed { Err(OFFLINE.into()) } else { Ok(!state.replaying) }
     }
 
+    /// Whether the server names its pickers. The one for the model comes once its list has loaded, and until then the
+    /// server refuses every prompt.
+    pub fn names_options(&self) -> bool {
+        self.state.lock().unwrap().controls
+    }
+
     /// This is a hint for the window. Dispatch checks the connection again after a reconnect.
     pub fn supports_handoff(&self) -> bool {
         let state = self.state.lock().unwrap();

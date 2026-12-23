@@ -1505,6 +1505,10 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         if (peer.is_some() && meta.extra.contains_key("crew_task")) || children::delegated(&meta) {
             until_shown(&live, |state| !state.options.is_empty()).await?;
         }
+        // A session server that has just started still loads its models. One without any refuses the prompt itself.
+        if matches!(&*agent, Agent::Attach(attach) if attach.names_options()) {
+            until_shown_for(&live, Duration::from_secs(8), |state| state.options.iter().any(|option| option.category == "model")).await?;
+        }
         let cancelled = stopped.try_recv().is_ok();
         live.state.lock().unwrap().check_mode()?;
         if children::delegated(&meta) {
@@ -1749,13 +1753,17 @@ pub(crate) async fn caught_up(app: AppHandle, id: String) -> Result<bool, String
 /// Waits until the recorder has applied what `shown` looks for, three seconds at most: an agent's start and a change of
 /// its options answer before the session knows them.
 async fn until_shown(live: &Arc<Live>, shown: impl Fn(&SessionState) -> bool + Send + 'static) -> Result<(), String> {
+    until_shown_for(live, Duration::from_secs(3), shown).await
+}
+
+async fn until_shown_for(live: &Arc<Live>, limit: Duration, shown: impl Fn(&SessionState) -> bool + Send + 'static) -> Result<(), String> {
     if shown(&live.state.lock().unwrap()) {
         return Ok(());
     }
     let live = live.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = live.state.lock().unwrap();
-        drop(live.config_ready.wait_timeout_while(state, Duration::from_secs(3), |state| !shown(state)).unwrap());
+        drop(live.config_ready.wait_timeout_while(state, limit, |state| !shown(state)).unwrap());
     })
     .await
     .map_err(|error| error.to_string())

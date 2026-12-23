@@ -288,6 +288,18 @@ served("EXT-04: without a provider the default agent replies, asks and is answer
   await app.quit();
 });
 
+served("EXT-04: a thread whose agent still loads its models gets its first message", async ({ shared }) => {
+  const { home, cwd, env, model } = shared;
+  model.slowModels(1500);
+  const app = await shared.open();
+  const cli = cliOf(home, { PATH: env.PATH! });
+  expect((await cli(["project", "add", cwd])).code).toBe(0);
+  model.replies.push({ text: "Planted." });
+  const ran = await cli(["thread", "start", cwd, "Plant pears", "--wait"]);
+  expect([ran.code, ran.out], ran.err).toEqual([0, "Planted.\n"]);
+  await app.quit();
+});
+
 served("EXT-04: after a restart a thread no window opened still asks, answers and changes", async ({ shared }) => {
   served.setTimeout(180_000);
   const { home, cwd, env, model } = shared;
@@ -299,11 +311,11 @@ served("EXT-04: after a restart a thread no window opened still asks, answers an
   expect((await cli(["project", "add", cwd])).code).toBe(0);
   const start = async (message: string) => {
     const ran = await cli(["thread", "start", cwd, message, "--wait", "--json"]);
-    return { code: ran.code, id: (JSON.parse(ran.out) as { threadId: string }).threadId };
+    return { code: ran.code, id: (JSON.parse(ran.out) as { threadId: string }).threadId, said: ran.out + ran.err };
   };
   model.replies.push({ text: "Planted." });
   const idle = await start("Plant pears");
-  expect(idle.code).toBe(0);
+  expect(idle.code, idle.said).toBe(0);
   const options = [
     { label: "Red", description: "warm" },
     { label: "Blue", description: "cold" },
@@ -319,7 +331,7 @@ served("EXT-04: after a restart a thread no window opened still asks, answers an
     { text: "Blue it is." },
   );
   const asking = await start("Pick a colour");
-  expect(asking.code).toBe(2);
+  expect(asking.code, asking.said).toBe(2);
   await app.page.locator('[data-session="other"]').first().click();
   await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
   await app.quit();
