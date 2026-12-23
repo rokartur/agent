@@ -76,6 +76,8 @@ Open `/settings` or `/config` to see the current values in Config. Focus starts 
 
 `/config <row>=<value>` sets one row without opening the panel, for example `/config theme=light` or `/config auto-compact=off`. The row is its name in Config, case, spaces and punctuation ignored, so `auto_compact` also works. The value is one of the values the row shows; switches also take `true` and `false`. An unknown row or value changes nothing and lists the valid values. `/config <row>` opens Config on that row. Rows with their own picker, such as Fallback model or Context window, open only that way; `/config model=<name>` and `/config thinking=<level>` work like `/model` and `/effort`.
 
+**Auto-update** (`auto_update`), on by default, checks for a newer release at every start and installs it in the background; a green line then asks you to restart agent. Off, only `agent update` and `/reload` install one. **Update channel** (`update_channel`) picks which releases count.
+
 **Unload idle sessions after** (`unload_idle_sessions_after_minutes`) ends a session that has no terminal attached and nothing running, 30 minutes after it went idle by default. It stays saved, and `agent attach <id>` or `/resume` opens it again. `off` keeps every session loaded until you quit it, which costs its memory. Another number of minutes can go in `settings.json`; the row then lists it too. The change applies to this session and to ones that start later. A session an agent started with `StartSession` never unloads for being idle: it stays until that agent or you stop it.
 
 `/fast` steps through standard, fast and ultrafast. `/fast on` sets fast, `/fast off` sets standard, and `/fast ultrafast` sets ultrafast. Repeating the same argument keeps the same speed.

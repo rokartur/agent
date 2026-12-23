@@ -37,7 +37,7 @@ pub use state::{Channel, Status, Step, UpdateState};
 
 pub const STATE_EVENT: &str = "update-state";
 pub const CLI_EVENT: &str = "update-cli";
-/// GitHub allows 60 unauthenticated API calls an hour per address; the CLI checks once a day too.
+/// GitHub allows 60 unauthenticated API calls an hour per address.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const CHECK_STAMP: &str = "update-check";
 /// Before the first automatic check, so a start is not slowed by it.

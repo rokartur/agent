@@ -819,6 +819,7 @@ fn error_notices_get_the_error_tone() {
     assert!(matches!(notice_tone(r#"API stream error: {"type":"overloaded_error"}. Retrying in 2s."#), Tone::Error));
     assert!(matches!(notice_tone("headroom sync failed: x"), Tone::Error));
     assert!(matches!(notice_tone("Compacting context..."), Tone::Info));
+    assert!(matches!(notice_tone("Updated to v9.0.0. Restart agent to use it."), Tone::Updated));
 }
 
 #[test]

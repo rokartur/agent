@@ -88,6 +88,7 @@ fn a_broken_file_is_an_error_and_unknown_levels_load_as_defaults() {
     std::fs::write(path(&home), json!({"thinking": "ultra", "subagents": {"implementation_effort": "x"}, "update_channel": "nightly"}).to_string()).unwrap();
     let settings = load(&home).unwrap();
     assert_eq!((settings.thinking.as_str(), settings.subagent_effort.as_str(), settings.update_channel.as_str()), ("high", "medium", "latest"));
+    assert!(settings.auto_update);
     std::fs::remove_dir_all(&home).unwrap();
 }
 
@@ -298,6 +299,7 @@ fn settings_survive_a_save() {
     settings.scroll_lines = 10;
     settings.menu_rows = 10;
     settings.copy_on_select = false;
+    settings.auto_update = false;
     settings.update_channel = "pre-release".into();
     settings.prune_sessions = "7d".into();
     settings.unload_idle_sessions_after_minutes = 0;

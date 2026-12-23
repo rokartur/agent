@@ -107,6 +107,7 @@
     "scroll_lines": { "type": "integer", "minimum": 1, "default": 3 },
     "menu_rows": { "type": "integer", "minimum": 1, "default": 6 },
     "copy_on_select": { "type": "boolean", "default": true },
+    "auto_update": { "type": "boolean", "default": true, "description": "Check for a newer release on update_channel at every start and install it in the background; the next start runs it. Off, only `agent update` and /reload install one." },
     "update_channel": { "enum": ["latest", "pre-release", "off"], "default": "latest" },
     "prune_sessions": { "enum": ["never", "24h", "3d", "7d", "14d", "30d"], "default": "never", "description": "Delete saved sessions untouched this long, at start." },
     "unload_idle_sessions_after_minutes": { "type": "integer", "minimum": 0, "default": 30, "description": "Minutes a session with no terminal attached and no running turn or background work stays in memory; then its session server exits and `agent attach` or `agent -r` loads it from disk again. 0 keeps it until you quit it. A session an agent started with StartSession stays until it is stopped, whatever this says. Read when a session starts." },

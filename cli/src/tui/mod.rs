@@ -146,6 +146,7 @@ const FOOTER_SEPARATOR: &str = " · ";
 const SYSTEM: Style = Style::rgb(0x58a6ff);
 const OK: Style = Style::rgb(0x3fdc6a);
 const ERROR: Style = Style::rgb(0xff5c57);
+const UPDATED: Style = Style::rgb(0x5fff5f).bold();
 const TOOL_NAME: Style = Style::rgb(0xffffff).bold();
 const TOOL_ARGS: Style = Style::rgb(0x6c6c6c);
 const NOTICE_TEXT: Style = Style::rgb(0xbbbbbb);
@@ -520,12 +521,14 @@ enum Item {
     },
 }
 
-/// How loud a system line is: Info stays dim, Warn and Error take a mark and a color.
+/// How loud a system line is: Info stays dim, the others take a mark and a color.
 #[derive(Clone, Copy)]
 enum Tone {
     Info,
     /// Info only the expanded view (ctrl+o) shows.
     Detail,
+    /// A new release is installed and waits for a restart.
+    Updated,
     Warn,
     Error,
 }
@@ -802,7 +805,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, res
         let _ = wake.send(Msg::McpChanged);
     });
     spawn_worker(agent, app.settings.clone(), model_lists, resume, command_inbox, events.clone());
-    if crate::update::enabled() {
+    if crate::update::enabled() && app.settings.auto_update {
         spawn_update(app.home.clone(), app.settings.update_channel.clone(), events.clone());
     }
     spawn_on_start(app.settings.on_start.clone(), events.clone());
@@ -1628,7 +1631,13 @@ fn peer_source(from: &str, cwd: &str) -> String {
 // shortcut: notices carry no severity, so the wording decides; give Event::Notice a tone if this misfires.
 fn notice_tone(text: &str) -> Tone {
     let text = text.to_lowercase();
-    if text.contains("error") || text.contains("fail") { Tone::Error } else { Tone::Info }
+    if text.contains("error") || text.contains("fail") {
+        Tone::Error
+    } else if text.contains("restart agent to use it") {
+        Tone::Updated
+    } else {
+        Tone::Info
+    }
 }
 
 /// What the second step of the rewind panel does to the conversation and the files from the chosen prompt on.

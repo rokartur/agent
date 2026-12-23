@@ -325,6 +325,7 @@ fn a_system_line_takes_its_mark_and_color_from_its_tone() {
     let row = |tone| render_item(&Item::System { source: "trust".into(), text: "x".into(), tone }, 40, false, false, Path::new("/repo")).remove(0);
     let look = |line: &Line| (text(line), line[0].style, line.last().unwrap().style);
     assert_eq!(look(&row(Tone::Info)), ("ℹ trust: x".to_string(), SYSTEM, NOTICE_TEXT));
+    assert_eq!(look(&row(Tone::Updated)), ("✓ trust: x".to_string(), UPDATED, UPDATED));
     assert_eq!(look(&row(Tone::Warn)), ("! trust: x".to_string(), WARN, NOTICE_TEXT));
     assert_eq!(look(&row(Tone::Error)), ("✗ trust: x".to_string(), ERROR, ERROR));
 }
