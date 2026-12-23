@@ -110,10 +110,12 @@ fn a_lost_handoff_receipt_is_recovered_after_restart_without_sending_the_convers
     owner.until(|line| line["turn"] == "end");
     assert!(refused(&mut owner, stale["choices"][0]["command"].as_str().unwrap()).contains("expired"));
     let journal = home.dir.join(format!(".agents/sessions/{id}.jsonl"));
-    // The turn's time is written after its last line reached the windows.
+    // The turn's time is written after its last line reached the windows, and the title by a thread of its own.
     let start = std::time::Instant::now();
-    while !fs::read_to_string(&journal).unwrap().contains(r#""type":"spent""#) {
-        assert!(start.elapsed() < WAIT, "the turn's time was not saved");
+    while let saved = fs::read_to_string(&journal).unwrap()
+        && let Some(missing) = [r#""type":"spent""#, r#""type":"session_info""#].into_iter().find(|entry| !saved.contains(entry))
+    {
+        assert!(start.elapsed() < WAIT, "{missing} was not saved");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let original = fs::read(&journal).unwrap();
