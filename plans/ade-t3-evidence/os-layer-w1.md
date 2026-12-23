@@ -8,7 +8,7 @@ Wiersz: OPS-17
 Data: 2026-12-23
 Rewizja: `df31be98`, ADE 0.1.138, Agent CLI 0.1.159. Paczka `Agent.app` zbudowana jako debug z podpisem lokalnym. SHA-256 programu ADE `d4032f0c2466ae8bde3230af3d0022daa1ddb514a910c070510f3172416dc1b7`, programu CLI `757af4e429572fc863d896a3f190af51fdf610f66af71dd1d20894f1dae88b56`. Paczka porównawcza sprzed poprawek zamykania: `330191cd`, ADE `634d3a066dd4d286cf8914b812671768786f938f880176f1edc8ddf5e9e80e13`.
 Test: `bunx playwright test os-layer.e2e.ts background.e2e.ts app.e2e.ts terminal-activity.e2e.ts teardown.e2e.ts` w paczce, `windows::tests`, `local_socket::tests` i `accent::tests` w `ade-core`, `local_socket::tests` w `cli`.
-Wynik: macOS przeszedł. Próba z zabitym oknem jest tylko dla Windows i została pominięta. Windows czeka na CI.
+Wynik: macOS przeszedł. Próba z zabitym oknem jest tylko dla Windows i została tam pominięta. Na Windows trzy próby z `os-layer.e2e.ts` przeszły po trzy razy na runnerze GitHub (przebieg `win-check` 51414115048), z zabitym oknem i z gniazdem w długiej ścieżce. Reszta czeka tam na CI.
 
 Zamknięcie uchwytu Job Object:
 
