@@ -119,7 +119,7 @@ impl Agent {
         self.tool_calls += 1;
         // Includes the LSP check after an edit: the whole wait before the next tool.
         let mut timing = json!({"type": "tool_time", "timestamp": crate::process::now_ms(), "id": id, "name": name, "ms": started.elapsed().as_millis() as u64});
-        let wrote = self.anchors.wrote.take().filter(|_| !is_error && matches!(name, "Write" | "Edit" | "ReplaceLines" | "InsertLines"));
+        let wrote = self.anchors.wrote.take().filter(|_| !is_error && matches!(name, "Write" | "Edit" | "ReplaceLines" | "InsertLines" | "NotebookEdit"));
         if let Some(mark) = &wrote {
             timing["wrote"] = mark.clone();
         }

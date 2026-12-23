@@ -2,10 +2,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::check_target;
-use super::hashline::{self, str_arg};
+use super::hashline::{self, Anchors, str_arg};
 
 /// Edits a Jupyter notebook (`.ipynb`) cell: `replace` (default), `insert`, or `delete`.
-pub fn edit(input: &Value, cwd: &Path, editor: Option<&dyn hashline::EditorFiles>) -> Result<String, String> {
+pub fn edit(input: &Value, cwd: &Path, anchors: &mut Anchors) -> Result<String, String> {
+    let editor = anchors.editor.as_deref();
     let path = hashline::resolve(cwd, str_arg(input, "notebook_path")?);
     check_target(&path)?;
     let raw = match editor.filter(|e| e.serves(&path)) {
@@ -78,11 +79,20 @@ pub fn edit(input: &Value, cwd: &Path, editor: Option<&dyn hashline::EditorFiles
         other => return Err(format!("Unknown edit_mode \"{other}\". Use replace, insert, or delete.")),
     };
 
-    let mut formatted = serde_json::to_string_pretty(&notebook).map_err(|e| format!("Cannot serialize notebook: {e}"))?;
-    formatted.push('\n');
+    // The indent the file has (Jupyter writes one space), so the untouched cells keep their lines.
+    let indent = raw.lines().nth(1).map_or(" ", |line| &line[..line.len() - line.trim_start().len()]);
+    let pretty = serde_json::to_string_pretty(&notebook).map_err(|e| format!("Cannot serialize notebook: {e}"))?;
+    let reindent = |line: &str| {
+        let text = line.trim_start_matches(' ');
+        format!("{}{text}\n", indent.repeat((line.len() - text.len()) / 2))
+    };
+    let formatted: String = pretty.lines().map(reindent).collect();
     match editor.filter(|e| e.serves(&path)) {
         Some(editor) => editor.write(&path, &formatted)?,
-        None => hashline::replace_file(&path, formatted.as_bytes())?,
+        None => {
+            hashline::replace_file(&path, formatted.as_bytes())?;
+            anchors.wrote = hashline::write_mark(&crate::process::canonicalize(&path).unwrap_or(path), &raw, &formatted);
+        }
     }
     Ok(summary)
 }
@@ -107,28 +117,62 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let nb = dir.join("demo.ipynb");
         let initial = json!({
-            "cells": [{"id": "c1", "cell_type": "code", "metadata": {}, "execution_count": null, "outputs": [], "source": ["x = 1\n"]}],
-            "metadata": {},
+            "cells": [{"id": "c1", "cell_type": "code", "metadata": {}, "execution_count": 3, "outputs": [{"output_type": "stream"}], "source": ["x = 1\n"]}],
+            "metadata": {"kernelspec": {"name": "python3"}},
             "nbformat": 4,
             "nbformat_minor": 5
         });
-        std::fs::write(&nb, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+        // Jupyter indents by one space.
+        let jupyter = |notebook: &Value| serde_json::to_string_pretty(notebook).unwrap().replace("  ", " ") + "\n";
+        std::fs::write(&nb, jupyter(&initial)).unwrap();
+        let mut anchors = Anchors::new("s");
+        let mut run = |input: Value| {
+            let mut input = input;
+            input["notebook_path"] = json!("demo.ipynb");
+            let result = edit(&input, &dir, &mut anchors);
+            (result, anchors.wrote.take(), serde_json::from_str::<Value>(&std::fs::read_to_string(&nb).unwrap()).unwrap())
+        };
+        let cells = |notebook: &Value| {
+            let cells = notebook["cells"].as_array().unwrap().iter();
+            cells.map(|cell| (cell["cell_type"].as_str().unwrap().to_string(), cell["source"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<String>())).collect::<Vec<_>>()
+        };
+        let list = |rows: &[(&str, &str)]| rows.iter().map(|(kind, source)| (kind.to_string(), source.to_string())).collect::<Vec<_>>();
 
-        edit(&json!({"notebook_path": "demo.ipynb", "cell_id": "c1", "new_source": "x = 2\ny = 3"}), &dir, None).unwrap();
-        let after: Value = serde_json::from_str(&std::fs::read_to_string(&nb).unwrap()).unwrap();
+        let (replaced, mark, after) = run(json!({"cell_id": "c1", "new_source": "x = 2\ny = 3"}));
+        assert!(replaced.unwrap().starts_with("Replaced cell 0 in "));
         assert_eq!(after["cells"][0]["source"], json!(["x = 2\n", "y = 3"]));
+        assert_eq!((&after["metadata"], &after["nbformat"]), (&initial["metadata"], &initial["nbformat"]));
+        assert_eq!((mark.as_ref().unwrap()["removed"].as_u64(), mark.unwrap()["added"].as_u64()), (Some(1), Some(2)), "only the source lines are the agent's");
+        assert_eq!(std::fs::read_to_string(&nb).unwrap(), jupyter(&after));
 
-        edit(&json!({"notebook_path": "demo.ipynb", "cell_id": "c1", "edit_mode": "insert", "cell_type": "markdown", "new_source": "# Title"}), &dir, None).unwrap();
-        let after: Value = serde_json::from_str(&std::fs::read_to_string(&nb).unwrap()).unwrap();
-        assert_eq!(after["cells"].as_array().unwrap().len(), 2);
-        assert_eq!(after["cells"][1]["cell_type"], "markdown");
-        assert_eq!(after["cells"][1]["source"], json!(["# Title"]));
+        // After the cell an id names, before the cell a number names, and first with neither.
+        run(json!({"cell_id": "c1", "edit_mode": "insert", "cell_type": "markdown", "new_source": "# After"})).0.unwrap();
+        run(json!({"cell_number": 1, "edit_mode": "insert", "new_source": "between"})).0.unwrap();
+        let (_, _, after) = run(json!({"edit_mode": "insert", "cell_type": "markdown", "new_source": "# First"}));
+        assert_eq!(cells(&after), list(&[("markdown", "# First"), ("code", "x = 2\ny = 3"), ("code", "between"), ("markdown", "# After")]));
+        assert_eq!((&after["cells"][2]["outputs"], &after["cells"][2]["execution_count"]), (&json!([]), &Value::Null));
+        assert!(after["cells"][3].get("outputs").is_none());
 
-        edit(&json!({"notebook_path": "demo.ipynb", "cell_number": 0, "edit_mode": "delete"}), &dir, None).unwrap();
-        let after: Value = serde_json::from_str(&std::fs::read_to_string(&nb).unwrap()).unwrap();
-        assert_eq!(after["cells"].as_array().unwrap().len(), 1);
-        assert_eq!(after["cells"][0]["cell_type"], "markdown");
+        // A code cell turned to markdown drops its outputs, and gets them back as code.
+        let (_, _, after) = run(json!({"cell_number": 1, "cell_type": "markdown", "new_source": "text"}));
+        assert!(after["cells"][1]["cell_type"] == "markdown" && after["cells"][1].get("outputs").is_none() && after["cells"][1].get("execution_count").is_none());
+        let (_, _, after) = run(json!({"cell_id": "c1", "cell_type": "code", "new_source": "x = 4"}));
+        assert_eq!((&after["cells"][1]["cell_type"], &after["cells"][1]["outputs"]), (&json!("code"), &json!([])));
 
+        run(json!({"cell_id": "c1", "edit_mode": "delete"})).0.unwrap();
+        let (_, _, after) = run(json!({"cell_number": 0, "edit_mode": "delete"}));
+        assert_eq!(cells(&after), list(&[("code", "between"), ("markdown", "# After")]));
+
+        for (input, error) in [
+            (json!({"new_source": "x"}), "Provide `cell_id` or `cell_number`."),
+            (json!({"cell_number": 9, "new_source": "x"}), "cell_number 9 is out of range (2 cells)."),
+            (json!({"cell_id": "c1", "edit_mode": "delete"}), "No cell with id \"c1\""),
+            (json!({"cell_number": 0}), "new_source"),
+        ] {
+            let (result, mark, unchanged) = run(input);
+            assert!(result.unwrap_err().contains(error), "{error}");
+            assert!(mark.is_none() && unchanged == after);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1964,12 +1964,15 @@ function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: stri
   const result = (call.output ?? {}) as { exit_code?: unknown; exitCode?: unknown };
   const exit = result.exit_code ?? result.exitCode;
   const command = (call.input as { command?: unknown } | null)?.command;
+  const cell = (call.input as { new_source?: unknown } | null)?.new_source;
   const input =
     typeof command === "string"
       ? `$ ${command}`
-      : call.kind === "edit" || call.input === null
-        ? null
-        : JSON.stringify(call.input, null, 2);
+      : call.kind === "edit" && typeof cell === "string"
+        ? cell
+        : call.kind === "edit" || call.input === null
+          ? null
+          : JSON.stringify(call.input, null, 2);
   const cut = truncation(call.input) ?? truncation(call.content) ?? truncation(call.output);
   return (
     <div className="flex flex-col gap-1 ps-8">

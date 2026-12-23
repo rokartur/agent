@@ -196,7 +196,7 @@ pub fn run(name: &str, input: &Value, cwd: &Path, anchors: &mut Anchors, rtk: &R
         "Write" => write(input, cwd, anchors),
         "ReplaceLines" => anchors.replace(input),
         "Edit" => anchors.replace_match(cwd, input),
-        "NotebookEdit" => notebook::edit(input, cwd, anchors.editor.as_deref()),
+        "NotebookEdit" => notebook::edit(input, cwd, anchors),
         "InsertLines" => anchors.insert(input),
         "Grep" => rg(input, cwd, anchors, abort),
         "Glob" => glob(input, cwd, abort),

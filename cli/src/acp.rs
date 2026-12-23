@@ -866,7 +866,7 @@ impl Turn {
         for write in writes {
             let Some(call) = write["id"].as_str() else { continue };
             let Some((parent, index)) = call.rsplit_once('-') else { continue };
-            let Some(name @ ("Write" | "Edit" | "ReplaceLines" | "InsertLines")) = write["name"].as_str() else { continue };
+            let Some(name @ ("Write" | "Edit" | "ReplaceLines" | "InsertLines" | "NotebookEdit")) = write["name"].as_str() else { continue };
             let mark = &write["wrote"];
             if parent != id || !index.parse::<usize>().is_ok_and(|n| n > 0) || !crate::tools::hashline::valid_write_mark(mark) {
                 continue;
@@ -1021,9 +1021,9 @@ pub(crate) fn plan(todos: &Todos) -> Value {
 fn tool_kind(name: &str) -> &'static str {
     match name {
         "Read" | "Video" => "read",
-        "Grep" => "search",
+        "Grep" | "Glob" | "LSP" => "search",
         "Bash" => "execute",
-        "Write" | "ReplaceLines" | "Edit" | "InsertLines" | "ImageGenerate" => "edit",
+        "Write" | "ReplaceLines" | "Edit" | "InsertLines" | "NotebookEdit" | "ImageGenerate" => "edit",
         "WebSearch" | "WebFetch" | "GetSearchContent" => "fetch",
         _ => "other",
     }
@@ -1084,6 +1084,7 @@ mod tests {
         };
         let (edited_at, edit) = run("t1", "Edit", "a.rs");
         let (_, write) = run("t2", "Write", "b.rs");
+        let (_, notebook) = run("t5", "NotebookEdit", "d.ipynb");
         let (_, read) = run("t3", "Read", "a.rs");
         let (_, image) = run("t4", "ImageGenerate", "c.png");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1092,6 +1093,7 @@ mod tests {
         assert_eq!(edit[0], json!({"type": "diff", "path": dir.join("a.rs"), "oldText": "old", "newText": "new"}));
         assert_eq!(edit[1]["content"]["text"], "ok");
         assert_eq!(write[0], json!({"type": "diff", "path": dir.join("b.rs"), "oldText": null, "newText": "new"}));
+        assert_eq!(notebook[0], json!({"type": "diff", "path": dir.join("d.ipynb"), "oldText": null, "newText": "new"}));
         assert_eq!(read.as_array().unwrap().len(), 1);
         assert_eq!(image.as_array().unwrap().len(), 1);
     }
