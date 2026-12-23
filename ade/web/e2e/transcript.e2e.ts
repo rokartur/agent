@@ -154,7 +154,8 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   seedIndex(home, [session(home, "t", 1)]);
   const text = "Read [docs](https://example.com/docs) or [this](javascript:alert(1)).";
   seedSession(home, "t", records([prompt("Links"), ...turn({ type: "agent_text", text })]));
-  const app = await launch(home);
+  const tools = fakeTools();
+  const app = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
   await app.browser.contexts()[0]!.grantPermissions(["clipboard-read", "clipboard-write"]);
   const reply = app.page.getByTestId("chat").locator('[data-row="text"]');
 
@@ -168,7 +169,11 @@ test("a web link's menu copies it; a script link opens nothing (CHAT-49, CHAT-50
   await reply.getByText("this", { exact: true }).click();
   expect(app.page.url()).toBe(before);
   await expect(app.page.getByRole("menuitem")).toHaveCount(0);
+  // The right click only opened the menu. The middle button opens the link, and the log would hold both.
+  await reply.getByRole("link", { name: "docs" }).click({ button: "middle" });
+  await expect.poll(tools.opened).toEqual(["https://example.com/docs"]);
   await app.quit();
+  removeFakeTools();
 });
 
 test("a send_to_user message is the agent's words, and stays after a reopen (CHAT-77)", async ({ launch }) => {

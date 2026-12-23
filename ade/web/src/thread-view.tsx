@@ -643,6 +643,8 @@ export function ThreadView(props: Props) {
 
   // Links stay in the app's window: the page hands each one to `onLink`, never a script or data link.
   const click = (event: React.MouseEvent) => {
+    // The right button is an aux click too; it opens the link's menu.
+    if (event.button > 1) return;
     const link = (event.target as HTMLElement).closest("a[href]");
     if (!link) return;
     event.preventDefault();
