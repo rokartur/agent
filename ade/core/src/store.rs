@@ -7,7 +7,7 @@ mod thread_groups;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
@@ -1716,9 +1716,12 @@ impl Store {
             if record.dock["version"] == 1 && dock["version"] == 2 && crate::layout::Layout::read(&dock).is_some() {
                 // GPUI cannot read a v2 dock. Keep the entire old index for
                 // rollback before compaction can discard its last v1 record.
-                let path = &self.index.file.path;
+                let LogFile { file, path, .. } = &*self.index.file;
                 let _guard = self.index.file.lock()?;
-                let bytes = fs::read(path).map_err(|error| format!("Cannot read {} for backup: {error}", path.display()))?;
+                // Windows refuses a locked file to every other handle, so the copy is read through the one that holds the lock.
+                let mut index = file;
+                let mut bytes = Vec::new();
+                index.rewind().and_then(|_| index.read_to_end(&mut bytes)).map_err(|error| format!("Cannot read {} for backup: {error}", path.display()))?;
                 backup(path, ".pre-migration", &bytes)?;
             }
         }
