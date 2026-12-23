@@ -29,14 +29,17 @@ fn start_named(command: &[String], launch: &Launch, cwd: &str, resume: &str, eve
     let Some(program) = command.first() else {
         return Err("The terminal agent command is empty.".into());
     };
-    let env = super::secrets(&launch.env)?;
+    let mut env = super::secrets(&launch.env)?;
+    let start = super::how_to_start(program, &env);
+    env.extend(start.env.iter().map(|(key, value)| (key.to_string(), value.to_string())));
+    let mut argv = vec![start.program];
+    argv.extend(start.args.into_iter().chain(command[1..].iter().cloned()));
     if !is_claude(program) {
-        return Ok(Tui { terminal: terminal::spawn(cwd, name, Some(command), &env, name == "agent")? });
+        return Ok(Tui { terminal: terminal::spawn(cwd, name, Some(&argv), &env, name == "agent")? });
     }
     let session = if resume.is_empty() { new_uuid() } else { resume.to_string() };
     // `--resume` refuses an id Claude Code has no transcript for: one whose TUI exited before its first prompt.
     let resumed = claude_transcript(launch.var("CLAUDE_CONFIG_DIR"), &session).is_some_and(|transcript| transcript.is_file());
-    let mut argv = command.to_vec();
     argv.extend([if resumed { "--resume" } else { "--session-id" }.to_string(), session.clone()]);
     let tui = Tui { terminal: terminal::spawn(cwd, name, Some(&argv), &env, name == "agent")? };
     let _ = events.try_send(Event::Started { private: false, agent_session: session, resumed, version: String::new() });

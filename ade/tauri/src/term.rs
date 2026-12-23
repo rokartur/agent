@@ -220,8 +220,13 @@ pub fn term_open(
     let pair = native_pty_system().openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|error| error.to_string())?;
     let mut builder = match command.split_first() {
         Some((program, args)) => {
-            let mut builder = CommandBuilder::new(program);
+            let start = ade_core::agents::how_to_start(program, &[]);
+            let mut builder = CommandBuilder::new(start.program);
+            builder.args(start.args);
             builder.args(args);
+            for (name, value) in start.env {
+                builder.env(name, value);
+            }
             builder
         }
         None => login_shell(std::env::var("T3CODE_TERMINAL_SHELL").ok().as_deref()),

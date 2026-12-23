@@ -84,12 +84,12 @@ fn reviewer(selection: &str) -> Result<Command, String> {
     let (provider, model) = selection.split_once(':').unwrap_or((selection, ""));
     let mut command = match provider {
         "" | "codex" => {
-            let mut command = Command::new(ade_core::agents::to_start("codex"));
+            let mut command = ade_core::agents::command("codex");
             command.args(["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-c", "approval_policy=\"never\""]);
             command
         }
         "claude" => {
-            let mut command = Command::new(ade_core::agents::to_start("claude"));
+            let mut command = ade_core::agents::command("claude");
             command.args(["-p", "--restricted", "--safe-mode", "--no-session-persistence", "--strict-mcp-config", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"]);
             command
         }
@@ -168,6 +168,28 @@ mod tests {
         }
         assert!(reviewer("text").is_err());
         assert!(reviewer("claude:--tools").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pull_requests_own_node_never_runs_as_its_reviewer() {
+        const FOLDER: &str = "ADE_TEST_REVIEWED_FOLDER";
+        if let Some(folder) = std::env::var_os(FOLDER) {
+            for selection in ["codex", "claude"] {
+                let mut command = reviewer(selection).unwrap();
+                command.current_dir(&folder);
+                ade_core::workspace::run(command, Some(b"Review."), run::READ).unwrap();
+            }
+            return;
+        }
+        // The reviewer comes from the app's own `PATH`, so this test runs itself again with another.
+        let hostile = ade_core::agents::Hostile::new();
+        let again = ["--exact", "forge::guide::tests::a_pull_requests_own_node_never_runs_as_its_reviewer"];
+        let path = format!("{};{}", hostile.path, std::env::var("PATH").unwrap());
+        let output = Command::new(std::env::current_exe().unwrap()).args(again).env(FOLDER, &hostile.folder).env("PATH", path).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && said.contains("1 passed"), "{said}");
+        assert!(!hostile.ran());
     }
 
     #[test]
