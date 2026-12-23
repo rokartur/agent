@@ -23,6 +23,13 @@ export const SCOPES: ScopeOption[] = [
     preset: true,
   },
   {
+    scope: "source-control:write",
+    title: "Change pull requests and issues",
+    description: "Write to the host.",
+    required: false,
+    preset: true,
+  },
+  {
     scope: "diagnostics:read",
     title: "View diagnostics and usage",
     description: "Usage.",

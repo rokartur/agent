@@ -737,7 +737,8 @@ mod tests {
         for kind in ["", "agent", "link", "unknown"] {
             assert!(access.pair_as(kind, "", vec![Scope::Read, Scope::Terminal], None, NOW).is_err());
         }
-        for (kind, scope) in [("agent", Scope::Files), ("agent", Scope::Diagnostics), ("link", Scope::Operate), ("other", Scope::Read)] {
+        for (kind, scope) in [("agent", Scope::Files), ("agent", Scope::Diagnostics), ("agent", Scope::SourceControl), ("link", Scope::SourceControl), ("link", Scope::Operate), ("other", Scope::Read)]
+        {
             assert!(access.pair_as(kind, "", vec![Scope::Read, scope], None, NOW).is_err());
         }
         let lan = access.add_address("http://192.168.1.12:3000").unwrap();

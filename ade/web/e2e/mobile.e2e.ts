@@ -5,7 +5,7 @@ import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { deviceData, expect, pair, test } from "./mobile-fixtures";
-import { ALL_SCOPES, EMPTY_PROJECT, FakeHost, READ, TERMINAL } from "./mobile-host";
+import { ALL_SCOPES, EMPTY_PROJECT, FakeHost, OPERATE, READ, TERMINAL } from "./mobile-host";
 
 async function expandComposer(page: Page) {
   const expand = page.getByRole("button", { name: "Expand composer" });
@@ -270,6 +270,56 @@ test("labels pull requests read offline as a saved copy", async ({ page, host, c
   await page.reload();
   await expect(page.getByText("Make the mobile client work offline")).toBeVisible();
   await expect(page.getByTestId("stale").first()).toContainText("Offline copy");
+});
+
+test("FORGE-14: files and comments on an issue only with the permission to change issues", async ({ page, host }) => {
+  await pair(page, host);
+  const openIssues = async () => {
+    await page.goto(`${host.origin}/mobile.html#/prs`);
+    await page.getByRole("button", { name: "Issues", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Issues" })).toContainText("Make the mobile client work offline");
+  };
+  await openIssues();
+  await page.getByRole("button", { name: "New issue" }).click();
+  const form = page.getByRole("group", { name: "New issue" });
+  await form.getByLabel("Issue title").fill("Crash on start");
+  await form.getByRole("button", { name: "File issue" }).click();
+  await expect(form.getByRole("status")).toContainText("Filed: https://forge.test/demo/issues/43");
+  await form.getByRole("button", { name: "Close" }).click();
+  expect(host.callsOf("forge_issue_create").map((call) => call.args.input)).toEqual([
+    { title: "Crash on start", body: "", labels: [] },
+  ]);
+  await page.getByRole("button", { name: /Make the mobile client work offline/ }).click();
+  await page.getByRole("textbox", { name: "Comment", exact: true }).fill("Seen");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  await expect.poll(() => host.callsOf("forge_act").length).toBe(1);
+  expect(host.callsOf("forge_act")[0]!.args).toMatchObject({
+    kind: "issues",
+    number: 42,
+    action: { type: "comment", body: "Seen" },
+  });
+
+  // A device that may read and operate, and no more, sees the same issue with nothing to write with.
+  host.revoke(host.pairedClients()[0]!.id);
+  await expect(page.getByText("The computer removed this device.")).toBeVisible();
+  // A link to the page that is open would only change its hash.
+  await page.goto("about:blank");
+  await pair(page, host, [READ, OPERATE]);
+  await openIssues();
+  await expect(page.getByRole("button", { name: "New issue" })).toHaveCount(0);
+  await page.getByRole("button", { name: /Make the mobile client work offline/ }).click();
+  await expect(page.getByText("Cache the last successful read.")).toBeVisible();
+  for (const name of ["Comment", "Title"])
+    await expect(page.getByRole("textbox", { name, exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Close" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.goto(`${host.origin}/mobile.html#/settings/connection`);
+  await expect(page.getByRole("region", { name: "Not allowed", exact: true })).toContainText(
+    "Change pull requests and issues",
+  );
+  expect(host.refused).toEqual([]);
 });
 
 test("reads the saved pull request, diff and guide after an offline restart", async ({ page, host, context }) => {

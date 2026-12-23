@@ -99,6 +99,7 @@
   var SCOPES = {
     "orchestration:read": "View sessions",
     "orchestration:operate": "Send prompts and operate sessions",
+    "source-control:write": "Change pull requests and issues",
     "diagnostics:read": "View usage",
     "filesystem:read": "List files",
   };

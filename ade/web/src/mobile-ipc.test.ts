@@ -7,6 +7,7 @@ import { memoryStore } from "./mobile-store";
 import {
   DIAGNOSTICS,
   OPERATE,
+  SOURCE_CONTROL,
   READ,
   TransportError,
   type Connection,
@@ -320,6 +321,18 @@ describe("the paired device's IPC", () => {
       scope: OPERATE,
     });
     expect(calls).toEqual([]);
+  });
+
+  it("writes to a repository's host only with source-control:write", async () => {
+    const write = { id: PUBLIC, kind: "issues", number: 9, action: { type: "reopen" }, confirm: null };
+    const operator = setup(answers, me([], [READ, OPERATE]));
+    for (const [command, args] of [
+      ["forge_act", write],
+      ["forge_issue_create", { scope: { session: PUBLIC }, input: { title: "Bug", body: "" } }],
+    ] as const)
+      await expect(operator.ipc.invoke(command, args)).rejects.toMatchObject({ code: "scope", scope: SOURCE_CONTROL });
+    expect(operator.calls).toEqual([]);
+    expect(routeOf("forge_act")).toEqual({ kind: "remote", scope: SOURCE_CONTROL });
   });
 
   it("serves a saved list offline, marked stale", async () => {

@@ -831,7 +831,7 @@ pub fn auth_cli(args: &[String]) -> Option<i32> {
     }
     if pair && args.get(2).is_some_and(|arg| matches!(arg.as_str(), "-h" | "--help")) {
         println!(
-            "pair [--label NAME] [--scope PERMISSION]… [--address ORIGIN]\nReview pairing in the Agent window. Permissions: orchestration:read (required), orchestration:operate, diagnostics:read, filesystem:read. Use an existing address or omit it for local access."
+            "pair [--label NAME] [--scope PERMISSION]… [--address ORIGIN]\nReview pairing in the Agent window. Permissions: orchestration:read (required), orchestration:operate, source-control:write, diagnostics:read, filesystem:read. Use an existing address or omit it for local access."
         );
         return Some(0);
     }

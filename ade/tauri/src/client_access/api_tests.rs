@@ -14,7 +14,7 @@ mod extensions;
 pub(crate) const NOW: u64 = 1_800_000_000_000;
 const HOST: &str = "127.0.0.1:4000";
 const DAY: u64 = 24 * 60 * 60 * 1000;
-const ALL: [Scope; 4] = Scope::ALL;
+const ALL: [Scope; 5] = Scope::ALL;
 
 pub(crate) struct Turn {
     id: String,

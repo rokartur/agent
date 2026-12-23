@@ -11,12 +11,13 @@ import type { Event_Serialize, SessionRecord_Serialize } from "../src/bindings";
 
 export const READ = "orchestration:read";
 export const OPERATE = "orchestration:operate";
+export const SOURCE_CONTROL = "source-control:write";
 export const DIAGNOSTICS = "diagnostics:read";
 export const FILES = "filesystem:read";
 /** A scope the computer does not offer (scope.rs): only a test that calls `offerMore` grants it. */
 export const TERMINAL = "terminal:operate";
 /** Every scope the computer's pairing dialog offers (scope.rs `Scope::ALL`). */
-export const ALL_SCOPES = [READ, OPERATE, DIAGNOSTICS, FILES];
+export const ALL_SCOPES = [READ, OPERATE, SOURCE_CONTROL, DIAGNOSTICS, FILES];
 
 /** The computer's call table and each call's scope, as api.rs `METHODS` lists them. */
 const METHODS: Record<string, string> = {
@@ -38,6 +39,9 @@ const METHODS: Record<string, string> = {
   forge_repo: READ,
   forge_links: READ,
   forge_ci: READ,
+  forge_issue_templates: READ,
+  forge_act: SOURCE_CONTROL,
+  forge_issue_create: SOURCE_CONTROL,
   start_session: OPERATE,
   send_prompt: OPERATE,
   cancel_turn: OPERATE,
@@ -927,7 +931,8 @@ export class FakeHost {
           state: "OPEN",
           provider: "github",
           term: "pull request",
-          can: [],
+          // What the host takes for an issue. A device paired without `source-control:write` hides it all the same.
+          can: args.kind === "issues" ? ["edit", "comment", "close"] : [],
           timeline: [],
           viewed: [],
           artifacts: [],
@@ -935,6 +940,12 @@ export class FakeHost {
           auto_merge: false,
           watching: false,
         };
+      case "forge_issue_templates":
+        return [];
+      case "forge_act":
+        return { done: true, confirm: null, message: "Commented.", url: "", posted: 0 };
+      case "forge_issue_create":
+        return { done: true, confirm: null, message: "Filed.", url: "https://forge.test/demo/issues/43", posted: 0 };
       case "forge_guide":
         return [{ path: "cache.ts", line: 1, note: "Keep the latest result." }];
       case "forge_query":

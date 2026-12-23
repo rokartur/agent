@@ -178,6 +178,23 @@ struct ForgeOf {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ForgeAct {
+    id: String,
+    kind: crate::forge::ForgeKind,
+    number: u64,
+    action: crate::forge::ForgeAction,
+    confirm: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForgeIssueCreate {
+    scope: crate::forge::ForgeScope,
+    input: crate::forge::ForgeIssueInput,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ForgeCi {
     scope: crate::forge::ForgeScope,
     number: u64,
@@ -625,6 +642,18 @@ impl Backend for App {
                 let ForgeCi { scope, number, action } = asked_ci(params)?;
                 written(wait(LIMIT, async move { crate::forge::forge_ci(app.state(), scope, number, action).await }))
             }
+            "forge_issue_templates" => {
+                let ForgeOf { scope } = read(params)?;
+                written(wait(LIMIT, async move { crate::forge::forge_issue_templates(app.state(), scope).await }))
+            }
+            "forge_act" => {
+                let ForgeAct { id, kind, number, action, confirm } = read(params)?;
+                written(wait(LIMIT, async move { crate::forge::forge_act(app.state(), id, kind, number, action, confirm).await }))
+            }
+            "forge_issue_create" => {
+                let ForgeIssueCreate { scope, input } = read(params)?;
+                written(wait(LIMIT, async move { crate::forge::forge_issue_create(app.state(), scope, input).await }))
+            }
             "forge_guide" => {
                 let ForgeGuide { id, number } = read(params)?;
                 written(wait(GUIDE_LIMIT, async move { crate::forge::forge_guide(app.state(), id, number, None).await }))
@@ -1008,6 +1037,12 @@ mod tests {
         assert!(read::<NewSession>(json!({"command": ["agent", "serve"], "cwd": "/p"})).is_ok());
         assert!(read::<ForgeOne>(json!({"id": "s1", "kind": "pull_requests", "number": 12})).is_ok());
         assert!(read::<ForgeOf>(json!({"scope": {"session": "s1"}})).is_ok());
+        assert!(
+            read::<ForgeAct>(json!({"id": "s1", "kind": "issues", "number": 9, "action": {"type": "comment", "body": "Seen"}, "confirm": null}))
+                .is_ok_and(|act| act.confirm.is_none() && matches!(act.action, crate::forge::ForgeAction::Comment { .. }))
+        );
+        assert!(matches!(read::<ForgeAct>(json!({"id": "s1", "kind": "issues", "number": 9, "action": {"type": "run", "command": "sh"}})), Err(Failure::Params(_))));
+        assert!(read::<ForgeIssueCreate>(json!({"scope": {"session": "s1"}, "input": {"title": "Bug", "body": "", "labels": []}})).is_ok_and(|new| new.input.title == "Bug"));
         assert!(
             read::<ForgeCi>(json!({"scope": {"project": "/p"}, "number": 3, "action": {"type": "logs", "url": "https://example.com/run"}}))
                 .is_ok_and(|ci| matches!(ci.action, crate::forge::ForgeCiAction::Logs { .. }))

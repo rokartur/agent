@@ -31,6 +31,7 @@ export type Me = { client: Client; host: Host; methods?: string[]; limits?: Limi
 
 export const READ = "orchestration:read";
 export const OPERATE = "orchestration:operate";
+export const SOURCE_CONTROL = "source-control:write";
 export const DIAGNOSTICS = "diagnostics:read";
 export const FILES = "filesystem:read";
 export const TERMINAL = "terminal:operate";
@@ -39,6 +40,7 @@ export const TERMINAL = "terminal:operate";
 export const SCOPE_TITLES: Record<string, string> = {
   [READ]: "View environment",
   [OPERATE]: "Operate tasks",
+  [SOURCE_CONTROL]: "Change pull requests and issues",
   [DIAGNOSTICS]: "View diagnostics and usage",
   [FILES]: "Read files",
   [TERMINAL]: "Terminals",

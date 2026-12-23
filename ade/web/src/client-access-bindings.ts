@@ -170,6 +170,8 @@ export type Scope =
 "orchestration:read" | 
 /**  New sessions, prompts, stopping a turn and answering what an agent asks. */
 "orchestration:operate" | 
+/**  Writes to the host of a project's repository: its pull requests and issues. */
+"source-control:write" | 
 /**  Usage totals and limits. */
 "diagnostics:read" | 
 /**  The names of the files in a session's folder. */

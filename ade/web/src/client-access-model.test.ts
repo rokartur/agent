@@ -42,6 +42,7 @@ describe("the scopes of a pairing", () => {
     expect(presetScopes(SCOPES, "standard")).toEqual([
       "orchestration:read",
       "orchestration:operate",
+      "source-control:write",
       "diagnostics:read",
     ]);
     expect(presetScopes(SCOPES, "read")).toEqual(["orchestration:read", "diagnostics:read", "filesystem:read"]);
@@ -52,6 +53,7 @@ describe("the scopes of a pairing", () => {
     expect(toggleScope(standard, "filesystem:read", true, SCOPES)).toEqual([...standard, "filesystem:read"]);
     expect(toggleScope(standard, "orchestration:operate", false, SCOPES)).toEqual([
       "orchestration:read",
+      "source-control:write",
       "diagnostics:read",
     ]);
     expect(toggleScope(["filesystem:read"], "orchestration:operate", true, SCOPES)).toEqual([
