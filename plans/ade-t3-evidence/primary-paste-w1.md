@@ -29,6 +29,10 @@ Test przeszedł 1/1 w 2,8 s.
 
 Test nie zastępuje tekstu, który użytkownik ma w schowku.
 
+### Powtórka na końcu gałęzi
+
+Na kodzie 3859c61cb59fc5080a9b9d83f4185513bee2cff6 przeszły oba testy `primary-paste` na Linuksie (pakiet o SHA-256 `37c390a821e8f26b3f115465f50361dacbc8d0cc4dbbaa89f5389d0c4189ab09`) i oba testy WIN-08 z `desktop.e2e.ts` na macOS (program `ade-tauri` o SHA-256 `a4173e872c2511ad37a72743c76bd140425dfeed6453c7a0c96b6abe3201b85b`).
+
 ### Co było symulowane
 
 Kliknięcia i klawisze wysyła protokół CDP, nie fizyczna mysz. Na Linuksie zaznaczenie pochodzi z X11, a pulpit GNOME nie działał: użyto tylko jego schematu ustawień.

@@ -50,6 +50,13 @@ Połączenie powstaje wprost z adresem z linku. Agent nie ma usługi Connect i �
 
 Pliki `desktop-links`, `desktop` i `linked-hosts` przeszły na macOS 27/27. Na Linuksie razem z `os-links` i `primary-paste` 29 testów przeszło, a jeden przeznaczony dla macOS i Windows został pominięty.
 
+### Powtórka na końcu gałęzi
+
+Późniejsze zmiany przeniosły podnoszenie okna z kolejki linków do miejsc, które ją zasilają, dlatego testy powtórzono na kodzie 3859c61cb59fc5080a9b9d83f4185513bee2cff6.
+
+- macOS, program `ade-tauri` o SHA-256 `a4173e872c2511ad37a72743c76bd140425dfeed6453c7a0c96b6abe3201b85b`: `os-links` 1/1 (10,4 s), a `desktop-links`, `desktop` i `linked-hosts` 27/27.
+- Linux, pakiet o SHA-256 `37c390a821e8f26b3f115465f50361dacbc8d0cc4dbbaa89f5389d0c4189ab09`: `os-links` 4/4, `desktop-links` 13/13. W `linked-hosts` jeden test nie przeszedł, bo aplikacja przy dużym obciążeniu maszyny nie odpowiedziała na połączenie CDP w 15 s. Powtórzony plik przeszedł 12/12.
+
 ### Co było symulowane
 
 - Sesje obsługuje wbudowany agent testowy, a schowek przy kopiowaniu linku jest w pamięci strony.
