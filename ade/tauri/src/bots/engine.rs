@@ -146,6 +146,8 @@ fn open(app: &AppHandle, file: &File, job: &Job) -> Result<String, String> {
                 "" => None,
                 about => Some(app.state::<Mutex<Store>>().lock().unwrap().session(about).ok_or("The session it is about was deleted.")?),
             };
+            // A look changes nothing, so it makes no worktree either.
+            let bot = &Bot { worktree: bot.worktree && !job.look, ..bot.clone() };
             make_session(app, bot, &id, Place { project: &job.project, worktree: job.worktree, beside: beside.as_ref() }, &job.title, &job.links)?;
         }
         id

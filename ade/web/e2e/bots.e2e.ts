@@ -562,24 +562,36 @@ test("a bot looks for work on its own once told to, and only offers what it find
 test("a bot that may start what it finds does so in a session of its own, with its own permissions", async ({
   launch,
 }) => {
-  const { home, env, said } = botsHome({
-    bots: [
-      {
-        id: "scout",
-        name: "Scout",
-        mode: "full-access",
-        look_every: 24,
-        look_starts: true,
-        instructions: '%%work_suggest {"title":"Fix the flaky test","prompt":"%%say Fixed."}',
-      },
-    ],
-  });
+  const { home, env, said } = botsHome();
+  const project = repo(home, "lighthouse");
+  writeFileSync(
+    join(home, ".agents", "app", "bots", "bots.json"),
+    JSON.stringify({
+      bots: [
+        {
+          id: "scout",
+          name: "Scout",
+          mode: "full-access",
+          project,
+          worktree: true,
+          look_every: 24,
+          look_starts: true,
+          instructions: '%%work_suggest {"title":"Fix the flaky test","prompt":"%%say Fixed."}',
+        },
+      ],
+    }),
+  );
   const { page, quit } = await launch(home, env);
   await showBots(page);
   const job = async (look: boolean) => (await view(page)).jobs.find((one) => one.look === look);
   await expect.poll(async () => (await job(false))?.session, { timeout: 30_000 }).toBeTruthy();
   await expect.poll(async () => (await job(false))?.report).toContain("Fixed.");
-  expect((await job(false))!.session).not.toBe((await job(true))!.session);
+  const folder = async (look: boolean) => {
+    const { session } = (await job(look))!;
+    return readIndex(home).findLast((record) => record.id === session)!.cwd;
+  };
+  expect(await folder(true), "a look makes no worktree").toBe(project);
+  expect(await folder(false), "the job it started has one of its own").not.toBe(project);
   expect(
     said()
       .filter((entry) => entry.option === "mode")
