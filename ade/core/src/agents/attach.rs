@@ -601,6 +601,27 @@ fn running(home: &Path, session: &str) -> Option<u32> {
     })
 }
 
+/// Asks the idle session servers that run in `folder` or below it to end. One in a turn is an error.
+#[cfg(windows)]
+pub fn stop_in(folder: &Path) -> Result<(), String> {
+    let Some(home) = std::env::home_dir() else { return Ok(()) };
+    let cards = std::fs::read_dir(home.join(".agents/peers")).into_iter().flatten().flatten();
+    let cards = cards.filter_map(|card| serde_json::from_str::<Value>(&std::fs::read_to_string(card.path()).ok()?).ok());
+    let pid = |card: &Value| card["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()).filter(|pid| alive(*pid));
+    let held: Vec<_> = cards.filter(|card| pid(card).is_some() && card["cwd"].as_str().is_some_and(|cwd| crate::workspace::inside(cwd, folder))).collect();
+    if let Some(card) = held.iter().find(|card| card["busy"] == true) {
+        return Err(format!("The Agent CLI session {} works in this folder. Wait for its turn to end.", text(&card["session"])));
+    }
+    for card in held {
+        let Some(stream) = pid(&card).and_then(|pid| local_socket::connect(&socket(&home, pid)).ok()) else { continue };
+        let request = json!({"protocol": PROTOCOL, "stop_session": {"session": card["session"], "pid": card["pid"]}});
+        // The server answers right before it ends. Whoever deletes the folder waits for that.
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = writeln!(&stream, "{request}").and_then(|()| BufReader::new(&stream).read_line(&mut String::new()));
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }

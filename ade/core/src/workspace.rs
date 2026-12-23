@@ -603,6 +603,11 @@ pub enum Progress {
 // Git still reports the old branch, but the folder cannot take a new session.
 static REMOVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// What the app does right before a worktree is removed, once every check has passed: Windows keeps a folder a program
+/// runs in, so the app ends what it started there. An error stops the removal.
+#[cfg(windows)]
+pub static VACATE: std::sync::OnceLock<Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>> = std::sync::OnceLock::new();
+
 struct Removing(PathBuf);
 
 impl Removing {
@@ -613,7 +618,14 @@ impl Removing {
             return Err("This worktree is already being removed.".into());
         }
         paths.push(path.clone());
-        Ok(Self(path))
+        drop(paths);
+        let removing = Self(path);
+        #[cfg(windows)]
+        {
+            VACATE.get().map_or(Ok(()), |vacate| vacate(&removing.0))?;
+            crate::windows::wait_unused(&removing.0, Duration::from_secs(10))?;
+        }
+        Ok(removing)
     }
 }
 
@@ -621,6 +633,12 @@ impl Drop for Removing {
     fn drop(&mut self) {
         REMOVING.lock().unwrap().retain(|path| path != &self.0);
     }
+}
+
+/// Whether the folder `cwd` is `folder`, a canonical path, or below it.
+#[cfg(windows)]
+pub fn inside(cwd: &str, folder: &Path) -> bool {
+    Path::new(cwd).canonicalize().is_ok_and(|dir| dir.starts_with(folder))
 }
 
 /// A checkout being removed cannot take new threads, even in a subfolder.

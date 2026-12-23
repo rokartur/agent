@@ -26,6 +26,12 @@ impl Terminals {
     fn agent(&self, window: &Window, id: u32) -> Option<std::sync::Arc<ade_core::terminal::Terminal>> {
         self.1.lock().unwrap().get(&(window.label().to_string(), id)).and_then(AgentView::upgrade)
     }
+
+    /// Ends the terminals opened in `folder` or below it.
+    #[cfg(windows)]
+    pub fn close_in(&self, folder: &std::path::Path) {
+        self.0.lock().unwrap().retain(|_, pty| !pty.cwd.as_deref().is_some_and(|cwd| ade_core::workspace::inside(cwd, folder)));
+    }
 }
 
 /// An open terminal's PTY master, which hangs up its program when dropped, and its input end.
@@ -36,6 +42,8 @@ struct Pty {
     pending_input: bool,
     #[cfg(unix)]
     input_generation: u64,
+    #[cfg(windows)]
+    cwd: Option<String>,
     token: String,
     activity: Channel<bool>,
     browser: Channel<String>,
@@ -218,7 +226,7 @@ pub fn term_open(
         }
         None => login_shell(std::env::var("T3CODE_TERMINAL_SHELL").ok().as_deref()),
     };
-    if let Some(cwd) = cwd {
+    if let Some(cwd) = &cwd {
         builder.cwd(cwd);
     }
     use ring::rand::SecureRandom as _;
@@ -258,6 +266,8 @@ pub fn term_open(
         pending_input: false,
         #[cfg(unix)]
         input_generation: 0,
+        #[cfg(windows)]
+        cwd,
         token,
         activity,
         browser,

@@ -507,6 +507,23 @@ fn close_removed(app: &AppHandle, folder: &Path) {
     }
 }
 
+/// Ends what the app and the Agent CLI run in `folder`, a canonical path, so that Windows deletes it.
+#[cfg(windows)]
+pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
+    let ids: Vec<_> = {
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        store.sessions().into_iter().filter(|meta| meta.remote_host().is_none() && !store.running().contains(&meta.id) && workspace::inside(&meta.cwd, folder)).map(|meta| meta.id).collect()
+    };
+    for id in ids {
+        app.state::<crate::ipc::Sessions>().end(&id);
+    }
+    app.state::<crate::term::Terminals>().close_in(folder);
+    ade_core::terminal::close_in(folder);
+    // Last: a session whose server ends under it would start another one.
+    ade_core::agents::attach::stop_in(folder)
+}
+
 /// Removes an orphan or half-made worktree. Without `confirmed` covering everything it would lose it removes nothing
 /// and returns the list.
 #[tauri::command]
