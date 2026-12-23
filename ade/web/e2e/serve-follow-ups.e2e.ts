@@ -31,6 +31,22 @@ test("KEY-01: queued on the server keeps later input behind it even when Alt+Ent
   expect(server.observer.lines.filter((line) => line.steered)).toHaveLength(0);
 });
 
+test("KEY-01: a message sent during a local command waits in the window and opens no new thread", async ({
+  shared,
+}) => {
+  const { page, id, server } = await openSource(shared);
+  shared.model.replies.push({ text: "Pears inspected." });
+  server.terminal.prompt("!until [ -e finished ]; do sleep 0.1; done");
+  await expect(chat(page).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await input(page).fill("Inspect pears.");
+  await input(page).press("ControlOrMeta+Alt+Enter");
+  await expect(chat(page).getByRole("list", { name: "Queued messages" })).toContainText("Inspect pears.");
+  writeFileSync(join(shared.cwd, "finished"), "");
+  await expect(replies(page).last()).toContainText("Pears inspected.");
+  await expect(chat(page)).toHaveAttribute("data-thread", id);
+  expect(shared.model.requests).toHaveLength(2);
+});
+
 test("KEY-01: a waiting slash command keeps later prompts behind it, shell escapes stay out of the model", async ({
   shared,
 }) => {

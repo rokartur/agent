@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, readIndex, seedIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
@@ -736,6 +736,43 @@ test("DIFF-15: a worktree is discarded while its Agent CLI session and a termina
   expect(existsSync(tree)).toBe(false);
   expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
   expect(git("branch", "--list", "ade/*")).toBe("");
+});
+
+test("DIFF-15: a session started outside the app keeps its worktree and everything open in it on Windows", async ({
+  shared,
+}) => {
+  test.skip(process.platform !== "win32", "Only Windows keeps a folder that a program runs in.");
+  repository(shared);
+  const { home, cwd, model } = shared;
+  writeFileSync(join(cwd, "t3.json"), JSON.stringify({ defaultThreadEnvMode: "worktree" }));
+  const { page } = await shared.open();
+  const id = String(await invoke(page, "start_session", { command: ["agent", "serve"], cwd }));
+  model.replies.push({ text: "Ready to stay." }, { text: "Still here." });
+  await invoke(page, "send_prompt", { id, text: "Look around.", attachments: [] });
+  const tree = String(readIndex(home).findLast((row) => row.id === id)?.cwd);
+  await page.locator(`[data-session="${id}"]`).first().click();
+  await expect(replies(page).last()).toContainText("Ready to stay.");
+  const own = (await shared.attach()).pid;
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await page.locator("[data-terminal]").click();
+  await page.keyboard.type("echo open> ignored.tmp\n");
+  await expect.poll(() => existsSync(join(tree, "ignored.tmp"))).toBe(true);
+  shared.startCLI({ title: "Mine", directory: tree });
+  const outside = await shared.attach(own);
+  const finish = (confirmed: unknown) =>
+    invoke(page, "worktree_finish", { id, merge: false, confirmed }) as Promise<{ removed: boolean }>;
+  await expect(finish(await finish(null))).rejects.toThrow('"Mine" is open in this folder outside this app');
+  expect([shared.serving(own), shared.serving(outside.pid)]).toEqual([true, true]);
+  unlinkSync(join(tree, "ignored.tmp"));
+  await page.locator("[data-terminal]").click();
+  await page.keyboard.type("echo open> ignored.tmp\n");
+  await expect.poll(() => existsSync(join(tree, "ignored.tmp"))).toBe(true);
+  await invoke(page, "send_prompt", { id, text: "Are you there?", attachments: [] });
+  await expect(replies(page).last()).toContainText("Still here.");
+  outside.terminal.prompt("/exit");
+  await expect.poll(() => shared.serving(outside.pid)).toBe(false);
+  expect(await finish(await finish(null))).toMatchObject({ removed: true });
+  expect(existsSync(tree)).toBe(false);
 });
 
 for (const width of [560, 1920])
