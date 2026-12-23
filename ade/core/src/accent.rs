@@ -33,3 +33,16 @@ fn rgb(red: f64, green: f64, blue: f64) -> u32 {
     let channel = |value: f64| (value.clamp(0., 1.) * 255.).round() as u32;
     (channel(red) << 16) | (channel(green) << 8) | channel(blue)
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    #[test]
+    fn the_accent_is_the_color_of_the_registry() {
+        // `AccentColor    REG_DWORD    0xffd47800`: alpha, blue, green, red. No value means no accent.
+        let query = std::process::Command::new("reg").args(["query", r"HKCU\Software\Microsoft\Windows\DWM", "/v", "AccentColor"]).output().unwrap();
+        let text = String::from_utf8_lossy(&query.stdout).into_owned();
+        let value = text.split_whitespace().last().and_then(|word| u32::from_str_radix(word.strip_prefix("0x")?, 16).ok());
+        let [red, green, blue, _] = value.unwrap_or_default().to_le_bytes();
+        assert_eq!(super::system(), value.map(|_| u32::from_be_bytes([0, red, green, blue])), "{text}");
+    }
+}

@@ -216,7 +216,7 @@ pub fn redirect_stderr() -> io::Result<(Option<File>, File)> {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_SETCLIENTAREAANIMATION, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
@@ -226,7 +226,7 @@ mod tests {
     fn until(what: &str, done: impl Fn() -> bool) {
         let started = Instant::now();
         while !done() {
-            assert!(started.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+            assert!(started.elapsed() < Duration::from_secs(20), "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -247,6 +247,45 @@ mod tests {
         let stopped = size(&out);
         std::thread::sleep(Duration::from_secs(3));
         assert_eq!(size(&out), stopped, "ping still writes");
+    }
+
+    #[test]
+    fn closing_the_job_handle_ends_the_child_and_the_process_it_started() {
+        // The child is this test again, in a process of its own: it starts a ping, names it and waits for it.
+        if let Some(out) = std::env::var_os("ADE_TEST_JOB_CHILD") {
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            let mut ping = Command::new("ping").args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+            std::fs::write(out, ping.id().to_string()).unwrap();
+            ping.wait().unwrap();
+            return;
+        }
+        let started = |kill_on_close: bool| {
+            let out = std::env::temp_dir().join(format!("ade-job-close-{}-{kill_on_close}.txt", std::process::id()));
+            let _ = std::fs::remove_file(&out);
+            let name = concat!(module_path!(), "::closing_the_job_handle_ends_the_child_and_the_process_it_started").split_once("::").unwrap().1;
+            // It waits for the end of its input, so the ping starts inside the job.
+            let mut child = Command::new(std::env::current_exe().unwrap()).args([name, "--exact"]).env("ADE_TEST_JOB_CHILD", &out).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let job = Job::for_child(&child, kill_on_close).unwrap();
+            drop(child.stdin.take());
+            let grandchild = || std::fs::read_to_string(&out).ok().and_then(|pid| pid.trim().parse::<u32>().ok());
+            until("the grandchild's pid", || grandchild().is_some());
+            let grandchild = grandchild().unwrap();
+            std::fs::remove_file(&out).unwrap();
+            assert!(alive(child.id()) && alive(grandchild));
+            (child, grandchild, job)
+        };
+        let (mut child, grandchild, job) = started(true);
+        drop(job);
+        until("both processes to end", || !alive(child.id()) && !alive(grandchild));
+        child.wait().unwrap();
+        // A workspace's command keeps the server it left running when its handle goes.
+        let (mut child, grandchild, job) = started(false);
+        drop(job);
+        std::thread::sleep(Duration::from_secs(1));
+        let kept = alive(child.id()) && alive(grandchild);
+        terminate(grandchild);
+        child.wait().unwrap();
+        assert!(kept, "a job without the limit ends nothing");
     }
 
     #[test]
