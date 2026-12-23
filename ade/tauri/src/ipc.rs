@@ -2938,7 +2938,8 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
         agents::known(&command_of(&meta))
             .and_then(|known| store.settings(None).agents.remove(known.name))
             .map(|own| own.mode)
-            .filter(|mode| !mode.is_empty() && (max_mode.is_empty() || event::mode_within(mode, &max_mode)))
+            // An app's own limit lowers the user's default. Above the policy's, the start fails and says so.
+            .filter(|mode| !mode.is_empty() && (meta.max_mode.is_empty() || event::mode_within(mode, &meta.max_mode)))
     } else {
         None
     };
