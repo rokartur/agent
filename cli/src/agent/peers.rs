@@ -211,13 +211,13 @@ fn list_cards(home: &Path, active_only: bool) -> Vec<Peer> {
 }
 
 /// The session `to` names: a session id or its prefix, the id its process began with, a title, or a pid. The whole id
-/// of a live or saved session names only that one, never a running one whose id goes on from it.
+/// of a live or saved session names only that one, never a running one with a longer id, that title or that pid.
 pub fn find(home: &Path, to: &str) -> Result<Option<Peer>, String> {
     let to = to.trim_start_matches('@').trim_matches('"');
     let peers = list(home);
     let whole = Session::saved(&home.join(".agents/sessions"), to) || peers.iter().any(|p| p.session == to);
-    let by_id = |p: &Peer| if whole { p.session == to } else { p.session.starts_with(to) };
-    let mut matches: Vec<Peer> = peers.into_iter().filter(|p| by_id(p) || p.first_session == to || p.title == to || p.pid.to_string() == to).collect();
+    let named = |p: &Peer| p.session == to || p.first_session == to || !whole && (p.session.starts_with(to) || p.title == to || p.pid.to_string() == to);
+    let mut matches: Vec<Peer> = peers.into_iter().filter(named).collect();
     match matches.len() {
         0 => Ok(None),
         1 => Ok(matches.pop()),
@@ -395,11 +395,13 @@ mod tests {
         assert_eq!(listed, [("t1".to_string(), false, PathBuf::from("/app/ade.sock")), ("t2".to_string(), true, PathBuf::from("/app/ade.sock"))]);
         assert_eq!(find(&home, "web").unwrap().unwrap().session, "t2");
         assert!(find(&home, "t").is_err(), "a prefix of both");
-        // A saved session `t` that is not running: its message must not reach t1 or t2.
+        // Saved sessions `t` and `web` that are not running: their messages must not reach t1 or t2.
         let sessions = home.join(".agents/sessions");
         std::fs::create_dir_all(&sessions).unwrap();
-        std::fs::write(sessions.join("t.jsonl"), "").unwrap();
-        assert!(find(&home, "t").unwrap().is_none());
+        for id in ["t", "web"] {
+            std::fs::write(sessions.join(format!("{id}.jsonl")), "").unwrap();
+            assert!(find(&home, id).unwrap().is_none(), "{id}");
+        }
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
