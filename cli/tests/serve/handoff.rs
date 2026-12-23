@@ -228,6 +228,28 @@ fn limited_handoff_survives_restart_and_only_a_trusted_unrestricted_owner_can_li
 }
 
 #[test]
+fn a_started_session_is_no_moved_thread_and_takes_its_starters_mode_along_when_it_moves() {
+    let home = temporary_repository("started");
+    let api = fake_api(vec![]);
+    let (listener, path) = peer(&home);
+    let server = start_command(&home, local_agent(&home, &api).env("PATH", &path).args(["serve", "--trust", "--ask", "--started-by", "cafe1234"]));
+    let (mut owner, opening) = Window::extended(&server.socket, CAPABILITY);
+    assert!(opening[1]["session"].is_string() && opening[1].get("maxMode").is_none(), "{:?}", opening[1]);
+    assert_eq!(option(opening.last().unwrap(), "mode").unwrap()["options"].as_array().unwrap().len(), 2);
+    let wider = owner.control(json!({"id":5,"method":"set_option","option":"mode","value":"auto"}));
+    assert!(wider.last().unwrap()["control"]["error"].is_string());
+    assert!(refused(&mut owner, "/move normal").contains("unrestricted"));
+    let offer = owner.command(MOVE);
+    let remote = std::thread::spawn(move || {
+        let (mut probe, hello) = receive(&listener);
+        writeln!(probe.get_mut(), "{}", json!({"error":"No room here."})).unwrap();
+        hello["handoff"]["maxMode"].clone()
+    });
+    refused(&mut owner, offer["choices"][0]["command"].as_str().unwrap());
+    assert_eq!(remote.join().unwrap(), "ask");
+}
+
+#[test]
 fn the_agent_lists_remote_sessions_and_routes_messages_without_forwarding_local_idle_subscriptions() {
     let home = temporary_repository("peer-tools");
     let (listener, path) = peer(&home);

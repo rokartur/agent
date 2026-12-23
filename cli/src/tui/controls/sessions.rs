@@ -361,7 +361,8 @@ impl App {
             return Err("This session is not saved. A private conversation cannot move between computers.".into());
         }
         let watcher = self.stream.watcher(client).filter(|watcher| watcher.thread_handoff).ok_or("Update the window to move this thread safely.")?;
-        let limit = watcher.limit.map(|limit| limit.label().to_owned());
+        // The mode its starter had goes along with a session another one started.
+        let limit = watcher.limit.into_iter().chain(self.stream.launch_limit).min().map(|limit| limit.label().to_owned());
         let scratch = crate::move_thread::scratch_folder(&self.home, &self.cwd);
         if !options.is_null()
             && (options.as_object().is_none_or(|fields| fields.keys().any(|key| !matches!(key.as_str(), "project" | "scratch" | "addProject")))
