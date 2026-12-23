@@ -350,7 +350,7 @@ pub(super) fn act(reach: &Reach, dir: &Path, number: u64, action: ForgeAction, c
     let fields = &raw["fields"];
     let done = |message: String| Ok(ForgeOutcome::done(message));
     let work_item = format!("workItemId={number}");
-    let state = |name: &str| board.update(number, &["--state", name], None);
+    let state = |name: &str| board.update(number, &["--state", plain("state", name)?], None);
     let kind = || -> Result<Kind, String> {
         let name = fields["System.WorkItemType"].as_str().unwrap_or("");
         board.kinds()?.into_iter().find(|kind| kind.name == name).ok_or_else(|| format!("Azure DevOps names no states of {name}."))
@@ -371,7 +371,9 @@ pub(super) fn act(reach: &Reach, dir: &Path, number: u64, action: ForgeAction, c
             if adds {
                 all.push(name.trim());
             }
-            board.update(number, &["--fields", &format!("System.Tags={}", all.join("; "))], None)?;
+            // `az` reads a value that starts with @ as a file's name, so such a tag of the work item goes last.
+            all.sort_by_key(|each| each.starts_with('@'));
+            board.update(number, &["--fields", &format!("System.Tags={}", plain("list of tags", &all.join("; "))?)], None)?;
             done(if adds { "Added the label." } else { "Removed the label." }.to_string())
         }
         ForgeAction::AddAssignee { login } => {

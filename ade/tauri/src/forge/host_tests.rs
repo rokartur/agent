@@ -280,6 +280,56 @@ fn gitlab_merges_now_or_later_and_reverts_deletes_and_opens_up_a_branch() {
     assert_eq!(last(), "api projects/:id/repository/branches/revert-01234567 --method DELETE", "the branch of a failed revert is cleaned up");
 }
 
+#[test]
+fn gitlab_reverts_the_only_commit_of_a_fast_forward_merge_and_refuses_several() {
+    let lab = Lab::new();
+    let gitlab = reach(&lab, Provider::Gitlab, "gitlab.com/group/api");
+    let mut merged = merge_request("merged");
+    merged["merge_commit_sha"] = Value::Null;
+    let answers = |commits: Value| {
+        lab.fake(
+            "glab",
+            &[
+                ("api projects/:id/merge_requests --method POST", r#"{"web_url":"https://gitlab.com/group/api/-/merge_requests/8"}"#, 0),
+                ("api projects/:id/merge_requests/7/commits?per_page=2", &commits.to_string(), 0),
+                ("api projects/:id/merge_requests/7", &merged.to_string(), 0),
+                ("api projects/:id/repository/", "{}", 0),
+            ],
+        );
+    };
+    answers(json!([{"id": "aaaaaaaaaa"}, {"id": "bbbbbbbbbb"}]));
+    assert!(act(&lab, &gitlab, 7, || ForgeAction::Revert).unwrap_err().contains("names no merge commit of #7"));
+    assert!(!lab.calls("glab").iter().any(|call| call.contains("--method")), "nothing is written for several commits");
+    answers(json!([{"id": "aaaaaaaaaa"}]));
+    assert!(act(&lab, &gitlab, 7, || ForgeAction::Revert).unwrap().url.ends_with("/8"));
+    assert!(lab.calls("glab").iter().any(|call| call.starts_with("api projects/:id/repository/commits/aaaaaaaaaa/revert --method POST")));
+}
+
+#[test]
+fn a_gitlab_description_is_sent_whole_and_can_be_cleared() {
+    let lab = Lab::new();
+    let gitlab = reach(&lab, Provider::Gitlab, "gitlab.com/group/api");
+    lab.fake("glab", &[("api projects/:id/", "{}", 0)]);
+    for (kind, of) in [(PULL, "merge_requests"), (ForgeKind::Issues, "issues")] {
+        gitlab.act(&lab.repo, kind, 7, ForgeAction::SetBody { body: String::new() }, None).unwrap();
+        assert_eq!(lab.calls("glab").pop().unwrap(), format!("api projects/:id/{of}/7 --method PUT --header Content-Type: application/json --input -"));
+        assert!(lab.stdin("glab").ends_with(r#"{"description":""}"#), "glab itself drops an empty --description");
+    }
+}
+
+#[test]
+fn a_long_gitlab_list_is_read_in_pages_of_a_hundred() {
+    let lab = Lab::new();
+    let gitlab = reach(&lab, Provider::Gitlab, "gitlab.com/group/api");
+    let rows = |from: u64, to: u64| json!((from..=to).map(|number| json!({"iid": number, "state": "opened"})).collect::<Vec<_>>()).to_string();
+    let page = |number: u32| format!("issue list --output=json --per-page=100 --page={number} --label=bug");
+    lab.fake("glab", &[(&page(1), &rows(1, 100), 0), (&page(2), &rows(101, 200), 0), (&page(3), &rows(201, 230), 0)]);
+    let list = |limit: u32| gitlab.list(&lab.repo, ForgeKind::Issues, &ForgeQuery { label: "bug".into(), limit, ..ForgeQuery::default() }).unwrap();
+    let all = list(500);
+    assert_eq!((all.len(), &all[229]["number"], lab.calls("glab").len()), (230, &json!(230), 3), "a short page is the last");
+    assert_eq!((list(150).len(), lab.calls("glab").len()), (150, 5));
+}
+
 // --- Bitbucket ---
 
 const BITBUCKET: &str = "https://api.bitbucket.org/2.0/repositories/me/api/pullrequests/7";
@@ -380,6 +430,12 @@ fn a_bitbucket_conversation_and_review_go_through_its_comments() {
     assert_eq!(calls(2), ["POST /comments/2/resolve", "DELETE /comments/2/resolve"]);
     act(&lab, &host, 7, review("request-changes", vec![line("src/a.rs", 11, "old"), line("src/a.rs", 12, "new")], "abc123")).unwrap();
     assert_eq!(calls(4), ["POST /comments", "POST /comments", "POST /comments", "POST /request-changes"]);
+    // What an earlier try posted is not needed again: the verdict alone is a whole review.
+    let alone = || ForgeAction::Review { verdict: "request-changes".into(), body: String::new(), comments: vec![], head: "abc123".into() };
+    act(&lab, &host, 7, alone).unwrap();
+    assert_eq!(calls(1), ["POST /request-changes"]);
+    let empty = || ForgeAction::Review { verdict: "comment".into(), body: " ".into(), comments: vec![], head: "abc123".into() };
+    assert!(act(&lab, &host, 7, empty).unwrap_err().contains("Write the review's text first"));
     let sent = lab.sent();
     assert_eq!((&sent[sent.len() - 3]["inline"], &sent[sent.len() - 2]["inline"]), (&json!({"path": "src/a.rs", "from": 11}), &json!({"path": "src/a.rs", "to": 12})));
     act(&lab, &host, 7, || ForgeAction::AddReviewer { login: "cat".into() }).unwrap();

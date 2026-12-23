@@ -204,6 +204,13 @@ fn changes_of_an_azure_work_item_go_through_its_fields_and_the_comments_api() {
         assert!(error.contains(why), "{error}");
     }
     assert_eq!(writes(), before, "a refused change writes nothing");
+
+    // Someone else's tag that `az` would read as a file's name never starts the value.
+    board(&lab, &[work_item(8, "Active", json!({"System.Tags": "@/etc/passwd; ui"}))], &[]);
+    act(&lab, &reach, 8, || ForgeAction::AddLabel { name: "api".into() }).unwrap();
+    assert_eq!(last(), update("--fields System.Tags=ui; api; @/etc/passwd"));
+    let error = act(&lab, &reach, 8, || ForgeAction::RemoveLabel { name: "ui".into() }).unwrap_err();
+    assert!(error.contains("starts with @"), "{error}");
 }
 
 #[test]

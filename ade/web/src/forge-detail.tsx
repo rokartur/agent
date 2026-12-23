@@ -883,6 +883,7 @@ function Comment({
   const can = (what: string) => shown.can.includes(what);
   const url = (shown.item as GhItem).url ?? "";
   const { id } = comment;
+  const offered = shown.provider === "azure-devops" ? REACTIONS.slice(0, 6) : REACTIONS;
   const given = REACTIONS.flatMap(([content, label, name]) => {
     const group = comment.reactionGroups?.find((each) => each.content === name);
     const count = group?.users?.totalCount ?? 0;
@@ -942,7 +943,7 @@ function Comment({
             )}
             <select aria-label="React" value="" disabled={busy || !id} onChange={(event) => react(event.target.value)}>
               <option value="">React…</option>
-              {REACTIONS.map(([content, label]) => (
+              {offered.map(([content, label]) => (
                 <option key={content} value={content}>
                   {label}
                 </option>
@@ -1036,8 +1037,8 @@ function ReviewForm({
   const { text } = draft;
   const [field, setField] = useState<HTMLTextAreaElement | null>(null);
   const comments = lineComments(draft.comments);
-  const review = (verdict: string) =>
-    void send({ type: "review", verdict, body: text, comments, head: comments.length > 0 ? head : "" }, draft);
+  // Always of the commits that are shown: a push since then is refused, not approved unseen.
+  const review = (verdict: string) => void send({ type: "review", verdict, body: text, comments, head }, draft);
   return (
     <div className="flex flex-col gap-2">
       <Textarea

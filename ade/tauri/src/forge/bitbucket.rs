@@ -373,7 +373,8 @@ fn member(repo: &Repo, name: &str, known: &[Value]) -> Result<Value, String> {
 fn review(repo: &Repo, number: u64, verdict: &str, body: &str, comments: &[ForgeLineComment], head: &str) -> Result<ForgeOutcome, String> {
     pr::unmoved(from_bitbucket(&repo.show(number)?), number, head, "send the review")?;
     let text = !body.trim().is_empty();
-    if verdict != "approve" && !text && comments.is_empty() {
+    // Bitbucket takes either verdict without a text, as one that failed after its comments were posted.
+    if verdict == "comment" && !text && comments.is_empty() {
         return Err("Write the review's text first.".to_string());
     }
     let of = repo.pull(number);

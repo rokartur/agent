@@ -103,7 +103,7 @@ const HOSTS: Host[] = [
     writes: {
       create: { call: /^issue create --title=\[Bug\] --description=Steps --yes --label=bug$/ },
       rename: { call: /^issue update 9 --title=Crash at start$/ },
-      body: { call: /^issue update 9 --description=Tap twice$/ },
+      body: { call: /^api projects\/:id\/issues\/9 --method PUT /, sent: { description: "Tap twice" } },
       assign: { call: /^issue update 9 --assignee=\+dan$/ },
       unassign: { call: /^issue update 9 --assignee=-bob$/ },
       label: { call: /^issue update 9 --label=ui$/ },
@@ -344,6 +344,10 @@ for (const host of HOSTS)
       await writes("comment", () => button("Comment").click(), /Commented/);
       const heart = async () => void (await comments.getByRole("combobox", { name: "React" }).selectOption("heart"));
       await writes("react", heart, /Reacted/);
+      // Azure Boards has no rocket and no eyes, so the menu does not offer what the host would refuse.
+      const faces = ["React…", "+1", "-1", "Laugh", "Hooray", "Confused", "Heart"];
+      if (host.tool !== "az") faces.push("Rocket", "Eyes");
+      await expect(comments.getByRole("combobox", { name: "React" }).getByRole("option")).toHaveText(faces);
 
       // Closing asks first; what is closed opens again.
       const more = async (name: string) => {

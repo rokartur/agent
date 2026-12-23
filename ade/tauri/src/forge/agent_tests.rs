@@ -149,6 +149,20 @@ fn a_review_checks_its_head_and_carries_comments_on_several_lines() {
 }
 
 #[test]
+fn a_review_that_stops_halfway_tells_the_agent_not_to_post_it_all_again() {
+    let lab = Lab::new();
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let mr = json!({"iid": 7, "state": "opened", "sha": "abc", "diff_refs": {"base_sha": "b", "head_sha": "abc", "start_sha": "s"}});
+    let of = "api projects/:id/merge_requests/7";
+    lab.fake("glab", &[(&format!("{of}/discussions --method"), "{}", 0), (&format!("{of}/notes --method"), "500 oops", 1), (of, &mr.to_string(), 0), ("mr diff 7", patch, 0)]);
+    let mut desk = desk(&lab);
+    (desk.reach.provider, desk.reach.repo) = (Provider::Gitlab, "gitlab.com/me/api".into());
+    let error = desk.call("pull_request_review", json!({"number": 7, "verdict": "comment", "body": "See", "comments": [{"path": "a.rs", "line": 1, "body": "Why?"}]})).unwrap_err();
+    assert!(error.contains("500 oops") && error.contains("1 of 2 parts") && error.contains("Send only what is missing"), "{error}");
+    assert!(!error.contains("send it again"), "an agent has no draft that keeps the rest: {error}");
+}
+
+#[test]
 fn a_reply_goes_only_to_a_thread_of_that_pull_request() {
     let lab = Lab::new();
     lab.fake("gh", &[("pr view 7", &detail(json!({})), 0), ("api graphql -F", THREADS, 0), ("api graphql -f", "{}", 0), ("pr diff 7", "", 0), ("pr comment 7 --body=Done", "", 0)]);

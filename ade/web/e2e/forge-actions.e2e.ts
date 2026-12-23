@@ -577,8 +577,14 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   await app.quit();
 });
 
-test("FORGE-08: a merge after a push is refused until the new commits are loaded", async ({ launch }) => {
-  const at = (headRefOid: string): Answer[] => [["pr view 7", { ...pr(7, "Add API"), headRefOid }], ...ANSWERS];
+test("FORGE-08: a merge or an approval after a push is refused until the new commits are loaded", async ({
+  launch,
+}) => {
+  const at = (headRefOid: string): Answer[] => [
+    ["pr view 7", { ...pr(7, "Add API"), headRefOid }],
+    ["api --method=POST repos/{owner}/{repo}/pulls/7/reviews", {}],
+    ...ANSWERS,
+  ];
   const { app, bin, region, detail, button, calls } = await openSeven(launch, at("oid7"));
   await expect(detail.getByRole("status").filter({ hasText: "Ready" })).toHaveText("Ready to merge.");
   record(bin, at("pushed"));
@@ -592,8 +598,19 @@ test("FORGE-08: a merge after a push is refused until the new commits are loaded
   await expect(ask).toHaveCount(0);
   const merges = () => calls().filter((call) => call.startsWith("pr merge"));
   expect(merges()).toEqual([]);
+  // An approval without a word would cover the commits nobody here has seen, so it is refused as well.
+  const reviews = "api --method=POST repos/{owner}/{repo}/pulls/7/reviews";
+  const approvals = () => calls().filter((call) => call.startsWith(reviews) || call.startsWith("pr review"));
+  await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
+  await button("Approve").click();
+  await expect(region.getByRole("alert").filter({ hasText: "send the review" })).toContainText("Load new commits");
+  expect(approvals()).toEqual([]);
   await button("Load new commits").click();
   await expect(button("Load new commits")).toHaveCount(0);
+  await button("Approve").click();
+  await expect(region.getByRole("status", { name: "Result" })).toHaveText("Sent the review.");
+  expect(approvals()).toHaveLength(1);
+  await detail.getByRole("tab", { name: "Summary", exact: true }).click();
   await merge();
   await ask.getByRole("button", { name: "Confirm" }).click();
   await expect(region.getByRole("status", { name: "Result" })).toHaveText("Merged #7.");

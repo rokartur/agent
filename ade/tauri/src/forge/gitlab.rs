@@ -224,7 +224,13 @@ fn review(cli: &Cli, dir: &Path, number: u64, verdict: &str, body: &str, comment
 /// GitLab makes a revert of a commit on a branch of its own, and a merge request from that branch.
 fn revert(cli: &Cli, dir: &Path, number: u64, item: &Value) -> Result<ForgeOutcome, String> {
     let text = |field: &str| item[field].as_str().filter(|value| !value.is_empty());
-    let Some(commit) = text("merge_commit_sha").or(text("squash_commit_sha")) else {
+    let mut commit = text("merge_commit_sha").or(text("squash_commit_sha")).map(str::to_string);
+    if commit.is_none() {
+        // A fast-forward merge makes no commit of its own; the only commit of the merge request then is what it brought.
+        let own = cli.json(Program::Glab, dir, &["api", &format!("{}/commits?per_page=2", path(ForgeKind::PullRequests, number))])?;
+        commit = own.as_array().filter(|own| own.len() == 1).and_then(|own| own[0]["id"].as_str()).map(str::to_string);
+    }
+    let Some(commit) = commit else {
         return Err(format!("GitLab names no merge commit of #{number} to revert. Do it on the host."));
     };
     let target = text("target_branch").unwrap_or("");
@@ -299,7 +305,8 @@ pub(super) fn act(cli: &Cli, dir: &Path, kind: ForgeKind, number: u64, action: F
             done("Renamed.".to_string())
         }
         ForgeAction::SetBody { body } => {
-            run(&[noun, "update", &n, &flag("description", &body)])?;
+            // `glab update` leaves an empty description out and keeps the old one.
+            send(cli, dir, "PUT", &of, Some(&json!({"description": body})))?;
             done("Saved the description.".to_string())
         }
         ForgeAction::SetBase { base } => {

@@ -52,7 +52,7 @@ pub fn list(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, query: &
         "all" => "all",
         other => return Err(format!("No state {other}: it is open, closed, merged or all.")),
     };
-    let limit = if query.limit == 0 { 100 } else { query.limit.min(500) }.to_string();
+    let limit = if query.limit == 0 { 100 } else { query.limit.min(500) } as usize;
     let filters: Vec<String> = [("search", &query.search), ("author", &query.author), ("assignee", &query.assignee), ("label", &query.label), ("reviewer", &query.reviewer)]
         .into_iter()
         .filter(|(_, value)| !value.trim().is_empty())
@@ -64,6 +64,7 @@ pub fn list(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, query: &
                 ForgeKind::PullRequests => ("pr", PR_LIST),
                 ForgeKind::Issues => ("issue", ISSUE_LIST),
             };
+            let limit = limit.to_string();
             let mut args = vec![noun, "list", "--state", state, "--limit", &limit, "--json", fields];
             args.extend(filters.iter().map(String::as_str));
             Ok(cli.json(Program::Gh, dir, &args)?.as_array().cloned().unwrap_or_default())
@@ -73,17 +74,29 @@ pub fn list(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, query: &
                 ForgeKind::PullRequests => "mr",
                 ForgeKind::Issues => "issue",
             };
-            let per_page = flag("per-page", &limit);
-            let mut args = vec![noun, "list", "--output=json", &per_page];
+            // GitLab answers with a hundred rows at most, whatever is asked for.
+            const PAGE: usize = 100;
+            let per_page = flag("per-page", &limit.min(PAGE).to_string());
+            let mut asked = Vec::new();
             match state {
-                "closed" => args.push("--closed"),
-                "merged" => args.push("--merged"),
-                "all" => args.push("--all"),
+                "closed" => asked.push("--closed"),
+                "merged" => asked.push("--merged"),
+                "all" => asked.push("--all"),
                 _ => {}
             }
-            args.extend(filters.iter().map(String::as_str));
-            let listed = cli.json(Program::Glab, dir, &args)?;
-            Ok(listed.as_array().into_iter().flatten().map(|item| from_gitlab(item, &Value::Null)).collect())
+            asked.extend(filters.iter().map(String::as_str));
+            let mut rows = Vec::new();
+            for page in 1..=limit.div_ceil(PAGE) {
+                let page = flag("page", &page.to_string());
+                let listed = cli.json(Program::Glab, dir, &[&[noun, "list", "--output=json", &per_page, &page], asked.as_slice()].concat())?;
+                let listed = listed.as_array().cloned().unwrap_or_default();
+                rows.extend(listed.iter().map(|item| from_gitlab(item, &Value::Null)));
+                if listed.len() < PAGE {
+                    break;
+                }
+            }
+            rows.truncate(limit);
+            Ok(rows)
         }
         other => Err(format!("Agent cannot list {} yet. Open the repository on the host.", other.label())),
     }
@@ -490,13 +503,16 @@ pub(super) fn ask_delete(confirm: Option<&str>, dir: &Path, number: u64, branch:
     )
 }
 
+/// What the page is told of a review that stopped halfway: its draft holds only what is not posted.
+pub(super) const REST_KEPT: &str = " The rest is kept here; send it again.";
+
 /// What a host that takes a review's parts one at a time answered. When it refused one after others went out, the
 /// outcome says how many are there, so none is sent twice.
 pub(super) fn review_sent(posted: u32, parts: u32, failure: Option<String>) -> Result<ForgeOutcome, String> {
     match failure {
         None => Ok(ForgeOutcome::done("Sent the review.")),
         Some(error) if posted == 0 => Err(format!("{error}\nYour draft comments are kept.")),
-        Some(error) => Ok(ForgeOutcome { posted, message: format!("{error}\n{posted} of {parts} parts of the review were posted. The rest is kept here; send it again."), ..ForgeOutcome::default() }),
+        Some(error) => Ok(ForgeOutcome { posted, message: format!("{error}\n{posted} of {parts} parts of the review were posted.{REST_KEPT}"), ..ForgeOutcome::default() }),
     }
 }
 
@@ -671,6 +687,9 @@ pub fn act(site: Site<'_>, kind: ForgeKind, number: u64, action: ForgeAction, co
                 return done("Sent the review.".to_string());
             }
             let now = same_head(cli, dir, provider, number, &head, "send the review")?;
+            if verdict != "approve" && body.trim().is_empty() && comments.is_empty() {
+                return Err("Write the review's text first.".to_string());
+            }
             let event = match verdict.as_str() {
                 "approve" => "APPROVE",
                 "request-changes" => "REQUEST_CHANGES",
@@ -693,7 +712,10 @@ pub fn act(site: Site<'_>, kind: ForgeKind, number: u64, action: ForgeAction, co
             if !output.status.success() {
                 return Err(format!("{}\nYour draft comments are kept.", cli.failed(Program::Gh, &["api", "reviews"], &output)));
             }
-            done(format!("Sent the review with {} line comment{}.", comments.len(), if comments.len() == 1 { "" } else { "s" }))
+            done(match comments.len() {
+                0 => "Sent the review.".to_string(),
+                many => format!("Sent the review with {many} line comment{}.", if many == 1 { "" } else { "s" }),
+            })
         }
         ForgeAction::Rename { title } => {
             run(&[noun, "edit", &n, &flag("title", &title)])?;

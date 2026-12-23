@@ -749,7 +749,9 @@ impl Desk {
         if outcome.done {
             Ok(outcome.message)
         } else if outcome.posted > 0 {
-            Err(outcome.message)
+            // An agent has no draft that keeps the rest, and would post all of it again.
+            let said = outcome.message.strip_suffix(pr::REST_KEPT).unwrap_or(&outcome.message);
+            Err(format!("{said} They went in this order: the line comments as you gave them, the body, the verdict. Send only what is missing; do not repeat what was posted."))
         } else {
             Err(format!("The {} changed while this ran. Read it again. Nothing was changed.", if kind == PRS { "PR" } else { "issue" }))
         }
@@ -847,7 +849,9 @@ impl Desk {
         if input.verdict == "approve" && input.expected_head_sha.is_none() {
             return Err("Approving needs expectedHeadSha: headSha in pull_request_read.".into());
         }
-        if input.verdict != "approve" && input.body.trim().is_empty() && input.comments.is_empty() {
+        // Bitbucket takes a request for changes alone, as one that failed after its comments were posted.
+        let alone = input.verdict == "approve" || (input.verdict == "request-changes" && self.reach.provider == Provider::Bitbucket);
+        if !alone && input.body.trim().is_empty() && input.comments.is_empty() {
             return Err("Write the review's body or a line comment.".into());
         }
         if input.comments.len() > 50 {
