@@ -349,6 +349,8 @@ export type BrowserOpening_Deserialize = {
 	 *  for one that keeps nothing, the default profile for none. An open tab stays in the profile it opened in.
 	 */
 	profile?: string | null,
+	/**  The session whose conversation the user opened the page beside: its agent may look at the tab. */
+	session?: string | null,
 };
 
 /**  How a tab opens a page, beside where. */
@@ -369,6 +371,8 @@ export type BrowserOpening_Serialize = {
 	 *  for one that keeps nothing, the default profile for none. An open tab stays in the profile it opened in.
 	 */
 	profile: string | null,
+	/**  The session whose conversation the user opened the page beside: its agent may look at the tab. */
+	session: string | null,
 };
 
 /**

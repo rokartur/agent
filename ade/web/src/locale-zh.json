@@ -509,5 +509,18 @@
   "{name} reads aloud once it is downloaded.": "{name} 下载完成后即可朗读。",
   "Runs the local voices, once one is downloaded.": "运行已下载的本地语音。",
   "Word timing": "单词计时",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "在听到每个单词时标记它，并从您选择的单词处准确开始朗读。没有此模型时，标记的单词为估计值；非拉丁字母的单词始终为估计值。它在此设备上运行，仅限非商业用途。"
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "在听到每个单词时标记它，并从您选择的单词处准确开始朗读。没有此模型时，标记的单词为估计值；非拉丁字母的单词始终为估计值。它在此设备上运行，仅限非商业用途。",
+  "Browser dialog": "浏览器对话框",
+  "Dialog response": "对话框输入",
+  "Accept": "接受",
+  "Dismiss": "忽略",
+  "Take control to respond.": "接管控制后才能回应。",
+  "Take control": "接管控制",
+  "Release control": "释放控制",
+  "You have control": "你在操作",
+  "Agent has control": "智能体在操作",
+  "Open in right panel": "在右侧面板中打开",
+  "Agent browser access": "智能体浏览器访问",
+  "Allow agents to use the shared browser. Projects can override it.": "允许智能体使用共享浏览器。项目可以覆盖此设置。",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "允许此项目中的智能体使用共享浏览器。下次启动智能体会话时生效。"
 }

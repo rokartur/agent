@@ -2222,6 +2222,8 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     }
     if agents::known(&command_of(meta)).is_some_and(|known| known.name == "Claude Code") && !agents::attaches(&command) && !agents::speaks_codex(&command) {
         (launch.claude_chrome, launch.detect_claude_chrome) = if meta.private { (Some(false), false) } else { crate::providers::profile::chrome(store, &meta.account) };
+        // Without the shared browser an agent is not handed the user's Chrome either; only their own `--chrome` does that.
+        launch.detect_claude_chrome &= crate::browser::automation::access(store, meta);
         let eligible = !meta.private && !meta.archived && meta.parent.is_empty() && !meta.coordinator && !meta.side;
         launch.claude_idle_compaction = Some(eligible && crate::providers::profile::compact_before_expiry(store, &meta.account));
         launch.claude_precompute = eligible && crate::providers::profile::precompute(store, &meta.account);
@@ -2244,8 +2246,15 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     {
         crate::tool_settings::gateway::apply(store, meta.project(), &mut launch, agents::speaks_codex(&command));
     }
+    let browser = crate::browser::automation::agent_mcp_server(app, store, meta);
     if agents::speaks_codex(&command) {
         launch.codex_mcp_gateways.extend(pull_requests::server(app, live, meta));
+        launch.codex_mcp_gateways.extend(browser);
+    } else if agents::attaches(&command) {
+        // `agent serve` has no session/new to take servers from: it reads them where an ACP client's are left to it.
+        launch.env.extend(browser.map(|server| ("AGENT_ACP_MCP_SERVERS".to_string(), serde_json::json!([server]).to_string())));
+    } else {
+        launch.mcp_servers.extend(browser);
     }
     // `agent serve` on this machine runs them for as long as this window stays attached.
     if agents::attaches(&command) && agents::attach::host(&command).is_none() {

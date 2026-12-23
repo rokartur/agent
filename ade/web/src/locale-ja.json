@@ -509,5 +509,18 @@
   "{name} reads aloud once it is downloaded.": "{name} はダウンロードが終わると読み上げます。",
   "Runs the local voices, once one is downloaded.": "ダウンロードしたローカル音声を実行します。",
   "Word timing": "単語のタイミング",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "聞こえている単語を示し、選んだ単語からちょうど読み始めます。このモデルがない場合、示される単語は推定です。ラテン文字以外の単語は常に推定になります。このデバイスで動作し、非商用利用に限られます。"
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "聞こえている単語を示し、選んだ単語からちょうど読み始めます。このモデルがない場合、示される単語は推定です。ラテン文字以外の単語は常に推定になります。このデバイスで動作し、非商用利用に限られます。",
+  "Browser dialog": "ブラウザーのダイアログ",
+  "Dialog response": "ダイアログへの応答",
+  "Accept": "承諾",
+  "Dismiss": "閉じる",
+  "Take control to respond.": "応答するには操作権を取得してください。",
+  "Take control": "操作権を取得",
+  "Release control": "操作権を手放す",
+  "You have control": "あなたが操作中",
+  "Agent has control": "エージェントが操作中",
+  "Open in right panel": "右パネルで開く",
+  "Agent browser access": "エージェントのブラウザーアクセス",
+  "Allow agents to use the shared browser. Projects can override it.": "エージェントに共有ブラウザーの使用を許可します。プロジェクトごとに上書きできます。",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "このプロジェクトのエージェントに共有ブラウザーの使用を許可します。エージェントのセッションが次に開始したときに適用されます。"
 }

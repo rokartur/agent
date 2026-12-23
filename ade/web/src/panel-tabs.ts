@@ -1,5 +1,15 @@
 import type { Tab } from "./ipc";
-import { contains, groupOf, removeTab, restoreTab, tabKey, type Detached, type Group, type Workspace } from "./layout";
+import {
+  agentTabId,
+  contains,
+  groupOf,
+  removeTab,
+  restoreTab,
+  tabKey,
+  type Detached,
+  type Group,
+  type Workspace,
+} from "./layout";
 export { updateTab } from "./layout";
 
 export type TabRange = { group: string; anchor: string; start: number; keys: string[] } | undefined;
@@ -54,6 +64,9 @@ export type BrowserSnapshot = { location: string | null; muted: boolean };
 export type BrowserView = BrowserSnapshot & { title: string; audible: boolean };
 export const initialBrowser: BrowserView = { location: null, muted: false, title: "", audible: false };
 export type BrowserViews = Record<string, BrowserView>;
+/** What the window holds of the tab `key`. An agent's starts without sound, as its native view does. */
+export const browserView = (views: BrowserViews, key: string): BrowserView =>
+  views[key] ?? { ...initialBrowser, muted: key.startsWith("browser:agent-") };
 
 export type ClosedView = { tab: Tab; origin: Detached; browser?: BrowserSnapshot };
 
@@ -69,7 +82,8 @@ export function closeViews(
     const tab = groupOf(workspace, key)?.group.tabs.find((candidate) => tabKey(candidate) === key);
     if (!tab || !closable(tab)) continue;
     const after = removeTab(workspace, key);
-    if (tab.kind !== "terminal") {
+    // Neither a shell nor a page an agent had opened comes back.
+    if (tab.kind !== "terminal" && !agentTabId(tab)) {
       const previous = history.findIndex((item) => tabKey(item.tab) === key);
       if (previous !== -1) history.splice(previous, 1);
       const view = tab.kind === "browser" ? browsers[key] : undefined;

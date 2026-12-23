@@ -94,6 +94,7 @@ export function browserSettingsSection(): SettingsSectionDefinition {
     group: "agents",
     icon: "globe",
     after: "threads",
+    generated: "Browser",
     search: [
       { id: PROFILES_ROW, title: msg("Browser profiles"), searchTerms: [msg("Browsing")] },
       {

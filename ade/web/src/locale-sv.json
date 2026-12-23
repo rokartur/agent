@@ -509,5 +509,18 @@
   "{name} reads aloud once it is downloaded.": "{name} läser upp när den har hämtats.",
   "Runs the local voices, once one is downloaded.": "Kör de lokala rösterna när någon har hämtats.",
   "Word timing": "Ordsynkronisering",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Markerar varje ord när det hörs och börjar exakt vid ordet du väljer. Utan modellen är det markerade ordet en uppskattning, som det alltid är för ord utanför det latinska alfabetet. Den körs på den här enheten och är endast för icke-kommersiellt bruk."
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Markerar varje ord när det hörs och börjar exakt vid ordet du väljer. Utan modellen är det markerade ordet en uppskattning, som det alltid är för ord utanför det latinska alfabetet. Den körs på den här enheten och är endast för icke-kommersiellt bruk.",
+  "Browser dialog": "Webbläsardialog",
+  "Dialog response": "Dialogsvar",
+  "Accept": "Acceptera",
+  "Dismiss": "Stäng",
+  "Take control to respond.": "Ta kontrollen för att svara.",
+  "Take control": "Ta kontrollen",
+  "Release control": "Släpp kontrollen",
+  "You have control": "Du har kontrollen",
+  "Agent has control": "Agenten har kontrollen",
+  "Open in right panel": "Öppna i högerpanelen",
+  "Agent browser access": "Agenters webbläsaråtkomst",
+  "Allow agents to use the shared browser. Projects can override it.": "Låt agenter använda den delade webbläsaren. Projekt kan åsidosätta det.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Låt agenter i det här projektet använda den delade webbläsaren. Gäller när agentsessionen startar nästa gång."
 }

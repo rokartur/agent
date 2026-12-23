@@ -185,6 +185,9 @@ fn main() {
     if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
         return bots::mcp::run();
     }
+    if args.get(1).is_some_and(|argument| argument == browser::automation::mcp::FLAG) {
+        return browser::automation::mcp::run();
+    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
@@ -208,6 +211,9 @@ fn main() {
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
     let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        window.devtools = Some(desktop::DEVTOOLS);
+    }
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     if arg(background::stay::FLAG) {
         for window in &mut context.config_mut().app.windows {
@@ -388,6 +394,9 @@ fn main() {
                 }
                 if let Err(error) = bots::start(&handle) {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                if let Err(error) = browser::automation::start(&handle) {
+                    eprintln!("ade: browser tools unavailable: {}", ade_core::log::redact(&error));
                 }
                 background::start(&handle);
                 keybindings::start(&handle);

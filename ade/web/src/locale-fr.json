@@ -509,5 +509,18 @@
   "{name} reads aloud once it is downloaded.": "{name} lira à voix haute une fois téléchargé.",
   "Runs the local voices, once one is downloaded.": "Exécute les voix locales, une fois l’une d’elles téléchargée.",
   "Word timing": "Synchronisation des mots",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Surligne chaque mot au moment où il est entendu et commence exactement au mot choisi. Sans ce modèle, le mot surligné est estimé, comme toujours pour les mots hors de l’alphabet latin. Il s’exécute sur cet appareil et est réservé à un usage non commercial."
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Surligne chaque mot au moment où il est entendu et commence exactement au mot choisi. Sans ce modèle, le mot surligné est estimé, comme toujours pour les mots hors de l’alphabet latin. Il s’exécute sur cet appareil et est réservé à un usage non commercial.",
+  "Browser dialog": "Boîte de dialogue du navigateur",
+  "Dialog response": "Réponse à la boîte de dialogue",
+  "Accept": "Accepter",
+  "Dismiss": "Ignorer",
+  "Take control to respond.": "Prenez le contrôle pour répondre.",
+  "Take control": "Prendre le contrôle",
+  "Release control": "Rendre le contrôle",
+  "You have control": "Vous avez le contrôle",
+  "Agent has control": "L’agent a le contrôle",
+  "Open in right panel": "Ouvrir dans le panneau de droite",
+  "Agent browser access": "Accès des agents au navigateur",
+  "Allow agents to use the shared browser. Projects can override it.": "Autorise les agents à utiliser le navigateur partagé. Les projets peuvent remplacer ce paramètre.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Autorise les agents de ce projet à utiliser le navigateur partagé. S’applique au prochain démarrage de la session de l’agent."
 }

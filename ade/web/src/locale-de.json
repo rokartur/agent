@@ -509,5 +509,18 @@
   "{name} reads aloud once it is downloaded.": "{name} liest vor, sobald der Download fertig ist.",
   "Runs the local voices, once one is downloaded.": "Führt die lokalen Stimmen aus, sobald eine heruntergeladen ist.",
   "Word timing": "Wort-Timing",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Markiert jedes Wort, wenn es zu hören ist, und beginnt genau beim gewählten Wort. Ohne dieses Modell wird das markierte Wort geschätzt, wie immer bei Wörtern außerhalb des lateinischen Alphabets. Es läuft auf diesem Gerät und ist nur für nicht kommerzielle Nutzung bestimmt."
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Markiert jedes Wort, wenn es zu hören ist, und beginnt genau beim gewählten Wort. Ohne dieses Modell wird das markierte Wort geschätzt, wie immer bei Wörtern außerhalb des lateinischen Alphabets. Es läuft auf diesem Gerät und ist nur für nicht kommerzielle Nutzung bestimmt.",
+  "Browser dialog": "Browserdialog",
+  "Dialog response": "Antwort auf Dialog",
+  "Accept": "Annehmen",
+  "Dismiss": "Verwerfen",
+  "Take control to respond.": "Übernimm die Steuerung, um zu antworten.",
+  "Take control": "Steuerung übernehmen",
+  "Release control": "Steuerung abgeben",
+  "You have control": "Du hast die Steuerung",
+  "Agent has control": "Der Agent hat die Steuerung",
+  "Open in right panel": "Im rechten Panel öffnen",
+  "Agent browser access": "Browserzugriff für Agenten",
+  "Allow agents to use the shared browser. Projects can override it.": "Agenten den gemeinsamen Browser nutzen lassen. Projekte können das überschreiben.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Agenten in diesem Projekt den gemeinsamen Browser nutzen lassen. Gilt ab dem nächsten Start der Agentensitzung."
 }

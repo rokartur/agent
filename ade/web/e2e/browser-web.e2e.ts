@@ -8,7 +8,7 @@
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, seedIndex, test } from "./app";
+import { expect, invoke, seedIndex, test } from "./app";
 import {
   browserHome,
   browserSettings,
@@ -82,12 +82,12 @@ test("the ⋮ menu has T3 Code's entries in its order, and each does what it say
 
       const menu = await more(app.page);
       const entries = (await menu.getByRole("menuitem").allTextContents()).map((text) => text.trim());
-      // A build without DevTools leaves its entry out, as T3 Code does. Recording is Agent's own entry (WEB-10).
-      const named = entries.filter((entry) => entry !== "Open DevTools");
-      expect(named.map((entry) => entry.replace(/(⌘F|Ctrl\+F|\d+%)$/, ""))).toEqual([
+      // Recording is Agent's own entry (WEB-10).
+      expect(entries.map((entry) => entry.replace(/(⌘F|Ctrl\+F|\d+%)$/, ""))).toEqual([
         "Find on page",
         "Hard reload",
         "Record tab…",
+        "Open DevTools",
         "Show device toolbar",
         "Appearance",
         "Zoom",
@@ -158,6 +158,61 @@ test("the ⋮ menu has T3 Code's entries in its order, and each does what it say
     }
   } finally {
     server.child.kill();
+    removeHome(home);
+  }
+});
+
+test("Open DevTools inspects the tab's page in any build, and Clear cache empties it (WEB-04)", async ({ launch }) => {
+  const { home } = worktree();
+  let served = 0;
+  const server = await listen((request, response) => {
+    if (request.url === "/kept") {
+      served += 1;
+      response.setHeader("Cache-Control", "max-age=3600");
+      return void response.end(String(served));
+    }
+    response.setHeader("Content-Type", "text/html; charset=utf-8");
+    response.end(page("Inspected"));
+  });
+  try {
+    const app = await launch(home);
+    const pages = await nativePages(app.browser);
+    try {
+      const url = `http://localhost:${server.port}`;
+      await openBrowser(app.page);
+      await open(app.page, url);
+      await expect.poll(() => pages.title(url)).toBe("Inspected");
+
+      // The cache answers for the server until it is emptied.
+      const kept = () => pages.evaluate(url, `fetch("/kept").then((answer) => answer.text())`);
+      expect(await kept()).toBe("1");
+      expect(await kept()).toBe("1");
+      expect(served).toBe(1);
+      await choose(app.page, "Clear cache");
+      await expect.poll(kept).toBe("2");
+
+      expect(await pages.inspectors()).toEqual([]);
+      await choose(app.page, "Open DevTools");
+      await expect.poll(pages.inspectors, { timeout: 20_000 }).toHaveLength(1);
+      await expect.poll(async () => (await pages.inspectors())[0]).toContain(`localhost:${server.port}`);
+      await expect(front(app.page).getByRole("alert")).toHaveCount(0);
+
+      // The app's own page stays closed to them outside a development build.
+      const { devtools } = (await invoke(app.page, "desktop_state")) as { devtools: boolean };
+      if (!devtools) {
+        await expect(invoke(app.page, "desktop_menu_action", { action: "toggle-dev-tools" })).rejects.toThrow(
+          "Developer tools are not part of this build of Agent.",
+        );
+        await app.page.keyboard.press("F12");
+        await app.page.waitForTimeout(1_000);
+        expect(await pages.inspectors()).toHaveLength(1);
+      }
+    } finally {
+      await pages.close().catch(() => undefined);
+      await app.quit();
+    }
+  } finally {
+    await server.close();
     removeHome(home);
   }
 });

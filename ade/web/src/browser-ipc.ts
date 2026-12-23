@@ -66,6 +66,8 @@ export type BrowserOpening = {
    * the default profile when left out. An open tab stays in the profile it opened in.
    */
   profile?: string | null;
+  /** The session whose conversation the user opened the page beside: its agent may look at the tab. */
+  session?: string | null;
 };
 
 /**

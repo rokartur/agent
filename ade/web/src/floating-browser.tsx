@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { AgentBrowser } from "./agent-browsers";
 import { BrowserTab } from "./browser-tab";
 import { IconButton } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -8,12 +9,24 @@ import { useTranslation } from "./internationalization";
 export default function FloatingBrowser({
   session,
   url,
+  agent,
+  agents,
+  muted,
+  onMutedChange,
   covered,
+  openInPanel,
   close,
 }: {
   session: string;
   url: string;
+  /** The tab an agent works in; without one the preview opens `url` in a tab of its own. */
+  agent?: AgentBrowser;
+  agents: readonly AgentBrowser[];
+  muted?: boolean;
+  onMutedChange?: (muted: boolean) => void;
   covered: boolean;
+  /** Shows the agent's tab in the panel instead, where it has a place already. */
+  openInPanel?: () => void;
   close: () => void;
 }) {
   const t = useTranslation();
@@ -45,10 +58,22 @@ export default function FloatingBrowser({
           icon={expanded ? "minimize" : "maximize"}
           onClick={() => setExpanded(!expanded)}
         />
+        {openInPanel && <IconButton label={t("Open in right panel")} icon="panel-right" onClick={openInPanel} />}
         <IconButton label={t("Close floating preview")} icon="close" onClick={close} />
       </div>
       <div className="min-h-0 flex-1">
-        <BrowserTab session={session} covered={covered} initialLocation={url} />
+        {agent ? (
+          <BrowserTab
+            key={agent.tab}
+            session={session}
+            covered={covered}
+            agent={agent}
+            muted={muted}
+            onMutedChange={onMutedChange}
+          />
+        ) : (
+          <BrowserTab session={session} covered={covered} initialLocation={url} agents={agents} />
+        )}
       </div>
     </section>
   );

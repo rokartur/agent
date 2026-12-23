@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import {
+  browserView,
   closeTargets,
   selectedRange,
   tabRange,
@@ -349,7 +350,7 @@ function GroupView({
             group.tabs.map((tab, index) => {
               const key = tabKey(tab);
               const path = tab.kind === "file" ? tab.path : tab.kind === "files" ? preview : undefined;
-              const browser = tab.kind === "browser" ? commands.browsers[key] : undefined;
+              const browser = tab.kind === "browser" ? browserView(commands.browsers, key) : undefined;
               const items: { id: string; label: string; disabled?: boolean; onSelect: () => void }[] = [];
               if (tab.kind === "lane" && place(tab))
                 items.push(

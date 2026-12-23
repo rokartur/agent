@@ -22,7 +22,7 @@ function sources(): Set<string> {
   const found = new Set<string>();
   const files = readdirSync(here).filter(
     (file) =>
-      /^(settings-|appearance-themes-panel|automations-workflows|sidebar-layout-editor|usage-credits|usage-hub|environment-page|host-pressure|composer-controls|parallel-models|child-approvals|child-sessions|voice-settings|microphone-tests|cli-custom-providers|internationalization|locale|broadcast|diagnostics|keys-settings|browser-settings|browser-comment|browser-recording|desktop-frontend|browser-views|floating-browser|palette|managed-policy|chatgpt-plan|provider-limits|read-aloud).*\.tsx?$/.test(
+      /^(settings-|appearance-themes-panel|automations-workflows|sidebar-layout-editor|usage-credits|usage-hub|environment-page|host-pressure|composer-controls|parallel-models|child-approvals|child-sessions|voice-settings|microphone-tests|cli-custom-providers|internationalization|locale|broadcast|diagnostics|keys-settings|browser-settings|browser-comment|browser-recording|desktop-frontend|browser-views|floating-browser|palette|managed-policy|chatgpt-plan|provider-limits|read-aloud|browser-agent-strip).*\.tsx?$/.test(
         file,
       ) && !/\.test\.tsx?$/.test(file),
   );

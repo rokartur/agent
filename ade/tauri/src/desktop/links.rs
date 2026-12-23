@@ -1,5 +1,6 @@
-//! What a launch, a later launch or the OS hands the app: `agent://` links and folders. Links wait here, in arrival
-//! order, until the page takes them; the page reads them, since only it knows what a draft or a session is.
+//! What a launch, a later launch or the OS hands the app: links and folders. A link is an `agent://` one, or a web page
+//! or HTML file, which macOS hands the app chosen as the default browser. Links wait here, in arrival order, until the
+//! page takes them; the page reads them, since only it knows what a draft or a session is.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -7,14 +8,26 @@ use std::sync::Mutex;
 /// What one launch's arguments ask for.
 #[derive(Debug, Default, PartialEq)]
 pub struct Asked {
-    /// `agent://` links, as given.
+    /// `agent://`, http and https links and the `file:` URLs of HTML files, as given.
     pub links: Vec<String>,
     /// Folders, as absolute paths.
     pub folders: Vec<String>,
 }
 
 fn is_link(argument: &str) -> bool {
-    argument.get(..6).is_some_and(|scheme| scheme.eq_ignore_ascii_case("agent:"))
+    argument.get(..6).is_some_and(|scheme| scheme.eq_ignore_ascii_case("agent:")) || is_web_page(argument)
+}
+
+/// An http or https address, or the `file:` URL of an HTML file. A folder's URL ends in a slash, whatever its name.
+fn is_web_page(argument: &str) -> bool {
+    tauri::Url::parse(argument).is_ok_and(|url| match url.scheme() {
+        "http" | "https" => true,
+        "file" => {
+            let path = url.path().to_ascii_lowercase();
+            [".html", ".htm", ".xhtml", ".xhtm"].iter().any(|extension| path.ends_with(extension))
+        }
+        _ => false,
+    })
 }
 
 /// The folder a `file:` URL names, as Finder and `open` hand one over.
@@ -24,7 +37,7 @@ fn file_url(argument: &str) -> Option<String> {
 }
 
 /// Sorts a launch's arguments: links, folders (relative ones against the launch's `cwd`), and flags such as
-/// `--remote-debugging-port=`, which are the launch's own. Another program's URL is nothing this app opens.
+/// `--remote-debugging-port=`, which are the launch's own. A URL of another scheme is nothing this app opens.
 pub fn asked(arguments: &[String], cwd: &Path) -> Asked {
     let mut asked = Asked::default();
     for argument in arguments {
@@ -68,9 +81,10 @@ mod tests {
         let (cwd, absolute, joined) = if cfg!(windows) { (r"C:\home\me", r"D:\work\app", r"C:\home\me\project") } else { ("/home/me", "/work/app", "/home/me/project") };
         let cwd = Path::new(cwd);
         let arguments =
-            ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "-psn_0_1", absolute].map(String::from);
+            ["--remote-debugging-port=9333", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute]
+                .map(String::from);
         let asked = asked(&arguments, cwd);
-        assert_eq!(asked.links, ["agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1"]);
+        assert_eq!(asked.links, ["agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "https://example.com/x"]);
         assert_eq!(asked.folders, [joined, absolute]);
         // A link is passed on as it came, a malformed one too: the page says what is wrong with it.
         assert_eq!(super::asked(&["agent://%zz".to_string()], cwd).links, ["agent://%zz"]);
@@ -82,6 +96,15 @@ mod tests {
     fn a_folder_opened_from_the_file_manager_is_its_path() {
         let asked = asked(&["file:///Users/me/My%20Project/".to_string(), "/abs/dir".to_string()], Path::new("/"));
         assert_eq!(asked, Asked { links: Vec::new(), folders: vec!["/Users/me/My Project/".into(), "/abs/dir".into()] });
+    }
+
+    /// WEB-08: what macOS hands its default browser.
+    #[test]
+    fn web_pages_and_html_files_are_links_and_never_folders() {
+        let pages = ["http://127.0.0.1:8080/", "HTTPS://example.com/a.html?x=1#y", "file:///Users/me/My%20Page.html", "file:///tmp/a.HTM", "file:///tmp/a.xhtml"].map(String::from);
+        assert_eq!(asked(&pages, Path::new("/")), Asked { links: pages.to_vec(), folders: Vec::new() });
+        let folder = asked(&["file:///tmp/site.html/".to_string()], Path::new("/"));
+        assert_eq!(folder.links, [""; 0]);
     }
 
     #[test]

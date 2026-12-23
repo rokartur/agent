@@ -45,7 +45,7 @@ pub async fn browser_record_pointer(webview: Webview, browsers: State<'_, Browse
     Ok(result["result"]["value"].clone())
 }
 
-fn save(folder: &std::path::Path, bytes: &[u8]) -> Result<String, String> {
+pub(super) fn save(folder: &std::path::Path, bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > 64 * 1024 * 1024 || !bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) || !bytes.windows(4).any(|w| w == [0x1f, 0x43, 0xb6, 0x75]) {
         return Err("The recording has no video frames or exceeds 64 MiB.".into());
     }

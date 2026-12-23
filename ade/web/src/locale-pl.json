@@ -1275,5 +1275,20 @@
   "{company} no longer lists {name}. Choose another to read aloud.": "{company} nie ma już na liście {name}. Wybierz inną pozycję, aby czytać na głos.",
   "{name} reads aloud once it is downloaded.": "{name} zacznie czytać na głos po pobraniu.",
   "Runs the local voices, once one is downloaded.": "Uruchamia głosy lokalne, po pobraniu któregoś z nich.",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Zaznacza każde słowo w chwili, gdy je słychać, i zaczyna czytać dokładnie od wybranego słowa. Bez tego modułu zaznaczone słowo jest szacowane, tak jak zawsze przy słowach spoza alfabetu łacińskiego. Działa na tym urządzeniu i jest przeznaczony tylko do użytku niekomercyjnego."
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Zaznacza każde słowo w chwili, gdy je słychać, i zaczyna czytać dokładnie od wybranego słowa. Bez tego modułu zaznaczone słowo jest szacowane, tak jak zawsze przy słowach spoza alfabetu łacińskiego. Działa na tym urządzeniu i jest przeznaczony tylko do użytku niekomercyjnego.",
+  "Browser dialog": "Okno dialogowe przeglądarki",
+  "Dialog response": "Odpowiedź okna dialogowego",
+  "Accept": "Zaakceptuj",
+  "Dismiss": "Odrzuć",
+  "Take control to respond.": "Przejmij kontrolę, aby odpowiedzieć.",
+  "Take control": "Przejmij kontrolę",
+  "Release control": "Zwolnij kontrolę",
+  "You have control": "Masz kontrolę",
+  "Agent has control": "Agent ma kontrolę",
+  "Open in right panel": "Otwórz w prawym panelu",
+  "Agent browser access": "Dostęp agentów do przeglądarki",
+  "Allow agents to use the shared browser. Projects can override it.": "Pozwól agentom korzystać z udostępnionej przeglądarki. Projekty mogą to nadpisać.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Pozwól agentom w tym projekcie korzystać z udostępnionej przeglądarki. Stosowane od następnego startu sesji agenta.",
+  "Agent browser": "Przeglądarka agenta",
+  "Changes on this page may not be saved.": "Zmiany na tej stronie mogą nie zostać zapisane."
 }

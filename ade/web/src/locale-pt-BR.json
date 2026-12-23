@@ -509,5 +509,18 @@
   "{name} reads aloud once it is downloaded.": "{name} lerá em voz alta quando for baixado.",
   "Runs the local voices, once one is downloaded.": "Executa as vozes locais, depois que uma é baixada.",
   "Word timing": "Sincronização de palavras",
-  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Marca cada palavra quando ela é ouvida e começa exatamente na palavra escolhida. Sem este modelo, a palavra marcada é uma estimativa, como sempre acontece com palavras fora do alfabeto latino. Ele roda neste dispositivo e é apenas para uso não comercial."
+  "Marks each word as it is heard and starts right at the word you pick. Without it the marked word is an estimate, as it always is for words outside the Latin alphabet. It runs on this device and is for non-commercial use only.": "Marca cada palavra quando ela é ouvida e começa exatamente na palavra escolhida. Sem este modelo, a palavra marcada é uma estimativa, como sempre acontece com palavras fora do alfabeto latino. Ele roda neste dispositivo e é apenas para uso não comercial.",
+  "Browser dialog": "Caixa de diálogo do navegador",
+  "Dialog response": "Resposta da caixa de diálogo",
+  "Accept": "Aceitar",
+  "Dismiss": "Dispensar",
+  "Take control to respond.": "Assuma o controle para responder.",
+  "Take control": "Assumir o controle",
+  "Release control": "Liberar o controle",
+  "You have control": "Você tem o controle",
+  "Agent has control": "O agente tem o controle",
+  "Open in right panel": "Abrir no painel direito",
+  "Agent browser access": "Acesso dos agentes ao navegador",
+  "Allow agents to use the shared browser. Projects can override it.": "Permite que os agentes usem o navegador compartilhado. Os projetos podem substituir isso.",
+  "Allow agents in this project to use the shared browser. Applies when the agent session next starts.": "Permite que os agentes deste projeto usem o navegador compartilhado. Vale a partir do próximo início da sessão do agente."
 }
