@@ -316,6 +316,7 @@ describe("the banner", () => {
     agent_cli: false,
     slash_commands: false,
     accounts_supported: true,
+    chatgpt: false,
     limits: { windows: [{ window: "5h", used: 100, resets_at: SECONDS + 7200 }], credits: "", reached: true },
     seq: 7,
     resets_at: SECONDS + 7200,
@@ -350,6 +351,14 @@ describe("the banner", () => {
     expect(out).toContain('aria-valuenow="0"');
     const offered = buttons(out).filter((found) => found.text.startsWith("Switch to"));
     expect(offered.map((found) => found.text)).toEqual(["Switch to personal", "Switch to spare"]);
+  });
+
+  test("a ChatGPT connection names ChatGPT, shows no window and links to its usage page", () => {
+    const out = banner(limits({ chatgpt: true, limits: { windows: [], credits: "", reached: true }, resets_at: 0 }));
+    expect(out).toContain("ChatGPT usage limit reached");
+    expect(out).not.toContain('role="progressbar"');
+    expect(button(out, "Manage usage")).toBeTruthy();
+    expect(button(banner(limits()), "Manage usage")).toBeFalsy();
   });
 
   test("a switch waits for the turn to end", () => {

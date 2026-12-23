@@ -344,6 +344,18 @@ impl Sessions {
         received
     }
 
+    /// Hands new records of the session to every window.
+    pub(crate) fn announce(&self, id: &str, records: &[Record]) {
+        let windows: Vec<_> = self.windows.lock().unwrap().values().cloned().collect();
+        for window in windows {
+            for record in records {
+                if window.send_blocking(Update { session: id.to_string(), record: record.clone() }).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
     /// Only inspect the requested session. Opening the sidebar must not load every transcript.
     pub fn can_mark_unread(&self, store: &Store, meta: &SessionMeta) -> bool {
         if store.running().contains(&meta.id) || meta.working {
@@ -1352,6 +1364,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             return Err("A turn is running. Your draft is unchanged.".into());
         }
         let sessions = app.state::<Sessions>();
+        let meta = crate::providers::follow_codex_login(&mut store, &sessions, meta)?;
         if let Some(ticket) = &ticket {
             let retry = crate::providers::recovery::claim(&store, &sessions, &meta, ticket)?;
             text = retry.text;
@@ -2150,9 +2163,10 @@ pub async fn control(app: &AppHandle, id: &str, request: Value) -> Result<Sessio
 
 /// The session, its agent's command line under the settings in effect, and its live state.
 fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>), String> {
-    let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
     let meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
     require_unarchived(&meta)?;
+    let meta = crate::providers::follow_codex_login(&mut store, &app.state::<Sessions>(), meta)?;
     let live = live(app, &store, id)?;
     let (command, launch) = launch_for_session(app, &store, &meta, &live)?;
     Ok((SessionMeta { command, ..meta }, launch, live))
@@ -2357,7 +2371,7 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
     }
     if let Some(known) = agents::known(&original) {
         crate::providers::profile::apply(store, known.name, &meta.account, &mut command, &mut launch.env);
-        launch.codex_chatgpt = known.name == "Codex" && crate::providers::chatgpt::active(store, &meta.account);
+        launch.codex_chatgpt = crate::providers::chatgpt::runs(store, meta);
     }
     if meta.private {
         agents::attach::require_private(&mut command);
@@ -3100,14 +3114,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             records.push(Record { seq: next, at: store::now_ms(), event: Event::Error { text } });
             next += 1;
         }
-        let windows: Vec<_> = sessions.windows.lock().unwrap().values().cloned().collect();
-        for window in windows {
-            for record in &records {
-                if window.send_blocking(Update { session: id.to_string(), record: record.clone() }).is_err() {
-                    break;
-                }
-            }
-        }
+        sessions.announce(id, &records);
     }
 }
 

@@ -60,6 +60,8 @@ In **Settings → Providers → Agent**, sign in to several subscriptions or sav
 
 The welcome page signs you in to Antigravity after installing it: open the Google link, paste the code from the page, and Agent starts a test session before it shows **Ready**.
 
+With `showAll`, **Settings → Providers → Codex** can connect a ChatGPT account of its own instead of the Codex CLI's login, and **Use existing CLI** goes back. On that connection Agent hides Fast and Ultrafast and the 5 hour and weekly bars, and links to **Manage usage** instead. A thread follows the switch at its next message and keeps its history.
+
 ## Check providers in the background
 
 Open **Settings → Background activity** and select **Custom** to change the provider health interval. Enter a value from 30 to 86400 seconds, or 0 to turn off repeat checks. Your custom values stay saved when you switch profiles.

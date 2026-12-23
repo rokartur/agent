@@ -10,6 +10,7 @@ import {
   EmptyStateTitle,
 } from "@rokartur/ui/empty-state";
 import { cn } from "cn";
+import { ChatGptSharedUsage } from "./chatgpt-plan";
 import { Icon } from "./icon";
 import type { UsageAccountRow, UsageLimitGroup, UsageLimits, UsageLocalRow } from "./bindings";
 import { useDevicePreferences } from "./settings-store";
@@ -60,6 +61,7 @@ export function LimitsView({
   if (limits.groups.length === 0 && limits.accounts.length === 0 && limits.local.length === 0) {
     return (
       <div className="flex flex-col gap-4">
+        {limits.chatgpt && <ChatGptSharedUsage />}
         <EmptyStateRoot>
           <EmptyStateIcon>
             <Icon name="chart-pie" />
@@ -83,6 +85,7 @@ export function LimitsView({
         <h2 id="usage-reported" className="text-sm font-medium text-foreground">
           Reported by agents
         </h2>
+        {limits.chatgpt && <ChatGptSharedUsage />}
         {pooledLimits(limits.groups, now).map((pool) => {
           const label = `${providerLabel(pool.provider)} · ${windowTitle(pool.window)} · ${pool.accounts} accounts`;
           const display = limitDisplay(pool.used, usageLimitsShowUsed);

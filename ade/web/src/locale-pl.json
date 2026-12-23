@@ -1194,5 +1194,10 @@
   "Confirm permissions in the parent conversation first.": "Najpierw potwierdź uprawnienia w rozmowie nadrzędnej.",
   "Subagent task": "Zadanie subagenta",
   "Start subagent": "Uruchom subagenta",
-  "Review changes in plan mode": "Sprawdź zmiany w trybie planowania"
+  "Review changes in plan mode": "Sprawdź zmiany w trybie planowania",
+  "Using ChatGPT plan": "Użycie planu ChatGPT",
+  "Manage usage": "Zarządzaj użyciem",
+  "ChatGPT shared usage": "Współdzielone użycie ChatGPT",
+  "ChatGPT usage limit reached": "Osiągnięto limit użycia ChatGPT",
+  "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.": "Opcje Fast i Ultrafast są niedostępne przy tym połączeniu ChatGPT. Użyj istniejącego loginu Codex CLI, aby korzystać z opcji prędkości obsługiwanych przez Twoje konto."
 }

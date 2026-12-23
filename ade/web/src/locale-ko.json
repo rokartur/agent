@@ -431,5 +431,10 @@
   "{time} observed CPU time": "관측된 CPU 시간 {time}",
   "{value}h": "{value}시간",
   "{value}m": "{value}분",
-  "{value}s": "{value}초"
+  "{value}s": "{value}초",
+  "Using ChatGPT plan": "ChatGPT 요금제 사용 중",
+  "Manage usage": "사용량 관리",
+  "ChatGPT shared usage": "ChatGPT 공유 사용량",
+  "ChatGPT usage limit reached": "ChatGPT 사용량 한도에 도달함",
+  "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.": "이 ChatGPT 연결에서는 Fast와 Ultrafast를 사용할 수 없습니다. 계정에서 지원하는 속도 옵션을 사용하려면 기존 Codex CLI 로그인을 사용하세요."
 }

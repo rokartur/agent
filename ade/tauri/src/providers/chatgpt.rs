@@ -3,10 +3,10 @@
 use super::{AuthAction, Probes, TerminalCommand, accounts, config, profile};
 use ade_core::{
     agents::{Launch, codex},
-    store::Store,
+    store::{SessionMeta, Store},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Mutex, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{AppHandle, Manager};
 
 const SETTING: &str = "codexChatGptConnections";
@@ -26,6 +26,15 @@ fn key(account: &str) -> String {
 }
 pub(crate) fn active(store: &Store, account: &str) -> bool {
     allowed(store, account) && store.layers("").user[SETTING][key(account)] == true
+}
+/// Whether the next start of `meta`'s agent is Codex on its account's ChatGPT connection.
+pub(crate) fn runs(store: &Store, meta: &SessionMeta) -> bool {
+    meta.remote_host().is_none() && ade_core::agents::known(&crate::ipc::command_of(meta)).is_some_and(|known| known.name == "Codex") && active(store, &meta.account)
+}
+/// Every account of Codex on its ChatGPT connection; the default login is the empty name.
+pub(crate) fn connected(store: &Store) -> BTreeSet<String> {
+    let listed = store.settings(None).agents.get("Codex").map(|own| own.accounts.clone()).unwrap_or_default();
+    listed.into_iter().chain([String::new()]).filter(|account| active(store, account)).collect()
 }
 fn directory(store: &Store, account: &str) -> Result<PathBuf, String> {
     let hash = ring::digest::digest(&ring::digest::SHA256, account.as_bytes());
@@ -70,7 +79,7 @@ pub(super) fn terminal(store: &Store, account: &str, action: AuthAction) -> Resu
 #[tauri::command]
 pub async fn provider_chatgpt(app: AppHandle, account: String, action: String) -> Result<Value, String> {
     if action == "usage" {
-        open::that_detached("https://chatgpt.com/#settings/Usage").map_err(|_| "Could not open ChatGPT usage.")?;
+        crate::onboarding::open_url("https://chatgpt.com/#settings/Usage").map_err(|_| "Could not open ChatGPT usage.")?;
         return Ok(Value::Null);
     }
     let state = app.state::<Mutex<Store>>();

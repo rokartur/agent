@@ -58,6 +58,7 @@ import {
 } from "./composer-citations";
 import { CollapsedComposer } from "./composer-collapsed";
 import { ParallelSummary, useParallelModels, type Parallel } from "./parallel-models";
+import { useChatGptPlan } from "./chatgpt-plan";
 import { ComposerControls, effortChoice, harnessChoices, openEffort } from "./composer-controls";
 import { applyEdit } from "./composer-editor";
 import { ComposerBackground, backgroundRows, type BackgroundTarget } from "./composer-background";
@@ -2418,6 +2419,7 @@ function Surface({
   );
   // While a question is answered in writing its form shows these in its own footer, by the same fold.
   const answering = slot.host !== null;
+  const chatgpt = useChatGptPlan(id, agent);
   const pickers = (
     <ComposerControls
       parallel={parallel}
@@ -2425,6 +2427,7 @@ function Surface({
       agents={agents}
       agent={agent}
       config={config}
+      chatgpt={chatgpt}
       onAgent={onAgent}
       onOption={onOption}
     />

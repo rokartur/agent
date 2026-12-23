@@ -816,7 +816,8 @@ fn apply_notification(state: &State, method: &str, params: &Value) -> Option<Eve
         "thread/compacted" => Event::Compacted,
         "error" if params["willRetry"] == true => Event::Notice { text: text(&params["error"]["message"]) },
         "error" => {
-            if !state.managed_chatgpt && params["error"]["codexErrorInfo"].as_str().is_some_and(|info| QUOTA_ERRORS.contains(&info)) {
+            // A managed ChatGPT connection reports no windows, so its reached limit names none.
+            if params["error"]["codexErrorInfo"].as_str().is_some_and(|info| QUOTA_ERRORS.contains(&info)) {
                 let reached = Limits { reached: true, ..state.limits.lock().unwrap().clone() };
                 let _ = state.events.send_blocking(Event::Limits { limits: reached });
             }
@@ -1761,6 +1762,12 @@ mod tests {
             apply_notification(&state, "error", &error(&info, retry));
             assert!(received.try_recv().is_err(), "{info} with willRetry {retry} marks no limits");
         }
+        // The ChatGPT connection shows no windows here, only that its limit is reached.
+        let (events, received) = async_channel::unbounded();
+        let state = State { managed_chatgpt: true, ..State::new(events).0 };
+        assert_eq!(apply_notification(&state, "account/rateLimits/updated", &update["params"]), None);
+        apply_notification(&state, "error", &error(&json!("usageLimitExceeded"), false));
+        assert_eq!(received.try_recv().ok(), Some(Event::Limits { limits: Limits { reached: true, ..Limits::default() } }));
     }
 
     /// A fake `codex app-server` for the probe: it appends each line it reads to `log`, answers `initialize`, reads

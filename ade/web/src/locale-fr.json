@@ -431,5 +431,10 @@
   "{time} observed CPU time": "{time} de temps CPU observé",
   "{value}h": "{value} h",
   "{value}m": "{value} min",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "Using ChatGPT plan": "Forfait ChatGPT utilisé",
+  "Manage usage": "Gérer l’utilisation",
+  "ChatGPT shared usage": "Utilisation partagée ChatGPT",
+  "ChatGPT usage limit reached": "Limite d’utilisation ChatGPT atteinte",
+  "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.": "Fast et Ultrafast ne sont pas disponibles avec cette connexion ChatGPT. Utilisez une connexion Codex CLI existante pour les options de vitesse prises en charge par votre compte."
 }

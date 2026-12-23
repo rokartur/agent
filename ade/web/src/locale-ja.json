@@ -431,5 +431,10 @@
   "{time} observed CPU time": "観測された CPU 時間 {time}",
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
-  "{value}s": "{value}秒"
+  "{value}s": "{value}秒",
+  "Using ChatGPT plan": "ChatGPT プランを使用中",
+  "Manage usage": "使用量を管理",
+  "ChatGPT shared usage": "ChatGPT の共有使用量",
+  "ChatGPT usage limit reached": "ChatGPT の使用量の上限に達しました",
+  "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.": "この ChatGPT 接続では高速と超高速を利用できません。アカウントで利用できる速度オプションを使うには、既存の Codex CLI ログインを使用してください。"
 }

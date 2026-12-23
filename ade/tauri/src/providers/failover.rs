@@ -114,27 +114,79 @@ pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from
     let sessions = app.state::<crate::ipc::Sessions>();
     let records = sessions.records(&store, &meta)?;
     let prompted = records.iter().any(|record| matches!(record.event, Event::User { .. }));
-    let shared = super::profile::same_history(&store, known.name, &meta.account, account)?;
+    let mut target = meta.clone();
+    target.account = account.to_string();
+    let chatgpt = super::chatgpt::runs(&store, &target);
+    let shared = !chatgpt && !on_chatgpt(&meta) && super::profile::same_history(&store, known.name, &meta.account, account)?;
     if known.name == "Claude Code" && !shared && (prompted || !meta.agent_session.is_empty()) {
         return Err("This Claude session belongs to another CLAUDE_CONFIG_DIR. Choose an account with the same home or start a new session.".into());
     }
-    if prompted && !shared {
-        let name = |account: &str| if account.is_empty() { "the default account".to_string() } else { account.to_string() };
-        let (mut log, stored) = store.open_session(id)?;
-        let seq = stored.last().map_or(0, |record| record.seq + 1);
-        log.append(&[Record { seq, at: store::now_ms(), event: Event::Handoff { from: name(&meta.account), to: name(account) } }])?;
-        log.sync()?;
-    }
+    let name = |account: &str| if account.is_empty() { "the default account".to_string() } else { account.to_string() };
+    let (from, to) = (name(&meta.account), name(account));
     remember_prior_limit(&mut meta, &records);
     meta.account = account.to_string();
     if !shared {
-        meta.agent_session.clear();
-        meta.handoff |= prompted;
+        leave_history(&store, &sessions, &mut meta, prompted, from, to)?;
+        mark_chatgpt(&mut meta, chatgpt);
     }
     crate::bots::account_chosen(&mut meta);
     store.save_session(meta)?;
     sessions.forget(id);
     Ok(())
+}
+
+/// The next start opens a new session of the agent, for its login keeps other conversations; the next prompt carries
+/// this one's history.
+fn leave_history(store: &Store, sessions: &crate::ipc::Sessions, meta: &mut SessionMeta, prompted: bool, from: String, to: String) -> Result<(), String> {
+    if prompted {
+        let (mut log, stored) = store.open_session(&meta.id)?;
+        let seq = stored.last().map_or(0, |record| record.seq + 1);
+        let record = Record { seq, at: store::now_ms(), event: Event::Handoff { from, to } };
+        log.append(std::slice::from_ref(&record))?;
+        log.sync()?;
+        // The recorder of the agent that starts next continues after it: an open thread learns of it only here.
+        sessions.announce(&meta.id, &[record]);
+    }
+    meta.agent_session.clear();
+    meta.handoff |= prompted;
+    Ok(())
+}
+
+/// Whether the session's agent last started on the ChatGPT connection, whose home keeps conversations of its own.
+const CHATGPT: &str = "codex_chatgpt";
+
+fn on_chatgpt(meta: &SessionMeta) -> bool {
+    meta.extra.get(CHATGPT) == Some(&serde_json::Value::Bool(true))
+}
+
+fn mark_chatgpt(meta: &mut SessionMeta, on: bool) {
+    if on != on_chatgpt(meta) {
+        meta.extra.insert(CHATGPT.into(), on.into());
+    }
+}
+
+/// Moves a Codex session to the login its account uses now, once that changed between the CLI's own and the ChatGPT
+/// connection. Without it Codex would look for the conversation in a home that never had it.
+pub(crate) fn follow_codex_login(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: SessionMeta) -> Result<SessionMeta, String> {
+    let chatgpt = super::chatgpt::runs(store, &meta);
+    if chatgpt == on_chatgpt(&meta) || store.running().contains(&meta.id) {
+        return Ok(meta);
+    }
+    let records = sessions.records(store, &meta)?;
+    let prompted = records.iter().any(|record| matches!(record.event, Event::User { .. }));
+    remember_prior_limit(&mut meta, &records);
+    let (cli, plan) = ("the Codex CLI login".to_string(), "the ChatGPT connection".to_string());
+    let (from, to) = if chatgpt { (cli, plan) } else { (plan, cli) };
+    leave_history(store, sessions, &mut meta, prompted, from, to)?;
+    mark_chatgpt(&mut meta, chatgpt);
+    store.save_session(meta.clone())?;
+    sessions.forget(&meta.id);
+    Ok(meta)
+}
+
+/// Whether a turn ended well after the record `seq`: the agent answers again, so that limit is over.
+fn answered_since(records: &[Record], seq: u64) -> bool {
+    records.iter().any(|record| record.seq > seq && matches!(&record.event, Event::TurnEnd { stop_reason, .. } if stop_reason == "end_turn"))
 }
 
 /// The session's limits, its records and its draft, read under the store's lock.
@@ -169,8 +221,15 @@ pub(super) fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: 
     let known = agents::known(&command);
     let agent = known.map_or_else(|| agents::name(&command).to_string(), |known| known.name.to_string());
     let agent_cli = known.is_some_and(|known| known.program() == "agent");
-    let managed = agents::speaks_codex(&command) && super::chatgpt::active(store, &meta.account);
-    let (seq, limits) = match current_limits(meta, records).filter(|_| !managed) {
+    let chatgpt = super::chatgpt::runs(store, meta);
+    // A limit from before the login changed says nothing about the one the next turn runs on.
+    let current = current_limits(meta, records).filter(|_| chatgpt == on_chatgpt(meta));
+    let current = if chatgpt {
+        current.filter(|(seq, _, limits)| limits.reached && !answered_since(records, *seq)).map(|(seq, at, _)| (seq, at, Limits { reached: true, ..Limits::default() }))
+    } else {
+        current
+    };
+    let (seq, limits) = match current {
         Some((seq, at, limits)) => {
             probes.limits.lock().unwrap().insert((agent.clone(), meta.account.clone()), (limits.clone(), at));
             (seq, Some(limits))
@@ -206,6 +265,7 @@ pub(super) fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: 
         agent_cli,
         slash_commands: agents::attaches(&command),
         accounts_supported: known.is_some_and(|known| !known.home.is_empty()),
+        chatgpt,
         resets_at: limits.as_ref().map_or(0, reset_of),
         limits,
         seq,
@@ -431,6 +491,62 @@ mod tests {
         assert_eq!(current_limits(&saved, &records), None);
         records.push(record(2, event));
         assert_eq!(current_limits(&saved, &records).unwrap().0, 2);
+    }
+
+    /// The two Codex logins keep their conversations apart, so a thread changes to the other one with its history.
+    #[test]
+    fn a_codex_thread_follows_its_accounts_chatgpt_connection_and_shows_no_windows_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let sessions = crate::ipc::Sessions::default();
+        let probes = Probes::default();
+        let full = || Event::Limits { limits: reached(&[(100.0, NOW / 1000 + 60)]) };
+        let codex = |id: &str| SessionMeta { id: id.into(), command: vec!["codex".into(), "app-server".into()], agent_session: "cli-thread".into(), ..SessionMeta::default() };
+        let append = |store: &Store, events: Vec<Event>| {
+            let (mut log, stored) = store.open_session("chat").unwrap();
+            let next = stored.len() as u64;
+            log.append(&events.into_iter().enumerate().map(|(at, event)| record(next + at as u64, event)).collect::<Vec<_>>()).unwrap();
+        };
+        store.save_session(codex("chat")).unwrap();
+        store.save_session(codex("draft")).unwrap();
+        append(&store, vec![user("one"), full(), ended("end_turn")]);
+        let shown = |store: &Store| {
+            let meta = store.session("chat").unwrap();
+            let records = sessions.records(store, &meta).unwrap();
+            read(store, &probes, &meta, &records, NOW)
+        };
+        let handoffs = |store: &Store| sessions.records(store, &store.session("chat").unwrap()).unwrap().iter().filter(|r| matches!(r.event, Event::Handoff { .. })).count();
+        let follow = |store: &mut Store, id: &str| {
+            let meta = store.session(id).unwrap();
+            follow_codex_login(store, &sessions, meta).unwrap()
+        };
+        assert_eq!(follow(&mut store, "chat").agent_session, "cli-thread", "the login did not change");
+        assert_eq!(shown(&store).limits.unwrap().windows.len(), 1);
+
+        store.set_key(None, &["codexChatGptConnections", "account:"], Some(serde_json::json!(true))).unwrap();
+        assert!(shown(&store).chatgpt && shown(&store).limits.is_none(), "the CLI login's limit is not the connection's");
+        let window = sessions.tap("main");
+        let moved = follow(&mut store, "chat");
+        assert!(moved.agent_session.is_empty() && moved.handoff);
+        let shown_live = window.try_recv().unwrap();
+        assert!(shown_live.session == "chat" && matches!(shown_live.record.event, Event::Handoff { .. }), "an open thread shows the move at once");
+        assert!(follow(&mut store, "chat").handoff);
+        assert_eq!(handoffs(&store), 1, "it moves once");
+        let draft = follow(&mut store, "draft");
+        assert!(draft.agent_session.is_empty() && !draft.handoff, "a thread without a prompt has no history to carry");
+        assert!(sessions.records(&store, &draft).unwrap().is_empty());
+
+        append(&store, vec![user("two"), full(), ended("error")]);
+        let limits = shown(&store).limits.unwrap();
+        assert!(limits.reached && limits.windows.is_empty());
+        append(&store, vec![user("three"), ended("end_turn")]);
+        assert!(shown(&store).limits.is_none(), "it answers again");
+
+        store.set_key(None, &["codexChatGptConnections", "account:"], None).unwrap();
+        assert!(!shown(&store).chatgpt);
+        let back = follow(&mut store, "chat");
+        assert!(back.agent_session.is_empty() && back.handoff);
+        assert_eq!(handoffs(&store), 2);
     }
 
     fn record(seq: u64, event: Event) -> Record {
