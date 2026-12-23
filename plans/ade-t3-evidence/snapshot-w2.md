@@ -4,6 +4,8 @@ SnapShoty zostają tylko na macOS (decyzja właściciela z 2026-12-22), więc te
 
 Paczka testów e2e: `Agent.app` 0.1.138 (build debug, podpis `sign-tauri.sh`), SHA-256 `ade-tauri` `4ac2cf1ed3540f81db90193dd990fe352e6715b0581efb00a8e28949158bbf9a`. Zbudowano ją przed zatwierdzeniem zmian, z tych samych plików Rust i web, które są w rewizji `5925c5ff`. Plik testu ma w `97247146` inaczej złamany komentarz niż w przebiegach.
 
+Kontrola końcowa: z czystej rewizji `7e4642c4` (te same pliki Rust, web i testów co w `97247146`) zbudowano paczkę jeszcze raz: 0.1.138, SHA-256 `ade-tauri` `4cd9567905edd2d74e6e570cca7f06a867a7ef533fbc16049eadfc19c81d0f59`. Wyniki są w sekcji „Przebiegi”.
+
 Uprawnienia na Studio: dostępność i wysyłanie klawiszy są przyznane, nagrywania ekranu system odmawia. Ustawień prywatności nie zmieniano. Dlatego **prawdziwy obraz okna nie powstał w żadnym przebiegu**.
 
 ## VOX-12
@@ -14,7 +16,7 @@ Rewizja: `5925c5ff` (aplikacja), `97247146` (test)
 Wynik: częściowy. Drzewo elementów odczytane z prawdziwych okien innej aplikacji działa w paczce. Brakuje prawdziwego obrazu.
 Test: `ade/web/e2e/snapshot-native.e2e.ts`, `ade/web/e2e/window-snapshot.e2e.ts`, testy modułu `snap` w `ade-core`
 
-Osobny program `ade/web/e2e/snapshot-window.swift` otwiera zwykłe okna AppKit. Agent czyta je przez systemowe API dostępności. Test „VOX-12: the note is the element tree…” przeszedł 8 z 8 razy w ostatniej serii i pokazał:
+Osobny program `ade/web/e2e/snapshot-window.swift` otwiera zwykłe okna AppKit. Agent czyta je przez systemowe API dostępności. Test „VOX-12: the note is the element tree…” przeszedł 8 z 8 i 5 z 5 razy w dwóch ostatnich seriach i pokazał:
 
 1. Menu dodawania → „Attach a window snapshot” → okno: szkic dostaje PNG i notatkę Markdown z nazwą aplikacji i tytułem okna.
 2. Notatka jest drzewem: role, nazwy, wartości, stany (`disabled`, `checked`), wcięcia i miejsca. Miejsca są w pikselach obrazu; dla obrazu 2× czerwony kwadrat ma współrzędne dokładnie dwa razy większe niż w punktach okna. Treść pola hasła nie trafia do notatki.
@@ -28,9 +30,9 @@ Punkt 5 wykrył dwie usterki:
 - Zawieszona aplikacja dawała notatkę „okno nie ma tekstu”. Poprawka jest w `a9c14f4a`.
 - Elementy odpowiadające po sekundzie lub dłużej gubiły całe drzewo. Jedno pytanie bez odpowiedzi trwa w macOS około 1,5 s, więc przekraczało limit 3 s razem z tym, co już odczytano, a następny zrzut nie dostawał elementów. Teraz każde pytanie kończy się najpóźniej z limitem odczytu (`81b4c1f8`). Ten sam test na poprzedniej paczce (`59dd5f94…`) nie przeszedł: był sam obraz, bez notatki. Osobna próba na zawieszonym programie testowym pokazała, że macOS przestrzega tego limitu: przy 50, 300 i 1000 ms pytanie kończyło się po 50, 304 i 1004 ms.
 
-Test „without Screen Recording…” działał bez atrap: włączenie skrótu odpowiada „Allow Screen Recording for Agent before enabling SnapShots.”, okno wyboru też wymienia to uprawnienie, a żaden plik nie powstaje. Przeszedł 8 z 8 razy.
+Test „without Screen Recording…” działał bez atrap: włączenie skrótu odpowiada „Allow Screen Recording for Agent before enabling SnapShots.”, okno wyboru też wymienia to uprawnienie, a żaden plik nie powstaje. Przeszedł 8 z 8 i 5 z 5 razy.
 
-Pozostałe zachowania wiersza (szkic zachowany, brak obrazu z podaniem przyczyny, nowy lokalny szkic przy zdalnym wątku) sprawdza `window-snapshot.e2e.ts`: 15 z 15 na tej samej paczce, z podstawionymi narzędziami.
+Pozostałe zachowania wiersza (szkic zachowany, brak obrazu z podaniem przyczyny, nowy lokalny szkic przy zdalnym wątku) sprawdza `window-snapshot.e2e.ts`: 15 z 15 na obu paczkach, z podstawionymi narzędziami.
 
 Podstawione: plik obrazu, lista okien (z prawdziwymi identyfikatorami i PID) i wynik `screencapture`. Prawdziwe: okna, ich położenie, odczyt dostępności, limity czasu, zapis załączników.
 
@@ -64,7 +66,19 @@ Podstawione: obraz, lista okien i sprawdzenie uprawnień (plik `native-shortcut`
 
 ## Przebiegi
 
-Ostatnia seria: 8 przebiegów `snapshot-native.e2e.ts` na końcowej paczce. W tym czasie zapisywano, jakie aplikacje przechodzą na pierwszy plan. W każdym przebiegu odnotowano tylko 5–6 przejść obcych aplikacji (`loginwindow` i jedna inna), a testy mimo to przeszły.
+Kontrola końcowa na paczce `4cd95679…`, 2026-12-23:
+
+| Test | Wynik |
+|---|---|
+| `window-snapshot.e2e.ts` | 15 z 15 |
+| Drzewo (VOX-12) | 5 z 5 |
+| Klawisze (VOX-13) | 5 z 5 |
+| Prawdziwy obraz | pominięty 5 z 5 |
+| Odmowa uprawnienia | 5 z 5 |
+
+Testy jednostkowe w tej samej kontroli: `ade-tauri` 1625, web 2919 (2 pominięte), `ade` 270. W `ade-core` przeszło 557, a 1 nie: `the_installed_codex_prints_the_committed_schema`, bo na Studio zainstalowano nowsze `codex-cli 0.180.0`. Ten test nie dotyczy SnapShotów. Sam moduł `snap`, skompilowany osobno na Linuksie (arm64), przeszedł 11 testów i clippy; całego `ade-core` na Linuksie nie zbudowano, bo kontener nie miał Zig.
+
+Seria przed zatwierdzeniem zmian, na paczce `4ac2cf1e…`: 8 przebiegów `snapshot-native.e2e.ts`. W tym czasie zapisywano, jakie aplikacje przechodzą na pierwszy plan. W każdym przebiegu odnotowano tylko 5–6 przejść obcych aplikacji (`loginwindow` i jedna inna), a testy mimo to przeszły.
 
 | Test | Wynik |
 |---|---|
