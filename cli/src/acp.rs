@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::agent::lineage::Lineage;
 use crate::agent::permissions::{Decision, MODES, Mode, Request};
 use crate::agent::prompt::{self, Skill};
 use crate::agent::{Agent, Event, workflow};
@@ -41,7 +42,8 @@ pub fn serve(agent: &mut Agent) -> Result<(), String> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let (requests, replies) = read_stdin(agent.abort.clone(), cancelled.clone(), agent.permission_mode.clone());
     let replies = Arc::new(Mutex::new(replies));
-    let mut connection = Connection { replies, cancelled, session_id: String::new(), client: Value::Null, commands: Commands::default(), editor_client: None, cost: None, mcp_waited: false };
+    let mut connection =
+        Connection { replies, cancelled, session_id: String::new(), client: Value::Null, commands: Commands::default(), editor_client: None, cost: None, mcp_waited: false, agents: None };
     for message in requests {
         let result = handle(agent, &mut connection, &message);
         let id = &message["id"];
@@ -163,10 +165,40 @@ struct Connection {
     cost: Option<f64>,
     /// Whether a prompt of the open session already waited for MCP servers, so a hung one delays only the first.
     mcp_waited: bool,
+    /// Set once a client that draws the agents of a call opens a session.
+    agents: Option<Arc<Mutex<AgentWatch>>>,
+}
+
+/// The calls of the open session whose agents the client draws.
+struct AgentWatch {
+    session_id: String,
+    calls: HashSet<String>,
+    lineage: Lineage,
+}
+
+/// Background agents and workflows outlive the prompt that started them, so a thread of their own reports them.
+fn watch_agents(agent: &Agent, session_id: &str) -> Arc<Mutex<AgentWatch>> {
+    let watch = Arc::new(Mutex::new(AgentWatch { session_id: session_id.into(), calls: HashSet::new(), lineage: Lineage::default() }));
+    let (runs, workflows, shared) = (agent.subagents.clone(), agent.workflows.clone(), watch.clone());
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let runs = runs.lock().unwrap().list.clone();
+            let workflows = workflows.lock().unwrap().clone();
+            let mut watch = shared.lock().unwrap();
+            let AgentWatch { session_id, calls, lineage } = &mut *watch;
+            for mut update in lineage.changes(&runs, &workflows, |call| calls.contains(call)) {
+                // ACP has no request that stops one of them.
+                update["_meta"]["agent"]["agents"]["task"] = json!("");
+                send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}}));
+            }
+        }
+    });
+    watch
 }
 
 fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Result<Value, (i64, String)> {
-    let Connection { replies, cancelled, session_id, client, commands, editor_client, cost, mcp_waited } = connection;
+    let Connection { replies, cancelled, session_id, client, commands, editor_client, cost, mcp_waited, agents } = connection;
     let params = &message["params"];
     match message["method"].as_str().unwrap_or_default() {
         "initialize" => {
@@ -214,6 +246,10 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 if method == "session/load" {
                     replay(&agent.history.display_messages(), agent, session_id);
                 }
+            }
+            if !client["session"]["agents"].is_null() {
+                let watch = agents.get_or_insert_with(|| watch_agents(agent, session_id));
+                *watch.lock().unwrap() = AgentWatch { session_id: session_id.clone(), calls: HashSet::new(), lineage: Lineage::default() };
             }
             // After the open: loading a session replaces its directories with the saved ones.
             for dir in params["additionalDirectories"].as_array().into_iter().flatten() {
@@ -329,6 +365,10 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 event => {
                     for update in turn.session_updates(&event) {
                         send(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session_id, "update": update}}));
+                    }
+                    // After its row went out: a change that names a call the client does not know is lost.
+                    if let (Some(watch), Event::ToolStart { id, .. }) = (agents.as_ref(), &event) {
+                        watch.lock().unwrap().calls.insert(id.clone());
                     }
                 }
             };
@@ -771,6 +811,11 @@ impl Turn {
 
     pub(crate) fn cwd(&self) -> &Path {
         &self.cwd
+    }
+
+    /// Whether the client has the row of `call`.
+    pub(crate) fn shows(&self, call: &str) -> bool {
+        self.started.contains_key(call)
     }
 
     /// The updates a saved history message's turn sent; a user's text is its `user_message_chunk`.

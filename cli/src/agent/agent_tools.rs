@@ -311,7 +311,7 @@ impl Agent {
     }
 
     /// Runs child agents: in the foreground `subagent_concurrency` at a time, or all in the background.
-    pub(super) fn subagent(&mut self, input: &Value, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
+    pub(super) fn subagent(&mut self, call: &str, input: &Value, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
         let tasks = subagent::tasks(input)?;
         // A child with an unknown model dies before its first JSONL line, so reject it here.
         if let Some(model) = tasks.iter().filter_map(|t| t.model.as_deref()).find(|m| !self.client.catalog().iter().any(|c| c.id == *m)) {
@@ -357,6 +357,7 @@ impl Agent {
                 let provider = catalog.iter().find(|c| c.id == model).map(|c| c.provider.clone());
                 let account = provider.and_then(|provider| Some(format!("{provider}={}", self.client.account(&provider)?.0)));
                 let launch = Launch {
+                    call: call.into(),
                     label: task.label.clone(),
                     task: task_prompt,
                     cwd: cwd.clone(),
@@ -408,7 +409,7 @@ impl Agent {
     }
 
     /// Workflow: resolves the script (scriptPath, then script, then a saved or bundled name) and starts it in the background.
-    pub(super) fn workflow(&mut self, input: &Value) -> Result<String, String> {
+    pub(super) fn workflow(&mut self, call: &str, input: &Value) -> Result<String, String> {
         let script = match (input["scriptPath"].as_str(), input["script"].as_str(), input["name"].as_str()) {
             (Some(path), _, _) => {
                 let path = tools::hashline::resolve(&self.cwd, path);
@@ -433,6 +434,7 @@ impl Agent {
             self.client.catalog().iter().map(|model| (model.id.clone(), self.client.account(&model.provider).map(|account| format!("{}={}", model.provider, account.0)))).collect();
         let account = models.iter().find(|(id, _)| id == default_model).and_then(|(_, account)| account.clone());
         let base = Launch {
+            call: call.into(),
             label: String::new(),
             task: String::new(),
             cwd: self.cwd.clone(),

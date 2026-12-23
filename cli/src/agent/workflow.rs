@@ -35,6 +35,8 @@ pub struct Workflow {
     pub id: String,
     /// Names the run's directory; `resumeFromRunId` takes it.
     pub run_id: String,
+    /// The tool call that started the run.
+    pub call: String,
     pub name: String,
     pub description: String,
     pub script_path: PathBuf,
@@ -297,6 +299,7 @@ pub fn launch(workflows: &Arc<Mutex<Vec<Arc<Workflow>>>>, script: String, args: 
         let workflow = Arc::new(Workflow {
             id: format!("wf-{}", list.len() + 1),
             run_id,
+            call: host.base.call.clone(),
             name: meta.name,
             description: meta.description,
             script_path,
