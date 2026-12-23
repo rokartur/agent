@@ -1,10 +1,14 @@
 import { storeBlob, silentWav } from "./media-fixtures";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
 
 test.skip(process.platform === "win32", "The fake CLI is a POSIX executable.");
-async function setup(launch: Launch, trust?: boolean) {
+async function setup(launch: Launch, trust?: boolean, extra: Record<string, string> = {}, tools?: string) {
   const home = newHome(),
     root = join(home, ".agents", "app"),
     bin = join(root, "antigravity-runtime"),
@@ -30,10 +34,11 @@ if(process.argv.includes("usage")){
  console.log(JSON.stringify({status:"SUCCESS",command:{name:"usage",data:{groups:[{name:"Gemini models",buckets:[{id:"gemini-5h",window:"5h",remaining_fraction:0.75}]}]}}}));
  process.exit(0);
 }
-if(process.argv.includes("--login")){record("login"); console.log("Enter the fixture code");process.stdin.once("data",line=>{if(line.toString().trim()==="sample"){record("completed");process.exit(0);}process.exit(1);});}
+if(process.argv.includes("--login")){record("login"); console.log("Enter the fixture code");process.stdin.once("data",line=>{const code=line.toString().trim();if(!code.startsWith("sample"))process.exit(1);
+ const dir=require("node:path").join(process.env.GEMINI_HOME,"antigravity-acp");require("node:fs").writeFileSync(require("node:path").join(dir,"antigravity-oauth-token"),code);record("completed");process.exit(0);});}
 else if(process.argv[3]==="acp"){
 const sessionId="test-session";
-require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+require("node:readline").createInterface({input:process.stdin}).on("line",async line=>{
   const {id,method,params}=JSON.parse(line);
   if(method==="initialize")return send({id,result:{protocolVersion:1,agentCapabilities:{promptCapabilities:{audio:!process.env.GEMINI_HOME.endsWith("/blue"),embeddedContext:true,image:true}},authMethods:["oauth-personal","oauth-business","gemini-api-key","agent-platform"].map(id=>({id}))}});
   if(method==="authenticate")record(params.methodId);
@@ -47,7 +52,14 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   if(method==="session/prompt"){
     if(params.prompt[0]?.text?.startsWith("/"))record(params.prompt[0].text.trim());
     if(params.prompt.length>1)record(params.prompt.slice(1).map(block=>({type:block.type,mime:block.mimeType,name:block.name})));
-    send({method:"session/update",params:{sessionId,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"Fixture complete"}}}});
+    let text="Fixture complete";
+    if(process.env.ORCHARD_SERVICE){
+      const token=require("node:path").join(process.env.GEMINI_HOME,"antigravity-acp","antigravity-oauth-token");
+      const stored=require("node:fs").existsSync(token)?require("node:fs").readFileSync(token,"utf8"):"";
+      const answer=await fetch(process.env.ORCHARD_SERVICE,{headers:{"x-gemini":process.env.GEMINI_API_KEY||"","x-vertex":process.env.GOOGLE_API_KEY||"",authorization:stored}});
+      text=await answer.text();
+    }
+    send({method:"session/update",params:{sessionId,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text}}}});
     return send({id,result:{stopReason:"end_turn"}});
   }
   send({id,result:{}});
@@ -80,15 +92,17 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
   const app = await launch(
     home,
     {
-      PATH: bin + ":/usr/bin:/bin:/usr/sbin:/sbin",
+      PATH: [...(tools ? [tools] : []), bin, "/usr/bin:/bin:/usr/sbin:/sbin"].join(":"),
       GEMINI_API_KEY: "fake-ambient",
       GOOGLE_API_KEY: "fake-ambient",
       GOOGLE_CLOUD_PROJECT: "ignore-ambient",
+      ...extra,
     },
     { inheritEnv: false },
   );
   return {
     app,
+    home,
     root,
     calls: () =>
       readFileSync(log, "utf8")
@@ -161,6 +175,132 @@ test("AGT-11: remote Google login terminal and Enterprise settings", async ({ la
     await expect(page.getByText("Connection saved for new sessions.")).toBeVisible();
   } finally {
     await app.quit();
+  }
+});
+
+/** A service that knows its callers by their credential alone, and answers each with its name. */
+async function service(known: Record<string, string>) {
+  const seen: { gemini: string; vertex: string; google: string }[] = [];
+  const server = createServer((request, response) => {
+    const header = (name: string) => String(request.headers[name] ?? "");
+    const call = { gemini: header("x-gemini"), vertex: header("x-vertex"), google: header("authorization") };
+    seen.push(call);
+    const given = Object.values(call).filter(Boolean);
+    response.end(given.length === 1 && known[given[0]!] ? `Answer for ${known[given[0]!]}` : "Refused");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, close: () => server.close() };
+}
+
+/** Stand-ins for the Keychain and 1Password, which hold the keys of three accounts. */
+function keyTools() {
+  const tools = join(newHome(), "tools");
+  mkdirSync(tools);
+  const tool = (name: string, body: string) =>
+    writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  tool("security", `case "$3" in red|vertex) echo "raw-$3";; *) exit 44;; esac`);
+  tool("op", `for last; do :; done; [ "$last" = op://orchard/blue/key ] || exit 1; printf raw-blue`);
+  return tools;
+}
+
+async function ask(page: Page, id: string, text: string) {
+  await page.locator(`[data-session="${id}"]`).click();
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  await draft.fill(text);
+  await draft.press("Enter");
+}
+
+test("AGT-11: key accounts answer with their own key, never with the ambient one, and no file holds a key", async ({
+  launch,
+}) => {
+  const keys = { "raw-red": "red", "raw-blue": "blue", "raw-vertex": "vertex", "fake-ambient": "the ambient key" };
+  const local = await service(keys);
+  const tools = keyTools();
+  const { app, home, root } = await setup(launch, undefined, { ORCHARD_SERVICE: local.url }, tools);
+  const { page } = app;
+  try {
+    const save = (account: string, method: string, key: string) =>
+      invoke(page, "provider_antigravity_auth", { account, value: { method, key } });
+    await save("red", "gemini-api-key", "keychain:red");
+    await save("blue", "gemini-api-key", "op://orchard/blue/key");
+    await save("vertex", "agent-platform", "keychain:vertex");
+    for (const account of ["red", "blue", "vertex"]) {
+      await ask(page, account, "Who am I?");
+      await expect(page.getByTestId("chat").getByText(`Answer for ${account}`)).toBeVisible();
+    }
+    expect(local.seen).toEqual([
+      { gemini: "raw-red", vertex: "", google: "" },
+      { gemini: "raw-blue", vertex: "", google: "" },
+      { gemini: "", vertex: "raw-vertex", google: "" },
+    ]);
+  } finally {
+    await app.quit();
+    local.close();
+  }
+  for (const key of ["raw-red", "raw-blue", "raw-vertex"])
+    expect(spawnSync("/usr/bin/grep", ["-rlaF", key, join(home, ".agents")], { encoding: "utf8" }).stdout).toBe("");
+  expect(readFileSync(join(root, "settings.json"), "utf8")).toContain("keychain:red");
+});
+
+test("AGT-11: a key that cannot be read stops the session instead of using the ambient key", async ({ launch }) => {
+  const local = await service({ "fake-ambient": "the ambient key" });
+  const { app } = await setup(launch, undefined, { ORCHARD_SERVICE: local.url }, keyTools());
+  const { page } = app;
+  try {
+    await invoke(page, "provider_antigravity_auth", {
+      account: "red",
+      value: { method: "gemini-api-key", key: "keychain:missing" },
+    });
+    await ask(page, "red", "Who am I?");
+    await expect(page.getByText(/Cannot read the secret for GEMINI_API_KEY/).first()).toBeVisible();
+    expect(local.seen).toEqual([]);
+  } finally {
+    await app.quit();
+    local.close();
+  }
+});
+
+test("AGT-11: two Google accounts sign in with their own remote codes and answer as themselves", async ({ launch }) => {
+  const local = await service({ "sample-red": "red", "sample-blue": "blue", "fake-ambient": "the ambient key" });
+  const { app, calls, root } = await setup(launch, undefined, { ORCHARD_SERVICE: local.url });
+  const { page } = app;
+  page.setDefaultTimeout(10_000);
+  try {
+    await page.keyboard.press("ControlOrMeta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: "Providers", exact: true })
+      .click();
+    await page.locator('[data-provider="antigravity"]').click();
+    for (const account of ["red", "blue"]) {
+      await page.getByRole("button", { name: `Show ${account}`, exact: true }).click();
+      await page.getByRole("button", { name: "Sign in with Google" }).click();
+      const home = join(root, "accounts", "Antigravity", account);
+      await expect.poll(calls).toContainEqual(expect.objectContaining({ chosen: "login", home, hasKey: false }));
+      await page.locator(".xterm").click();
+      await page.keyboard.type(`sample-${account}`);
+      await page.keyboard.press("Enter");
+      await expect.poll(calls).toContainEqual(expect.objectContaining({ chosen: "completed", home, hasKey: false }));
+      expect(readFileSync(join(home, "antigravity-acp", "antigravity-oauth-token"), "utf8")).toBe(`sample-${account}`);
+      await page
+        .getByRole("region", { name: "Providers", exact: true })
+        .getByRole("button", { name: "Done", exact: true })
+        .click();
+    }
+    await page
+      .getByRole("region", { name: "Settings", exact: true })
+      .getByRole("button", { name: "Done", exact: true })
+      .click();
+    for (const account of ["red", "blue"]) {
+      await ask(page, account, "Who am I?");
+      await expect(page.getByTestId("chat").getByText(`Answer for ${account}`)).toBeVisible();
+    }
+    expect(local.seen).toEqual(
+      ["red", "blue"].map((account) => ({ gemini: "", vertex: "", google: `sample-${account}` })),
+    );
+  } finally {
+    await app.quit();
+    local.close();
   }
 });
 
