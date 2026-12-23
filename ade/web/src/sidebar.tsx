@@ -61,7 +61,13 @@ import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { projectBots, type BotPlace } from "./bots-model";
 import { GiveSession } from "./bots-session";
 import { useDevicePreferences } from "./settings-store";
-import { registerThreadJump, registerSidebarCommand, registerThreadOrder } from "./sidebar-commands";
+import {
+  offerThreadUndo,
+  registerSidebarCommand,
+  registerThreadJump,
+  registerThreadOrder,
+  releaseThreadUndo,
+} from "./sidebar-commands";
 import {
   ConfirmDialog,
   CustomSnoozeDialog,
@@ -456,6 +462,15 @@ export function Sidebar(props: Props) {
     ]);
   }, [client]);
   const dismissUndo = useCallback((key: number) => setUndo((entry) => (entry?.key === key ? null : entry)), []);
+  useEffect(() => {
+    offerThreadUndo(!!undo?.undo);
+    return () => offerThreadUndo(false);
+  }, [undo]);
+  // A closed sidebar hides the notice, so a text field keeps its own undo.
+  const covered = !props.panel.shown;
+  useEffect(() => {
+    if (covered) releaseThreadUndo();
+  }, [undo, covered]);
 
   // The views follow the core list, which changes under every turn and every new thread. The thread the window leaves
   // saves its draft as its composer closes: its row shows that prompt once it is on disk (BAR-20).
@@ -1385,13 +1400,15 @@ export function Sidebar(props: Props) {
       openRow(id);
     });
   };
+  // A session another device moved out of its section meanwhile stays there.
+  const filedIn = (id: string) => rowById.get(id)?.section ?? null;
   const dropRow = (dragged: string, target: string) => {
     const intent = dropIntent(items, dragged, target);
     if (!intent) return;
     switch (intent.kind) {
       case "reorder":
         return void run(async () => {
-          await dropSession(dragged, intent.target, byProject ? null : intent.section, byProject);
+          await dropSession(dragged, intent.target, byProject ? null : intent.section, byProject, filedIn(dragged));
           // Out among the loose rows, by hand: a fork's group does not take it back.
           if (intent.ungroup) await updateViews([dragged], { group: null, groupRemoved: true });
         });
@@ -1423,7 +1440,7 @@ export function Sidebar(props: Props) {
         // The group moves within its section: each member keeps its own, pinned or not (BAR-60).
         return void run(async () => {
           for (const [id, below] of groupMoves(intent.members, intent.target))
-            await dropSession(id, below, null, false);
+            await dropSession(id, below, null, false, filedIn(id));
         });
     }
   };
@@ -1690,7 +1707,9 @@ export function Sidebar(props: Props) {
       registerSidebarCommand("thread.undo", () => {
         const entry = latest.current.undo;
         if (!entry?.undo) return false;
-        void entry.undo().then(() => setUndo((now) => (now?.key === entry.key ? null : now)));
+        // Gone first, so another press does not undo it twice.
+        setUndo((now) => (now?.key === entry.key ? null : now));
+        void entry.undo().catch((error: unknown) => setMessage(`Undo failed: ${String(error)}`));
         return true;
       }),
       registerSidebarCommand("thread.settle", () => {
@@ -2042,7 +2061,7 @@ export function Sidebar(props: Props) {
             onClick={() => openPage(NAVIGATION[entry].page)}
           />
         ))}
-        <UndoNotice entry={undo} onDone={dismissUndo} />
+        <UndoNotice entry={undo} onDone={dismissUndo} shortcut={props.shortcutLabel?.("thread.undo")} />
         <div className="session-actions">
           <KeepAwakeToggle running={working} />
           <HostWarnings local={pressure} rows={rows} stop={(row, turn) => actions.forceStop?.(row, turn)} />

@@ -52,3 +52,42 @@ export function registerSidebarCommand(command: SidebarCommand, handler: () => b
 export function runSidebarCommand(command: SidebarCommand) {
   return handlers.get(command)?.() ?? false;
 }
+
+// T3 Code's mod+z. A new notice owns it even inside a text field, until another key press or an edit hands the key
+// back to the field's own undo. A held key undoes once.
+let offered = false;
+let claimed = false;
+let held: string | null = null;
+
+/** Says whether the sidebar offers an undo now; each new offer claims the key again. */
+export function offerThreadUndo(on: boolean) {
+  offered = on;
+  claimed = on;
+}
+
+/** Whether the undo key works inside a text field too: under a fresh offer, and while the press that undid lasts. */
+export const undoClaimsFields = () => (offered && claimed) || held !== null;
+
+/** Text changed without a key press, by a paste from a menu or dictation: the field's undo is its own again. */
+export function releaseThreadUndo() {
+  claimed = false;
+}
+
+const MODIFIERS = new Set(["Alt", "Control", "Meta", "Shift"]);
+
+/** Hears each key press before any command does; `undoes` says the press is the undo key's. */
+export function hearUndoKey(event: Pick<KeyboardEvent, "key" | "repeat">, undoes: boolean) {
+  if (event.repeat || MODIFIERS.has(event.key)) return;
+  held = null;
+  if (!undoes) claimed = false;
+}
+
+/** Whether the undo key does something: an undo is offered, or the key that undid is still down. */
+export function undoTakes(event?: Pick<KeyboardEvent, "code" | "repeat">) {
+  return event?.repeat ? event.code === held : offered;
+}
+
+/** The press `code` undid: its repeats must not reach the field below. */
+export function holdUndoKey(code: string) {
+  held = code;
+}

@@ -8,7 +8,7 @@ import {
   type RawHotkeyChord,
   type UseHotkeyDefinition,
 } from "@tanstack/react-hotkeys";
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   codeOf,
   commandOf,
@@ -22,6 +22,7 @@ import {
 import { contextReader } from "./keys-context";
 import { never, parseWhen, strokeKey, winnerOf, type KeyRule } from "./keys-rules";
 import { useKeyFileReload } from "./keys-file";
+import { hearUndoKey, holdUndoKey, releaseThreadUndo, undoClaimsFields, undoTakes } from "./sidebar-commands";
 
 /**
  * The stroke as TanStack Hotkeys matches it: by the physical key, as gpui and the shortcut sheet name keys, so option
@@ -32,6 +33,21 @@ export function toChord(stroke: Stroke): RawHotkeyChord {
   const modifiers = { ctrl: stroke.ctrl, alt: stroke.alt, shift: stroke.shift, meta: stroke.meta };
   const code = codeOf(stroke.key);
   return (code ? { code, ...modifiers } : { key: stroke.key, ...modifiers }) as RawHotkeyChord;
+}
+
+const UNDO: CommandId = "ade::UndoThreadChange";
+
+/** The rule that runs where the focus is; a fresh undo notice's key works in a text field too, as in T3 Code. */
+function winnerNow(rules: readonly KeyRule[], matches: (rule: KeyRule) => boolean) {
+  const read = contextReader();
+  const claimed =
+    undoClaimsFields() &&
+    winnerOf(
+      rules,
+      (rule) => rule.command === UNDO && matches(rule),
+      (name) => name !== "editableFocus" && read(name),
+    );
+  return claimed || winnerOf(rules, matches, read);
 }
 
 /** The keydown being dispatched, which TanStack reads `enabled` for; none outside a browser. */
@@ -83,18 +99,14 @@ export function definitions(
     if (decided?.event !== event)
       decided = {
         event,
-        rule: winnerOf(
-          rules,
-          (rule) => {
-            if (
-              fallbacks.has(rule) &&
-              (event.code === "Comma" || event.code === "Period" || event.key !== rule.stroke.key)
-            )
-              return false;
-            return matchesKeyboardEvent(event, toChord(rule.stroke));
-          },
-          contextReader(),
-        ),
+        rule: winnerNow(rules, (rule) => {
+          if (
+            fallbacks.has(rule) &&
+            (event.code === "Comma" || event.code === "Period" || event.key !== rule.stroke.key)
+          )
+            return false;
+          return matchesKeyboardEvent(event, toChord(rule.stroke));
+        }),
       };
     return decided.rule;
   };
@@ -109,6 +121,7 @@ export function definitions(
         callback: (event: KeyboardEvent) => {
           // A held toggle would flicker, a held New session would make many.
           if (event.repeat && !command.repeats) return;
+          if (rule.command === UNDO) holdUndoKey(event.code);
           run(rule.command as CommandId, event);
         },
         options: {
@@ -116,10 +129,16 @@ export function definitions(
           // untouched. Without the press, as in a test, the rules for the same key decide.
           enabled: () => {
             const press = currentPress();
-            const won = press
-              ? winnerFor(press)
-              : winnerOf(rules, (each) => strokeKey(each.stroke) === key, contextReader());
+            const won = press ? winnerFor(press) : winnerNow(rules, (each) => strokeKey(each.stroke) === key);
             if (won !== rule) return false;
+            // With nothing to undo, or a dialog or the model picker over the list, the key stays the page's own.
+            if (
+              rule.command === UNDO &&
+              (!undoTakes(press) ||
+                !!document.querySelector("[aria-modal=true]:not(.sidebar-overlay)") ||
+                contextReader()("modelPickerOpen"))
+            )
+              return false;
             if (
               press &&
               rule.command === "ade::ThreadDetails" &&
@@ -172,6 +191,20 @@ export function useCommandHotkeys(
       definitions(rules, (id, event) => latest.current(id, event), skipped ? (skipped.split(" ") as CommandId[]) : []),
     [rules, skipped],
   );
+  useEffect(() => {
+    const undo = rules.filter((rule) => rule.command === UNDO).map((rule) => toChord(rule.stroke));
+    const onKey = (event: KeyboardEvent) =>
+      hearUndoKey(
+        event,
+        undo.some((chord) => matchesKeyboardEvent(event, chord)),
+      );
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("input", releaseThreadUndo, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("input", releaseThreadUndo, true);
+    };
+  }, [rules]);
   // Several rules may share a key; only the one that wins a press is enabled for it.
   useHotkeys(registered, { capture: true, conflictBehavior: "allow" });
 }

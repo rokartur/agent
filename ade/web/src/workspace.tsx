@@ -1062,6 +1062,8 @@ export function WorkspacePage() {
   if (!chat || !(threadWindows || poppedOut.has(chat.id))) skip.push("ade::PopOutTab");
   // The settings search owns Mod+F while the overlay is open, including after a row takes focus.
   if (page === "settings") skip.push("ade::FindInThread");
+  // As in T3 Code, these pages keep Mod+Z: the Appearance page undoes its own changes with it.
+  if (page === "settings" || page === "usage") skip.push("ade::UndoThreadChange");
   useCommandHotkeys(run, { skip });
 
   if (!workspace) return null;
@@ -1412,7 +1414,9 @@ export function WorkspacePage() {
                   ? "ade::PinThread"
                   : command === "thread.settle"
                     ? "ade::SettleThread"
-                    : null;
+                    : command === "thread.undo"
+                      ? "ade::UndoThreadChange"
+                      : null;
             const key = id && keys.get(id);
             return key ? label(key) : null;
           }}
