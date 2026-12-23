@@ -143,7 +143,7 @@ pub fn schemas(swarm_prompt: &str, image_generate: bool, code: bool) -> Value {
 }
 
 /// The error for a call naming parameters its built-in tool does not declare. Each tool reads only its own keys, so a
-/// Claude Code habit like Grep's `head_limit` or Agent's `subagent_type` would otherwise do nothing, silently.
+/// Claude Code habit like Grep's `head_limit` would otherwise do nothing, silently.
 pub fn undeclared_params(schemas: &Value, name: &str, input: &Value) -> Option<String> {
     let tool = schemas.as_array()?.iter().find(|tool| tool["name"] == name)?;
     let mut undeclared = BTreeSet::new();

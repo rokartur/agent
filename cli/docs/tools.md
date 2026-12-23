@@ -120,7 +120,7 @@ After each edit the result carries two kinds of feedback: new diagnostics from a
 
 ## Tool compatibility and Claude Code migration
 
-`agent` shares tool names with Claude Code (`Read`, `Write`, `Edit`, `NotebookEdit`, `Grep`, `Glob`, `LSP`, `Bash`, `TaskOutput`, `TaskStop`, `WebSearch`, `WebFetch`, `Agent`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`), but several schemas, failure modes and runtime gates differ. A call with a parameter the tool does not have, such as `Grep`'s `head_limit` or `Agent`'s `subagent_type`, is refused with the parameter's name instead of ignoring it:
+`agent` shares tool names with Claude Code (`Read`, `Write`, `Edit`, `NotebookEdit`, `Grep`, `Glob`, `LSP`, `Bash`, `TaskOutput`, `TaskStop`, `WebSearch`, `WebFetch`, `Agent`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `Skill`), but several schemas, failure modes and runtime gates differ. A call with a parameter the tool does not have, such as `Grep`'s `head_limit`, is refused with the parameter's name instead of ignoring it. `Agent`'s `subagent_type` takes the name of a file in `.agents/agents/` or `.claude/agents/`; Claude Code's built-in types, such as `general-purpose`, are unknown here:
 
 | Area | `agent` behavior & inputs | Failure modes / gates | Replay & adapter notes |
 |---|---|---|---|
