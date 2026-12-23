@@ -645,7 +645,7 @@ impl Drop for Removing {
     }
 }
 
-/// Whether the folder `cwd` is `folder`, a canonical path, or below it.
+/// Whether the folder `cwd` is `folder`, a path of `canonicalize`, or below it.
 #[cfg(windows)]
 pub fn inside(cwd: &str, folder: &Path) -> bool {
     canonicalize(cwd).is_ok_and(|dir| dir.starts_with(folder))
