@@ -645,7 +645,8 @@ pub(crate) fn result_text(content: &Value) -> String {
         // The answer's text already names the attachments. Their private text
         // or host path belongs to the provider, not the shared event stream.
         blocks => {
-            let shown = blocks.as_array().into_iter().flatten().enumerate().filter(|(index, block)| *index == 0 || !crate::agent::answer_files::is_attachment(block));
+            let shown =
+                blocks.as_array().into_iter().flatten().enumerate().filter(|(index, block)| *index == 0 || !(crate::agent::answer_files::is_attachment(block) || crate::agent::is_image_path(block)));
             shown.filter_map(|(_, block)| block["text"].as_str()).collect::<Vec<_>>().join("\n")
         }
     }
@@ -792,6 +793,7 @@ impl Turn {
         for block in blocks {
             let text = |key: &str| block[key].as_str().unwrap_or_default().to_string();
             let event = match block["type"].as_str() {
+                Some("text") if user && crate::agent::is_image_path(&block) => continue,
                 Some("text") if user => {
                     updates.push(json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": block["text"]}}));
                     continue;

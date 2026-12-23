@@ -217,7 +217,7 @@ impl AskPanel {
     }
 }
 
-/// The images whose `[Image #n]` is still in a typed answer, without the dropped file's path the API rejects.
+/// The images whose `[Image #n]` is still in a typed answer.
 fn referenced_images(images: Vec<Value>, answers: &[Option<Answer>]) -> Vec<Value> {
     let typed: Vec<&str> = answers
         .iter()
@@ -228,10 +228,9 @@ fn referenced_images(images: Vec<Value>, answers: &[Option<Answer>]) -> Vec<Valu
         })
         .collect();
     let mut kept = Vec::new();
-    for (index, mut image) in images.into_iter().enumerate() {
+    for (index, image) in images.into_iter().enumerate() {
         let tag = format!("[Image #{}]", index + 1);
         if typed.iter().any(|text| text.contains(&tag)) {
-            image.as_object_mut().unwrap().remove(super::DROPPED_PATH);
             kept.push(image);
         }
     }
@@ -320,7 +319,7 @@ mod tests {
         assert!(panel.key(KeyCode::Enter.into()));
         let (answers, images) = answers.recv().unwrap();
         assert_eq!(answers, [Some(Answer::Typed("[Image #1] ".into()))]);
-        assert_eq!(images, [json!({"type": "image", "n": 1})]);
+        assert_eq!(images, [json!({"type": "image", "n": 1, super::super::DROPPED_PATH: "/a.png"})]);
     }
 
     #[test]

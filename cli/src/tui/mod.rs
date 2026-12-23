@@ -34,6 +34,7 @@ mod server;
 mod session_panels;
 mod settings_info;
 mod settings_panels;
+mod sixel;
 mod skills;
 mod statusline;
 mod stream;
@@ -85,6 +86,7 @@ use crate::api::accounts::Policy;
 use crate::api::models::{self, Model};
 use crate::api::oauth::Tokens;
 use crate::api::{AccountStatus, AccountView, Client, Usage};
+use crate::image::DROPPED_PATH;
 use crate::settings::THINKING_LEVELS;
 use crate::settings::{self, CACHE_TTLS, CONFLICT_PRIORITIES, GROUP_TOOLS, MID_TURN, PROVIDER_SORTS, PRUNE_SESSIONS, SPEEDS, Settings, WORKING_ANIMATIONS, model_key};
 use crate::tools::bg::{Status as TerminalStatus, Terminal, Terminals};
@@ -112,8 +114,6 @@ use worker::*;
 const WORKING: &str = "Working";
 const THINKING: &str = "Thinking";
 const TRANSCRIBING: &str = "Transcribing";
-/// Key a dropped image's block carries its file path under until `take_images` shows and strips it.
-const DROPPED_PATH: &str = "dropped_path";
 const LOADING_MODELS: &str = "loading models";
 // Matched whole: an error hint that mentions Ctrl+C must not arm quitting.
 const EXIT_HINT: &str = "Press Ctrl+C again to exit";

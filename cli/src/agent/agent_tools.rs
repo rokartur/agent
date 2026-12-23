@@ -759,7 +759,7 @@ impl Agent {
         self.report_wait("answer a question", &input["questions"].to_string(), emit);
         let (answers, blocks) = answers.recv().unwrap_or_default();
         self.waited_on_user += asked.elapsed();
-        self.result_blocks = blocks;
+        self.result_blocks = image_blocks(blocks);
         Ok(ask::response(&questions, &answers))
     }
 

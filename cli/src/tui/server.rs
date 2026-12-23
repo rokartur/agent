@@ -64,6 +64,8 @@ pub struct Client {
     pointer_active: bool,
     /// Active Kitty graphics protocol thumbnail placements on this terminal.
     kitty: super::thumbnails::KittyState,
+    /// The same placements on a terminal that draws Sixel instead.
+    sixel: super::sixel::SixelState,
     pub env: HashMap<String, String>,
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
@@ -183,8 +185,12 @@ impl Client {
             self.pointer_active = want_pointer;
         }
         let mut out = std::mem::take(&mut self.pending).into_bytes();
-        self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
-        if super::thumbnails::supports_kitty_graphics(|name| self.env(name), cfg!(windows)) {
+        let kitty = super::thumbnails::supports_kitty_graphics(|name| self.env(name), cfg!(windows));
+        let sixel = if !kitty && super::thumbnails::supports_sixel(|name| self.env(name)) { placements } else { &[] };
+        self.screen.forget_rows(&self.sixel.stale_rows(sixel));
+        let rewritten = self.screen.draw(&mut out, rows, cursor, palette).expect("a Vec takes every write");
+        out.extend_from_slice(self.sixel.sync(sixel, &rewritten).as_bytes());
+        if kitty {
             let gfx = self.kitty.sync(placements);
             out.extend_from_slice(gfx.as_bytes());
         } else if let Some(clear) = self.kitty.clear_all() {
@@ -253,6 +259,7 @@ impl Client {
             reduce_motion: false,
             pointer_active: false,
             kitty: super::thumbnails::KittyState::default(),
+            sixel: super::sixel::SixelState::default(),
             env: HashMap::new(),
             screen: Screen::new(),
             pending: String::new(),
@@ -443,6 +450,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         reduce_motion: hello["reduce_motion"] == true,
         pointer_active: false,
         kitty: super::thumbnails::KittyState::default(),
+        sixel: super::sixel::SixelState::default(),
         env,
         screen: Screen::new(),
         pending: String::new(),
@@ -558,6 +566,24 @@ fn accepted(hello: &Value) -> Result<Option<(u16, u16)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_terminal_draws_a_picture_once_again_over_a_changed_row_and_loses_it_with_the_preview() {
+        use crate::tui::render::{BRIGHT, span};
+        let picture = crate::tui::thumbnails::KittyPlacement { id: 1, row: 1, col: 2, cols: 2, rows: 1, png_base64: crate::image::base64(&crate::image::tests::PIXEL) };
+        let (mut client, sent) = Client::fake(1);
+        client.env.insert("WT_SESSION".into(), "1".into());
+        let mut draw = |under: &str, pictures: &[_]| {
+            client.draw(vec![vec![span("top", BRIGHT)], vec![span(under, BRIGHT)]], None, "dark", false, pictures);
+            serde_json::from_str::<Value>(&sent.try_recv().unwrap()).unwrap()["output"].as_str().unwrap().to_string()
+        };
+        let shown = std::slice::from_ref(&picture);
+        assert!(draw("a", shown).contains("\x1b7\x1b[2;3H\x1bP0;1;0q"));
+        assert!(!draw("a", shown).contains("\x1bP"));
+        assert!(draw("b", shown).contains("\x1bP"));
+        let gone = draw("b", &[]);
+        assert!(gone.contains("\x1b[2;1H\x1b[2K") && !gone.contains("\x1b[1;1H") && !gone.contains("\x1bP"), "{gone:?}");
+    }
 
     #[test]
     fn one_terminal_can_turn_dimming_off() {
