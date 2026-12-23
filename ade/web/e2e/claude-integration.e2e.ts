@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { expect, newHome, readSession, seedIndex, test } from "./app";
 
 test.skip(process.platform === "win32", "The isolated ACP fixture uses a POSIX launcher.");
-for (const choice of ["detect", "--no-chrome", "--chrome", "policy"]) {
+const OFF = " without agent browser access";
+for (const choice of ["detect", "--no-chrome", "--chrome", "policy", "detect" + OFF, "--chrome" + OFF]) {
+  // WEB-11: a detected Chrome is not the agent's without the shared browser. The user's own --chrome still counts.
+  const access = !choice.endsWith(OFF);
+  const kind = choice.replace(OFF, "");
   test("AGT-09: task progress, restricted modes and Claude in Chrome · " + choice, async ({ launch }) => {
     const home = newHome(),
       bin = join(home, "bin"),
@@ -71,12 +75,12 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
       join(home, ".claude", "settings.local.json"),
       JSON.stringify({ permissions: { disableAutoMode: "disable" }, env: { CLAUDE_CODE_ENABLE_CFC: "1" } }),
     );
-    if (choice === "policy")
+    if (kind === "policy")
       writeFileSync(
         join(home, ".claude", "remote-settings.json"),
         JSON.stringify({ env: { CLAUDE_CODE_ENABLE_CFC: "0" } }),
       );
-    if (choice !== "--chrome")
+    if (kind !== "--chrome")
       mkdirSync(
         join(
           home,
@@ -89,12 +93,13 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
       join(home, ".agents", "app", "settings.json"),
       JSON.stringify({
         promptSuggestionsEnabled: false,
+        ...(!access && { enableAgentBrowserAccess: false }),
         disabledSkills: ["notes"],
         disabledAgentMcpServers: ["maps"],
         agents: { "Claude Code": { env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" } } },
         providers: {
           profiles: {
-            claudeAgent: { "account:": { detectChrome: true, launchArgs: choice.startsWith("--") ? [choice] : [] } },
+            claudeAgent: { "account:": { detectChrome: true, launchArgs: kind.startsWith("--") ? [kind] : [] } },
           },
         },
       }),
@@ -120,7 +125,10 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
             skillOverrides: { notes: "off" },
             deniedMcpServers: [{ serverName: "maps" }],
           },
-          extraArgs: { [choice === "policy" || choice === "--no-chrome" ? "no-chrome" : "chrome"]: null },
+          // Without the shared browser nothing is said for a found Chrome: Claude's own settings decide.
+          ...((access || kind !== "detect") && {
+            extraArgs: { [kind === "policy" || kind === "--no-chrome" ? "no-chrome" : "chrome"]: null },
+          }),
         },
       });
       const events = readSession(home, "sample").map(
