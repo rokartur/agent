@@ -742,17 +742,28 @@ export function Sidebar(props: Props) {
   }
 
   /** Files sessions and merges `patch` into their sidebar state; without the sidebar's commands only the section moves. */
-  const change = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section } = {}) => {
+  const fileViews = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section }) => {
     try {
-      const previous = await updateViews(ids, patch, spec);
-      await verifySelection(ids, previous, () => restoreViews(previous));
-      return () => restoreViews(previous);
+      const views = await updateViews(ids, patch, spec);
+      await verifySelection(ids, views, () => restoreViews(views));
+      return { views, filed: [] };
     } catch (error) {
       if (!isMissingCommand(error) || spec.section === undefined) throw error;
       const filed = await fileSessions(ids, spec.section, false);
       await verifySelection(ids, filed, () => restoreSessions(filed));
-      return () => restoreSessions(filed);
+      return { views: [], filed };
     }
+  };
+  /** Undoes several filings in one call, which puts all of them back or none. */
+  const takeBack = async (saved: Awaited<ReturnType<typeof fileViews>>[]) => {
+    const views = saved.flatMap((each) => each.views);
+    const filed = saved.flatMap((each) => each.filed);
+    if (views.length) await restoreViews(views);
+    if (filed.length) await restoreSessions(filed);
+  };
+  const change = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section } = {}) => {
+    const saved = await fileViews(ids, patch, spec);
+    return () => takeBack([saved]);
   };
   const confirmFirst = (request: Confirmation | null, task: () => unknown) => {
     if (request) setConfirming({ request, run: task });
@@ -776,18 +787,18 @@ export function Sidebar(props: Props) {
       const patch = { settledAt: iso(), snoozedUntil: null, snoozedAt: null, wokeAt: null };
       const busy = ids.filter((id) => isRunning(rowById.get(id)?.status ?? "idle"));
       const idle = ids.filter((id) => !busy.includes(id));
-      const reverts: (() => Promise<unknown>)[] = [];
-      if (idle.length) reverts.push(await change(idle, patch, { section: "settled" }));
+      const saved: Awaited<ReturnType<typeof fileViews>>[] = [];
+      if (idle.length) saved.push(await fileViews(idle, patch, { section: "settled" }));
       // A running thread settled by hand stays settled when its turn ends.
       try {
-        if (busy.length) reverts.push(await change(busy, { ...patch, settledRunning: true }, { section: "settled" }));
+        if (busy.length) saved.push(await fileViews(busy, { ...patch, settledRunning: true }, { section: "settled" }));
       } catch (error) {
-        await Promise.all(reverts.map((revert) => revert()));
+        await takeBack(saved);
         throw error;
       }
       setPicked([]);
       props.onSettled?.(ids.filter((id) => rowById.get(id)?.section !== "settled"));
-      offer("Settled", ids.length, () => Promise.all(reverts.map((revert) => revert())));
+      offer("Settled", ids.length, () => takeBack(saved));
     });
   const unsettle = (ids: string[]) =>
     run(() => change(ids, { settledAt: null, settledRunning: null }, { section: "active" }));
