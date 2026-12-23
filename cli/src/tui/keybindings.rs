@@ -96,7 +96,7 @@ impl KeyStroke {
                 KeyCode::Char(ch.to_ascii_lowercase())
             }
             // A terminal reports Shift with it, and "shift+tab" is read as this key alone.
-            code if code == KeyCode::BackTab || code == KeyCode::Tab && modifiers.contains(KeyModifiers::SHIFT) => {
+            KeyCode::BackTab | KeyCode::Tab if modifiers.contains(KeyModifiers::SHIFT) => {
                 modifiers -= KeyModifiers::SHIFT;
                 KeyCode::BackTab
             }
