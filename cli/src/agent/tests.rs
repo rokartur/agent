@@ -1883,6 +1883,35 @@ fn haiku_5_5_gets_a_late_result_in_a_message_without_the_users_text() {
 }
 
 #[test]
+fn an_image_with_a_file_tells_the_model_its_path_and_shows_it_nowhere_else() {
+    let home = std::env::temp_dir().join(format!("agent-image-path-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let bare = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA"}});
+    let mut saved = bare.clone();
+    saved[crate::image::DROPPED_PATH] = r"C:\Temp\image-0.png".into();
+    let note = json!({"type": "text", "text": r"[The image below is saved at C:\Temp\image-0.png]"});
+    let typed = json!({"type": "text", "text": "look"});
+
+    agent.images = vec![saved.clone(), bare.clone()];
+    agent.record_prompt("look", true).unwrap();
+    let message = agent.history.messages[0].clone();
+    agent.steering.lock().unwrap().push(("look".into(), vec![Value::Null, saved], None));
+    let mut steered = Vec::new();
+    let indices = agent.append_queued(&mut steered, &mut |_| {});
+    let preview = Session::preview(&home.join("sessions"), &agent.session.id, 5);
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(message["content"], json!([note, bare, bare, typed]));
+    assert_eq!((json!(steered), indices), (json!([note, bare, typed]), vec![2]));
+    assert_eq!(rewind_points(std::slice::from_ref(&message)), [RewindPoint { at: 0, text: "look".into(), images: vec![bare.clone(), bare.clone()] }]);
+    assert_eq!(preview, [("user".to_string(), "look".to_string())]);
+    assert_eq!(crate::acp::result_text(&json!([{"type": "text", "text": "answer"}, note, bare])), "answer");
+}
+
+#[test]
 fn late_results_settle_into_one_message_per_run_of_user_messages() {
     let call = |id: &str| json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {}}]});
     let result = |id: &str, extra: Value| {

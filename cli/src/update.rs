@@ -1,17 +1,14 @@
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::Value;
+use ureq::ResponseExt;
 
 use crate::process;
 
 pub const RELEASES: &str = "https://github.com/rokartur/agent/releases";
-const RELEASES_API: &str = "https://api.github.com/repos/rokartur/agent/releases?per_page=20";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// `latest` follows stable releases only, `pre-release` also takes pre-releases, `off` never checks.
 pub const CHANNELS: [&str; 3] = ["latest", "pre-release", "off"];
-/// GitHub allows 60 unauthenticated API calls an hour per IP, and every TUI start would spend one.
-const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What an update is doing right now; `agent update` draws it, the start-up check passes `&|_| ()`.
 pub enum Progress<'a> {
@@ -26,25 +23,20 @@ pub fn enabled() -> bool {
     option_env!("AGENT_RELEASE").is_some()
 }
 
-/// Replaces the running binary with the newest release on `channel`, once a day. Returns the installed version.
-pub fn install_latest(home: &Path, channel: &str) -> Result<Option<String>, String> {
-    let stamp = home.join(".agents/update-check");
-    if channel == "off" || !due(&stamp, channel) {
+/// Replaces the running binary with the newest release on `channel`. Returns the installed version.
+pub fn install_latest(channel: &str) -> Result<Option<String>, String> {
+    if channel == "off" {
         return Ok(None);
     }
-    let latest = latest_version(channel == "pre-release");
-    // Ok(None) is an offline start, which checks again next start instead of next day.
-    if !matches!(latest, Ok(None)) {
-        mark_checked(&stamp, channel)?;
-    }
-    let Some(latest) = latest? else { return Ok(None) };
+    // The next start checks again, so a failed check stays quiet here; `agent update` reports it.
+    let Ok(Some(latest)) = latest_version(RELEASES, channel == "pre-release") else { return Ok(None) };
     install_if_newer(latest, &|_| ())
 }
 
-/// `agent update`: checks now, whatever the channel and the last check, and reports an offline start as an error.
+/// `agent update`: checks now, whatever the channel, and reports an offline start as an error.
 pub fn install_now(channel: &str, report: &dyn Fn(Progress)) -> Result<Option<String>, String> {
     report(Progress::Checking);
-    let latest = latest_version(channel == "pre-release")?.ok_or("Cannot reach GitHub to check for updates.")?;
+    let latest = latest_version(RELEASES, channel == "pre-release")?.ok_or("Cannot reach GitHub to check for updates.")?;
     install_if_newer(latest, report)
 }
 
@@ -93,61 +85,45 @@ fn replace(staged: &Path, exe: &Path) -> std::io::Result<()> {
     })
 }
 
-/// The stamp holds the channel last checked, so switching channels checks at once.
-fn due(stamp: &Path, channel: &str) -> bool {
-    let Ok(checked) = std::fs::read_to_string(stamp) else { return true };
-    let age = std::fs::metadata(stamp).and_then(|meta| meta.modified()).ok().and_then(|modified| modified.elapsed().ok());
-    checked != channel || age.is_none_or(|age| age >= CHECK_EVERY)
-}
-
-/// A fresh install that never logged in has no `~/.agents` yet.
-fn mark_checked(stamp: &Path, channel: &str) -> Result<(), String> {
-    let dir = stamp.parent().expect("the stamp sits in ~/.agents");
-    std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    std::fs::write(stamp, channel).map_err(|e| format!("Cannot write {}: {e}", stamp.display()))
-}
-
-/// Offline start is normal, so a network failure means no update; an HTTP error such as a 403 rate limit is reported.
-fn latest_version(include_prereleases: bool) -> Result<Option<String>, String> {
-    latest_version_from(RELEASES_API, include_prereleases)
-}
-
-fn latest_version_from(api: &str, include_prereleases: bool) -> Result<Option<String>, String> {
+/// Reads GitHub's release pages, not its API, which allows 60 calls an hour per IP. None is a network failure; a
+/// channel without a newer release answers the running version.
+fn latest_version(releases: &str, include_prereleases: bool) -> Result<Option<String>, String> {
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
-    let mut request = http.get(api);
-    if let Some(token) = github_token() {
-        request = request.header("Authorization", format!("Bearer {token}"));
+    if !include_prereleases {
+        // Redirects to the page of the newest stable release, `<releases>/tag/v<version>`.
+        return match http.head(format!("{releases}/latest")).call() {
+            Ok(response) => Ok(Some(response.get_uri().path().rsplit_once("/tag/v").map_or(CURRENT, |(_, version)| version).to_owned())),
+            Err(error) => failed_check(error),
+        };
     }
-    let mut response = match request.call() {
-        Ok(response) => response,
-        Err(ureq::Error::StatusCode(status)) => return Err(format!("Cannot check for updates: GitHub answered {status}.")),
-        Err(_) => return Ok(None),
+    let feed = match http.get(format!("{releases}.atom")).call().and_then(|mut response| response.body_mut().read_to_string()) {
+        Ok(feed) => feed,
+        Err(error) => return failed_check(error),
     };
-    let Ok(body) = response.body_mut().read_to_string() else { return Ok(None) };
-    let Ok(releases) = serde_json::from_str::<Value>(&body) else { return Ok(None) };
-    // A channel without releases yet counts as up to date.
-    Ok(Some(newest(&releases, include_prereleases).unwrap_or(CURRENT).to_owned()))
+    // The feed also lists tags whose release is still building or failed to build.
+    for version in newer_versions(&feed) {
+        match http.head(format!("{releases}/download/v{version}/SHA256SUMS")).call() {
+            Ok(_) => return Ok(Some(version.to_owned())),
+            Err(ureq::Error::StatusCode(404)) => {}
+            Err(error) => return failed_check(error),
+        }
+    }
+    Ok(Some(CURRENT.to_owned()))
 }
 
-/// GitHub allows a token 5000 API calls an hour instead of 60 per IP. Same order as `gh`: GH_TOKEN, GITHUB_TOKEN, its login.
-fn github_token() -> Option<String> {
-    let from_env = ["GH_TOKEN", "GITHUB_TOKEN"].into_iter().find_map(|name| std::env::var(name).ok().filter(|token| !token.trim().is_empty()));
-    from_env.or_else(|| {
-        let output = process::output_within(process::command("gh").args(["auth", "token"]), Duration::from_secs(5)).ok()??;
-        let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-        (output.status.success() && !token.is_empty()).then_some(token)
-    })
+fn failed_check(error: ureq::Error) -> Result<Option<String>, String> {
+    match error {
+        ureq::Error::StatusCode(status) => Err(format!("Cannot check for updates: GitHub answered {status}.")),
+        _ => Ok(None),
+    }
 }
 
-/// A token with access to the repo also lists drafts, whose assets cannot be downloaded.
-fn newest(releases: &Value, include_prereleases: bool) -> Option<&str> {
-    releases
-        .as_array()?
-        .iter()
-        .filter(|release| release["draft"] != true)
-        .filter(|release| include_prereleases || release["prerelease"] == false)
-        .filter_map(|release| release["tag_name"].as_str()?.strip_prefix('v'))
-        .max_by_key(|version| precedence(version))
+/// The versions above the running one, newest first. An entry's id reads `tag:github.com,2008:Repository/<id>/v<version>`.
+fn newer_versions(feed: &str) -> Vec<&str> {
+    let ids = feed.split("<id>").skip(1).filter_map(|entry| entry.split_once("</id>"));
+    let mut versions: Vec<&str> = ids.filter_map(|(id, _)| id.rsplit_once("/v")).map(|(_, version)| version).filter(|version| is_newer(version, CURRENT)).collect();
+    versions.sort_by_key(|version| std::cmp::Reverse(precedence(version)));
+    versions
 }
 
 fn download(version: &str, path: &Path, report: &dyn Fn(Progress)) -> Result<(), String> {
@@ -158,7 +134,7 @@ fn download(version: &str, path: &Path, report: &dyn Fn(Progress)) -> Result<(),
     let mut file = std::fs::File::create(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::PermissionDenied => {
             let dir = path.parent().unwrap_or(path).display();
-            format!("No write access to {dir}, where agent is installed. Reinstall it to a folder you own, or set update_channel to off.")
+            format!("No write access to {dir}, where agent is installed. Reinstall it to a folder you own, or set auto_update to false.")
         }
         _ => format!("Cannot write {}: {e}", path.display()),
     })?;
@@ -244,91 +220,43 @@ fn precedence(version: &str) -> Option<(Vec<u64>, bool, Vec<Identifier>)> {
 mod tests {
     use super::*;
 
-    #[test]
-    #[cfg(unix)]
-    fn release_checks_pick_the_first_available_credential_and_never_select_a_draft() {
-        use std::fs;
+    /// Answers each request with the status and the Location or body its path has in `pages`, 404 for the rest.
+    fn serve(pages: &'static [(&str, u16, &str)]) -> String {
         use std::io::{BufRead, BufReader, Write};
-        use std::net::TcpListener;
-        use std::os::unix::fs::PermissionsExt;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let releases = format!("http://{}/releases", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let head: Vec<String> = BufReader::new(&stream).lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+                let path = head[0].split(' ').nth(1).unwrap();
+                let (_, status, text) = pages.iter().find(|page| page.0 == path).unwrap_or(&("", 404, ""));
+                let (location, body) = if *status == 302 { (format!("Location: {text}\r\n"), "") } else { (String::new(), *text) };
+                write!(stream, "HTTP/1.1 {status} Test\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        releases
+    }
 
-        // Each case runs in a separate process with an empty environment and only a fixture gh
-        // on PATH. The listener and its URL never leave that process.
-        if let Ok(expected) = std::env::var("AGENT_TEST_RELEASE_HEADER") {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let url = format!("http://{}/releases", listener.local_addr().unwrap());
-            let status = std::env::var("TEST_HTTP_STATUS").unwrap();
-            let code = status.clone();
-            let server = std::thread::spawn(move || {
-                let mut stream = listener.accept().unwrap().0;
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut headers = BufReader::new(&stream).lines().map(Result::unwrap).take_while(|line| !line.is_empty());
-                assert_eq!(headers.next().unwrap(), "GET /releases HTTP/1.1");
-                let auth = headers
-                    .filter_map(|line| {
-                        let (key, value) = line.split_once(':')?;
-                        key.eq_ignore_ascii_case("authorization").then(|| value.trim().to_owned())
-                    })
-                    .collect::<Vec<_>>();
-                let body = if code == "200" { r#"[{"tag_name":"v9.0.0","draft":true,"prerelease":false},{"tag_name":"v0.1.1","draft":false,"prerelease":false}]"# } else { "private server detail" };
-                write!(stream, "HTTP/1.1 {code} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-                auth
-            });
-            let checked = latest_version_from(&url, false);
-            if status == "200" {
-                assert_eq!(checked, Ok(Some("0.1.1".into())));
-            } else {
-                assert_eq!(checked, Err(format!("Cannot check for updates: GitHub answered {status}.")));
-            }
-            let headers = server.join().unwrap();
-            assert_eq!(headers, if expected.is_empty() { Vec::new() } else { vec![format!("Bearer {expected}")] });
-            return;
-        }
+    #[test]
+    fn the_latest_channel_follows_the_redirect_to_the_newest_stable_release() {
+        let releases = serve(&[("/releases/latest", 302, "/releases/tag/v9.0.0"), ("/releases/tag/v9.0.0", 200, "")]);
+        assert_eq!(latest_version(&releases, false), Ok(Some("9.0.0".into())));
+        let without_releases = serve(&[("/releases/latest", 302, "/releases"), ("/releases", 200, "")]);
+        assert_eq!(latest_version(&without_releases, false), Ok(Some(CURRENT.into())));
+        let limited = serve(&[("/releases/latest", 429, "")]);
+        assert_eq!(latest_version(&limited, false), Err("Cannot check for updates: GitHub answered 429.".into()));
+    }
 
-        let home = std::env::temp_dir().join(format!("agent-release-fixture-{}-{}", std::process::id(), process::now_ms()));
-        process::private_dir(&home).unwrap();
-        let settings = home.join(".agents/settings.json");
-        fs::create_dir(settings.parent().unwrap()).unwrap();
-        let old = r#"{"trusted_projects":["/already-trusted"],"other":"preserve"}"#;
-        fs::write(&settings, old).unwrap();
-        let helper = home.join("gh");
-        for (first, second, output, expected, status) in [
-            ("fixture-a", "fixture-b", Some("fixture-c"), "fixture-a", "200"),
-            ("  ", "fixture-b", Some("fixture-c"), "fixture-b", "200"),
-            ("", "  ", Some("  fixture-c  "), "fixture-c", "200"),
-            ("", "", Some(" "), "", "200"),
-            ("", "", Some("failed-helper-output"), "", "200"),
-            ("", "", None, "", "200"),
-            ("fixture-invalid", "", None, "fixture-invalid", "401"),
-            ("", "", None, "", "403"),
-        ] {
-            if let Some(output) = output {
-                let exit = u8::from(output == "failed-helper-output");
-                let script = format!("#!/bin/sh\n[ \"$*\" = \"auth token\" ] || exit 1\n: > invoked\nprintf '%s\\n' '{output}'\nexit {exit}\n");
-                fs::write(&helper, script).unwrap();
-                fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
-            } else if helper.exists() {
-                fs::remove_file(&helper).unwrap();
-            }
-            let mut probe = process::command(std::env::current_exe().unwrap());
-            probe
-                .current_dir(&home)
-                .args(["--exact", "update::tests::release_checks_pick_the_first_available_credential_and_never_select_a_draft"])
-                .env_clear()
-                .env("HOME", &home)
-                .env("PATH", &home)
-                .env("AGENT_TEST_RELEASE_HEADER", expected)
-                .env("TEST_HTTP_STATUS", status);
-            if output.is_some() || !first.is_empty() || !second.is_empty() {
-                probe.env("GH_TOKEN", first).env("GITHUB_TOKEN", second);
-            }
-            let result = process::output_within(&mut probe, Duration::from_secs(20)).unwrap().expect("timely check");
-            let printed = String::from_utf8_lossy(&result.stdout);
-            assert!(result.status.success() && printed.contains("1 passed"), "{result:?}");
-            assert_eq!(fs::remove_file(home.join("invoked")).is_ok(), output.is_some() && first.trim().is_empty() && second.trim().is_empty());
-            assert_eq!(fs::read_to_string(&settings).unwrap(), old);
-        }
-        fs::remove_dir_all(&home).unwrap();
+    #[test]
+    fn the_pre_release_channel_skips_tags_without_a_published_build() {
+        const FEED: &str = "<id>tag:github.com,2008:https://github.com/rokartur/agent/releases</id>
+            <id>tag:github.com,2008:Repository/1/v9.0.0</id><id>tag:github.com,2008:Repository/1/v9.1.0-beta.2</id>
+            <id>tag:github.com,2008:Repository/1/v9.1.0-beta.10</id><id>tag:github.com,2008:Repository/1/v9.1.0</id>";
+        let releases = serve(&[("/releases.atom", 200, FEED), ("/releases/download/v9.1.0-beta.10/SHA256SUMS", 200, ""), ("/releases/download/v9.0.0/SHA256SUMS", 200, "")]);
+        assert_eq!(latest_version(&releases, true), Ok(Some("9.1.0-beta.10".into())));
+        let unpublished = serve(&[("/releases.atom", 200, FEED)]);
+        assert_eq!(latest_version(&unpublished, true), Ok(Some(CURRENT.into())));
     }
 
     #[test]
@@ -380,31 +308,5 @@ mod tests {
         assert!(is_newer("0.3.1+7", "0.3.0+9") && !is_newer("0.3.0+9", "0.3.0"));
         assert!(is_newer("0.3.0", "0.3.0-rc.1"));
         assert!(!is_newer("0.3.0-rc.1", "0.3.0"));
-    }
-
-    #[test]
-    fn a_start_checks_at_most_once_a_day_per_channel() {
-        let home = std::env::temp_dir().join(format!("agent-update-check-{}", std::process::id()));
-        let stamp = home.join(".agents/update-check");
-        assert!(due(&stamp, "latest"));
-        mark_checked(&stamp, "latest").unwrap();
-        assert!(!due(&stamp, "latest"));
-        assert!(due(&stamp, "pre-release"));
-        let file = std::fs::File::options().write(true).open(&stamp).unwrap();
-        file.set_modified(std::time::SystemTime::now() - CHECK_EVERY).unwrap();
-        assert!(due(&stamp, "latest"));
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn channel_picks_the_newest_release_it_follows() {
-        let releases = serde_json::json!([
-            {"tag_name": "v0.4.0", "prerelease": false, "draft": true},
-            {"tag_name": "v0.3.0-beta.1", "prerelease": true},
-            {"tag_name": "v0.2.1", "prerelease": false},
-            {"tag_name": "v0.2.0", "prerelease": false},
-        ]);
-        assert_eq!(newest(&releases, false), Some("0.2.1"));
-        assert_eq!(newest(&releases, true), Some("0.3.0-beta.1"));
     }
 }

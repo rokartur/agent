@@ -35,6 +35,7 @@ mod server;
 mod session_panels;
 mod settings_info;
 mod settings_panels;
+mod sixel;
 mod skills;
 mod statusline;
 mod stream;
@@ -86,6 +87,7 @@ use crate::api::accounts::Policy;
 use crate::api::models::{self, Model};
 use crate::api::oauth::Tokens;
 use crate::api::{AccountStatus, AccountView, Client, Usage};
+use crate::image::DROPPED_PATH;
 use crate::settings::THINKING_LEVELS;
 use crate::settings::{self, CACHE_TTLS, CONFLICT_PRIORITIES, GROUP_TOOLS, MID_TURN, PROVIDER_SORTS, PRUNE_SESSIONS, SPEEDS, Settings, WORKING_ANIMATIONS, model_key};
 use crate::tools::bg::{Status as TerminalStatus, Terminal, Terminals};
@@ -113,8 +115,6 @@ use worker::*;
 const WORKING: &str = "Working";
 const THINKING: &str = "Thinking";
 const TRANSCRIBING: &str = "Transcribing";
-/// Key a dropped image's block carries its file path under until `take_images` shows and strips it.
-const DROPPED_PATH: &str = "dropped_path";
 const LOADING_MODELS: &str = "loading models";
 // Matched whole: an error hint that mentions Ctrl+C must not arm quitting.
 const EXIT_HINT: &str = "Press Ctrl+C again to exit";
@@ -147,6 +147,7 @@ const FOOTER_SEPARATOR: &str = " · ";
 const SYSTEM: Style = Style::rgb(0x58a6ff);
 const OK: Style = Style::rgb(0x3fdc6a);
 const ERROR: Style = Style::rgb(0xff5c57);
+const UPDATED: Style = Style::rgb(0x5fff5f).bold();
 const TOOL_NAME: Style = Style::rgb(0xffffff).bold();
 const TOOL_ARGS: Style = Style::rgb(0x6c6c6c);
 const NOTICE_TEXT: Style = Style::rgb(0xbbbbbb);
@@ -307,6 +308,11 @@ enum Msg {
         entry: Option<usize>,
         scope: RewindScope,
     },
+    /// The model's answer to /rename-title-ai in `session`.
+    TitleSuggested {
+        session: String,
+        title: Result<String, String>,
+    },
     Changes(Result<Option<Vec<FileChange>>, String>),
     Context {
         split: agent::context::PerPart,
@@ -400,6 +406,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
             ("/btw", "ask a side question without saving to the session"),
             ("Enter", "send; while working, steers the turn or queues it per Messages while working"),
             (if cfg!(target_os = "macos") { "Option+Enter" } else { "Alt+Enter" }, "while working, send the other way; otherwise a new line"),
+            ("Ctrl+Enter, Ctrl+X Ctrl+S", "while working, send the draft and everything waiting now"),
             ("Shift+Enter, Ctrl+J", "new line"),
             ("Tab", "complete a /command, /skill, @path, or accept ghost suggestion"),
             ("Up, Down", "prompt history and menu selection"),
@@ -520,12 +527,14 @@ enum Item {
     },
 }
 
-/// How loud a system line is: Info stays dim, Warn and Error take a mark and a color.
+/// How loud a system line is: Info stays dim, the others take a mark and a color.
 #[derive(Clone, Copy)]
 enum Tone {
     Info,
     /// Info only the expanded view (ctrl+o) shows.
     Detail,
+    /// A new release is installed and waits for a restart.
+    Updated,
     Warn,
     Error,
 }
@@ -802,7 +811,7 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, res
         let _ = wake.send(Msg::McpChanged);
     });
     spawn_worker(agent, app.settings.clone(), model_lists, resume, command_inbox, events.clone());
-    if crate::update::enabled() {
+    if crate::update::enabled() && app.settings.auto_update {
         spawn_update(app.home.clone(), app.settings.update_channel.clone(), events.clone());
     }
     spawn_on_start(app.settings.on_start.clone(), events.clone());
@@ -1304,7 +1313,7 @@ impl App {
         (minutes > 0 && !managed).then(|| Duration::from_secs(minutes.saturating_mul(60)))
     }
 
-    /// Changes, saves and applies settings; the agent thread picks them up before its next turn.
+    /// Changes, saves and applies settings; the agent thread picks them up before its next request.
     fn update_settings(&mut self, change: impl FnOnce(&mut Settings)) {
         let old = self.apply_settings(change);
         if let Err(error) = settings::save_change(&self.home, &old, &self.settings) {
@@ -1328,7 +1337,7 @@ impl App {
             self.push(Item::Error(error));
         }
         if self.working.is_some() && (self.settings.model != old.model || self.settings.thinking != old.thinking) {
-            self.system("settings", "Model and thinking changes apply from the next turn.");
+            self.system("settings", "Model and thinking changes apply from the next request to the model.");
         }
         if self.settings.permission_mode != old.permission_mode {
             self.window_sessions.clear_permissions();
@@ -1634,7 +1643,13 @@ fn peer_source(from: &str, cwd: &str) -> String {
 // shortcut: notices carry no severity, so the wording decides; give Event::Notice a tone if this misfires.
 fn notice_tone(text: &str) -> Tone {
     let text = text.to_lowercase();
-    if text.contains("error") || text.contains("fail") { Tone::Error } else { Tone::Info }
+    if text.contains("error") || text.contains("fail") {
+        Tone::Error
+    } else if text.contains("restart agent to use it") {
+        Tone::Updated
+    } else {
+        Tone::Info
+    }
 }
 
 /// What the second step of the rewind panel does to the conversation and the files from the chosen prompt on.

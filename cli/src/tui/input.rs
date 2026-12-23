@@ -243,8 +243,9 @@ impl App {
             return;
         }
         if std::mem::take(&mut self.ctrl_x) && self.panel.is_none() {
-            if ctrl && key.code == KeyCode::Char('e') {
-                self.open_external_editor();
+            let ctrl_x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            if let Some(action) = self.keymap.resolve_chord(ctrl_x, key) {
+                self.run_key_action(action, alt);
                 return;
             }
             if matches!(key.code, KeyCode::Char('o' | 'y')) && !self.auto_denials.is_empty() {
@@ -276,7 +277,11 @@ impl App {
                 match self.editor.vim_normal_key(key, self.layout.width) {
                     editor::VimAction::Handled => return,
                     editor::VimAction::Submit => {
-                        self.submit_editor(alt);
+                        if ctrl {
+                            self.send_now()
+                        } else {
+                            self.submit_editor(alt)
+                        }
                         self.editor.set_vim_mode(editor::VimMode::Insert);
                         return;
                     }
@@ -372,6 +377,7 @@ impl App {
                     self.editor.newline();
                 }
             }
+            KeyCode::Enter if ctrl && !self.keymap.is_overridden(keybindings::Action::ChatSendNow) => self.send_now(),
             KeyCode::Enter => {
                 if !self.keymap.is_overridden(keybindings::Action::ChatSubmit) {
                     self.submit_editor(alt);
@@ -497,10 +503,21 @@ impl App {
         }
     }
 
+    fn send_now(&mut self) {
+        let shell_draft = self.editor.text().starts_with('!');
+        let idle = self.working.is_none();
+        self.submit_editor(false);
+        // Like Claude Code, a shell command only joins the queue.
+        if !idle && !shell_draft && self.viewed.is_none() {
+            self.send_waiting_now();
+        }
+    }
+
     fn run_key_action(&mut self, action: keybindings::Action, alt: bool) {
         use keybindings::Action;
         match action {
             Action::ChatSubmit => self.submit_editor(alt),
+            Action::ChatSendNow => self.send_now(),
             Action::ChatNewline => self.editor.newline(),
             Action::ChatExternalEditor => self.open_external_editor(),
             Action::ChatStashDraft => self.toggle_stash_draft(),
@@ -755,7 +772,20 @@ impl App {
         self.images = stashed.images;
     }
 
+    /// Gives an image without a file on this computer one, which the preview opens and the agent can use.
+    fn with_file(&mut self, mut block: Value) -> Value {
+        if block[DROPPED_PATH].as_str().is_some_and(|path| Path::new(path).is_file()) {
+            return block;
+        }
+        match crate::image::save(&block) {
+            Ok(path) => block[DROPPED_PATH] = path.into(),
+            Err(error) => self.hint = Some((error, Instant::now())),
+        }
+        block
+    }
+
     pub(super) fn attach(&mut self, image: Result<Value, String>) {
+        let image = image.map(|block| self.with_file(block));
         match (image, self.panel.as_mut()) {
             (Ok(block), Some(Panel::Ask(ask))) => ask.attach(block),
             (Ok(block), _) => {
@@ -773,16 +803,12 @@ impl App {
         let mut kept = Vec::new();
         let mut names = Vec::new();
         let mut tags = Vec::new();
-        for (index, mut block) in std::mem::take(&mut self.images).into_iter().enumerate() {
+        for (index, block) in std::mem::take(&mut self.images).into_iter().enumerate() {
             let tag = format!("[Image #{}]", index + 1);
             // A null holds the place of an image whose tag was deleted.
             // A window sends precisely the attachments it kept, without the terminal editor's placeholder tags.
             if (self.prompted_by.is_some() || text.contains(&tag)) && !block.is_null() {
-                // The API rejects unknown keys, so the dropped file's path leaves the block here.
-                let dropped = match block.as_object_mut().unwrap().remove(DROPPED_PATH) {
-                    Some(Value::String(path)) => Some(path),
-                    _ => None,
-                };
+                let dropped = block[DROPPED_PATH].as_str().map(String::from);
                 names.push(dropped.as_deref().and_then(PromptDisplay::filename).unwrap_or_else(|| format!("Image {}", index + 1)));
                 let full_tag = match &dropped {
                     Some(path) => format!("{tag} {path}"),
@@ -825,7 +851,8 @@ impl App {
             }
         }
         self.editor.set(&text);
-        self.images = image_slots(&text, point.images);
+        let images = point.images.into_iter().map(|image| self.with_file(image)).collect();
+        self.images = image_slots(&text, images);
     }
 
     pub(super) fn stop_recording(&mut self) {

@@ -149,7 +149,7 @@ impl App {
                         self.system("keybindings", format!("Reloaded {path}."));
                     } else {
                         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
-                        self.system("editor", format!("Closed {path}; changes apply on the next turn."));
+                        self.system("editor", format!("Closed {path}; changes apply from the next request to the model."));
                     }
                 }
             }
@@ -352,6 +352,11 @@ impl App {
             Msg::VoiceDownloaded { name, result } => self.voice_download_done(name, result),
             Msg::RewindPoints(points) if points.is_empty() => self.hint = Some(("Nothing to rewind yet".into(), Instant::now())),
             Msg::RewindPoints(points) => self.replace_panel(Panel::Rewind { index: points.len() - 1, points, option: None }),
+            Msg::TitleSuggested { session, title } if session == self.session_id => match title {
+                Ok(title) => self.rename(&title),
+                Err(error) => self.push(Item::Error(error)),
+            },
+            Msg::TitleSuggested { .. } => {}
             Msg::Changes(Ok(None)) => self.system("changes", "File snapshots are off outside a git repo."),
             Msg::Changes(Ok(Some(files))) if files.is_empty() => self.system("changes", "No files changed in this session."),
             Msg::Changes(Ok(Some(files))) => self.replace_panel(Panel::Changes { files, index: 0 }),

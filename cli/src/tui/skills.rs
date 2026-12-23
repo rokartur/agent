@@ -59,7 +59,7 @@ impl App {
         self.refresh_controls(None);
     }
 
-    /// /reload-skills; the agent lists the reloaded skills from its next turn.
+    /// /reload-skills; the agent lists the reloaded skills from its next request.
     pub(super) fn reload_skills(&mut self) {
         self.load_skills_and_prompts();
         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
@@ -112,7 +112,7 @@ impl App {
         self.system("imports", format!("{root} {text}. Change it under external_imports in ~/.agents/settings.json."));
     }
 
-    /// /trust and /untrust; the agent rebuilds its system prompt once, before the next turn.
+    /// /trust and /untrust; the agent rebuilds its system prompt once, before the next request.
     pub(super) fn set_trust(&mut self, trusted: bool) {
         let root = crate::agent::prompt::trust_root(&self.cwd);
         if self.trust_for_run.as_ref() == Some(&root) {

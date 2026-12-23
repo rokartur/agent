@@ -39,6 +39,7 @@ pub(super) enum Setting {
     Notifications,
     ScrollLines,
     CopyOnSelect,
+    AutoUpdate,
     UpdateChannel,
     MenuRows,
     PruneSessions,
@@ -100,6 +101,7 @@ impl Setting {
             Setting::Notifications => "Notifications",
             Setting::ScrollLines => "Scroll lines",
             Setting::CopyOnSelect => "Copy on select",
+            Setting::AutoUpdate => "Auto-update",
             Setting::UpdateChannel => "Update channel",
             Setting::MenuRows => "Menu rows",
             Setting::PruneSessions => "Auto prune sessions",
@@ -189,6 +191,7 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
         ScrollLines,
         MenuRows,
         CopyOnSelect,
+        AutoUpdate,
         UpdateChannel,
         PruneSessions,
         UnloadIdle,
@@ -200,7 +203,9 @@ pub(super) const CONFIG_ROWS: &[Setting] = {
     ]
 };
 pub(super) const PROVIDER_LISTS: [&[&str]; 2] = [&models::PROVIDERS, &crate::tools::web::SEARCH_PROVIDERS];
-pub(super) const CONTEXT_WINDOWS: [Option<u64>; 5] = [None, Some(200_000), Some(272_000), Some(400_000), Some(1_000_000)];
+// The steps of Claude Code's window slider.
+pub(super) const CONTEXT_WINDOWS: [Option<u64>; 11] =
+    [None, Some(100_000), Some(200_000), Some(300_000), Some(400_000), Some(500_000), Some(600_000), Some(700_000), Some(800_000), Some(900_000), Some(1_000_000)];
 pub(super) const RESERVE_TOKENS: [u64; 5] = [16_384, 32_768, 65_536, 100_000, 150_000];
 pub(super) const KEEP_RECENT_TOKENS: [u64; 4] = [10_000, 20_000, 40_000, 80_000];
 // 0 = never switch accounts.
@@ -674,6 +679,7 @@ impl App {
             Setting::Notifications => on_off(s.notifications),
             Setting::ScrollLines => choice(s.scroll_lines),
             Setting::CopyOnSelect => on_off(s.copy_on_select),
+            Setting::AutoUpdate => on_off(s.auto_update),
             Setting::UpdateChannel => choice(&s.update_channel),
             Setting::MenuRows => choice(s.menu_rows),
             Setting::PruneSessions => choice(&s.prune_sessions),
@@ -1256,6 +1262,7 @@ fn step_setting(s: &mut Settings, row: Setting, forward: bool) {
         Notifications => s.notifications = !s.notifications,
         ScrollLines => s.scroll_lines = step(&SCROLL_LINES, &s.scroll_lines, forward),
         CopyOnSelect => s.copy_on_select = !s.copy_on_select,
+        AutoUpdate => s.auto_update = !s.auto_update,
         UpdateChannel => s.update_channel = step(&crate::update::CHANNELS, &s.update_channel.as_str(), forward).to_string(),
         MenuRows => s.menu_rows = step(&MENU_ROWS, &s.menu_rows, forward),
         PruneSessions => s.prune_sessions = step(&PRUNE_SESSIONS, &s.prune_sessions.as_str(), forward).to_string(),

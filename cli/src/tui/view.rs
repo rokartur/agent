@@ -106,7 +106,7 @@ impl App {
                     bottom.extend(rows);
                 }
             }
-            bottom.push(vec![span(format!("  {ALT}+Up to edit"), DIM)]);
+            bottom.push(vec![span(format!("  {ALT}+Up to edit · {} to send now", self.keymap.keys_label(keybindings::Action::ChatSendNow)), DIM)]);
         }
         if let Some(recording) = &self.recording {
             bottom.push(Vec::new());

@@ -1,4 +1,4 @@
-//! Inline image thumbnails in the fullscreen TUI transcript via the Kitty graphics protocol,
+//! Inline image thumbnails in the fullscreen TUI transcript via the Kitty graphics protocol (Windows Terminal: `sixel.rs`),
 //! with click-to-enlarge preview metadata, `AGENT_IMAGE_THUMBNAILS=0` opt-out, and clean text fallback.
 
 use std::collections::HashMap;
@@ -57,16 +57,14 @@ pub fn fit_cells(dimensions: Option<(u32, u32)>, max_cols: usize, max_rows: usiz
     (max_cols, (rows.round() as usize).max(1))
 }
 
+/// Whether to draw with Sixel: Windows Terminal, whose session variable also reaches WSL. Before 1.22 it ignores the sequence.
+pub fn supports_sixel(env: impl Fn(&str) -> Option<String>) -> bool {
+    env("WT_SESSION").is_some() && allows_graphics(env)
+}
+
 /// Whether the terminal supports inline Kitty graphics thumbnails and the user has not opted out.
 pub fn supports_kitty_graphics(env: impl Fn(&str) -> Option<String>, is_windows: bool) -> bool {
-    if env("AGENT_IMAGE_THUMBNAILS").is_some_and(|value| super::notify::is_off(&value)) {
-        return false;
-    }
-    if env("TERM").is_some_and(|t| t == "dumb") {
-        return false;
-    }
-    // Disable by default under tmux/screen unless explicit passthrough is opted in, so raw APC never leaks.
-    if env("TMUX").is_some() || env("STY").is_some() {
+    if !allows_graphics(&env) {
         return false;
     }
     if is_windows && env("WT_SESSION").is_none() && env("WEZTERM_EXECUTABLE").is_none() && env("TERM_PROGRAM").is_none() {
@@ -88,6 +86,20 @@ pub fn supports_kitty_graphics(env: impl Fn(&str) -> Option<String>, is_windows:
         }
     }
     false
+}
+
+fn allows_graphics(env: impl Fn(&str) -> Option<String>) -> bool {
+    if env("AGENT_IMAGE_THUMBNAILS").is_some_and(|value| super::notify::is_off(&value)) {
+        return false;
+    }
+    if env("TERM").is_some_and(|t| t == "dumb") {
+        return false;
+    }
+    // Disable by default under tmux/screen unless explicit passthrough is opted in, so raw APC never leaks.
+    if env("TMUX").is_some() || env("STY").is_some() {
+        return false;
+    }
+    true
 }
 
 /// Encodes a PNG base64 payload as a chunked Kitty graphics transmit+display APC sequence.
@@ -246,6 +258,11 @@ mod tests {
         assert!(!supports_kitty_graphics(env_from(&[("TERM_PROGRAM", "Apple_Terminal")]), false));
         assert!(!supports_kitty_graphics(env_from(&[("WT_SESSION", "abc")]), true));
         assert!(!supports_kitty_graphics(env_from(&[]), true));
+        assert!(supports_sixel(env_from(&[("WT_SESSION", "abc")])));
+        assert!(!supports_sixel(env_from(&[])));
+        for off in [("AGENT_IMAGE_THUMBNAILS", "0"), ("TMUX", "/tmp/tmux"), ("STY", "1.pts")] {
+            assert!(!supports_sixel(env_from(&[("WT_SESSION", "abc"), off])), "{off:?}");
+        }
     }
 
     #[test]

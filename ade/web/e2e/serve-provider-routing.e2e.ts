@@ -72,8 +72,8 @@ test("PKEY-12 and SET-23: sort, move, override and edit private Agent CLI prefer
   await expect(field).toBeFocused();
   await expect(selected).toContainText("xai-grok");
   await key("ArrowRight");
-  await expect(selected).toContainText("200k");
-  expect(read().context_windows["xai-grok"]).toBe(200000);
+  await expect(selected).toContainText("100k");
+  expect(read().context_windows["xai-grok"]).toBe(100000);
   await key("Tab");
   await field.fill("second");
   await expect(selected).toContainText("fixture/fixture/second");
@@ -82,9 +82,9 @@ test("PKEY-12 and SET-23: sort, move, override and edit private Agent CLI prefer
   expect(read().context_windows["fixture/fixture/second"]).toBe(1000000);
   await key("ArrowRight");
   await expect(selected).toContainText("Auto");
-  expect(read().context_windows).toEqual({ "xai-grok": 200000 });
+  expect(read().context_windows).toEqual({ "xai-grok": 100000 });
   await key("Shift+Tab");
-  await expect(selected).toContainText("200k");
+  await expect(selected).toContainText("100k");
   await key("ArrowLeft");
   await expect(selected).toContainText("Auto");
   expect(read().context_windows).toEqual({});

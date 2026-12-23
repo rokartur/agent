@@ -154,6 +154,7 @@ pub enum Event {
 /// Terminal prompts and process input have no window owner.
 pub type PendingInput = (String, Vec<Value>, Option<u64>);
 pub type Steering = Arc<Mutex<Vec<PendingInput>>>;
+pub type BetweenRequests = Box<dyn FnMut(&mut Agent) + Send>;
 
 /// Work that finished in the background; it reaches the model after the current tool batch or turn, or starts a turn when idle.
 pub struct FollowUp {
@@ -242,6 +243,8 @@ pub struct Agent {
     pub abort: Arc<AtomicBool>,
     /// Set by Ctrl+B in the TUI to detach a running foreground command or subagent to the background.
     pub background_request: Arc<AtomicBool>,
+    /// Runs before each model request of a turn, so the TUI's commands and settings do not wait for the turn to end.
+    pub between_requests: Option<BetweenRequests>,
     /// Messages typed while the agent works; delivered with the next tool results.
     pub steering: Steering,
     /// Blocks the running call returns after its text: AskUserQuestion's pasted images, or Video's frames and the speech between them.
@@ -629,6 +632,7 @@ impl Agent {
             message_thread: api::MessageThread::default(),
             abort: Arc::default(),
             background_request: Arc::default(),
+            between_requests: None,
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
             late_results: Vec::new(),
@@ -827,7 +831,7 @@ impl Agent {
         if !content.is_empty() && typed && self.follow_up.is_none() && self.interactive && self.prompt_display.is_none() {
             self.prompt_display = Some(PromptDisplay { text: text.into(), attachments: Vec::new() });
         }
-        content.append(&mut self.images);
+        content.extend(image_blocks(std::mem::take(&mut self.images)));
         // A turn that only hands the model late results has no text of its own.
         if !text.is_empty() {
             content.push(json!({"type": "text", "text": text}));
@@ -940,6 +944,10 @@ impl Agent {
         self.edited.clear();
         let mut fix_rounds = 0;
         loop {
+            if let Some(mut work) = self.between_requests.take() {
+                work(self);
+                self.between_requests = Some(work);
+            }
             if self.auto_compact && self.last_context_tokens > self.context_window.saturating_sub(self.reserve_tokens) {
                 emit(Event::Notice("Compacting context...".into()));
                 if let Some(summary) = self.compact(None)? {
@@ -1133,8 +1141,7 @@ impl Agent {
         let mut indices = Vec::new();
         for (text, images, _) in steering {
             emit(Event::Steered(text.clone()));
-            // A null holds the place of an image whose tag was deleted.
-            results.extend(images.into_iter().filter(|image| !image.is_null()));
+            results.extend(image_blocks(images));
             indices.push(results.len());
             results.push(json!({"type": "text", "text": text}));
         }
@@ -1158,6 +1165,8 @@ impl Agent {
             if block["type"] == "tool_result" {
                 reports.push(block["content"].as_str().unwrap_or_default().to_string());
                 self.late_results.push(block);
+            } else if is_image_path(&block) {
+                self.images.push(block);
             } else if let Some(text) = block["text"].as_str() {
                 texts.push(text.to_string());
             } else {
@@ -1248,7 +1257,6 @@ impl Agent {
         self.reload_instructions(settings);
         self.memory_mode = settings.memory_mode;
         self.tools = self.tool_schemas();
-        *self.permission_mode.lock().unwrap() = settings.permission_mode;
         self.rtk = if settings.rtk { Rtk::ON } else { Rtk::OFF };
         self.modes = modes::prompt(&self.home, &settings.ponytail, &settings.caveman, &settings.output_style);
     }
@@ -1264,7 +1272,8 @@ impl Agent {
         self.system = trace.build(&self.agent_dir, &self.cwd, settings);
     }
 
-    /// Applies `settings`, swapping a model no account lists for one an account lists, then for OpenRouter's public list.
+    /// Applies `settings` except the permission mode, whose owner writes it: a late write here could undo a newer, stricter one.
+    /// Swaps a model no account lists for one an account lists, then for OpenRouter's public list.
     /// Returns the notice for a swapped model.
     pub fn settle_model(&mut self, settings: &mut Settings) -> Result<Option<String>, String> {
         let Some((model, cheap_model)) = settled_models(settings, &self.client.catalog()) else {
@@ -1498,10 +1507,34 @@ fn keep_finished_text(message: &mut Value) {
     }
 }
 
+const IMAGE_PATH: &str = "[The image below is saved at ";
+
+/// The blocks the API takes for `images`: each one's file path goes into a text ahead of it.
+fn image_blocks(images: Vec<Value>) -> Vec<Value> {
+    let mut blocks = Vec::new();
+    for mut image in images {
+        // A null holds the place of an image whose tag was deleted.
+        let Some(fields) = image.as_object_mut() else { continue };
+        // A file name with a line break could pose as more of the prompt.
+        if let Some(Value::String(path)) = fields.remove(crate::image::DROPPED_PATH)
+            && !path.contains(char::is_control)
+        {
+            blocks.push(json!({"type": "text", "text": format!("{IMAGE_PATH}{path}]")}));
+        }
+        blocks.push(image);
+    }
+    blocks
+}
+
+/// The text `image_blocks` puts ahead of an image, for the model only.
+pub(crate) fn is_image_path(block: &Value) -> bool {
+    block["text"].as_str().is_some_and(|text| text.starts_with(IMAGE_PATH))
+}
+
 /// The source of a text the agent added to a user message itself (finished background work, `!cmd` output, a move),
 /// matched by the openings their producers write. shortcut: a new producer counts as a typed prompt until it is listed here.
 pub fn harness_source(text: &str) -> Option<&'static str> {
-    const OPENINGS: [(&str, &str); 14] = [
+    const OPENINGS: [(&str, &str); 15] = [
         ("Background WebSearch ", "web"),
         ("Background terminal ", "terminal"),
         ("[edit-hooks] ", "edit-hooks"),
@@ -1516,6 +1549,7 @@ pub fn harness_source(text: &str) -> Option<&'static str> {
         ("Session moved from ", "session"),
         ("The user set todo #", "todo"),
         ("The user deleted todo #", "todo"),
+        (IMAGE_PATH, "image"),
     ];
     OPENINGS.iter().find(|(opening, _)| text.starts_with(opening)).map(|(_, source)| *source)
 }

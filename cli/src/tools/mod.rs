@@ -877,7 +877,7 @@ pub(crate) fn spill_dir_of(pid: u32) -> PathBuf {
 }
 
 /// A new owner-only `{stem}-{n}.{extension}` in this run's spill dir.
-fn private_file(stem: &str, extension: &str) -> Result<(File, PathBuf), String> {
+pub(crate) fn private_file(stem: &str, extension: &str) -> Result<(File, PathBuf), String> {
     static CREATED: AtomicUsize = AtomicUsize::new(0);
     let dir = spill_dir();
     crate::process::private_dir(&dir)?;

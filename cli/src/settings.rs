@@ -143,6 +143,8 @@ pub struct Settings {
     pub menu_rows: usize,
     /// Copy a mouse selection on release; when off, Ctrl+C copies it.
     pub copy_on_select: bool,
+    /// Install a newer release from `update_channel` at every start.
+    pub auto_update: bool,
     /// One of `update::CHANNELS`.
     pub update_channel: String,
     /// One of `PRUNE_SESSIONS`: sessions untouched this long are deleted at start.
@@ -714,6 +716,7 @@ fn from_json(own: &Value) -> Settings {
         scroll_lines: own["scroll_lines"].as_u64().unwrap_or(3).max(1) as usize,
         menu_rows: own["menu_rows"].as_u64().unwrap_or(6).max(1) as usize,
         copy_on_select: own["copy_on_select"].as_bool().unwrap_or(true),
+        auto_update: own["auto_update"].as_bool().unwrap_or(true),
         update_channel: level(&own["update_channel"], &crate::update::CHANNELS, "latest"),
         prune_sessions: own["prune_sessions"].as_str().unwrap_or("never").to_string(),
         unload_idle_sessions_after_minutes: own["unload_idle_sessions_after_minutes"].as_u64().unwrap_or(30),
@@ -900,6 +903,7 @@ fn to_json(settings: &Settings) -> Value {
         "scroll_lines": settings.scroll_lines,
         "menu_rows": settings.menu_rows,
         "copy_on_select": settings.copy_on_select,
+        "auto_update": settings.auto_update,
         "update_channel": settings.update_channel,
         "prune_sessions": settings.prune_sessions,
         "unload_idle_sessions_after_minutes": settings.unload_idle_sessions_after_minutes,

@@ -83,7 +83,7 @@ impl Agent {
     pub fn rename_session(&mut self, name: Option<String>) -> Result<String, String> {
         let title = match name {
             Some(title) => title,
-            None => self.rename_title()?,
+            None => self.suggest_title()?()?,
         };
         if let Some(naming) = &self.pending_title {
             let mut publish = naming.publish.lock().unwrap();
@@ -98,8 +98,8 @@ impl Agent {
         Ok(title)
     }
 
-    /// /rename-title-ai: names the session again from its first prompt.
-    fn rename_title(&self) -> Result<String, String> {
+    /// /rename-title-ai: the call that asks the model for a name from the first prompt, to run on any thread.
+    pub fn suggest_title(&self) -> Result<impl FnOnce() -> Result<String, String> + Send + 'static, String> {
         let first = self.history.messages.iter().enumerate().find_map(|(i, m)| {
             if m["role"] != "user" || self.history.steering.contains_key(&i) {
                 return None;
@@ -107,7 +107,8 @@ impl Agent {
             self.history.prompt_displays.get(&i).map(PromptDisplay::label).or_else(|| m["content"][0]["text"].as_str())
         });
         let Some(text) = first else { return Err("Nothing to name yet.".into()) };
-        name_session(&self.client, &self.cwd, &self.naming_request(text))
+        let (client, cwd, request) = (self.client.clone(), self.cwd.clone(), self.naming_request(text));
+        Ok(move || name_session(&client, &cwd, &request))
     }
 
     fn naming_request(&self, text: &str) -> Value {
@@ -703,7 +704,7 @@ impl Session {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|block| block["type"] == "text")
+                .find(|block| block["type"] == "text" && !is_image_path(block))
                 .and_then(|block| block["text"].as_str())
                 .and_then(|t| t.lines().find(|l| !l.trim().is_empty()))
                 .map(|l| l.trim().chars().take(120).collect::<String>());

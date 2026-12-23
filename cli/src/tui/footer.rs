@@ -248,7 +248,7 @@ pub(super) fn shortcuts_rows(width: usize) -> Vec<Line> {
     const YANK: &str = if cfg!(target_os = "macos") { "ctrl+y/opt+y" } else { "ctrl+y/alt+y" };
     const WORKTREE: &str = if cfg!(target_os = "macos") { "cmd+shift+b" } else { "super+shift+b" };
 
-    const ITEMS: [(&str, &str); 39] = [
+    const ITEMS: [(&str, &str); 40] = [
         // Column 1: Prompt, commands & input
         ("!", "for shell mode"),
         ("/", "for commands & skills"),
@@ -257,6 +257,7 @@ pub(super) fn shortcuts_rows(width: usize) -> Vec<Line> {
         ("enter", "send / steer / queue"),
         ("shift+enter", "new line (ctrl+j)"),
         (OPT_ENTER, "alt send / new line"),
+        ("ctrl+enter", "send queued now"),
         ("tab", "complete / accept ghost"),
         ("↑/↓", "history & menu (ctrl+p/n)"),
         ("?", "toggle shortcuts"),

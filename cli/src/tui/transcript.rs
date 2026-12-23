@@ -56,6 +56,7 @@ pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinki
         Item::System { source, text, tone } => {
             let (icon, style) = match tone {
                 Tone::Info | Tone::Detail => ("ℹ", SYSTEM),
+                Tone::Updated => ("✓", UPDATED),
                 Tone::Warn => ("!", WARN),
                 Tone::Error => ("✗", ERROR),
             };
@@ -158,7 +159,7 @@ pub(super) fn image_row(tag: &str, cwd: &Path) -> Line {
 pub(super) fn system_lines(icon: &str, source: &str, text: &str, style: Style, width: usize) -> Vec<Line> {
     let hang = vec![span("  ", PLAIN)];
     let mut lines = Vec::new();
-    let first_line = if style == ERROR { ERROR } else { NOTICE_TEXT };
+    let first_line = if style == ERROR || style == UPDATED { style } else { NOTICE_TEXT };
     for (index, line) in text.lines().enumerate() {
         let spans = if index == 0 {
             vec![span(icon, style), span(" ", PLAIN), span(format!("{source}:"), style), span(" ", PLAIN), span(line, first_line)]

@@ -636,7 +636,8 @@ fn url_at(text: &str, column: usize) -> Option<&str> {
 
 /// Keeps the last frame and rewrites only the rows that changed.
 pub struct Screen {
-    previous: Vec<String>,
+    /// None: a row to rewrite even when it did not change.
+    previous: Vec<Option<String>>,
 }
 
 impl Screen {
@@ -648,8 +649,18 @@ impl Screen {
         self.previous.clear();
     }
 
-    pub fn draw(&mut self, out: &mut impl Write, rows: Vec<Line>, cursor: Option<(u16, u16)>, palette: Palette) -> std::io::Result<()> {
-        let rows: Vec<String> = rows.iter().map(|row| to_ansi(row, palette)).collect();
+    pub fn forget_rows(&mut self, rows: &[usize]) {
+        for &row in rows {
+            if let Some(previous) = self.previous.get_mut(row) {
+                *previous = None;
+            }
+        }
+    }
+
+    /// Returns the rows it rewrote.
+    pub fn draw(&mut self, out: &mut impl Write, rows: Vec<Line>, cursor: Option<(u16, u16)>, palette: Palette) -> std::io::Result<Vec<usize>> {
+        let rows: Vec<Option<String>> = rows.iter().map(|row| Some(to_ansi(row, palette))).collect();
+        let mut rewritten = Vec::new();
         let mut buffer = String::from("\x1b[?2026h\x1b[?25l");
         // Full redraw (first frame, resize, Ctrl+L): rows below the frame may hold stale or reflowed text.
         if self.previous.is_empty() || rows.len() < self.previous.len() {
@@ -659,6 +670,8 @@ impl Screen {
             if self.previous.get(y) == Some(row) {
                 continue;
             }
+            rewritten.push(y);
+            let row = row.as_deref().unwrap_or_default();
             // Erase before writing: EL after a full-width row hits the pending-wrap cell and erases the last glyph.
             buffer.push_str(&format!("\x1b[{};1H\x1b[2K{row}", y + 1));
         }
@@ -669,7 +682,7 @@ impl Screen {
         out.write_all(buffer.as_bytes())?;
         out.flush()?;
         self.previous = rows;
-        Ok(())
+        Ok(rewritten)
     }
 }
 

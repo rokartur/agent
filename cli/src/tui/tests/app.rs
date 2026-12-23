@@ -57,6 +57,49 @@ fn export_and_import_expand_a_leading_tilde_to_home() {
 }
 
 #[test]
+fn only_commands_that_change_the_conversation_wait_for_the_turn() {
+    let home = std::env::temp_dir().join(format!("agent-tui-mid-turn-commands-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    app.working = Some(Instant::now());
+
+    for command in ["/context", "/changes", "/rename-title-ai"] {
+        app.submit(command.into(), false);
+    }
+    assert!(matches!(sent.try_iter().collect::<Vec<_>>()[..], [Command::Context, Command::Changes, Command::RenameTitle]));
+    app.submit("/plan".into(), false);
+    assert_eq!(*app.plan.lock().unwrap(), Plan::Drafting);
+    app.submit("/plan exit".into(), false);
+    assert_eq!(*app.plan.lock().unwrap(), Plan::Off);
+    app.submit("/mcp".into(), false);
+    assert!(matches!(app.panel.take(), Some(Panel::Mcp { .. })));
+    assert!(app.queued_commands.is_empty());
+
+    for command in ["/plan a refactor", "/clear", "/compact", "/clone"] {
+        app.submit(command.into(), false);
+    }
+    *app.plan.lock().unwrap() = Plan::Ready("Do it.".into());
+    app.submit("/plan".into(), false);
+    assert_eq!(app.queued_commands.len(), 5);
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn a_suggested_title_names_only_the_session_it_was_asked_for() {
+    let home = std::env::temp_dir().join(format!("agent-tui-suggested-title-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    app.handle(Msg::TitleSuggested { session: "another".into(), title: Ok("Wrong".into()) });
+    assert!(sent.try_recv().is_err());
+    app.handle(Msg::TitleSuggested { session: app.session_id.clone(), title: Ok("Right".into()) });
+    assert!(matches!(sent.try_recv(), Ok(Command::Rename(title)) if title == "Right"));
+}
+
+#[test]
 fn claude_and_codex_command_names_reach_the_same_commands() {
     let home = std::env::temp_dir().join(format!("agent-tui-aliases-{}", std::process::id()));
     let mut app = test_app(&home);
@@ -748,7 +791,7 @@ fn alt_up_keeps_the_draft_and_a_gap_in_the_images_does_not_panic() {
     app.submit("see [Image #2]".into(), false);
     let steering = std::mem::take(&mut *app.steering.lock().unwrap());
     assert_eq!(steering.len(), 1);
-    assert_eq!(steering[0].1, [Value::Null, json!({"type": "image", "source": image["source"]})]);
+    assert_eq!(steering[0].1, [Value::Null, image.clone()]);
 
     app.images = vec![Value::Null, image.clone()];
     assert_eq!(app.take_images("[Image #1] typed by hand, [Image #2]").0.len(), 1);
@@ -819,6 +862,7 @@ fn error_notices_get_the_error_tone() {
     assert!(matches!(notice_tone(r#"API stream error: {"type":"overloaded_error"}. Retrying in 2s."#), Tone::Error));
     assert!(matches!(notice_tone("headroom sync failed: x"), Tone::Error));
     assert!(matches!(notice_tone("Compacting context..."), Tone::Info));
+    assert!(matches!(notice_tone("Updated to v9.0.0. Restart agent to use it."), Tone::Updated));
 }
 
 #[test]
@@ -1123,6 +1167,75 @@ fn esc_with_queued_messages_aborts_but_keeps_the_prompt() {
 
     assert!(app.abort.load(Ordering::Relaxed));
     assert!(!app.retract, "the prompt the steering builds on would go back to the editor");
+}
+
+#[test]
+fn send_now_delivers_everything_waiting() {
+    let home = std::env::temp_dir().join(format!("agent-tui-send-now-{}", std::process::id()));
+    let ctrl_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+    let app_with = |queued: &[&str], tool: Option<&str>| {
+        let mut app = test_app(&home);
+        std::fs::remove_dir_all(&home).ok();
+        app.settings.mid_turn = "queued".into();
+        app.working = Some(Instant::now());
+        app.queued_commands.extend(queued.iter().map(|text| (text.to_string(), vec![json!({"type": "image", DROPPED_PATH: "/a.png"})], None)));
+        if let Some(name) = tool {
+            app.agent_event(Event::ToolStart { id: "1".into(), name: name.into(), input: json!({}) });
+        }
+        app
+    };
+    let steered = |app: &App| app.steering.lock().unwrap().iter().map(|(text, _, _)| text.clone()).collect::<Vec<_>>();
+    let state = |app: &App| (app.abort.load(Ordering::Relaxed), app.background_request.load(Ordering::Relaxed));
+
+    let mut app = app_with(&["one", "two"], None);
+    app.editor.set("draft");
+    app.key(ctrl_enter);
+    assert_eq!(steered(&app), ["one", "two", "draft"]);
+    assert_eq!(app.steering.lock().unwrap()[0].1, [json!({"type": "image", DROPPED_PATH: "/a.png"})], "an image stays with its text");
+    assert!(app.queued_commands.is_empty() && app.editor.is_empty() && !app.retract);
+    assert_eq!(state(&app), (true, false));
+
+    for tool in ["Bash", "Agent"] {
+        let mut app = app_with(&["one"], Some(tool));
+        app.key(ctrl_enter);
+        assert_eq!((steered(&app), state(&app)), (vec!["one".into()], (false, true)), "{tool} keeps running in the background");
+    }
+
+    let mut app = app_with(&["one"], Some("WebFetch"));
+    app.key(ctrl_enter);
+    assert_eq!(state(&app), (true, false));
+
+    let mut app = app_with(&["one", "!ls", "two"], Some("Bash"));
+    app.key(ctrl_enter);
+    assert_eq!((steered(&app), app.queued_commands.len(), state(&app)), (vec!["one".into()], 2, (true, false)), "a command needs the turn to end");
+
+    let mut app = app_with(&["one"], None);
+    app.editor.set("!ls");
+    app.key(ctrl_enter);
+    assert_eq!((app.queued_commands.len(), state(&app)), (2, (false, false)), "a shell draft only joins the queue");
+
+    let mut app = app_with(&[], None);
+    app.key(ctrl_enter);
+    assert_eq!(state(&app), (false, false), "nothing waits");
+}
+
+#[test]
+fn ctrl_x_ctrl_s_sends_now_even_after_an_auto_mode_denial() {
+    let home = std::env::temp_dir().join(format!("agent-tui-send-now-chord-{}", std::process::id()));
+    let ctrl = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
+    for denied in [false, true] {
+        let mut app = test_app(&home);
+        std::fs::remove_dir_all(&home).ok();
+        app.working = Some(Instant::now());
+        app.ctrl_x = denied;
+        app.editor.set("draft");
+        if !denied {
+            app.key(ctrl('x'));
+        }
+        app.key(ctrl('s'));
+        assert_eq!(app.steering.lock().unwrap().len(), 1);
+        assert!(app.abort.load(Ordering::Relaxed) && app.stashed_draft.is_none());
+    }
 }
 
 #[test]
@@ -1837,6 +1950,9 @@ fn clipboard_requests_follow_the_typing_terminal_and_number_only_successful_imag
         app.handle(Msg::Image { id: 2, paste: None, image });
     }
     assert_eq!(app.editor.text(), "[Image #1] [Image #2] ");
+    let paths: Vec<PathBuf> = app.images.iter().map(|image| image[DROPPED_PATH].as_str().unwrap().into()).collect();
+    assert_ne!(paths[0], paths[1]);
+    assert!(paths.iter().all(|path| std::fs::read(path).unwrap() == crate::image::tests::PIXEL), "{paths:?}");
     app.input(1, Input::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER)));
     assert!(requests(&first).is_empty());
     app.copy_selection("zażółć");
