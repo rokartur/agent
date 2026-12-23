@@ -238,9 +238,9 @@ A thread the app starts keeps the level as its limit. You cannot raise its permi
 
 Access ends 30 days after the app signs in, even if the app is in use. To end it sooner, or to choose another level, revoke the app under **Authorized clients** and connect it again. A revoked app is refused from its next call.
 
-If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn pauses what waits. Choose **Send now** to go on, or remove the message.
+If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn or turning client access off pauses what waits. Choose **Send now** to go on, or remove the message.
 
-An app that repeats a launch with the same `clientRequestId` gets the thread it already started. With **Full access** an app can also add, rename, remove and clone projects and change the defaults for new threads. Removing a project takes it off the list and leaves its folder and threads in place.
+An app that repeats a launch or a message with the same `clientRequestId` gets the thread it already started, and the message is not sent twice, even after Agent restarts. An app can force stop a turn only if the agent runs for that thread alone. In a thread of Agent CLI it can only ask the turn to stop. With **Full access** an app can also add, rename, remove and clone projects and change the defaults for new threads. Removing a project takes it off the list and leaves its folder and threads in place.
 
 ## Work with threads from a terminal
 
@@ -260,6 +260,8 @@ git diff | "$ade" thread start ~/work/shop - --title "Review" --worktree main --
 ```
 
 Name a project by its ID or by a path inside its folder. `-` reads the message from standard input. `--worktree` takes the branch the new worktree starts from.
+
+The commands also work on a thread you have not opened since Agent started. `thread configure` without flags shows the thread's agent and options, and starts the agent if it needs to ask it.
 
 `thread send` answers the question a thread waits on. Otherwise it starts a turn, or waits for the one that runs. You can change a thread's model during a turn, but its provider only once the turn ends.
 
