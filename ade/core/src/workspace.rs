@@ -247,6 +247,14 @@ pub fn git_path(printed: &str) -> PathBuf {
     PathBuf::from(if cfg!(windows) { printed.replace('/', "\\") } else { printed.to_string() })
 }
 
+/// Windows spells a real path `\\?\C:\…`, which git does not take; a project's is `C:\…`.
+pub fn plain_path(real: PathBuf) -> PathBuf {
+    match real.to_str().and_then(|text| text.strip_prefix(r"\\?\")).filter(|rest| rest.as_bytes().get(1) == Some(&b':')) {
+        Some(plain) => PathBuf::from(plain),
+        None => real,
+    }
+}
+
 /// Runs `command` with `input` on stdin, in a session of its own so it has no terminal to prompt on, and kills its
 /// whole process group after `limit`.
 pub fn run(mut command: Command, input: Option<&[u8]>, limit: Duration) -> Result<Output, String> {
@@ -491,7 +499,7 @@ pub(crate) fn worktrees_directory(setting: &str) -> Option<PathBuf> {
         return None;
     }
     match path.canonicalize() {
-        Ok(real) if real.parent().is_some() && real.is_dir() => Some(real),
+        Ok(real) if real.parent().is_some() && real.is_dir() => Some(plain_path(real)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() => Some(path),
         _ => None,
     }
