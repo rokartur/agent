@@ -1,6 +1,6 @@
 // The review being written for a pull request: its line comments and its text. They outlive the page they were typed
 // on (another tab, another session, a restart) and leave only once the host took them: what a failed send held stays,
-// as does what was typed while a send was on its way. A private session's drafts are kept in memory only.
+// as does what was typed while a send was on its way. A private session's drafts are its own and stay in memory.
 import type { DiffComment } from "@rokartur/ui/diff-review";
 import { useSyncExternalStore } from "react";
 
@@ -24,7 +24,6 @@ const isComment = (value: unknown): value is DiffComment => {
 
 export function createReviewDrafts(storage: () => Storage | null) {
   let drafts: Map<string, ReviewDraft> | undefined;
-  const memoryOnly = new Set<string>();
   const listeners = new Set<() => void>();
 
   function all() {
@@ -45,15 +44,12 @@ export function createReviewDrafts(storage: () => Storage | null) {
 
   return {
     get: (key: string): ReviewDraft => all().get(key) ?? EMPTY,
-    set(key: string, change: Partial<ReviewDraft>, persist = true) {
+    set(key: string, change: Partial<ReviewDraft>) {
       const next = { ...(all().get(key) ?? EMPTY), ...change };
       if (next.comments.length > 0 || next.text) all().set(key, next);
       else all().delete(key);
-      if (persist) memoryOnly.delete(key);
-      else memoryOnly.add(key);
       try {
-        const kept = Object.fromEntries([...all()].filter(([each]) => !memoryOnly.has(each)));
-        storage()?.setItem(REVIEW_DRAFTS_STORAGE_KEY, JSON.stringify(kept));
+        storage()?.setItem(REVIEW_DRAFTS_STORAGE_KEY, JSON.stringify(Object.fromEntries(all())));
       } catch {
         // As above: the drafts then last as long as the window.
       }
@@ -79,10 +75,15 @@ export function withoutSent(now: ReviewDraft, sent: ReviewDraft, posted = Infini
   };
 }
 
-const drafts = createReviewDrafts(() => (typeof window === "undefined" ? null : window.localStorage));
+const shared = createReviewDrafts(() => (typeof window === "undefined" ? null : window.localStorage));
+const secret = createReviewDrafts(() => null);
 
-/** The draft of `key`, a pull request's page, and how to change it. */
-export function useReviewDraft(key: string, persist: boolean) {
+/**
+ * The draft of `page`, a pull request's address, and how to change it. Ordinary sessions share one for each pull
+ * request. A private session, named in `privateTo`, neither shows its draft to another session nor changes theirs.
+ */
+export function useReviewDraft(page: string, privateTo?: string) {
+  const [drafts, key] = privateTo === undefined ? [shared, page] : [secret, `${privateTo} ${page}`];
   const draft = useSyncExternalStore(
     drafts.subscribe,
     () => drafts.get(key),
@@ -90,7 +91,7 @@ export function useReviewDraft(key: string, persist: boolean) {
   );
   return {
     draft,
-    change: (change: Partial<ReviewDraft>) => drafts.set(key, change, persist),
-    sent: (what: ReviewDraft, posted?: number) => drafts.set(key, withoutSent(drafts.get(key), what, posted), persist),
+    change: (change: Partial<ReviewDraft>) => drafts.set(key, change),
+    sent: (what: ReviewDraft, posted?: number) => drafts.set(key, withoutSent(drafts.get(key), what, posted)),
   };
 }

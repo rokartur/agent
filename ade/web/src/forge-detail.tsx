@@ -142,8 +142,12 @@ export function Detail({
   const [loaded, setShown] = useState<ForgeItem>();
   const shown = useMemo(() => (loaded && !writes ? { ...loaded, can: [] } : loaded), [loaded, writes]);
   const owner = client.getQueryData<SessionInfo[]>(["sessions"])?.find((row) => row.id === session);
-  const kept = owner !== undefined && !owner.private;
-  const review = useReviewDraft((shown?.item as GhItem | undefined)?.url || `${session}#${number}`, kept);
+  // One the app does not know yet counts as private. The flag comes with the agent's start, the command before it.
+  const ordinary = owner !== undefined && !owner.private && !owner.command.includes("--no-session");
+  const review = useReviewDraft(
+    (shown?.item as GhItem | undefined)?.url || `${session}#${number}`,
+    ordinary ? undefined : session,
+  );
   const [tour, setTour] = useState<{ head: string; stops: Stop[] }>();
   const guide = tour?.stops ?? [];
   const [stop, setStop] = useState(0);

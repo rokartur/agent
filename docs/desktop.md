@@ -44,7 +44,7 @@ The tools are limited to the current session and project. They are unavailable i
 
 Open the command palette, choose **Show pull requests** and open a pull request. **Summary** has its fields, checks and the **Merge** menu, **Timeline** the conversation and the review, and **Code** the diff. The **More** menu holds the remaining actions. Agent asks before it merges, closes, deletes a branch, reverts or approves a fork's workflows.
 
-To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from **Timeline**. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. Drafts of a private session are not kept on disk.
+To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from **Timeline**. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. A private session's drafts are not kept on disk, and no other session shows them.
 
 If someone pushes while you read, choose **Load new commits** before you merge or send a review.
 

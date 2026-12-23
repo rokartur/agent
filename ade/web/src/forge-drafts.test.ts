@@ -1,6 +1,8 @@
 import type { DiffComment } from "@rokartur/ui/diff-review";
-import { describe, expect, test } from "vitest";
-import { createReviewDrafts, REVIEW_DRAFTS_STORAGE_KEY, withoutSent } from "./forge-drafts";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { describe, expect, test, vi } from "vitest";
+import { createReviewDrafts, REVIEW_DRAFTS_STORAGE_KEY, useReviewDraft, withoutSent } from "./forge-drafts";
 
 const comment = (id: string, text = "Fix this"): DiffComment => ({
   id,
@@ -30,14 +32,6 @@ describe("review drafts", () => {
     expect(after.get("pull/7")).toEqual({ comments: [comment("a")], text: "Almost" });
     expect(after.get("pull/8").text).toBe("Other");
     expect(after.get("pull/9")).toEqual({ comments: [], text: "" });
-  });
-
-  test("a private session's draft never reaches storage", () => {
-    const storage = memory();
-    const drafts = createReviewDrafts(() => storage);
-    drafts.set("pull/7", { text: "Secret" }, false);
-    expect(drafts.get("pull/7").text).toBe("Secret");
-    expect(storage.read()).not.toContain("Secret");
   });
 
   test("storage that is damaged or full loses nothing that is typed now", () => {
@@ -71,5 +65,30 @@ describe("review drafts", () => {
     expect(withoutSent(draft, draft, 2)).toEqual({ comments: [comment("empty", " "), comment("c")], text: "Done" });
     expect(withoutSent(draft, draft, 3)).toEqual({ comments: [comment("empty", " ")], text: "Done" });
     expect(withoutSent(draft, draft, 4)).toEqual({ comments: [comment("empty", " ")], text: "" });
+  });
+
+  test("a private session's draft and an ordinary one of the same pull request never meet, and only one is stored", () => {
+    const storage = memory();
+    vi.stubGlobal("window", { localStorage: storage });
+    const of = (privateTo?: string) => {
+      let found: ReturnType<typeof useReviewDraft> | undefined;
+      const Page = () => ((found = useReviewDraft("pull/7", privateTo)), null);
+      renderToString(createElement(Page));
+      return found!;
+    };
+    try {
+      of("p").change({ text: "Secret" });
+      expect(of().draft.text).toBe("");
+      expect(of("another").draft.text).toBe("");
+      of().change({ text: "Ordinary" });
+      of("p").change({ text: "Secret, too" });
+      expect([of().draft.text, of("p").draft.text]).toEqual(["Ordinary", "Secret, too"]);
+      expect(storage.read()).toContain("Ordinary");
+      expect(storage.read()).not.toContain("Secret");
+      of("p").sent(of("p").draft);
+      expect([of().draft.text, of("p").draft.text]).toEqual(["Ordinary", ""]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
