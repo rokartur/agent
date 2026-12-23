@@ -281,8 +281,9 @@ test("DYN-02: terminal shell escapes wait for the active turn and only a single 
     await submit(page, "Review the orchard.");
     await expect(replies(page).last()).toContainText("Orchard review in progress.");
     terminal.prompt("!");
-    terminal.prompt("!echo pears>> picked.txt && " + print + " included.txt");
-    terminal.prompt("!!echo apples>> picked.txt && " + print + " excluded.txt");
+    // cmd would put the space before && in the file, so the parentheses end the echo.
+    terminal.prompt("!(echo pears)>> picked.txt && " + print + " included.txt");
+    terminal.prompt("!!(echo apples)>> picked.txt && " + print + " excluded.txt");
     await expect.poll(terminal.screen).toContain("excluded.txt");
     expect(readFileSync(path, "utf8")).toBe("");
   } finally {
