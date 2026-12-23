@@ -19,7 +19,8 @@ const RESULT_STDERR_TAIL: (u64, usize) = (4 * 1024, 20);
 // shortcut: the viewer rewraps the whole tail each time the log grows; past 1 MiB it points to the full log file.
 const VIEW_TAIL: (u64, usize) = (1024 * 1024, 20_000);
 const FORCE_KILL_AFTER: Duration = Duration::from_secs(2);
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long TaskStop waits for what it stopped to exit.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The background terminals of one agent; shared with the UI for /tasks and the widget.
 #[derive(Default)]
@@ -298,6 +299,11 @@ fn watch(watched: &Terminal, child: Option<std::process::Child>, follow_ups: &Mu
     }
 }
 
+/// Why TaskStop answers for something that still runs.
+pub fn still_running(abort: &AtomicBool) -> String {
+    if abort.load(Ordering::Relaxed) { "before the user interrupted the wait".into() } else { format!("within {}s", STOP_TIMEOUT.as_secs()) }
+}
+
 /// TaskStop: SIGTERM to each group, SIGKILL after `FORCE_KILL_AFTER`, then the final states.
 pub fn kill(terminals: &[Arc<Terminal>], follow_ups: &Arc<Mutex<Vec<FollowUp>>>, abort: &AtomicBool) -> String {
     let was_running: Vec<bool> = terminals.iter().map(|t| t.stop()).collect();
@@ -311,7 +317,7 @@ pub fn kill(terminals: &[Arc<Terminal>], follow_ups: &Arc<Mutex<Vec<FollowUp>>>,
         let (status, exit) = terminal.exit();
         let (id, title) = (&terminal.id, &terminal.title);
         lines.push(match status {
-            Status::Running => format!("{id} \"{title}\" did not stop within {}s.", STOP_TIMEOUT.as_secs()),
+            Status::Running => format!("{id} \"{title}\" did not stop {}.", still_running(abort)),
             _ if !was_running => format!("{id} \"{title}\" was already {} ({exit}).", status.as_str()),
             Status::Killed => format!("Killed {id} \"{title}\" ({exit})."),
             _ => format!("{id} \"{title}\" exited on its own before the kill landed ({exit})."),
@@ -641,6 +647,22 @@ mod tests {
         assert!(!alive(&child), "sleep {child} survived TaskStop");
     }
 
+    #[test]
+    #[cfg(unix)]
+    fn kill_ends_a_shell_that_ignores_sigterm_after_two_seconds() {
+        let follow_ups = Arc::default();
+        let mut terminals = Terminals::default();
+        let command = "trap '' TERM; echo ready; while :; do sleep 0.1; done";
+        terminals.start(&json!({"command": command, "description": "stubborn"}), &std::env::temp_dir(), None, &follow_ups).unwrap();
+        let terminal = terminals.find("bt-1").unwrap();
+        wait_until(|| terminal.log_size() > 0);
+        let started = Instant::now();
+        assert_eq!(kill(std::slice::from_ref(&terminal), &follow_ups, &AtomicBool::new(true)), "bt-1 \"stubborn\" did not stop before the user interrupted the wait.");
+        assert!(started.elapsed() < FORCE_KILL_AFTER, "{:?}", started.elapsed());
+        assert_eq!(kill(&[terminal], &follow_ups, &AtomicBool::new(false)), "Killed bt-1 \"stubborn\" (SIGKILL).");
+        assert!((FORCE_KILL_AFTER..STOP_TIMEOUT).contains(&started.elapsed()), "{:?}", started.elapsed());
+    }
+
     fn wait_until(done: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !done() && Instant::now() < deadline {
@@ -650,6 +672,6 @@ mod tests {
 
     #[cfg(unix)]
     fn alive(pid: &str) -> bool {
-        crate::process::command("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+        crate::process::alive(pid.parse().unwrap())
     }
 }

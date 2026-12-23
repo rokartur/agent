@@ -584,5 +584,6 @@
   "{name} is in Settings → Environments → Linked environments.": "{name} steht unter Einstellungen → Umgebungen → Verknüpfte Umgebungen.",
   "This link's pairing code does not read. Make a new link on that computer.": "Der Kopplungscode dieses Links ist nicht lesbar. Erstelle auf dem anderen Computer einen neuen Link.",
   "Copy pairing link": "Kopplungslink kopieren",
-  "Open it on the other computer: its Agent links to this one.": "Öffne ihn auf dem anderen Computer: Agent dort verknüpft sich mit diesem."
+  "Open it on the other computer: its Agent links to this one.": "Öffne ihn auf dem anderen Computer: Agent dort verknüpft sich mit diesem.",
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Die Sprache, auf die Whisper hört. Die automatische Erkennung dauert etwa 0,2 s länger und kann Aufnahmen von ein bis zwei Sekunden falsch zuordnen."
 }

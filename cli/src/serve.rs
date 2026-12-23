@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -424,6 +425,20 @@ pub fn stop(home: &Path, pid: u32) -> Result<(), String> {
     crate::process::signal_process(pid, crate::process::SIGTERM).map_err(|e| e.to_string())
 }
 
+/// `stop`, then waits for the process to exit; false when it is still running after `STOP_TIMEOUT` or once Esc sets
+/// `abort`.
+pub fn stop_and_wait(home: &Path, pid: u32, abort: &AtomicBool) -> Result<bool, String> {
+    stop(home, pid)?;
+    let deadline = Instant::now() + crate::tools::bg::STOP_TIMEOUT;
+    while crate::process::alive(pid) {
+        if Instant::now() >= deadline || abort.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(true)
+}
+
 /// Shows the session until it ends or this terminal detaches, then prints what the server said goodbye with. /env
 /// leaves it for a new session in another environment, which this terminal then shows. A remote session whose
 /// connection drops stays on screen while this terminal reconnects to it.
@@ -742,6 +757,25 @@ mod tests {
         std::fs::write(spills.join("out.txt"), "tool output").unwrap();
         sweep(&home);
         assert_eq!([socket.exists(), log.exists(), shown.exists(), live_socket.exists(), old_log.exists(), spills.exists()], [false, true, false, true, false, false]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn esc_ends_the_wait_for_a_session_that_does_not_exit() {
+        let home = std::env::temp_dir().join(format!("agent-serve-stop-{}", std::process::id()));
+        std::fs::create_dir_all(dir(&home)).unwrap();
+        let ready = home.join("ready");
+        let mut server = crate::process::command("sh").args(["-c", "trap '' TERM; : > \"$0\"; while :; do sleep 0.1; done"]).arg(&ready).spawn().unwrap();
+        while !ready.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _listener = local_socket::bind(&socket(&home, server.id())).unwrap();
+        let started = Instant::now();
+        assert_eq!(stop_and_wait(&home, server.id(), &AtomicBool::new(true)), Ok(false));
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        crate::process::signal_group(server.id(), crate::process::SIGKILL);
+        server.wait().unwrap();
         std::fs::remove_dir_all(&home).unwrap();
     }
 

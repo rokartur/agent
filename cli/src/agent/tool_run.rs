@@ -229,7 +229,7 @@ impl Agent {
 
     /// Why the turn's state keeps a call from running: the user stopped the turn, or plan mode blocks the call.
     pub(super) fn stopped(&self, name: &str, input: &Value) -> Option<String> {
-        if self.abort.load(Ordering::Relaxed) {
+        if self.abort.load(Ordering::Relaxed) || crate::process::exiting() {
             return Some(ABORTED.into());
         }
         if *self.plan.lock().unwrap() == Plan::Off { None } else { plan::blocked(name, input) }

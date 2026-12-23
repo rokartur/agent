@@ -152,6 +152,9 @@ impl Snapshots {
     /// Whether `take` stores `path`: inside the work tree and not ignored.
     pub fn stores(&self, path: &Path) -> Result<bool, String> {
         let Ok(relative) = path.strip_prefix(&self.work_tree) else { return Ok(false) };
+        // Asked before the first `take`, which would make the store.
+        init_store(&self.git_dir)?;
+        self.copy_exclude()?;
         Ok(!self.ignored(&relative.to_string_lossy())?)
     }
 
@@ -345,6 +348,17 @@ pub(super) mod tests {
         let listing = crate::process::command("git").arg("--git-dir").arg(&git_dir).args(["ls-tree", "--name-only", &tree]).output().unwrap();
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(String::from_utf8(listing.stdout).unwrap(), "a.txt\n");
+    }
+
+    #[test]
+    fn a_project_without_a_store_yet_already_knows_what_it_leaves_out() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-first");
+        std::fs::write(work.join(".git/info/exclude"), ".env\n").unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let stored = [".env", "a.txt"].map(|name| snapshots.stores(&snapshots.work_tree.join(name)));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(stored, [Ok(false), Ok(true)]);
     }
 
     #[test]

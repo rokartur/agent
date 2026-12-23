@@ -584,5 +584,6 @@
   "{name} is in Settings → Environments → Linked environments.": "{name} 位于 设置 → 环境 → 关联环境。",
   "This link's pairing code does not read. Make a new link on that computer.": "无法读取此链接的配对码。请在那台计算机上创建新链接。",
   "Copy pairing link": "复制配对链接",
-  "Open it on the other computer: its Agent links to this one.": "在另一台计算机上打开它：那里的 Agent 会关联到这台计算机。"
+  "Open it on the other computer: its Agent links to this one.": "在另一台计算机上打开它：那里的 Agent 会关联到这台计算机。",
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Whisper 聆听的语言。自动检测大约多用 0.2 秒，并且可能误判一两秒长的录音。"
 }

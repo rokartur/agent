@@ -308,6 +308,16 @@ mod tests {
         }
     }
 
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_zombie_is_not_alive() {
+        let mut child = command("true").spawn().unwrap();
+        wait_unreaped(child.id()).unwrap();
+        assert!(!alive(child.id()), "nobody has reaped it, and it runs no more");
+        child.wait().unwrap();
+        assert!(alive(std::process::id()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn blood_shims_precede_existing_tools_once() {

@@ -124,6 +124,14 @@ describe("catalogs", () => {
     expect((await loadCatalog("pl"))["Show text as it arrives"]).toBe("Pokazuj tekst na bieżąco");
   });
 
+  test("every catalog says what automatic detection of the spoken language costs", async () => {
+    const cost =
+      "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.";
+    expect(sources()).toContain(cost);
+    for (const locale of SUPPORTED_LOCALES.filter((code) => code !== "en"))
+      expect((await loadCatalog(locale))[cost], locale).toMatch(/0[.,]2/);
+  });
+
   test("English needs no catalog", async () => {
     expect(translated(await loadCatalog("en"))).toEqual([]);
   });

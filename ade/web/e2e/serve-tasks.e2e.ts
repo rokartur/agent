@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Page } from "@playwright/test";
 import { capture, chat, dialog, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
 import { seedPrefs, sidebarOf, unfold } from "./sidebar-helpers";
@@ -561,4 +563,130 @@ test("TOOL-17 a one-time cron wakes an idle process at the next local minute", a
     await expect(replies(page).last()).toContainText("Finished the one-time reminder.", { timeout: 500 });
   }).toPass({ timeout: 15000 });
   expect(model.received("No scheduled tasks.")).toBe(true);
+});
+
+/** A shell command whose child process appends to `file` until something ends it. */
+function heartbeat(file: string) {
+  const quote = (path: string) => path.replaceAll("\\", "/").replaceAll("'", "'\\''");
+  return `'${quote(process.execPath)}' -e 'setInterval(()=>require("fs").appendFileSync("${quote(file)}","x"),100)'; echo ended`;
+}
+
+async function silent(file: string) {
+  const before = statSync(file).size;
+  await delay(1000);
+  return statSync(file).size === before;
+}
+
+/** Allows every call the turn asks for until its last reply shows. */
+async function allowUntil(page: Page, answer: string) {
+  const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(async () => {
+    if (await allow.isVisible()) await allow.click();
+    await expect(replies(page).last()).toContainText(answer, { timeout: 500 });
+  }).toPass({ timeout: 30000 });
+}
+
+test("TOOL-16 TaskStop ends a shell, an agent, a workflow and a session and shows each final state", async ({
+  shared,
+}) => {
+  test.setTimeout(90000);
+  const settings = join(shared.home, ".agents", "settings.json");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), expand_tools: true }));
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, env: shared.env, encoding: "utf8" }).trim();
+  git(shared.cwd, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "Seed");
+  const { page, server } = await openSource(shared, { trustProject: true });
+  const { model } = shared;
+  const beat = join(shared.home, "beat");
+  const plums = "Count the plums in the shed.";
+  const quinces = "Count the quinces by the gate.";
+  let release!: () => void;
+  const wait = new Promise<void>((ready) => (release = ready));
+  model.scriptChild(childPrompt, { text: "Working.", wait }, { text: "Eleven pears after the restart." });
+  model.scriptChild(plums, { text: "Working.", wait });
+  model.scriptChild(quinces, { text: "Working.", wait });
+  const script = `export const meta = { name: 'shed-count', description: 'Count plums.' }\nreturn await agent('${plums}', {label: 'Plums'})`;
+  const calls: [string, string, object][] = [
+    ["shell", "Bash", { command: heartbeat(beat), description: "Heartbeat", run_in_background: true }],
+    ["agent", "Agent", { description: "Pears", prompt: childPrompt, run_in_background: true }],
+    ["flow", "Workflow", { script }],
+    ["session", "StartSession", { title: "Gate", prompt: quinces, worktree: "gate" }],
+  ];
+  try {
+    model.replies.push(...calls.map(([id, name, input]) => ({ tool: { id, name, input } })), { text: "All four run." });
+    await submit(page, "Start all four counts.");
+    await allowUntil(page, "All four run.");
+    const asked = (prompt: string) =>
+      model.requests.some((request) => JSON.stringify(request.messages[0]?.content).includes(prompt));
+    for (const prompt of [childPrompt, plums, quinces]) await expect.poll(() => asked(prompt)).toBe(true);
+    await expect.poll(() => existsSync(beat)).toBe(true);
+    const child = await shared.attach(server.pid);
+    const checkout = join(shared.cwd, ".agents", "worktrees", "gate");
+
+    const stop = (id: string) => ({ tool: { id: "stop-" + id, name: "TaskStop", input: { task_id: id } } });
+    model.replies.push(stop("bt-1"), stop("sa-1"), stop("wf-1"), stop(child.session), { text: "Stopped all four." });
+    await submit(page, "Stop them all.");
+    await allowUntil(page, "Stopped all four.");
+    for (const state of [
+      'Killed bt-1 "Heartbeat"',
+      "Stopped sa-1 Pears stopped: 0 tool calls",
+      "Stopped wf-1 (shed-count) and its agents: stopped · 0/1 agents",
+      `Stopped session ${child.session}. It stays saved, with its worktree and branch`,
+    ]) {
+      expect(model.received(JSON.stringify(state).slice(1, -1))).toBe(true);
+      await expect(chat(page)).toContainText(state);
+    }
+    await capture(page, "task-stop");
+    expect(await silent(beat)).toBe(true);
+    expect(git(checkout, "branch", "--show-current")).toBe("worktree-gate");
+    expect(readFileSync(join(shared.home, ".agents", "sessions", child.session + ".jsonl"), "utf8")).toContain(quinces);
+    await submit(page, "/tasks ");
+    const panel = dialog(page, "/tasks");
+    await expect(panel.getByRole("group", { name: "Agent sa-1", exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: /^Stop / })).toHaveCount(0);
+    // Windows ends a process without its own cleanup; the list above then drops the socket it left.
+    const sockets = () => readdirSync(join(shared.home, ".agents", "serve")).filter((name) => name.endsWith(".sock"));
+    await expect.poll(sockets).toEqual([server.pid + ".sock"]);
+    await panel.getByRole("button", { name: "Done" }).click();
+
+    model.replies.push(
+      { tool: { id: "resume", name: "SendMessage", input: { to: "sa-1", message: "Continue the count." } } },
+      { text: "Asked it to continue." },
+      { text: "The restarted count arrived." },
+    );
+    await submit(page, "Continue the pears.");
+    await allowUntil(page, "The restarted count arrived.");
+    expect(model.received("Eleven pears after the restart.")).toBe(true);
+    const resumed = model.requests.findLast((request) =>
+      JSON.stringify(request.messages[0]?.content).includes(childPrompt),
+    );
+    expect(JSON.stringify(resumed?.messages)).toContain("Continue the count.");
+  } finally {
+    release();
+  }
+});
+
+test("TOOL-16 the stop button in /tasks ends a shell together with its child process", async ({ shared }) => {
+  const { page } = await openSource(shared, { trustProject: true });
+  const beat = join(shared.home, "beat");
+  shared.model.replies.push(
+    {
+      tool: {
+        id: "shell",
+        name: "Bash",
+        input: { command: heartbeat(beat), description: "Heartbeat", run_in_background: true },
+      },
+    },
+    { text: "The shell runs." },
+    { text: "The shell ended." },
+  );
+  await submit(page, "Start the heartbeat.");
+  await allowUntil(page, "The shell runs.");
+  await expect.poll(() => existsSync(beat)).toBe(true);
+  await submit(page, "/tasks ");
+  const panel = dialog(page, "/tasks");
+  await panel.getByRole("button", { name: "Stop bt-1", exact: true }).click();
+  await expect(panel).toContainText("bt-1 · killed · Heartbeat");
+  await expect(panel.getByRole("button", { name: "Stop bt-1", exact: true })).toHaveCount(0);
+  expect(await silent(beat)).toBe(true);
 });

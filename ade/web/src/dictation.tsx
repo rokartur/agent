@@ -35,6 +35,7 @@ import {
 import { awayEngine, cloudEngine, transcriptWords } from "./voice-filler";
 import { correctSpeech, dictionary, speechHints, SpeechProject } from "./speech-dictionary";
 import { DEFAULT_OPENROUTER_MODEL, loadPrefs, useMediaPrefs } from "./media-prefs";
+import { isMac } from "./browser-keys";
 import { platformContext } from "./keys-context";
 import { browserAudio, browserRecorderAvailable } from "./browser-audio";
 import {
@@ -354,33 +355,40 @@ export function VoicePill({
   );
 }
 
+/** Opens the microphone's page of System Settings; undefined where there is none to open. */
+export const openMicrophoneSettings = () =>
+  isMac() ? () => void mediaOpenPrivacy("microphone").catch(() => {}) : undefined;
+
 /** Why voice input did not work, with the next step where there is one. */
 export function VoiceNote({
   error,
+  explain = false,
   onRetry,
   onSettings,
   onDismiss,
 }: {
   error: VoiceError;
+  /** Show the sentence too, not only to a screen reader and on hover. */
+  explain?: boolean;
   onRetry?: () => void;
   onSettings?: () => void;
   onDismiss: () => void;
 }) {
   const link = "rounded px-1 font-medium text-foreground underline-offset-2 hover:underline";
-  const named = NAMED.includes(error.code);
+  const full = explain || NAMED.includes(error.code);
   return (
     <div
       role="alert"
       title={error.message}
       className={cn(
         "flex min-w-0 items-center gap-1.5 bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary",
-        named ? "rounded-lg" : "rounded-full",
+        full ? "rounded-lg" : "rounded-full",
       )}
     >
       <IconAlertTriangle className="size-3.5 shrink-0" />
-      <span className={named ? "min-w-0 break-words" : "truncate"}>
+      <span className={full ? "min-w-0 break-words" : "truncate"}>
         <span className="font-medium text-foreground">{error.label}</span>
-        {error.message !== error.label && <span className={named ? undefined : "sr-only"}>. {error.message}</span>}
+        {error.message !== error.label && <span className={full ? undefined : "sr-only"}>. {error.message}</span>}
       </span>
       {onRetry && RETRIABLE.includes(error.code) && (
         <button type="button" className={link} onClick={onRetry}>
@@ -722,8 +730,10 @@ export function DictationControls({
       {shown && state.error && (
         <VoiceNote
           error={state.error}
+          // Without a page of settings to open, the sentence is all that says what to do.
+          explain={state.error.code === "microphone-blocked" && !isMac()}
           onRetry={toggle}
-          onSettings={() => void mediaOpenPrivacy("microphone").catch(() => {})}
+          onSettings={openMicrophoneSettings()}
           onDismiss={voice.dismiss}
         />
       )}

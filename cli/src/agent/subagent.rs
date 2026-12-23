@@ -82,6 +82,11 @@ impl Run {
         (self.launch.private && !self.launch.script && !self.is_running()).then(|| format!("{} used --no-session and cannot be resumed. Start a new task instead.", self.id))
     }
 
+    /// Whether SendMessage can continue it once it ended: it kept a session, and a script reads no messages.
+    pub fn can_resume(&self) -> bool {
+        !self.launch.script && !self.launch.private && self.workflow.is_none() && self.state.lock().unwrap().session.is_some()
+    }
+
     pub fn status(&self) -> &'static str {
         let state = self.state.lock().unwrap();
         match &state.result {

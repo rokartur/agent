@@ -717,12 +717,14 @@ async fn capture_for_window(
         {
             if let Some(fake) = &tools.fake {
                 let _ = std::fs::write(fake.join("flash"), id.to_string());
-            } else {
-                #[cfg(target_os = "macos")]
-                let _ = tauri::Manager::run_on_main_thread(&app, move || ade_core::snap::flash(id));
-                #[cfg(not(target_os = "macos"))]
-                let _ = app;
             }
+            // A fake's windows are made up, unless its folder says that the id is one of a window on screen.
+            #[cfg(target_os = "macos")]
+            if tools.fake.as_ref().is_none_or(|fake| fake.join("show-flash").is_file()) {
+                let _ = tauri::Manager::run_on_main_thread(&app, move || ade_core::snap::flash(id));
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
         }
         Ok(files)
     })
