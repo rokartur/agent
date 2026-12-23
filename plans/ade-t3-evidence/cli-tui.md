@@ -1,9 +1,9 @@
 # Dowód: /help i /hotkeys w prawdziwym TUI na testowym HOME
 
-- Data: 2026-12-23 12:20 UTC
-- Program: `cli/target/debug/agent` (sha256 `0796e2cbbbbcacb3…`)
-- Rewizja: `39fc016e1c9a2711040ff86c1e7102dc32d030db`
-- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-01p6_0u8/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-23 16:58 UTC
+- Program: `cli/target/debug/agent` (sha256 `44afb46f48e05bce…`)
+- Rewizja: `b0c2d69a1d7c9caa2ea2642433320adc6a36be10`
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-pzqi2m08/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Terminal: tmux 200×150, `TERM=xterm-256color`, macOS (etykiety skrótów w wariancie macOS)
 - Kroki: start `agent` → `/help` → `/clear` → `/hotkeys` → `/quit`
 - Procesy z tym HOME po `/quit`: 0
@@ -11,7 +11,7 @@
 ## Ekran startowy
 
 ```text
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.160                                                                                                                                       ╭────────────────────────────────╮
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.161                                                                                                                                       ╭────────────────────────────────╮
  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/mn/xzb/T/par/work │
  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/mn/xzb/T/par/work                                                                                                                       │ loading models                 │
                                                                                                                                                                     │ ● high                         │
@@ -184,10 +184,10 @@
 .agents/modes
 .agents/modes/ponytail.md
 .agents/peers
-.agents/peers/14736.json
-.agents/peers/14736.sock
+.agents/peers/28247.json
+.agents/peers/28247.sock
 .agents/serve
 .agents/sessions
-.agents/sessions/3ab3df1d.jsonl
-.agents/sessions/73daab0d.jsonl
+.agents/sessions/9bc6b21c.jsonl
+.agents/sessions/df09ecb4.jsonl
 ```
