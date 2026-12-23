@@ -52,11 +52,13 @@ The API is a subset of T3 Code's. A file that uses a name or an option outside i
 | `within(pool, options, effect)` | `limit` |
 | `wait(name, options)` | `returns`, `channel` |
 | `stop(reason)`, `title(text)`, `subject(…)`, `tags(…)`, `store` | |
-| Triggers | `daily(time, { weekdays })`, `webhook(name)`, `issues.opened` and `pullRequests.opened` (`project`, `query`; `labels` for issues) |
+| Triggers | `every(interval)` such as `"10 minutes"`, `daily(time, { weekdays })`, `webhook(name)`, `issues.opened` and `pullRequests.opened` (`project`, `query`; `labels` for issues) |
+| Schemas for `payload` | `Tick` for `every` and `daily`, `WebhookRequest`, `Issue`, `PullRequest` |
 
 `Effect` has `fn`, `gen`, `succeed`, `fail`, `sync`, `all`, `map` and `flatMap`. `Option` has `none`, `some`, `isNone` and `isSome`. `Schema` has `Unknown`, `String`, `Boolean`, `Number`, `Int`, `Void`, `Literal`, `Literals`, `optional`, `Array` and `Struct`. Write a duration as a number of milliseconds, as text such as `"5 minutes"`, or with `Duration.minutes(5)`.
 
 - **Retry.** A step that fails runs again up to `times` more. Without a `schedule` it runs again at once. `Schedule.spaced(gap)` waits the same time before each try, and `Schedule.exponential(gap, factor)` waits longer each time. The waits survive a restart. When the tries are used up, the run fails and Agent tries the whole run again after 5, 20 and 80 minutes. A result that does not match `returns` is not tried again.
+- **Limits.** `within("deploy", { limit: 1 }, …)` is a lock over the whole section: the run keeps its place while it waits for an answer, between steps and before a retry. `concurrency` limits the runs of one workflow the same way. A run that waits for a place reads **Queued**. A paused run gives its places up and waits for them again when you resume it.
 - **Timeout.** When nobody answers a question before its `timeout`, `ask` returns `Option.none()` and the run goes on, also if Agent was closed at that moment. Without a `timeout` the question stays open.
 - **Not supported.** `sleep`, `skip`, `invoke`, `signal`, `start`, `runs`, `step.try`, `agent.try`, a `timeout` for `wait` or `agent`, a model or a workspace for `agent`, `onEnd` and `resumeAfter`. A step name that starts with `@pool:` is reserved and refused.
 
@@ -135,6 +137,8 @@ ade=/Applications/Agent.app/Contents/MacOS/ade-tauri
 "$ade" theme show
 "$ade" theme clear            # set none; the windows keep the one they show
 ```
+
+On Windows the program is `ade-tauri.exe`. The command prompt comes back before the answer is printed; `start /wait ade-tauri.exe theme show` waits for it.
 
 Published themes are files in `~/.agents/app/themes/`, and Agent picks up a change there at once. An id has lowercase letters, digits and hyphens. `system`, `light`, `dark` and the built-in names are reserved. The folder holds up to 32 themes and 2 MiB, 512 KiB each. For a background, put a WebP, PNG or JPEG image of up to 16 MB beside the file under the same id, such as `sea.png`, and place it with the theme's `css`: `.chat-body { background: var(--theme-background-image) center / cover no-repeat; }`. CSS stays off until you turn on **Allow custom CSS** for the window.
 
@@ -269,7 +273,7 @@ An administrator can lock settings and limit what Agent does on a computer. Agen
 - **A file only an administrator can write.** `/Library/Application Support/Agent/policy.json` on macOS, `/etc/agent/policy.json` on Linux and `C:\ProgramData\Agent\policy.json` on Windows.
 - **Your management tool.** On macOS an MDM profile for the domain `com.rokartur.agent`, on Windows the registry value `Policy` in `HKLM\SOFTWARE\Policies\Rokartur\Agent`, which Group Policy sets. Both hold the same JSON as text.
 
-Agent does not start when both a file and a management tool give it a policy, or when the policy cannot be read, is not valid JSON, names a key twice or has a key Agent does not know. The reason goes to Agent's log and to the terminal it was started from.
+Agent does not start when both a file and a management tool give it a policy, or when the policy cannot be read, is not valid JSON, names a key twice or has a key Agent does not know. The reason goes to Agent's log, `~/.agents/app/ade.log`, and on macOS and Linux to the terminal it was started from.
 
 ```json
 {
@@ -296,5 +300,6 @@ A setting with `"locked": true` cannot be changed. Settings shows **Managed by O
 | `webhookTasks`, `previewTunnel`, `worktreeLayoutCommands`, `linkedEnvironments`, `telemetry` | `false` turns the feature off, whatever the user or a project sets. |
 | `providers.allowedDrivers` | The provider IDs people may use, such as `["codex", "claudeAgent"]`. |
 | `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
+| `browserCookieImport` | `false` forbids importing cookies from another browser. |
 
 The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.
