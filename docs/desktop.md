@@ -160,9 +160,11 @@ When an agent opens a page in the active conversation, the preview floats over i
 
 ## Let agents use the browser
 
-An agent can open pages in the browser you see, read them, click, type and record the tab. Its tabs join the right panel of the conversation, start without sound and use your default browser profile, including your logins. An agent reaches only the tabs its own session opened.
+An agent can open pages in the browser you see, read them, click, type and record the tab. Its tabs are in the right panel while you are in its conversation, start without sound and use your default browser profile, including your logins. An agent cannot reach the tabs of another conversation.
 
-The bar under the address shows who has the tab. Choose **Take control** to stop the agent there: it can still look at the page but not change it. Choose **Release control** to hand the tab back. When a page of an agent asks a question, it appears under that bar. Only whoever has the tab can answer it. **Take control** does not block your own clicks before you use it, so take the tab first if the agent is still working in it.
+The agent can also read a tab you opened yourself, if you last opened a page there beside its conversation. That includes a page where you are signed in. The bar described below appears in your tab once the agent looks at it. The tab stays yours: the agent can only look until you choose **Release control**, and it cannot close the tab.
+
+The bar under the address shows who has the tab. Choose **Take control** to stop the agent there, also while it waits for something on the page. It can still look at the page but not change it. A script it already started in the page may still finish. Choose **Release control** to hand the tab back. When a page of an agent asks a question, it appears under that bar. Only whoever has the tab can answer it. **Take control** does not block your own clicks before you use it, so take the tab first if the agent is still working in it.
 
 To keep agents out of the browser, turn off **Settings → Browser → Agent browser access**. A project can have its own choice: pick the project at the top of the page. The change applies when an agent's session next starts, so one that is running keeps the browser until then. With access off, Agent also stops turning on Claude in Chrome by itself. A `--chrome` launch argument you added for Claude still turns it on. Private chats, sessions on another computer and bots do not get this browser.
 
