@@ -951,7 +951,7 @@ fn steering_and_queue_are_explicit_and_never_start_a_turn() {
         app.commands = commands;
         app.start(Command::Handoff(None));
         send(app, json!({"control":{"method":"queue","id":2,"text":"wrong session"}}));
-        assert!(receive(&lines).last().unwrap()["control"]["error"].is_string());
+        assert_eq!(receive(&lines).last().unwrap()["control"]["error"], "A command is running, not a turn. Send the message when it ends.");
         app.handle(Msg::FreshPrompt("new session".into()));
         let _ = receive(&lines);
         for (method, text) in [("steer", "first"), ("queue", "next")] {
@@ -966,7 +966,7 @@ fn steering_and_queue_are_explicit_and_never_start_a_turn() {
         }
         app.working = None;
         send(app, json!({"control":{"method":"queue","id":5,"text":"after"}}));
-        assert!(receive(&lines)[0]["control"]["error"].is_string());
+        assert_eq!(receive(&lines)[0]["control"]["error"], "The turn already ended. Send the message as a new prompt.");
         assert_eq!(app.queued_commands.len(), 1);
     });
 }
