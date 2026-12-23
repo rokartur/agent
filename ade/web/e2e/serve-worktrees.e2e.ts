@@ -709,7 +709,7 @@ test("PRJ-13: a warmed Agent CLI opens the first turn in the new checkout", asyn
   const history = readFileSync(logPath(shared, String(moved.agent_session)), "utf8");
   expect(history).toContain(text);
   expect(history).toContain("Verified in a new checkout.");
-  expect(history).toContain(String(moved.cwd));
+  expect(history).toContain(JSON.stringify(moved.cwd));
 });
 
 for (const width of [560, 1920])
@@ -792,7 +792,7 @@ for (const width of [560, 1920])
       expect(session.cwd).not.toBe(cwd);
       const history = readFileSync(logPath(shared, String(session.agent_session)), "utf8");
       expect(history).toContain(question);
-      expect(history).toContain(String(session.cwd));
+      expect(history).toContain(JSON.stringify(session.cwd));
     }
     for (const request of model.requests) {
       expect(JSON.stringify(request)).toContain(question);
