@@ -1168,7 +1168,7 @@ fn swept(root: &Path, browsers: &Browsers) -> Result<(), String> {
 
 #[cfg(any(target_os = "linux", windows))]
 pub fn sweep_before_cef(root: &Path, cache: &Path) {
-    if let Err(error) = profile::forget_startup_profile(root, cache).and_then(|()| profile::sweep(root, &HashSet::new())) {
+    if let Err(error) = profile::forget_startup_profile(cache).and_then(|()| profile::sweep(root, &HashSet::new())) {
         eprintln!("ade: {error}");
     }
 }

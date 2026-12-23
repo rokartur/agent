@@ -69,8 +69,10 @@ glib-sys = "0.22"
 oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 gtk4 = { version = "0.11", features = ["v4_10"] }
 raw-window-handle = "0.6"
-dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+dirs = "7"
 
 [target.'cfg(not(windows))'.dependencies]
 tauri-plugin-notification = "=3.0.0-alpha.3"

@@ -123,23 +123,18 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     write(root, &kept)
 }
 
-/// Chromium on Linux and Windows opens the last active profile, and re-creates it if its directory no longer exists.
-/// Run only before CEF starts. The cache root comes from the runtime configuration, never the registry.
+/// Chromium on Linux and Windows opens the app's window in the profile used last, and re-creates that one if its directory
+/// no longer exists. After a tab that is the tab's: the window then missed everything it had kept, and shared a profile
+/// with the pages. Run only before CEF starts. The cache root comes from the runtime configuration, never the registry.
 #[cfg(any(test, target_os = "linux", windows))]
-pub fn forget_startup_profile(root: &Path, cache: &Path) -> Result<(), String> {
-    let kept = read(root)?;
-    if kept.removed.is_empty() || cache.is_symlink() {
-        return Ok(());
-    }
+pub fn forget_startup_profile(cache: &Path) -> Result<(), String> {
     let path = cache.join("Local State");
     if path.is_symlink() {
         return Err("Refusing to edit a linked Chromium Local State file.".into());
     }
     let Some(mut state) = store::read_json::<serde_json::Value>(&path)? else { return Ok(()) };
     let Some(last) = state.pointer_mut("/profile/last_used") else { return Ok(()) };
-    let Some(name) = last.as_str() else { return Ok(()) };
-    let Some(id) = name.strip_prefix(DIRECTORY_PREFIX) else { return Ok(()) };
-    if kept.removed.contains(id) && matches!(Profile::parse(Some(id)), Ok(Profile::Named(_))) && kept.directories.get(id).is_some_and(|dir| dir == &cache.join(name) && !dir.is_symlink()) {
+    if last.as_str().is_some_and(|name| name == DEFAULT_DIRECTORY || name.starts_with(DIRECTORY_PREFIX)) {
         // Chromium's global profile, distinct from the browser tab profile called "browser".
         *last = serde_json::Value::from("Default");
         store::write_json(&path, &state)?;
@@ -214,25 +209,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_removed_profile_in_this_cache_loses_its_startup_selection() {
-        let root = home("startup");
-        let cache = root.join("cef");
-        let dir = made(&root, ID);
+    fn the_app_never_starts_in_the_profile_of_a_tab() {
+        let cache = home("startup");
         let path = cache.join("Local State");
-        let mut state = serde_json::json!({"profile":{"last_used": named(ID).directory(), "other": true}, "unknown": [42]});
-        store::write_json(&path, &state).unwrap();
-        located(&root, &named(ID), &dir).unwrap();
-        forget_startup_profile(&root, &cache).unwrap();
-        assert_eq!(store::read_json(&path).unwrap(), Some(state.clone()));
-        remove(&root, ID).unwrap();
-        located(&root, &named(ID), &root.join("other").join(dir.file_name().unwrap())).unwrap();
-        forget_startup_profile(&root, &cache).unwrap();
-        assert_eq!(store::read_json(&path).unwrap(), Some(state.clone()));
-        located(&root, &named(ID), &dir).unwrap();
-        forget_startup_profile(&root, &cache).unwrap();
-        state["profile"]["last_used"] = "Default".into();
-        assert_eq!(store::read_json(&path).unwrap(), Some(state));
-        std::fs::remove_dir_all(root).unwrap();
+        forget_startup_profile(&cache).unwrap();
+        assert!(!path.exists());
+        for (last, starts) in [("browser", "Default"), (&*format!("{DIRECTORY_PREFIX}{ID}"), "Default"), ("Default", "Default"), ("Profile 1", "Profile 1")] {
+            let mut state = serde_json::json!({"profile": {"last_used": last, "other": true}, "unknown": [42]});
+            store::write_json(&path, &state).unwrap();
+            forget_startup_profile(&cache).unwrap();
+            state["profile"]["last_used"] = starts.into();
+            assert_eq!(store::read_json(&path).unwrap(), Some(state), "{last}");
+        }
+        std::fs::remove_dir_all(cache).unwrap();
     }
 
     #[test]
