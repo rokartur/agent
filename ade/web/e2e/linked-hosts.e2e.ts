@@ -5,13 +5,14 @@
 // Sessions are seeded records whose agent is the app's own stand-in (`--fake-agent`), and nothing outside the test's
 // homes is read or written.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
 import type { InvitationTicket, LinkResult, LinkedHostsView_Serialize } from "../src/linked-hosts-bindings";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { expectPrivate } from "./private-file";
 
 type View = LinkedHostsView_Serialize;
 
@@ -126,7 +127,7 @@ test("off until the owner turns it on; a computer links to another with a code m
   expect(clients.find((client) => client.id === inbound[0].client)?.scopes).toEqual(["orchestration:read"]);
 
   // The key is in its own file, the owner's alone, and nowhere in the view or the page.
-  expect(statSync(files(here).secrets).mode & 0o777).toBe(0o600);
+  expectPrivate(files(here).secrets);
   const keys = Object.values(JSON.parse(readFileSync(files(here).secrets, "utf8")) as Record<string, unknown>)
     .flatMap((value) => (typeof value === "object" && value ? Object.values(value) : [value]))
     .filter((value): value is string => typeof value === "string" && value.length >= 20);
@@ -322,7 +323,13 @@ test("HOST-05: offline and live environment names preserve an alias across route
   const there = seeded();
   const name = (...args: string[]) => {
     const result = spawnSync(process.env.ADE_APP!, ["environment", "name", ...args], {
-      env: { HOME: there, CFFIXED_USER_HOME: there, TMPDIR: join(there, "tmp"), PATH: process.env.PATH },
+      env: {
+        HOME: there,
+        USERPROFILE: there,
+        CFFIXED_USER_HOME: there,
+        TMPDIR: join(there, "tmp"),
+        PATH: process.env.PATH,
+      },
       encoding: "utf8",
       timeout: 10000,
     });
