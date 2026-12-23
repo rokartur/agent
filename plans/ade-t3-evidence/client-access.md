@@ -1,5 +1,7 @@
 # Dostęp klientów: sieć, parowanie, lista i odwoływanie (HOST-01, HOST-03, HOST-04) oraz transport dla MOB-01…MOB-08
 
+Stan z 2026-12-20. Od 2026-12-23 właściciel może też wpuścić urządzenia z sieci lokalnej: [lan-access-w4.md](lan-access-w4.md).
+
 ## Zakres i decyzja
 
 Inne urządzenia właściciela (telefon, tablet, drugi komputer) sięgają do sesji, które pokazuje ADE: lista, transkrypt, prompt, odpowiedź na pytanie agenta. Robi to jeden moduł w procesie aplikacji, `client_access`, bez T3 Connect, bez przekaźnika i bez konta. Decyzję i odrzucone warianty opisuje [`docs/adr/0009-client-access.md`](../../docs/adr/0009-client-access.md).
