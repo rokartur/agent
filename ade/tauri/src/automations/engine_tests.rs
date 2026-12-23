@@ -26,6 +26,9 @@ struct FakeHost {
     full: Mutex<HashSet<String>>,
     queues: Mutex<HashSet<String>>,
     answers: Mutex<Vec<RecordedAnswer>>,
+    /// What the CLI answers for each workflow's input, and how often it was asked.
+    script: Mutex<HashMap<String, serde_json::Value>>,
+    advanced: Mutex<usize>,
 }
 
 impl FakeHost {
@@ -86,6 +89,14 @@ impl Host for FakeHost {
     fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String> {
         self.answers.lock().unwrap().push((session.into(), question.id.clone(), choice.map(String::from), reason.map(String::from)));
         Ok(())
+    }
+
+    fn advance(&self, dir: &Path, run: &Run, file: &str, store: &BTreeMap<String, serde_json::Value>) -> Result<serde_json::Value, String> {
+        *self.advanced.lock().unwrap() += 1;
+        match self.script.lock().unwrap().get(&run.prompt) {
+            Some(state) => Ok(state.clone()),
+            None => durable::advance(dir, run, file, store),
+        }
     }
 }
 
@@ -856,6 +867,137 @@ fn a_workflow_question_closes_at_its_deadline_even_after_a_restart_and_an_answer
     assert!(lab.engine.answer(&lab.host, &ids[0], Some("Ship"), None, T0 + 3 * MINUTE).is_err(), "too late to answer");
 }
 
+/// A lab with a TypeScript workflow and a run of it for each input, made in that order.
+fn scripted(name: &str, inputs: &[&str]) -> Lab {
+    let lab = Lab::new(name);
+    workflow(&lab);
+    std::fs::write(lab.engine.workflows_dir().join("deploy.ts"), "// the host plays it").unwrap();
+    for input in inputs {
+        lab.engine.start_workflow("deploy.ts", input, None, "", Vec::new(), T0).unwrap();
+    }
+    lab
+}
+
+impl Lab {
+    /// What the workflow does next for `input`.
+    fn plays(&self, input: &str, state: serde_json::Value) {
+        self.host.script.lock().unwrap().insert(input.into(), state);
+    }
+
+    fn statuses(&self) -> Vec<RunStatus> {
+        self.runs().iter().map(|run| run.status).collect()
+    }
+}
+
+fn retrying(rest: serde_json::Value) -> serde_json::Value {
+    let mut state = json!({"name":"flaky","history":{},"failure":"not yet","retry":{"tries":{"flaky":1},"afterMs":MINUTE}});
+    state.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+    state
+}
+
+fn asks(rest: serde_json::Value) -> serde_json::Value {
+    let mut state = json!({"name":"gate","history":{},"question":{"title":"Go?","choices":["Yes"]}});
+    state.as_object_mut().unwrap().extend(rest.as_object().unwrap().clone());
+    state
+}
+
+#[test]
+fn a_run_that_waits_to_retry_a_step_keeps_its_place_in_the_pool_and_under_the_limit() {
+    use RunStatus::*;
+    for held in [json!({"pools":{"deploy":1}}), json!({"concurrency":1})] {
+        let mut lab = scripted("retry-holds", &["a", "b"]);
+        lab.plays("a", retrying(held.clone()));
+        lab.plays("b", asks(held.clone()));
+        lab.tick(T0);
+        assert_eq!(lab.statuses(), [Queued, Queued], "{held}");
+        assert_eq!(lab.runs()[1].checkpoint, None, "b is not let in while a waits");
+        lab.reopen();
+        lab.plays("a", asks(held.clone()));
+        lab.tick(T0 + MINUTE);
+        assert_eq!(lab.statuses(), [Waiting, Queued], "a goes on in the place it kept");
+        // Between the answer and the next step the place is still a's.
+        let run = lab.runs()[0].id.clone();
+        lab.engine.answer(&lab.host, &run, Some("Yes"), None, T0 + MINUTE).unwrap();
+        lab.plays("a", json!({"history":{},"done":true}));
+        lab.tick(T0 + 2 * MINUTE);
+        assert_eq!(lab.statuses(), [Succeeded, Waiting], "b follows once a is out");
+    }
+}
+
+#[test]
+fn a_retry_that_comes_due_without_a_free_place_waits_without_waking_the_timer() {
+    use RunStatus::*;
+    let lab = scripted("retry-queue", &["a", "b"]);
+    // The step stands before the pool, which b takes while a waits to retry it.
+    lab.plays("a", retrying(json!({"pools":{"build":1}})));
+    lab.plays("b", asks(json!({"pools":{"deploy":1}})));
+    lab.tick(T0);
+    assert_eq!((lab.statuses(), lab.engine.next_wake(T0)), (vec![Queued, Waiting], Some(T0 + MINUTE)));
+    lab.plays("a", asks(json!({"pools":{"deploy":1}})));
+    lab.tick(T0 + MINUTE);
+    let a = &lab.runs()[0];
+    assert_eq!((a.status, a.retry_at, a.error.as_deref()), (Queued, None, None));
+    assert_eq!(a.checkpoint.as_ref().unwrap()["pools"], json!({}), "it has left the pool the step was in");
+    assert_eq!(a.checkpoint.as_ref().unwrap()["retry"]["tries"]["flaky"], 1);
+    assert_eq!(lab.engine.next_wake(T0 + MINUTE), None);
+    let b = lab.runs()[1].id.clone();
+    lab.engine.cancel(&lab.host, &b, None, T0 + 2 * MINUTE).unwrap();
+    lab.tick(T0 + 2 * MINUTE);
+    assert_eq!(lab.statuses(), [Waiting, Cancelled]);
+}
+
+#[test]
+fn a_paused_run_gives_its_place_up_and_waits_for_it_once_resumed() {
+    use RunStatus::*;
+    let lab = scripted("pause-place", &["a", "b"]);
+    lab.plays("a", json!({"name":"write","history":{},"pools":{"deploy":1},"invalidAgent":"No answer"}));
+    lab.plays("b", asks(json!({"pools":{"deploy":4}})));
+    lab.tick(T0);
+    assert_eq!(lab.statuses(), [Paused, Waiting]);
+    let (a, b) = (lab.runs()[0].id.clone(), lab.runs()[1].id.clone());
+    lab.plays("a", asks(json!({"pools":{"deploy":1}})));
+    lab.engine.resume(&a).unwrap();
+    lab.tick(T0 + MINUTE);
+    assert_eq!(lab.statuses(), [Queued, Waiting], "a's lock waits for an empty pool");
+    // b is not kept out of the pool it is in by the run that waits for it.
+    lab.engine.answer(&lab.host, &b, Some("Yes"), None, T0 + MINUTE).unwrap();
+    lab.tick(T0 + 2 * MINUTE);
+    assert_eq!(lab.statuses(), [Queued, Waiting]);
+    lab.engine.cancel(&lab.host, &b, None, T0 + 2 * MINUTE).unwrap();
+    lab.tick(T0 + 3 * MINUTE);
+    assert_eq!(lab.statuses(), [Waiting, Cancelled]);
+    // Nobody joins a lock, whatever limit they ask for.
+    lab.engine.start_workflow("deploy.ts", "b", None, "", Vec::new(), T0 + 3 * MINUTE).unwrap();
+    lab.tick(T0 + 3 * MINUTE);
+    assert_eq!(lab.statuses(), [Waiting, Cancelled, Queued]);
+}
+
+#[test]
+fn a_task_limit_counts_a_run_between_its_steps_and_a_due_retry_behind_it_does_not_spin() {
+    use RunStatus::*;
+    let lab = Lab::new("retry-limit");
+    workflow(&lab);
+    std::fs::write(lab.engine.workflows_dir().join("deploy.ts"), "// the host plays it").unwrap();
+    let task = lab.save(TaskDraft { workflow: Some("deploy.ts".into()), prompt: "a".into(), concurrency: Some(1), ..draft("Deploy", every(60)) }, T0);
+    lab.plays("a", retrying(json!({})));
+    lab.engine.run_now(&task.id, T0).unwrap();
+    lab.engine.run_now(&task.id, T0).unwrap();
+    lab.tick(T0);
+    assert_eq!((lab.statuses(), *lab.host.advanced.lock().unwrap()), (vec![Queued, Queued], 1), "the second does not start");
+    // The first run's retry comes due behind a run that took the place while it was paused.
+    let first = lab.runs()[0].id.clone();
+    lab.engine
+        .write(|data| {
+            data.runs[1].status = Waiting;
+            Ok(())
+        })
+        .unwrap();
+    lab.tick(T0 + MINUTE);
+    let run = lab.runs().into_iter().find(|run| run.id == first).unwrap();
+    assert_eq!((run.status, run.retry_at, run.error.as_deref()), (Queued, None, Some("not yet")));
+    assert_eq!(lab.engine.next_wake(T0 + MINUTE), Some(T0 + 60 * MINUTE), "only the schedule wakes it");
+}
+
 #[test]
 fn a_file_that_does_not_read_turns_writes_off_and_is_left_alone() {
     let root = scratch("broken");
@@ -906,7 +1048,7 @@ fn managed_webhook_denial_blocks_saved_listener_new_requests_and_pending_launche
     assert!(refused.status == 403 && !refused.body.contains("Orchard"), "{}", refused.body);
     lab.tick(T0 + MINUTE);
     assert!(lab.host.launches().is_empty());
-    assert_eq!(lab.runs()[0].status, RunStatus::Failed);
+    assert_eq!((lab.runs()[0].status, lab.runs()[0].error.as_deref()), (RunStatus::Failed, Some(denial)));
     lab.reopen();
     assert!(lab.engine.settings().webhooks, "a policy must not rewrite the device preference");
 }

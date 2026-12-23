@@ -93,6 +93,10 @@ pub trait Host: Send + Sync {
     fn settle(&self, session: &str) -> Result<(), String>;
     /// Answers `question` of `session` with one of its choices; None withdraws it.
     fn answer(&self, session: &str, question: &Question, choice: Option<&str>, reason: Option<&str>) -> Result<(), String>;
+    /// Runs a TypeScript workflow on to its next checkpoint, with the installed CLI.
+    fn advance(&self, dir: &Path, run: &Run, file: &str, store: &BTreeMap<String, serde_json::Value>) -> Result<serde_json::Value, String> {
+        durable::advance(dir, run, file, store)
+    }
 }
 
 /// What the session layer reports about the turn a run started, by the run's id.
@@ -1155,9 +1159,9 @@ impl Engine {
         }
     }
 
-    fn decide(host: &dyn Host, run: &Run, task: Option<&Task>, settings: &Settings) -> Decision {
+    fn decide(&self, host: &dyn Host, run: &Run, task: Option<&Task>, settings: &Settings) -> Decision {
         if run.cause == Cause::Webhook && !settings.webhooks {
-            return Decision::Fail("Webhook tasks are disabled on this computer.".into());
+            return Decision::Fail(self.webhook_denial.clone().unwrap_or_else(|| "Webhook tasks are disabled on this computer.".into()));
         }
         if run.workflow.is_some() && !settings.workflows {
             return Decision::Hold;
@@ -1248,15 +1252,11 @@ impl Engine {
         }
         self.collect(now)?;
         self.expire(now)?;
-        let (waiting, tasks, settings, mut busy): (Vec<Run>, Vec<Task>, Settings, HashMap<String, u32>) = {
+        let (waiting, tasks, settings): (Vec<Run>, Vec<Task>, Settings) = {
             let state = self.state.lock().unwrap();
             let data = &state.data;
             let waiting = data.runs.iter().filter(|run| run.status == RunStatus::Queued && run.started_at.is_none() && run.retry_at.is_none_or(|at| at <= now)).cloned().collect();
-            let mut busy = HashMap::new();
-            for run in data.runs.iter().filter(|run| active(run)) {
-                *busy.entry(run.task.clone()).or_default() += 1;
-            }
-            (waiting, data.tasks.clone(), self.effective_settings(&data.settings), busy)
+            (waiting, data.tasks.clone(), self.effective_settings(&data.settings))
         };
         let mut dropped: Vec<String> = Vec::new();
         for run in waiting {
@@ -1264,8 +1264,11 @@ impl Engine {
             if dropped.contains(&run.task) {
                 continue;
             }
-            let limit = task.and_then(|task| task.concurrency).unwrap_or(u32::MAX);
-            let mut decision = if busy.get(&run.task).copied().unwrap_or(0) >= limit { Decision::Wait } else { Self::decide(host, &run, task, &settings) };
+            let full = task.and_then(|task| task.concurrency).is_some_and(|limit| {
+                let other = |other: &&Run| other.id != run.id && other.task == run.task && (active(other) || durable::holds(other));
+                self.state.lock().unwrap().data.runs.iter().filter(other).count() as u64 >= u64::from(limit)
+            });
+            let mut decision = if full { Decision::Wait } else { self.decide(host, &run, task, &settings) };
             if matches!(&decision, Decision::Launch(launch) if !launch.bot.is_empty() && host.full(&launch.bot)) {
                 decision = Decision::Wait;
             }
@@ -1274,20 +1277,21 @@ impl Engine {
                 Decision::Launch(launch) => {
                     if let Some(file) = run.workflow.as_deref().filter(|file| file.ends_with(".ts")) {
                         let shared = self.state.lock().unwrap().data.memory.workflow_store.clone();
-                        match durable::advance(&self.files.workflows(), &run, file, &shared) {
+                        match host.advance(&self.files.workflows(), &run, file, &shared) {
                             Err(error) => Some(Err(error)),
                             Ok(next) => {
                                 let question = if next["question"].is_object() { Some(durable::question(&next, now)) } else { None };
                                 let mut ready = false;
                                 self.write(|data| {
                                     let enabled = data.settings.workflows;
-                                    let allowed = durable::available(&data.runs, &run, &next);
+                                    let allowed = durable::available(&data.runs, &run.id, &next);
                                     let Some(saved) = data.runs.iter_mut().find(|saved| saved.id == run.id && saved.status == RunStatus::Queued) else { return Ok(()) };
                                     if !enabled {
                                         saved.status = RunStatus::Held;
                                         return Ok(());
                                     }
                                     if !allowed {
+                                        durable::queue(saved, &next);
                                         return Ok(());
                                     }
                                     if let Some(title) = next["title"].as_str() {
@@ -1367,9 +1371,6 @@ impl Engine {
                 }
                 _ => None,
             };
-            if matches!(outcome, Some(Ok(_))) {
-                *busy.entry(run.task.clone()).or_default() += 1;
-            }
             if matches!(decision, Decision::DropTask(_)) {
                 dropped.push(run.task.clone());
                 self.files.forget_deliveries(&run.task);
@@ -1390,7 +1391,11 @@ impl Engine {
                 let mut status = None;
                 match (&decision, outcome) {
                     (Decision::Hold, _) => saved.status = RunStatus::Held,
-                    (Decision::Wait, _) => status = Some((TaskStatus::Queued, None)),
+                    (Decision::Wait, _) => {
+                        // Its retry is due, and what it waits for now has no time.
+                        saved.retry_at = None;
+                        status = Some((TaskStatus::Queued, None));
+                    }
                     (Decision::Fail(error), _) => {
                         (saved.status, saved.ended_at, saved.error) = (RunStatus::Failed, Some(now), Some(error.clone()));
                         status = Some((TaskStatus::Failed, Some(error.clone())));
@@ -1593,6 +1598,9 @@ impl Engine {
             let retrying = run.status == RunStatus::Queued && run.retry_at.is_some();
             if run.status != RunStatus::Paused && !retrying {
                 return Err("Only a paused run can be resumed.".to_string());
+            }
+            if !retrying && let Some(state) = &mut run.checkpoint {
+                state["away"] = json!(true);
             }
             (run.status, run.retry_at, run.attempts, run.started_at, run.error) = (RunStatus::Queued, None, 0, None, None);
             Ok(())

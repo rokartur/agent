@@ -654,6 +654,99 @@ ${body}
   }
 });
 
+test("AUTO-09 a run that waits to retry a step keeps its pool, and a due retry without a place waits quietly", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const home = newHome();
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  const calls = join(home, "calls.log");
+  let path = dirname(cli);
+  // Each step of a run starts the CLI, so a script in front of it counts them.
+  if (process.platform !== "win32") {
+    path = join(home, "bin");
+    mkdirSync(path);
+    writeFileSync(join(path, "agent"), `#!/bin/sh\necho call >> "${calls}"\nexec "${cli}" "$@"\n`, { mode: 0o755 });
+  }
+  const called = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").length : 0);
+  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
+  type Run = {
+    id: string;
+    status: string;
+    error: string | null;
+    retry_at: number | null;
+    checkpoint?: { retry?: { tries: Record<string, number> }; result?: string } | null;
+  };
+  const { page, quit } = await launch(home, { ...FAST, PATH: path });
+  const read = async (id: string) =>
+    ((await invoke(page, "automation_runs", { task: null, workflows: true })) as Run[]).find((run) => run.id === id)!;
+  const start = async (input: string) =>
+    (
+      (await invoke(page, "workflow_start", {
+        file: "deploy.ts",
+        input,
+        key: input,
+        project: home,
+        command: fakeAgent(),
+      })) as Run
+    ).id;
+  const answer = (run: string) => invoke(page, "workflow_run_answer", { run, choice: "Go", reason: null });
+  try {
+    await expect(page.getByTestId("chat")).toBeVisible();
+    await invoke(page, "automation_settings", { patch: { workflows: true } });
+    const text = `const { workflow, step, ask, within } = T3;
+const flaky = Effect.fn(function* () {
+  const from = yield* step("from", { returns: Schema.Number }, Effect.sync(() => Date.now()));
+  yield* step("flaky", { retry: { times: 60, schedule: Schedule.spaced("1 second") } },
+    Effect.sync(() => { if (Date.now() < from + 4000) throw new Error("not yet"); }));
+});
+export default workflow("deploy", { version: 1 }, Effect.fn(function* (input) {
+  if (input === "outside") yield* flaky();
+  yield* within("deploy", { limit: 1 }, Effect.gen(function* () {
+    if (input === "inside") yield* flaky();
+    yield* ask("gate", { title: "Go?", choices: ["Go"] });
+  }));
+  return input;
+}));`;
+    await invoke(page, "workflow_definition_save", { file: "deploy.ts", text, expected: null });
+
+    // The step fails inside the pool. A second run does not get in between its tries.
+    const inside = await start("inside");
+    await expect.poll(async () => (await read(inside)).checkpoint?.retry?.tries.flaky ?? 0).toBeGreaterThan(0);
+    const second = await start("second");
+    await expect
+      .poll(
+        async () => {
+          const { status, checkpoint = null } = await read(second);
+          expect({ status, checkpoint }).toEqual({ status: "queued", checkpoint: null });
+          return (await read(inside)).status;
+        },
+        { timeout: 30_000 },
+      )
+      .toBe("waiting");
+    await answer(inside);
+    await expect.poll(async () => (await read(inside)).status).toBe("succeeded");
+    await expect.poll(async () => (await read(second)).status, { timeout: 40_000 }).toBe("waiting");
+
+    // The step passes on a later try and finds the pool taken: the run waits without its past retry time.
+    const outside = await start("outside");
+    await expect.poll(async () => (await read(outside)).retry_at ?? 0).toBeGreaterThan(0);
+    await expect
+      .poll(async () => ((await read(outside)).retry_at ? "retries" : "waits"), { timeout: 30_000 })
+      .toBe("waits");
+    expect(await read(outside)).toMatchObject({ status: "queued", error: null });
+    const before = called();
+    await page.waitForTimeout(5_000);
+    expect(called() - before).toBeLessThan(3);
+    await answer(second);
+    await expect.poll(async () => (await read(outside)).status, { timeout: 40_000 }).toBe("waiting");
+    await answer(outside);
+    await expect.poll(async () => (await read(outside)).checkpoint?.result).toBe("outside");
+  } finally {
+    await quit();
+  }
+});
+
 test("AUTO-10 code failures wait five minutes, agent steps do not run, and reserved steps are rejected", async ({
   launch,
 }) => {
