@@ -83,7 +83,7 @@ A session started from another computer knows it: its prompt names the computer 
 
 A new remote session starts in the same directory path as your terminal. When that directory does not exist on the host, it starts in the host's home directory and says so. From Windows it never offers to copy the project with rsync: a `C:\` path names no directory on another computer, and Git for Windows ships no rsync. Move it with `!cd <dir>`, then use `/worktree` to pick a branch or a worktree there.
 
-The project is the host's: `@` file completion, `!` commands, git status and diffs all come from the host. What you do on your own computer stays there: Ctrl+V pastes an image from your clipboard, a file you drag into the terminal is read from your disk, and `/copy`, copied selections and links you click use your clipboard and your browser.
+The project is the host's: `@` file completion, `!` commands, git status and diffs all come from the host. What you do on your own computer stays there: Ctrl+V (or your terminal's own paste key, such as Cmd+V, when it sends an empty paste) pastes an image from your clipboard, a file you drag into the terminal is read from your disk, and `/copy`, copied selections and links you click use your clipboard and your browser.
 
 When the connection drops (Wi-Fi off, a network change, sleep), the session keeps running on the host, and a permission prompt waits there. Your terminal keeps the session on screen, says it is reconnecting, and tries again every few seconds. Once the host answers, the screen shows everything the session did meanwhile and takes keys again. Keys typed while it reconnects are not sent. Ctrl+C stops trying and leaves; `agent attach` returns to the session later.
 

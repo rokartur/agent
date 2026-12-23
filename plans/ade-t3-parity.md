@@ -155,7 +155,7 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `headless` | zdarzenia JSONL `--headless` | 21 |
 | `json` | pola podsumowania `--json` | 11 |
 | `journal` | wpisy dziennika sesji (*.jsonl) | 19 |
-| `wire` | protokół gniazda sesji: terminal ↔ serwer | 56 |
+| `wire` | protokół gniazda sesji: terminal ↔ serwer | 58 |
 | `window` | strumień zdarzeń okna (ADR 0006) | 150 |
 | `tailnet` | żądania nasłuchu `agent serve --tailnet` | 17 |
 | `acp` | metody Agent Client Protocol | 21 |
@@ -174,9 +174,9 @@ Blok odnawia `python3 ade/scripts/parity.py --counts`; kontrola zgłasza błąd,
 | `lsp` | wbudowane serwery językowe | 7 |
 | `uiblock` | elementy bloku ```ui | 16 |
 | `harness` | API skryptów Workflow i Code | 19 |
-| `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 106 |
+| `env` | zmienne środowiskowe czytane przez CLI (i wszystkie literały AGENT_*) | 107 |
 | `doc` | sekcje dokumentacji CLI | 132 |
-| razem | wszystkie klucze | 2215 |
+| razem | wszystkie klucze | 2218 |
 <!-- /parity:counts -->
 
 ## Sesja w oknie (ADR 0006: strumień zdarzeń i sterowanie sesją)
@@ -332,7 +332,7 @@ Komendy z `MidTurn::Waits` (`cmd-waits:`) wpisane w trakcie tury czekają w kole
 | KEY-05 | CLI: `hotkey:Up, Down`, `key:Up`, `key:Down` | Góra/Dół przewijają historię promptów i wybór w menu; w wielolinijkowym tekście przesuwają kursor między liniami. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/sessions-nav43.md` |
 | KEY-06 | CLI: `hotkey:Ctrl+R`, `key:Ctrl+R`; ADE: `ade/web/e2e/serve-history.e2e.ts` | Ctrl+R otwiera wyszukiwanie wcześniejszych promptów (jak `/history`). | Kompozytor, historia | zweryfikowane | `plans/ade-t3-evidence/sessions-nav43.md` |
 | KEY-07 | CLI: `window:control.method=recall_follow_ups`, `hotkey:Option+Up ~ Alt+Up`, `key:Alt+Up`; ADE: `SessionAction.RecallFollowUps` | Option+Up zabiera wiadomości czekające w kolejce i sterujące z powrotem do edytora (z obrazami pod tymi samymi numerami). | Kompozytor, kolejka wiadomości | zweryfikowane | `plans/ade-t3-evidence/follow-ups559.md` |
-| KEY-08 | CLI: `hotkey:Ctrl+V ~ Ctrl+V ~ Windows: Alt+V, Ctrl+V`, `key:Ctrl/Alt+V`, `wire:paste_image` | Ctrl+V wkleja obraz ze schowka jako `[Image #n]`; przez `agent attach` obraz pochodzi ze schowka komputera z terminalem. Brzegowe: brak obrazu → „No image in the clipboard”. | Kompozytor, załączniki | zweryfikowane | `plans/ade-t3-evidence/composer-keys559.md` |
+| KEY-08 | CLI: `hotkey:Ctrl+V ~ Ctrl+V ~ Windows: Alt+V, Ctrl+V`, `key:Ctrl/Alt+V`, `wire:paste_image`, `wire:silent`, `wire:hello.silent_paste`, `env:DISPLAY` | Ctrl+V wkleja obraz ze schowka jako `[Image #n]`; przez `agent attach` obraz pochodzi ze schowka komputera z terminalem. Brzegowe: brak obrazu → „No image in the clipboard”. | Kompozytor, załączniki | zweryfikowane | `plans/ade-t3-evidence/composer-keys559.md` |
 | KEY-09 | CLI: `hotkey:Cmd+Z, Ctrl+_ ~ Ctrl+_ ~ Windows: Ctrl+Z, Ctrl+_`, `key:Cmd/Ctrl+Z` | Cmd+Z/Ctrl+Z cofa ostatnią edycję w edytorze. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/sessions-nav43.md` |
 | KEY-10 | CLI: `hotkey:Ctrl+A E U K W`, `key:{Cmd+Left,Cmd+Right,Ctrl+A,Ctrl+E,Home,End}` | Skok na początek/koniec linii. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/line-keys559.md` |
 | KEY-11 | CLI: `key:{Ctrl/Alt+Left,Ctrl/Alt+Right,Alt+B,Alt+F}` | Ruch o słowo w lewo i w prawo. | Kompozytor | zweryfikowane | `plans/ade-t3-evidence/line-keys559.md` |
