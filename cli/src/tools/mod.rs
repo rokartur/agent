@@ -646,8 +646,11 @@ fn glob(input: &Value, cwd: &Path, abort: &AtomicBool) -> Result<String, String>
         Some(path) => resolve(cwd, path),
         None => cwd.to_path_buf(),
     };
-    let args = vec!["--files".into(), "--glob".into(), pattern.to_string(), dir.display().to_string()];
-    let output = search("rg", &args, cwd, abort, RG_OK)?;
+    // rg matches a pattern with a `/` against paths from its own directory, not from the one it searches, so it runs there.
+    // A path that is no directory stays an argument, for rg to say what is wrong with it.
+    let (run_in, target) = if dir.is_dir() { (dir.as_path(), ".".into()) } else { (cwd, dir.display().to_string()) };
+    let args = vec!["--files".into(), "--glob".into(), pattern.to_string(), target];
+    let output = search("rg", &args, run_in, abort, RG_OK)?;
     if output.trim().is_empty() {
         return Ok("No files found.".into());
     }
@@ -655,9 +658,9 @@ fn glob(input: &Value, cwd: &Path, abort: &AtomicBool) -> Result<String, String>
         .lines()
         .filter(|line| !line.is_empty())
         .map(|line| {
-            let full = Path::new(line);
-            let mtime = std::fs::metadata(full).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            let shown = full.strip_prefix(cwd).unwrap_or(full).display().to_string();
+            let full = run_in.join(Path::new(line).strip_prefix(".").unwrap_or(Path::new(line)));
+            let mtime = std::fs::metadata(&full).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            let shown = full.strip_prefix(cwd).unwrap_or(&full).display().to_string();
             (mtime, shown)
         })
         .collect();
@@ -1320,18 +1323,38 @@ mod tests {
     }
 
     #[test]
-    fn glob_matches_files_and_respects_pattern() {
-        let dir = std::env::temp_dir().join(format!("agent-glob-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/a.rs"), "fn a() {}").unwrap();
-        std::fs::write(dir.join("src/b.txt"), "text").unwrap();
+    fn glob_matches_from_its_path_newest_first_and_skips_ignored_folders() {
+        let root = std::env::temp_dir().join(format!("agent-glob-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("project");
+        for (name, age) in [("src/old.rs", 60), ("src/new.rs", 0), ("src/deep/a.rs", 30), ("src/b.txt", 0), ("built/out.rs", 0), ("../other/src/c.rs", 0)] {
+            let file = dir.join(name);
+            std::fs::create_dir_all(dir.join("src/deep")).unwrap();
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "text").unwrap();
+            let time = std::time::SystemTime::now() - Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        }
+        std::fs::create_dir(dir.join(".git")).unwrap();
+        std::fs::write(dir.join(".gitignore"), "built/").unwrap();
         let mut anchors = Anchors::new("s");
         let abort = AtomicBool::new(false);
-        let (out, is_error) = run("Glob", &json!({"pattern": "**/*.rs"}), &dir, &mut anchors, &Rtk::OFF, &abort);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(!is_error, "{out}");
-        assert!(out.contains("a.rs") && !out.contains("b.txt"), "{out}");
+        let mut glob = |input: Value| run("Glob", &input, &dir, &mut anchors, &Rtk::OFF, &abort);
+        let rows = |paths: &[&str]| (paths.join("\n").replace('/', std::path::MAIN_SEPARATOR_STR), false);
+        let all = glob(json!({"pattern": "**/*.rs"}));
+        let nested = [glob(json!({"pattern": "src/*.rs"})), glob(json!({"pattern": "deep/*.rs", "path": "src"})), glob(json!({"pattern": "/*.rs", "path": "src"}))];
+        let outside = glob(json!({"pattern": "src/*.rs", "path": root.join("other")}));
+        let none = glob(json!({"pattern": "*.md"}));
+        let missing = glob(json!({"pattern": "*.rs", "path": "absent"}));
+        let empty = glob(json!({"pattern": " "}));
+        let shown = root.join("other").join("src").join("c.rs").display().to_string();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(all, rows(&["src/new.rs", "src/deep/a.rs", "src/old.rs"]));
+        assert_eq!(nested, [rows(&["src/new.rs", "src/old.rs"]), rows(&["src/deep/a.rs"]), rows(&["src/new.rs", "src/old.rs"])]);
+        assert_eq!(outside, (shown, false));
+        assert_eq!(none, ("No files found.".into(), false));
+        assert!(missing.1 && missing.0.contains("absent"), "{missing:?}");
+        assert_eq!(empty, ("Glob pattern must not be empty.".into(), true));
     }
 
     #[test]
