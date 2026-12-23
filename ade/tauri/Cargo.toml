@@ -36,9 +36,10 @@ tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["unstable"] }
 block2 = "0.6"
 cpal = "0.18"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSUserDefaults"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSURL", "NSUserDefaults"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -46,9 +47,14 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 glib-sys = "0.22"
+gtk4 = { version = "0.11", features = ["v4_10"] }
 raw-window-handle = "0.6"
 dirs = "7"
 x11rb = { version = "0.14", default-features = false, features = ["xinput"] }
+
+[target.'cfg(windows)'.dependencies]
+# The folder chooser; already in the tree through tauri.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 # The bindings test writes the TypeScript side of the IPC contract. Tauri Specta would type the commands too, but
 # collect_commands! needs tauri-apps/tauri#15326, in Tauri 3.0.0-alpha.7 and later, not adopted here yet.

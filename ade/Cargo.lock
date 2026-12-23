@@ -246,9 +246,11 @@ dependencies = [
  "cpal",
  "dirs 7.0.0",
  "glib-sys",
+ "gtk4",
  "jiff 0.2.46",
  "libc",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-av-foundation",
  "objc2-avf-audio",
  "objc2-foundation 0.3.2",
@@ -272,6 +274,7 @@ dependencies = [
  "tauri-runtime-cef",
  "tempfile",
  "webpki-roots",
+ "windows 0.62.2",
  "x11rb 0.14.0",
 ]
 
