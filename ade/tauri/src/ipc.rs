@@ -928,7 +928,7 @@ enum WorkspaceSource {
 /// from the start: preparing the worktree opens the session, and one opened for a session server keeps no log here.
 pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String, command: Vec<String>) -> Result<String, String> {
     let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
-    new_workspace(app, Some(WorkspaceSource::Unattended(command)), project, id, pick, None, false).await
+    new_workspace(app, Some(WorkspaceSource::Unattended(command, String::new())), project, id, pick, None, false).await
 }
 
 async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project: String, id: String, pick: Pick, consent: Option<String>, review_only: bool) -> Result<String, String> {

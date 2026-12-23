@@ -704,7 +704,8 @@ fn read(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resul
     let bound = if id.contains(':') { device.bind(id, &facts.tailscale) } else { id.to_string() };
     device.save(root)?;
     if facts.unsupported {
-        return Ok(format!("{} {}: agent has no release for this system, so it cannot be set up. Choose macOS or Linux on arm64 or x86_64.", facts.os, facts.arch));
+        let summary = format!("{} {}: agent has no release for this system, so it cannot be set up. Choose macOS or Linux on arm64 or x86_64.", facts.os, facts.arch);
+        return Ok((summary, facts));
     }
     let agent = if facts.agent.is_empty() { "agent is not installed".to_string() } else { facts.agent.clone() };
     let listener = if facts.service.is_empty() { "no listener".to_string() } else { format!("listener: {}", facts.service.trim_end_matches('.')) };
