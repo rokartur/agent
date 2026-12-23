@@ -61,7 +61,7 @@ Okno wyboru z CEF miało przycisk „Upload”, otwierało się w katalogu nadrz
 4. Folder „made here” utworzony w oknie wyboru powstał w `code` i stał się projektem.
 5. Z otwartą kartą przeglądarki okno otworzyło się w innym wpisanym folderze, a jego zatwierdzenie dodało ten folder.
 
-Pierwszy przebieg na Linuksie nie przeszedł kroku 4. Test wpisywał nazwę po stałej sekundzie, zanim GTK o nią zapytało. Teraz czeka na to pytanie. Kod aplikacji się nie zmienił.
+Pierwszy przebieg na Linuksie nie przeszedł kroku 4. Test wpisywał nazwę po stałej sekundzie, zanim GTK o nią zapytało. Potem czekał na nowe okno X i na GitHubie brał za to pytanie podpowiedź przycisku, więc nazwa przepadała. Teraz rozpoznaje pole nazwy po wysokości okna i powtarza kliknięcie albo wpisanie, dopóki GTK go nie przyjmie. Kod aplikacji się nie zmienił.
 
 ### Co było symulowane
 
