@@ -544,6 +544,8 @@ fn the_editor_sets_the_permission_mode_model_and_effort_of_the_next_prompt() {
     let session_id = session["sessionId"].as_str().unwrap();
     let mode_ids: Vec<&str> = session["modes"]["availableModes"].as_array().unwrap().iter().map(|mode| mode["id"].as_str().unwrap()).collect();
     assert_eq!(mode_ids, ["ask", "accept-edits", "auto", "full-access", "plan"]);
+    let models = session["configOptions"][1]["options"].as_array().unwrap();
+    assert!(!models.is_empty() && models.iter().all(|model| model["name"].as_str().unwrap().ends_with(" (anthropic)")), "{models:?}");
     let set = |editor: &mut Editor, config_id: &str, value: &str| editor.request("session/set_config_option", json!({"sessionId": session_id, "configId": config_id, "value": value}));
     let mode_of = |options: &Value| options["configOptions"][0]["currentValue"].as_str().unwrap().to_string();
 

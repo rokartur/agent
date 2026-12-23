@@ -490,8 +490,12 @@ fn mode_by_id(asked: &str) -> Result<Mode, (i64, String)> {
 /// lists, and the effort.
 fn config_options(agent: &Agent) -> Vec<Value> {
     let catalog = agent.client.catalog();
-    let models: Vec<Value> =
-        catalog.iter().filter(|model| usable(model) || model.id == agent.model).map(|model| json!({"value": model.id, "name": model.name, "description": model.provider})).collect();
+    // Some editors show only the name, and two providers can list the same model.
+    let models: Vec<Value> = catalog
+        .iter()
+        .filter(|model| usable(model) || model.id == agent.model)
+        .map(|model| json!({"value": model.id, "name": format!("{} ({})", model.name, model.provider), "description": model.provider}))
+        .collect();
     let efforts: Vec<Value> = THINKING_LEVELS.iter().map(|level| json!({"value": level, "name": level})).collect();
     let modes: Vec<Value> = mode_choices().into_iter().map(|(value, name, description)| json!({"value": value, "name": name, "description": description})).collect();
     vec![
