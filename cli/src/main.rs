@@ -69,7 +69,7 @@ Commands:
   update [version]            Check for a newer release now and install it, or install that exact version.
                               --channel latest|pre-release looks there this once, --allow-downgrade lets it be older
                               than this one, --yes restarts the listener without asking. --unattended is --yes for
-                              a script on another computer: it refuses to convert very large saved sessions.
+                              a caller without a terminal: it refuses to convert very large saved sessions.
                               --check only says whether there is a newer one
   doctor [--provider <p>]     Ping every saved account and show its limits; exits 1 if one fails
   eval-reviewer <cases.jsonl> Ask the auto-mode reviewer about saved tool calls and count the answers that match;

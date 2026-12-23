@@ -244,8 +244,11 @@ fn a_large_store_that_needs_converting_is_left_for_a_terminal_on_that_computer()
     sparse(&scratch.agents().join("sessions/large.jsonl"), (32 << 30) + 1);
     // Below the release's own format 1: it converts what it finds.
     fs::write(scratch.agents().join("store-format"), "0").unwrap();
-    scratch.refused(&["--unattended"], &format!("The saved sessions here take 32 GiB, and agent v{newer} converts them, which can outlast this connection. Nothing was stopped or changed."));
-    scratch.refused(&["--unattended"], &format!("then run in a terminal there: agent update {newer} --yes"));
+    scratch.refused(
+        &["--unattended"],
+        &format!("The saved sessions here take 32 GiB, and agent v{newer} converts them, which takes too long for an update nobody watches. Nothing was stopped or changed."),
+    );
+    scratch.refused(&["--unattended"], &format!("then run in a terminal: agent update {newer} --yes"));
     // The command it names works there.
     let (code, output) = scratch.update(&[&newer, "--yes"]);
     assert_eq!((code, scratch.installed()), (Some(0), newer), "{output}");

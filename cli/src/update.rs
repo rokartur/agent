@@ -18,7 +18,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const STORE_FORMAT: u64 = 1;
 /// Holds the newest format written to this home; without it the format is 1.
 const STORE_MARK: &str = "store-format";
-/// Above this, an update nobody sits at does not convert the sessions: it would outlast the connection that asked.
+/// Above this, an update nobody sits at does not convert the sessions: it would outlast the window or connection that asked.
 const LARGE_STORE: u64 = 32 << 30;
 pub const USAGE: &str = "Usage: agent update [<version>|--channel latest|pre-release] [--allow-downgrade] [--yes|--unattended|--check].";
 
@@ -40,8 +40,8 @@ pub struct Request {
     pub allow_downgrade: bool,
     /// Restart the listener without asking.
     pub yes: bool,
-    /// `--yes` for a caller with nobody at this computer, as ADE is over ssh: a store too large to convert meanwhile
-    /// is refused before anything changes.
+    /// `--yes` for a caller with no terminal, as ADE is here and over ssh: a store too large to convert meanwhile is
+    /// refused before anything changes.
     pub unattended: bool,
     /// Say whether there is a newer release and install nothing.
     pub check: bool,
@@ -164,7 +164,9 @@ pub fn print_store_format() {
 fn store_format(agents: &Path) -> Result<u64, String> {
     let mark = agents.join(STORE_MARK);
     match std::fs::read_to_string(&mark) {
-        Ok(text) => text.trim().parse().map_err(|_| format!("Cannot tell the format of the saved sessions: {} holds {:?}.", mark.display(), text.trim())),
+        Ok(text) => text.trim().parse().map_err(|_| {
+            format!("Cannot tell the format of the saved sessions: {} holds {:?}. If no agent newer than v{CURRENT} saved sessions here, delete that file and try again.", mark.display(), text.trim())
+        }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(1),
         Err(error) => Err(format!("Cannot read {}: {error}", mark.display())),
     }
@@ -180,7 +182,14 @@ fn mark_store_as(agents: &Path, format: u64) -> Result<(), String> {
         return Ok(());
     }
     let mark = agents.join(STORE_MARK);
-    std::fs::write(&mark, format.to_string()).map_err(|e| format!("Cannot write {}: {e}", mark.display()))
+    // Renamed into place: a session that starts at the same moment never reads a half-written mark.
+    let temporary = agents.join(format!("{STORE_MARK}.{}.tmp", crate::api::oauth::random_hex(4)));
+    let written = std::fs::write(&temporary, format.to_string()).and_then(|()| std::fs::rename(&temporary, &mark));
+    written.or_else(|e| {
+        let _ = std::fs::remove_file(&temporary);
+        // Another session may have marked it meanwhile.
+        if store_format(agents).is_ok_and(|marked| marked >= format) { Ok(()) } else { Err(format!("Cannot write {}: {e}", mark.display())) }
+    })
 }
 
 /// The newest format the binary at `staged` reads, or None for a release from before the question.
@@ -207,7 +216,7 @@ fn check_store(home: &Path, staged: &Path, version: &str, unattended: bool) -> R
         return Ok(());
     }
     Err(format!(
-        "The saved sessions here take {} GiB, and agent v{version} converts them, which can outlast this connection. Nothing was stopped or changed. Close the sessions on that computer, then run in a terminal there: agent update {version} --yes",
+        "The saved sessions here take {} GiB, and agent v{version} converts them, which takes too long for an update nobody watches. Nothing was stopped or changed. On the computer that holds them, close the sessions, then run in a terminal: agent update {version} --yes",
         size >> 30
     ))
 }
@@ -602,7 +611,27 @@ mod tests {
         std::fs::write(agents.join(STORE_MARK), "three").unwrap();
         let (read, marked) = (store_format(&agents), mark_store_as(&agents, 4));
         std::fs::remove_dir_all(&agents).unwrap();
-        assert!(read.is_err_and(|error| error.contains("holds \"three\"")) && marked.is_err());
+        assert!(read.is_err_and(|error| error.contains("holds \"three\"") && error.contains("delete that file")) && marked.is_err());
+    }
+
+    /// A reader takes an empty mark for a broken one, so it must never see the file between truncate and write.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_starting_beside_another_never_reads_a_half_written_mark() {
+        let agents = std::env::temp_dir().join(format!("agent-store-race-{}", std::process::id()));
+        std::fs::create_dir_all(&agents).unwrap();
+        let read: Vec<_> = std::thread::scope(|scope| {
+            let writer = scope.spawn(|| (2..500).for_each(|format| mark_store_as(&agents, format).unwrap()));
+            let mut read = Vec::new();
+            while !writer.is_finished() {
+                read.push(store_format(&agents));
+            }
+            read
+        });
+        let left: Vec<_> = std::fs::read_dir(&agents).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        std::fs::remove_dir_all(&agents).unwrap();
+        assert_eq!(read.into_iter().find(Result::is_err), None);
+        assert_eq!(left, [STORE_MARK]);
     }
 
     #[test]

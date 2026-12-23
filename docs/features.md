@@ -103,7 +103,7 @@ An installed listener restarts so that it runs the new release. In a terminal, `
 
 An older release has to be able to read the sessions you already saved. If it cannot, or if it is from before this check existed, the downgrade is refused and nothing changes. The daily check installs a newer release again, so set `update_channel` to `off` in `~/.agents/settings.json` to stay on an older one.
 
-`--unattended` is for updates that nobody watches, such as one started over SSH. It refuses to convert more than 32 GiB of sessions and names the command to run in a terminal on that computer.
+`--unattended` is for updates that nobody watches in a terminal, such as one started from the app or over SSH. It refuses to convert more than 32 GiB of sessions and names the command to run in a terminal on that computer.
 
 ## Windows
 
