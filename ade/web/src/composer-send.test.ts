@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  afterRefusal,
   enterIntent,
   followUp,
   isEditQueuedKey,
@@ -157,6 +158,26 @@ describe("followUp", () => {
       where: "window",
       notice: null,
     });
+  });
+});
+
+describe("afterRefusal", () => {
+  const ended = "The turn already ended. Send the message as a new prompt.";
+  const waiting = "A message is already waiting. Queue this one to keep them in order.";
+
+  test("a message that met the end of its turn waits in the window and starts the next one", () => {
+    for (const action of ["steer", "queue", "follow_up", "alternate_follow_up"] as const)
+      expect(afterRefusal(ended, action)).toBe("window");
+  });
+
+  test("a message that would overtake one that waits is queued behind it", () => {
+    expect(afterRefusal(waiting, "steer")).toBe("server");
+    expect(afterRefusal(waiting, "follow_up")).toBe("server");
+    expect(afterRefusal(waiting, "queue")).toBeNull();
+  });
+
+  test("no other error sends a message twice", () => {
+    expect(afterRefusal("The connection closed.", "follow_up")).toBeNull();
   });
 });
 

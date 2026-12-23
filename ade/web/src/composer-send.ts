@@ -3,6 +3,8 @@
 
 export type SendShortcut = "enter" | "mod-enter-multiline" | "mod-enter";
 export type FollowUp = "steer" | "queue";
+/** Whose queue or turn takes a follow-up. */
+export type FollowUpPlace = "server" | "window";
 
 /** The send key in effect: the setting, or what `Settings.enter_sends` says for a window that has no such setting. */
 export function sendShortcutOf(setting: SendShortcut | undefined, enterSends: boolean): SendShortcut {
@@ -103,7 +105,7 @@ function pressed(key: Key, state: Parameters<typeof enterIntent>[1]): EnterInten
  */
 export function followUp(input: { setting: FollowUp; alternate: boolean; served: boolean; files: number }): {
   action: FollowUp;
-  where: "server" | "window";
+  where: FollowUpPlace;
   notice: string | null;
 } {
   const wanted: FollowUp = input.alternate ? (input.setting === "steer" ? "queue" : "steer") : input.setting;
@@ -116,6 +118,20 @@ export function followUp(input: { setting: FollowUp; alternate: boolean; served:
       ? "Attachments cannot join a running turn. The message was queued."
       : "This agent cannot be steered during a turn. The message was queued.",
   };
+}
+
+/**
+ * Where a message goes that the session's server refused before anything read it: the server's queue behind a message
+ * that waits there, or the window's queue when the turn ended while the message was on its way. Null for every other
+ * error: the message may have arrived, so it is never sent again by itself.
+ */
+export function afterRefusal(
+  reason: string,
+  action: FollowUp | "follow_up" | "alternate_follow_up",
+): FollowUpPlace | null {
+  if (reason === "The turn already ended. Send the message as a new prompt.") return "window";
+  const steers = action === "steer" || action === "follow_up";
+  return steers && reason === "A message is already waiting. Queue this one to keep them in order." ? "server" : null;
 }
 
 export type PrimaryKind = "unavailable" | "retry" | "update" | "stop" | "resume" | "run" | "steer" | "queue" | "send";
