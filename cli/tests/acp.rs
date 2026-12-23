@@ -731,6 +731,26 @@ fn a_cancel_right_behind_the_prompt_still_cancels_it() {
     assert!(!home.project().join("made").exists());
 }
 
+/// A plain `sleep 120` is refused as a blind sleep, so nothing would run.
+const LONG_COMMAND: &str = "touch started; for i in $(seq 120); do sleep 1; done";
+
+/// Sends a prompt whose reply runs `LONG_COMMAND` and waits until it runs; the prompt's request id.
+fn start_long_command(editor: &mut Editor, home: &Home, session_id: &str) -> u64 {
+    editor.request("session/set_mode", json!({"sessionId": session_id, "modeId": "full-access"})).unwrap();
+    let prompt = editor.start_request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "Wait."}]}));
+    wait_until_started(home);
+    prompt
+}
+
+/// The tool_call update comes before the permission check, so only the running command shows the check passed.
+fn wait_until_started(home: &Home) {
+    let since = std::time::Instant::now();
+    while !home.project().join("started").exists() {
+        assert!(since.elapsed() < WAIT, "the command never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn a_mode_change_during_a_turn_applies_to_its_next_tool_call() {
     let home = Home::new("mode-mid-turn");
@@ -743,12 +763,7 @@ fn a_mode_change_during_a_turn_applies_to_its_next_tool_call() {
     let session_id = editor.new_session(&home.project());
     editor.request("session/set_mode", json!({"sessionId": session_id, "modeId": "full-access"})).unwrap();
     let prompt = editor.start_request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "Wait, then make a file."}]}));
-    // The tool_call update comes before the permission check, so only the running command shows the check passed.
-    let started = std::time::Instant::now();
-    while !home.project().join("started").exists() {
-        assert!(started.elapsed() < WAIT, "the sleep never started");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until_started(&home);
 
     let ask = editor.start_request("session/set_mode", json!({"sessionId": session_id, "modeId": "ask"}));
 
@@ -833,11 +848,10 @@ fn a_background_code_script_runs_in_a_child_while_the_turn_goes_on() {
 #[test]
 fn closing_a_session_cancels_its_running_turn() {
     let home = Home::new("close-running");
-    let api = fake_api(vec![reply(&[tool_use("toolu_sleep", "Bash", json!({"command": "sleep 120"}))], "tool_use")]);
+    let api = fake_api(vec![reply(&[tool_use("toolu_wait", "Bash", json!({"command": LONG_COMMAND}))], "tool_use")]);
     let mut editor = Editor::start(&home, &api);
     let session_id = editor.new_session(&home.project());
-    let prompt = editor.start_request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "Wait."}]}));
-    editor.until("the sleep's tool call", |message| message["params"]["update"]["sessionUpdate"] == "tool_call");
+    let prompt = start_long_command(&mut editor, &home, &session_id);
 
     let close = editor.start_request("session/close", json!({"sessionId": session_id}));
 
@@ -1156,11 +1170,10 @@ fn a_terminal_is_released_when_the_editor_fails_its_wait_or_ignores_the_kill() {
 #[test]
 fn session_cancel_stops_a_running_command_and_ends_the_turn_as_cancelled() {
     let home = Home::new("cancel-running");
-    let api = fake_api(vec![reply(&[tool_use("toolu_sleep", "Bash", json!({"command": "sleep 120"}))], "tool_use")]);
+    let api = fake_api(vec![reply(&[tool_use("toolu_wait", "Bash", json!({"command": LONG_COMMAND}))], "tool_use")]);
     let mut editor = Editor::start(&home, &api);
     let session_id = editor.new_session(&home.project());
-    let prompt = editor.start_request("session/prompt", json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "Wait."}]}));
-    editor.until("the sleep's tool call", |message| message["params"]["update"]["sessionUpdate"] == "tool_call");
+    let prompt = start_long_command(&mut editor, &home, &session_id);
 
     editor.send(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}));
 

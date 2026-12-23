@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::agent::Session;
 use crate::agent::peers::{self, Peer};
 use crate::agent::permissions::Mode;
 use crate::local_socket;
@@ -187,6 +188,8 @@ pub struct Managed<'a> {
     pub private: bool,
     /// The starting session as this computer addresses it: its id, or `<computer>:<id>`.
     pub started_by: &'a str,
+    /// delegate_task's one-off: it unloads when idle, where a StartSession session stays until it is stopped.
+    pub delegated: bool,
     pub prompt: &'a str,
 }
 
@@ -208,12 +211,16 @@ pub fn start_managed(home: &Path, managed: &Managed, user_device: Option<&str>) 
     admission.lock().map_err(|e| format!("Cannot reserve a session: {e}"))?;
     let running = live(home);
     if running.iter().filter(|peer| !peer.started_by.is_empty()).count() >= MAX_MANAGED {
-        return Err(format!("This computer already runs {MAX_MANAGED} sessions started by agents. Stop one with TaskStop first."));
+        return Err(format!(
+            "This computer already runs {MAX_MANAGED} sessions started by agents, the most it takes, and idle ones count. Stop one you started and no longer need with TaskStop; ListAgents marks yours. The user can end any of them from `agent attach`."
+        ));
     }
     if let Some(max) = crate::settings::load(home)?.max_sessions
         && running.iter().filter(|peer| peer.started_by == managed.started_by).count() >= max
     {
-        return Err(format!("{max} sessions you started already run on this computer, the limit in subagents.max_sessions. Stop one with TaskStop first."));
+        return Err(format!(
+            "{max} sessions you started already run on this computer, the limit in subagents.max_sessions, and idle ones count. Stop one you no longer need with TaskStop first; ListAgents marks yours."
+        ));
     }
     check_project(home, managed.cwd)?;
     let created = managed.worktree.map(|name| crate::worktree::create(managed.cwd, name)).transpose()?;
@@ -269,6 +276,9 @@ fn managed_args(managed: &Managed) -> Vec<String> {
     };
     // `--` keeps a prompt that starts with a dash from being read as an option.
     let mut args = ["--model", managed.model, "--thinking", managed.thinking, mode, "--started-by", managed.started_by, "--title", managed.title].map(String::from).to_vec();
+    if managed.delegated {
+        args.push("--delegated".into());
+    }
     if managed.private {
         args.push("--no-session".into());
     }
@@ -286,7 +296,7 @@ fn listed_or_stop(home: &Path, pid: u32) -> Result<Peer, String> {
 
 /// The running session `id` names, when the session at `started_by` started it: a session stops only its own.
 pub fn find_managed(home: &Path, id: &str, started_by: &str) -> Result<Peer, String> {
-    let peer = find(home, id)?.ok_or_else(|| format!("No session {id} runs here."))?;
+    let peer = find(home, id)?.ok_or_else(|| peers::not_running(home, id).unwrap_or_else(|| format!("No session {id} runs here.")))?;
     if peer.started_by != started_by {
         return Err(format!("Session {} was not started by this session, so TaskStop leaves it alone.", peer.session));
     }
@@ -570,9 +580,12 @@ pub fn live(home: &Path) -> Vec<Peer> {
     peers::list(home).into_iter().filter(|peer| socket(home, peer.pid).exists()).collect()
 }
 
-/// The live session whose id starts with `prefix`, if any.
+/// The live session whose id starts with `prefix`, if any. The whole id of a live or saved session names only that one.
 pub fn find(home: &Path, prefix: &str) -> Result<Option<Peer>, String> {
     let mut matches: Vec<Peer> = live(home).into_iter().filter(|peer| peer.session.starts_with(prefix)).collect();
+    if matches.iter().any(|peer| peer.session == prefix) || Session::saved(&home.join(".agents/sessions"), prefix) {
+        matches.retain(|peer| peer.session == prefix);
+    }
     if matches.len() > 1 {
         return Err(format!("{prefix} matches {} running sessions; use a longer id:\n{}", matches.len(), list(&matches.into_iter().map(Listed::local).collect::<Vec<_>>())));
     }
@@ -782,12 +795,25 @@ mod tests {
         let max_sessions = 3;
         std::fs::write(crate::settings::path(&home), serde_json::json!({"subagents": {"max_sessions": max_sessions}}).to_string()).unwrap();
         fn managed<'a>(cwd: &'a Path, prompt: &'a str, title: &'a str, full_access: bool) -> Managed<'a> {
-            Managed { cwd, worktree: None, title, model: "m", thinking: "high", mode: if full_access { Mode::FullAccess } else { Mode::Auto }, private: false, started_by: "orch1", prompt }
+            Managed {
+                cwd,
+                worktree: None,
+                title,
+                model: "m",
+                thinking: "high",
+                mode: if full_access { Mode::FullAccess } else { Mode::Auto },
+                private: false,
+                started_by: "orch1",
+                delegated: false,
+                prompt,
+            }
         }
         let start = |prompt: &str, title: &str| start_managed(&home, &managed(&home, prompt, title, false), None).map(|peer| peer.session).unwrap_err();
         // The mode follows the orchestrator's, never the model's input.
         assert_eq!(managed_args(&managed(&home, "fix it", "t", false))[4], "--auto");
         assert_eq!(managed_args(&managed(&home, "fix it", "t", true))[4], "--full-access");
+        let one_off = |delegated| crate::parse_args(managed_args(&Managed { delegated, ..managed(&home, "task", "title", false) })).unwrap().delegated;
+        assert_eq!((one_off(true), one_off(false)), (true, false));
         let private = Managed { private: true, ..managed(&home, "--text", "t", false) };
         for mode in [Mode::Ask, Mode::AcceptEdits] {
             let child = Managed { mode, ..managed(&home, "task", "title", false) };
@@ -824,9 +850,19 @@ mod tests {
         assert_eq!(owned("s1"), Ok(sleepers[1].id()));
         assert_eq!(owned("s0").unwrap_err(), "Session s0 was not started by this session, so TaskStop leaves it alone.");
         assert_eq!(owned("zz").unwrap_err(), "No session zz runs here.");
+        // `agent --on local --resume s` opens the saved session `s`, not a running one whose id goes on from it.
+        assert!(find(&home, "s").err().unwrap().starts_with("s matches 3 running sessions"));
+        let sessions = home.join(".agents/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join("s.jsonl"), "").unwrap();
+        assert!(find(&home, "s").unwrap().is_none());
+        assert_eq!(find(&home, "s1").unwrap().map(|peer| peer.pid), Some(sleepers[1].id()));
         // One short of the cap leaves room: at the cap the next start is refused before anything starts.
         card(0, sleepers[0].id(), "orch1");
-        assert_eq!(start("fix it", "t"), "3 sessions you started already run on this computer, the limit in subagents.max_sessions. Stop one with TaskStop first.");
+        assert_eq!(
+            start("fix it", "t"),
+            "3 sessions you started already run on this computer, the limit in subagents.max_sessions, and idle ones count. Stop one you no longer need with TaskStop first; ListAgents marks yours."
+        );
 
         // A different orchestrator cannot bypass the computer limit. Ordinary interactive
         // sessions do not consume a slot, even when the per-orchestrator limit is unlimited.
@@ -836,7 +872,7 @@ mod tests {
             card(n, child.id(), "remote:orch2");
             sleepers.push(child);
         }
-        let full = "This computer already runs 8 sessions started by agents. Stop one with TaskStop first.";
+        let full = "This computer already runs 8 sessions started by agents, the most it takes, and idle ones count. Stop one you started and no longer need with TaskStop; ListAgents marks yours. The user can end any of them from `agent attach`.";
         assert_eq!(start("fix it", "t"), full);
         card(0, sleepers[0].id(), "");
         assert_eq!(start("fix it", "t"), check_project(&home, &home).unwrap_err());

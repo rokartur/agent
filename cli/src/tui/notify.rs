@@ -1,5 +1,5 @@
-/// Every variable `sequence`, `progress`, `palette::palette` and `Client::reduced_motion` read: a client sends them, since the session server's own came from whichever terminal started it.
-pub const TERMINAL_VARS: [&str; 21] = [
+/// Every variable `sequence`, `progress`, `palette::palette`, `Client::draw` and `Client::reduced_motion` read: a client sends them, since the session server's own came from whichever terminal started it.
+pub const TERMINAL_VARS: [&str; 22] = [
     "KITTY_WINDOW_ID",
     "TERM",
     "GHOSTTY_RESOURCES_DIR",
@@ -14,6 +14,7 @@ pub const TERMINAL_VARS: [&str; 21] = [
     "TMUX",
     "COLORTERM",
     "NO_COLOR",
+    "AGENT_DIM_BEHIND_DIALOGS",
     "VSCODE_IPC_HOOK_CLI",
     "ZED_TERM",
     "ALACRITTY_SOCKET",
@@ -22,6 +23,11 @@ pub const TERMINAL_VARS: [&str; 21] = [
     "SSH_TTY",
     "AGENT_REDUCE_MOTION",
 ];
+
+/// Whether a variable that turns a feature off says so.
+pub fn is_off(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+}
 
 /// The escape sequence that shows a desktop notification in the terminal we run in.
 /// `env` reads environment variables. tmux renames TERM_PROGRAM, so Tuni, and iTerm2 without LC_TERMINAL, get the bell there.

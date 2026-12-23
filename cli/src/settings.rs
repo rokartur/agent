@@ -146,6 +146,7 @@ pub struct Settings {
     /// One of `PRUNE_SESSIONS`: sessions untouched this long are deleted at start.
     pub prune_sessions: String,
     /// Minutes a session with no terminal attached and nothing running stays loaded before its server exits; 0 keeps it.
+    /// A StartSession session stays either way, see `App::unload_after`.
     pub unload_idle_sessions_after_minutes: u64,
     /// `agent serve --tailnet` runs only with this on, so a computer that never sets it opens no network port.
     pub serve_tailnet: bool,
@@ -167,6 +168,8 @@ pub struct Settings {
     pub theme: String,
     /// One of `SYNTAX_THEMES`: code and diff highlighting; `auto` is OneHalfDark recolored by `theme`.
     pub syntax_theme: String,
+    /// Dim what is above an open dialog.
+    pub dim_behind_dialogs: bool,
     /// One of `GROUP_TOOLS`: the collapsed transcript folds each run of finished tool calls, or the whole turn before its answer, into one row.
     pub group_tools: String,
     /// Shell commands the TUI runs in the background at start, e.g. a global tool update.
@@ -720,6 +723,7 @@ fn from_json(own: &Value) -> Settings {
         reduce_motion: level(&own["reduce_motion"], &REDUCE_MOTION, "auto"),
         theme: level(&own["theme"], &THEMES, "auto"),
         syntax_theme: level(&own["syntax_theme"], &SYNTAX_THEMES, "auto"),
+        dim_behind_dialogs: own["dim_behind_dialogs"].as_bool().unwrap_or(true),
         group_tools: level(&own["group_tools"], &GROUP_TOOLS, "run"),
         on_start: string_list(&own["on_start"]),
         // An entry without its strings is kept empty, so load refuses it.
@@ -904,6 +908,7 @@ fn to_json(settings: &Settings) -> Value {
         "reduce_motion": settings.reduce_motion,
         "theme": settings.theme,
         "syntax_theme": settings.syntax_theme,
+        "dim_behind_dialogs": settings.dim_behind_dialogs,
         "group_tools": settings.group_tools,
         "on_start": settings.on_start,
         "before_tool": settings.before_tool.iter().map(|hook| json!({"match": hook.matches, "command": hook.command})).collect::<Vec<_>>(),

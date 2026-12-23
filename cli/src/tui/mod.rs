@@ -162,6 +162,8 @@ enum Msg {
         paste: Option<String>,
         image: Result<Value, String>,
     },
+    /// What the clipboard held after the empty paste with this number (`App::silent_paste`).
+    SilentImage(u64, Result<Value, String>),
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
     Redraw(u64),
@@ -291,7 +293,8 @@ enum Msg {
     },
     RewindPoints(Vec<RewindPoint>),
     /// The unanswered prompt Esc took back, now gone from the session.
-    Retracted(RewindPoint),
+    /// The answer to every `Command::Retract`; None when the prompt stays in the conversation.
+    Retracted(Option<RewindPoint>),
     /// `entry` is where the rewound prompt sits on screen; None redraws from `messages`.
     Rewound {
         messages: Vec<Value>,
@@ -579,6 +582,8 @@ struct App {
     accepts_follow_ups: bool,
     /// Esc came before any answer, so the turn's end puts the prompt back into the editor.
     retract: bool,
+    /// The turn ended after such an Esc, and the worker has not yet said whether the prompt comes back.
+    retracting: bool,
     recording: Option<voice::Recording>,
     transcribing: Option<Instant>,
     /// Whisper models downloading, by name.
@@ -669,6 +674,10 @@ struct App {
     pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
+    /// The number of the clipboard read an empty paste is waiting for and the draft (`Editor::drafts`) it is meant for.
+    silent_paste: Option<(u64, u64)>,
+    /// How many of those reads were asked for; the last one's number.
+    silent_pastes: u64,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
     images: Vec<Value>,
     /// Thumbnail assets keyed by their transcript tag (e.g. `[Image #1] /path.png`), for inline Kitty thumbnails and click-to-enlarge preview.
@@ -705,6 +714,8 @@ struct App {
     searches: crate::agent::search::Budget,
     /// The first session id of the session that started this one with StartSession, prefixed `device:` when on another computer.
     started_by: Option<String>,
+    /// See `Agent::delegated`.
+    delegated: bool,
     /// The running sessions on this computer that this one started, read again each second.
     started_sessions: Vec<Peer>,
     /// This session's `Shown`, as last written.
@@ -926,10 +937,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         let mut wait = app.next_frame(drawn);
         let unattended = app.clients.is_empty() && !app.stream.watching() && app.working.is_none() && !app.background_running();
         unattended_since = if unattended { unattended_since.or(Some(Instant::now())) } else { None };
-        let unload_after = Duration::from_secs(app.settings.unload_idle_sessions_after_minutes.saturating_mul(60));
-        if let Some(since) = unattended_since
-            && !unload_after.is_zero()
-        {
+        if let (Some(since), Some(unload_after)) = (unattended_since, app.unload_after()) {
             let left = unload_after.saturating_sub(since.elapsed());
             if left.is_zero() {
                 return Ok(());
@@ -1071,6 +1079,7 @@ impl App {
             working: None,
             accepts_follow_ups: false,
             retract: false,
+            retracting: false,
             recording: None,
             transcribing: None,
             voice_downloads: HashMap::new(),
@@ -1130,6 +1139,8 @@ impl App {
             hover: None,
             pointer_hover: false,
             pending_copy: None,
+            silent_paste: None,
+            silent_pastes: 0,
             images: Vec::new(),
             attached_images: HashMap::new(),
             video_frames: HashMap::new(),
@@ -1151,6 +1162,7 @@ impl App {
             first_session: agent.first_session.clone(),
             searches: agent.searches.clone(),
             started_by: agent.started_by.clone(),
+            delegated: agent.delegated,
             started_sessions: Vec::new(),
             shown: crate::serve::Shown::default(),
             session_path: agent.session.display_path(),
@@ -1272,6 +1284,14 @@ impl App {
         shell
             .or_else(|| self.subagents.lock().unwrap().list.iter().rev().find(|run| run.is_running()).map(|run| run.label.clone()))
             .or_else(|| self.workflows.lock().unwrap().iter().rev().find(|run| run.is_running()).map(|run| run.name.clone()))
+    }
+
+    /// How long this session stays loaded with no terminal and nothing running; None until it is stopped. One that
+    /// StartSession started stays: the user or its orchestrator comes back to it, and stops it (ADR 0004).
+    fn unload_after(&self) -> Option<Duration> {
+        let minutes = self.settings.unload_idle_sessions_after_minutes;
+        let managed = self.started_by.is_some() && !self.delegated;
+        (minutes > 0 && !managed).then(|| Duration::from_secs(minutes.saturating_mul(60)))
     }
 
     /// Changes, saves and applies settings; the agent thread picks them up before its next turn.

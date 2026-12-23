@@ -76,6 +76,8 @@ Open `/settings` or `/config` to see the current values in Config. Focus starts 
 
 `/config <row>=<value>` sets one row without opening the panel, for example `/config theme=light` or `/config auto-compact=off`. The row is its name in Config, case, spaces and punctuation ignored, so `auto_compact` also works. The value is one of the values the row shows; switches also take `true` and `false`. An unknown row or value changes nothing and lists the valid values. `/config <row>` opens Config on that row. Rows with their own picker, such as Fallback model or Context window, open only that way; `/config model=<name>` and `/config thinking=<level>` work like `/model` and `/effort`.
 
+**Unload idle sessions after** (`unload_idle_sessions_after_minutes`) ends a session that has no terminal attached and nothing running, 30 minutes after it went idle by default. It stays saved, and `agent attach <id>` or `/resume` opens it again. `off` keeps every session loaded until you quit it, which costs its memory. Another number of minutes can go in `settings.json`; the row then lists it too. The change applies to this session and to ones that start later. A session an agent started with `StartSession` never unloads for being idle: it stays until that agent or you stop it.
+
 `/fast` steps through standard, fast and ultrafast. `/fast on` sets fast, `/fast off` sets standard, and `/fast ultrafast` sets ultrafast. Repeating the same argument keeps the same speed.
 
 Press `/` or start typing to search, from the list or the tab strip. Enter changes the highlighted result, and Left and Right move the cursor in the search text. Esc clears the search and keeps the found row selected. Press Esc again to close settings. In Profiles, Space enables or disables the selected profile.
@@ -88,6 +90,8 @@ In Stats press Down, then Left or Right to switch between Overview and Models. P
 ## Theme
 
 Open `/theme` to pick the TUI's colors. `auto` asks each attached terminal for its background when it attaches and again when it regains focus, falling back to `COLORFGBG`, then dark. `light` and `dark` force one, `dark-daltonized` and `light-daltonized` show added and removed lines, ok and error as blue and orange instead of green and red, and `ansi` uses only the 16 colors of the Linux console and conhost. A set `NO_COLOR` turns colors off. Syntax theme picks the colors of code blocks and diffs: `auto` adapts OneHalfDark to the theme, a named one shows as its author made it.
+
+While a dialog such as `/model`, `/config` or a permission prompt is open, everything above it is dimmed. Turn off Dim behind dialogs in `/config` (`dim_behind_dialogs` in `settings.json`) to keep it at full brightness, or start `agent` with `AGENT_DIM_BEHIND_DIALOGS=0` to do so in one terminal. With `NO_COLOR` set, the terminal's faint text attribute does the dimming.
 
 ## Reduced motion
 
