@@ -13,7 +13,8 @@ pub fn local_file(url: &str, cwd: &str) -> Option<PathBuf> {
         Some((path, line)) if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) => path,
         _ => path,
     };
-    let path = Path::new(cwd).join(path);
+    // Links use `/` everywhere. Rebuilt from its parts, the path is written the way this system writes it.
+    let path: PathBuf = Path::new(cwd).join(path).components().collect();
     path.exists().then_some(path)
 }
 
