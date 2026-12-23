@@ -759,6 +759,40 @@ test("WEB-08: a page opens in the session in front when its browser is open, and
   }
 });
 
+test("WEB-08: a page that comes while another session starts waits for it", async ({ launch }) => {
+  const home = desktopHome();
+  const site = await website();
+  const app = await launch(home, FAST);
+  const { page } = app;
+  type Held = { held?: () => void };
+  try {
+    await front(page, "a");
+    // The first session to start from here takes as long as the test says.
+    await page.evaluate(() => {
+      const real = window.fetch;
+      const slow = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const world = window as unknown as Held;
+        if (!world.held && String(input).endsWith("/start_session"))
+          await new Promise<void>((resolve) => (world.held = resolve));
+        return real(input, init);
+      };
+      window.fetch = slow as typeof fetch;
+    });
+    await page.getByRole("button", { name: "New thread", exact: true }).first().click();
+    await expect.poll(() => page.evaluate(() => !!(window as unknown as Held).held)).toBe(true);
+    await open(home, `http://127.0.0.1:${site.port}/meanwhile`);
+    await page.waitForTimeout(1_000);
+    expect(await sessions(page)).toHaveLength(1);
+    await page.evaluate(() => (window as unknown as Held).held!());
+    await shows(app, `http://127.0.0.1:${site.port}/meanwhile`);
+    expect(await sessions(page), "the thread the user started and the page's own").toHaveLength(3);
+    await expect(toasts(page).locator("li")).toHaveCount(0);
+  } finally {
+    await app.quit();
+    await site.close();
+  }
+});
+
 test("WEB-08: pages a launch is started with share one session", async ({ launch }) => {
   test.skip(process.platform === "win32", "the launch with arguments is a shell script; app.ts's launch takes none");
   const home = desktopHome();

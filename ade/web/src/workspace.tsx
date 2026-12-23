@@ -1047,6 +1047,10 @@ export function WorkspacePage() {
     setWorkspace((old) => old && showTab(old, next));
     requestAnimationFrame(() => focusTab(tabKey(next)));
   };
+  const sessionForLink = async (project: string) => {
+    while (opening.current) await new Promise((resolve) => setTimeout(resolve, 50));
+    return newSession(project, true);
+  };
   // A page from another app, once Agent is the default browser: a tab beside the open one, else a session of its own.
   const openWebPage = async (url: string) => {
     const beside =
@@ -1055,7 +1059,7 @@ export function WorkspacePage() {
       !botPlace &&
       !!workspace &&
       shownGroups(workspace).some((group) => group.tabs[group.active]?.kind === "browser");
-    if (!beside) await newSession("", true);
+    if (!beside) await sessionForLink("");
     // Committed at once: the link after this one looks for the browser this one opened.
     flushSync(() => {
       openBrowserTab(url);
@@ -1065,7 +1069,7 @@ export function WorkspacePage() {
   const openPullRequest = async (path: string, number: number) => {
     const local = (session?: SessionInfo) => session?.project === path && localProject(session);
     const session = local(chat) ? chat?.id : list.data?.find(local)?.id;
-    const owner = session ?? (await newSession(path, true));
+    const owner = session ?? (await sessionForLink(path));
     if (!owner) return;
     panel.closeMobile();
     setBotPlace(null);
