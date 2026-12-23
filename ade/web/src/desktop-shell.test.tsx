@@ -75,6 +75,16 @@ describe("what a link asks before it opens anything", () => {
     expect(asked.actions).toEqual([{ label: "Add computer", answer: "add", primary: true }]);
   });
 
+  test("a pairing link with a code: what the link allows is said, and that a yes turns linking on", () => {
+    const asked = linkQuestion({ kind: "link", origin: "https://box.example.ts.net", off: false });
+    expect(asked.title).toBe("Link the computer at https://box.example.ts.net?");
+    expect(asked.body).toMatch(/start sessions there, which ask before commands.*only if you trust whoever made it\.$/);
+    expect(asked.actions).toEqual([{ label: "Link computer", answer: "link", primary: true }]);
+    expect(linkQuestion({ kind: "link", origin: "https://box.example.ts.net", off: true }).body).toMatch(
+      /Linked environments are off on this computer\. Continuing turns them on\.$/,
+    );
+  });
+
   test("every question can be backed out of", () => {
     const asked = linkQuestion({ kind: "missing-repository", repository, destination: "~/widgets" });
     const html = renderToStaticMarkup(

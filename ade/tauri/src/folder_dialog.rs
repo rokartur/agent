@@ -5,11 +5,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::Webview;
-use tauri_runtime_cef::cef::*;
 
 use crate::local_page::own_window;
 
-/// One chooser at a time: CEF answers a second request while one is open with nothing at all.
+/// One chooser at a time: a second request while one is open gets no folder.
 static PICKING: AtomicBool = AtomicBool::new(false);
 
 /// Frees [`PICKING`] however the pick ends, a closed window dropping its future included.
@@ -27,18 +26,9 @@ impl Drop for Picking {
     }
 }
 
-wrap_run_file_dialog_callback! {
-    struct FolderPicked { result: async_channel::Sender<Option<String>> }
-    impl RunFileDialogCallback {
-        fn on_file_dialog_dismissed(&self, file_paths: Option<&mut CefStringList>) {
-            let folder = file_paths.and_then(|paths| std::mem::take(paths).into_iter().next());
-            let _ = self.result.try_send(folder);
-        }
-    }
-}
-
 /// The folder the user chose, or None when they cancelled. `initial_path` (or the nearest folder above it that is
-/// there) is where the chooser opens.
+/// there) is where the chooser opens. It asks for the webview, not a "webview window": with a browser tab open the window
+/// holds a second web view, and Tauri then refuses the command.
 #[tauri::command]
 pub async fn project_pick_folder(webview: Webview, initial_path: Option<String>) -> Result<Option<String>, String> {
     own_window(&webview)?;
@@ -76,24 +66,106 @@ pub(crate) async fn pick_model(webview: &Webview) -> Result<Option<String>, Stri
     pick(webview, None, false).await
 }
 
+// The three choosers below are the system's own. CEF's is made for uploads: its button says "Upload", it opens beside the
+// folder it is given and, but on Windows, cannot make a folder.
+
+#[cfg(target_os = "macos")]
 async fn pick(webview: &Webview, start: Option<String>, folder: bool) -> Result<Option<String>, String> {
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSWindow};
+    use objc2_foundation::{NSString, NSURL};
+    use tauri::Manager;
     let (result, picked) = async_channel::bounded(1);
-    webview
-        .with_webview(move |webview| {
-            if let Some(host) = webview.downcast_ref::<tauri_runtime_cef::Webview>().and_then(|view| view.browser().host()) {
-                let start = start.map(|start| CefString::from(start.as_str()));
-                // CEF reads the filter list even for a folder-only dialog.
-                host.run_file_dialog(
-                    if folder { FileDialogMode::OPEN_FOLDER } else { FileDialogMode::OPEN },
-                    None,
-                    start.as_ref(),
-                    Some(&mut CefStringList::new()),
-                    Some(&mut FolderPicked::new(result)),
-                );
+    let window = webview.window();
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let (Some(mtm), Ok(owner)) = (objc2::MainThreadMarker::new(), owner.ns_window()) else { return };
+            // SAFETY: AppKit's window of a Tauri window that `owner` keeps, on the main thread.
+            let owner = unsafe { &*owner.cast::<NSWindow>() };
+            let panel = NSOpenPanel::openPanel(mtm);
+            panel.setCanChooseDirectories(folder);
+            panel.setCanChooseFiles(!folder);
+            panel.setCanCreateDirectories(folder);
+            if let Some(start) = start {
+                panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str(&start))));
             }
+            let chosen = panel.clone();
+            let done = block2::RcBlock::new(move |response| {
+                let path = (response == NSModalResponseOK).then(|| chosen.URL()).flatten().and_then(|url| url.path());
+                let _ = result.try_send(path.map(|path| path.to_string()));
+            });
+            panel.beginSheetModalForWindow_completionHandler(owner, &done);
         })
         .map_err(|error| error.to_string())?;
     picked.recv().await.map_err(|_| "The picker could not open.".to_string())
+}
+
+#[cfg(target_os = "linux")]
+async fn pick(webview: &Webview, start: Option<String>, folder: bool) -> Result<Option<String>, String> {
+    use gtk4::prelude::FileExt;
+    use gtk4::{DialogError, FileDialog, gio, glib};
+    use tauri::Manager;
+    let (result, picked) = async_channel::bounded(1);
+    let window = webview.window();
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let chooser = FileDialog::new();
+            if let Some(start) = start {
+                chooser.set_initial_folder(Some(&gio::File::for_path(start)));
+            }
+            let done = move |answer: Result<gio::File, glib::Error>| {
+                let _ = result.try_send(match answer {
+                    Ok(file) => Ok(file.path().map(|path| path.to_string_lossy().into_owned())),
+                    Err(error) if error.matches(DialogError::Dismissed) => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                });
+            };
+            let owner = owner.gtk_window().ok();
+            if folder { chooser.select_folder(owner.as_ref(), gio::Cancellable::NONE, done) } else { chooser.open(owner.as_ref(), gio::Cancellable::NONE, done) }
+        })
+        .map_err(|error| error.to_string())?;
+    picked.recv().await.map_err(|_| "The picker could not open.".to_string())?
+}
+
+#[cfg(windows)]
+async fn pick(webview: &Webview, start: Option<String>, folder: bool) -> Result<Option<String>, String> {
+    let owner = webview.window().hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let (result, picked) = async_channel::bounded(1);
+    // The dialog runs a message loop of its own, on a thread of its own.
+    std::thread::Builder::new()
+        .name("ade-chooser".into())
+        .spawn(move || result.try_send(file_dialog(owner, start.as_deref(), folder).map_err(|error| error.to_string())))
+        .map_err(|error| error.to_string())?;
+    picked.recv().await.map_err(|_| "The picker could not open.".to_string())?
+}
+
+#[cfg(windows)]
+fn file_dialog(owner: isize, start: Option<&str>, folder: bool) -> windows::core::Result<Option<String>> {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    // SAFETY: COM on this thread alone, which ends with the dialog; the name is freed once, after it is copied.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let kind = if folder { FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS } else { FOS_FORCEFILESYSTEM };
+        dialog.SetOptions(dialog.GetOptions()? | kind)?;
+        // Windows reads only backslashes here, and a typed path may have others.
+        if let Some(start) = start.and_then(|start| std::path::absolute(start).ok())
+            && let Ok(start) = SHCreateItemFromParsingName::<_, _, IShellItem>(&windows::core::HSTRING::from(start.as_path()), None)
+        {
+            dialog.SetFolder(&start)?;
+        }
+        match dialog.Show(Some(HWND(owner as _))) {
+            Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+            shown => shown?,
+        }
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = name.to_hstring().to_string_lossy();
+        CoTaskMemFree(Some(name.0 as _));
+        Ok(Some(path))
+    }
 }
 
 #[cfg(test)]

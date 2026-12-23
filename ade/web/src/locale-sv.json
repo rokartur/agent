@@ -574,5 +574,15 @@
   "You’ve reached the profile limit": "Du har nått gränsen för antal profiler",
   "{browser} is open, so its cookies can’t be read yet. Quit it, then continue.": "{browser} är öppen, så dess cookies kan inte läsas än. Avsluta den och fortsätt sedan.",
   "{organization}'s policy does not allow importing browser cookies.": "Policyn för {organization} tillåter inte import av cookies från webbläsare.",
-  "{sites} and {count} more": "{sites} och {count} till"
+  "{sites} and {count} more": "{sites} och {count} till",
+  "Link the computer at {origin}?": "Länka datorn på {origin}?",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "Agenter här kan då starta sessioner där, som frågar före kommandon och filändringar. Länkens kod fungerar en gång: fortsätt bara om du litar på den som skapade den.",
+  "Linked environments are off on this computer. Continuing turns them on.": "Länkade miljöer är avstängda på den här datorn. Om du fortsätter slås de på.",
+  "Link computer": "Länka dator",
+  "Could not link the computer": "Det gick inte att länka datorn",
+  "Computer linked": "Datorn är länkad",
+  "{name} is in Settings → Environments → Linked environments.": "{name} finns under Inställningar → Miljöer → Länkade miljöer.",
+  "This link's pairing code does not read. Make a new link on that computer.": "Länkens parkopplingskod går inte att läsa. Skapa en ny länk på den datorn.",
+  "Copy pairing link": "Kopiera parkopplingslänk",
+  "Open it on the other computer: its Agent links to this one.": "Öppna den på den andra datorn: dess Agent länkas till den här."
 }

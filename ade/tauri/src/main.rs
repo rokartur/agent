@@ -29,6 +29,7 @@ mod loopback_frames;
 mod mcp_apps;
 mod media;
 mod mobile_terminal;
+mod notice;
 mod onboarding;
 mod os;
 mod pasted_keys;
@@ -327,6 +328,8 @@ fn main() {
     let builder = tauri::Builder::default().runtime(cef);
     #[cfg(target_os = "linux")]
     let builder = builder.on_window_event(linux_window::on_window_event);
+    #[cfg(not(windows))]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     let app = builder
         .enable_macos_default_menu(false)
         .on_menu_event(desktop::menu_event)
@@ -338,7 +341,6 @@ fn main() {
         .manage(external_mcp::ExternalMcp::open(&root))
         .manage(sidebar::Missing(ade_core::sidebar::missing(&store)))
         .manage(std::sync::Mutex::new(store))
-        .plugin(tauri_plugin_notification::init())
         .manage(Launch { started: Instant::now(), bench })
         .manage(os::Inbox::new(desktop::projects(&instance.args, &instance.cwd)))
         .manage(ipc::Sessions::default())
@@ -364,7 +366,7 @@ fn main() {
             linux_window::start(&handle);
             app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
-            os::on_notification_click(&handle)?;
+            notice::start(&handle)?;
             if bench.is_none() {
                 pasted_keys::start(root.clone());
                 browser::sweep_profiles(&handle);
@@ -445,6 +447,8 @@ fn main() {
                 app.state::<local_page::LocalPages>().close_window(&label);
             }
             tauri::RunEvent::Exit => {
+                #[cfg(windows)]
+                notice::clear();
                 desktop::stop(app);
                 linked_hosts::stop(app);
                 external_mcp::stop(app);

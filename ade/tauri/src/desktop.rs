@@ -15,6 +15,8 @@ mod keyboard;
 mod links;
 mod menu;
 mod paste;
+#[cfg(any(not(target_os = "macos"), test))]
+mod scheme;
 #[cfg(any(target_os = "macos", test))]
 mod trackpad;
 
@@ -77,12 +79,19 @@ struct Harness {
     /// `ADE_DESKTOP_FAKE_CLI`: a file to stand for the CLI bundled with the app.
     #[cfg(unix)]
     cli: Option<PathBuf>,
+    /// The harness's own mode, and its argument.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    port: Option<String>,
+    /// `ADE_DESKTOP_REGISTER_LINKS=on`: `agent://` links are registered as a user's launch does, for the test's own user.
+    /// A link then starts the app in the harness's mode too.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    register_links: bool,
 }
 
 fn harness(args: impl IntoIterator<Item = String>, var: impl Fn(&str) -> Option<String>) -> Harness {
-    if !args.into_iter().any(|arg| arg.strip_prefix("--remote-debugging-port=").is_some_and(|port| port.parse::<u16>().is_ok())) {
+    let Some(port) = args.into_iter().find(|arg| arg.strip_prefix("--remote-debugging-port=").is_some_and(|port| port.parse::<u16>().is_ok())) else {
         return Harness::default();
-    }
+    };
     Harness {
         platform: var("ADE_DESKTOP_FAKE_PLATFORM").and_then(|name| Platform::named(&name)),
         primary_paste: var("ADE_DESKTOP_FAKE_PRIMARY_PASTE").and_then(|value| match value.as_str() {
@@ -93,6 +102,18 @@ fn harness(args: impl IntoIterator<Item = String>, var: impl Fn(&str) -> Option<
         counted_paste: var("ADE_DESKTOP_FAKE_PASTE").is_some_and(|value| value == "count"),
         #[cfg(unix)]
         cli: var("ADE_DESKTOP_FAKE_CLI").filter(|path| !path.is_empty()).map(PathBuf::from),
+        port: Some(port),
+        register_links: var("ADE_DESKTOP_REGISTER_LINKS").is_some_and(|value| value == "on"),
+    }
+}
+
+/// The arguments a link's start gets before the link, or None where this launch leaves the system's links alone: a test
+/// that did not ask, and a developer's build, which would take the links from the installed app.
+#[cfg(any(not(target_os = "macos"), test))]
+fn link_args(harness: &Harness, debug: bool) -> Option<Vec<String>> {
+    match &harness.port {
+        Some(port) => harness.register_links.then(|| vec![port.clone()]),
+        None => (!debug).then(Vec::new),
     }
 }
 
@@ -263,6 +284,15 @@ pub fn start(app: &AppHandle) {
     if desktop.bench {
         return;
     }
+    // Off this thread: Linux runs two tools for it.
+    #[cfg(not(target_os = "macos"))]
+    if let Some(args) = link_args(&desktop.env.harness, cfg!(debug_assertions)) {
+        let _ = std::thread::Builder::new().name("ade-link-scheme".into()).spawn(move || {
+            if let Err(error) = crate::background::stay::program().and_then(|program| scheme::register(&program, &args)) {
+                eprintln!("ade: {error}");
+            }
+        });
+    }
     let announce = {
         let app = app.clone();
         Arc::new(move || {
@@ -393,6 +423,12 @@ fn frontend_changed(app: &AppHandle, state: &FrontendState) {
     // The View menu names the saved frontend. Not from here: this runs under the frontend's own switch.
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || install_menu(&handle));
+}
+
+/// `text` in the window's language, for what the system shows on the app's behalf.
+#[cfg(windows)]
+pub fn translated(app: &AppHandle, text: &str) -> String {
+    menu::translated(&app.state::<Desktop>().menu_locale.lock().unwrap(), text)
 }
 
 /// Builds the menu for the frontend as it is now and puts it in place: the menu bar on macOS, the Alt-tap popup
@@ -841,8 +877,18 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(read.cli, Some(PathBuf::from("/tmp/fixture/agent")));
         // The harness without the variables, or with values that mean nothing, runs as the app does.
-        assert_eq!(harness(args(&["--remote-debugging-port=9333"]), |_| None), Harness::default());
-        assert_eq!(harness(args(&["--remote-debugging-port=9333"]), |name| Some(if name.ends_with("CLI") { String::new() } else { "maybe".to_string() })), Harness::default());
+        let plain = || Harness { port: Some("--remote-debugging-port=9333".into()), ..Harness::default() };
+        assert_eq!(harness(args(&["--remote-debugging-port=9333"]), |_| None), plain());
+        assert_eq!(harness(args(&["--remote-debugging-port=9333"]), |name| Some(if name.ends_with("CLI") { String::new() } else { "maybe".to_string() })), plain());
+    }
+
+    #[test]
+    fn a_users_launch_registers_links_and_a_test_or_a_developers_build_does_not() {
+        assert_eq!(link_args(&Harness::default(), false), Some(Vec::new()));
+        assert_eq!(link_args(&Harness::default(), true), None);
+        let test = |on| Harness { port: Some("--remote-debugging-port=9333".into()), register_links: on, ..Harness::default() };
+        assert_eq!(link_args(&test(false), false), None);
+        assert_eq!(link_args(&test(true), true), Some(vec!["--remote-debugging-port=9333".to_string()]));
     }
 
     #[test]

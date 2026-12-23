@@ -477,6 +477,47 @@ test("WIN-08: where the desktop turns the middle-click paste off, a middle click
   await app.quit();
 });
 
+test("WIN-08: on macOS and Windows a middle click pastes neither the selection nor the clipboard, in the composer or the terminal", async ({
+  launch,
+}) => {
+  test.skip(process.platform === "linux", "Linux pastes the primary selection: primary-paste.e2e.ts");
+  const home = desktopHome();
+  const { page, quit } = await launch(home, { ...FAST, SHELL: "/bin/sh" });
+  await front(page, "a");
+  // Text a wrong paste would show. The user's own is as good, and stays.
+  await page.evaluate(async () => {
+    if (!(await navigator.clipboard.readText())) await navigator.clipboard.writeText("clipboard words");
+  });
+  await composer(page).fill("selected words");
+  await composer(page).selectText();
+  const selection = await composer(page).evaluate((node: HTMLTextAreaElement) => [
+    node.selectionStart,
+    node.selectionEnd,
+  ]);
+  expect(selection).toEqual([0, "selected words".length]);
+  await composer(page).click({ button: "middle" });
+  await page.waitForTimeout(500);
+  await expect(composer(page)).toHaveValue("selected words");
+
+  await page.keyboard.press("ControlOrMeta+j");
+  const terminal = page.locator("[data-terminal]:visible .xterm");
+  await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
+  await terminal.click({ button: "middle" });
+  await page.waitForTimeout(500);
+  await page.keyboard.type("echo typed > typed-proof");
+  await page.keyboard.press("Enter");
+  // Pasted text would stand before the command. Windows PowerShell writes the file in UTF-16.
+  const typed = join(home, "typed-proof");
+  const proof = () =>
+    existsSync(typed) &&
+    readFileSync(typed, "utf8")
+      .replace(/[^\x20-\x7e]/g, "")
+      .trim();
+  await expect.poll(proof, { timeout: 30_000 }).toBe("typed");
+  await expect(composer(page)).toHaveValue("selected words");
+  await quit();
+});
+
 function script(path: string, body: string) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `#!/bin/sh\n${body}\n`);

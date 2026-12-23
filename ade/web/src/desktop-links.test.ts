@@ -15,7 +15,7 @@ import {
   readPairing,
   type LinkWorld,
 } from "./desktop-links";
-import { parseNewThreadLink, type NewThreadLink } from "./desktop-prompt-link";
+import { pairingLink, parseNewThreadLink, type NewThreadLink } from "./desktop-prompt-link";
 import { nameProblem } from "./environment-model";
 
 const sessions = [
@@ -256,6 +256,7 @@ describe("a pairing link", () => {
   test("names a computer by its Tailscale machine name", () => {
     expect(readPairing("https://studio.tail1234.ts.net/pair#token", nameProblem)).toEqual({
       ok: true,
+      kind: "machine",
       origin: "https://studio.tail1234.ts.net",
       machine: "studio",
     });
@@ -268,6 +269,38 @@ describe("a pairing link", () => {
       expect(pairing.ok, url).toBe(false);
       expect(!pairing.ok && pairing.problem).toMatch(/Nothing was added\. You can add a computer by name in Settings/);
     }
+  });
+});
+
+describe("a pairing link with a one-time code", () => {
+  const code = "WXYZ23456789";
+
+  test("leads to that computer at the link's own address, an IP address and a port too", () => {
+    for (const origin of [
+      "https://studio.tail1234.ts.net",
+      "https://192.168.1.20:8443",
+      "http://100.101.102.103:3773",
+      "http://127.0.0.1:41234",
+    ]) {
+      const paired = { ok: true, kind: "code", origin, code };
+      expect(readPairing(`${origin}/pair#token=${code}`, nameProblem)).toEqual(paired);
+      expect(readPairing(`${origin}/pair?token=${code}`, nameProblem)).toEqual(paired);
+    }
+  });
+
+  test("is refused before anything is asked where the code would cross a network in the clear, or does not read", () => {
+    const problem = (url: string) => {
+      const pairing = readPairing(url, nameProblem);
+      return pairing.ok ? "" : pairing.problem;
+    };
+    expect(problem(`http://192.168.1.20:3773/pair#token=${code}`)).toMatch(/^Plain http would send/);
+    expect(problem("https://studio.tail1234.ts.net/pair#token=nonsense")).toMatch(/pairing code does not read/);
+  });
+
+  test("is the link an invitation copies", () => {
+    const link = readLink(pairingLink("https://studio.tail1234.ts.net", "WXYZ-2345-6789"), sessions);
+    expect(link).toEqual({ kind: "pair", url: `https://studio.tail1234.ts.net/pair#token=${code}` });
+    expect(link.kind === "pair" && readPairing(link.url, nameProblem)).toMatchObject({ kind: "code", code });
   });
 });
 

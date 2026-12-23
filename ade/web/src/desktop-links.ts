@@ -6,6 +6,7 @@
 // tests drive them without a window. `desktop-shell.tsx` carries them out.
 
 import {
+  pairingCode,
   pairingOrigin,
   parseAppLink,
   parseNewThreadLink,
@@ -16,6 +17,8 @@ import {
   type PromptLinkPullRequest,
   type PromptLinkRepository,
 } from "./desktop-prompt-link";
+import { msg } from "./internationalization";
+import { addressProblem, looksLikeCode } from "./linked-hosts-model";
 
 /** T3 Code's titles for a link that opened nothing. */
 export const LINK_FAILED = "Could not open the link";
@@ -162,8 +165,13 @@ export const repositoryName = promptLinkRepositoryName;
 export const pullRequestName = (pullRequest: PromptLinkPullRequest) =>
   `${promptLinkRepositoryName(pullRequest.repository)}#${pullRequest.number}`;
 
-/** The computer a pairing link names. Agent reaches a computer by its Tailscale machine name, so that is what it adds. */
-export type Pairing = { ok: true; origin: string; machine: string } | { ok: false; problem: string };
+/** The computer a pairing link names. With a one-time code the two computers are linked directly, at the link's own
+ * address, as T3 Code pairs. Without one there is nothing to trade, so the computer is added by its Tailscale machine
+ * name. `problem` is a message of the catalogs, or English. */
+export type Pairing =
+  | { ok: true; kind: "code"; origin: string; code: string }
+  | { ok: true; kind: "machine"; origin: string; machine: string }
+  | { ok: false; problem: string };
 
 const NOTHING_ADDED = "Nothing was added. You can add a computer by name in Settings → Environments.";
 
@@ -171,6 +179,14 @@ export function readPairing(url: string, nameProblem: (name: string) => string):
   const origin = pairingOrigin(url);
   if (origin === null)
     return { ok: false, problem: `This pairing link has no http or https address. ${NOTHING_ADDED}` };
+  const code = pairingCode(url);
+  if (code !== null) {
+    const unsafe = addressProblem(origin);
+    if (unsafe) return { ok: false, problem: unsafe };
+    return looksLikeCode(code)
+      ? { ok: true, kind: "code", origin, code }
+      : { ok: false, problem: msg("This link's pairing code does not read. Make a new link on that computer.") };
+  }
   const host = new URL(origin).hostname;
   if (/^[\d.]+$/.test(host) || host.startsWith("[")) {
     return {
@@ -181,7 +197,7 @@ export function readPairing(url: string, nameProblem: (name: string) => string):
   const machine = host.split(".")[0] ?? "";
   const problem = machine ? nameProblem(machine) : "The link names no computer.";
   if (problem) return { ok: false, problem: `${problem} ${NOTHING_ADDED}` };
-  return { ok: true, origin, machine };
+  return { ok: true, kind: "machine", origin, machine };
 }
 
 /** A prompt a link carried, waiting for the composer of its session to take it. */

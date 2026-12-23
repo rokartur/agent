@@ -153,9 +153,9 @@ function systemPath(path: string) {
     .join(delimiter);
 }
 
-type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number; args?: string[] };
+export type LaunchOptions = { inheritEnv?: boolean; preferredPort?: number; args?: string[] };
 
-function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchOptions) {
+export function sandboxEnv(home: string, env: Record<string, string>, options?: LaunchOptions) {
   // A test that wants the CLI supplies a PATH with its own executable and provider configuration.
   const agent = process.platform === "win32" ? "agent.exe" : "agent";
   const path = (process.env.PATH ?? "")

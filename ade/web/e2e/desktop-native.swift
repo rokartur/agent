@@ -8,6 +8,9 @@
 //   desktop-native <pid> key <code> [cmd] [shift] [alt] [ctrl]   presses a key
 //   desktop-native <pid> menu                                   prints the menu bar as JSON
 //   desktop-native <pid> press <menu> <item> [<item>]           clicks an item of the menu bar
+//   desktop-native <pid> panels                                 prints the open file panels as JSON
+//   desktop-native <pid> panel-press <button>                   clicks a button of the only open file panel
+//   desktop-native <pid> panel-name <text>                      fills the field that names a new folder
 import AppKit
 
 func fail(_ code: Int32, _ message: String) -> Never {
@@ -74,7 +77,51 @@ func row(_ element: AXUIElement) -> Row {
     )
 }
 
+/// The elements under `element` that `match` accepts. A file list can be endless, so it is not entered.
+func below(_ element: AXUIElement, where match: (AXUIElement) -> Bool) -> [AXUIElement] {
+    let role = value(element, kAXRoleAttribute) as? String
+    if role == kAXOutlineRole || role == kAXBrowserRole || role == kAXTableRole { return [] }
+    return children(element).flatMap { (match($0) ? [$0] : []) + below($0, where: match) }
+}
+
+func text(_ element: AXUIElement, _ name: String) -> String { value(element, name) as? String ?? "" }
+
+/// AppKit's open panels, on their own or as the sheet of a window.
+func panels() -> [AXUIElement] {
+    let windows = value(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    let isPanel = { (element: AXUIElement) in text(element, kAXIdentifierAttribute) == "open-panel" }
+    return windows.filter(isPanel) + windows.flatMap { children($0).filter(isPanel) }
+}
+
+func onlyPanel() -> AXUIElement {
+    let open = panels()
+    guard open.count == 1 else { fail(9, "Expected one open file panel, found \(open.count).") }
+    return open[0]
+}
+
+func buttons(_ panel: AXUIElement) -> [AXUIElement] {
+    below(panel) { value($0, kAXRoleAttribute) as? String == kAXButtonRole && !title($0).isEmpty }
+}
+
 switch arguments[2] {
+case "panels":
+    let states = panels().map { panel -> [String: Any] in
+        let folder = below(panel) { value($0, kAXRoleAttribute) as? String == kAXPopUpButtonRole }.map { text($0, kAXValueAttribute) }
+        return ["buttons": buttons(panel).map(title), "folder": folder.first { !$0.isEmpty } ?? ""]
+    }
+    FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: states))
+case "panel-press":
+    guard arguments.count == 4 else { fail(64, "panel-press needs a button") }
+    // The sheet that names a new folder lies over the panel, so its buttons come last.
+    guard let button = buttons(onlyPanel()).last(where: { title($0) == arguments[3] }) else { fail(6, "The file panel has no \(arguments[3]) button.") }
+    let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString)
+    if pressed != .success { fail(7, "The button did not take the click (\(pressed.rawValue)).") }
+case "panel-name":
+    guard arguments.count == 4 else { fail(64, "panel-name needs a text") }
+    let sheets = below(onlyPanel()) { value($0, kAXRoleAttribute) as? String == kAXSheetRole }
+    guard let field = sheets.flatMap({ below($0) { value($0, kAXRoleAttribute) as? String == kAXTextFieldRole } }).first,
+          AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, arguments[3] as CFString) == .success
+    else { fail(8, "The file panel asks for no folder name.") }
 case "minimize-focused":
     // CDP cannot minimize an AppKit window. Only operate on the test process.
     guard let windows = value(application, kAXWindowsAttribute) as? [AXUIElement], windows.count == 2,

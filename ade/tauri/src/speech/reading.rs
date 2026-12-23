@@ -443,8 +443,8 @@ pub fn read_aloud_model_cancel(speech: State<Speech>, id: String) -> ReadingMode
 /// Takes a model file the user picks, and fetches what it needs beside it. Answers with the model it is; None when
 /// nothing was picked. As with a speech model, the path comes from the native file chooser alone.
 #[tauri::command]
-pub async fn read_aloud_model_import(app: AppHandle, window: tauri::WebviewWindow) -> Result<Option<(String, ReadingModels)>, String> {
-    let Some(source) = crate::folder_dialog::pick_model(&window).await? else {
+pub async fn read_aloud_model_import(app: AppHandle, webview: tauri::Webview) -> Result<Option<(String, ReadingModels)>, String> {
+    let Some(source) = crate::folder_dialog::pick_model(&webview).await? else {
         return Ok(None);
     };
     tauri::async_runtime::spawn_blocking(move || {

@@ -1337,5 +1337,15 @@
   "You've reached the profile limit. Delete a profile or import into an existing one.": "Osiągnięto limit profili. Usuń profil albo zaimportuj do istniejącego.",
   "{browser} is open, so its cookies can’t be read yet. Quit it, then continue.": "{browser} jest otwarta, więc jej pliki cookie nie mogą być jeszcze odczytane. Zamknij ją, a następnie kontynuuj.",
   "{organization}'s policy does not allow importing browser cookies.": "Zasady {organization} nie zezwalają na importowanie plików cookie przeglądarki.",
-  "{sites} and {count} more": "{sites} i jeszcze {count}"
+  "{sites} and {count} more": "{sites} i jeszcze {count}",
+  "Link the computer at {origin}?": "Powiązać komputer pod adresem {origin}?",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "Agenci z tego komputera będą mogli uruchamiać tam sesje, które pytają przed poleceniami i zmianami plików. Kod z linku działa raz: kontynuuj tylko wtedy, gdy ufasz osobie, która go utworzyła.",
+  "Linked environments are off on this computer. Continuing turns them on.": "Powiązane środowiska są na tym komputerze wyłączone. Kontynuowanie je włączy.",
+  "Link computer": "Powiąż komputer",
+  "Could not link the computer": "Nie udało się powiązać komputera",
+  "Computer linked": "Powiązano komputer",
+  "{name} is in Settings → Environments → Linked environments.": "{name} znajdziesz w Ustawienia → Środowiska → Powiązane środowiska.",
+  "This link's pairing code does not read. Make a new link on that computer.": "Nie można odczytać kodu parowania z tego linku. Utwórz nowy link na tamtym komputerze.",
+  "Copy pairing link": "Kopiuj link parowania",
+  "Open it on the other computer: its Agent links to this one.": "Otwórz go na drugim komputerze: jego Agent powiąże się z tym."
 }

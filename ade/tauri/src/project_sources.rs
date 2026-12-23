@@ -7,7 +7,7 @@ mod clone;
 mod create;
 mod github;
 mod paths;
-mod run;
+pub(crate) mod run;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

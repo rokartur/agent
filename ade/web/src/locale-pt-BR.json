@@ -574,5 +574,15 @@
   "You’ve reached the profile limit": "Você atingiu o limite de perfis",
   "{browser} is open, so its cookies can’t be read yet. Quit it, then continue.": "{browser} está aberto, então os cookies dele ainda não podem ser lidos. Feche-o e continue.",
   "{organization}'s policy does not allow importing browser cookies.": "A política de {organization} não permite importar cookies do navegador.",
-  "{sites} and {count} more": "{sites} e mais {count}"
+  "{sites} and {count} more": "{sites} e mais {count}",
+  "Link the computer at {origin}?": "Vincular o computador em {origin}?",
+  "Agents here can then start sessions there, which ask before commands and file changes. The link's code works once: continue only if you trust whoever made it.": "Os agentes daqui poderão iniciar sessões lá, que perguntam antes de comandos e alterações de arquivos. O código do link funciona uma vez: continue apenas se confiar em quem o criou.",
+  "Linked environments are off on this computer. Continuing turns them on.": "Os ambientes vinculados estão desativados neste computador. Continuar os ativa.",
+  "Link computer": "Vincular computador",
+  "Could not link the computer": "Não foi possível vincular o computador",
+  "Computer linked": "Computador vinculado",
+  "{name} is in Settings → Environments → Linked environments.": "{name} está em Configurações → Ambientes → Ambientes vinculados.",
+  "This link's pairing code does not read. Make a new link on that computer.": "Não foi possível ler o código de pareamento deste link. Crie um novo link naquele computador.",
+  "Copy pairing link": "Copiar link de pareamento",
+  "Open it on the other computer: its Agent links to this one.": "Abra-o no outro computador: o Agent de lá se vincula a este."
 }
