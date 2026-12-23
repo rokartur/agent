@@ -1318,6 +1318,14 @@ fn an_idle_session_unloads_unless_start_session_started_it_or_the_setting_is_off
     assert_eq!(app.unload_after(), half_hour);
     app.settings.unload_idle_sessions_after_minutes = 0;
     assert_eq!(app.unload_after(), None);
+
+    // The wait does not start while an agent works, also after the turn that started it.
+    assert!(!app.background_running());
+    let agent = Arc::new(crate::agent::subagent::scan_run());
+    app.subagents.lock().unwrap().list.push(agent.clone());
+    assert!(app.working.is_none() && app.background_running());
+    agent.state.lock().unwrap().result = Some(Ok("done".into()));
+    assert!(!app.background_running());
 }
 
 #[test]

@@ -28,6 +28,8 @@ enum Action {
     Worker(Work),
     Background(Box<dyn FnOnce() -> Result<Value, String> + Send>),
     Save(Box<dyn FnOnce() -> Result<Box<PreparedWrite>, String> + Send>),
+    /// A thread of its own answers, so the window's next panel need not wait for it.
+    Later,
 }
 
 use Action::{Reply, Worker};
@@ -149,6 +151,7 @@ impl App {
             "expand_tools": self.settings.expand_tools,
             "expand_thinking": self.settings.expand_thinking,
             "copy_on_select": self.settings.copy_on_select,
+            "inline_diffs": self.settings.inline_diffs,
         });
         json!({"sessionUpdate":"available_commands_update","availableCommands":available,"_meta":{"agent":{"waitCommands":waiting,"transcript":transcript}}})
     }
@@ -215,10 +218,25 @@ impl App {
                 }
                 Err("Another panel is still loading. Try again when it finishes.".into())
             }
+            Ok(Action::Later) => return,
             Ok(Reply(reply)) => Ok(reply),
             Err(error) => Err(error),
         };
         self.stream.respond(request, result);
+    }
+
+    /// The window asks after its own turn, so no window pays for a guess nobody sees. An empty reply means none.
+    fn suggest_to_window(&self, request: Request) {
+        let answer = self.entries.iter().rev().find_map(|entry| match &entry.item {
+            Item::Assistant { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        });
+        let suggest = answer.filter(|_| self.settings.prompt_suggestions && self.ready_for_change().is_ok()).and_then(|answer| self.prompt_suggestion(answer));
+        let events = self.events.clone();
+        std::thread::spawn(move || {
+            let reply = suggest.and_then(|suggest| suggest()).map_or_else(|| json!({}), |text| json!({"suggestion": text}));
+            let _ = events.send(Msg::WindowResult(request, Ok(reply)));
+        });
     }
 
     fn question_files(&mut self, client: u64, control: &Value) -> Result<Value, String> {
@@ -287,6 +305,11 @@ impl App {
                     }
                 }
                 self.set_window_option(client, option, control["value"].as_str().unwrap_or_default())
+            }
+            Some("prompt_suggestion") => {
+                self.check_window_mode(client)?;
+                self.suggest_to_window(request);
+                Ok(Action::Later)
             }
             Some("rewind") => {
                 self.check_window_mode(client)?;

@@ -749,6 +749,26 @@ fn session_actions_create_independent_threads_and_confirmations_belong_to_one_co
     assert!(!std::fs::read_to_string(session).unwrap().contains("Separate question"));
 }
 
+#[test]
+fn a_window_asks_for_the_next_prompt_after_its_turn_and_nobody_else_sees_it() {
+    for on in [true, false] {
+        let home = temporary_repository("suggest");
+        std::fs::write(home.dir.join(".agents/settings.json"), json!({"prompt_suggestions": on, "small_model": "claude-haiku-9"}).to_string()).unwrap();
+        let api = fake_api(vec![reply(&[text("Sorted the pears.")], "end_turn")]);
+        let server = start(&home, &api, &["--ask", "--model", "claude-sonnet-9"]);
+        let (mut owner, _) = Window::managed(&server.socket, None);
+        let (mut observer, _) = Window::managed(&server.socket, None);
+        let ask = |window: &mut Window, id: u64| window.control(json!({"id":id,"method":"prompt_suggestion"})).pop().unwrap()["control"]["result"].clone();
+        assert_eq!(ask(&mut owner, 1), json!({}), "no answer to follow yet");
+        owner.send(&json!({"id":2,"prompt":[text("Sort the pears.")]}));
+        owner.until(|line| line["turn"] == "end");
+        // The fake API answers every request without tools with this text.
+        assert_eq!(ask(&mut owner, 3), if on { json!({"suggestion": "Fake title"}) } else { json!({}) });
+        let seen = observer.control(json!({"id":4,"method":"command","text":"/session"}));
+        assert!(seen.iter().any(|line| line["turn"] == "end") && !seen.iter().any(|line| line.to_string().contains("suggestion")), "{seen:?}");
+    }
+}
+
 impl Window {
     fn terminal(socket: &Path) -> Window {
         let writer = UnixStream::connect(socket).unwrap();
