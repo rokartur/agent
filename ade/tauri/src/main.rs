@@ -254,6 +254,10 @@ fn main() {
     if bench.is_none() && ade_core::instance::hand_off(&socket, &instance) {
         return;
     }
+    #[cfg(windows)]
+    if let Err(error) = ade_core::windows::share_console() {
+        eprintln!("ade: no console for the programs it starts: {error}");
+    }
     // Finder, the Dock and `open` start an app in / with launchd's environment, which lacks the login shell's: the PATH
     // where agent CLIs, git and gh install, and the variables they read. Children inherit what is set here.
     if bench.is_none() && instance.cwd == Path::new("/") {
