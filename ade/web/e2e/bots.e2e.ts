@@ -513,6 +513,81 @@ test("a question is answered in the Inbox once, and only its own job goes on", a
   await quit();
 });
 
+test("a bot looks for work on its own once told to, and only offers what it finds", async ({ launch }) => {
+  const { home, env, said } = botsHome({
+    bots: [
+      {
+        id: "scout",
+        name: "Scout",
+        access: "operate",
+        mode: "full-access",
+        instructions:
+          '%%session_list\n%%memory_propose {"text":"Unasked"}\n%%work_suggest {"title":"Fix the flaky test","prompt":"It fails every night."}',
+      },
+    ],
+  });
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  expect((await view(page)).jobs, "never by itself").toHaveLength(0);
+  await panelOf(page).locator('[data-bot="scout"]').click();
+  await page.getByRole("region", { name: "Scout", exact: true }).getByRole("button", { name: "Edit" }).click();
+  const form = page.getByRole("region", { name: "Edit Scout" });
+  await form.getByText("More options").click();
+  await form.getByRole("combobox", { name: "Looks for work on its own" }).click();
+  await page.getByRole("option", { name: "Every hour" }).click();
+  await shot(page, "bot-form-looks");
+  await form.getByRole("button", { name: "Save" }).click();
+
+  await panelOf(page).getByRole("button", { name: "Inbox, 1" }).click({ timeout: 30_000 });
+  const inbox = page.getByRole("region", { name: "Inbox" });
+  const card = inbox.getByRole("article", { name: "Suggested job: Fix the flaky test" });
+  await expect(card).toContainText("It fails every night.");
+  const look = async () => (await view(page)).jobs.find((job) => job.look);
+  await expect.poll(async () => (await look())?.state).toBe("done");
+  const session = (await look())!.session;
+  expect((await view(page)).sessions.find((one) => one.id === session)).toMatchObject({ unread: false });
+  expect((await view(page)).memories, "a look changes nothing").toHaveLength(0);
+  expect(said().find((entry) => entry.tool === "session_list")).toMatchObject({ failed: false });
+  expect(said().find((entry) => entry.tool === "memory_propose")).toMatchObject({ failed: true });
+  const chosen = () => said().filter((entry) => entry.option === "mode");
+  expect(chosen().map((entry) => entry.value)).toEqual(["full-access", "plan"]);
+  await shot(page, "inbox-suggestion");
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(panelOf(page).getByRole("button", { name: "Inbox", exact: true })).toBeVisible();
+  expect((await view(page)).jobs, "the next look is an hour away").toHaveLength(2);
+  await quit();
+});
+
+test("a bot that may start what it finds does so in a session of its own, with its own permissions", async ({
+  launch,
+}) => {
+  const { home, env, said } = botsHome({
+    bots: [
+      {
+        id: "scout",
+        name: "Scout",
+        mode: "full-access",
+        look_every: 24,
+        look_starts: true,
+        instructions: '%%work_suggest {"title":"Fix the flaky test","prompt":"%%say Fixed."}',
+      },
+    ],
+  });
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  const job = async (look: boolean) => (await view(page)).jobs.find((one) => one.look === look);
+  await expect.poll(async () => (await job(false))?.session, { timeout: 30_000 }).toBeTruthy();
+  await expect.poll(async () => (await job(false))?.report).toContain("Fixed.");
+  expect((await job(false))!.session).not.toBe((await job(true))!.session);
+  expect(
+    said()
+      .filter((entry) => entry.option === "mode")
+      .map((entry) => entry.value),
+  ).toEqual(["full-access", "plan", "full-access"]);
+  await quit();
+});
+
 test("a mention in a group reaches that bot alone and its answer comes back there", async ({ launch }) => {
   const { home, env, said } = botsHome({
     bots: [

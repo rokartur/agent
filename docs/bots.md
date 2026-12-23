@@ -43,6 +43,7 @@ A name is enough to make a bot. These settings are under **More options** in its
 | --- | --- |
 | Model, Thinking, Permissions | The agent's own choices, listed by the agent. New sessions of the bot start with them. Full access runs every command without asking |
 | New work in a worktree of its own | Work in a repository stays apart from your checkout and from other bots |
+| Looks for work on its own | Never, every hour, every 4 hours or every day. See [Work it finds itself](#work-it-finds-itself) |
 | Jobs at once | More jobs wait in the queue, scheduled runs too |
 | Tokens in 24 hours | The next job waits once the bot's jobs used them. A scheduled run is reported as failed. Direct conversations do not count |
 | Dollars in 24 hours | The same, by what the agent says its requests cost. An agent that names no price is not held back |
@@ -54,7 +55,7 @@ Active work says why a job waits.
 
 **What its tools may do** has three settings: nothing beyond the bot's own session, read only, or read and change. You can narrow the tools to sessions, issues, pull requests and CI, or its browser and device.
 
-- **Clone without credentials** copies a profile without its account, access and permission mode.
+- **Clone without credentials** copies a profile without its account, access and permission mode. The copy does not look for work on its own.
 - **Pause** stops new work. **Archive** also takes the bot off the list and keeps its history.
 - **Read-only bots** in Settings → Bots stops all bots from starting anything new or changing anything through their tools, and you from doing it by button. A turn that already runs goes on until it ends or you stop it.
 - A routine that runs in an existing conversation keeps that conversation's account and permission mode, which you may have changed there. A new conversation starts with the bot's own.
@@ -89,6 +90,21 @@ A captain splits an order among the bots in its team, waits for them and returns
 The **Calendar** shows a week of runs in the time zone you choose. For each routine you can change the time zone, postpone or skip the next run, pause it, or run it now. A pause keeps the next runs from being made. One that runs already, or waits for its turn, goes on until you cancel it in the routine's runs under **Settings → Scheduled tasks**.
 
 Routines run on this computer while Agent runs. For each one, choose what happens to a time missed while it did not: run once when Agent starts, or leave the run out. The rest of the scheduler is in Settings → Scheduled tasks, webhooks included.
+
+### Work it finds itself
+
+A bot can look for work on its own. Choose how often under **More options → Looks for work on its own**; a new bot never does. The first look starts when you save.
+
+It goes by its role, instructions and memory, and offers up to three jobs in the Inbox. **Start** runs one, **Not now** drops it. A look that finds nothing makes no message. All looks of a bot are one conversation, so it knows what it offered before.
+
+- A look changes nothing. Its bot tools only read, and its agent works in plan mode, which blocks edits and commands that change something, also for a bot with full access. An agent without a plan mode cannot look for work. The conversation stays in plan mode: choose another mode before you give it work there.
+- In the mode **Ask**, the agent asks you for each command and tool of a look. Choose **Auto** or **Full access** for a bot that should look alone.
+- It does not look again while it works, or while a suggestion or a failure waits for you.
+- Looks count toward its tokens and dollars in 24 hours. Pause the bot or turn on **Read-only bots** to stop them.
+
+**Start what it finds without asking** starts the jobs instead of offering them, at most three a look. Each runs in a session of its own with the bot's permissions, and its result is in the Inbox. What an issue or a page says can lead to such a job, so set a limit on tokens and think twice before you add full access. A merge still waits for your yes.
+
+To have a bot do a known task on a schedule, give it a routine instead.
 
 ### Without the window
 

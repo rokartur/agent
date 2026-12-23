@@ -311,6 +311,10 @@ export type Bot_Deserialize = {
 	 *  agent prices.
 	 */
 	daily_cost?: number | null,
+	/**  Every how many hours it looks for work on its own and offers it to the user; 0 for never. */
+	look_every?: number,
+	/**  It starts what it finds instead of offering it. */
+	look_starts?: boolean,
 	notify?: Notify,
 	/**  The skills it is told to use when they fit. */
 	skills?: string[],
@@ -362,6 +366,10 @@ export type Bot_Serialize = {
 	 *  agent prices.
 	 */
 	daily_cost: number | null,
+	/**  Every how many hours it looks for work on its own and offers it to the user; 0 for never. */
+	look_every: number,
+	/**  It starts what it finds instead of offering it. */
+	look_starts: boolean,
 	notify: Notify,
 	/**  The skills it is told to use when they fit. */
 	skills: string[],
@@ -713,6 +721,8 @@ export type Job_Deserialize = {
 	worktree?: boolean,
 	/**  The user said not to merge; no approval lifts it. */
 	no_merge?: boolean,
+	/**  The bot's own look for work (`Bots::look`): its tools change nothing, and an end without a failure is no news. */
+	look?: boolean,
 	/**  The result was not looked at yet. */
 	unread?: boolean,
 	/**  The captain was told how its jobs ended, so a restart does not tell it again. */
@@ -764,6 +774,8 @@ export type Job_Serialize = {
 	worktree: boolean,
 	/**  The user said not to merge; no approval lifts it. */
 	no_merge: boolean,
+	/**  The bot's own look for work (`Bots::look`): its tools change nothing, and an end without a failure is no news. */
+	look: boolean,
 	/**  The result was not looked at yet. */
 	unread: boolean,
 	/**  The captain was told how its jobs ended, so a restart does not tell it again. */

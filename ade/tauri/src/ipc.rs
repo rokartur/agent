@@ -3120,7 +3120,7 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
                 store.set_running(id, *running);
             }
             Effect::Failed(failed) => meta.failed = *failed,
-            Effect::Unread => meta.unread = readable,
+            Effect::Unread => meta.unread = readable && !crate::bots::looks(&store.root, &meta),
             Effect::Seen(seq) => meta.seen = Some(*seq),
             Effect::Said(text) if !meta.bot.is_empty() && !meta.private => meta.said.clone_from(text),
             Effect::Said(_) => {}

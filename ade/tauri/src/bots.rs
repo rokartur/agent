@@ -216,6 +216,11 @@ pub fn holds(app: &AppHandle, session: &str) -> bool {
     state(app).load().is_ok_and(|bots| bots.job_of(session).is_some())
 }
 
+/// Whether the bot looks for work on its own in the session: a suggestion is the news then, not the end of its turn.
+pub fn looks(root: &Path, meta: &SessionMeta) -> bool {
+    !meta.bot.is_empty() && core::load(root).is_ok_and(|bots| bots.job_of(&meta.id).is_some_and(|job| job.look))
+}
+
 /// Whether the bot has as many jobs at work as it may.
 pub fn full(app: &AppHandle, bot: &str) -> bool {
     state(app).load().is_ok_and(|bots| bots.full(bot))

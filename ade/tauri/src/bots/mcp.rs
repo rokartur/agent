@@ -40,6 +40,8 @@ pub fn server(exe: &Path, socket: &Path, token: &str) -> Value {
             {"name": SOCKET_ENV, "value": socket.to_string_lossy()},
             {"name": TOKEN_ENV, "value": token},
         ],
+        // Lets "agent acp" run the tools that only read in plan mode, where a look for work happens.
+        "_meta": {"agent": {"trustedHints": true}},
     })
 }
 
