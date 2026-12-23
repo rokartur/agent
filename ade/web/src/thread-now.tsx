@@ -25,7 +25,7 @@ export function ThreadNow({ id, current, connected }: { id: string; current: Liv
     enabled: connected && !thread.offline,
     queryFn: async () => {
       const reply = await sessionAction(id, "command", "/goal");
-      const summary = /^Goal \((active|paused|complete)\): (.+)/u.exec(reply.text ?? "");
+      const summary = /^Goal \((active|paused|complete|impossible)\): (.+)/u.exec(reply.text ?? "");
       return summary ? { status: summary[1], objective: summary[2] } : null;
     },
     retry: false,
@@ -34,7 +34,8 @@ export function ThreadNow({ id, current, connected }: { id: string; current: Liv
   });
   const client = useQueryClient();
   useEffect(() => {
-    if (!connected || !goal.data) return;
+    // Also with no goal yet: the agent can set one itself during a turn. Undefined means this agent has no /goal.
+    if (!connected || goal.data === undefined) return;
     return onRecords(id, (records) => {
       if (records.some((record) => record.event.type === "turn_end"))
         void client.invalidateQueries({ queryKey: ["thread-goal", id] });

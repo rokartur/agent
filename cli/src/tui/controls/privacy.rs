@@ -148,21 +148,31 @@ pub(crate) fn transfer_secret(text: &str) -> bool {
 
 /// An opaque or multiline credential may not be safe even in part. Keep unaffected lines of a report.
 pub(super) fn masked(text: &str) -> String {
+    mask(text, mentions_credential)
+}
+
+/// `masked` for sentences the conversation already shows, such as a goal and its evidence: "No deploy credentials here"
+/// names a credential and holds none. Values still hide.
+pub(super) fn masked_prose(text: &str) -> String {
+    mask(text, |line| line.trim_end().ends_with([':', '=', '|', '>']) && mentions_credential(line))
+}
+
+fn mask(text: &str, named: impl Fn(&str) -> bool) -> String {
     if text.contains("PRIVATE KEY-----") {
         return "[secret]".into();
     }
     // A label at the end of its line names the value on the next one.
     let mut labelled = false;
-    let mask = |line| {
+    let line = |line| {
         if str::trim(line).is_empty() {
             return line;
         }
-        let named = sensitive(line) || mentions_credential(line);
+        let named = sensitive(line) || named(line);
         let hidden = named || labelled;
         labelled = named && line.trim_end().ends_with([':', '=', '|', '>']);
         if hidden { "[secret]" } else { line }
     };
-    text.lines().map(mask).collect::<Vec<_>>().join("\n")
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 impl App {
@@ -191,5 +201,15 @@ mod tests {
     fn a_label_at_the_end_of_a_line_hides_the_value_on_the_next_one() {
         assert_eq!(masked("Host: a\nPassword:\n\nshort-pass\nDone"), "Host: a\n[secret]\n\n[secret]\nDone");
         assert_eq!(masked("password=short-pass\nDone"), "[secret]\nDone");
+    }
+
+    #[test]
+    fn prose_may_name_a_credential_but_not_show_one() {
+        let reason = "Goal (impossible): Rotate the API token\nEvidence: No deploy credentials on this computer.";
+        assert_eq!(masked_prose(reason), reason);
+        assert_eq!(masked(reason), "[secret]\n[secret]");
+        for value in ["Evidence: token=abc", "Evidence: password hunter2222", "Evidence: ghp_1234567890", "Password:\nshort"] {
+            assert!(!masked_prose(value).contains(value.rsplit([' ', '=', '\n']).next().unwrap()), "{value}");
+        }
     }
 }
