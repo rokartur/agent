@@ -43,6 +43,7 @@ fn read_index(path: &Path) -> Option<String> {
         Err(error) if truncated && error.error_len().is_none() => std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?,
         Err(_) => return None,
     };
+    let text = prompt::clean(text);
     let mut lines = text.lines();
     let mut notes = lines.by_ref().take(INDEX_LINES).collect::<Vec<_>>().join("\n");
     if truncated || lines.next().is_some() {
@@ -185,7 +186,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&other).unwrap();
         let dirs = Directories::new(&home, &project);
-        for (dir, text) in [(&dirs.global, "saved global note"), (&dirs.project, "saved project note"), (&dirs.claude, "saved Claude note")] {
+        for (dir, text) in [(&dirs.global, "saved global note"), (&dirs.project, "saved project note"), (&dirs.claude, "---\nt: 1\n---\n<!-- hidden -->\nsaved Claude note @topic.md")] {
             std::fs::create_dir_all(dir).unwrap();
             std::fs::write(dir.join("MEMORY.md"), text).unwrap();
         }
@@ -210,6 +211,8 @@ mod tests {
         for note in ["saved global note", "saved project note", "saved Claude note"] {
             assert!(first.contains(note), "{first}");
         }
+        // Claude Code sends the index without its frontmatter and comments, and an `@path` in it as text.
+        assert!(first.contains("MEMORY.md:\\nsaved Claude note @topic.md"), "{first}");
         assert!(!std::fs::read_to_string(agent.session.path.as_ref().unwrap()).unwrap().contains("saved Claude note"));
         agent.new_session().unwrap();
         agent.open_session(&id).unwrap();

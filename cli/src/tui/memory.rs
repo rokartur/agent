@@ -41,6 +41,9 @@ impl Page {
             if source.claude() {
                 if global {
                     push_instructions(&mut entries, label, home.join(".claude/CLAUDE.md"), home, true);
+                    for rule in prompt::rules::files(&home.join(".claude/rules")) {
+                        push_instructions(&mut entries, "User rule", rule, home, true);
+                    }
                 } else {
                     let root = project.join("CLAUDE.md");
                     let nested = project.join(".claude/CLAUDE.md");
@@ -49,6 +52,13 @@ impl Page {
                     }
                     if nested.is_file() {
                         push_instructions(&mut entries, label, nested, project, external_imports);
+                    }
+                    for rule in prompt::rules::files(&project.join(".claude/rules")) {
+                        push_instructions(&mut entries, "Project rule", rule, project, external_imports);
+                    }
+                    let local = project.join("CLAUDE.local.md");
+                    if local.is_file() {
+                        push_instructions(&mut entries, "Local instructions", local, project, external_imports);
                     }
                 }
             }

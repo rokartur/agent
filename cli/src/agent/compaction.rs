@@ -123,6 +123,8 @@ impl Agent {
             }
         };
         self.record(json!({"type": "compaction", "summary": summary, "cut": cut}))?;
+        // The summary replaces the messages that carried them, so a later read loads them again.
+        self.nested_instructions.clear();
         self.last_context_tokens = 0;
         // Turns after a thread the API could not store go without one; the shorter conversation gets another try.
         self.message_thread = api::MessageThread::default();
