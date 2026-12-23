@@ -261,7 +261,7 @@ enum Msg {
         cancel: Arc<AtomicBool>,
         device: crate::api::device::Device,
     },
-    /// Account usage arrived for /account.
+    /// The accounts' usage or model lists arrived.
     UsageFetched,
     /// /usage's session log totals, read off the UI thread: the sessions directory can hold a gigabyte.
     UsageTotals(Box<usage::Totals>),
@@ -1494,6 +1494,8 @@ impl App {
             for failure in client.load_catalog() {
                 let _ = events.send(Msg::Agent(Event::Notice(format!("Model list failed: {failure}"))));
             }
+            // An attached window keeps its own copy of the list.
+            let _ = events.send(Msg::UsageFetched);
         });
         let _ = self.commands.send(Command::Apply(Box::new(self.settings.clone())));
     }

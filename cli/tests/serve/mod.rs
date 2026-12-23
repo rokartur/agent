@@ -807,6 +807,23 @@ fn a_window_asks_for_the_next_prompt_after_its_turn_and_nobody_else_sees_it() {
     }
 }
 
+#[test]
+fn a_window_gets_the_new_model_list_once_an_account_changed_on_the_device() {
+    let home = temporary_repository("models");
+    let api = fake_api(vec![]);
+    let server = start(&home, &api, &["--ask", "--model", "claude-sonnet-9"]);
+    let (mut window, opening) = Window::extended(&server.socket, "memory_documents");
+    assert!(option(opening.last().unwrap(), "model").unwrap().to_string().contains("claude-sonnet-9"));
+    // The app writes the account file and tells the session to read it again.
+    std::fs::write(home.dir.join(".agents/accounts.json"), "{}").unwrap();
+    let changed = |line: &Value| option(line, "mode").is_some() && !option(line, "model").is_some_and(|model| model.to_string().contains("claude-sonnet-9"));
+    let reply = window.control(json!({"id":1,"method":"command","text":"/account --sync"}));
+    assert!(reply.last().unwrap()["control"]["result"].is_object(), "{reply:?}");
+    if !reply.iter().any(changed) {
+        window.until(changed);
+    }
+}
+
 impl Window {
     fn terminal(socket: &Path) -> Window {
         let writer = UnixStream::connect(socket).unwrap();

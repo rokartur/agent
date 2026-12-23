@@ -346,6 +346,7 @@ test("PRV-14: an OpenAI API key saved in Settings answers at OPENAI_BASE_URL, an
   const good = "sk-orchard-good";
   const refusal = "Incorrect API key provided: sk-orch*****-bad. You can find your API key in your dashboard.";
   const calls: string[] = [];
+  let revoked = false;
   const server = createServer((req, res) => {
     req.resume();
     const key = req.headers.authorization ?? "";
@@ -358,7 +359,7 @@ test("PRV-14: an OpenAI API key saved in Settings answers at OPENAI_BASE_URL, an
       return json({ data: [{ id: "openai/gpt-7", context_length: 400000, supported_parameters: ["tools"] }] });
     if (!req.url?.startsWith("/openai/")) return json({}, 404);
     calls.push(`${req.method} ${req.url} ${key}`);
-    if (key !== "Bearer " + good)
+    if (revoked || key !== "Bearer " + good)
       return json({ error: { message: refusal, type: "invalid_request_error", code: "invalid_api_key" } }, 401);
     if (req.method === "GET") return json({ data: [{ id: "gpt-7" }, { id: "text-embedding-9" }] });
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -395,28 +396,37 @@ test("PRV-14: an OpenAI API key saved in Settings answers at OPENAI_BASE_URL, an
       await form.getByRole("button", { name: "Save API key" }).click();
       await expect(form).toHaveCount(0);
     };
-    const thread = await page.evaluate(() => location.hash.slice(1));
+    const closeSettings = () =>
+      page
+        .getByRole("region", { name: "Settings", exact: true })
+        .getByRole("button", { name: "Done", exact: true })
+        .click();
     await show(page, "/settings/providers");
     await save(good);
     await expect.poll(() => calls).toContain(`GET /openai/models Bearer ${good}`);
     expect(JSON.stringify(await invoke(page, "device_accounts", { change: null }))).not.toContain(good);
 
-    await show(page, thread);
+    await closeSettings();
     await expect(chat(page)).toHaveAttribute("data-thread", id);
     await chat(page).getByRole("button", { name: "Model: fixture/first", exact: true }).click();
+    await page.getByRole("textbox", { name: "Search models" }).fill("gpt-7");
     await page.getByRole("menuitemradio", { name: /gpt-7/i }).click();
     await submit(page, "Ask OpenAI about pears.");
     await expect(replies(page).last()).toContainText("Pears from OpenAI.");
     expect(calls).toContain(`POST /openai/responses Bearer ${good}`);
 
+    revoked = true;
+    await submit(page, "Ask after OpenAI revoked the key.");
+    await expect(chat(page)).toContainText(refusal);
+    expect(calls.at(-1)).toBe(`POST /openai/responses Bearer ${good}`);
+
     await show(page, "/settings/providers");
     await accounts.getByRole("button", { name: "Remove openai-codex…" }).click();
     await accounts.getByRole("button", { name: "Remove openai-codex", exact: true }).click();
     await save("sk-orchard-bad");
-    await show(page, thread);
-    await submit(page, "Ask again with the wrong key.");
-    await expect(chat(page)).toContainText(refusal);
-    expect(calls.at(-1)).toBe("POST /openai/responses Bearer sk-orchard-bad");
+    await closeSettings();
+    await expect(chat(page)).toContainText("Model list request failed (401): " + refusal);
+    expect(calls.at(-1)).toBe("GET /openai/models Bearer sk-orchard-bad");
   } finally {
     server.closeAllConnections();
     server.close();

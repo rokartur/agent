@@ -265,7 +265,13 @@ pub(super) fn fetch_models(request: ureq::RequestBuilder<ureq::typestate::Withou
     let mut response = request.call().map_err(|e| format!("Model list request failed: {e}."))?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(format!("Model list request failed ({status})."));
+        let text = response.body_mut().read_to_string().unwrap_or_default();
+        let body: Value = serde_json::from_str(&text).unwrap_or_default();
+        // The provider's own words, as "Incorrect API key provided", say what to do; a proxy's HTML page does not.
+        return Err(match super::shown(body["error"]["message"].as_str().unwrap_or(&text)) {
+            reason if reason.is_empty() || reason.starts_with('<') => format!("Model list request failed ({status})."),
+            reason => format!("Model list request failed ({status}): {reason}"),
+        });
     }
     let text = response.body_mut().read_to_string().map_err(|e| format!("Model list request failed: {e}."))?;
     let body: Value = serde_json::from_str(&text).map_err(|e| format!("Model list is not JSON: {e}."))?;
