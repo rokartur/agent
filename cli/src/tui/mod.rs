@@ -161,6 +161,8 @@ enum Msg {
         paste: Option<String>,
         image: Result<Value, String>,
     },
+    /// What the clipboard held after the empty paste with this number (`App::silent_paste`).
+    SilentImage(u64, Result<Value, String>),
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
     Redraw(u64),
@@ -290,7 +292,8 @@ enum Msg {
     },
     RewindPoints(Vec<RewindPoint>),
     /// The unanswered prompt Esc took back, now gone from the session.
-    Retracted(RewindPoint),
+    /// The answer to every `Command::Retract`; None when the prompt stays in the conversation.
+    Retracted(Option<RewindPoint>),
     /// `entry` is where the rewound prompt sits on screen; None redraws from `messages`.
     Rewound {
         messages: Vec<Value>,
@@ -578,6 +581,8 @@ struct App {
     accepts_follow_ups: bool,
     /// Esc came before any answer, so the turn's end puts the prompt back into the editor.
     retract: bool,
+    /// The turn ended after such an Esc, and the worker has not yet said whether the prompt comes back.
+    retracting: bool,
     recording: Option<voice::Recording>,
     transcribing: Option<Instant>,
     /// Whisper models downloading, by name.
@@ -668,6 +673,10 @@ struct App {
     pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
+    /// The number of the clipboard read an empty paste is waiting for and the draft (`Editor::drafts`) it is meant for.
+    silent_paste: Option<(u64, u64)>,
+    /// How many of those reads were asked for; the last one's number.
+    silent_pastes: u64,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.
     images: Vec<Value>,
     /// Thumbnail assets keyed by their transcript tag (e.g. `[Image #1] /path.png`), for inline Kitty thumbnails and click-to-enlarge preview.
@@ -1046,6 +1055,7 @@ impl App {
             working: None,
             accepts_follow_ups: false,
             retract: false,
+            retracting: false,
             recording: None,
             transcribing: None,
             voice_downloads: HashMap::new(),
@@ -1105,6 +1115,8 @@ impl App {
             hover: None,
             pointer_hover: false,
             pending_copy: None,
+            silent_paste: None,
+            silent_pastes: 0,
             images: Vec::new(),
             attached_images: HashMap::new(),
             video_frames: HashMap::new(),

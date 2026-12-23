@@ -6,8 +6,10 @@
 //! `{"goto": {"environment", "session" and/or "cwd", "resume"}}` when /attach or 0.1.113's sidebar moves it to another session, or `{"error": ..}`.
 //! The terminal's computer may not be the session's, so the server asks the terminal to `{"copy": text}`,
 //! `{"open": url}` or `{"paste_image": true}`; the terminal answers `{"copied": true}`, `{"image": ..}` or
-//! `{"failed": error}`, and sends a dropped image file's bytes in the `image` of its paste. /env asks it to
-//! `{"forget": environment}` saved in its settings; it answers with its new `{"place": ..}`.
+//! `{"failed": error}`, and sends a dropped image file's bytes in the `image` of its paste. An empty paste asks a
+//! terminal whose hello has `silent_paste` to `{"paste_image": true, "silent": n}`: it reads the clipboard in the
+//! background and returns the `n` with the image. /env asks it to `{"forget": environment}` saved in its settings; it
+//! answers with its new `{"place": ..}`.
 
 use crossterm::event::{Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use serde_json::{Value, json};
@@ -84,9 +86,10 @@ const BUTTONS: [(&str, MouseButton); 3] = [("left", MouseButton::Left), ("right"
 /// environments it can move to with /env, named as its own settings name them.
 /// `light`: whether the terminal's background is light, left out when it cannot tell.
 /// `ambiguous_wide`: whether the terminal draws East-Asian-ambiguous glyphs like `•` two cells wide.
-pub fn hello(size: (u16, u16), place: &Place, light: Option<bool>, ambiguous_wide: bool) -> Value {
+/// `silent_paste`: whether the terminal's own clipboard can be read when it sends an empty paste.
+pub fn hello(size: (u16, u16), place: &Place, light: Option<bool>, ambiguous_wide: bool, silent_paste: bool) -> Value {
     let env: serde_json::Map<String, Value> = super::notify::TERMINAL_VARS.iter().filter_map(|name| Some((name.to_string(), Value::String(std::env::var(name).ok()?)))).collect();
-    json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "size": [size.0, size.1], "env": env, "environment": place.environment, "environments": place.environments, "saved": place.saved, "light": light, "ambiguous_wide": ambiguous_wide})
+    json!({"protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION"), "size": [size.0, size.1], "env": env, "environment": place.environment, "environments": place.environments, "saved": place.saved, "light": light, "ambiguous_wide": ambiguous_wide, "silent_paste": silent_paste})
 }
 
 /// The place a hello or a `{"place": ..}` answer carries; a client older than `saved` offers nothing to remove.
