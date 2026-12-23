@@ -32,9 +32,24 @@ You can comment, react to a comment, close an issue or reopen it. If someone upd
 
 In a trusted local ACP session, an agent can use `link_issue` with a GitHub, GitLab or Forgejo issue URL or a numeric key from the session’s repository. `list_thread_issues` shows linked issues and distinguishes links added by hand from those added by the agent. `unlink_issue` removes the link without changing the issue. These tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
 
+## Review and merge a pull request
+
+Open the command palette, choose **Show pull requests** and open a pull request. **Summary** has its fields, checks and the **Merge** menu, **Timeline** the conversation and the review, and **Code** the diff. The **More** menu holds the remaining actions. Agent asks before it merges, closes, deletes a branch, reverts or approves a fork's workflows.
+
+To comment on a line, select it in **Code** and press `c`. Line comments stay drafts until you send the review from **Timeline**. The drafts and the review's text are kept when you switch tabs, close the app or the host refuses the review. If a host takes the review only in part, what it took leaves the draft and the rest stays. Drafts of a private session are not kept on disk.
+
+If someone pushes while you read, choose **Load new commits** before you merge or send a review.
+
+Each host offers what its own tools allow:
+
+- **GitHub** and **GitLab**: every action, except that only GitHub keeps which files you viewed and lets you approve a fork's workflows. GitLab needs `glab`.
+- **Forgejo and Gitea**: merge, auto-merge, reviews, comments, reactions, reviewers and labels. Replying to a thread, resolving it, drafts and the base branch are changed on the host.
+- **Bitbucket Cloud**: merge, close, reviews, comments, threads and reviewers. Bitbucket does not reopen a declined pull request. Sign in with an access token, or an Atlassian email and API token, in **Settings → Source control & issues**.
+- **Azure DevOps**: merge, auto-complete, draft, title, description, reviewers, close and reopen, through `az` with its `azure-devops` extension. Agent shows the comments and opens the pull request on the host when you want to write, edit or review.
+
 ## Watch a pull request
 
-Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it.
+Open the command palette, choose **Show pull requests**, open a pull request and choose **Watch**. Agent links it to the current session. Use **Stop watching** to end the watch. Archiving or settling the session also ends it, and so does stopping the session's turn with **Stop**: the next message tells the agent which watches ended.
 
 For Forgejo, sign into the repository host with `gt` before opening the list. Agent uses the host in the Git remote. It checks every two minutes, or every 30 seconds while Forgejo checks are running. The watch reports new failures, comments from other people, conflicts and the final merge or closure. A closed pull request ends the watch even when its branch is gone.
 
