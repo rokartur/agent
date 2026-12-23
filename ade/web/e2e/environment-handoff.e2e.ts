@@ -9,12 +9,13 @@ import { invoke } from "./app";
 import { rowMenu } from "./sidebar-helpers";
 import { once } from "node:events";
 import { otherAddress, relay } from "./machine-loopback";
-import { chmodSync, mkdirSync, readdirSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { capture, chat, input, openSource, replies, submit } from "./serve-command-fixture";
 import { expect, openExisting, test, type Shared } from "./serve-fixture";
+import { standIn } from "./stand-in";
 
 /** The other computer: an address, so nothing resolves a name, on a port where nothing listens. */
 const PEER = "127.0.0.1";
@@ -35,19 +36,19 @@ function closedPort() {
 /** The test's tailnet: stopped, so the session's computers are the ones its settings name, and every call logged. */
 async function prepare(shared: Shared) {
   const calls = join(shared.home, "tailscale.calls");
-  const script = join(shared.home, "bin", "tailscale");
+  const script = join(shared.home, "tailscale.cjs");
   writeFileSync(
     script,
-    `#!/bin/sh
-echo "$*" >> '${calls}'
-case "$1" in
-  status) echo '{"BackendState":"Stopped","Self":{"UserID":1},"Peer":{}}'; exit 0 ;;
-esac
-echo "the test's tailscale does not $1" >&2
-exit 64
+    `const asked = process.argv.slice(2);
+require("node:fs").appendFileSync(${JSON.stringify(calls)}, asked.join(" ") + "\\n");
+if (asked[0] === "status") console.log('{"BackendState":"Stopped","Self":{"UserID":1},"Peer":{}}');
+else {
+  console.error("the test's tailscale does not " + asked[0]);
+  process.exitCode = 64;
+}
 `,
   );
-  chmodSync(script, 0o755);
+  standIn(join(shared.home, "bin"), "tailscale", [process.execPath, script]);
   const file = join(shared.home, ".agents", "settings.json");
   const settings = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   // Trusted in the settings, not only for this run: `/move normal` asks the settings (sessions.rs#window_move).
@@ -107,7 +108,10 @@ async function resumeWith(shared: Shared, state: object) {
       resumed.kill();
       await closed;
     }
-    rmSync(join(shared.home, ".agents", "serve", `${resumed.pid}.sock`), { force: true });
+    // Listed, not looked up: on Windows Node cannot stat a socket file.
+    const serve = join(shared.home, ".agents", "serve");
+    const socket = `${resumed.pid}.sock`;
+    if (readdirSync(serve).includes(socket)) unlinkSync(join(serve, socket));
   };
   try {
     const server = await shared.attach();

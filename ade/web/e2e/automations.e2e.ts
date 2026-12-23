@@ -490,7 +490,8 @@ test("AUTO-09 TypeScript checkpoints survive relaunch and a disabled interval, t
   launch,
 }) => {
   const home = newHome();
-  const cli = resolve(process.env.ADE_AGENT_CLI ?? "../../cli/target/debug/agent");
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const cli = resolve(process.env.ADE_AGENT_CLI ?? `../../cli/target/debug/agent${exe}`);
   expect(existsSync(cli)).toBe(true);
   const env = { ...FAST, PATH: dirname(cli) };
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
