@@ -66,7 +66,11 @@ Commands:
                               when no name is given
   plugin remove <name>        Remove an installed plugin
   plugin list                 List bundled and installed plugins
-  update                      Check for a newer release now and install it
+  update [version]            Check for a newer release now and install it, or install that exact version.
+                              --channel latest|pre-release looks there this once, --allow-downgrade lets it be older
+                              than this one, --yes restarts the listener without asking. --unattended is --yes for
+                              a script on another computer: it refuses to convert very large saved sessions.
+                              --check only says whether there is a newer one
   doctor [--provider <p>]     Ping every saved account and show its limits; exits 1 if one fails
   eval-reviewer <cases.jsonl> Ask the auto-mode reviewer about saved tool calls and count the answers that match;
                               --runs <n> reviews per case (3), --model <id> another model; /eval-builder reviewer
@@ -196,37 +200,58 @@ fn doctor_command(args: &[String]) -> Result<(), String> {
 }
 
 fn update_command(args: &[String]) -> Result<(), String> {
-    if !args.is_empty() {
-        return Err("Usage: agent update.".into());
+    // Asked by the release that is about to install this one, from any build.
+    if args == ["--check-store"] {
+        update::print_store_format();
+        return Ok(());
     }
+    let request = update::Request::parse(args)?;
     if !update::enabled() {
         return Err("Only release builds update themselves. Rebuild from source instead.".into());
     }
     // `off` only stops the automatic check, so an explicit update with it follows stable releases.
     let home = home()?;
     let channel = settings::load(&home)?.update_channel;
+    let checking = spinner::Spinner::start();
+    let target = update::resolve(&request, &channel, &|_| checking.set("Check for updates", String::new(), String::new()));
+    checking.finish(target.is_ok());
+    let target = target?;
+    if request.check {
+        println!(
+            "{}",
+            match target {
+                Some(version) => format!("agent v{version} is available. Install it with agent update."),
+                None => format!("agent v{} is up to date.", env!("CARGO_PKG_VERSION")),
+            }
+        );
+        return Ok(());
+    }
+    let behind = service::installed(&home) && (target.is_some() || service::restart_pending(&home));
+    let restart = behind && (request.yes || confirm_restart()?);
     let progress = spinner::Spinner::start();
     let download_started = std::cell::OnceCell::new();
-    let installed = update::install_now(&channel, &|step| match step {
-        update::Progress::Checking => progress.set("Check for updates", String::new(), String::new()),
-        update::Progress::Downloading { version, received, total } => {
-            let elapsed = download_started.get_or_init(std::time::Instant::now).elapsed();
-            progress.set(&format!("Download v{version}"), spinner::transfer(received, total, elapsed), spinner::mib(received));
-        }
-        update::Progress::Verifying => progress.set("Verify the download", String::new(), String::new()),
-        update::Progress::Installing => progress.set("Replace the binary", String::new(), String::new()),
+    let installed = target.as_deref().map_or(Ok(()), |version| {
+        update::install(&home, version, request.unattended, &|step| match step {
+            update::Progress::Checking => {}
+            update::Progress::Downloading { version, received, total } => {
+                let elapsed = download_started.get_or_init(std::time::Instant::now).elapsed();
+                progress.set(&format!("Download v{version}"), spinner::transfer(received, total, elapsed), spinner::mib(received));
+            }
+            update::Progress::Verifying => progress.set("Verify the download", String::new(), String::new()),
+            update::Progress::Installing => progress.set("Replace the binary", String::new(), String::new()),
+        })
     });
-    let restarted = match &installed {
-        Ok(Some(_)) if service::installed(&home) => {
-            progress.set("Restart the listener", String::new(), String::new());
-            service::restart_if_installed(&home).map(drop)
-        }
-        _ => Ok(()),
+    let restarted = if installed.is_ok() && restart {
+        progress.set("Restart the listener", String::new(), String::new());
+        service::restart_if_installed(&home).map(drop)
+    } else {
+        Ok(())
     };
     progress.finish(installed.is_ok() && restarted.is_ok());
     let styled = std::io::stdout().is_terminal();
     let current = env!("CARGO_PKG_VERSION");
-    match installed? {
+    installed?;
+    match &target {
         Some(version) => println!(
             "\n{} {} → {}  {}",
             paint(styled, spinner::BOLD, "agent"),
@@ -236,7 +261,26 @@ fn update_command(args: &[String]) -> Result<(), String> {
         ),
         None => println!("\n{} {} is up to date.", paint(styled, spinner::BOLD, "agent"), paint(styled, spinner::GREEN, &format!("v{current}"))),
     }
+    if let Some(version) = target.filter(|version| update::checks_daily(&channel) && update::is_newer(current, version)) {
+        println!("The daily check installs a newer release again. To stay on v{version}, set update_channel to off in ~/.agents/settings.json.");
+    }
+    if behind && !restart {
+        service::leave_restart_pending(&home);
+        println!("The listener still runs the release from before the update. Run agent service restart when you are ready.");
+    }
     restarted
+}
+
+/// A script, or ADE, has nobody to ask, and a restart ends no session: the terminals attached from other computers
+/// reconnect once.
+fn confirm_restart() -> Result<bool, String> {
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Ok(true);
+    }
+    eprint!("Restart the listener once the download is verified? Remote terminals reconnect once. [Y/n] ");
+    let mut answer = String::new();
+    let read = std::io::stdin().read_line(&mut answer).map_err(|e| format!("Cannot read the answer: {e}"))?;
+    Ok(read > 0 && matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes"))
 }
 
 fn paint(styled: bool, style: &str, text: &str) -> String {

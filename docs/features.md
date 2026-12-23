@@ -89,6 +89,22 @@ Agent looks in `.agent-blood` beside its executable for `bgrep`, `bfd`, `bdu`, `
 
 On macOS and Linux the installer verifies the SHA-256 of Bun, ripgrep and fd before installing them alongside the agent. Add that directory to your PATH. Other packages use Homebrew, apt-get, dnf, pacman or apk and may require sudo on Linux. On Windows the installer uses winget or Chocolatey. Open a new terminal after installation. If a package fails, the installer warns and continues. Features that need that package remain unavailable until you install it.
 
+## Choose a version
+
+`agent update` installs the newest release of your update channel. You can ask for something else:
+
+```sh
+agent update --check                       # say whether there is a newer release, change nothing
+agent update --channel pre-release         # look in the other channel, this once
+agent update 0.1.158 --allow-downgrade     # install an older release
+```
+
+An installed listener restarts so that it runs the new release. In a terminal, `agent update` asks first; `--yes` skips the question. Your sessions keep running either way.
+
+An older release has to be able to read the sessions you already saved. If it cannot, or if it is from before this check existed, the downgrade is refused and nothing changes. The daily check installs a newer release again, so set `update_channel` to `off` in `~/.agents/settings.json` to stay on an older one.
+
+`--unattended` is for updates that nobody watches, such as one started over SSH. It refuses to convert more than 32 GiB of sessions and names the command to run in a terminal on that computer.
+
 ## Windows
 
 Windows 10 1803 or later: `install.ps1` puts `agent.exe` in `%LOCALAPPDATA%\Programs\agent` and adds that folder to your user `PATH`. Windows runs a tool such as `git.exe` from the agent's folder before `PATH`. Git for Windows is optional. The Bash tool, background tasks, hooks and `!` use Git Bash if present, then PowerShell 7, then Windows PowerShell 5.1. Set `"shell": "auto"` (default), `"bash"`, `"pwsh"`, `"powershell"` or `"cmd"` in your global `~/.agents/settings.json` and restart to change shells. Both PowerShell versions show `PS>`. Use PowerShell syntax in hooks and rules such as `PowerShell(Get-ChildItem*)` or `Cmd(dir*)` for cmd.exe. Bash deny and ask rules and hooks still apply to native shells. Bash allow rules only grant Bash commands. `agent service` is macOS and Linux only; run `agent serve --tailnet` instead, or `agent service install --on <host>` to set it up on a Mac or Linux host. `/voice` does not work on Windows yet. The Windows console reports a paste as typed keys, so each line of pasted text sends on its own; paste one line at a time. A sign-in link opens in your browser. If no browser is running yet and the terminal runs the agent in a job object its children cannot leave, the browser the agent starts closes when the agent exits; open your browser first.
