@@ -283,7 +283,7 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Listed>, String> {
     for field in output.split('\0') {
         if let Some(path) = field.strip_prefix("worktree ") {
             listed.extend(current.take());
-            current = Some(Listed { path: PathBuf::from(path), branch: String::new(), prunable: false });
+            current = Some(Listed { path: git_path(path), branch: String::new(), prunable: false });
         } else if let Some(entry) = current.as_mut() {
             if let Some(branch) = field.strip_prefix("branch refs/heads/") {
                 entry.branch = branch.to_string();
