@@ -67,6 +67,8 @@ export interface HostScopes {
   readonly reads: readonly HostRead[] | null;
   readonly pages: readonly HostPage[];
   readonly outcomes: readonly HostOutcome[];
+  /** Asks the computers that did not answer once more. */
+  readonly again: () => void;
   readonly change: (field: HostField | null, edit: Edit) => Promise<boolean>;
 }
 
@@ -103,6 +105,11 @@ export function useHostScopes({
   const own = useReads(ofProjects ? targets : [], active && linked);
   if (!linked) return null;
 
+  const again = () =>
+    void client.invalidateQueries({
+      queryKey: HOST_SETTINGS_QUERY,
+      predicate: (query) => query.state.status === "error",
+    });
   const here = projects
     .flatMap((group) => group.checkouts)
     .find((target) => target.host.id === null && target.project === project);
@@ -121,7 +128,9 @@ export function useHostScopes({
     reads,
     pages: reads ? mergePages(reads) : [],
     outcomes: report?.scope === chosen ? report.outcomes : [],
+    again,
     select(value) {
+      again();
       const picked = scopeTargets(value, hosts, projects);
       const [only] = picked;
       // This device and the chat's project have the whole page, not only what another computer may change.
@@ -242,6 +251,11 @@ export function HostNotes({ scopes }: { scopes: HostScopes }) {
               <strong>{targetName(read.target, targets)}</strong> {t("keeps its settings.")} {read.error}
             </li>
           ))}
+          <li>
+            <button type="button" className="settings-link" onClick={scopes.again}>
+              {t("Try again")}
+            </button>
+          </li>
         </ul>
       )}
       {scopes.outcomes.length > 0 && (
