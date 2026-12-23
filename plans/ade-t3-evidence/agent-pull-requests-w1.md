@@ -1,6 +1,6 @@
 # Narzędzia PR i CI dla agentów na każdym hoście
 
-Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `54a750d4a9be498518794eac4f32a6b3856987c44fbb7ef43ec30a9b2ca57a3b`. Punkt odniesienia T3 Code 3f4e5a2: `mcp/toolkits/pullRequests/tools.ts`. Wcześniejszy zapis, z kartą zgody na hooki i Linuksem: [agent-pull-requests559.md](agent-pull-requests559.md).
+Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `fd6edf7bedb08ed444a84a031980cc2371ef4a83c6e60105ff7fa010834c51a7`. Punkt odniesienia T3 Code 3f4e5a2: `mcp/toolkits/pullRequests/tools.ts`. Wcześniejszy zapis, z kartą zgody na hooki i Linuksem: [agent-pull-requests559.md](agent-pull-requests559.md).
 
 Co było symulowane: hosty i agent. Zamiast `gh` i `glab` działał nagrany klient (`ade/web/e2e/fixtures/forge-gh.rs`), który zapisuje każde wywołanie. Agentem był skrypt ACP, a narzędzia wywoływał test przez ten sam program MCP (`ade-pull-requests`), który dostaje agent. Przewodnik napisał program testowy `forge-reviewer.rs`, więc żaden model nie został wywołany. Repozytoria Git były prawdziwe i lokalne, katalogi domowe jednorazowe. Nie użyto żadnego konta i nic nie wysłano poza komputer. Odpowiedzi hostów ułożono według klientów T3 Code, a nie z nagrania prawdziwego serwera.
 
@@ -10,9 +10,9 @@ Wiersz: FORGE-13
 
 Data: 2026-12-23
 
-Rewizja: 2f7a49e3 (zawiera 60c6aeb2)
+Rewizja: e0525450 (zawiera 60c6aeb2 i 214e2abc)
 
-Wynik: spełniony. `agent-pull-requests.e2e.ts` 6/6, jeden test pominięty (wymaga zainstalowanego Codeksa, `ADE_REAL_CODEX`). Testy jednostkowe ade-tauri 1659/1659.
+Wynik: spełniony. `agent-pull-requests.e2e.ts` 6/6, jeden test pominięty (wymaga zainstalowanego Codeksa, `ADE_REAL_CODEX`). Testy jednostkowe ade-tauri 1663/1663.
 
 Test: `bunx playwright test agent-pull-requests.e2e.ts` (testy z „FORGE-13” w nazwie), `cargo test -p ade-tauri --locked` (`forge::agent::agent_tests`)
 
@@ -42,6 +42,11 @@ Przypadek brzegowy: po odczycie ktoś wypycha nowy commit. `pull_request_merge` 
 GitLab w tej samej aplikacji: log zadania z API, ponowne uruchomienie przez `POST …/jobs/1/retry`, odmowa scalenia po przesunięciu gałęzi i scalenie z `--sha=second`.
 
 Testy Rust sprawdzają pozostałe hosty na nagranych klientach: logi i ponowne uruchomienie w Bitbucket Pipelines, tworzenie PR w Forgejo, Bitbuckecie i Azure DevOps, filtr „moje” i „do recenzji” na każdym hoście, strony listy linków po 50 oraz odmowę `ci_logs` i `ci_rerun` w Azure DevOps i Forgejo, jak w T3 Code.
+
+Poprawione po przeglądzie (214e2abc), sprawdzone testami Rust na nagranym `glab`:
+
+- Recenzja wysłana tylko w części mówiła agentowi „The rest is kept here; send it again.”, choć agent nie ma szkicu, więc wysłałby wszystko drugi raz. Teraz podaje kolejność części i każe wysłać tylko brakujące (`a_review_that_stops_halfway_tells_the_agent_not_to_post_it_all_again`).
+- Listy GitLaba kończyły się po cichu na 100 pozycjach. Teraz są czytane stronami, do 500 (`a_long_gitlab_list_is_read_in_pages_of_a_hundred`).
 
 ## Różnice względem T3 Code
 

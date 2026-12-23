@@ -1,6 +1,6 @@
 # Zgłoszenia z GitHuba, GitLaba, Azure DevOps i Forgejo
 
-Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `54a750d4a9be498518794eac4f32a6b3856987c44fbb7ef43ec30a9b2ca57a3b`. Punkt odniesienia T3 Code 3f4e5a2: `_chat.issues.tsx`, `components/issue/*`, `mcp/toolkits/issues/tools.ts`, zakres `source-control:write`. Wcześniejszy zapis dla Forgejo i linków: [forge-issues559.md](forge-issues559.md).
+Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `fd6edf7bedb08ed444a84a031980cc2371ef4a83c6e60105ff7fa010834c51a7`. Punkt odniesienia T3 Code 3f4e5a2: `_chat.issues.tsx`, `components/issue/*`, `mcp/toolkits/issues/tools.ts`, zakres `source-control:write`. Wcześniejszy zapis dla Forgejo i linków: [forge-issues559.md](forge-issues559.md).
 
 Co było symulowane: hosty. Zamiast `gh`, `glab`, `az` i `gt` działał nagrany klient (`ade/web/e2e/fixtures/forge-gh.rs`), który zapisuje każde wywołanie i to, co dostał na stdin albo w pliku. W teście telefonu komputer był serwerem testowym (`mobile-host.ts`), a przeglądarka Chromium w rozmiarze Pixel 7. W teście uprawnień listener był prawdziwy, na 127.0.0.1, a urządzeniem był test. Katalogi domowe były jednorazowe. Nie użyto żadnego konta i nic nie wysłano poza komputer. Odpowiedzi hostów ułożono według klientów T3 Code, a nie z nagrania prawdziwego serwera.
 
@@ -10,9 +10,9 @@ Wiersz: FORGE-14
 
 Data: 2026-12-23
 
-Rewizja: 2f7a49e3 (zawiera 60c6aeb2)
+Rewizja: e0525450 (zawiera 60c6aeb2, 2f7a49e3 i 214e2abc); test aplikacji w wersji z następnego commitu, który zmienia tylko test
 
-Wynik: spełniony. `forge-issues.e2e.ts` 6/6, `client-access.e2e.ts` 8/8, testy telefonu 32/32, test narzędzi zgłoszeń w `agent-pull-requests.e2e.ts` przeszedł. Testy jednostkowe: ade-tauri 1659/1659, web 2926 (2 pominięte).
+Wynik: spełniony. `forge-issues.e2e.ts` 6/6 w trzech powtórzeniach (18/18), `client-access.e2e.ts` 8/8, testy telefonu 32/32, test narzędzi zgłoszeń w `agent-pull-requests.e2e.ts` przeszedł. Testy jednostkowe: ade-tauri 1663/1663, web 2927 (2 pominięte). Wcześniejszy przebieg miał jeden błąd w próbie Azure DevOps: test czytał ostatni zapis na stdin, a ponowny odczyt listy nadpisał go w tym czasie. Test szuka teraz treści wśród wszystkich zapisów kroku.
 
 Test: `bunx playwright test forge-issues.e2e.ts client-access.e2e.ts agent-pull-requests.e2e.ts forge-watch.e2e.ts`, `bun run e2e:mobile`, `cargo test -p ade-tauri --locked` (`forge::issue_tests`, `client_access`), `ade/web/src/forge-model.test.ts`, `ade/web/src/mobile-ipc.test.ts`
 
@@ -23,7 +23,7 @@ Kroki w spakowanej aplikacji, te same dla każdego z czterech hostów. Przy każ
 1. „Show issues” pokazuje dwa zgłoszenia z autorem, osobą przypisaną i etykietą.
 2. Filtr osoby i etykiety zawęża listę. Zapisany widok „Bob's bugs” przywraca oba filtry po ich zmianie.
 3. „New issue” z szablonu repozytorium wypełnia tytuł, opis i etykiety, a po wysłaniu podaje adres nowego zgłoszenia. Azure DevOps nie ma szablonów, więc tytuł wpisano ręcznie.
-4. W zgłoszeniu: zmiana tytułu i opisu, przypisanie i usunięcie osoby, etykieta, komentarz i reakcja na cudzy komentarz.
+4. W zgłoszeniu: zmiana tytułu i opisu, przypisanie i usunięcie osoby, etykieta, komentarz i reakcja na cudzy komentarz. Menu reakcji Azure DevOps nie ma Rocket i Eyes, których ten host nie zna.
 5. „Close” najpierw pyta i do potwierdzenia nic nie wychodzi. Zamknięte zgłoszenie można otworzyć ponownie.
 6. „Link to this session” zapisuje link w indeksie sesji, a `forge_links` podaje jego tytuł i adres.
 
@@ -38,6 +38,18 @@ Przypadek brzegowy, zdalny zapis:
 3. Na telefonie z uprawnieniem działa „New issue” i komentarz. Po sparowaniu bez niego te kontrolki znikają, a ustawienia pokazują „Change pull requests and issues” wśród niedozwolonych.
 
 Uprawnienie jest zaznaczone w oknie parowania i można je odznaczyć. Zewnętrzni agenci i połączone hosty nie mogą go dostać. Urządzenia sparowane wcześniej go nie mają i trzeba je sparować ponownie.
+
+## Poprawione po przeglądzie i próba z prawdziwymi klientami
+
+Poprawki z 214e2abc i e0525450:
+
+- Wyczyszczenie opisu w GitLabie niczego nie zmieniało, a strona mówiła „Saved the description.”: prawdziwy `glab` 1.141.0 pomija puste `--description=`. Opis idzie teraz przez API.
+- Cudzy tag zaczynający się od `@` na początku listy tagów `az` odczytałby jako nazwę pliku z komputera i opublikował jego treść. Taki tag idzie na koniec listy, a gdy zostałby sam, zmiana jest odrzucana.
+- Telefon czekał na zapis 60 s, choć host może odpowiadać dłużej, więc udany zapis mógł wyglądać na błąd. Telefon i komputer czekają teraz 180 s.
+
+`glab` 1.141.0 uruchomiono na Studio z jednorazowym katalogiem domowym przeciw lokalnemu serwerowi na 127.0.0.1. Serwer dostał oczekiwane żądania dla tworzenia zgłoszenia, zmiany tytułu, opisu (także pustego), osób i etykiet, komentarza, reakcji, zamknięcia oraz stron listy.
+
+`az` 2.94.1 z rozszerzeniem `azure-devops` 1.0.12 uruchomiono z podstawioną warstwą sieci. Tworzenie, odczyt i zmiana elementu (tytuł zaczynający się od `@`, tagi, osoba, stan) dały oczekiwane żądania. Podstawienie nie obejmowało dwóch wstępnych odczytów rozszerzenia, więc jedenaście innych poleceń, `az repos pr` i `az devops invoke`, zapytało prawdziwy `dev.azure.com` o zmyśloną organizację `org`, z atrapą tokenu `x`. Serwer odmówił każdemu przy pierwszym odczycie. Nie wyszedł żaden zapis ani dane użytkownika. Dalsze próby szły z siecią wyłączoną przez `sandbox-exec`. Polecenia `az repos pr` i `az devops invoke` mają więc tylko dowód na nagranym kliencie.
 
 ## Znane ograniczenia
 

@@ -8,9 +8,9 @@ Wiersz: FORGE-12
 
 Data: 2026-12-23
 
-Rewizja: 3bffee23 (Stop: 09713dec). Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `1ef323539f3bc456057f19da745bc44cc9ebaa4817bba2bc023eee11bfe5ad39`. Punkt odniesienia T3 Code 3f4e5a2, `Orchestrator.ts` i `RestartBackgroundNote.ts`.
+Rewizja: e0525450 (Stop: 09713dec). Studio, macOS 27.3 ARM64, podpisany `Agent.app` (debug) 0.1.138, SHA-256 pliku `ade-tauri` `fd6edf7bedb08ed444a84a031980cc2371ef4a83c6e60105ff7fa010834c51a7`. Punkt odniesienia T3 Code 3f4e5a2, `Orchestrator.ts` i `RestartBackgroundNote.ts`.
 
-Wynik: spełniony. `forge-watch.e2e.ts`, `agent-pull-requests.e2e.ts` i `forge.e2e.ts`: 28 zaliczonych bez powtórzeń, 1 pominięty (próba z prawdziwym Codexem, bez związku z obserwacją). Testy jednostkowe ade-tauri 1642/1642.
+Wynik: spełniony. `forge-watch.e2e.ts`, `agent-pull-requests.e2e.ts` i `forge.e2e.ts`: wszystkie zaliczone bez powtórzeń, 1 pominięty (próba z prawdziwym Codexem, bez związku z obserwacją). Testy jednostkowe ade-tauri 1663/1663.
 
 Test: `bunx playwright test forge-watch.e2e.ts agent-pull-requests.e2e.ts forge.e2e.ts`, `cargo test -p ade-tauri --locked forge::watch`
 
