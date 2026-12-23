@@ -48,15 +48,15 @@ fn allow(lab: &Lab, networks: &[Lan]) {
     lab.context.access.lock().unwrap().set_networks(networks.iter().map(Lan::network).collect()).unwrap();
 }
 
-fn send(ip: Ipv4Addr, port: u16, request: Request) -> Option<(u16, String, Value)> {
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_secs(2)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    stream.write_all(&request.wire()).ok()?;
+fn send(ip: Ipv4Addr, port: u16, request: Request) -> std::io::Result<(u16, String, Value)> {
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((ip, port)), Duration::from_secs(10))?;
+    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.write_all(&request.wire())?;
     let mut bytes = Vec::new();
-    stream.read_to_end(&mut bytes).ok()?;
+    stream.read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n")?;
-    Some((head.split(' ').nth(1)?.parse().ok()?, head.to_string(), serde_json::from_str(body).unwrap_or(Value::Null)))
+    let answer = text.split_once("\r\n\r\n").and_then(|(head, body)| Some((head.split(' ').nth(1)?.parse().ok()?, head.to_string(), serde_json::from_str(body).unwrap_or(Value::Null))));
+    answer.ok_or_else(|| std::io::Error::other(format!("not an answer: {text:?}")))
 }
 
 /// A request as a device on the network sends it: under the address it opened.
