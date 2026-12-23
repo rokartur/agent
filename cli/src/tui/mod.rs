@@ -399,6 +399,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
             ("/btw", "ask a side question without saving to the session"),
             ("Enter", "send; while working, steers the turn or queues it per Messages while working"),
             (if cfg!(target_os = "macos") { "Option+Enter" } else { "Alt+Enter" }, "while working, send the other way; otherwise a new line"),
+            ("Ctrl+Enter, Ctrl+X Ctrl+S", "while working, send the draft and everything waiting now"),
             ("Shift+Enter, Ctrl+J", "new line"),
             ("Tab", "complete a /command, /skill, @path, or accept ghost suggestion"),
             ("Up, Down", "prompt history and menu selection"),

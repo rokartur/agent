@@ -1126,6 +1126,75 @@ fn esc_with_queued_messages_aborts_but_keeps_the_prompt() {
 }
 
 #[test]
+fn send_now_delivers_everything_waiting() {
+    let home = std::env::temp_dir().join(format!("agent-tui-send-now-{}", std::process::id()));
+    let ctrl_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+    let app_with = |queued: &[&str], tool: Option<&str>| {
+        let mut app = test_app(&home);
+        std::fs::remove_dir_all(&home).ok();
+        app.settings.mid_turn = "queued".into();
+        app.working = Some(Instant::now());
+        app.queued_commands.extend(queued.iter().map(|text| (text.to_string(), vec![json!({"type": "image", DROPPED_PATH: "/a.png"})], None)));
+        if let Some(name) = tool {
+            app.agent_event(Event::ToolStart { id: "1".into(), name: name.into(), input: json!({}) });
+        }
+        app
+    };
+    let steered = |app: &App| app.steering.lock().unwrap().iter().map(|(text, _, _)| text.clone()).collect::<Vec<_>>();
+    let state = |app: &App| (app.abort.load(Ordering::Relaxed), app.background_request.load(Ordering::Relaxed));
+
+    let mut app = app_with(&["one", "two"], None);
+    app.editor.set("draft");
+    app.key(ctrl_enter);
+    assert_eq!(steered(&app), ["one", "two", "draft"]);
+    assert_eq!(app.steering.lock().unwrap()[0].1, [json!({"type": "image", DROPPED_PATH: "/a.png"})], "an image stays with its text");
+    assert!(app.queued_commands.is_empty() && app.editor.is_empty() && !app.retract);
+    assert_eq!(state(&app), (true, false));
+
+    for tool in ["Bash", "Agent"] {
+        let mut app = app_with(&["one"], Some(tool));
+        app.key(ctrl_enter);
+        assert_eq!((steered(&app), state(&app)), (vec!["one".into()], (false, true)), "{tool} keeps running in the background");
+    }
+
+    let mut app = app_with(&["one"], Some("WebFetch"));
+    app.key(ctrl_enter);
+    assert_eq!(state(&app), (true, false));
+
+    let mut app = app_with(&["one", "!ls", "two"], Some("Bash"));
+    app.key(ctrl_enter);
+    assert_eq!((steered(&app), app.queued_commands.len(), state(&app)), (vec!["one".into()], 2, (true, false)), "a command needs the turn to end");
+
+    let mut app = app_with(&["one"], None);
+    app.editor.set("!ls");
+    app.key(ctrl_enter);
+    assert_eq!((app.queued_commands.len(), state(&app)), (2, (false, false)), "a shell draft only joins the queue");
+
+    let mut app = app_with(&[], None);
+    app.key(ctrl_enter);
+    assert_eq!(state(&app), (false, false), "nothing waits");
+}
+
+#[test]
+fn ctrl_x_ctrl_s_sends_now_even_after_an_auto_mode_denial() {
+    let home = std::env::temp_dir().join(format!("agent-tui-send-now-chord-{}", std::process::id()));
+    let ctrl = |letter| KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
+    for denied in [false, true] {
+        let mut app = test_app(&home);
+        std::fs::remove_dir_all(&home).ok();
+        app.working = Some(Instant::now());
+        app.ctrl_x = denied;
+        app.editor.set("draft");
+        if !denied {
+            app.key(ctrl('x'));
+        }
+        app.key(ctrl('s'));
+        assert_eq!(app.steering.lock().unwrap().len(), 1);
+        assert!(app.abort.load(Ordering::Relaxed) && app.stashed_draft.is_none());
+    }
+}
+
+#[test]
 fn reload_refuses_before_interrupting_an_unsaved_or_queued_turn() {
     let home = std::env::temp_dir().join(format!("agent-tui-reload-guard-{}", std::process::id()));
     let mut app = test_app(&home);

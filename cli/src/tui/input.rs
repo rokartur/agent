@@ -243,8 +243,9 @@ impl App {
             return;
         }
         if std::mem::take(&mut self.ctrl_x) && self.panel.is_none() {
-            if ctrl && key.code == KeyCode::Char('e') {
-                self.open_external_editor();
+            let ctrl_x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            if let Some(action) = self.keymap.resolve_chord(ctrl_x, key) {
+                self.run_key_action(action, alt);
                 return;
             }
             if matches!(key.code, KeyCode::Char('o' | 'y')) && !self.auto_denials.is_empty() {
@@ -276,7 +277,11 @@ impl App {
                 match self.editor.vim_normal_key(key, self.layout.width) {
                     editor::VimAction::Handled => return,
                     editor::VimAction::Submit => {
-                        self.submit_editor(alt);
+                        if ctrl {
+                            self.send_now()
+                        } else {
+                            self.submit_editor(alt)
+                        }
                         self.editor.set_vim_mode(editor::VimMode::Insert);
                         return;
                     }
@@ -372,6 +377,7 @@ impl App {
                     self.editor.newline();
                 }
             }
+            KeyCode::Enter if ctrl && !self.keymap.is_overridden(keybindings::Action::ChatSendNow) => self.send_now(),
             KeyCode::Enter => {
                 if !self.keymap.is_overridden(keybindings::Action::ChatSubmit) {
                     self.submit_editor(alt);
@@ -497,10 +503,21 @@ impl App {
         }
     }
 
+    fn send_now(&mut self) {
+        let shell_draft = self.editor.text().starts_with('!');
+        let idle = self.working.is_none();
+        self.submit_editor(false);
+        // Like Claude Code, a shell command only joins the queue.
+        if !idle && !shell_draft && self.viewed.is_none() {
+            self.send_waiting_now();
+        }
+    }
+
     fn run_key_action(&mut self, action: keybindings::Action, alt: bool) {
         use keybindings::Action;
         match action {
             Action::ChatSubmit => self.submit_editor(alt),
+            Action::ChatSendNow => self.send_now(),
             Action::ChatNewline => self.editor.newline(),
             Action::ChatExternalEditor => self.open_external_editor(),
             Action::ChatStashDraft => self.toggle_stash_draft(),

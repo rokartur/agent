@@ -136,6 +136,26 @@ impl App {
         }
     }
 
+    /// Claude Code's send now: waiting messages reach the model at once. A running command or subagent moves to the background; anything else is interrupted.
+    pub(super) fn send_waiting_now(&mut self) {
+        while self.queued_commands.front().is_some_and(|(text, _, _)| !is_command(text)) {
+            let input = self.queued_commands.pop_front().expect("checked above");
+            self.steering.lock().unwrap().push(input);
+        }
+        let commands_wait = !self.queued_commands.is_empty();
+        if !commands_wait && self.steering.lock().unwrap().is_empty() {
+            return;
+        }
+        // Only a call this process started has `started`; a replayed one without a result is not running.
+        let detachable = self.entries.iter().any(|entry| matches!(&entry.item, Item::Tool { name, result: None, started: Some(_), .. } if name == "Bash" || name == "Agent"));
+        if detachable && !commands_wait && !self.abort.load(Ordering::Relaxed) {
+            self.background_request.store(true, Ordering::Relaxed);
+            self.hint = Some(("Moving running job to background...".into(), Instant::now()));
+        } else if !self.abort.swap(true, Ordering::Relaxed) {
+            self.system("agent", "Interrupting to send now...");
+        }
+    }
+
     /// `flip` sends a mid-turn message the other way than `mid_turn` says.
     pub(super) fn submit(&mut self, text: String, flip: bool) {
         if let Err(error) = self.check_handoff_input(&text, false) {
@@ -166,11 +186,9 @@ impl App {
         let plugin = self.plugins.commands().iter().any(|(name, _)| command_args(&text, &format!("/{name}")).is_some());
         if self.working.is_some() && !local && !plugin {
             self.cancel_move_proposal();
-            // Steering reaches the model as plain text and images, so commands wait for the turn to end and run then.
-            let command = text.starts_with('!') || text.trim().strip_prefix('/').and_then(|rest| rest.split(' ').next()).is_some_and(is_command_name);
             // Text typed after a waiting prompt waits behind it, or steering would reach the model first.
             let queued = (self.settings.mid_turn == "queued") != flip;
-            if command || queued || !self.queued_commands.is_empty() {
+            if is_command(&text) || queued || !self.queued_commands.is_empty() {
                 // The images travel with their text, so an image pasted for the next prompt starts again at #1.
                 self.queued_commands.push_back((text, std::mem::take(&mut self.images), None));
             } else {
@@ -844,6 +862,11 @@ impl App {
 
 pub(super) fn unknown_mode(args: &str) -> String {
     format!("Unknown mode {args}. Modes: {}", MODES.map(Mode::label).join(", "))
+}
+
+/// Steering reaches the model as plain text and images, so commands wait for the turn to end and run then.
+fn is_command(text: &str) -> bool {
+    text.starts_with('!') || text.trim().strip_prefix('/').and_then(|rest| rest.split(' ').next()).is_some_and(is_command_name)
 }
 
 /// A path such as `/Users/me/a.rs why` goes to the model, so a name with a `/` is not a command.

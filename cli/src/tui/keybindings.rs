@@ -13,6 +13,7 @@ pub const CHORD_TIMEOUT: Duration = Duration::from_secs(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     ChatSubmit,
+    ChatSendNow,
     ChatNewline,
     ChatExternalEditor,
     ChatStashDraft,
@@ -35,6 +36,7 @@ impl Action {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "chat:submit" => Some(Self::ChatSubmit),
+            "chat:sendNow" => Some(Self::ChatSendNow),
             "chat:newline" => Some(Self::ChatNewline),
             "chat:externalEditor" => Some(Self::ChatExternalEditor),
             "chat:stashDraft" => Some(Self::ChatStashDraft),
@@ -58,6 +60,7 @@ impl Action {
     pub fn id(self) -> &'static str {
         match self {
             Self::ChatSubmit => "chat:submit",
+            Self::ChatSendNow => "chat:sendNow",
             Self::ChatNewline => "chat:newline",
             Self::ChatExternalEditor => "chat:externalEditor",
             Self::ChatStashDraft => "chat:stashDraft",
@@ -212,6 +215,8 @@ impl Default for Keymap {
             bindings.insert(action, specs.iter().filter_map(|s| parse_chord(s).ok()).collect());
         };
         bind(Action::ChatSubmit, &["enter"]);
+        // Terminal.app sends Ctrl+Enter as a plain Enter, so a chord reaches it there.
+        bind(Action::ChatSendNow, &["ctrl+enter", "ctrl+x ctrl+s"]);
         bind(Action::ChatNewline, &["shift+enter", "ctrl+j"]);
         bind(Action::ChatExternalEditor, &["ctrl+g", "ctrl+x ctrl+e"]);
         bind(Action::ChatStashDraft, &["ctrl+s"]);
