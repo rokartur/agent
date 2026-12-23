@@ -7,7 +7,7 @@ import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
 
 export const SOON = { timeout: 15_000 };
 export const URL = "https://github.com/me/api/pull/9";
-const PR = {
+export const PR = {
   number: 9,
   title: "Add API",
   body: "Why",
@@ -27,7 +27,7 @@ const PR = {
   autoMergeRequest: null,
 };
 // The first matching prefix wins.
-const ANSWERS: [string, unknown][] = [
+export const ANSWERS: [string, unknown][] = [
   ["pr list", []],
   ["pr view 9", PR],
   ["pr create", URL + "\n"],
@@ -38,6 +38,14 @@ const ANSWERS: [string, unknown][] = [
 ];
 
 let compiledGh: string | undefined;
+
+/** Records what the host's tool answers from now on. */
+export function record(bin: string, answers: [string, unknown][]) {
+  writeFileSync(join(bin, "commands"), answers.map(([prefix]) => prefix).join("\n"));
+  answers.forEach(([, reply], index) => {
+    writeFileSync(join(bin, `answer-${index}`), typeof reply === "string" ? reply : JSON.stringify(reply));
+  });
+}
 
 /** A home whose folder is a checkout of `me/api` on `topic`, one commit ahead, with two hooks a push would run. */
 export function repository() {
@@ -51,10 +59,7 @@ export function repository() {
   }
   copyFileSync(compiledGh, join(bin, "gh"));
   writeFileSync(join(bin, "calls"), "");
-  writeFileSync(join(bin, "commands"), ANSWERS.map(([prefix]) => prefix).join("\n"));
-  ANSWERS.forEach(([, reply], index) => {
-    writeFileSync(join(bin, `answer-${index}`), typeof reply === "string" ? reply : JSON.stringify(reply));
-  });
+  record(bin, ANSWERS);
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
   const commit = (message: string) =>
     git("-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", message);
@@ -99,9 +104,15 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
 
 type Result = { isError?: boolean; content: { text: string }[]; structuredContent?: Record<string, unknown> };
 
-/** The open session of an agent in `mode`, in a running turn, and its bridge. */
-export async function session(launch: Launch, mode: string, more: Record<string, string> = {}) {
+/** The open session of an agent in `mode`, in a running turn, and its bridge. `setUp` changes the place before. */
+export async function session(
+  launch: Launch,
+  mode: string,
+  more: Record<string, string> = {},
+  setUp?: (place: ReturnType<typeof repository>) => void,
+) {
   const place = repository();
+  setUp?.(place);
   const [driver, log] = [join(place.home, "agent.cjs"), join(place.home, "session.json")];
   writeFileSync(driver, AGENT);
   const command = [process.execPath, driver, log, mode];

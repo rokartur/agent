@@ -1534,7 +1534,11 @@ export type ForgeAction_Deserialize =
 /**  Opens a pull request that reverts this merged one. */
 { type: "revert" } | 
 /**  Lets the workflows of a fork's pull request run. */
-{ type: "approve_workflows" };
+{ type: "approve_workflows" } | 
+/**  Of an issue. */
+{ type: "add_assignee"; login: string } | { type: "remove_assignee"; login: string } | 
+/**  Moves an Azure Boards work item to a state of its type. */
+{ type: "set_state"; name: string };
 
 /**  A write the page asks the host for, on the pull request or issue shown. */
 export type ForgeAction_Serialize = 
@@ -1563,7 +1567,11 @@ export type ForgeAction_Serialize =
 /**  Opens a pull request that reverts this merged one. */
 { type: "revert" } | 
 /**  Lets the workflows of a fork's pull request run. */
-{ type: "approve_workflows" };
+{ type: "approve_workflows" } | 
+/**  Of an issue. */
+{ type: "add_assignee"; login: string } | { type: "remove_assignee"; login: string } | 
+/**  Moves an Azure Boards work item to a state of its type. */
+{ type: "set_state"; name: string };
 
 export type ForgeCheck = {
 	name: string,
@@ -1571,15 +1579,15 @@ export type ForgeCheck = {
 	outcome: string,
 	/**  Empty unless a web page. */
 	url: string,
-	/**  Agent can read its failed log and run it again: it ran on GitHub Actions. */
+	/**  Agent can read its log and run it again: it ran on GitHub Actions, GitLab CI or Bitbucket Pipelines. */
 	actions: boolean,
 };
 
 /**  What the checks popover asks for beyond the list. */
 export type ForgeCiAction = 
-/**  The log of the failed steps of the run a check's page (`url`) belongs to. */
+/**  The log of the failed steps of the run or job a check's page (`url`) belongs to. */
 { type: "logs"; url: string } | 
-/**  Runs it again; only its failed jobs with `failed_only`. */
+/**  Runs it again; of a GitHub Actions run only its failed jobs with `failed_only`. */
 { type: "rerun"; url: string; failed_only: boolean } | 
 /**  A Markdown or HTML file of the pull request at its head, for the Artifacts tab. */
 { type: "artifact"; path: string };
@@ -2125,6 +2133,8 @@ export type ForgeRow = {
 	/**  The branch a pull request comes from. */
 	head: string,
 	draft: boolean,
+	/**  Who an issue is assigned to. */
+	assignees: string[],
 };
 
 /**  The folder a command works in: a session's, or a project the user added. No other path is taken. */
@@ -2266,6 +2276,8 @@ export type ForgeView_Deserialize = {
 	state?: string,
 	search?: string,
 	author?: string,
+	/**  Of an issue. */
+	assignee?: string,
 	label?: string,
 	group?: string,
 	/**  Grouping is independent of the review status filter. Older views used `group` for both. */
@@ -2281,6 +2293,8 @@ export type ForgeView_Serialize = {
 	state: string,
 	search: string,
 	author: string,
+	/**  Of an issue. */
+	assignee: string,
 	label: string,
 	group: string,
 	/**  Grouping is independent of the review status filter. Older views used `group` for both. */

@@ -1,5 +1,5 @@
-//! Azure DevOps pull requests through `az` and its azure-devops extension, in the fields `gh` prints. The extension
-//! writes no comments, so the page shows them and leads to the host to write one. The diff comes from Git: `az` has none.
+//! Azure DevOps pull requests through `az` and its azure-devops extension, in the fields `gh` prints; its work items are
+//! in `azure_boards.rs`. The extension writes no comments on a pull request, so the page shows them and leads to the host to write one. The diff comes from Git: `az` has none.
 
 use std::path::Path;
 use std::time::Duration;
@@ -8,15 +8,55 @@ use serde_json::{Value, json};
 
 use super::bitbucket::joined;
 use super::confirm::ForgeOutcome;
+use super::git::NewPull;
 use super::host::remote_of;
 use super::pr::{self, ForgeQuery, flag};
 use super::run::{Cli, Program, READ, WRITE};
-use super::{ForgeAction, ForgeKind, Reach, ensure_pr_head};
+use super::{ForgeAction, Reach, ensure_pr_head};
 
 /// `az` starts Python on every call and signs in again: slower than the other hosts' tools.
 const SLOW: Duration = Duration::from_secs(60);
 
 const QUIET: [&str; 3] = ["--only-show-errors", "--output", "json"];
+
+/// Where a repository of Azure DevOps is on the web.
+pub(super) struct Site {
+    /// `https://dev.azure.com/<organization>`, or the older `https://<organization>.visualstudio.com`.
+    pub organization: String,
+    pub project: String,
+    pub name: String,
+}
+
+impl Site {
+    /// From `host/organization/project/repository` of a remote.
+    pub(super) fn of(repo: &str) -> Result<Site, String> {
+        let parts: Vec<&str> = repo.split('/').collect();
+        let (organization, rest) = match parts.as_slice() {
+            ["dev.azure.com" | "ssh.dev.azure.com", organization, rest @ ..] => (format!("https://dev.azure.com/{}", pr::encoded(organization, b"-_.~")), rest),
+            ["vs-ssh.visualstudio.com", organization, rest @ ..] => (format!("https://{}.visualstudio.com", pr::encoded(organization, b"-")), rest),
+            // `https://org.visualstudio.com/DefaultCollection/project/_git/repo` is one of the forms.
+            [host, rest @ ..] => (format!("https://{host}"), &rest[rest.len().saturating_sub(2)..]),
+            [] => (String::new(), &[][..]),
+        };
+        match rest {
+            [project, name] if !project.is_empty() && !name.is_empty() => Ok(Site { organization, project: project.to_string(), name: name.to_string() }),
+            _ => Err("This folder's remote names no Azure DevOps repository.".to_string()),
+        }
+    }
+
+    fn page(&self, rest: &str) -> String {
+        format!("{}/{}/{rest}", self.organization, pr::encoded(&self.project, b"-_.~"))
+    }
+
+    pub(super) fn pulls(&self) -> String {
+        self.page(&format!("_git/{}/pullrequest/", pr::encoded(&self.name, b"-_.~")))
+    }
+
+    /// Work items belong to the project, whichever of its repositories the folder is of.
+    pub(super) fn work_items(&self) -> String {
+        self.page("_workitems/edit/")
+    }
+}
 
 fn parsed(text: &str) -> Result<Value, String> {
     if text.trim().is_empty() {
@@ -25,19 +65,24 @@ fn parsed(text: &str) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|error| format!("az printed no JSON: {error}"))
 }
 
-fn az(cli: &Cli, dir: &Path, args: &[&str]) -> Result<Value, String> {
+pub(super) fn az(cli: &Cli, dir: &Path, args: &[&str]) -> Result<Value, String> {
     parsed(&cli.text(Program::Az, dir, &[args, &QUIET].concat(), SLOW)?)
 }
 
-/// `az repos pr update` of `number`. Text goes in on stdin as `@-`: `az` reads a value that starts with `@` as a file.
-fn update(cli: &Cli, dir: &Path, number: u64, args: &[&str], text: Option<&str>) -> Result<Value, String> {
-    let id = number.to_string();
-    let args = [&["repos", "pr", "update", "--detect", "true", "--id", &id], args, &QUIET].concat();
-    let output = cli.run(Program::Az, dir, &args, text.map(str::as_bytes), WRITE)?;
+/// `az` with `text` on stdin, which an argument of it takes as `@-`: `az` reads a value that starts with `@` as a file.
+pub(super) fn az_with(cli: &Cli, dir: &Path, args: &[&str], text: &str) -> Result<Value, String> {
+    let args = [args, &QUIET].concat();
+    let output = cli.run(Program::Az, dir, &args, Some(text.as_bytes()), WRITE)?;
     if !output.status.success() {
         return Err(cli.failed(Program::Az, &args, &output));
     }
     parsed(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// `az repos pr update` of `number`.
+fn update(cli: &Cli, dir: &Path, number: u64, args: &[&str], text: Option<&str>) -> Result<Value, String> {
+    let id = number.to_string();
+    az_with(cli, dir, &[&["repos", "pr", "update", "--detect", "true", "--id", &id], args].concat(), text.unwrap_or_default())
 }
 
 /// A person as the page names them: the sign-in name, or the shown name of a team, whose sign-in name is an address.
@@ -46,7 +91,7 @@ fn login(person: &Value) -> &str {
     Some(text("uniqueName")).filter(|name| !name.is_empty() && !name.starts_with("vstfs:")).unwrap_or(text("displayName"))
 }
 
-fn person(raw: &Value) -> Value {
+pub(super) fn person(raw: &Value) -> Value {
     json!({"login": login(raw)})
 }
 
@@ -108,12 +153,7 @@ pub(super) fn from_azure(raw: &Value) -> Value {
     })
 }
 
-fn no_issues(kind: ForgeKind) -> Result<(), String> {
-    if matches!(kind, ForgeKind::Issues) { Err("Agent cannot read Azure Boards work items yet. Open them on the host.".to_string()) } else { Ok(()) }
-}
-
-pub(super) fn list(reach: &Reach, dir: &Path, kind: ForgeKind, query: &ForgeQuery) -> Result<Vec<Value>, String> {
-    no_issues(kind)?;
+pub(super) fn list(reach: &Reach, dir: &Path, query: &ForgeQuery) -> Result<Vec<Value>, String> {
     let status = match query.state.as_str() {
         "" | "open" => "active",
         "closed" => "abandoned",
@@ -122,16 +162,19 @@ pub(super) fn list(reach: &Reach, dir: &Path, kind: ForgeKind, query: &ForgeQuer
         other => return Err(format!("No state {other}: it is open, closed, merged or all.")),
     };
     let name = remote_of(&reach.cli, dir).map(|remote| remote.name).ok_or("This folder has no Azure DevOps remote.")?;
-    let (name, creator) = (flag("repository", &name), flag("creator", query.author.trim()));
+    let (name, creator, reviewer) = (flag("repository", &name), flag("creator", query.author.trim()), flag("reviewer", query.reviewer.trim()));
     let limit = if query.limit == 0 { 100 } else { query.limit.min(500) } as usize;
     // `az` knows neither text nor labels here, so what they leave is counted, not what was read.
-    let narrowed = ForgeQuery { author: String::new(), ..query.clone() };
+    let narrowed = ForgeQuery { author: String::new(), reviewer: String::new(), ..query.clone() };
     let mut rows = Vec::new();
     for page in 0..10 {
         let skip = (page * 100).to_string();
         let mut args = vec!["repos", "pr", "list", "--detect", "true", &name, "--status", status, "--include-links", "--top", "100", "--skip", &skip];
         if !query.author.trim().is_empty() {
             args.push(&creator);
+        }
+        if !query.reviewer.trim().is_empty() {
+            args.push(&reviewer);
         }
         let listed = az(&reach.cli, dir, &args)?;
         let read = listed.as_array().ok_or("az printed no list of pull requests.")?;
@@ -251,8 +294,7 @@ fn converse(threads: &[Value], item: &mut Value) {
     (item["comments"], item["threads"]) = (json!(comments), json!(inline));
 }
 
-pub(super) fn read(reach: &Reach, dir: &Path, kind: ForgeKind, number: u64) -> Result<(Value, String), String> {
-    no_issues(kind)?;
+pub(super) fn read(reach: &Reach, dir: &Path, number: u64) -> Result<(Value, String), String> {
     let cli = &reach.cli;
     let raw = show(cli, dir, number)?;
     let mut item = from_azure(&raw);
@@ -299,8 +341,7 @@ fn diff(cli: &Cli, dir: &Path, head: &str, base: &str) -> Result<String, String>
 }
 
 /// What a link or a merge needs of `number`: its state now, without the conversation, the checks or the diff.
-pub(super) fn one(cli: &Cli, dir: &Path, kind: ForgeKind, number: u64) -> Result<Value, String> {
-    no_issues(kind)?;
+pub(super) fn one(cli: &Cli, dir: &Path, number: u64) -> Result<Value, String> {
     Ok(from_azure(&show(cli, dir, number)?))
 }
 
@@ -310,6 +351,22 @@ pub(super) fn same_head(cli: &Cli, dir: &Path, number: u64, seen: &str, what: &s
     let mut item = from_azure(&raw);
     item["headRefOid"] = json!(revisions(cli, dir, &raw)?.0);
     pr::unmoved(item, number, seen, what)
+}
+
+/// Opens the pull request and returns its page.
+pub(super) fn create_pull(reach: &Reach, dir: &Path, new: &NewPull) -> Result<String, String> {
+    let name = remote_of(&reach.cli, dir).map(|remote| remote.name).ok_or("This folder has no Azure DevOps remote.")?;
+    let (name, head, base) = (flag("repository", &name), flag("source-branch", new.head), flag("target-branch", new.base));
+    let draft = if new.draft { "true" } else { "false" };
+    let args = ["repos", "pr", "create", "--detect", "true", &name, &head, &base, "--draft", draft, "--title=@-"];
+    let made = az_with(&reach.cli, dir, &args, new.title)?;
+    let number = made["pullRequestId"].as_u64().ok_or("Azure DevOps named no pull request. Look for it on the host.")?;
+    let url = Some(page(&made)).filter(|url| !url.is_empty()).map_or_else(|| Site::of(&reach.repo).map(|site| format!("{}{number}", site.pulls())), Ok)?;
+    // `az` reads one text from stdin, and only there is what the user wrote never taken for a file's name.
+    if !new.body.trim().is_empty() {
+        update(&reach.cli, dir, number, &["--description=@-"], Some(new.body)).map_err(|error| format!("{url} is open, but its description was not saved: {error}"))?;
+    }
+    Ok(url)
 }
 
 pub(super) fn act(cli: &Cli, dir: &Path, number: u64, action: ForgeAction, confirm: Option<&str>) -> Result<ForgeOutcome, String> {

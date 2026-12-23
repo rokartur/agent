@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use super::{Live, Sessions};
+use crate::forge;
 use crate::linked_hosts::{mcp, secret};
 
 pub const FLAG: &str = "--pull-request-mcp";
@@ -69,13 +70,18 @@ fn call(app: &AppHandle, raw: &str, tool: &str, input: Value) -> Result<Value, S
         return Err(denied.into());
     }
     let on = match tool {
-        LINK | UNLINK | LIST => return crate::forge::issue_links::call(app, &meta, input, (tool != LIST).then_some(tool == LINK)),
+        LINK | UNLINK | LIST => return forge::issue_links::call(app, &meta, input, (tool != LIST).then_some(tool == LINK)),
         super::secret_request::TOOL => return super::secret_request::call(app, &meta, input),
+        _ if named(&forge::agent_issues::tools(), tool) => return forge::agent_issues::call(app, &meta, tool, input),
         WATCH => true,
         STOP => false,
-        _ => return crate::forge::agent::call(app, &meta, tool, input),
+        _ => return forge::agent::call(app, &meta, tool, input),
     };
-    crate::forge::watch_from_agent(app, &meta, input, on)
+    forge::watch_from_agent(app, &meta, input, on)
+}
+
+fn named(tools: &[Value], name: &str) -> bool {
+    tools.iter().any(|tool| tool["name"] == name)
 }
 
 fn handle(request: &Value, forward: impl FnOnce(&str, &Value) -> Result<Value, String>) -> Option<Value> {
@@ -96,14 +102,15 @@ fn handle(request: &Value, forward: impl FnOnce(&str, &Value) -> Result<Value, S
                             {"name":WATCH,"description":"Link and watch a pull request in this session's repository. Use its number or full URL. Changes wake this session. No polling is needed.","inputSchema":schema},
                             {"name":STOP,"description":"Stop watching this repository's pull request. Keep its link in this session.","inputSchema":schema}]);
             if let Some(tools) = tools.as_array_mut() {
-                tools.extend(crate::forge::agent::tools());
+                tools.extend(forge::agent_issues::tools());
+                tools.extend(forge::agent::tools());
                 tools.push(super::secret_request::tool());
             }
             json!({"tools": tools})
         }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            let reply = if matches!(name, WATCH | STOP | LINK | UNLINK | LIST | super::secret_request::TOOL) || crate::forge::agent::tools().iter().any(|tool| tool["name"] == name) {
+            let reply = if matches!(name, WATCH | STOP | LINK | UNLINK | LIST | super::secret_request::TOOL) || named(&forge::agent::tools(), name) || named(&forge::agent_issues::tools(), name) {
                 forward(name, &params["arguments"])
             } else {
                 Err("Unknown tool.".to_string())

@@ -7,11 +7,12 @@ use ade_core::forge;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::ci::Run;
 use super::confirm::{ForgeOutcome, ask};
 use super::host::Provider;
 use super::run::{Cli, Program, READ, WRITE};
 use super::settings::ForgeSettings;
-use super::{ForgeAction, ForgeKind, gitlab};
+use super::{ForgeAction, ForgeKind, Reach, gitlab};
 
 const PR_LIST: &str = "createdAt,number,title,author,headRefName,baseRefName,headRefOid,isDraft,state,url,labels,reviewDecision,statusCheckRollup,mergeStateStatus,additions,deletions,updatedAt";
 const ISSUE_LIST: &str = "createdAt,number,title,author,labels,updatedAt,state,url,assignees";
@@ -32,6 +33,10 @@ pub struct ForgeQuery {
     pub label: String,
     /// At most this many, 100 when 0.
     pub limit: u32,
+    /// Whose review is asked for: the agent's tools set it, the page does not.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub reviewer: String,
 }
 
 /// A value the user typed, as one argument that cannot be read as an option.
@@ -48,7 +53,7 @@ pub fn list(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, query: &
         other => return Err(format!("No state {other}: it is open, closed, merged or all.")),
     };
     let limit = if query.limit == 0 { 100 } else { query.limit.min(500) }.to_string();
-    let filters: Vec<String> = [("search", &query.search), ("author", &query.author), ("assignee", &query.assignee), ("label", &query.label)]
+    let filters: Vec<String> = [("search", &query.search), ("author", &query.author), ("assignee", &query.assignee), ("label", &query.label), ("reviewer", &query.reviewer)]
         .into_iter()
         .filter(|(_, value)| !value.trim().is_empty())
         .map(|(name, value)| flag(name, value.trim()))
@@ -191,6 +196,9 @@ pub fn read(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, number: 
             let mut read = from_gitlab(&item, &notes);
             let patch = if matches!(kind, ForgeKind::PullRequests) { cli.text(Program::Glab, dir, &["mr", "diff", &n], READ).unwrap_or_default() } else { String::new() };
             read["files"] = patch_files(&patch);
+            if matches!(kind, ForgeKind::PullRequests) {
+                read["statusCheckRollup"] = json!(gitlab::jobs(cli, dir, &item));
+            }
             gitlab::converse(cli, dir, kind, number, &item, &mut read);
             Ok((read, patch))
         }
@@ -268,7 +276,11 @@ pub(super) fn matches(item: &Value, query: &ForgeQuery) -> bool {
         || search.trim_start_matches('#').parse::<u64>().is_ok_and(|number| item["number"] == number)
         || ["title", "body", "headRefName"].iter().any(|field| item[*field].as_str().is_some_and(|text| text.to_lowercase().contains(&search)));
     let author = query.author.trim();
-    found && (author.is_empty() || is(&item["author"]["login"], author)) && any("labels", "name", query.label.trim()) && any("assignees", "login", query.assignee.trim())
+    found
+        && (author.is_empty() || is(&item["author"]["login"], author))
+        && any("labels", "name", query.label.trim())
+        && any("assignees", "login", query.assignee.trim())
+        && any("reviewRequests", "login", query.reviewer.trim())
 }
 
 /// Where line `line` of `path` is in `patch`, by its number on the old or the new side.
@@ -505,7 +517,7 @@ pub(super) fn offered(provider: Provider, kind: ForgeKind, action: &ForgeAction)
         ForgeAction::ApproveWorkflows => "workflows",
         _ => "",
     };
-    let can = provider.can();
+    let can = provider.can_on(kind);
     if matches!(kind, ForgeKind::Issues) {
         if !pull_only.is_empty() {
             return Err(format!("An issue has no {pull_only}."));
@@ -542,6 +554,8 @@ pub(super) fn offered(provider: Provider, kind: ForgeKind, action: &ForgeAction)
         ForgeAction::DeleteBranch => ("delete_branch", "delete the branch"),
         ForgeAction::Revert => ("revert", "open a revert"),
         ForgeAction::ApproveWorkflows => ("approve_workflows", "approve fork workflows"),
+        ForgeAction::AddAssignee { .. } | ForgeAction::RemoveAssignee { .. } => ("assignees", "change the assignees"),
+        ForgeAction::SetState { .. } => ("states", "move it to a named state"),
     };
     if can.contains(&needs) {
         return match action {
@@ -549,7 +563,11 @@ pub(super) fn offered(provider: Provider, kind: ForgeKind, action: &ForgeAction)
             ForgeAction::Rename { title } if title.trim().is_empty() => Err("A title is needed.".to_string()),
             ForgeAction::Review { verdict, .. } if !["approve", "request-changes", "comment"].contains(&verdict.as_str()) => Err(format!("No review verdict {verdict}")),
             ForgeAction::SetBase { base } if base.trim().is_empty() || base.starts_with('-') => Err(format!("\"{base}\" is not a branch.")),
-            ForgeAction::AddReviewer { login } | ForgeAction::RemoveReviewer { login } if login.trim().is_empty() || login.starts_with('-') => Err(format!("\"{login}\" is not a login.")),
+            ForgeAction::AddReviewer { login } | ForgeAction::RemoveReviewer { login } | ForgeAction::AddAssignee { login } | ForgeAction::RemoveAssignee { login }
+                if login.trim().is_empty() || login.starts_with('-') =>
+            {
+                Err(format!("\"{login}\" is not a login."))
+            }
             _ => Ok(()),
         };
     }
@@ -705,6 +723,15 @@ pub fn act(site: Site<'_>, kind: ForgeKind, number: u64, action: ForgeAction, co
             run(&[noun, "edit", &n, &flag("remove-label", &name)])?;
             done(format!("Removed the label {name}."))
         }
+        ForgeAction::AddAssignee { login } => {
+            run(&[noun, "edit", &n, &flag("add-assignee", login.trim())])?;
+            done(format!("Assigned {login}."))
+        }
+        ForgeAction::RemoveAssignee { login } => {
+            run(&[noun, "edit", &n, &flag("remove-assignee", login.trim())])?;
+            done(format!("{login} is no longer assigned."))
+        }
+        ForgeAction::SetState { .. } => Err("Close or reopen it: only Azure Boards has named states.".to_string()),
         ForgeAction::React { comment, content, remove } => {
             let (_, content, _) = reaction(&content)?;
             let edit = if remove { "removeReaction" } else { "addReaction" };
@@ -804,9 +831,9 @@ pub fn act(site: Site<'_>, kind: ForgeKind, number: u64, action: ForgeAction, co
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ForgeCiAction {
-    /// The log of the failed steps of the run a check's page (`url`) belongs to.
+    /// The log of the failed steps of the run or job a check's page (`url`) belongs to.
     Logs { url: String },
-    /// Runs it again; only its failed jobs with `failed_only`.
+    /// Runs it again; of a GitHub Actions run only its failed jobs with `failed_only`.
     Rerun { url: String, failed_only: bool },
     /// A Markdown or HTML file of the pull request at its head, for the Artifacts tab.
     Artifact { path: String },
@@ -823,52 +850,61 @@ pub fn run_of(url: &str) -> Option<(String, Option<String>)> {
 
 const LOG_LIMIT: usize = 120_000;
 
-pub fn ci(cli: &Cli, dir: &Path, provider: Provider, number: u64, action: ForgeCiAction) -> Result<String, String> {
-    if provider != Provider::Github {
-        return Err(format!("Agent cannot read or rerun {} pipelines yet. Open the check on the host.", provider.label()));
+pub fn ci(reach: &Reach, dir: &Path, number: u64, action: ForgeCiAction) -> Result<String, String> {
+    if let ForgeCiAction::Artifact { path } = action {
+        return artifact(reach, dir, number, &path);
     }
-    let run_id = |url: &str| run_of(url).ok_or_else(|| "This check did not run on GitHub Actions, so Agent cannot read or rerun it. Open the check's page.".to_string());
+    reach.runs_checks()?;
+    // The page names a check by its link, which is taken only when it is one of this pull request's checks.
+    let check = |url: &str| match reach.provider {
+        Provider::Github => Ok(json!({"detailsUrl": url, "conclusion": "FAILURE"})),
+        _ => reach.checks(dir, number)?.into_iter().find(|check| !url.is_empty() && forge::check_url(check) == url).ok_or_else(|| format!("#{number} no longer has this check. Load it again.")),
+    };
     match action {
         ForgeCiAction::Logs { url } => {
-            let (run, job) = run_id(&url)?;
-            let job = job.map(|job| flag("job", &job));
-            let mut args = vec!["run", "view"];
-            match &job {
-                Some(job) => args.push(job),
-                None => args.push(&run),
+            let log = reach.log(dir, &check(&url)?, (usize::MAX, LOG_LIMIT))?;
+            if log.text.is_empty() {
+                return Ok(log.note.unwrap_or_default());
             }
-            args.push("--log-failed");
-            let log = cli.text(Program::Gh, dir, &args, WRITE)?;
-            if log.trim().is_empty() {
-                return Ok("The run has no failed step, or its log is no longer kept.".to_string());
-            }
-            // The end of a log says why it failed.
-            let start = log.len().saturating_sub(LOG_LIMIT);
-            let start = (start..log.len()).find(|at| log.is_char_boundary(*at)).unwrap_or(0);
-            Ok(if start > 0 { format!("[earlier lines left out]\n{}", &log[start..]) } else { log })
+            let cut = if log.cut { "[earlier lines left out]\n" } else { "" };
+            Ok(format!("{cut}{}{}", log.text, log.note.map_or(String::new(), |note| format!("\n[{note}]"))))
         }
         ForgeCiAction::Rerun { url, failed_only } => {
-            let (run, _) = run_id(&url)?;
-            let mut args = vec!["run", "rerun", run.as_str()];
-            if failed_only {
-                args.push("--failed");
-            }
-            cli.text(Program::Gh, dir, &args, WRITE)?;
-            Ok(if failed_only { "Running the failed jobs again.".to_string() } else { "Running the checks again.".to_string() })
+            let said = match Run::of(reach, &check(&url)?).ok_or_else(|| reach.elsewhere())? {
+                Run::Github { run, .. } if !failed_only => {
+                    reach.cli.text(Program::Gh, dir, &["run", "rerun", &run], WRITE)?;
+                    "Running the checks again."
+                }
+                // The page starts every failed job of the run together.
+                Run::Github { run, .. } => {
+                    reach.rerun(dir, &Run::Github { run, job: None })?;
+                    "Running the failed jobs again."
+                }
+                run => {
+                    reach.rerun(dir, &run)?;
+                    if matches!(run, Run::Gitlab { .. }) { "Running the job again." } else { "Running the whole pipeline again." }
+                }
+            };
+            Ok(said.to_string())
         }
-        ForgeCiAction::Artifact { path } => {
-            let pr = cli.json(Program::Gh, dir, &["pr", "view", &number.to_string(), "--json", "headRefOid,files"])?;
-            if !pr["files"].as_array().into_iter().flatten().any(|file| file["path"].as_str() == Some(path.as_str())) {
-                return Err(format!("{path} is not a file of #{number}."));
-            }
-            let endpoint = format!("repos/{{owner}}/{{repo}}/contents/{}?ref={}", encoded(&path, b"-_./~"), pr["headRefOid"].as_str().unwrap_or(""));
-            let text = cli.text(Program::Gh, dir, &["api", "-H", "Accept: application/vnd.github.raw", &endpoint], READ)?;
-            if text.len() > 1_000_000 {
-                return Err(format!("{path} is larger than 1 MB. Open it on the host."));
-            }
-            Ok(text)
-        }
+        ForgeCiAction::Artifact { .. } => unreachable!("read above"),
     }
+}
+
+fn artifact(reach: &Reach, dir: &Path, number: u64, path: &str) -> Result<String, String> {
+    if reach.provider != Provider::Github {
+        return Err(format!("Agent cannot read files of a pull request on {} yet. Open it on the host.", reach.provider.label()));
+    }
+    let pr = reach.cli.json(Program::Gh, dir, &["pr", "view", &number.to_string(), "--json", "headRefOid,files"])?;
+    if !pr["files"].as_array().into_iter().flatten().any(|file| file["path"].as_str() == Some(path)) {
+        return Err(format!("{path} is not a file of #{number}."));
+    }
+    let endpoint = format!("repos/{{owner}}/{{repo}}/contents/{}?ref={}", encoded(path, b"-_./~"), pr["headRefOid"].as_str().unwrap_or(""));
+    let text = reach.cli.text(Program::Gh, dir, &["api", "-H", "Accept: application/vnd.github.raw", &endpoint], READ)?;
+    if text.len() > 1_000_000 {
+        return Err(format!("{path} is larger than 1 MB. Open it on the host."));
+    }
+    Ok(text)
 }
 
 /// The files of a pull request the Artifacts tab shows: Markdown and HTML that still exist at its head.

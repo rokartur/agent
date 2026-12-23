@@ -4,7 +4,8 @@ use std::cell::{Cell, RefCell};
 use serde_json::{Value, json};
 
 use super::tests::Lab;
-use super::{Desk, HOOKS_CHANGING, HOOKS_DECLINED, HOOKS_UNANSWERED, last_lines, parse, tools};
+use super::{Desk, HOOKS_CHANGING, HOOKS_DECLINED, HOOKS_UNANSWERED, PAGE, ThreadList, parse, tools};
+use crate::forge::ci::last_lines;
 use crate::forge::settings::ForgeSettings;
 use crate::forge::{Place, Provider, Reach};
 use crate::ipc::app_approval::Reply;
@@ -193,8 +194,9 @@ fn failing_jobs_of_one_run_start_again_once_and_a_log_is_its_tail() {
     assert!(logs["checks"][1]["detail"].as_str().unwrap().contains("gone"));
     assert_eq!(desk.call("ci_logs", json!({"number": 7, "check": "build"})).unwrap()["checks"][0]["log"], "ok");
     assert!(desk.call("ci_logs", json!({"number": 7, "check": "deploy"})).unwrap()["checks"][0]["detail"].as_str().unwrap().contains("GitHub Actions"));
+    assert_eq!(desk.call("ci_logs", json!({"number": 7, "check": "Build"})).unwrap()["checks"][0]["name"], "build", "a check is named in any case");
     assert!(desk.call("ci_logs", json!({"number": 7, "check": "nope"})).unwrap_err().contains("Its checks: build, test"));
-    assert_eq!(last_lines("a\nb", 5), ("a\nb".to_string(), false));
+    assert_eq!(last_lines("a\nb", 5, PAGE), ("a\nb".to_string(), false));
 }
 
 #[test]
@@ -308,4 +310,190 @@ fn another_worktrees_branch_is_pushed_from_that_worktree() {
     assert_eq!(open("topic").unwrap()["headBranch"], "topic");
     assert!(other.join("ran.txt").exists() && !lab.repo.join("ran.txt").exists());
     assert!(create(&lab, true, |_| Reply::Allowed).unwrap_err().contains("the default branch"));
+}
+
+#[test]
+fn a_pull_request_of_every_host_has_its_page() {
+    use crate::forge::WatchTarget;
+    let at = |provider: Provider, repo: &str, input: Value| parse::<WatchTarget>(input).unwrap().resolve("t", repo, provider);
+    for (provider, repo, url) in [
+        (Provider::Bitbucket, "bitbucket.org/me/api", "https://bitbucket.org/me/api/pull-requests/7"),
+        (Provider::AzureDevops, "dev.azure.com/org/my project/my api", "https://dev.azure.com/org/my%20project/_git/my%20api/pullrequest/7"),
+        (Provider::AzureDevops, "ssh.dev.azure.com/org/p/api", "https://dev.azure.com/org/p/_git/api/pullrequest/7"),
+        (Provider::AzureDevops, "org.visualstudio.com/defaultcollection/p/api", "https://org.visualstudio.com/p/_git/api/pullrequest/7"),
+        (Provider::AzureDevops, "vs-ssh.visualstudio.com/org/p/api", "https://org.visualstudio.com/p/_git/api/pullrequest/7"),
+    ] {
+        assert_eq!(at(provider, repo, json!({"number": 7})).unwrap(), (7, url.to_string()));
+        assert_eq!(at(provider, repo, json!({"url": url.replace("/api", "/API")})).unwrap().0, 7);
+        assert!(at(provider, repo, json!({"url": url.replace("/api", "/other").replace("%20api", "%20other")})).is_err());
+    }
+    assert!(at(Provider::AzureDevops, "dev.azure.com/org", json!({"number": 7})).unwrap_err().contains("names no Azure DevOps repository"));
+}
+
+/// A desk on `provider`, with a saved sign-in where it needs one.
+fn desk_on(lab: &Lab, provider: Provider, repo: &str) -> Desk {
+    let mut settings = ForgeSettings::default();
+    if provider == Provider::Bitbucket {
+        lab.fake("security", &[("find-generic-password -s bb -w", "secret\n", 0)]);
+        settings.hosts.push(crate::forge::settings::ForgeHostSetting { host: "bitbucket.org".into(), provider, token: "keychain:bb".into(), ..Default::default() });
+    }
+    Desk { place: Place { dir: lab.repo.clone(), root: lab.root.clone() }, reach: Reach { cli: lab.cli(), provider, settings, repo: repo.into() } }
+}
+
+#[test]
+fn a_change_on_azure_answers_with_its_page() {
+    let lab = Lab::new();
+    lab.fake("az", &[("repos pr update --detect true --id 7", "{}", 0)]);
+    let desk = desk_on(&lab, Provider::AzureDevops, "dev.azure.com/org/p/api");
+    let done = desk.call("pull_request_update", json!({"number": 7, "title": "New"})).unwrap();
+    assert_eq!(done["url"], "https://dev.azure.com/org/p/_git/api/pullrequest/7");
+    let calls = lab.calls("az").len();
+    for tool in ["ci_logs", "ci_rerun"] {
+        assert_eq!(desk.call(tool, json!({"number": 7})).unwrap_err(), "Agent cannot read or rerun Azure DevOps checks. Open the check's page.");
+    }
+    assert_eq!(lab.calls("az").len(), calls, "nothing was asked of the host");
+}
+
+#[test]
+fn a_gitlab_job_shows_its_log_and_starts_again() {
+    let lab = Lab::new();
+    let request = json!({"iid": 7, "title": "x", "state": "opened", "head_pipeline": {"id": 5, "project_id": 42, "status": "failed", "web_url": "https://gitlab.com/me/api/-/pipelines/5"}});
+    let job = |id: u64, name: &str, status: &str, allowed: bool| json!({"id": id, "name": name, "stage": "test", "status": status, "allow_failure": allowed, "web_url": format!("https://gitlab.com/me/api/-/jobs/{id}")});
+    let jobs = json!([job(1, "unit", "failed", false), job(2, "lint", "success", false), job(3, "flaky", "failed", true)]);
+    let bridges = json!([{"id": 4, "name": "deploy", "stage": "ship", "status": "success", "downstream_pipeline": {"status": "failed", "web_url": "https://gitlab.com/me/ship/-/pipelines/9"}}]);
+    lab.fake(
+        "glab",
+        &[
+            ("api projects/42/pipelines/5/jobs?per_page=100&page=1", &jobs.to_string(), 0),
+            ("api projects/42/pipelines/5/bridges?per_page=100&page=1", &bridges.to_string(), 0),
+            ("api projects/42/jobs/1/trace", "one\ntwo\nassertion failed\n", 0),
+            ("api projects/42/jobs/2/trace", "", 0),
+            ("api projects/42/jobs/1/retry --method POST", "{}", 0),
+            ("api projects/42/jobs/2/retry --method POST", "403 Forbidden", 1),
+            ("api projects/:id/merge_requests/7", &request.to_string(), 0),
+        ],
+    );
+    let desk = desk_on(&lab, Provider::Gitlab, "gitlab.com/me/api");
+    let logs = desk.call("ci_logs", json!({"number": 7, "tailLines": 2})).unwrap();
+    let checks = logs["checks"].as_array().unwrap();
+    assert_eq!(checks.iter().map(|check| check["name"].as_str().unwrap()).collect::<Vec<_>>(), ["test / unit", "ship / deploy"], "a failure GitLab allows is not one");
+    assert_eq!((&checks[0]["log"], &checks[0]["truncated"], &checks[0]["url"]), (&json!("two\nassertion failed"), &json!(true), &json!("https://gitlab.com/me/api/-/jobs/1")));
+    assert!(checks[1]["detail"].as_str().unwrap().contains("not a job of the merge request"));
+    assert!(desk.call("ci_logs", json!({"number": 7, "check": "test / lint"})).unwrap()["checks"][0]["detail"].as_str().unwrap().contains("no log yet"));
+    let again = desk.call("ci_rerun", json!({"number": 7})).unwrap();
+    assert_eq!((&again["checks"][0]["rerun"], &again["checks"][1]["rerun"]), (&json!(true), &json!(false)));
+    assert_eq!(lab.calls("glab").iter().filter(|call| call.contains("/retry")).count(), 1);
+    let refused = desk.call("ci_rerun", json!({"number": 7, "check": "test / lint"})).unwrap();
+    assert!(refused["checks"][0]["detail"].as_str().unwrap().contains("403 Forbidden") && refused["checks"][0]["rerun"] == false, "{refused}");
+}
+
+#[test]
+fn a_bitbucket_pipeline_shows_its_failed_steps_and_runs_again_whole() {
+    let lab = Lab::new();
+    const API: &str = "https://api.bitbucket.org/2.0/repositories/me/api";
+    let status = |key: &str, build: u32, commit: &str, state: &str| json!({"key": key, "state": state, "url": format!("https://bitbucket.org/me/api/addon/pipelines/home#!/results/{build}"), "commit": {"hash": commit}});
+    let statuses = json!({"values": [status("build", 12, "abc", "FAILED"), status("build again", 12, "abc", "FAILED"), status("forged", 12, "def", "FAILED"), status("running", 13, "abc", "INPROGRESS"),
+        {"key": "elsewhere", "state": "FAILED", "url": "https://bitbucket.org/you/api/pipelines/results/12", "commit": {"hash": "abc"}}]});
+    let pipeline = |state: &str| {
+        json!({"uuid": "{p}", "state": {"name": state}, "target": {"type": "pipeline_ref_target", "ref_type": "branch", "ref_name": "topic", "commit": {"hash": "abc"}, "selector": {"type": "branches", "pattern": "**"}}}).to_string()
+    };
+    let step = |uuid: &str, name: &str, result: &str| json!({"uuid": uuid, "name": name, "started_on": "2026-01-01T00:00:00Z", "state": {"result": {"name": result}}});
+    let steps = json!({"values": [step("{1}", "Lint", "SUCCESSFUL"), step("{2}", "Test", "FAILED"), step("{3}", "Deploy", "NOT_RUN")]});
+    let on = |path: &str| format!("GET {API}/{path}");
+    lab.curl(&[
+        (&on("pullrequests/7/statuses"), &statuses.to_string(), 0),
+        (&on("pipelines/12"), &pipeline("COMPLETED"), 0),
+        (&on("pipelines/13"), &pipeline("IN_PROGRESS"), 0),
+        (&on("pipelines/%7Bp%7D/steps/%7B2%7D/log"), "one\ntwo\nassertion failed\n\n", 0),
+        (&on("pipelines/%7Bp%7D/steps"), &steps.to_string(), 0),
+        (&format!("POST {API}/pipelines/"), "{}", 0),
+    ]);
+    let desk = desk_on(&lab, Provider::Bitbucket, "bitbucket.org/me/api");
+    let logs = desk.call("ci_logs", json!({"number": 7, "tailLines": 2})).unwrap();
+    let checks = logs["checks"].as_array().unwrap();
+    assert_eq!((checks.len(), &checks[0]["log"], &checks[0]["truncated"]), (4, &json!("Step: Test\ntwo\nassertion failed"), &json!(true)));
+    assert!(checks[2]["detail"].as_str().unwrap().contains("built another commit"), "a status is its poster's word");
+    assert!(checks[3]["detail"].as_str().unwrap().contains("Bitbucket Pipelines run of this repository"));
+    let again = desk.call("ci_rerun", json!({"number": 7})).unwrap();
+    assert_eq!(again["checks"].as_array().unwrap().iter().map(|check| check["rerun"] == true).collect::<Vec<_>>(), [true, true, false, false]);
+    assert_eq!(
+        lab.sent(),
+        [json!({"target": {"type": "pipeline_ref_target", "ref_type": "branch", "ref_name": "topic", "commit": {"type": "commit", "hash": "abc"}}})],
+        "two checks of one pipeline start it once"
+    );
+    assert!(desk.call("ci_rerun", json!({"number": 7, "check": "running"})).unwrap()["checks"][0]["detail"].as_str().unwrap().contains("has not finished"));
+}
+
+#[test]
+fn whose_pull_requests_a_list_shows_is_asked_of_each_host() {
+    let lab = Lab::new();
+    lab.fake("glab", &[("api user", r#"{"username":"ann"}"#, 0), ("mr list", "[]", 0)]);
+    let desk = desk_on(&lab, Provider::Gitlab, "gitlab.com/me/api");
+    desk.call("pull_request_list", json!({"involvement": "reviewing"})).unwrap();
+    assert!(lab.calls("glab").last().unwrap().ends_with("--reviewer=ann"), "{:?}", lab.calls("glab"));
+    desk.call("pull_request_list", json!({"involvement": "authored"})).unwrap();
+    assert!(lab.calls("glab").last().unwrap().ends_with("--author=ann"));
+    lab.curl(&[
+        ("GET https://api.bitbucket.org/2.0/user", r#"{"nickname":"ann"}"#, 0),
+        ("GET https://api.bitbucket.org/2.0/repositories/me/api/pullrequests?", r#"{"values":[{"id":1,"reviewers":[{"nickname":"ann"}]},{"id":2,"reviewers":[],"author":{"nickname":"ann"}}]}"#, 0),
+    ]);
+    let desk = desk_on(&lab, Provider::Bitbucket, "bitbucket.org/me/api");
+    for (involvement, number) in [("reviewing", 1), ("authored", 2)] {
+        let listed = desk.call("pull_request_list", json!({"involvement": involvement})).unwrap();
+        assert_eq!((listed["pullRequests"].as_array().unwrap().len(), &listed["pullRequests"][0]["number"]), (1, &json!(number)));
+    }
+    assert!(desk.call("pull_request_list", json!({"involvement": "mine"})).unwrap_err().contains("No involvement mine"));
+}
+
+#[test]
+fn a_long_list_of_linked_pull_requests_comes_in_pages() {
+    let lab = Lab::new();
+    lab.fake("gh", &[("pr view", r#"{"state":"OPEN","title":"x"}"#, 0)]);
+    let desk = desk(&lab);
+    let meta = ade_core::store::SessionMeta { links: (1..=60).map(|number| ("pr".to_string(), number)).collect(), ..Default::default() };
+    let page = |cursor: Value| desk.thread_list(&meta, &parse::<ThreadList>(json!({"cursor": cursor})).unwrap(), |_| false).unwrap();
+    let first = page(Value::Null);
+    let next = page(first["nextCursor"].clone());
+    assert_eq!((first["pullRequests"].as_array().unwrap().len(), next["pullRequests"].as_array().unwrap().len()), (50, 10));
+    assert_eq!((&next["pullRequests"][0]["number"], &next["nextCursor"]), (&json!(51), &Value::Null));
+    assert!(desk.thread_list(&meta, &parse::<ThreadList>(json!({"cursor": "list:1:"})).unwrap(), |_| false).is_err());
+}
+
+#[test]
+fn a_pull_request_opens_on_the_hosts_without_a_tool_for_it() {
+    for provider in [Provider::Forgejo, Provider::Bitbucket, Provider::AzureDevops] {
+        let lab = Lab::new();
+        branch(&lab);
+        lab.git(&["config", "--unset", "hook.audit.command"]);
+        std::fs::remove_file(lab.repo.join(".git/hooks/pre-push")).unwrap();
+        // The remote is read for its name and pushed to as the folder beside it.
+        let (url, repo) = match provider {
+            Provider::Forgejo => ("https://codeberg.org/me/api", "codeberg.org/me/api"),
+            Provider::Bitbucket => ("https://bitbucket.org/me/api", "bitbucket.org/me/api"),
+            _ => ("https://dev.azure.com/org/p/_git/api", "dev.azure.com/org/p/api"),
+        };
+        lab.git(&["push", "--quiet", "--set-upstream", "origin", "topic"]);
+        lab.git(&["remote", "set-url", "origin", url]);
+        lab.fake("gt", &[("api --host https://codeberg.org --method GET", "[]", 0), ("api --host https://codeberg.org --method POST", r#"{"number":9}"#, 0)]);
+        lab.curl(&[
+            ("GET https://api.bitbucket.org/2.0/repositories/me/api/pullrequests?", r#"{"values":[]}"#, 0),
+            ("POST https://api.bitbucket.org/2.0/repositories/me/api/pullrequests", r#"{"links":{"html":{"href":"https://bitbucket.org/me/api/pull-requests/9"}}}"#, 0),
+        ]);
+        lab.fake("az", &[("repos pr list", "[]", 0), ("repos pr create", r#"{"pullRequestId":9}"#, 0), ("repos pr update --detect true --id 9 --description=@-", "{}", 0)]);
+        let mut desk = desk_on(&lab, provider, repo);
+        desk.reach.cli.vars = Some(vec![]);
+        let made = desk.create(parse(json!({"title": "@Add", "body": "Why", "base": "main", "draft": true})).unwrap(), true, |_| Reply::Declined, |_, _| {}).unwrap();
+        assert_eq!((&made["number"], &made["created"], &made["headBranch"]), (&json!(9), &json!(true), &json!("topic")), "{provider:?}");
+        let sent = match provider {
+            Provider::Forgejo => lab.stdin("gt"),
+            Provider::Bitbucket => lab.sent()[0].to_string(),
+            _ => format!("{}{}", lab.calls("az").join("\n"), lab.stdin("az")),
+        };
+        let expected: &[&str] = match provider {
+            Provider::Forgejo => &[r#""title":"WIP: @Add""#, r#""head":"topic""#, r#""base":"main""#],
+            Provider::Bitbucket => &[r#""title":"@Add""#, r#""draft":true"#, r#""description":"Why""#],
+            _ => &["--source-branch=topic --target-branch=main --draft true --title=@-", "@AddWhy"],
+        };
+        assert!(expected.iter().all(|part| sent.contains(part)), "{provider:?} {sent}");
+    }
 }

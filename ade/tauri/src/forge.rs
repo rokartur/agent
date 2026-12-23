@@ -4,8 +4,11 @@
 //! Jira. Contract: `plans/ade-t3-evidence/forge.md`.
 
 pub(crate) mod agent;
+pub(crate) mod agent_issues;
 mod azure;
+mod azure_boards;
 mod bitbucket;
+mod ci;
 mod confirm;
 mod forgejo;
 mod git;
@@ -21,6 +24,8 @@ mod settings;
 pub(crate) use settings::remove_onepassword;
 #[cfg(all(test, unix))]
 mod host_tests;
+#[cfg(all(test, unix))]
+mod issue_tests;
 mod stack;
 #[cfg(all(test, unix))]
 mod tests;
@@ -43,7 +48,7 @@ pub use confirm::ForgeOutcome;
 pub use git::{ForgeGitAction, ForgeGitStatus};
 pub use host::{ForgeHostsView, ForgeRepo, Provider};
 pub use pr::{ForgeCiAction, ForgeEvent, ForgeIssueInput, ForgeIssueTemplate, ForgeLineComment, ForgeQuery};
-use run::Cli;
+use run::{Cli, Program};
 pub use settings::ForgeSettings;
 pub use stack::{ForgeStackAction, ForgeStackOutcome};
 pub use tracker::ForgeTrackerRequest;
@@ -93,6 +98,8 @@ pub struct ForgeRow {
     /// The branch a pull request comes from.
     pub head: String,
     pub draft: bool,
+    /// Who an issue is assigned to.
+    pub assignees: Vec<String>,
 }
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -102,7 +109,7 @@ pub struct ForgeCheck {
     pub outcome: String,
     /// Empty unless a web page.
     pub url: String,
-    /// Agent can read its failed log and run it again: it ran on GitHub Actions.
+    /// Agent can read its log and run it again: it ran on GitHub Actions, GitLab CI or Bitbucket Pipelines.
     pub actions: bool,
 }
 
@@ -244,6 +251,17 @@ pub enum ForgeAction {
     Revert,
     /// Lets the workflows of a fork's pull request run.
     ApproveWorkflows,
+    /// Of an issue.
+    AddAssignee {
+        login: String,
+    },
+    RemoveAssignee {
+        login: String,
+    },
+    /// Moves an Azure Boards work item to a state of its type.
+    SetState {
+        name: String,
+    },
 }
 
 /// Commit or pull request text a side turn wrote.
@@ -307,7 +325,7 @@ fn parts(files: &Value) -> Vec<ForgePart> {
     forge::breakdown(files).into_iter().map(|(kind, files, added, removed)| ForgePart { kind: kind.to_string(), files: files as u32, added, removed }).collect()
 }
 
-fn linked_pull(item: &Value, method: &str) -> ForgeLinkPull {
+fn linked_pull(reach: &Reach, item: &Value, method: &str) -> ForgeLinkPull {
     let text = |value: &Value| value.as_str().unwrap_or("").to_string();
     let count = |value: &Value| value.as_u64().unwrap_or(0) as u32;
     ForgeLinkPull {
@@ -321,7 +339,7 @@ fn linked_pull(item: &Value, method: &str) -> ForgeLinkPull {
         deletions: count(&item["deletions"]),
         changed_files: count(&item["changedFiles"]),
         breakdown: parts(&item["files"]),
-        checks: item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect(),
+        checks: item["statusCheckRollup"].as_array().into_iter().flatten().map(|each| check(reach, each)).collect(),
         method: method.to_string(),
     }
 }
@@ -353,8 +371,8 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
         let linked = meta.links.contains(&(link_kind(kind).to_string(), number))
             && (kind != ForgeKind::Issues || issue_links::saved(&meta, number).is_none_or(|entry| issue_links::matches_remote(entry, &reach.repo)));
         let (item, patch) = reach.read(&place.dir, kind, number)?;
+        let checks = item["statusCheckRollup"].as_array().into_iter().flatten().map(|each| check(&reach, each)).collect();
         let Reach { cli, provider, settings, .. } = reach;
-        let checks = item["statusCheckRollup"].as_array().into_iter().flatten().map(check).collect();
         let breakdown = parts(&item["files"]);
         let blocked = match kind {
             ForgeKind::PullRequests => forge::blocked_reason(&item),
@@ -372,7 +390,7 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
             state: text(&item["state"]),
             provider: provider.id().to_string(),
             term: provider.review_term().to_string(),
-            can: provider.can().into_iter().map(String::from).collect(),
+            can: provider.can_on(kind).into_iter().map(String::from).collect(),
             timeline: pr::timeline(&item),
             viewed: item["viewed"].as_array().into_iter().flatten().map(text).collect(),
             // Agent reads the files themselves from GitHub alone.
@@ -486,16 +504,16 @@ pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<V
                 }
                 let read = host.as_ref().map_err(Clone::clone).and_then(|reach| {
                     let kind = if kind == "pr" { ForgeKind::PullRequests } else { ForgeKind::Issues };
-                    reach.link(&place.dir, kind, number)
+                    reach.link(&place.dir, kind, number).map(|item| (reach, item))
                 });
                 match read {
-                    Ok(item) => {
+                    Ok((reach, item)) => {
                         let text = |value: &Value| value.as_str().unwrap_or("").to_string();
                         (link.title, link.state, link.url) = (text(&item["title"]), text(&item["state"]), text(&item["url"]));
                         link.url = Some(link.url).filter(|url| forge::is_web(url)).unwrap_or_default();
                         if kind == "pr" {
                             link.checks = pr::checks_word(&item);
-                            link.pull = Some(linked_pull(&item, &method));
+                            link.pull = Some(linked_pull(reach, &item, &method));
                         } else {
                             link.assignees = item["assignees"].as_array().into_iter().flatten().map(|user| text(&user["login"])).filter(|login| !login.is_empty()).collect();
                             link.comments = item["comments"].as_array().map_or(0, Vec::len) as u32;
@@ -668,11 +686,7 @@ pub(crate) async fn side_turn(agent: &(Vec<String>, ade_core::agents::Launch), c
 #[tauri::command]
 pub async fn forge_ci(store: State<'_, Mutex<Store>>, scope: ForgeScope, number: u64, action: ForgeCiAction) -> Result<String, String> {
     let place = place(&store, &scope)?;
-    blocking(move || {
-        let (cli, provider, _) = place.host()?;
-        pr::ci(&cli, &place.dir, provider, number, action)
-    })
-    .await
+    blocking(move || pr::ci(&place.reach().map_err(Blocked::message)?, &place.dir, number, action)).await
 }
 
 #[tauri::command]
@@ -702,14 +716,7 @@ pub async fn forge_issue_templates(store: State<'_, Mutex<Store>>, scope: ForgeS
 #[tauri::command]
 pub async fn forge_issue_create(store: State<'_, Mutex<Store>>, scope: ForgeScope, input: ForgeIssueInput) -> Result<ForgeOutcome, String> {
     let place = place(&store, &scope)?;
-    blocking(move || {
-        let reach = place.reach().map_err(Blocked::message)?;
-        if reach.provider == Provider::Forgejo {
-            return forgejo::create_issue(&reach, &place.dir, &input);
-        }
-        pr::issue_create(&reach.cli, &place.dir, reach.provider, &input)
-    })
-    .await
+    blocking(move || place.reach().map_err(Blocked::message)?.create_issue(&place.dir, &input)).await
 }
 
 /// Starts or stops session `id`'s watch of pull request `number`. The watch's own thread in Rust reads the pull request
@@ -814,17 +821,18 @@ fn row(item: &Value, listed: &[Value], kind: ForgeKind) -> ForgeRow {
         updated: text(&item["updatedAt"]),
         head: text(&item["headRefName"]),
         draft: item["isDraft"] == true,
+        assignees: item["assignees"].as_array().into_iter().flatten().map(|user| text(&user["login"])).filter(|login| !login.is_empty()).collect(),
     }
 }
 
-fn check(check: &Value) -> ForgeCheck {
+fn check(reach: &Reach, check: &Value) -> ForgeCheck {
     let outcome = match forge::outcome(check) {
         Outcome::Passed => "passed",
         Outcome::Failed => "failed",
         Outcome::Running => "running",
     };
     let url = forge::check_url(check).to_string();
-    ForgeCheck { name: forge::check_name(check).to_string(), outcome: outcome.to_string(), actions: pr::run_of(&url).is_some(), url }
+    ForgeCheck { name: forge::check_name(check).to_string(), outcome: outcome.to_string(), actions: ci::Run::of(reach, check).is_some(), url }
 }
 
 fn link_kind(kind: ForgeKind) -> &'static str {
@@ -870,7 +878,8 @@ impl Reach {
         match self.provider {
             Provider::Forgejo => forgejo::list(self, dir, kind, query),
             Provider::Bitbucket => bitbucket::list(self, kind, query),
-            Provider::AzureDevops => azure::list(self, dir, kind, query),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::list(self, dir, query),
+            Provider::AzureDevops => azure::list(self, dir, query),
             provider => pr::list(&self.cli, dir, provider, kind, query),
         }
     }
@@ -880,7 +889,8 @@ impl Reach {
         match self.provider {
             Provider::Forgejo => forgejo::page(self, dir, kind, number),
             Provider::Bitbucket => bitbucket::read(self, kind, number),
-            Provider::AzureDevops => azure::read(self, dir, kind, number),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::read(self, dir, number).map(|item| (item, String::new())),
+            Provider::AzureDevops => azure::read(self, dir, number),
             provider => pr::read(&self.cli, dir, provider, kind, number),
         }
     }
@@ -890,9 +900,22 @@ impl Reach {
         match self.provider {
             Provider::Forgejo => forgejo::item(self, dir, kind, number),
             Provider::Bitbucket => bitbucket::one(self, kind, number),
-            Provider::AzureDevops => azure::one(&self.cli, dir, kind, number),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::one(self, dir, number),
+            Provider::AzureDevops => azure::one(&self.cli, dir, number),
             provider => pr::list_one(&self.cli, dir, provider, kind, number),
         }
+    }
+
+    /// Whoever is signed in, as this host's `list` takes an author or a reviewer.
+    fn me(&self, dir: &Path) -> Result<String, String> {
+        let name = match self.provider {
+            Provider::Gitlab => self.cli.json(Program::Glab, dir, &["api", "user"])?["username"].as_str().unwrap_or("").to_string(),
+            Provider::Forgejo => forgejo::get(self, dir, "user")?["login"].as_str().unwrap_or("").to_string(),
+            Provider::Bitbucket => bitbucket::me(self)?,
+            Provider::AzureDevops => "me".into(),
+            _ => "@me".into(),
+        };
+        if name.trim().is_empty() { Err(format!("{} did not say who is signed in.", self.provider.label())) } else { Ok(name) }
     }
 
     /// `one` with what the thread details card adds.
@@ -916,8 +939,19 @@ impl Reach {
             Provider::Forgejo if kind == ForgeKind::Issues => forgejo::edit_issue(self, dir, number, action, confirm),
             Provider::Forgejo => forgejo::act(self, dir, number, action, confirm),
             Provider::Bitbucket => bitbucket::act(self, dir, number, action, confirm),
+            Provider::AzureDevops if kind == ForgeKind::Issues => azure_boards::act(self, dir, number, action, confirm),
             Provider::AzureDevops => azure::act(&self.cli, dir, number, action, confirm),
             provider => pr::act(pr::Site { cli: &self.cli, dir, provider, settings: &self.settings }, kind, number, action, confirm),
+        }
+    }
+}
+
+impl Reach {
+    fn create_issue(&self, dir: &Path, input: &ForgeIssueInput) -> Result<ForgeOutcome, String> {
+        match self.provider {
+            Provider::Forgejo => forgejo::create_issue(self, dir, input),
+            Provider::AzureDevops => azure_boards::create(self, dir, input),
+            provider => pr::issue_create(&self.cli, dir, provider, input),
         }
     }
 }
@@ -996,7 +1030,7 @@ fn ensure_pr_head(dir: &Path, head: &str) -> Result<String, String> {
     let revision = format!("{wanted}^{{commit}}");
     let matches = || run::git_ok(&cli, dir, &["rev-parse", "--verify", "--quiet", "--end-of-options", &revision]).as_deref() == Some(wanted.as_str());
     if !matches() {
-        cli.text(run::Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", &wanted], run::TRANSFER)
+        cli.text(Program::Git, dir, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", &wanted], run::TRANSFER)
             .map_err(|error| format!("Could not fetch the pull request commit. {error}"))?;
         if !matches() {
             return Err("The pull request commit is unavailable. Reload the pull request.".into());
@@ -1023,11 +1057,13 @@ struct WatchTarget {
 impl WatchTarget {
     fn resolve(&self, id: &str, repo: &str, provider: Provider) -> Result<(u64, String), String> {
         let (host, slug) = repo.split_once('/').ok_or("This folder has no repository remote.")?;
-        let route = match provider {
-            Provider::Github => "pull",
-            Provider::Gitlab => "-/merge_requests",
-            Provider::Forgejo => "pulls",
-            _ => return Err("This host does not support pull request watches.".into()),
+        let prefix = match provider {
+            Provider::Github => format!("https://{repo}/pull/"),
+            Provider::Gitlab => format!("https://{repo}/-/merge_requests/"),
+            Provider::Forgejo => format!("https://{repo}/pulls/"),
+            Provider::Bitbucket => format!("https://{repo}/pull-requests/"),
+            Provider::AzureDevops => azure::Site::of(repo)?.pulls(),
+            _ => return Err(format!("Agent cannot name a pull request on {} yet.", provider.label())),
         };
         let mismatch = "Use a pull request from this session's repository.";
         if self.thread_id.as_deref().is_some_and(|s| s != id)
@@ -1036,10 +1072,9 @@ impl WatchTarget {
         {
             return Err(mismatch.into());
         }
-        let prefix = format!("https://{repo}/{route}/");
         let number = if let Some(url) = &self.url {
             let lower = url.trim().trim_end_matches('/').to_ascii_lowercase();
-            let parsed = lower.strip_prefix(&prefix).and_then(|n| n.parse::<u64>().ok()).ok_or(mismatch)?;
+            let parsed = lower.strip_prefix(&prefix.to_ascii_lowercase()).and_then(|n| n.parse::<u64>().ok()).ok_or(mismatch)?;
             if self.number.is_some_and(|n| n != parsed) {
                 return Err(mismatch.into());
             }

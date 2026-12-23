@@ -3,9 +3,11 @@
 
 use std::path::Path;
 
+use ade_core::forge::{self, Outcome};
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use serde_json::{Value, json};
 
+use super::ci::from_gitlab_job;
 use super::confirm::{ForgeOutcome, ask};
 use super::host::Provider;
 use super::pr::{self, ForgeLineComment, flag};
@@ -102,6 +104,39 @@ pub(super) fn converse(cli: &Cli, dir: &Path, kind: ForgeKind, number: u64, item
         }
     }
     read["comments"].as_array_mut().into_iter().flatten().for_each(add);
+}
+
+/// The jobs of merge request `item`'s pipeline as checks. The pipeline itself is the one check where GitLab does not
+/// list them, and stays beside them where they do not explain how it stands, as when another service failed it.
+pub(super) fn jobs(cli: &Cli, dir: &Path, item: &Value) -> Vec<Value> {
+    let whole = pr::from_gitlab(item, &Value::Null)["statusCheckRollup"].as_array().cloned().unwrap_or_default();
+    let pipeline = &item["head_pipeline"];
+    let (Some(id), Some(project)) = (pipeline["id"].as_u64(), pipeline["project_id"].as_u64()) else { return whole };
+    let mut all = Vec::new();
+    for part in ["jobs", "bridges"] {
+        for page in 1..=5 {
+            let read = cli.json(Program::Glab, dir, &["api", &format!("projects/{project}/pipelines/{id}/{part}?per_page=100&page={page}")]);
+            // Half a list would show a pipeline as passed that is not.
+            let Ok(Value::Array(rows)) = read else { return whole };
+            all.extend(rows.iter().map(|job| from_gitlab_job(job, project)));
+            if rows.len() < 100 {
+                break;
+            }
+        }
+    }
+    let stands = |checks: &[Value]| {
+        let outcomes: Vec<Outcome> = checks.iter().map(forge::outcome).collect();
+        [Outcome::Failed, Outcome::Running].into_iter().find(|outcome| outcomes.contains(outcome))
+    };
+    if all.is_empty() || (stands(&whole).is_some() && stands(&whole) != stands(&all)) {
+        all.extend(whole);
+    }
+    all
+}
+
+pub(super) fn checks(cli: &Cli, dir: &Path, number: u64) -> Result<Vec<Value>, String> {
+    let item = cli.json(Program::Glab, dir, &["api", &path(ForgeKind::PullRequests, number)])?;
+    Ok(jobs(cli, dir, &item))
 }
 
 /// A note's or a discussion's id as part of a path: GitLab's are numbers and hex digits.
@@ -288,6 +323,15 @@ pub(super) fn act(cli: &Cli, dir: &Path, kind: ForgeKind, number: u64, action: F
             run(&[noun, "update", &n, &flag("unlabel", &name)])?;
             done(format!("Removed the label {name}."))
         }
+        ForgeAction::AddAssignee { login } => {
+            run(&[noun, "update", &n, &flag("assignee", &format!("+{}", login.trim()))])?;
+            done(format!("Assigned {login}."))
+        }
+        ForgeAction::RemoveAssignee { login } => {
+            run(&[noun, "update", &n, &flag("assignee", &format!("-{}", login.trim()))])?;
+            done(format!("{login} is no longer assigned."))
+        }
+        ForgeAction::SetState { .. } => Err("Close or reopen it: only Azure Boards has named states.".to_string()),
         ForgeAction::React { comment, content, remove } => {
             let (_, _, name) = pr::reaction(&content)?;
             let awards = format!("{of}/notes/{}/award_emoji", id(&comment)?);
@@ -319,8 +363,8 @@ pub(super) fn act(cli: &Cli, dir: &Path, kind: ForgeKind, number: u64, action: F
             if !reason.is_empty() {
                 return Err(format!("No close reason {reason}."));
             }
-            let term = if noun == "mr" { "merge request" } else { "issue" };
-            if let Some(asked) = ask(confirm, &["close", &place, noun, &n], format!("Close #{number}?"), format!("This closes the {term} without merging. You can reopen it later.")) {
+            let term = if noun == "mr" { "merge request without merging" } else { "issue" };
+            if let Some(asked) = ask(confirm, &["close", &place, noun, &n], format!("Close #{number}?"), format!("This closes the {term}. You can reopen it later.")) {
                 return Ok(asked);
             }
             run(&[noun, "close", &n])?;

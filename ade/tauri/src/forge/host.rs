@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::ForgeKind;
 use super::run::{Cli, Program, READ, git_ok};
 use super::settings::{ForgeSettings, secret};
 
@@ -122,6 +123,8 @@ impl Provider {
                 "revert",
                 "maintainer_edits",
                 "delete_branch",
+                "ci_logs",
+                "ci_rerun",
                 "issues",
                 "issue_write",
                 "publish",
@@ -148,14 +151,47 @@ impl Provider {
                 "reactions",
                 "issues",
                 "issue_write",
+                "create",
             ],
             // A declined pull request does not open again there.
             Provider::Bitbucket => {
-                vec!["list", "read", "merge", "squash", "merge_commit", "rebase", "close", "edit", "reviewers", "comment", "edit_comment", "review", "line_comments", "reply", "resolve"]
+                vec![
+                    "list",
+                    "read",
+                    "merge",
+                    "squash",
+                    "merge_commit",
+                    "rebase",
+                    "close",
+                    "edit",
+                    "reviewers",
+                    "comment",
+                    "edit_comment",
+                    "review",
+                    "line_comments",
+                    "reply",
+                    "resolve",
+                    "ci_logs",
+                    "ci_rerun",
+                    "create",
+                ]
             }
             // `az` writes no comments: the page leads to the host for them.
-            Provider::AzureDevops => vec!["list", "read", "merge", "squash", "merge_commit", "auto_merge", "close", "reopen", "draft", "edit", "reviewers"],
+            Provider::AzureDevops => vec!["list", "read", "merge", "squash", "merge_commit", "auto_merge", "close", "reopen", "draft", "edit", "reviewers", "create", "issues", "issue_write"],
             _ => Vec::new(),
+        }
+    }
+
+    /// What Agent can do with one pull request or issue there: Azure's work items take what its pull requests do not.
+    pub fn can_on(self, kind: ForgeKind) -> Vec<&'static str> {
+        let all = self.can();
+        match (kind, self) {
+            (ForgeKind::PullRequests, _) => all,
+            (ForgeKind::Issues, Provider::AzureDevops) => {
+                vec!["read", "edit", "labels", "assignees", "comment", "edit_comment", "reactions", "close", "reopen", "states", "issues", "issue_write"]
+            }
+            (ForgeKind::Issues, _) if all.contains(&"issue_write") => [all, vec!["assignees"]].concat(),
+            (ForgeKind::Issues, _) => all,
         }
     }
 

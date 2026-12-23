@@ -8,6 +8,7 @@ use crate::forge::{
     ForgeAction, ForgeKind, ForgeQuery, Reach,
     bitbucket::joined,
     confirm::{ForgeOutcome, ask},
+    git::NewPull,
     pr,
     run::{Program, READ, WRITE},
 };
@@ -80,6 +81,15 @@ pub(super) fn create_issue(reach: &Reach, dir: &Path, input: &super::ForgeIssueI
     Ok(ForgeOutcome::made(format!("Filed {url}."), url))
 }
 
+/// Opens the pull request and returns its page. A title that starts with `WIP:` is what Forgejo reads as a draft.
+pub(super) fn create_pull(reach: &Reach, dir: &Path, new: &NewPull) -> Result<String, String> {
+    let (host, slug) = repository(&reach.repo)?;
+    let title = if new.draft { format!("WIP: {}", new.title) } else { new.title.to_string() };
+    let made = api(reach, dir, "POST", &format!("repos/{slug}/pulls"), Some(&json!({"title":title,"body":new.body,"head":new.head,"base":new.base})))?;
+    let number = made["number"].as_u64().filter(|number| *number > 0).ok_or("Forgejo named no pull request. Look for it on the host.")?;
+    Ok(format!("https://{host}/{slug}/pulls/{number}"))
+}
+
 pub(super) fn get(reach: &Reach, dir: &Path, path: &str) -> Result<Value, String> {
     api(reach, dir, "GET", path, None)
 }
@@ -147,6 +157,16 @@ pub(super) fn edit_issue(reach: &Reach, dir: &Path, number: u64, action: ForgeAc
         None => match action {
             ForgeAction::Rename { title } => ("PATCH", path, Some(json!({"title":title})), "Renamed."),
             ForgeAction::SetBody { body } => ("PATCH", path, Some(json!({"body":body})), "Saved the description."),
+            ForgeAction::AddAssignee { ref login } | ForgeAction::RemoveAssignee { ref login } => {
+                // Forgejo takes the whole list, so the change is made on the one it has now.
+                let adds = matches!(action, ForgeAction::AddAssignee { .. });
+                let now = issue["assignees"].as_array().into_iter().flatten().filter_map(|user| user["login"].as_str());
+                let mut all: Vec<&str> = now.filter(|each| !each.eq_ignore_ascii_case(login.trim())).collect();
+                if adds {
+                    all.push(login.trim());
+                }
+                ("PATCH", path, Some(json!({"assignees":all})), if adds { "Changed the assignees." } else { "Removed the assignee." })
+            }
             ForgeAction::Close { reason } if reason.is_empty() && issue["state"] == "open" => {
                 let revision = issue["updated_at"].as_str().unwrap_or_default();
                 if let Some(question) = ask(confirm, &["close", &dir.to_string_lossy(), &reach.repo, &path, revision], format!("Close #{number}?"), "You can reopen the issue later.") {
@@ -468,6 +488,7 @@ pub(super) fn list(reach: &Reach, dir: &Path, kind: ForgeKind, query: &ForgeQuer
                 || !matches(&entry["user"]["login"], &query.author)
                 || !tagged("labels", "name", &query.label)
                 || !tagged("assignees", "login", &query.assignee)
+                || !tagged("requested_reviewers", "login", &query.reviewer)
                 || (!search.is_empty() && search != format!("#{number}") && !["title", "body"].iter().any(|key| entry[*key].as_str().is_some_and(|s| s.to_lowercase().contains(&search))))
             {
                 continue;

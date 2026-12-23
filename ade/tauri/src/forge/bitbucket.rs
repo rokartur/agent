@@ -6,7 +6,9 @@ use std::path::Path;
 use base64::Engine;
 use serde_json::{Value, json};
 
+use super::ci::{Log, last_lines};
 use super::confirm::ForgeOutcome;
+use super::git::NewPull;
 use super::pr::{self, ForgeLineComment, ForgeQuery};
 use super::run::Cli;
 use super::settings::secret;
@@ -161,7 +163,110 @@ fn check(status: &Value) -> Value {
         _ => "PENDING",
     };
     let name = ["name", "key"].iter().find_map(|field| status[field].as_str().filter(|name| !name.trim().is_empty())).unwrap_or("build");
-    json!({"name": name, "state": state, "targetUrl": status["url"]})
+    let mut check = json!({"name": name, "state": state, "targetUrl": status["url"]});
+    if let Some(commit) = status["commit"]["hash"].as_str() {
+        check["commit"] = json!(commit);
+    }
+    check
+}
+
+pub(super) fn checks(reach: &Reach, number: u64) -> Result<Vec<Value>, String> {
+    let repo = Repo::new(reach, ForgeKind::PullRequests)?;
+    Ok(repo.all(format!("{}/statuses?pagelen=100", repo.pull(number)))?.iter().map(check).collect())
+}
+
+/// The number of the pipeline a status links to, when that is one of this repository (`bitbucket.org/ws/repo`).
+pub(super) fn build_of(url: &str, repo: &str) -> Option<String> {
+    let (_, slug) = repo.split_once('/')?;
+    let path = url.strip_prefix("https://bitbucket.org/")?;
+    let rest = path.get(slug.len()..).filter(|_| path[..slug.len()].eq_ignore_ascii_case(slug))?;
+    let rest = rest.strip_prefix("/pipelines/results/").or_else(|| rest.strip_prefix("/addon/pipelines/home#!/results/"))?;
+    let build = rest.split(['/', '#']).next()?;
+    (!build.is_empty() && !build.starts_with('0') && build.bytes().all(|byte| byte.is_ascii_digit())).then(|| build.to_string())
+}
+
+/// A status's link is its poster's word, so the pipeline it leads to must have built the commit the status is on.
+fn pipeline(repo: &Repo, build: &str, commit: &str) -> Result<Value, String> {
+    let pipeline = repo.get(&format!("{}/pipelines/{build}", repo.root))?;
+    if pipeline["target"]["commit"]["hash"].as_str().is_some_and(|built| built.eq_ignore_ascii_case(commit)) {
+        Ok(pipeline)
+    } else {
+        Err("This check links to a pipeline that built another commit.".into())
+    }
+}
+
+/// The ends of the logs of the pipeline's failed steps, or of the last step it ran.
+pub(super) fn log(reach: &Reach, build: &str, commit: &str, (lines, size): (usize, usize)) -> Result<Log, String> {
+    let repo = Repo::new(reach, ForgeKind::PullRequests)?;
+    let id = |value: &Value| pr::encoded(value["uuid"].as_str().unwrap_or(""), b"-");
+    let of = format!("{}/pipelines/{}/steps", repo.root, id(&pipeline(&repo, build, commit)?));
+    let steps = repo.all(format!("{of}?pagelen=100"))?;
+    let result = |step: &Value| step["state"]["result"]["name"].as_str().unwrap_or("").to_uppercase();
+    // Bitbucket dates a step it passed over too.
+    let ran: Vec<&Value> = steps.iter().filter(|step| step["started_on"].is_string() && !["NOT_RUN", "SKIPPED"].contains(&result(step).as_str())).collect();
+    let failed: Vec<&Value> = ran.iter().copied().filter(|step| ["FAILED", "ERROR"].contains(&result(step).as_str())).collect();
+    let shown = if failed.is_empty() { &ran[ran.len().saturating_sub(1)..] } else { &failed[..failed.len().min(5).min(lines)] };
+    if shown.is_empty() {
+        return Err("No step of this pipeline has run.".into());
+    }
+    let name = |step: &Value| step["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("Unnamed step").to_string();
+    let (mut texts, mut notes, mut cut) = (Vec::new(), Vec::new(), false);
+    for step in shown {
+        match fetch(repo.cli, "GET", &format!("{of}/{}/log", id(step)), &repo.authorization, None) {
+            Ok(log) if !log.trim().is_empty() => {
+                let (log, left) = last_lines(log.trim_end(), lines / shown.len(), size / shown.len());
+                cut |= left;
+                texts.push(format!("Step: {}\n{log}", name(step)));
+            }
+            Ok(_) => notes.push(format!("{}: it has no log, or it is no longer kept.", name(step))),
+            Err(error) => notes.push(format!("{}: {error}", name(step))),
+        }
+    }
+    let unshown: Vec<String> = failed.iter().skip(shown.len()).map(|step| name(step)).collect();
+    if !unshown.is_empty() {
+        notes.push(format!("Failed steps not shown: {}.", unshown.join(", ")));
+    }
+    Ok(Log { text: texts.join("\n\n"), cut, note: Some(notes.join(" ")).filter(|note| !note.is_empty()) })
+}
+
+/// The target that runs a pipeline again as it ran: the ref or the pull request it was of, and a custom one by name.
+fn target(ran: &Value) -> Option<Value> {
+    let text = |value: &Value| value.as_str().map(str::trim).filter(|text| !text.is_empty()).map(String::from);
+    let commit = text(&ran["commit"]["hash"])?;
+    let (selector, pattern) = (text(&ran["selector"]["type"]), text(&ran["selector"]["pattern"]));
+    let custom = pattern.as_ref().filter(|_| selector.as_deref() == Some("custom")).map(|pattern| json!({"type": "custom", "pattern": pattern}));
+    let mut again = match ran["type"].as_str()? {
+        "pipeline_pullrequest_target" => {
+            let mut selected = json!({"type": selector?});
+            if let Some(pattern) = pattern {
+                selected["pattern"] = json!(pattern);
+            }
+            return Some(json!({
+                "type": ran["type"], "source": text(&ran["source"])?, "destination": text(&ran["destination"])?, "destination_commit": {"hash": text(&ran["destination_commit"]["hash"])?},
+                "commit": {"hash": commit}, "pullrequest": {"id": ran["pullrequest"]["id"].as_u64()?.to_string()}, "selector": selected,
+            }));
+        }
+        "pipeline_ref_target" => json!({"ref_type": text(&ran["ref_type"])?, "ref_name": text(&ran["ref_name"])?}),
+        "pipeline_commit_target" if custom.is_some() => json!({}),
+        _ => return None,
+    };
+    (again["type"], again["commit"]) = (ran["type"].clone(), json!({"type": "commit", "hash": commit}));
+    if let Some(custom) = custom {
+        again["selector"] = custom;
+    }
+    Some(again)
+}
+
+/// Bitbucket's API starts a whole pipeline, not its failed steps.
+pub(super) fn rerun(reach: &Reach, build: &str, commit: &str) -> Result<(), String> {
+    let repo = Repo::new(reach, ForgeKind::PullRequests)?;
+    let ran = pipeline(&repo, build, commit)?;
+    if !ran["state"]["name"].as_str().is_some_and(|state| state.eq_ignore_ascii_case("COMPLETED")) {
+        return Err("This pipeline has not finished, so there is nothing to run again.".into());
+    }
+    // A secured variable reads back empty, so a run that had variables cannot be repeated.
+    let target = target(&ran["target"]).filter(|_| ran["has_variables"] != true).ok_or("Bitbucket's API cannot repeat this pipeline as it ran. Run it again on Bitbucket.")?;
+    repo.send("POST", &format!("{}/pipelines/", repo.root), Some(json!({"target": target}))).map(drop)
 }
 
 /// The conversation: a comment on a line starts a thread that its replies join.
@@ -301,6 +406,21 @@ fn review(repo: &Repo, number: u64, verdict: &str, body: &str, comments: &[Forge
         _ => None,
     };
     pr::review_sent(written, total, said)
+}
+
+/// Opens the pull request and returns its page.
+pub(super) fn create_pull(reach: &Reach, new: &NewPull) -> Result<String, String> {
+    let repo = Repo::new(reach, ForgeKind::PullRequests)?;
+    let branch = |name: &str| json!({"branch": {"name": name}});
+    let body = json!({"title": new.title, "description": new.body, "draft": new.draft, "source": branch(new.head), "destination": branch(new.base)});
+    let made = repo.send("POST", &format!("{}/pullrequests", repo.root), Some(body))?;
+    made["links"]["html"]["href"].as_str().map(String::from).ok_or_else(|| "Bitbucket named no pull request. Look for it on the host.".to_string())
+}
+
+/// The name Bitbucket shows for whoever is signed in. An access token belongs to a repository, not to a person.
+pub(super) fn me(reach: &Reach) -> Result<String, String> {
+    let user = Repo::new(reach, ForgeKind::PullRequests)?.get(&format!("{API}/user"))?;
+    Ok(login(&user).to_string())
 }
 
 /// A comment's id as part of a path.

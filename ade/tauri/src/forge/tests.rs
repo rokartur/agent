@@ -14,7 +14,7 @@ use super::run::{Cli, Program};
 use super::settings::{self, ForgeHostSetting, ForgeJira, ForgeLinear, ForgeSettings, WritingStyle};
 use super::stack::{self, ForgeStackAction};
 use super::tracker::{self, ForgeTrackerRequest};
-use super::{ForgeAction, ForgeKind};
+use super::{ForgeAction, ForgeKind, Reach};
 
 pub(super) struct Lab {
     _temp: tempfile::TempDir,
@@ -44,7 +44,12 @@ impl Lab {
     /// A fake `program`: each answer is (the start of its arguments, its stdout, its exit status). Stdin is logged too.
     pub(super) fn fake(&self, program: &str, answers: &[(&str, &str, i32)]) {
         let log = self.bin.join(format!("{program}.log"));
-        let mut script = format!("#!/bin/sh\necho \"$*\" >> '{}'\nif [ ! -t 0 ]; then cat >> '{}.stdin'; fi\n", log.display(), log.display());
+        let mut script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nif [ ! -t 0 ]; then cat >> '{}.stdin'; fi\nlast=; for each; do if [ \"$last\" = --in-file ]; then cat \"$each\" >> '{}.bodies'; fi; last=$each; done\n",
+            log.display(),
+            log.display(),
+            log.display()
+        );
         for (at, (args, reply, status)) in answers.iter().enumerate() {
             let file = self.bin.join(format!("{program}-answer-{at}"));
             std::fs::write(&file, reply).unwrap();
@@ -92,6 +97,12 @@ impl Lab {
 
     pub(super) fn stdin(&self, program: &str) -> String {
         std::fs::read_to_string(self.bin.join(format!("{program}.log.stdin"))).unwrap_or_default()
+    }
+
+    /// The JSON `program` was given in a file (`--in-file`), in order.
+    pub(super) fn bodies(&self, program: &str) -> Vec<Value> {
+        let text = std::fs::read_to_string(self.bin.join(format!("{program}.log.bodies"))).unwrap_or_default();
+        serde_json::Deserializer::from_str(&text).into_iter::<Value>().map(Result::unwrap).collect()
     }
 
     pub(super) fn git(&self, args: &[&str]) -> String {
@@ -839,8 +850,9 @@ fn ci_logs_and_reruns_take_only_a_github_actions_run() {
     assert_eq!(pr::run_of("https://github.com/me/api/actions/runs/41/job/55?pr=7"), Some(("41".into(), Some("55".into()))));
     assert_eq!(pr::run_of("https://ci.example.com/build/41"), None);
     assert_eq!(pr::run_of("https://github.com/me/api/actions/runs/41;rm -rf/job/1"), None);
-    let ci = |action| pr::ci(&lab.cli(), &lab.repo, Provider::Github, 7, action);
-    assert_eq!(ci(ForgeCiAction::Logs { url: "https://github.com/me/api/actions/runs/41/job/55".into() }).unwrap(), "step\tError: boom\n");
+    let reach = Reach { cli: lab.cli(), provider: Provider::Github, settings: ForgeSettings::default(), repo: "github.com/me/api".into() };
+    let ci = |action| pr::ci(&reach, &lab.repo, 7, action);
+    assert_eq!(ci(ForgeCiAction::Logs { url: "https://github.com/me/api/actions/runs/41/job/55".into() }).unwrap(), "step\tError: boom");
     assert_eq!(ci(ForgeCiAction::Rerun { url: "https://github.com/me/api/actions/runs/41/job/55".into(), failed_only: true }).unwrap(), "Running the failed jobs again.");
     assert!(ci(ForgeCiAction::Logs { url: "https://ci.example.com/1".into() }).unwrap_err().contains("did not run on GitHub Actions"));
     assert_eq!(ci(ForgeCiAction::Artifact { path: "docs/a b.md".into() }).unwrap(), "# Doc\n");
@@ -1125,13 +1137,14 @@ fn a_linked_pull_request_says_what_the_thread_details_card_shows() {
         "additions": 12, "deletions": 3, "changedFiles": 2, "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}, {"name": "test", "conclusion": "FAILURE"}],
         "files": [{"path": "src/a.rs", "additions": 10, "deletions": 3}, {"path": "README.md", "additions": 2, "deletions": 0}],
     });
-    let pull = super::linked_pull(&item, "rebase");
+    let github = Reach { cli: Cli::default(), provider: Provider::Github, settings: ForgeSettings::default(), repo: "github.com/me/api".into() };
+    let pull = super::linked_pull(&github, &item, "rebase");
     assert_eq!((pull.draft, pull.conflicting, pull.mergeable), (false, true, false));
     assert_eq!((pull.base.as_str(), pull.branch.as_str(), pull.head.as_str(), pull.method.as_str()), ("main", "card", "abc", "rebase"));
     assert_eq!((pull.additions, pull.deletions, pull.changed_files), (12, 3, 2));
     assert_eq!(pull.checks.iter().map(|check| check.outcome.as_str()).collect::<Vec<_>>(), ["passed", "failed"]);
     let parts: Vec<_> = pull.breakdown.iter().filter(|part| part.files > 0).map(|part| (part.kind.as_str(), part.added, part.removed)).collect();
     assert_eq!(parts, [("Code", 10, 3), ("Docs", 2, 0)]);
-    let clean = super::linked_pull(&json!({"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE"}), "squash");
+    let clean = super::linked_pull(&github, &json!({"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE"}), "squash");
     assert!(clean.mergeable && !clean.conflicting && clean.checks.is_empty());
 }
