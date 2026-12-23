@@ -4,7 +4,7 @@
 
 Wiersz: EVT-08
 Data: 2026-12-23
-Rewizja: gałąź ade-w1-verify na bazie `d5e2b573`, testy z commitów `007922f4` i `7c6846f0`. Kod powiadomień nie wymagał zmian. ADE 0.1.138, Agent CLI 0.1.159.
+Rewizja: gałąź ade-w1-verify na bazie `d5e2b573`, testy z commitów `007922f4` i `7c6846f0`. Kod powiadomień na macOS i Linuksie nie wymagał zmian. ADE 0.1.138, Agent CLI 0.1.159.
 
 Test:
 
@@ -24,6 +24,7 @@ Wynik:
 - Terminal. `agent attach` działa w prawdziwym kitty. Gdy kitty jest na pierwszym planie, PushNotification nie daje powiadomienia. Gdy aktywne jest inne okno, dunst dostaje od kitty „agent: Behind 759”.
 - Okno ADE w tle. Przy trybie „notifications” i aktywnym innym oknie dunst dostaje treść wywołania. Przy ADE na pierwszym planie nie dostaje nic.
 - Sesja niewidoczna w ADE. Powiadomienie ma tytuł sesji z paska bocznego i dokładną treść wywołania. Przy domyślnym trybie „off” nie ma powiadomienia.
+- Windows (runner GitHub, paczka z przebiegu `win-check` 51414115048). Pierwszy test z `push-notification.e2e.ts` przeszedł 3/3: czyta historię powiadomień aplikacji `com.rokartur.ade` i znajduje tytuł sesji z treścią wywołania. Wcześniej „Finished” na końcu tury zdejmowało wiadomość modelu, więc nie dało się jej przeczytać. Teraz zostają oba powiadomienia. Dwa pozostałe testy wymagają X11.
 
 Pierwszy plan i tło są ustawiane przez menedżer okien, a nie przez zdarzenie wpisane w teście. Symulowany był tylko model (lokalny serwer z przygotowanymi odpowiedziami).
 
@@ -36,4 +37,3 @@ Ustalenia:
 Nie sprawdzono:
 
 - Baner Centrum powiadomień na macOS. Wymaga zgody właściciela na powiadomienia testowej wersji Agent.app albo terminala. Na macOS potwierdzono sekwencję OSC 777 wysłaną tylko w tle.
-- Windows. Pierwszy test z `push-notification.e2e.ts` czyta tam historię powiadomień aplikacji `com.rokartur.ade` i czeka na uruchomienie w `tauri.yml`.
