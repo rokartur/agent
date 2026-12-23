@@ -383,6 +383,10 @@ fn initial_account(store: &Store, project: &str, command: &[String]) -> String {
 /// Makes a new session for `command` in `cwd`; its agent starts with the first prompt.
 #[tauri::command]
 pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: String) -> Result<String, String> {
+    create_session(&store, command, cwd, String::new())
+}
+
+fn create_session(store: &Mutex<Store>, command: Vec<String>, cwd: String, max_mode: String) -> Result<String, String> {
     let id = new_id();
     let mut store = store.lock().unwrap();
     let scratch = ade_core::workspace::scratch_root(&store.root);
@@ -392,7 +396,7 @@ pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: Stri
         crate::environments::require_local_host(&store.root)?;
     }
     crate::providers::require_enabled(&store, &command, &cwd)?;
-    let mut meta = SessionMeta { id: id.clone(), cwd, command, updated: store::now_ms(), ..SessionMeta::default() };
+    let mut meta = SessionMeta { id: id.clone(), cwd, command, max_mode, updated: store::now_ms(), ..SessionMeta::default() };
     if meta.cwd.is_empty() || Path::new(&meta.cwd) == scratch {
         // Git's ceiling protects child processes. Also refuse to allocate a folder
         // inside a checkout, where the parent repository could track its files.
@@ -751,12 +755,28 @@ pub(crate) fn unattended_mode(store: &Store, project: &str) -> Result<bool, Stri
     Ok(true)
 }
 
-pub(crate) async fn start_unattended(app: AppHandle, command: Vec<String>, project: String, worktree: bool) -> Result<String, String> {
-    if !worktree {
-        return start_session(app.state(), command, project);
-    }
-    let pick = default_worktree(&app, &project).await?;
-    new_workspace(&app, Some(WorkspaceSource::Unattended(command)), project, new_id(), pick, None, false).await
+/// A session nobody at the computer starts. `max_mode`, empty for none, is in place before a worktree's setup and before
+/// its agent.
+///
+/// `workspace` is where it works when the caller chose; otherwise `worktree` says whether the project's default is a new
+/// one.
+pub(crate) async fn start_unattended(app: AppHandle, command: Vec<String>, project: String, worktree: bool, workspace: Option<Pick>, max_mode: String) -> Result<String, String> {
+    let pick = match workspace {
+        // The project's own choice, for what the caller left open: the branch, and the repositories of a folder of several.
+        Some(Pick::New { start_from, .. }) => {
+            let mut pick = default_worktree(&app, &project).await?;
+            if let Pick::New { start_from: from, .. } = &mut pick
+                && !start_from.is_empty()
+            {
+                *from = start_from;
+            }
+            pick
+        }
+        Some(pick) => pick,
+        None if worktree => default_worktree(&app, &project).await?,
+        None => return create_session(app.state::<Mutex<Store>>().inner(), command, project, max_mode),
+    };
+    new_workspace(&app, Some(WorkspaceSource::Unattended(command, max_mode)), project, new_id(), pick, None, false).await
 }
 
 async fn default_worktree(app: &AppHandle, project: &str) -> Result<Pick, String> {
@@ -881,7 +901,8 @@ enum WorkspaceSource {
     Child(Box<SessionMeta>),
     Parallel(ParallelModel),
     Draft(String),
-    Unattended(Vec<String>),
+    /// The agent and `SessionMeta::max_mode`.
+    Unattended(Vec<String>, String),
     FirstPrompt(Vec<String>),
 }
 
@@ -924,7 +945,8 @@ async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project
         children::check_workspace(app, &store, child)?;
         meta = SessionMeta { cwd: prepared.path.clone(), project: project.clone(), ..(**child).clone() };
     }
-    if let Some(WorkspaceSource::Unattended(command)) = &source {
+    if let Some(WorkspaceSource::Unattended(command, max_mode)) = &source {
+        meta.max_mode.clone_from(max_mode);
         if !command.is_empty() {
             meta.command = command.clone()
         }
@@ -1477,14 +1499,8 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
         // ACP enqueues the initial Config before returning from startup. The
         // recorder may still be applying it when the first prompt of a crew or a subagent arrives, whose mode is checked
         // below.
-        if ((peer.is_some() && meta.extra.contains_key("crew_task")) || children::delegated(&meta)) && live.state.lock().unwrap().options.is_empty() {
-            let child = live.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let state = child.state.lock().unwrap();
-                drop(child.config_ready.wait_timeout_while(state, Duration::from_secs(3), |s| s.options.is_empty()).unwrap());
-            })
-            .await
-            .map_err(|error| error.to_string())?;
+        if (peer.is_some() && meta.extra.contains_key("crew_task")) || children::delegated(&meta) {
+            until_shown(&live, |state| !state.options.is_empty()).await?;
         }
         let cancelled = stopped.try_recv().is_ok();
         live.state.lock().unwrap().check_mode()?;
@@ -1659,7 +1675,27 @@ pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
     if after_failure {
         verify_setup_folder(&live.root, &meta)?;
     }
-    start_or_get(&live, &meta, &launch, after_failure).await.map(drop)
+    start_or_get(&live, &meta, &launch, after_failure).await?;
+    // A limited session's mode is set right after, by what its agent offers.
+    if !live.state.lock().unwrap().max_mode.is_empty() {
+        until_shown(&live, |state| !state.options.is_empty()).await?;
+    }
+    Ok(())
+}
+
+/// Waits until the recorder has applied what `shown` looks for, three seconds at most: an agent's start and a change of
+/// its options answer before the session knows them.
+async fn until_shown(live: &Arc<Live>, shown: impl Fn(&SessionState) -> bool + Send + 'static) -> Result<(), String> {
+    if shown(&live.state.lock().unwrap()) {
+        return Ok(());
+    }
+    let live = live.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = live.state.lock().unwrap();
+        drop(live.config_ready.wait_timeout_while(state, Duration::from_secs(3), |state| !shown(state)).unwrap());
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Sets the agent's picker `option` to `value`, starting the agent when it is not running.
@@ -1671,7 +1707,7 @@ pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value:
 }
 
 /// `set_option` on the agent that runs in `live`, and on no later one of the session.
-async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Live, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
+async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Arc<Live>, agent: &Agent, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
     if live.events.is_closed() {
         return Err("The active agent changed. Check the session and choose again.".into());
     }
@@ -1684,7 +1720,10 @@ async fn set_on(app: &AppHandle, meta: &SessionMeta, live: &Live, agent: &Agent,
     // A mode set through session/set_mode answers with nothing, so the picker shows the choice from here.
     let options = if options.is_empty() && option.via_mode && !matches!(agent, Agent::Attach(_)) { event::with_mode(&live.state.lock().unwrap().options, &value) } else { options };
     if !options.is_empty() {
+        let set = options.iter().find(|set| set.id == option.id).map(|set| set.current.clone());
         let _ = live.events.send(Event::Config { options }).await;
+        // A prompt sent right after this answer is checked against a limit by what the recorder has applied.
+        until_shown(live, move |state| state.options.iter().find(|known| known.id == option.id).map(|known| known.current.clone()) == set).await?;
     }
     Ok(())
 }
@@ -2753,7 +2792,10 @@ fn live(app: &AppHandle, store: &Store, id: &str) -> Result<Arc<Live>, String> {
     let starting_mode = if !meta.parent.is_empty() && !meta.extra.contains_key("crew_task") && !meta.max_mode.is_empty() && records.is_empty() && !served {
         Some(meta.max_mode.clone())
     } else if records.is_empty() && meta.agent_session.is_empty() && !served && !meta.private && meta.command.first().is_none_or(|arg| arg != "terminal") {
-        agents::known(&command_of(&meta)).and_then(|known| store.settings(None).agents.remove(known.name)).map(|own| own.mode).filter(|mode| !mode.is_empty())
+        agents::known(&command_of(&meta))
+            .and_then(|known| store.settings(None).agents.remove(known.name))
+            .map(|own| own.mode)
+            .filter(|mode| !mode.is_empty() && (max_mode.is_empty() || event::mode_within(mode, &max_mode)))
     } else {
         None
     };
@@ -3063,6 +3105,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             })
             .flatten();
         let indexed = update_meta(&mut store, id, &records, &effects, readable, checkpoint);
+        let mut ended = None;
         if saved.is_ok() && indexed.is_ok() {
             children::enforce(app, &store, id, &records);
             peers::recorded(app, &mut store, id, &live, &records);
@@ -3074,6 +3117,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
                     command_wake::watch_commands(app, &store, id, &live);
                 }
                 crate::providers::recovery::finished(app, &mut store, &sessions, id, reason);
+                ended = Some(reason.to_owned());
                 if std::mem::take(&mut first_turn) && reason == "end_turn" {
                     crate::forge::text::first_title(app, &store, &sessions, id);
                     branch_naming::schedule(app, &store, &sessions, &live, id);
@@ -3084,6 +3128,9 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
         drop(store);
         if plugins_changed {
             signal_plugins(app, &sessions, id);
+        }
+        if let Some(reason) = ended {
+            crate::client_access::turn_over(app, id, &reason);
         }
         if let Err(reason) = saved.and(indexed) {
             let text = format!("Agent could not save this session ({reason}). Copy any unsaved text, check disk access and reopen the session.");

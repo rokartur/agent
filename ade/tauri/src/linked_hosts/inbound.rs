@@ -139,24 +139,13 @@ fn mode_option(records: &[Value]) -> Option<Value> {
     option
 }
 
-/// A link sends the agent text, never one of the agent's own commands (`/compact`, `/review 12`, `/plugin:task`) or a
-/// line for its shell (`!ls`): the agent runs those itself, past what its mode asks about and past what a link may do,
-/// which never answers or acts in a session; and a command of its own may allow tools without asking. A path
-/// (`/Users/…`) is text. Client access refuses the same to every client of another computer, at any access.
+/// A link sends the agent text, never one of the agent's own commands or a line for its shell (`access::is_command`):
+/// a link never answers or acts in a session, and a command of its own may allow tools without asking.
 fn commands_refused(text: &str, done: &str) -> Result<(), Response> {
-    let trimmed = text.trim_start();
-    let word = trimmed.split_whitespace().next().unwrap_or_default();
-    let command = word.strip_prefix('/').is_some_and(|name| !name.is_empty() && !name.contains('/'));
-    if command || trimmed.starts_with('!') {
+    if access::is_command(text) {
         return Err(forbidden("command", &format!("A link sends the agent text, not a command (a message that starts with /name or !): a command may do more than the link allows. {done}")));
     }
     Ok(())
-}
-
-/// The loosest of `choices` within `limit`: the one every other allowed choice is within.
-fn loosest<'a>(choices: &[&'a str], limit: &str) -> Option<&'a str> {
-    let allowed: Vec<&str> = choices.iter().copied().filter(|choice| ade_core::event::mode_within(choice, limit)).collect();
-    allowed.iter().copied().find(|choice| allowed.iter().all(|other| ade_core::event::mode_within(other, choice)))
 }
 
 #[derive(Deserialize)]
@@ -440,7 +429,8 @@ impl Links {
         let limit = access::ceiling(inbound.access, &start.ceiling).ok_or_else(|| forbidden("read_only", "This link reads only. It starts and changes nothing on this computer."))?;
         commands_refused(&start.prompt, "Nothing was started.")?;
         let app = self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))?.clone();
-        let mut params = json!({"command": start.command, "cwd": start.cwd});
+        // The limit goes with the start: a worktree's setup and an agent that starts at once already run within it.
+        let mut params = json!({"command": start.command, "cwd": start.cwd, "max_mode": limit});
         if let Some(request) = &start.request_id {
             params["requestId"] = json!(request);
         }
@@ -512,7 +502,7 @@ impl Links {
             return Ok(());
         }
         let choices: Vec<&str> = option["choices"].as_array().map(|choices| choices.iter().filter_map(|choice| choice["value"].as_str()).collect()).unwrap_or_default();
-        let Some(choice) = loosest(&choices, limit) else {
+        let Some(choice) = access::loosest(&choices, limit) else {
             return Err(forbidden("mode", &format!("This computer's agent offers no mode within {limit}, which the link allows. Nothing was sent.")));
         };
         replied(gate.call(operator, "set_option", json!({"id": id, "option": option, "value": choice})))?;

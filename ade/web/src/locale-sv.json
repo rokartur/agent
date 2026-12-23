@@ -431,5 +431,14 @@
   "{time} observed CPU time": "{time} observerad CPU-tid",
   "{value}h": "{value} h",
   "{value}m": "{value} min",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "{count} waiting from outside": "{count} väntar utifrån",
+  "Messages waiting from outside": "Meddelanden som väntar utifrån",
+  "Paused": "Pausad",
+  "From {name}": "Från {name}",
+  "Send now": "Skicka nu",
+  "Send the message from {name} now": "Skicka meddelandet från {name} nu",
+  "Into the turn that runs, or as the next one": "In i den pågående turen eller som nästa",
+  "Remove the message from {name}": "Ta bort meddelandet från {name}",
+  "Remove from queue": "Ta bort från kön"
 }

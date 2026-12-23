@@ -431,5 +431,14 @@
   "{time} observed CPU time": "관측된 CPU 시간 {time}",
   "{value}h": "{value}시간",
   "{value}m": "{value}분",
-  "{value}s": "{value}초"
+  "{value}s": "{value}초",
+  "{count} waiting from outside": "외부에서 온 대기 {count}개",
+  "Messages waiting from outside": "외부에서 온 대기 중인 메시지",
+  "Paused": "일시 중지됨",
+  "From {name}": "보낸 곳: {name}",
+  "Send now": "지금 보내기",
+  "Send the message from {name} now": "{name}의 메시지 지금 보내기",
+  "Into the turn that runs, or as the next one": "실행 중인 턴에 또는 다음 턴으로 보내기",
+  "Remove the message from {name}": "{name}의 메시지 제거",
+  "Remove from queue": "대기열에서 제거"
 }

@@ -129,7 +129,7 @@ import type { ProjectCommand } from "./project-action";
 import { Palette, type PaletteKind } from "./palette";
 import type { OpenFile } from "./files-tab";
 import { ShortcutSheet } from "./shortcuts";
-import { AddProjectToaster, notify } from "./add-project-toasts";
+import { AddProjectToaster, CLONES_KEY, notify } from "./add-project-toasts";
 import { Desktop, runDesktopCommand } from "./desktop-shell";
 import { checkForUpdates, errorText as updateError } from "./update-ipc";
 import { environmentLaunch, environmentPlace } from "./environment-ipc";
@@ -354,6 +354,13 @@ export function WorkspacePage() {
   );
   useEffect(() => {
     const unlisten = listen("session-progress", () => void client.invalidateQueries({ queryKey: ["sidebar"] }));
+    return () => void unlisten.then((stop) => stop());
+  }, [client]);
+  // An outside app or the command line added, renamed or removed a project (`client_access::PROJECTS_CHANGED`).
+  useEffect(() => {
+    const unlisten = listen("projects-changed", () => {
+      for (const queryKey of [CLONES_KEY, ["projects"], ["sidebar"]]) void client.invalidateQueries({ queryKey });
+    });
     return () => void unlisten.then((stop) => stop());
   }, [client]);
   const feed = useQuery({ queryKey: ["activity"], queryFn: activity });

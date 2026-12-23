@@ -431,5 +431,14 @@
   "{time} observed CPU time": "{time} наблюдаемого времени CPU",
   "{value}h": "{value} ч",
   "{value}m": "{value} мин",
-  "{value}s": "{value} с"
+  "{value}s": "{value} с",
+  "{count} waiting from outside": "Ожидают извне: {count}",
+  "Messages waiting from outside": "Ожидающие сообщения извне",
+  "Paused": "Приостановлено",
+  "From {name}": "От: {name}",
+  "Send now": "Отправить сейчас",
+  "Send the message from {name} now": "Отправить сейчас сообщение от: {name}",
+  "Into the turn that runs, or as the next one": "В текущий ход или как следующий",
+  "Remove the message from {name}": "Удалить сообщение от: {name}",
+  "Remove from queue": "Удалить из очереди"
 }

@@ -186,7 +186,7 @@ impl Host for SessionHost {
         let (session, via) = match &launch.target {
             Target::New { project, command, title } => {
                 let worktree = ipc::unattended_mode(&self.app.state::<Mutex<Store>>().lock().unwrap(), project)?;
-                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree);
+                let start = ipc::start_unattended(self.app.clone(), command.clone(), project.clone(), worktree, None, String::new());
                 let id = wait(move || tauri::async_runtime::block_on(start))??;
                 let store = self.app.state::<Mutex<Store>>();
                 let mut store = store.lock().unwrap();

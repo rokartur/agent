@@ -102,6 +102,7 @@ import { DraftBridge, upload } from "./draft-bridge";
 import { useFreshStart } from "./fresh-start";
 import { flushDrafts } from "./drafts";
 import { FILE_MENTION_DRAG_TYPE, dataTransferHasFileMention, mentionSuffix } from "./file-explorer";
+import { HostQueue } from "./host-queue";
 import { Icon, ToolbarGlyph } from "./icon";
 import {
   agentsOnPath,
@@ -1941,6 +1942,7 @@ export function Composer({
         onMove={(entry, by) => dispatch({ type: "move", id: entry, by })}
         onResume={() => dispatch({ type: "resume" })}
       />
+      <HostQueue session={id} />
       {fresh.banner}
       {stashed.length > 0 && (
         <div data-slot="composer-dock" className="composer-dock">

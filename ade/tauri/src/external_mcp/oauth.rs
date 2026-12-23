@@ -21,6 +21,7 @@ use super::access::{Access, Request, form};
 use super::page;
 use super::state::{PendingView, Shared, plain};
 use crate::client_access::{Response, Scope};
+use crate::linked_hosts::Access as Level;
 
 /// A sign-in waits for the owner this long.
 pub const PENDING_LIFE_MS: u64 = 10 * 60_000;
@@ -300,13 +301,42 @@ fn is_grantable(name: &str) -> bool {
     GRANTABLE.iter().any(|scope| scope.name() == name)
 }
 
-/// The scopes the owner chose for an outside app, as client access takes them: reading always, operating when
-/// chosen. A name beyond `GRANTABLE` is refused, never dropped in silence.
-pub fn grantable(chosen: &[String]) -> Result<Vec<String>, String> {
-    if let Some(other) = chosen.iter().find(|name| !is_grantable(name)) {
-        return Err(format!("An outside app can be given “{}” and “{}” only, not “{other}”. Nothing was made.", Scope::Read.title(), Scope::Operate.title()));
+/// What the owner may let an outside app do, as the approval and the wizard offer it.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct LevelView {
+    pub level: Level,
+    pub title: String,
+    pub description: String,
+    /// The scopes a client paired at this level holds: which tools it gets.
+    pub scopes: Vec<String>,
+    /// It is the most this computer gives, so the tools that change projects and Agent's defaults come with it.
+    pub full: bool,
+}
+
+fn described(level: Level) -> &'static str {
+    match level {
+        Level::ReadOnly => "Read projects and threads. Start, message and change nothing.",
+        Level::Ask => "Start, message and stop threads. They ask before commands and file changes.",
+        Level::AcceptEdits => "Start, message and stop threads. File changes need no approval, commands do.",
+        Level::Auto => "Start, message and stop threads that work without asking, within the agent's own safety checks.",
+        Level::Full => "Act on any thread, one with full access included, send an agent's commands, and change projects and Agent's defaults.",
     }
-    Ok(GRANTABLE.iter().filter(|scope| **scope == Scope::Read || chosen.iter().any(|name| name == scope.name())).map(|scope| scope.name().to_string()).collect())
+}
+
+/// The levels the owner may choose from, the least first: none looser than `max_mode`, the managed policy's limit, or
+/// all when it is empty. Under a policy tighter than Supervised that level stays, and its threads get the policy's.
+pub fn levels(max_mode: &str) -> Vec<LevelView> {
+    Level::ALL
+        .into_iter()
+        .filter(|level| *level <= Level::Ask || max_mode.is_empty() || level.mode().is_some_and(|mode| ade_core::event::mode_within(mode, max_mode)))
+        .map(|level| LevelView {
+            level,
+            title: level.title().into(),
+            description: described(level).into(),
+            scopes: GRANTABLE.iter().filter(|scope| **scope == Scope::Read || level.operates()).map(|scope| scope.name().to_string()).collect(),
+            full: level == Level::Full || (!max_mode.is_empty() && level.mode().is_some_and(|mode| ade_core::event::mode_within(max_mode, mode))),
+        })
+        .collect()
 }
 
 /// `/.well-known/oauth-protected-resource`: where the endpoint is and who signs clients in to it (RFC 9728).
@@ -680,15 +710,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_outside_app_is_given_reading_and_operating_and_nothing_else() {
-        let chosen = |names: &[&str]| grantable(&names.iter().map(|name| name.to_string()).collect::<Vec<_>>());
-        assert_eq!(chosen(&["orchestration:operate"]).unwrap(), ["orchestration:read", "orchestration:operate"], "reading comes with everything");
-        assert_eq!(chosen(&[]).unwrap(), ["orchestration:read"]);
-        assert_eq!(chosen(&["orchestration:operate", "orchestration:read", "orchestration:operate"]).unwrap(), ["orchestration:read", "orchestration:operate"]);
-        // Negative: a scope no tool here uses, and a name that is no scope, are refused, never dropped in silence.
-        for other in ["diagnostics:read", "filesystem:read", "admin", ""] {
-            let refused = chosen(&["orchestration:read", other]).unwrap_err();
-            assert!(refused.contains("View environment") && refused.contains("Operate tasks") && refused.contains("Nothing was made"), "{refused}");
+    fn the_owner_chooses_from_five_levels_and_the_policy_takes_the_looser_ones_away() {
+        let titles = |max_mode: &str| levels(max_mode).into_iter().map(|level| level.title).collect::<Vec<_>>();
+        assert_eq!(titles(""), ["Read only", "Supervised", "Auto-accept edits", "Auto", "Full access"]);
+        assert_eq!(titles("full-access").len(), 5);
+        assert_eq!(titles("acceptEdits"), ["Read only", "Supervised", "Auto-accept edits"]);
+        assert_eq!(titles("ask"), ["Read only", "Supervised"]);
+        assert_eq!(titles("plan"), ["Read only", "Supervised"], "its threads are kept to the policy's mode, not refused");
+        let full = |max_mode: &str| levels(max_mode).into_iter().filter(|level| level.full).map(|level| level.title).collect::<Vec<_>>();
+        assert_eq!(
+            (full(""), full("auto"), full("plan")),
+            (vec!["Full access".to_string()], vec!["Auto".to_string()], vec!["Supervised".to_string()]),
+            "the most there is comes with the tools for projects"
+        );
+        for level in levels("") {
+            let scopes = if level.level == Level::ReadOnly { vec!["orchestration:read"] } else { vec!["orchestration:read", "orchestration:operate"] };
+            assert_eq!(level.scopes, scopes, "no level gives a scope beyond these two");
+            assert!(level.description.ends_with('.'));
         }
     }
 

@@ -431,5 +431,14 @@
   "{time} observed CPU time": "観測された CPU 時間 {time}",
   "{value}h": "{value}時間",
   "{value}m": "{value}分",
-  "{value}s": "{value}秒"
+  "{value}s": "{value}秒",
+  "{count} waiting from outside": "外部からの待機中: {count}",
+  "Messages waiting from outside": "外部から届いた待機中のメッセージ",
+  "Paused": "一時停止中",
+  "From {name}": "送信元: {name}",
+  "Send now": "今すぐ送信",
+  "Send the message from {name} now": "{name} からのメッセージを今すぐ送信",
+  "Into the turn that runs, or as the next one": "実行中のターンに、または次のターンとして送信",
+  "Remove the message from {name}": "{name} からのメッセージを削除",
+  "Remove from queue": "キューから削除"
 }

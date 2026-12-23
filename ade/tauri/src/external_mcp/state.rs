@@ -128,6 +128,8 @@ pub struct ToolView {
     pub title: String,
     /// The scope a client needs to see and call it.
     pub scope: String,
+    /// It changes this computer's projects or Agent's defaults, so only an app with full access gets it.
+    pub full: bool,
     pub read_only: bool,
     /// Client access lets an outside app call every method it needs. A tool without one is offered to no client.
     pub offered: bool,
@@ -145,6 +147,8 @@ pub struct ExternalMcpView {
     pub tools: Vec<ToolView>,
     /// The scope names an outside app may be given, in the order to offer them. No other is accepted.
     pub scopes: Vec<String>,
+    /// What the owner may choose for an app, the least first.
+    pub levels: Vec<oauth::LevelView>,
     pub events: Vec<String>,
     /// Clients whose milestone feed is open.
     pub feeds: u32,
@@ -382,11 +386,12 @@ impl Shared {
     /// What Settings shows when client access keeps no method from an outside app.
     #[cfg(test)]
     pub fn view(&self, now: u64) -> ExternalMcpView {
-        self.view_with(now, &|_| true)
+        self.view_with(now, &|_| true, "")
     }
 
-    /// What Settings shows. `offers` says whether client access lets an outside app call a method of its table.
-    pub fn view_with(&self, now: u64, offers: &dyn Fn(&str) -> bool) -> ExternalMcpView {
+    /// What Settings shows. `offers` says whether client access lets an outside app call a method of its table, and
+    /// `max_mode` is the managed policy's limit, empty for none.
+    pub fn view_with(&self, now: u64, offers: &dyn Fn(&str) -> bool, max_mode: &str) -> ExternalMcpView {
         let settings = self.settings.lock().unwrap().webhooks.clone();
         ExternalMcpView {
             problem: self.problem.clone(),
@@ -394,6 +399,7 @@ impl Shared {
             webhooks: WebhooksView { enabled: settings.enabled, origins: settings.origins, subscriptions: self.hooks.views(now), lease_minutes: (webhooks::MAX_TTL_MS / 60_000) as u32 },
             tools: tools::views(offers),
             scopes: oauth::GRANTABLE.iter().map(|scope| scope.name().to_string()).collect(),
+            levels: oauth::levels(max_mode),
             events: events::NAMES.iter().map(|name| name.to_string()).collect(),
             feeds: self.feeds.open(),
             streams: self.streams.load(Ordering::SeqCst),

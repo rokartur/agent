@@ -57,6 +57,9 @@ fn the_tools_listed_follow_what_the_client_was_paired_for() {
             "agent_thread_configure",
             "agent_project_list",
             "agent_project_read",
+            "agent_worktree_list",
+            "agent_queue",
+            "agent_thread_transfer",
             "agent_environment_read"
         ]
     );
@@ -68,7 +71,7 @@ fn the_tools_listed_follow_what_the_client_was_paired_for() {
     }
     // Negative: nothing that acts as a thread inside the app, opens a page or a device, or asks for a secret.
     for name in &operate {
-        for hidden in ["delegate", "secret", "html", "preview", "device", "worktree", "handoff", "schedule", "task_"] {
+        for hidden in ["delegate", "secret", "html", "preview", "device", "worktree_status", "handoff", "submit_output", "schedule", "task_"] {
             assert!(!name.contains(hidden), "{name}");
         }
     }
@@ -96,6 +99,13 @@ fn a_tool_past_the_clients_scopes_is_refused_before_the_app_hears_of_it() {
         ("agent_thread_organize", json!({"threadId": "s1", "action": "archive"})),
         ("agent_pending_request", json!({"threadId": "s1", "action": "respond", "requestId": "q1", "answers": {}})),
         ("agent_thread_configure", json!({"threadId": "s1", "option": {"id": "model", "value": "opus"}})),
+        ("agent_thread_configure", json!({"threadId": "s1", "agent": "codex"})),
+        ("agent_queue", json!({"threadId": "s1", "action": "cancel", "queuedRunId": "message-1"})),
+        ("agent_thread_transfer", json!({"threadId": "s1", "action": "fork"})),
+        ("agent_thread_force_stop", json!({"threadId": "s1"})),
+        ("agent_attachment_discard", json!({"attachment": "/blobs/up/a.png"})),
+        ("agent_project_create", json!({"workspaceRoot": "/work/new"})),
+        ("agent_environment_preferences_update", json!({"newWorktreesStartFromOrigin": true})),
     ] {
         let (failure, is_error) = bench.tool(&reader, name, arguments);
         assert!(is_error, "{name}");
@@ -127,8 +137,7 @@ fn tools_that_act_as_a_thread_inside_the_app_do_not_exist_here() {
         "agent_worktree_handoff",
         "agent_worktree_status",
         "agent_thread_handoff",
-        "agent_thread_force_stop",
-        "agent_environment_preferences_update",
+        "agent_submit_output",
         "agent_thread_import",
         "t3_thread_list",
         "unknown",
@@ -271,9 +280,18 @@ fn thread_send_starts_an_idle_session_and_steers_or_queues_a_working_one() {
     let (steered, _) = bench.tool(&token, "agent_thread_send", json!({"threadId": "s1", "message": "Also lint"}));
     assert_eq!(steered["delivery"], "steered");
     assert_eq!(bench.fake.calls_of("session_action"), [json!({"id": "s1", "action": "steer", "text": "Also lint"})]);
+    // Queued, it waits on this computer under the name the client gets back.
+    bench.fake.can("queue_add", |params| Ok(Reply::Json(json!({"key": params["message"], "session": "s1", "state": "queued", "held": false}))));
     let (queued, _) = bench.tool(&token, "agent_thread_send", json!({"threadId": "s1", "message": "Then commit", "mode": "queue"}));
-    assert_eq!(queued["delivery"], "queued");
-    assert_eq!(bench.fake.calls_of("session_action")[1], json!({"id": "s1", "action": "queue", "text": "Then commit"}));
+    assert_eq!((queued["delivery"].as_str(), queued["status"].as_str()), (Some("queued"), Some("queued")));
+    assert_eq!(bench.fake.calls_of("queue_add"), [json!({"id": "s1", "message": queued["runId"], "text": "Then commit"})]);
+    assert_eq!(bench.fake.calls_of("session_action").len(), 1);
+    // An agent that takes no message while it works gets it after the turn; asked to steer it, the app says why not.
+    bench.fake.can("session_action", |_| Err(Response::error(409, "conflict", "This action requires an Agent CLI session.")));
+    let (after, _) = bench.tool(&token, "agent_thread_send", json!({"threadId": "s1", "message": "Later"}));
+    assert_eq!(after["delivery"], "queued");
+    let (steer, is_error) = bench.tool(&token, "agent_thread_send", json!({"threadId": "s1", "message": "Now", "mode": "steer"}));
+    assert!(is_error && steer["code"] == "conflict", "{steer}");
     // Negative: nothing but a message for the agent goes this way.
     let calls = bench.fake.calls().len();
     for bad in [
@@ -303,8 +321,9 @@ fn thread_launch_starts_one_session_for_one_client_request_id() {
     let launch = json!({"projectId": "/work/app", "title": "Fix the build", "message": "Start with cargo check", "agent": "codex", "clientRequestId": "launch-2026-12-20/1"});
     let (first, is_error) = bench.tool(&token, "agent_thread_launch", launch.clone());
     assert!(!is_error, "{first}");
+    // The answer was lost before the message was written down: the retry sends it under the same name.
     assert_eq!((first["threadId"].as_str(), first["projectId"].as_str(), first["status"].as_str()), (Some("session-1"), Some("/work/app"), Some("running")));
-    let (again, _) = bench.tool(&token, "agent_thread_launch", launch);
+    let (again, _) = bench.tool(&token, "agent_thread_launch", launch.clone());
     assert_eq!(again["threadId"], "session-1", "a retry finds the session it started");
     let starts = bench.fake.calls_of("start_session");
     assert_eq!(starts.len(), 2);
@@ -315,7 +334,13 @@ fn thread_launch_starts_one_session_for_one_client_request_id() {
     let prompts = bench.fake.calls_of("send_prompt");
     assert_eq!(prompts[0], json!({"id": "session-1", "text": "Start with cargo check", "key": request}));
     assert_eq!(prompts[0], prompts[1], "and the same prompt, which it runs once");
-    assert_eq!(bench.fake.calls_of("rename_session")[0], json!({"id": "session-1", "title": "Fix the build"}));
+    assert_eq!(bench.fake.calls_of("rename_session"), [json!({"id": "session-1", "title": "Fix the build"})], "a title its owner gave it since is not written over");
+    // Once the thread has its message, a retry only names it: no second message, whatever the gate remembers.
+    serve_transcript(&bench, false, vec![record(1, json!({"type": "user", "text": "Start with cargo check"}))]);
+    let (late, _) = bench.tool(&token, "agent_thread_launch", launch);
+    assert_eq!((late["threadId"].as_str(), late["status"].as_str(), late["runId"].as_str()), (Some("session-1"), Some("idle"), Some(request)));
+    assert_eq!(bench.fake.calls_of("send_prompt").len(), 2);
+    serve_transcript(&bench, false, vec![]);
     // The list finds the launch by the same id.
     bench.fake.answers("sidebar", sidebar(vec![row("session-1", "Fix the build", "working", "/work/app", "active", false), row("s9", "Other", "idle", "/work/app", "active", false)]));
     let (found, _) = bench.tool(&token, "agent_thread_list", json!({"clientRequestId": "launch-2026-12-20/1"}));
@@ -325,7 +350,7 @@ fn thread_launch_starts_one_session_for_one_client_request_id() {
     // Another id is another session; a scratch session names no folder and runs the app's own agent.
     let (other, _) = bench.tool(&token, "agent_thread_launch", json!({"scratch": true, "title": "Scratch", "clientRequestId": "another"}));
     assert_eq!(other["threadId"], "session-2");
-    let scratch = bench.fake.calls_of("start_session")[2].clone();
+    let scratch = bench.fake.calls_of("start_session").last().unwrap().clone();
     assert_eq!((scratch["command"].clone(), scratch["cwd"].as_str()), (json!([]), Some("")));
     assert_eq!((other["runId"].is_null(), other["status"].as_str()), (true, Some("idle")), "no message, no turn");
     // Negative: a folder that is no project here, an agent that is not installed, a folder and scratch at once, neither.
@@ -336,7 +361,11 @@ fn thread_launch_starts_one_session_for_one_client_request_id() {
         (json!({"projectId": "/work/app", "scratch": true, "title": "T"}), "invalid_request"),
         (json!({"title": "T"}), "target_required"),
         (json!({"scratch": true}), "invalid_request"),
-        (json!({"scratch": true, "title": "T", "workspaceStrategy": {"type": "worktree"}}), "invalid_request"),
+        (json!({"scratch": true, "title": "T", "workspaceStrategy": {"type": "root"}}), "invalid_request"),
+        (json!({"projectId": "/work/app", "title": "T", "workspaceStrategy": {"type": "worktree"}}), "invalid_request"),
+        (json!({"projectId": "/work/app", "title": "T", "workspaceStrategy": {"type": "existing_worktree"}}), "invalid_request"),
+        (json!({"projectId": "/work/app", "title": "T", "workspaceStrategy": {"type": "root", "baseRef": "main"}}), "invalid_request"),
+        (json!({"projectId": "/work/app", "title": "T", "options": [{"id": "effort", "value": "low"}, {"id": "effort", "value": "high"}]}), "invalid_request"),
         (json!({"scratch": true, "title": "T", "runtimeMode": "full-access"}), "invalid_request"),
     ] {
         let (failure, is_error) = bench.tool(&token, "agent_thread_launch", bad.clone());
@@ -382,8 +411,9 @@ fn pending_request_answers_a_question_and_never_approves_an_action() {
 fn thread_configure_shows_the_options_and_never_sets_a_mode() {
     let bench = bench();
     let token = bench.fake.paired(OPERATE);
-    let model = json!({"id": "model", "name": "Model", "category": "model", "current": "sonnet", "choices": [{"id": "sonnet", "name": "Sonnet"}, {"id": "opus", "name": "Opus"}], "via_mode": false});
-    let mode = json!({"id": "mode", "name": "Mode", "category": "mode", "current": "default", "choices": [{"id": "default", "name": "Default"}, {"id": "bypassPermissions", "name": "Bypass"}], "via_mode": true});
+    let model =
+        json!({"id": "model", "name": "Model", "category": "model", "current": "sonnet", "choices": [{"value": "sonnet", "name": "Sonnet"}, {"value": "opus", "name": "Opus"}], "via_mode": false});
+    let mode = json!({"id": "mode", "name": "Mode", "category": "mode", "current": "default", "choices": [{"value": "default", "name": "Default"}, {"value": "bypassPermissions", "name": "Bypass"}], "via_mode": true});
     serve_transcript(
         &bench,
         false,
@@ -491,21 +521,246 @@ fn project_tools_read_the_projects_and_change_one_only_when_the_gate_offers_that
     assert_eq!(one["title"], "site");
     let (missing, is_error) = bench.tool(&token, "agent_project_read", json!({"projectId": "/etc"}));
     assert!(is_error && missing["code"] == "invalid_request");
-    // Negative: the gate's table has no method that adds, changes, removes or clones a project, so no tool offers it.
+    // How a clone stands comes with the project it fetches.
+    bench.fake.answers("project_clones", json!([{"path": "/work/site", "remote_url": "https://example.com/site.git", "phase": "running", "stage": "receiving", "percent": 40, "error": null}]));
+    let (cloning, _) = bench.tool(&token, "agent_project_read", json!({"projectId": "/work/site"}));
+    assert_eq!(cloning["clone"], json!({"status": "running", "stage": "receiving", "percent": 40, "error": null, "remoteUrl": "https://example.com/site.git"}));
+    // Negative: what changes projects is not there for an app below full access, and says why when it is called.
+    let changing = ["agent_project_create", "agent_project_update", "agent_project_delete", "agent_project_clone", "agent_environment_preferences_update"];
     let listed = names(&bench, &token, &[]);
-    for name in ["agent_project_create", "agent_project_update", "agent_project_delete", "agent_project_clone"] {
+    for name in changing {
         assert!(!listed.contains(&name.to_string()), "{name}");
-        let answer = bench.rpc(&token, "tools/call", json!({"name": name, "arguments": {}}));
-        assert_eq!(answer["error"]["code"], -32602, "{name}: {answer}");
+        let (denied, is_error) = bench.tool(&token, name, json!({"projectId": "/work/app"}));
+        assert!(is_error && denied["code"] == "capability_denied" && denied["message"].as_str().unwrap().contains("Full access"), "{name}: {denied}");
+        let (found, _) = bench.tool(&token, "tool_search", json!({"query": name}));
+        assert!(!found["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == name), "{name} is found");
     }
-    // Once the table gains the method, the tool appears and calls exactly it.
-    bench.fake.offer("add_project");
-    bench.fake.answers("add_project", json!("/work/new"));
-    assert!(names(&bench, &token, &[]).contains(&"agent_project_create".to_string()));
-    let (created, is_error) = bench.tool(&token, "agent_project_create", json!({"workspaceRoot": "/work/new"}));
-    assert!(!is_error, "{created}");
-    assert_eq!(bench.fake.calls_of("add_project"), [json!({"path": "/work/new"})]);
-    assert!(!names(&bench, &bench.fake.paired(READ), &[]).contains(&"agent_project_create".to_string()), "and only for a client that may operate");
+    let full = bench.fake.paired_full();
+    let listed = names(&bench, &full, &[]);
+    assert!(changing.iter().all(|name| listed.contains(&name.to_string())), "{listed:?}");
+    // A method the gate keeps back takes its tool with it.
+    bench.fake.withhold("project_clone_start");
+    assert_eq!(bench.rpc(&full, "tools/call", json!({"name": "agent_project_clone", "arguments": {}}))["error"]["code"], -32602);
+}
+
+#[test]
+fn an_app_with_full_access_adds_renames_removes_and_clones_projects_and_sets_the_defaults() {
+    let bench = bench();
+    let token = bench.fake.paired_full();
+    let done = |name: &str, arguments: Value| {
+        let (value, is_error) = bench.tool(&token, name, arguments);
+        assert!(!is_error, "{name}: {value}");
+        value
+    };
+    bench.fake.answers("add_project", json!({"path": "/work/new", "created": true}));
+    assert_eq!(
+        done("agent_project_create", json!({"workspaceRoot": "/work/new", "createWorkspaceRootIfMissing": true, "title": "New"})),
+        json!({"projectId": "/work/new", "workspaceRoot": "/work/new", "created": true})
+    );
+    assert_eq!(bench.fake.calls_of("add_project"), [json!({"path": "/work/new", "create": true, "title": "New"})]);
+    bench.fake.answers("create_project", json!({"path": "/home/projects/my-app", "commit_error": null}));
+    assert_eq!(done("agent_project_create", json!({"title": "My App"}))["projectId"], "/home/projects/my-app");
+    assert_eq!(bench.fake.calls_of("create_project"), [json!({"title": "My App"})]);
+    done("agent_project_update", json!({"projectId": "/work/new", "title": " Renamed ", "pinned": true}));
+    assert_eq!(bench.fake.calls_of("set_project"), [json!({"path": "/work/new", "title": "Renamed", "pinned": true})]);
+    bench.fake.answers("project_clone_start", json!({"path": "/work/lib", "remote_url": "https://example.com/lib.git", "phase": "running", "stage": "starting", "percent": null, "error": null}));
+    let cloning = done("agent_project_clone", json!({"remoteUrl": "https://example.com/lib.git", "destination": "/work/lib"}));
+    assert_eq!((cloning["projectId"].as_str(), cloning["clone"]["status"].as_str()), (Some("/work/lib"), Some("running")));
+    // One with threads needs force, in the app's own words.
+    bench
+        .fake
+        .can("remove_project", |params| if params["force"] == true { Ok(Reply::Json(Value::Null)) } else { Err(Response::error(409, "refused", "The project is not empty: it has 2 thread(s).")) });
+    let (kept, is_error) = bench.tool(&token, "agent_project_delete", json!({"projectId": "/work/new"}));
+    assert!(is_error && kept["code"] == "conflict" && kept["message"].as_str().unwrap().contains("not empty"), "{kept}");
+    assert_eq!(done("agent_project_delete", json!({"projectId": "/work/new", "force": true})), json!({"projectId": "/work/new", "status": "removed"}));
+    bench.fake.can("remove_project", |_| Err(Response::error(404, "not_found", "That project is not in the list.")));
+    let (missing, is_error) = bench.tool(&token, "agent_project_delete", json!({"projectId": "/etc"}));
+    assert!(is_error && missing["code"] == "invalid_request" && missing["message"].as_str().unwrap().contains("No project"), "{missing}");
+    // The defaults: what is left out is not sent, and the answer is how they stand.
+    bench
+        .fake
+        .answers("preferences_set", json!({"default_thread_env_mode": "worktree", "new_worktrees_start_from_origin": true, "background_activity": "balanced", "writing_style": "repo_conventions"}));
+    let set = done("agent_environment_preferences_update", json!({"defaultThreadEnvMode": "worktree"}));
+    assert_eq!(set, json!({"defaultThreadEnvMode": "worktree", "newWorktreesStartFromOrigin": true, "backgroundActivity": "balanced", "sourceControlWritingStyle": "repo_conventions"}));
+    assert_eq!(bench.fake.calls_of("preferences_set"), [json!({"default_thread_env_mode": "worktree"})]);
+    for (name, arguments) in [
+        ("agent_project_create", json!({})),
+        ("agent_project_update", json!({"projectId": "/work/new"})),
+        ("agent_environment_preferences_update", json!({})),
+        ("agent_project_delete", json!({"projectId": "/work/new", "force": "yes"})),
+    ] {
+        let (failure, is_error) = bench.tool(&token, name, arguments);
+        assert!(is_error && failure["code"] == "invalid_request", "{name}: {failure}");
+    }
+}
+
+#[test]
+fn the_queue_tool_lists_reads_and_changes_what_waits() {
+    let bench = bench();
+    let (reader, token) = (bench.fake.paired(READ), bench.fake.paired(OPERATE));
+    let long = "x".repeat(17_000);
+    bench.fake.answers(
+        "queue_list",
+        json!([{"id": "message-1", "text": long, "at": NOW, "held": false, "error": ""}, {"id": "message-2", "text": "Then lint", "at": NOW, "held": true, "error": "The agent stopped."}]),
+    );
+    let (page, is_error) = bench.tool(&reader, "agent_queue", json!({"threadId": "s1", "action": "list", "limit": 1}));
+    assert!(!is_error, "{page}");
+    assert_eq!((page["nextCursor"].as_u64(), page["items"][0]["queuedRunId"].as_str(), page["items"][0]["truncated"].as_bool()), (Some(1), Some("message-1"), Some(true)));
+    let (rest, _) = bench.tool(&reader, "agent_queue", json!({"threadId": "s1", "action": "list", "cursor": 1}));
+    assert_eq!(rest, json!({"items": [{"queuedRunId": "message-2", "text": "Then lint", "truncated": false, "held": true, "error": "The agent stopped."}], "nextCursor": null}));
+    let (read, _) = bench.tool(&reader, "agent_queue", json!({"threadId": "s1", "action": "read", "queuedRunId": "message-1"}));
+    assert_eq!((read["text"].as_str().unwrap().len(), read["truncated"].as_bool()), (16_000, Some(true)));
+    let act = |arguments: Value| {
+        let (value, is_error) = bench.tool(&token, "agent_queue", arguments);
+        assert!(!is_error, "{value}");
+        value
+    };
+    act(json!({"threadId": "s1", "action": "edit", "queuedRunId": "message-1", "text": "Shorter"}));
+    act(json!({"threadId": "s1", "action": "reorder", "queuedRunId": "message-2", "beforeRunId": "message-1"}));
+    act(json!({"threadId": "s1", "action": "reorder", "queuedRunId": "message-2"}));
+    act(json!({"threadId": "s1", "action": "cancel", "queuedRunId": "message-1"}));
+    bench.fake.answers("queue_send", json!({"steered": true}));
+    assert_eq!(act(json!({"threadId": "s1", "action": "promote_to_steer", "queuedRunId": "message-2"}))["status"], "steered");
+    assert_eq!(bench.fake.calls_of("queue_edit"), [json!({"id": "s1", "message": "message-1", "text": "Shorter"})]);
+    assert_eq!(bench.fake.calls_of("queue_move"), [json!({"id": "s1", "message": "message-2", "before": "message-1"}), json!({"id": "s1", "message": "message-2", "before": null})]);
+    assert_eq!(bench.fake.calls_of("queue_cancel"), [json!({"id": "s1", "message": "message-1"})]);
+    // Negative: one that left the queue, and a call that does not say which.
+    bench.fake.can("queue_cancel", |_| Err(Response::error(409, "conflict", "That message is no longer in this thread's queue.")));
+    for (arguments, code) in [
+        (json!({"threadId": "s1", "action": "cancel", "queuedRunId": "message-1"}), "conflict"),
+        (json!({"threadId": "s1", "action": "read", "queuedRunId": "message-9"}), "conflict"),
+        (json!({"threadId": "s1", "action": "cancel"}), "invalid_request"),
+        (json!({"threadId": "s1", "action": "edit", "queuedRunId": "message-1"}), "invalid_request"),
+        (json!({"threadId": "s1", "action": "drop"}), "invalid_request"),
+    ] {
+        let (failure, is_error) = bench.tool(&token, "agent_queue", arguments.clone());
+        assert!(is_error && failure["code"] == code, "{arguments}: {failure}");
+    }
+    // A wait on a message that waits goes on until its turn, and ends at once when nothing will send it.
+    let mut looks = 0;
+    bench.fake.can("prompt_status", move |_| {
+        looks += 1;
+        Ok(Reply::Json(json!({"key": "message-2", "session": "s1", "state": "queued", "held": looks > 2})))
+    });
+    let (held, _) = bench.tool(&reader, "agent_thread_wait", json!({"threadId": "s1", "runId": "message-2"}));
+    assert_eq!((held["status"].as_str(), held["held"].as_bool(), held["timedOut"].as_bool()), (Some("queued"), Some(true), Some(false)));
+}
+
+#[test]
+fn worktrees_forks_force_stop_and_discard_are_one_call_each() {
+    let bench = bench();
+    let token = bench.fake.paired(OPERATE);
+    bench.fake.answers("projects", json!([{"name": "app", "path": "/work/app"}]));
+    bench.fake.answers(
+        "worktrees",
+        json!({"repository": "/work/app", "unavailable": null, "start_from": "main", "default_mode": "local",
+            "refs": [{"name": "main", "kind": "local", "current": true}, {"name": "fix/build", "kind": "local", "current": false}],
+            "worktrees": [{"path": "/trees/a", "branch": "fix/build", "made_by_agent": true, "dirty": 2, "in_use": false, "prunable": false, "modified": 5}]}),
+    );
+    let (listed, is_error) = bench.tool(&token, "agent_worktree_list", json!({"projectId": "/work/app", "query": "FIX"}));
+    assert!(!is_error, "{listed}");
+    assert_eq!(listed["worktrees"], json!([{"path": "/trees/a", "branch": "fix/build", "madeByAgent": true, "changedFiles": 2, "inUse": false, "missing": false}]));
+    assert_eq!((listed["defaultBaseRef"].as_str(), listed["refs"].as_array().unwrap().len(), listed["totalRefs"].as_u64()), (Some("main"), 1, Some(1)));
+    let (missing, is_error) = bench.tool(&token, "agent_worktree_list", json!({"projectId": "/etc"}));
+    assert!(is_error && missing["code"] == "invalid_request" && bench.fake.calls_of("worktrees").len() == 1, "{missing}");
+
+    // A thread starts where it is told to.
+    for (strategy, workspace) in [
+        (json!({"type": "root"}), json!({"mode": "root"})),
+        (json!({"type": "existing_worktree", "worktreePath": "/trees/a"}), json!({"mode": "existing", "path": "/trees/a"})),
+        (json!({"type": "create_worktree", "baseRef": "main"}), json!({"mode": "new", "start_from": "main"})),
+        (json!({"type": "create_worktree"}), json!({"mode": "new", "start_from": null})),
+    ] {
+        let (_, is_error) = bench.tool(&token, "agent_thread_launch", json!({"projectId": "/work/app", "title": "T", "workspaceStrategy": strategy}));
+        assert!(!is_error);
+        assert_eq!(bench.fake.calls_of("start_session").last().unwrap()["workspace"], workspace);
+    }
+
+    bench.fake.answers("fork_session", json!({"id": "s7", "title": "Copy", "worktree": "", "turns": 2, "note": null}));
+    let (fork, _) = bench.tool(&token, "agent_thread_transfer", json!({"threadId": "s1", "action": "fork", "turns": 2, "title": "Copy"}));
+    assert_eq!((fork["targetThreadId"].as_str(), fork["status"].as_str()), (Some("s7"), Some("idle")));
+    assert_eq!(bench.fake.calls_of("fork_session"), [json!({"id": "s1", "turns": 2, "title": "Copy"})]);
+    bench.fake.answers("session_relations", json!({"context": null, "side_chats": [], "forks": [{"id": "s7", "title": "Copy", "kind": "fork", "archived": false, "missing": false}]}));
+    let (status, _) = bench.tool(&token, "agent_thread_transfer", json!({"threadId": "s1", "action": "status"}));
+    assert_eq!(status["transfers"], json!([{"sourceThreadId": "s1", "targetThreadId": "s7", "kind": "fork", "title": "Copy", "archived": false, "missing": false}]));
+    let (merge, is_error) = bench.tool(&token, "agent_thread_transfer", json!({"threadId": "s1", "action": "merge_back"}));
+    assert!(is_error && merge["code"] == "invalid_request");
+
+    // Without the turn's name a force stop stops nothing.
+    bench.fake.answers("force_stop", json!({"turn": "turn-4"}));
+    let (named, _) = bench.tool(&token, "agent_thread_force_stop", json!({"threadId": "s1"}));
+    assert_eq!(named, json!({"threadId": "s1", "runId": "turn-4", "status": "running"}));
+    let (stopped, _) = bench.tool(&token, "agent_thread_force_stop", json!({"threadId": "s1", "runId": "turn-4"}));
+    assert_eq!(stopped["status"], "stopped");
+    assert_eq!(bench.fake.calls_of("force_stop"), [json!({"id": "s1", "turn": null}), json!({"id": "s1", "turn": "turn-4"})]);
+    let (discarded, _) = bench.tool(&token, "agent_attachment_discard", json!({"attachment": "/blobs/up/a.png"}));
+    assert_eq!(discarded["status"], "discarded");
+    assert_eq!(bench.fake.calls_of("discard_attachment"), [json!({"path": "/blobs/up/a.png"})]);
+}
+
+#[test]
+fn a_launch_and_configure_pick_the_agent_its_model_and_options_and_never_during_a_turn() {
+    let bench = bench();
+    let token = bench.fake.paired(OPERATE);
+    bench.fake.answers("agents_on_path", json!([{"name": "claude", "command": ["claude"]}, {"name": "codex", "command": ["codex", "acp"]}]));
+    let option = |id: &str, category: &str, current: &str, values: &[&str]| json!({"id": id, "name": id, "category": category, "current": current, "choices": values.iter().map(|value| json!({"value": value, "name": value})).collect::<Vec<_>>()});
+    // The agent says its options once it ran, and offers an effort only with the larger model. Both are on record a few
+    // reads after the call that brought them has returned.
+    let warm = Arc::new(Mutex::new((false, "small".to_string(), 0_u32)));
+    let (woken, seen, chosen) = (warm.clone(), warm.clone(), warm.clone());
+    bench.fake.can("warm_session", move |_| {
+        let mut state = woken.lock().unwrap();
+        if !state.0 {
+            (state.0, state.2) = (true, 3);
+        }
+        Ok(Reply::Json(Value::Null))
+    });
+    bench.fake.can("set_option", move |params| {
+        if params["option"]["id"] == "model" {
+            let mut state = chosen.lock().unwrap();
+            (state.1, state.2) = (params["value"].as_str().unwrap().to_string(), 3);
+        }
+        Ok(Reply::Json(Value::Null))
+    });
+    bench.fake.can("session_records", move |_| {
+        let mut state = seen.lock().unwrap();
+        let (warm, model, late) = state.clone();
+        state.2 = late.saturating_sub(1);
+        let mut options = vec![option("model", "model", &model, &["small", "large"])];
+        if model == "large" && late == 0 {
+            options.push(option("effort", "thought_level", "low", &["low", "high"]));
+        }
+        Ok(Reply::Json(transcript(false, if warm && (late == 0 || model == "large") { vec![record(1, json!({"type": "config", "options": options}))] } else { vec![] })))
+    });
+    let (launched, is_error) =
+        bench.tool(&token, "agent_thread_launch", json!({"scratch": true, "title": "T", "agent": "codex", "model": "large", "options": [{"id": "effort", "value": "high"}], "message": "Go"}));
+    assert!(!is_error, "{launched}");
+    let order: Vec<String> = bench.fake.calls().into_iter().map(|(method, _)| method).filter(|method| method != "session_records" && method != "agents_on_path").collect();
+    assert_eq!(order, ["start_session", "rename_session", "warm_session", "set_option", "set_option", "send_prompt"], "the message goes once the thread is set up");
+    let set: Vec<(String, String)> = bench.fake.calls_of("set_option").iter().map(|params| (params["option"]["id"].as_str().unwrap().into(), params["value"].as_str().unwrap().into())).collect();
+    assert_eq!(set, [("model".to_string(), "large".to_string()), ("effort".to_string(), "high".to_string())]);
+    // Negative: a model the agent does not have sends nothing, and says which thread is there.
+    let sent = bench.fake.calls_of("send_prompt").len();
+    let (wrong, is_error) = bench.tool(&token, "agent_thread_launch", json!({"scratch": true, "title": "T", "model": "gpt", "message": "Go"}));
+    assert!(is_error && wrong["code"] == "invalid_request", "{wrong}");
+    let said = wrong["message"].as_str().unwrap();
+    assert!(said.contains("small, large") && said.contains("session-") && said.contains("no message yet"), "{said}");
+    assert_eq!(bench.fake.calls_of("send_prompt").len(), sent);
+
+    // Another agent for the thread, between turns, then its model.
+    let (configured, is_error) = bench.tool(&token, "agent_thread_configure", json!({"threadId": "s1", "agent": "codex", "model": "small"}));
+    assert!(!is_error, "{configured}");
+    assert_eq!(bench.fake.calls_of("switch_agent"), [json!({"id": "s1", "command": ["codex", "acp"]})]);
+    assert_eq!(configured["options"], json!([{"id": "model", "value": "small"}]));
+    // The agent it has is no change.
+    let (same, is_error) = bench.tool(&token, "agent_thread_configure", json!({"threadId": "s1", "agent": "claude"}));
+    assert!(!is_error, "{same}");
+    assert_eq!(bench.fake.calls_of("switch_agent").len(), 1);
+    // EXT-04's edge, said by the tool the command line calls: while a turn runs the agent stays.
+    serve_transcript(&bench, true, vec![]);
+    let (busy, is_error) = bench.tool(&token, "agent_thread_configure", json!({"threadId": "s1", "agent": "codex"}));
+    assert!(is_error && busy["code"] == "thread_busy" && busy["message"].as_str().unwrap().contains("once the turn ends"), "{busy}");
+    assert_eq!(bench.fake.calls_of("switch_agent").len(), 1);
 }
 
 #[test]
@@ -556,6 +811,8 @@ fn search_environment_and_attachments_stay_inside_the_table() {
     assert_eq!(environment["serverVersion"], env!("CARGO_PKG_VERSION"));
     assert_eq!(environment["agents"], json!(["claude"]), "which agents are installed, not how each is started");
     assert_eq!(environment["scopes"], json!(["orchestration:read", "orchestration:operate"]));
+    assert_eq!(environment["access"], "ask", "an app is told how far its threads may go");
+    assert!(environment["preferences"].get("defaultThreadEnvMode").is_some());
     // A file is sent to the gate's own upload address with the client's own token; the tool only says where.
     let (upload, _) = bench.tool(&token, "agent_attachment_prepare_upload", json!({"threadId": "s1", "name": "ścieżka.png"}));
     assert_eq!((upload["uploadUrl"].as_str(), upload["method"].as_str()), (Some("http://127.0.0.1:41234/client/v1/attachments"), Some("POST")));
@@ -683,7 +940,8 @@ fn an_action_the_table_keeps_from_outside_apps_is_refused_while_reading_still_wo
     let operator = bench.fake.paired(OPERATE);
     bench.fake.withhold("answer");
     bench.fake.withhold("set_option");
-    let model = json!({"id": "model", "name": "Model", "category": "model", "current": "sonnet", "choices": [{"id": "sonnet", "name": "Sonnet"}, {"id": "opus", "name": "Opus"}], "via_mode": false});
+    let model =
+        json!({"id": "model", "name": "Model", "category": "model", "current": "sonnet", "choices": [{"value": "sonnet", "name": "Sonnet"}, {"value": "opus", "name": "Opus"}], "via_mode": false});
     serve_transcript(&bench, true, vec![record(1, json!({"type": "question", "request": "q1", "message": "Which branch?", "schema": {}})), record(2, json!({"type": "config", "options": [model]}))]);
     let listed = names(&bench, &operator, &[]);
     assert!(listed.contains(&"agent_pending_request".to_string()) && listed.contains(&"agent_thread_configure".to_string()), "{listed:?}");
@@ -710,10 +968,12 @@ fn an_action_the_table_keeps_from_outside_apps_is_refused_while_reading_still_wo
 #[test]
 fn settings_mark_a_tool_as_offered_only_when_client_access_lets_an_outside_app_call_it() {
     let bench = bench();
-    let all = bench.shared.view_with(NOW, &|_| true);
-    assert_eq!(all.tools.len(), 25);
+    let all = bench.shared.view_with(NOW, &|_| true, "");
+    assert_eq!(all.tools.len(), 31);
+    let full: Vec<&str> = all.tools.iter().filter(|tool| tool.full).map(|tool| tool.name.as_str()).collect();
+    assert_eq!(full, ["agent_project_create", "agent_project_update", "agent_project_delete", "agent_project_clone", "agent_environment_preferences_update"]);
     assert!(all.tools.iter().all(|tool| tool.offered && !tool.limited));
-    let narrowed = bench.shared.view_with(NOW, &|method| !["send_prompt", "answer", "add_project"].contains(&method));
+    let narrowed = bench.shared.view_with(NOW, &|method| !["send_prompt", "answer", "add_project"].contains(&method), "");
     let offered = |name: &str| narrowed.tools.iter().find(|tool| tool.name == name).unwrap_or_else(|| panic!("{name} is not in the list")).offered;
     // Negative: what calls a withheld method is marked as not offered, and what only reads stays.
     for name in ["agent_thread_send", "agent_thread_send_attachments", "agent_attachment_prepare_upload", "agent_thread_launch", "agent_project_create"] {
@@ -726,10 +986,10 @@ fn settings_mark_a_tool_as_offered_only_when_client_access_lets_an_outside_app_c
     let limited: Vec<&str> = narrowed.tools.iter().filter(|tool| tool.limited).map(|tool| tool.name.as_str()).collect();
     assert_eq!(limited, ["agent_pending_request"]);
     // Negative: without the owner's flag client access has no widget method for an outside app, and Settings say so.
-    let plain = bench.shared.view_with(NOW, &|method| !method.contains("widget"));
+    let plain = bench.shared.view_with(NOW, &|method| !method.contains("widget"), "");
     let widgets: Vec<(&str, &str, bool)> = plain.tools.iter().filter(|tool| tool.name.contains("widget")).map(|tool| (tool.name.as_str(), tool.scope.as_str(), tool.offered)).collect();
     assert_eq!(widgets, [("agent_widget_list", "orchestration:read", false), ("agent_widget_set", "orchestration:operate", false), ("agent_widget_delete", "orchestration:operate", false)]);
-    assert_eq!(plain.tools.iter().filter(|tool| tool.offered).count(), 22);
+    assert_eq!(plain.tools.iter().filter(|tool| tool.offered).count(), 28);
 }
 
 /// The three Home Screen widget methods, as client access's table has them for an outside app once the owner turned

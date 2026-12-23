@@ -3,6 +3,7 @@
 //! until it is cancelled. `session/resume` keeps the session id it was given; `session/load` replays one prompt, `hello`.
 //! Each prompt is echoed back as a `user_message_chunk`, as some agents do. `ADE_FAKE_MODELS`, a comma list, gives it a
 //! model picker on the first of them. `ADE_FAKE_SWITCHES=1` adds Claude Code's fast mode and ultracode switches, both off.
+//! `ADE_FAKE_MODES`, a comma list, gives it a permission mode picker on the first of them, also when it is resumed.
 //! `ADE_FAKE_COMMANDS`, a comma list, is sent as its slash commands once a session starts, each described as "Runs <name>".
 //! `ADE_FAKE_REPLY` is the whole reply to each prompt, as one chunk.
 //! `ADE_FAKE_DUMP`, a directory, gets `<pid>.json` with the agent's environment and the method and params of its
@@ -41,18 +42,24 @@ pub fn run() {
     let pause = Duration::from_secs_f64(1. / env_number("ADE_FAKE_RATE", 200) as f64);
     let models = std::env::var("ADE_FAKE_MODELS").unwrap_or_default();
     let switches = std::env::var_os("ADE_FAKE_SWITCHES").is_some();
+    let modes = std::env::var("ADE_FAKE_MODES").unwrap_or_default();
     // Each picker's id and current value, the model first.
     let mut current = vec![("model".to_string(), models.split(',').next().unwrap_or_default().to_string())];
     if switches {
         current.extend([("fast".to_string(), "off".to_string()), ("ultracode".to_string(), "off".to_string())]);
     }
+    if !modes.is_empty() {
+        current.push(("mode".to_string(), modes.split(',').next().unwrap_or_default().to_string()));
+    }
     let pickers = |current: &[(String, String)]| {
         let mut pickers = Vec::new();
-        let choices: Vec<Value> = models.split(',').filter(|model| !model.is_empty()).map(|model| json!({"value": model, "name": model})).collect();
+        let choices_of = |list: &str| -> Vec<Value> { list.split(',').filter(|value| !value.is_empty()).map(|value| json!({"value": value, "name": value})).collect() };
+        let choices = choices_of(&models);
         for (id, value) in current {
             let picker = match id.as_str() {
                 "model" if choices.is_empty() => continue,
                 "model" => json!({"id": id, "name": "Model", "category": "model", "type": "select", "currentValue": value, "options": choices}),
+                "mode" => json!({"id": id, "name": "Permission mode", "category": "mode", "type": "select", "currentValue": value, "options": choices_of(&modes)}),
                 "fast" => {
                     json!({"id": id, "name": "Fast mode", "category": "speed", "type": "select", "currentValue": value, "options": [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]})
                 }
@@ -100,6 +107,7 @@ pub fn run() {
                 }
                 json!({"configOptions": pickers(&current)})
             }
+            "session/resume" if !modes.is_empty() => json!({"sessionId": params["sessionId"], "configOptions": pickers(&current)}),
             "session/resume" => json!({"sessionId": params["sessionId"]}),
             "session/load" => {
                 let update = json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "hello"}});

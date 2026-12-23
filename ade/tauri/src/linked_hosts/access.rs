@@ -103,6 +103,20 @@ pub fn ceiling(access: Access, caller: &str) -> Option<&'static str> {
     Some(of_rank(link.min(caller)))
 }
 
+/// The loosest of `choices` within `limit`: the one every other allowed choice is within.
+pub fn loosest<'a>(choices: &[&'a str], limit: &str) -> Option<&'a str> {
+    let allowed: Vec<&str> = choices.iter().copied().filter(|choice| ade_core::event::mode_within(choice, limit)).collect();
+    allowed.iter().copied().find(|choice| allowed.iter().all(|other| ade_core::event::mode_within(other, choice)))
+}
+
+/// Whether `text` is one of the agent's own commands (`/compact`, `/plugin:task`) or a line for its shell (`!ls`): the
+/// agent runs those itself, past what its mode asks about. A path (`/Users/…`) is text.
+pub fn is_command(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let word = trimmed.split_whitespace().next().unwrap_or_default();
+    trimmed.starts_with('!') || word.strip_prefix('/').is_some_and(|name| !name.is_empty() && !name.contains('/'))
+}
+
 /// The access a link may have when the computer it reaches allows at most `allowed`: the one asked for, or less.
 pub fn granted(asked: Access, allowed: Access) -> Access {
     asked.min(allowed)
@@ -162,6 +176,18 @@ mod tests {
                 assert!(rank(limit).unwrap() <= rank(access.mode().unwrap()).unwrap(), "{access:?} {caller}");
                 assert!(rank(limit).unwrap() <= rank(caller).unwrap_or(1), "{access:?} {caller}");
             }
+        }
+    }
+
+    #[test]
+    fn the_loosest_choice_within_a_limit_and_an_agents_own_command_are_told_apart() {
+        assert_eq!(loosest(&["default", "acceptEdits", "plan", "bypassPermissions"], "accept-edits"), Some("acceptEdits"));
+        assert_eq!(loosest(&["bypassPermissions"], "ask"), None);
+        for text in ["/compact", " /review 12", "!ls", "/a:b"] {
+            assert!(is_command(text), "{text}");
+        }
+        for text in ["/Users/me/a.txt", "fix /this", "/", "", "a!"] {
+            assert!(!is_command(text), "{text}");
         }
     }
 

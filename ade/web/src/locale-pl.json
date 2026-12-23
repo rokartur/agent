@@ -1194,5 +1194,14 @@
   "Confirm permissions in the parent conversation first.": "Najpierw potwierdź uprawnienia w rozmowie nadrzędnej.",
   "Subagent task": "Zadanie subagenta",
   "Start subagent": "Uruchom subagenta",
-  "Review changes in plan mode": "Sprawdź zmiany w trybie planowania"
+  "Review changes in plan mode": "Sprawdź zmiany w trybie planowania",
+  "{count} waiting from outside": "{count} czeka z zewnątrz",
+  "Messages waiting from outside": "Wiadomości czekające z zewnątrz",
+  "Paused": "Wstrzymane",
+  "From {name}": "Od: {name}",
+  "Send now": "Wyślij teraz",
+  "Send the message from {name} now": "Wyślij teraz wiadomość od: {name}",
+  "Into the turn that runs, or as the next one": "Do trwającej tury albo jako następna",
+  "Remove the message from {name}": "Usuń wiadomość od: {name}",
+  "Remove from queue": "Usuń z kolejki"
 }

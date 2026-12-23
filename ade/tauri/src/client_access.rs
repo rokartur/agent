@@ -22,8 +22,10 @@ mod extensions;
 mod http;
 mod hub;
 mod model;
+mod outside;
 mod page;
 mod qr;
+mod queue;
 mod scope;
 mod secret;
 mod server;
@@ -37,7 +39,7 @@ use tauri::{AppHandle, Emitter, Listener, Manager, State};
 
 // What a module that mounts routes is written against.
 #[allow(unused_imports)]
-pub use api::{Gate, Names, Outcome, Routes};
+pub use api::{FULL, Gate, Names, OUTSIDE, Outcome, Routes};
 #[allow(unused_imports)]
 pub use backend::{Failure, Reply};
 pub use extensions::{Caller, Kinds, Lost, Methods, Row};
@@ -59,6 +61,10 @@ pub(crate) mod testing {
 
 /// The window event that says the settings' view changed: a device paired, connected, left, or was revoked.
 pub const CHANGED: &str = "client-access";
+/// The window event that says the messages waiting in a session, its payload, changed.
+pub const QUEUED: &str = "queued-messages";
+/// An outside app or this computer's command line changed the list of projects.
+pub const PROJECTS_CHANGED: &str = "projects-changed";
 /// The name the records of every session are taken under, beside the windows' own.
 const TAP: &str = "client-access";
 /// The app's own event for a session whose turn started or ended.
@@ -127,6 +133,8 @@ pub struct ClientView {
     pub kind: String,
     /// The scope names it was paired with; one this version does not know grants nothing.
     pub scopes: Vec<String>,
+    /// What the owner let an outside app do; null for a device and a linked computer, whose scopes say it.
+    pub level: Option<crate::linked_hosts::Access>,
     pub created: u64,
     pub last_seen: u64,
     /// When it has to pair again unless it is used before.
@@ -146,6 +154,8 @@ pub struct PairingView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub scopes: Vec<Scope>,
+    /// As in `ClientView`.
+    pub level: Option<crate::linked_hosts::Access>,
     /// The origin its link opens.
     pub address: String,
     pub created: u64,
@@ -217,6 +227,7 @@ impl ClientAccess {
                     device: client.device.clone(),
                     kind: client.kind.clone(),
                     scopes: client.scopes.iter().filter(|name| name.as_str() != Scope::Terminal.name() || client.allows(Scope::Terminal)).cloned().collect(),
+                    level: client.level(),
                     created: client.created,
                     last_seen: client.last_seen,
                     expires: client.expires(),
@@ -233,6 +244,7 @@ impl ClientAccess {
                     label: pairing.label.clone(),
                     kind: (!pairing.kind.is_empty()).then(|| pairing.kind.clone()),
                     scopes: pairing.scopes.clone(),
+                    level: pairing.level(),
                     address: pairing.address.clone(),
                     created: pairing.created,
                     expires: pairing.expires,
@@ -335,6 +347,52 @@ fn assets(app: &AppHandle) -> api::Assets {
     })
 }
 
+/// A turn of session `id` ended: the next message that waits there may go.
+pub fn turn_over(app: &AppHandle, id: &str, stop_reason: &str) {
+    if let Some(state) = app.try_state::<ClientAccess>() {
+        state.context.turn_over(id, stop_reason);
+    }
+}
+
+/// A message an outside app or this computer's command line left for a session, as the session's own window shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct QueuedMessage {
+    pub id: String,
+    pub text: String,
+    /// The app that sent it, by the name the owner gave it.
+    pub from: String,
+    /// It waits for someone to send it on: the turn before it was stopped or failed, or Agent restarted.
+    pub held: bool,
+    /// Why the session refused it; empty otherwise.
+    pub error: String,
+}
+
+#[tauri::command]
+pub fn queued_messages(state: State<'_, ClientAccess>, session: String) -> Vec<QueuedMessage> {
+    state.context.waiting(&session)
+}
+
+/// Takes a waiting message out of its session's queue.
+#[tauri::command]
+pub fn queued_message_cancel(state: State<'_, ClientAccess>, session: String, id: String) -> Result<(), String> {
+    state.context.cancel_waiting(&session, &id)
+}
+
+/// Sends a waiting message now: into the turn that runs, or as the session's next.
+#[tauri::command]
+pub async fn queued_message_send(app: AppHandle, session: String, id: String) -> Result<(), String> {
+    let context = app.state::<ClientAccess>().context.clone();
+    tauri::async_runtime::spawn_blocking(move || context.send_waiting(&session, &id)).await.map_err(|error| error.to_string())?
+}
+
+/// Calls `ask` with the gate of this computer's own command line, which works with client access off, and with the
+/// client it is there.
+pub fn as_owner<T>(app: &AppHandle, ask: impl FnOnce(&Gate<'_>, &Client) -> T) -> T {
+    let context = app.state::<ClientAccess>().context.clone();
+    let (gate, client) = api::owner_gate(&context);
+    ask(&gate, &client)
+}
+
 /// Connects client access to the app, and starts the listener when the owner had it on. Called once, at setup.
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<ClientAccess>();
@@ -382,12 +440,21 @@ pub fn offers_as(app: &AppHandle, kind: &str, method: &str) -> bool {
 
 /// Codes issued by a mounted module are only redeemable through that module.
 pub fn pair(app: &AppHandle, kind: &str, label: &str, scopes: Vec<String>, address: Option<String>) -> Result<PairingTicket, String> {
+    let scopes = scope::chosen(&scopes)?;
+    issue(app, |access, now| access.pair_as(kind, label, scopes, address.as_deref(), now))
+}
+
+/// A code for an outside app, which may do what `level` says.
+pub fn pair_app(app: &AppHandle, label: &str, level: crate::linked_hosts::Access, address: Option<String>) -> Result<PairingTicket, String> {
+    issue(app, |access, now| access.pair_app(label, level, address.as_deref(), now))
+}
+
+fn issue(app: &AppHandle, make: impl FnOnce(&mut model::Access, u64) -> Result<model::Pairing, String>) -> Result<PairingTicket, String> {
     let state = app.state::<ClientAccess>();
     if state.running.lock().unwrap().is_none() {
         return Err("Turn client access on first. Nothing was created.".into());
     }
-    let scopes = scope::chosen(&scopes)?;
-    let pairing = state.context.access.lock().unwrap().pair_as(kind, label, scopes, address.as_deref(), state.context.now())?;
+    let pairing = make(&mut state.context.access.lock().unwrap(), state.context.now())?;
     let _ = app.emit(CHANGED, ());
     Ok(ClientAccess::ticket(&pairing))
 }
@@ -678,7 +745,8 @@ mod tests {
     /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-tauri` rewrites them.
     #[test]
     fn client_access_bindings_match_the_rust_types() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ClientAccessView>().register::<PairingTicket>());
+        let types =
+            specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ClientAccessView>().register::<PairingTicket>().register::<QueuedMessage>());
         let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-tauri` regenerates this file from the Rust types of `ade/tauri/src/client_access.rs`.";
         let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
         if std::env::var_os("UPDATE_BINDINGS").is_some() {

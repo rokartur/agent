@@ -33,6 +33,14 @@ pub(crate) struct Fake {
     /// What `send_prompt` and `call` answer next instead of taking the call.
     refuse: Mutex<Option<Failure>>,
     started: AtomicUsize,
+    /// What `modes` answers of a session; one that is not here runs in `ask` without a limit.
+    modes: Mutex<HashMap<String, (String, Option<ConfigOption>)>>,
+}
+
+/// A mode picker on `current`, with an agent's usual choices.
+pub(crate) fn mode_picker(current: &str) -> ConfigOption {
+    let choices = ["plan", "ask", "acceptEdits", "auto", "full-access"].map(|value| ade_core::event::Choice { value: value.into(), ..Default::default() });
+    ConfigOption { id: "mode".into(), category: "mode".into(), current: current.into(), choices: choices.into(), ..ConfigOption::default() }
 }
 
 impl Backend for Fake {
@@ -58,6 +66,14 @@ impl Backend for Fake {
 
     fn private(&self, session: &str) -> bool {
         !self.shared.lock().unwrap().contains(session)
+    }
+
+    fn working(&self, session: &str) -> bool {
+        self.turns.lock().unwrap().iter().any(|turn| turn.id == session && turn.done.is_some())
+    }
+
+    fn modes(&self, session: &str) -> (String, Option<ConfigOption>) {
+        self.modes.lock().unwrap().get(session).cloned().unwrap_or_else(|| (String::new(), Some(mode_picker("ask"))))
     }
 
     fn project(&self, path: &str) -> bool {
@@ -949,7 +965,8 @@ fn a_session_asked_for_twice_under_one_request_id_starts_once() {
     assert_eq!(lab.call(&token, "start_session", json!({})), (200, json!({"result": "new-4"})));
     let calls = lab.app.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 4);
-    assert_eq!(calls[0], ("start_session".to_string(), json!({"command": [], "cwd": "/projects/shared"})), "the id is the transport's, not the command's");
+    let request = format!("{}/start-0001", lab.client_id(&token));
+    assert_eq!(calls[0], ("start_session".to_string(), json!({"command": [], "cwd": "/projects/shared", "request": request})), "the session keeps who asked for it and under which id");
     drop(calls);
     for id in [json!("short"), json!(7), json!("has space in it")] {
         let (status, body) = lab.call(&token, "start_session", json!({"requestId": id}));

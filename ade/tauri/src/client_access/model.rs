@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use super::address::{Address, Via};
 use super::scope::Scope;
 use super::secret::{self, Secret};
+use crate::linked_hosts::Access as Level;
 
 pub const FILE: &str = "client-access.json";
 const VERSION: u64 = 1;
@@ -57,11 +58,34 @@ pub struct Client {
     /// A legacy file can contain unknown scopes. The scope name alone must never grant a shell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub terminal_grant: bool,
+    /// The loosest permission mode of the sessions an outside app may start and act on. Empty for every other kind,
+    /// for an app that only reads, and for one that paired before this was kept: `ceiling` says what that means.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub max_mode: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+/// What an app's saved limit stands for. One that is missing or unknown was never approved as more than supervised.
+fn app_level(operates: bool, max_mode: &str) -> Level {
+    if !operates {
+        return Level::ReadOnly;
+    }
+    Level::named(max_mode).filter(|level| level.operates()).unwrap_or(Level::Ask)
+}
+
 impl Client {
+    /// What the owner let an outside app do. None for a device and a linked computer.
+    pub fn level(&self) -> Option<Level> {
+        (self.kind == "agent").then(|| app_level(self.allows(Scope::Operate), &self.max_mode))
+    }
+
+    /// The loosest mode of the sessions an outside app may start and act on. None when the client has no such limit of
+    /// its own, or changes nothing.
+    pub fn ceiling(&self) -> Option<&'static str> {
+        self.level()?.mode()
+    }
+
     pub fn scopes(&self) -> Vec<Scope> {
         self.scopes.iter().filter_map(|name| if name == Scope::Terminal.name() { self.allows(Scope::Terminal).then_some(Scope::Terminal) } else { Scope::named(name) }).collect()
     }
@@ -131,6 +155,8 @@ pub struct Pairing {
     code: Secret,
     pub label: String,
     pub scopes: Vec<Scope>,
+    /// For an outside app, `Client::max_mode` of the client it makes.
+    pub max_mode: String,
     /// The origin its link opens.
     pub address: String,
     pub created: u64,
@@ -138,6 +164,11 @@ pub struct Pairing {
 }
 
 impl Pairing {
+    /// `Client::level` of the client it makes.
+    pub fn level(&self) -> Option<Level> {
+        (self.kind == "agent").then(|| app_level(self.scopes.contains(&Scope::Operate), &self.max_mode))
+    }
+
     /// The code, for the owner's own window.
     pub fn code(&self) -> &Secret {
         &self.code
@@ -353,17 +384,23 @@ impl Access {
         if !allowed {
             return Err("That pairing cannot grant these permissions. Nothing was created.".into());
         }
-        self.make_pairing(kind, label, scopes, address, now)
+        self.make_pairing(kind, label, scopes, "", address, now)
+    }
+
+    /// Makes a pairing for an outside app at `level`: reading alone, or sessions that run in its mode at most.
+    pub fn pair_app(&mut self, label: &str, level: Level, address: Option<&str>, now: u64) -> Result<Pairing, String> {
+        let scopes = if level.operates() { vec![Scope::Read, Scope::Operate] } else { vec![Scope::Read] };
+        self.make_pairing("agent", label, scopes, level.mode().unwrap_or_default(), address, now)
     }
 
     pub fn pair_terminal(&mut self, label: &str, address: Option<&str>, confirmed: bool, now: u64) -> Result<Pairing, String> {
         if !confirmed || !self.terminals() {
             return Err("Enable terminals and confirm access for this browser first. Nothing was created.".into());
         }
-        self.make_pairing("", label, vec![Scope::Read, Scope::Terminal], address, now)
+        self.make_pairing("", label, vec![Scope::Read, Scope::Terminal], "", address, now)
     }
 
-    fn make_pairing(&mut self, kind: &str, label: &str, scopes: Vec<Scope>, address: Option<&str>, now: u64) -> Result<Pairing, String> {
+    fn make_pairing(&mut self, kind: &str, label: &str, scopes: Vec<Scope>, max_mode: &str, address: Option<&str>, now: u64) -> Result<Pairing, String> {
         if let Some(reason) = &self.locked {
             return Err(reason.clone());
         }
@@ -386,7 +423,17 @@ impl Access {
         if (kind == "agent" || scopes.contains(&Scope::Terminal)) && address != super::address::loopback(self.stored.port) && !address.starts_with("https://") {
             return Err("Choose an HTTPS address or this computer's local address. Nothing was created.".into());
         }
-        let pairing = Pairing { id: secret::id()?, kind: kind.to_string(), code: secret::code()?, label: label_of(label)?, scopes, address, created: now, expires: now + PAIRING_LIFE_MS };
+        let pairing = Pairing {
+            id: secret::id()?,
+            kind: kind.to_string(),
+            code: secret::code()?,
+            label: label_of(label)?,
+            scopes,
+            max_mode: max_mode.to_string(),
+            address,
+            created: now,
+            expires: now + PAIRING_LIFE_MS,
+        };
         self.pairings.push(pairing.clone());
         Ok(pairing)
     }
@@ -471,6 +518,7 @@ impl Access {
             device,
             kind: pairing.kind,
             terminal_grant: pairing.scopes.contains(&Scope::Terminal),
+            max_mode: pairing.max_mode,
             extra: Map::new(),
         };
         let added = client.clone();
@@ -667,6 +715,30 @@ mod tests {
         assert!(access.pair("Phone", vec![Scope::Read], None, NOW).unwrap_err().contains("Turn client access on first"));
         assert_eq!(access.redeem("ABCD2345WXYZ", "", "", &Via::Loopback, NOW), Err(PairRefusal::Invalid));
         assert_eq!(access.authenticate(secret::token().unwrap().expose(), NOW), Err(AuthRefusal::Unknown));
+    }
+
+    #[test]
+    fn an_apps_level_is_kept_with_it_and_one_saved_without_is_supervised() {
+        let root = tempfile::tempdir().unwrap();
+        let mut access = on(root.path());
+        for level in Level::ALL {
+            let pairing = access.pair_app("App", level, None, NOW).unwrap();
+            assert_eq!(pairing.level(), Some(level));
+            let code = pairing.code().expose().to_string();
+            assert_eq!(access.redeem(&code, "", "agent", &Via::Loopback, NOW).unwrap().0.level(), Some(level));
+        }
+        paired(&mut access, &[Scope::Read, Scope::Operate], NOW);
+        let path = root.path().join(FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["clients"][3]["max_mode"], "auto");
+        assert!(saved["clients"][0].get("max_mode").is_none() && saved["clients"][5].get("max_mode").is_none(), "no limit is written where there is none");
+        // As the version before levels saved two apps that could operate, and as a damaged or later one might.
+        saved["clients"][4].as_object_mut().unwrap().remove("max_mode");
+        saved["clients"][3]["max_mode"] = "yolo".into();
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let read = Access::open(root.path(), NOW);
+        assert_eq!(read.clients().iter().map(Client::level).collect::<Vec<_>>(), [Some(Level::ReadOnly), Some(Level::Ask), Some(Level::AcceptEdits), Some(Level::Ask), Some(Level::Ask), None]);
+        assert_eq!(read.clients().iter().map(Client::ceiling).collect::<Vec<_>>(), [None, Some("ask"), Some("accept-edits"), Some("ask"), Some("ask"), None]);
     }
 
     #[test]

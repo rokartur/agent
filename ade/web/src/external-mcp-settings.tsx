@@ -28,11 +28,11 @@ import {
   externalMcpSetWebhooks,
   useExternalMcp,
   type ExternalMcpView,
+  type LevelView,
   type PendingView,
 } from "./external-mcp-ipc";
 import {
   ARM_DELAY_MS,
-  accessLevels,
   gate,
   handoffAction,
   pairedApps,
@@ -41,7 +41,6 @@ import {
   startingReach,
   toolGroups,
   webhookSwitchNote,
-  type AccessLevel,
   type McpApp,
 } from "./external-mcp-model";
 import {
@@ -128,7 +127,7 @@ export function UseInAnotherApp({
   const { access, mcp, waiting } = useViews();
   const [step, setStep] = useState(0);
   const [choice, setChoice] = useState<Choice | null>(null);
-  const [picked, setPicked] = useState<AccessLevel["id"] | null>(null);
+  const [picked, setPicked] = useState<LevelView["level"] | null>(null);
   const [origin, setOrigin] = useState<string | null>(null);
   const [anotherWay, setAnotherWay] = useState(false);
   const [copied, setCopied] = useState("");
@@ -149,11 +148,11 @@ export function UseInAnotherApp({
     onSettled: () => void client.invalidateQueries({ queryKey: CLIENT_ACCESS_QUERY }),
   });
   const mint = useMutation({
-    mutationFn: async (asked: { label: string; level: AccessLevel; origin: string; local: boolean }) => {
+    mutationFn: async (asked: { label: string; level: LevelView; origin: string; local: boolean }) => {
       // The code shown is the only one that works: an earlier one, for another level or address, is cancelled.
       if (minted) await clientAccessCancelPairing(minted.ticket.id).catch(() => undefined);
-      const ticket = await externalMcpPair(asked.label, asked.level.scopes, asked.local ? null : asked.origin);
-      return { ticket, level: asked.level.id, origin: asked.origin };
+      const ticket = await externalMcpPair(asked.label, asked.level.level, asked.local ? null : asked.origin);
+      return { ticket, level: asked.level.level, origin: asked.origin };
     },
     onSuccess: (made) => {
       setMinted(made);
@@ -183,15 +182,15 @@ export function UseInAnotherApp({
     );
   }
 
-  const levels = accessLevels(mcp);
-  const level = levels.find((option) => option.id === picked) ?? levels[0] ?? null;
+  const levels = mcp.levels;
+  const level = levels.find((option) => option.level === picked) ?? levels[0] ?? null;
   const app = choice === null || choice === "other" ? null : choice;
   const list = reaches(access);
   const reach = list.find((option) => option.origin === origin && option.usable) ?? startingReach(list, app);
   const heading = app ? `What can ${app.name} do?` : "What can the app do?";
   // A code for another level or address is not the one to type: it is not shown, and the next one replaces it.
   const ticket =
-    minted && level && reach && minted.level === level.id && minted.origin === reach.origin ? minted.ticket : null;
+    minted && level && reach && minted.level === level.level && minted.origin === reach.origin ? minted.ticket : null;
   const copy = async (what: string, text: string) => {
     const done = await copyText(text);
     setCopied(done ? what : "");
@@ -219,7 +218,13 @@ export function UseInAnotherApp({
       <WizardSteps current={step} onStep={setStep} />
       {step === 0 && <AppStep choice={choice} marks={brands} onChoose={setChoice} />}
       {step === 1 && (
-        <AccessStep heading={heading} levels={levels} level={level} mcp={mcp} onLevel={(next) => setPicked(next.id)} />
+        <AccessStep
+          heading={heading}
+          levels={levels}
+          level={level}
+          mcp={mcp}
+          onLevel={(next) => setPicked(next.level)}
+        />
       )}
       {step === 2 && choice !== null && level !== null && (
         <ConnectStep
@@ -332,13 +337,13 @@ export function ApprovalFlow({
   onDecided: (answer: "approved" | "denied") => void;
 }) {
   const client = useQueryClient();
-  const levels = accessLevels(mcp);
-  const [picked, setPicked] = useState<AccessLevel["id"] | null>(null);
-  const level = levels.find((option) => option.id === picked) ?? null;
+  const levels = mcp.levels;
+  const [picked, setPicked] = useState<LevelView["level"] | null>(null);
+  const level = levels.find((option) => option.level === picked) ?? null;
   const armed = useArmed(pending.id);
   const answer = useMutation({
     mutationFn: (decision: "approve" | "deny") =>
-      decision === "approve" && level ? externalMcpApprove(pending.id, level.scopes) : externalMcpDeny(pending.id),
+      decision === "approve" && level ? externalMcpApprove(pending.id, level.level) : externalMcpDeny(pending.id),
     onSuccess: (view, decision) => {
       client.setQueryData(EXTERNAL_MCP_QUERY, view);
       onDecided(decision === "approve" ? "approved" : "denied");
@@ -356,7 +361,7 @@ export function ApprovalFlow({
       armed={armed}
       busy={answer.isPending ? (answer.variables ?? null) : null}
       error={answer.isError ? String(answer.error) : ""}
-      onLevel={(next) => setPicked(next.id)}
+      onLevel={(next) => setPicked(next.level)}
       onApprove={() => answer.mutate("approve")}
       onDeny={() => answer.mutate("deny")}
     />

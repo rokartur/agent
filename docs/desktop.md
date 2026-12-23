@@ -198,4 +198,22 @@ Under **Device terminals**, end one shell or all of them. Ending a shell can los
 
 ## Use Agent in another app
 
-Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.
+Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request.
+
+You choose one of five access levels for each app:
+
+| Level | What the app can do |
+| --- | --- |
+| **Read only** | Read projects and threads. |
+| **Supervised** | Also start, message and stop threads. They ask before commands and file changes. |
+| **Auto-accept edits** | The same, and file changes need no approval. |
+| **Auto** | The same, and threads work without asking, within the agent's own safety checks. |
+| **Full access** | Act on any thread, send an agent's commands, and change projects and Agent's defaults. |
+
+A thread the app starts keeps the level as its limit. You cannot raise its permission mode past that limit in Agent either. Below **Full access**, the app can message or change only threads that run within its level, so raising a thread's mode takes it out of the app's reach. No level lets an app approve what an agent asks to do.
+
+Access ends 30 days after the app signs in, even if the app is in use. To end it sooner, or to choose another level, revoke the app under **Authorized clients** and connect it again. A revoked app is refused from its next call.
+
+If a turn is running, an app can leave a message for the thread. It waits above the composer with the app's name, and Agent sends it when the turn ends. Stopping the turn pauses what waits. Choose **Send now** to go on, or remove the message.
+
+An app that repeats a launch with the same `clientRequestId` gets the thread it already started. With **Full access** an app can also add, rename, remove and clone projects and change the defaults for new threads. Removing a project takes it off the list and leaves its folder and threads in place.

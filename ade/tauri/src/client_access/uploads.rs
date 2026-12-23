@@ -220,6 +220,12 @@ impl Uploads {
         Ok(())
     }
 
+    /// Removes the whole file `path` of `client` that no prompt took.
+    pub fn discard(&self, client: &str, path: &str) -> Result<(), Refusal> {
+        let id = self.entries.lock().unwrap().iter().find(|(_, entry)| entry.meta.client == client && entry.stored.as_deref() == Some(Path::new(path))).map(|(id, _)| id.clone());
+        self.remove(client, &id.ok_or(Refusal::Missing)?)
+    }
+
     /// Removes everything a revoked or expired client left waiting.
     pub fn drop_client(&self, client: &str) {
         let mut entries = self.entries.lock().unwrap();

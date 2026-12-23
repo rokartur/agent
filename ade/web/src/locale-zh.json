@@ -431,5 +431,14 @@
   "{time} observed CPU time": "已观测 CPU 时间 {time}",
   "{value}h": "{value} 小时",
   "{value}m": "{value} 分钟",
-  "{value}s": "{value} 秒"
+  "{value}s": "{value} 秒",
+  "{count} waiting from outside": "外部等待中：{count}",
+  "Messages waiting from outside": "来自外部的等待消息",
+  "Paused": "已暂停",
+  "From {name}": "来自 {name}",
+  "Send now": "立即发送",
+  "Send the message from {name} now": "立即发送来自 {name} 的消息",
+  "Into the turn that runs, or as the next one": "发送到正在运行的轮次，或作为下一轮",
+  "Remove the message from {name}": "移除来自 {name} 的消息",
+  "Remove from queue": "从队列中移除"
 }

@@ -431,5 +431,14 @@
   "{time} observed CPU time": "{time} beobachtete CPU-Zeit",
   "{value}h": "{value} Std.",
   "{value}m": "{value} Min.",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "{count} waiting from outside": "{count} warten von außen",
+  "Messages waiting from outside": "Von außen wartende Nachrichten",
+  "Paused": "Pausiert",
+  "From {name}": "Von {name}",
+  "Send now": "Jetzt senden",
+  "Send the message from {name} now": "Nachricht von {name} jetzt senden",
+  "Into the turn that runs, or as the next one": "In den laufenden Durchgang oder als nächsten",
+  "Remove the message from {name}": "Nachricht von {name} entfernen",
+  "Remove from queue": "Aus der Warteschlange entfernen"
 }

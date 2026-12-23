@@ -8,7 +8,7 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import type { ClientAccessView, ScopeOption } from "./client-access-ipc";
 import { since, until } from "./client-access-model";
-import type { ExternalMcpView, PendingView, SubscriptionView, ToolView } from "./external-mcp-ipc";
+import type { ExternalMcpView, LevelView, PendingView, SubscriptionView, ToolView } from "./external-mcp-ipc";
 
 export const READ = "orchestration:read";
 export const OPERATE = "orchestration:operate";
@@ -89,40 +89,11 @@ export function startingReach(list: Reach[], app: McpApp | null): Reach | null {
   return (app?.runs === "cloud" ? usable.find((reach) => !reach.local) : undefined) ?? usable[0] ?? null;
 }
 
-/** What the owner may let an app do. */
-export type AccessLevel = {
-  id: "read" | "operate";
-  title: string;
-  description: string;
-  /** What client access is asked to pair the app with. */
-  scopes: string[];
-};
-
-const LEVELS: AccessLevel[] = [
-  {
-    id: "read",
-    title: "Read only",
-    description: "Read projects and threads. Cannot start, message or change anything.",
-    scopes: [READ],
-  },
-  {
-    id: "operate",
-    title: "Operate tasks",
-    description:
-      "Also start, message, stop and file threads, and answer an agent's questions. Approving an action and the permission mode stay with you in Agent.",
-    scopes: [READ, OPERATE],
-  },
-];
-
-/** The levels this computer gives an outside app, least first. One whose scope the app refuses is not offered. */
-export function accessLevels(mcp: ExternalMcpView): AccessLevel[] {
-  return LEVELS.filter((level) => level.scopes.every((scope) => mcp.scopes.includes(scope)));
-}
-
-/** The level `scopes` amount to: the widest one they cover, or null when they cover none. */
-export function levelOf(scopes: readonly string[], levels: AccessLevel[]): AccessLevel | null {
-  const held = new Set([READ, ...scopes]);
-  return levels.findLast((level) => level.scopes.every((scope) => held.has(scope))) ?? null;
+/** What an app asked for, in the words of its permissions; empty when it named none this computer gives. The level is
+ * the owner's to choose: a scope says which tools an app wants, never how far its threads may go. */
+export function askedFor(pending: PendingView): string {
+  if (pending.asked.includes(OPERATE)) return "Read and act on threads";
+  return pending.asked.includes(READ) ? "Read threads" : "";
 }
 
 /** How an app is handed the endpoint's address. Every `link` is https. */
@@ -320,11 +291,6 @@ export function accessGoesTo(pending: PendingView): { host: string; note: string
   };
 }
 
-/** The level an app asked for, as a hint for the owner: their choice decides, never this. */
-export function askedLevel(pending: PendingView, levels: AccessLevel[]): AccessLevel | null {
-  return pending.asked.length === 0 ? null : levelOf(pending.asked, levels);
-}
-
 /** When a sign-in stops waiting. */
 export function pendingLine(pending: PendingView, now: number): string {
   return `Asked ${since(pending.created, now)} · stops waiting ${until(pending.expires, now)}`;
@@ -373,12 +339,14 @@ export function toolGroups(mcp: ExternalMcpView, options: ScopeOption[]): ToolGr
 export function toolNote(tool: ToolView): string {
   if (!tool.offered) return "Not offered: this computer keeps it from outside apps";
   if (tool.limited) return "Reads only: this computer keeps its action from outside apps";
+  if (tool.full) return "Full access only";
   return "";
 }
 
 /** How many tools an app paired at `level` is offered. */
-export function toolCount(mcp: ExternalMcpView, level: AccessLevel): number {
-  return mcp.tools.filter((tool) => tool.offered && level.scopes.includes(tool.scope)).length;
+export function toolCount(mcp: ExternalMcpView, level: LevelView): number {
+  return mcp.tools.filter((tool) => tool.offered && level.scopes.includes(tool.scope) && (level.full || !tool.full))
+    .length;
 }
 
 const DELIVERY_ERRORS: Record<string, string> = {
