@@ -259,6 +259,10 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   menu = await models();
   await expect(menu.getByText("Using ChatGPT plan")).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await openUsage();
+  await expect(usage.getByRole("progressbar", { name: /^Codex/ })).toHaveCount(2);
+  await expect(usage.getByText("ChatGPT shared usage")).toHaveCount(0);
+  await closeUsage();
   expect(
     readSession(home, "chat").filter((record) => (record.event as { type: string }).type === "handoff"),
   ).toHaveLength(2);

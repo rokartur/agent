@@ -298,6 +298,8 @@ export function ProvidersPage({
         client.setQueryData(["codex-chatgpt", name], updated);
         void client.invalidateQueries({ queryKey: ["providers"] });
         void client.invalidateQueries({ queryKey: ["session-limits"] });
+        // The other login's bars must not show again until the new ones come.
+        void client.resetQueries({ queryKey: ["usage-limits"] });
         await check("codex", name);
       }
     } catch (failure) {
