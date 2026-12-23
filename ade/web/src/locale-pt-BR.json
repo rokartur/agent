@@ -440,5 +440,8 @@
   "Send the message from {name} now": "Enviar agora a mensagem de {name}",
   "Into the turn that runs, or as the next one": "No turno em andamento ou como o próximo",
   "Remove the message from {name}": "Remover a mensagem de {name}",
-  "Remove from queue": "Remover da fila"
+  "Remove from queue": "Remover da fila",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "Instale o Tailscale de tailscale.com/download neste computador e nos outros, entre com a mesma conta em todos e depois atualize. Sem ele, nenhum outro computador pode ser acessado.",
+  "Unsupported system": "Sistema não compatível",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "O Agent funciona no macOS e no Linux em arm64 ou x86_64, portanto este computador não pode ser configurado."
 }

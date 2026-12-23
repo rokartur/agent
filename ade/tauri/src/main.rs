@@ -146,6 +146,10 @@ fn main() {
     #[cfg(target_os = "macos")]
     ade_core::terminal::prepare_pty();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if let Some(code) = environments::askpass_helper(&args) {
+        std::process::exit(code);
+    }
     #[cfg(target_os = "linux")]
     if matches!(args.as_slice(), [_, command, action, ..] if command == "browser" && action == "open") {
         std::process::exit(if term::open_browser(&args[3..]) { 0 } else { 1 });

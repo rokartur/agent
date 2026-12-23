@@ -180,6 +180,30 @@ In **Settings → Devices**, enable **Use devices** to open the panel. To share 
 
 For local app automation, Agent can use an existing `agent-device` executable on its search path. Opening a device returns the executable path and arguments for that device and thread. It does not install or start the program. The CLI runs with the agent’s shell permissions. Turning off the device tools does not revoke shell access or stop an independently launched program. SSH devices use the built-in tools.
 
+## Set up another computer over SSH
+
+Sessions on another computer run over [Tailscale](remote-sessions.md). Agent uses SSH to set that computer up, check it, and start or stop its listener. Without Tailscale here, **Settings → Environments** shows what to install.
+
+1. Under **Settings → Environments**, choose **Add environment → SSH**. Pick a host from `~/.ssh/config`, or enter `user@host`.
+2. Confirm the host key. Compare the fingerprint with the one on that computer.
+3. If the host asks for a password or a verification code, type it in the window. Agent passes it to `ssh` and does not store it. **Decline** ends the attempt.
+4. Choose **Set up…** and review what it does. Agent installs the CLI if it is missing, then starts the listener.
+
+The host must run macOS or Linux on arm64 or x86_64. **Check** says when it does not, before anything is downloaded.
+
+**Stop listener…** ends access to that computer and leaves its running sessions alone. **Forget** only removes it from this device's list. If you open Agent on the host itself, its listener and sessions stay as they are. When the host runs a newer Agent CLI than this computer can talk to, the row names the version to update to.
+
+A host with a second factor asks for it on every action. To sign in once, let SSH share the connection in `~/.ssh/config`:
+
+```
+Host box
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 1h
+```
+
+A forwarded port cannot ask for a password or a code. For such a host it works while a shared connection is open, for example after `ssh box` in a terminal. SSH on Windows has no shared connections, so use a key there.
+
 ## Pair another device
 
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.

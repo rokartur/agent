@@ -27,7 +27,7 @@ mod page;
 mod qr;
 mod queue;
 mod scope;
-mod secret;
+pub(crate) mod secret;
 mod server;
 pub(crate) mod uploads;
 

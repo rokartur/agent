@@ -440,5 +440,8 @@
   "Send the message from {name} now": "{name}의 메시지 지금 보내기",
   "Into the turn that runs, or as the next one": "실행 중인 턴에 또는 다음 턴으로 보내기",
   "Remove the message from {name}": "{name}의 메시지 제거",
-  "Remove from queue": "대기열에서 제거"
+  "Remove from queue": "대기열에서 제거",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "이 컴퓨터와 다른 컴퓨터에 tailscale.com/download에서 Tailscale을 설치하고 모두 같은 계정으로 로그인한 다음 새로 고치세요. Tailscale이 없으면 다른 컴퓨터에 연결할 수 없습니다.",
+  "Unsupported system": "지원되지 않는 시스템",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent는 arm64 또는 x86_64의 macOS와 Linux에서 실행되므로 이 컴퓨터는 설정할 수 없습니다."
 }

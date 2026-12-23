@@ -39,15 +39,13 @@ pub async fn environment_device_name() -> Option<String> {
     .flatten()
 }
 
+mod askpass;
 mod config;
 mod jobs;
 mod place;
 pub(crate) mod ssh;
 mod tailscale;
 mod wsl;
-
-#[cfg(unix)]
-mod askpass;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -62,6 +60,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State};
 
+#[cfg(windows)]
+pub use askpass::helper as askpass_helper;
 use config::{AUTO, Device, HostSettings, LOCAL};
 pub use config::{Facts, Route};
 pub use jobs::{JobEvent, JobSummary};
@@ -639,9 +639,7 @@ fn remote(job: &jobs::Job, home: &Path, via: &Via, script: &str, limit: Duration
     match via {
         Via::Local => Err("This computer needs no route.".into()),
         Via::Ssh(target) => {
-            // Without a window to answer, as on Windows, ssh fails rather than wait unseen.
-            let asks = cfg!(unix);
-            let ran = job.run(ssh::command(home, target, asks)?, Some(script), asks, limit)?;
+            let ran = job.run(ssh::command(home, target, true)?, Some(script), true, limit)?;
             // ssh exits 255 for its own failures: the script did not run.
             if ran.code == Some(255) {
                 return Err(ssh::failure(target, &ran.reason()));
@@ -664,12 +662,23 @@ fn check(job: &jobs::Job, home: &Path, root: &Path, id: &str, via: &Via) -> Resu
         ));
     }
     let fact = |name: &str| found.get(name).cloned().unwrap_or_default();
-    let facts = Facts { os: fact("os"), arch: fact("arch"), agent: fact("agent"), service: fact("service"), tailscale: fact("tailscale"), checked: store::now_ms() };
+    let facts = Facts {
+        os: fact("os"),
+        arch: fact("arch"),
+        agent: fact("agent"),
+        service: fact("service"),
+        tailscale: fact("tailscale"),
+        unsupported: found.contains_key("unsupported"),
+        checked: store::now_ms(),
+    };
     let _edit = DEVICE_EDIT.lock().unwrap();
     let mut device = Device::load(root)?;
     device.host(id).facts = Some(facts.clone());
     let bound = if id.contains(':') { device.bind(id, &facts.tailscale) } else { id.to_string() };
     device.save(root)?;
+    if facts.unsupported {
+        return Ok(format!("{} {}: agent has no release for this system, so it cannot be set up. Choose macOS or Linux on arm64 or x86_64.", facts.os, facts.arch));
+    }
     let agent = if facts.agent.is_empty() { "agent is not installed".to_string() } else { facts.agent.clone() };
     let listener = if facts.service.is_empty() { "no listener".to_string() } else { format!("listener: {}", facts.service.trim_end_matches('.')) };
     let name = if facts.tailscale.is_empty() {

@@ -440,5 +440,8 @@
   "Send the message from {name} now": "{name} からのメッセージを今すぐ送信",
   "Into the turn that runs, or as the next one": "実行中のターンに、または次のターンとして送信",
   "Remove the message from {name}": "{name} からのメッセージを削除",
-  "Remove from queue": "キューから削除"
+  "Remove from queue": "キューから削除",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "このコンピューターとほかのコンピューターに tailscale.com/download から Tailscale をインストールし、すべて同じアカウントでサインインしてから更新してください。Tailscale がないと、ほかのコンピューターには接続できません。",
+  "Unsupported system": "対応していないシステム",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent は arm64 または x86_64 の macOS と Linux で動作するため、このコンピューターは設定できません。"
 }

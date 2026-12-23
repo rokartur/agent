@@ -440,5 +440,8 @@
   "Send the message from {name} now": "Отправить сейчас сообщение от: {name}",
   "Into the turn that runs, or as the next one": "В текущий ход или как следующий",
   "Remove the message from {name}": "Удалить сообщение от: {name}",
-  "Remove from queue": "Удалить из очереди"
+  "Remove from queue": "Удалить из очереди",
+  "Install Tailscale from tailscale.com/download on this computer and on your others, sign in to the same account on each, then refresh. Without it no other computer can be reached.": "Установите Tailscale с tailscale.com/download на этот компьютер и на остальные, войдите везде в одну и ту же учётную запись, затем обновите список. Без него подключиться к другому компьютеру нельзя.",
+  "Unsupported system": "Неподдерживаемая система",
+  "Agent runs on macOS and Linux on arm64 or x86_64, so this computer cannot be set up.": "Agent работает на macOS и Linux с arm64 или x86_64, поэтому настроить этот компьютер нельзя."
 }

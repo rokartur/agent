@@ -196,6 +196,9 @@ pub struct Facts {
     /// The host's Tailscale machine name, empty when Tailscale is not running there.
     #[serde(default)]
     pub tailscale: String,
+    /// agent has no release for its system.
+    #[serde(default)]
+    pub unsupported: bool,
     /// Unix milliseconds.
     #[serde(default)]
     pub checked: u64,

@@ -99,6 +99,8 @@ export type Facts_Deserialize = {
   service?: string;
   /**  The host's Tailscale machine name, empty when Tailscale is not running there. */
   tailscale?: string;
+  /**  agent has no release for its system. */
+  unsupported?: boolean;
   /**  Unix milliseconds. */
   checked?: number;
 };
@@ -113,6 +115,8 @@ export type Facts_Serialize = {
   service: string;
   /**  The host's Tailscale machine name, empty when Tailscale is not running there. */
   tailscale: string;
+  /**  agent has no release for its system. */
+  unsupported: boolean;
   /**  Unix milliseconds. */
   checked: number;
 };
