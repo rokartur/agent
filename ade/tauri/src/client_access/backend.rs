@@ -9,7 +9,7 @@
 //! which the commands check themselves. And a private session (`agent --no-session`) is not there at all: `private`
 //! says so before a call is made, and the lists leave it out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use ade_core::agents;
 use ade_core::sidebar::{Kind, Status, View};
-use ade_core::store::{Section, Store};
+use ade_core::store::{Section, Store, read_json, write_json};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -77,11 +77,48 @@ const GUIDE_LIMIT: Duration = Duration::from_secs(600);
 pub struct App {
     app: AppHandle,
     name: std::sync::OnceLock<String>,
+    filed: Mutex<Answered>,
+}
+
+/// The answers of the last changes sent under a key. A device that lost an answer sends the change again: it is not
+/// made twice, and the device learns how to undo it. They are kept in a file, as the app may start again in between.
+struct Answered {
+    path: PathBuf,
+    kept: std::collections::VecDeque<(String, Value)>,
+}
+
+impl Answered {
+    const KEPT: usize = 256;
+
+    fn open(path: PathBuf) -> Answered {
+        // A file that does not read only costs the undo of a change whose answer was lost.
+        let kept = read_json(&path).unwrap_or_else(|error| {
+            eprintln!("ade: {error}");
+            None
+        });
+        Answered { path, kept: kept.unwrap_or_default() }
+    }
+
+    fn once(&mut self, key: Option<String>, change: impl FnOnce() -> Result<Value, Failure>) -> Result<Value, Failure> {
+        let Some(key) = key else { return change() };
+        if let Some((_, answer)) = self.kept.iter().find(|(known, _)| *known == key) {
+            return Ok(answer.clone());
+        }
+        let answer = change()?;
+        self.kept.truncate(Self::KEPT - 1);
+        self.kept.push_front((key, answer.clone()));
+        // The change is made either way.
+        if let Err(error) = write_json(&self.path, &json!(self.kept)) {
+            eprintln!("ade: {error}");
+        }
+        Ok(answer)
+    }
 }
 
 impl App {
     pub fn new(app: &AppHandle) -> App {
-        App { app: app.clone(), name: std::sync::OnceLock::new() }
+        let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
+        App { app: app.clone(), name: std::sync::OnceLock::new(), filed: Mutex::new(Answered::open(root.join("client-access-answers.json"))) }
     }
 }
 
@@ -265,6 +302,22 @@ struct File {
     ids: Vec<String>,
     section: Option<Section>,
     archived: bool,
+    /// Each row's `version` as the device last saw it, for a change it made offline.
+    seen: Option<HashMap<String, String>>,
+    /// The device's own name for this change, the same each time it is sent.
+    key: Option<String>,
+}
+
+/// A place in Pinned or Active. A list grouped by project, and a drop into another section, stay the window's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Move {
+    dragged: String,
+    target: String,
+    #[serde(default)]
+    after: bool,
+    /// The section the device shows the session in.
+    from: Section,
 }
 
 #[derive(Deserialize)]
@@ -459,6 +512,15 @@ fn asked_action(params: Value) -> Result<Action, Failure> {
     let asked: Action = read(params)?;
     if !matches!(asked.action, crate::ipc::SessionAction::Queue | crate::ipc::SessionAction::Steer) {
         return Err(Failure::Refused(AT_THE_COMPUTER.into()));
+    }
+    Ok(asked)
+}
+
+/// A new place for a session, in the two sections that keep one.
+fn asked_move(params: Value) -> Result<Move, Failure> {
+    let asked: Move = read(params)?;
+    if !matches!(asked.from, Section::Pinned | Section::Active) {
+        return Err(Failure::Params("Only Pinned and Active keep an order.".into()));
     }
     Ok(asked)
 }
@@ -722,12 +784,21 @@ impl Backend for App {
                 written(crate::thread::rename_session(self.store(), id, super::model::plain(&title, 200)))
             }
             "file_sessions" => {
-                let File { ids, section, archived } = read(params)?;
-                written(crate::sidebar::file_sessions(self.store(), ids, section, archived))
+                let File { ids, section, archived, seen, key } = read(params)?;
+                // Held through the change, so the same one sent again meanwhile waits for its answer.
+                let answer = self.filed.lock().unwrap().once(key, || {
+                    let filed = crate::sidebar::file_sessions(app, self.store(), self.sessions(), ids, section, archived, seen);
+                    serde_json::to_value(filed.map_err(Failure::Refused)?).map_err(|error| Failure::Refused(error.to_string()))
+                })?;
+                Ok(Reply::Json(answer))
             }
             "restore_sessions" => {
                 let Restore { filed } = read(params)?;
-                written(crate::sidebar::restore_sessions(self.store(), filed))
+                written(crate::sidebar::restore_sessions(app, self.store(), self.sessions(), filed))
+            }
+            "drop_session" => {
+                let Move { dragged, target, after, from } = asked_move(params)?;
+                written(crate::sidebar::drop_session(app, self.store(), self.sessions(), dragged, target, None, false, Some(after), Some(from)))
             }
             "set_unread" => {
                 let Unread { ids, unread } = read(params)?;
@@ -817,6 +888,34 @@ mod tests {
         store.save_session(SessionMeta { private: true, ..session("hidden-child", &project, "open", 20) }).unwrap();
         store.save_session(SessionMeta { command: words(&["agent", "serve", "--no-session"]), ..session("secret", &private_project, "", 10) }).unwrap();
         (store, project, private_project)
+    }
+
+    #[test]
+    fn a_change_sent_again_under_its_key_is_answered_and_not_made_again() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("answers.json");
+        let mut answered = Answered::open(path.clone());
+        let mut made = 0;
+        let mut change = |key: Option<&str>| {
+            answered.once(key.map(str::to_string), || {
+                made += 1;
+                Ok(json!(made))
+            })
+        };
+        assert_eq!([change(Some("one")), change(Some("one")), change(Some("two")), change(None), change(None)], [1, 1, 2, 3, 4].map(|n| Ok(json!(n))));
+        assert!(answered.once(Some("three".into()), || Err(Failure::Refused("no".into()))).is_err());
+        assert_eq!(answered.once(Some("three".into()), || Ok(json!("yes"))), Ok(json!("yes")), "a refused change may be tried again");
+        for n in 0..Answered::KEPT {
+            answered.once(Some(format!("more {n}")), || Ok(json!(n))).unwrap();
+        }
+        assert_eq!(answered.kept.len(), Answered::KEPT);
+        // The app started again: the change is still known. A file that does not read starts empty.
+        let mut again = Answered::open(path.clone());
+        assert_eq!(again.once(Some("more 255".into()), || Ok(json!("made twice"))), Ok(json!(255)));
+        assert_eq!(again.kept.len(), Answered::KEPT);
+        std::fs::write(&path, "{ not json").unwrap();
+        let mut unread = Answered::open(path);
+        assert_eq!(unread.once(Some("more 255".into()), || Ok(json!("new"))), Ok(json!("new")));
     }
 
     #[test]

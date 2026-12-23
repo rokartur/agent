@@ -61,7 +61,13 @@ import { setBotPrefs, useBotPrefs } from "./bots-prefs";
 import { projectBots, type BotPlace } from "./bots-model";
 import { GiveSession } from "./bots-session";
 import { useDevicePreferences } from "./settings-store";
-import { registerThreadJump, registerSidebarCommand, registerThreadOrder } from "./sidebar-commands";
+import {
+  offerThreadUndo,
+  registerSidebarCommand,
+  registerThreadJump,
+  registerThreadOrder,
+  releaseThreadUndo,
+} from "./sidebar-commands";
 import {
   ConfirmDialog,
   CustomSnoozeDialog,
@@ -456,6 +462,15 @@ export function Sidebar(props: Props) {
     ]);
   }, [client]);
   const dismissUndo = useCallback((key: number) => setUndo((entry) => (entry?.key === key ? null : entry)), []);
+  useEffect(() => {
+    offerThreadUndo(!!undo?.undo);
+    return () => offerThreadUndo(false);
+  }, [undo]);
+  // A closed sidebar hides the notice, so a text field keeps its own undo.
+  const covered = !props.panel.shown;
+  useEffect(() => {
+    if (covered) releaseThreadUndo();
+  }, [undo, covered]);
 
   // The views follow the core list, which changes under every turn and every new thread. The thread the window leaves
   // saves its draft as its composer closes: its row shows that prompt once it is on disk (BAR-20).
@@ -727,17 +742,28 @@ export function Sidebar(props: Props) {
   }
 
   /** Files sessions and merges `patch` into their sidebar state; without the sidebar's commands only the section moves. */
-  const change = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section } = {}) => {
+  const fileViews = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section }) => {
     try {
-      const previous = await updateViews(ids, patch, spec);
-      await verifySelection(ids, previous, () => restoreViews(previous));
-      return () => restoreViews(previous);
+      const views = await updateViews(ids, patch, spec);
+      await verifySelection(ids, views, () => restoreViews(views));
+      return { views, filed: [] };
     } catch (error) {
       if (!isMissingCommand(error) || spec.section === undefined) throw error;
       const filed = await fileSessions(ids, spec.section, false);
       await verifySelection(ids, filed, () => restoreSessions(filed));
-      return () => restoreSessions(filed);
+      return { views: [], filed };
     }
+  };
+  /** Undoes several filings in one call, which puts all of them back or none. */
+  const takeBack = async (saved: Awaited<ReturnType<typeof fileViews>>[]) => {
+    const views = saved.flatMap((each) => each.views);
+    const filed = saved.flatMap((each) => each.filed);
+    if (views.length) await restoreViews(views);
+    if (filed.length) await restoreSessions(filed);
+  };
+  const change = async (ids: string[], patch: Record<string, unknown>, spec: { section?: Section } = {}) => {
+    const saved = await fileViews(ids, patch, spec);
+    return () => takeBack([saved]);
   };
   const confirmFirst = (request: Confirmation | null, task: () => unknown) => {
     if (request) setConfirming({ request, run: task });
@@ -761,18 +787,18 @@ export function Sidebar(props: Props) {
       const patch = { settledAt: iso(), snoozedUntil: null, snoozedAt: null, wokeAt: null };
       const busy = ids.filter((id) => isRunning(rowById.get(id)?.status ?? "idle"));
       const idle = ids.filter((id) => !busy.includes(id));
-      const reverts: (() => Promise<unknown>)[] = [];
-      if (idle.length) reverts.push(await change(idle, patch, { section: "settled" }));
+      const saved: Awaited<ReturnType<typeof fileViews>>[] = [];
+      if (idle.length) saved.push(await fileViews(idle, patch, { section: "settled" }));
       // A running thread settled by hand stays settled when its turn ends.
       try {
-        if (busy.length) reverts.push(await change(busy, { ...patch, settledRunning: true }, { section: "settled" }));
+        if (busy.length) saved.push(await fileViews(busy, { ...patch, settledRunning: true }, { section: "settled" }));
       } catch (error) {
-        await Promise.all(reverts.map((revert) => revert()));
+        await takeBack(saved);
         throw error;
       }
       setPicked([]);
       props.onSettled?.(ids.filter((id) => rowById.get(id)?.section !== "settled"));
-      offer("Settled", ids.length, () => Promise.all(reverts.map((revert) => revert())));
+      offer("Settled", ids.length, () => takeBack(saved));
     });
   const unsettle = (ids: string[]) =>
     run(() => change(ids, { settledAt: null, settledRunning: null }, { section: "active" }));
@@ -1385,13 +1411,15 @@ export function Sidebar(props: Props) {
       openRow(id);
     });
   };
+  // A session another device moved out of its section meanwhile stays there.
+  const filedIn = (id: string) => rowById.get(id)?.section ?? null;
   const dropRow = (dragged: string, target: string) => {
     const intent = dropIntent(items, dragged, target);
     if (!intent) return;
     switch (intent.kind) {
       case "reorder":
         return void run(async () => {
-          await dropSession(dragged, intent.target, byProject ? null : intent.section, byProject);
+          await dropSession(dragged, intent.target, byProject ? null : intent.section, byProject, filedIn(dragged));
           // Out among the loose rows, by hand: a fork's group does not take it back.
           if (intent.ungroup) await updateViews([dragged], { group: null, groupRemoved: true });
         });
@@ -1423,7 +1451,7 @@ export function Sidebar(props: Props) {
         // The group moves within its section: each member keeps its own, pinned or not (BAR-60).
         return void run(async () => {
           for (const [id, below] of groupMoves(intent.members, intent.target))
-            await dropSession(id, below, null, false);
+            await dropSession(id, below, null, false, filedIn(id));
         });
     }
   };
@@ -1691,7 +1719,9 @@ export function Sidebar(props: Props) {
       registerSidebarCommand("thread.undo", () => {
         const entry = latest.current.undo;
         if (!entry?.undo) return false;
-        void entry.undo().then(() => setUndo((now) => (now?.key === entry.key ? null : now)));
+        // Gone first, so another press does not undo it twice.
+        setUndo((now) => (now?.key === entry.key ? null : now));
+        void entry.undo().catch((error: unknown) => setMessage(`Undo failed: ${String(error)}`));
         return true;
       }),
       registerSidebarCommand("thread.settle", () => {
@@ -2043,7 +2073,7 @@ export function Sidebar(props: Props) {
             onClick={() => openPage(NAVIGATION[entry].page)}
           />
         ))}
-        <UndoNotice entry={undo} onDone={dismissUndo} />
+        <UndoNotice entry={undo} onDone={dismissUndo} shortcut={props.shortcutLabel?.("thread.undo")} />
         <div className="session-actions">
           <KeepAwakeToggle running={working} />
           <HostWarnings local={pressure} rows={rows} stop={(row, turn) => actions.forceStop?.(row, turn)} />

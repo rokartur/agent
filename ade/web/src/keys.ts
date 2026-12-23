@@ -130,7 +130,13 @@ export const COMMANDS = [
   { id: "ade::SettleThread", title: "Settle or reopen thread", key: "secondary-shift-s", context: "!Terminal" },
   { id: "ade::RegenerateTitle", title: "Regenerate title", key: null },
   { id: "ade::ToggleThreadRead", title: "Mark thread read or unread", key: null },
-  { id: "ade::UndoThreadChange", title: "Undo thread action", key: null },
+  // Taken only while the sidebar offers an undo (`undoTakes` in sidebar-commands.ts).
+  {
+    id: "ade::UndoThreadChange",
+    title: "Undo thread action",
+    key: "secondary-z",
+    when: "!terminalFocus && !editableFocus",
+  },
   {
     id: "ade::FindInThread",
     title: "Find in thread",

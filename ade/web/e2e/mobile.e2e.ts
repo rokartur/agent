@@ -656,7 +656,7 @@ test("BAR-52 read-only pairing keeps copying and opening sessions but disables c
   const actions = page.getByRole("button", { name: "Actions for Release notes" });
   await actions.click();
   const menu = page.getByRole("dialog");
-  for (const name of [/^Rename$/, /^Mark as (un)?read$/, /^Archive$/, /^Terminal$/])
+  for (const name of [/^Rename$/, /^Mark as (un)?read$/, /^Pin$/, /^Settle$/, /^Archive$/, /^Terminal$/])
     await expect(menu.getByRole("button", { name })).toBeDisabled();
   await menu.getByRole("button", { name: "Copy session reference" }).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("ade://session/session-alpha");

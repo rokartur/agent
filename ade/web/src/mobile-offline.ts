@@ -1,6 +1,7 @@
 // Work made on the phone while the computer cannot be reached (MOB-02) and what it last showed (MOB-04). Everything is
 // keyed by the computer's id, so a queue waits for the computer it was written for: a pairing with another computer
 // on the same address leaves it alone.
+import type { Section } from "./ipc";
 import type { MobileStore } from "./mobile-store";
 
 /** A message sent without a connection, waiting to go out in order. */
@@ -29,6 +30,25 @@ export type LocalDraft = {
   at: number;
   /** Why the computer refused it: its draft changed meanwhile. Both stay until the user picks one. */
   conflict?: string;
+};
+
+/** A session filed without a connection, waiting to be told to the computer. One a session: the last one counts. */
+export type Filing = {
+  host: string;
+  session: string;
+  /** Where it goes; null keeps the section it has. */
+  section: Section | null;
+  archived: boolean;
+  /** Where the computer had it, so that filing it back there cancels the change. */
+  from: { section: Section; archived: boolean };
+  /** The row's `version` then: the computer leaves a session alone that changed since. */
+  seen: string;
+  at: number;
+  /**
+   * The change as it was first sent, once it was: its answer may be lost and the computer have done it. Sent again
+   * under the same key, it is not done twice and says how to undo it.
+   */
+  sent?: { key: string; section: Section | null; archived: boolean };
 };
 
 export const OFFLINE_PREFIX = "offline/";
@@ -79,6 +99,7 @@ export function createOffline(store: MobileStore, now: () => number = Date.now) 
   const queueKey = (host: string, at: number) =>
     `queue/${host}/${String(at).padStart(15, "0")}-${String(counter++).padStart(6, "0")}`;
   const draftKey = (host: string, session: string) => `draft/${host}/${session}`;
+  const filingKey = (host: string, session: string) => `filing/${host}/${session}`;
   const cacheKey = (host: string, method: string, args: unknown) => `cache/${host}/${method}/${argsKey(args)}`;
   const recordsKey = (host: string, session: string) => `records/${host}/${session}`;
   const uploadedKey = (host: string, path: string) => `uploaded/${host}/${path}`;
@@ -202,6 +223,24 @@ export function createOffline(store: MobileStore, now: () => number = Date.now) 
       return drafts.filter((draft): draft is LocalDraft => !!draft);
     },
 
+    async filing(host: string, session: string) {
+      return (await store.get<Filing>(filingKey(host, session)))?.value;
+    },
+    async keepFiling(filing: Filing) {
+      await store.set(filingKey(filing.host, filing.session), filing, filing.at);
+      changed();
+    },
+    async dropFiling(host: string, session: string) {
+      await store.delete(filingKey(host, session));
+      changed();
+    },
+    /** The filings that wait for `host`, the oldest first. */
+    async filings(host: string) {
+      const keys = await store.keys(`filing/${host}/`);
+      const filings = await Promise.all(keys.map(async (key) => (await store.get<Filing>(key))?.value));
+      return filings.filter((filing): filing is Filing => !!filing).sort((a, b) => a.at - b.at);
+    },
+
     /** The answer a read gave last time, with when it came. */
     async cached<T>(host: string, method: string, args: unknown) {
       const stored = await store.get<T>(
@@ -222,6 +261,13 @@ export function createOffline(store: MobileStore, now: () => number = Date.now) 
       const dated = await Promise.all(keys.map(async (key) => ({ key, at: (await store.get(key))?.at ?? 0 })));
       dated.sort((a, b) => a.at - b.at);
       for (const { key } of dated.slice(0, dated.length - RECORDS_KEPT)) await store.delete(key);
+    },
+    /** Changes every saved answer to `method`, whatever arguments it was asked with; it stays as old as it was. */
+    async reviseKept<T>(host: string, method: string, change: (value: T) => T) {
+      for (const key of await store.keys(`cache/${host}/${method}/`)) {
+        const kept = await store.get<T>(key);
+        if (kept) await store.set(key, change(kept.value), kept.at);
+      }
     },
     /** Forgets the saved reads (and with `everything` the queue, drafts and kept files too). */
     async clearCache(everything = false) {

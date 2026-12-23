@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CrashLog } from "./mobile-crash";
 import type { MobileIpc } from "./mobile-ipc";
-import type { LocalDraft, Offline, Queued } from "./mobile-offline";
+import type { Filing, LocalDraft, Offline, Queued } from "./mobile-offline";
 import type { Me, Transport } from "./mobile-transport";
 
 export type Certificate = "trusted" | "untrusted" | "unknown";
@@ -122,6 +122,11 @@ export function useOutbox(host: string | undefined, session?: string): Queued[] 
     [],
     `${host}\0${session ?? ""}`,
   );
+}
+
+/** What was filed on this device and waits for computer `host`. */
+export function useFilings(host: string | undefined): Filing[] {
+  return useOfflineValue(async (offline) => (host ? offline.filings(host) : []), [], `${host}`);
 }
 
 export function useLocalDraft(host: string | undefined, session: string): LocalDraft | undefined {

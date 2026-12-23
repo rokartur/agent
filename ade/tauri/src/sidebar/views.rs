@@ -71,6 +71,9 @@ pub struct Previous {
     pub order: Option<i64>,
     /// The `sidebar` extension as it was; null when the record had none.
     pub sidebar: Value,
+    /// How the session was filed right after the change, as `ade_core::sidebar::filed_as` says it.
+    #[serde(default)]
+    pub after: String,
 }
 
 /// When `new_id` made the session: its id starts with the milliseconds in hex.
@@ -175,7 +178,15 @@ pub fn set_pref(store: &mut Store, key: &str, value: Value) -> Result<(), String
 }
 
 fn previous(meta: &SessionMeta) -> Previous {
-    Previous { id: meta.id.clone(), section: meta.section, archived: meta.archived, unread: meta.unread, order: meta.order, sidebar: meta.extra.get(KEY).cloned().unwrap_or(Value::Null) }
+    Previous {
+        id: meta.id.clone(),
+        section: meta.section,
+        archived: meta.archived,
+        unread: meta.unread,
+        order: meta.order,
+        sidebar: meta.extra.get(KEY).cloned().unwrap_or(Value::Null),
+        after: String::new(),
+    }
 }
 
 /// Merges `patch` into the session's `sidebar` extension: a null removes its key.
@@ -230,6 +241,9 @@ pub fn update(store: &mut Store, ids: &[String], patch: &Map<String, Value>, sec
             }
         }
     }
+    for was in &mut before {
+        was.after = store.session(&was.id).map(|meta| ade_core::sidebar::filed_as(&meta)).unwrap_or_default();
+    }
     Ok(before)
 }
 
@@ -262,7 +276,9 @@ pub fn join_group(store: &mut Store, id: &str, name: &str) -> Result<(), String>
     update(store, &[id.to_string()], &patch, None, None, None).map(drop)
 }
 
+/// Puts every session back as it was, unless one of them was filed again after the change this undoes.
 pub fn restore(store: &mut Store, previous: &[Previous]) -> Result<(), String> {
+    ade_core::sidebar::require_undoable(store, previous.iter().map(|was| (was.id.as_str(), was.after.as_str())))?;
     ade_core::sidebar::require_idle_children(store, &previous.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
     for was in previous {
         let Some(mut meta) = store.session(&was.id) else { continue };
@@ -517,6 +533,7 @@ pub fn sidebar_views_set_pref(store: State<Mutex<Store>>, key: String, value: Va
 /// state; returns how they were. Settling or archiving stops their pull request watches, as `file_sessions` does.
 #[tauri::command]
 pub fn sidebar_views_update(
+    app: AppHandle,
     store: State<Mutex<Store>>,
     ids: Vec<String>,
     patch: Map<String, Value>,
@@ -534,12 +551,15 @@ pub fn sidebar_views_update(
             crate::forge::stop_watches(&root, &was.id);
         }
     }
+    super::listed(&app);
     Ok(before)
 }
 
 #[tauri::command]
-pub fn sidebar_views_restore(store: State<Mutex<Store>>, previous: Vec<Previous>) -> Result<(), String> {
-    restore(&mut store.lock().unwrap(), &previous)
+pub fn sidebar_views_restore(app: AppHandle, store: State<Mutex<Store>>, previous: Vec<Previous>) -> Result<(), String> {
+    restore(&mut store.lock().unwrap(), &previous)?;
+    super::listed(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -711,6 +731,21 @@ mod tests {
         }
         assert_eq!(reopened.session("a").unwrap().order, Some(-5));
         assert_eq!(reopened.session("a").unwrap().extra["newer"], json!({"kept": true}));
+    }
+
+    #[test]
+    fn an_undo_after_another_device_filed_the_session_does_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let mut store = Store::open(home.path()).unwrap();
+        session(&mut store, "a", "/tmp");
+        session(&mut store, "b", "/tmp");
+        let ids = ["a".to_string(), "b".to_string()];
+        let settled = json!({"settledAt": "2026-12-22T10:00:00Z"});
+        let before = update(&mut store, &ids, &patch(settled.clone()), Some(Section::Settled), None, None).unwrap();
+        ade_core::sidebar::file(&mut store, &ids[1..], Some(Section::Pinned), false).unwrap();
+        assert!(restore(&mut store, &before).unwrap_err().contains("changed since"));
+        assert_eq!((store.session("a").unwrap().section, &store.session("a").unwrap().extra[KEY]), (Section::Settled, &settled), "all or nothing");
+        assert_eq!(store.session("b").unwrap().section, Section::Pinned);
     }
 
     #[test]

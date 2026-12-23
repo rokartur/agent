@@ -75,6 +75,8 @@ pub enum Names {
     Ids,
     /// `filed`, a list of entries with an `id`.
     Filed,
+    /// `dragged` and `target`.
+    Moved,
     /// `scope`: `{"session": id}`, or `{"project": path}` with a project a client may see.
     Scope,
 }
@@ -126,6 +128,7 @@ pub const METHODS: &[Method] = &[
     method("rename_session", Scope::Operate, Names::Id),
     method("file_sessions", Scope::Operate, Names::Ids),
     method("restore_sessions", Scope::Operate, Names::Filed),
+    method("drop_session", Scope::Operate, Names::Moved),
     method("set_unread", Scope::Operate, Names::Ids),
     method("link_session", Scope::Operate, Names::Id),
     method("unlink_session", Scope::Operate, Names::Id),
@@ -906,6 +909,9 @@ fn named(context: &Context, names: Names, params: &Value) -> Result<(), Response
         Names::Id => context.shared(params.get("id").and_then(Value::as_str).ok_or_else(|| invalid("`id` names the session"))?),
         Names::Ids => listed("ids")?.iter().try_for_each(|id| context.shared(id.as_str().ok_or_else(|| invalid("`ids` lists the sessions"))?)),
         Names::Filed => listed("filed")?.iter().try_for_each(|entry| context.shared(entry.get("id").and_then(Value::as_str).ok_or_else(|| invalid("each of `filed` has the `id` of its session"))?)),
+        Names::Moved => {
+            ["dragged", "target"].into_iter().try_for_each(|key| context.shared(params.get(key).and_then(Value::as_str).ok_or_else(|| invalid("`dragged` and `target` name the sessions"))?))
+        }
         Names::Scope => {
             let scope = params.get("scope").and_then(Value::as_object).filter(|scope| scope.len() == 1).ok_or_else(|| invalid("`scope` is a session or a project"))?;
             if let Some(session) = scope.get("session").and_then(Value::as_str) {

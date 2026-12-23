@@ -3143,6 +3143,7 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
         match effect {
             Effect::Running(running) => {
                 meta.working = *running;
+                meta.worked = store::now_ms();
                 store.set_running(id, *running);
             }
             Effect::Failed(failed) => meta.failed = *failed,

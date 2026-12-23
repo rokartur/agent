@@ -3,7 +3,7 @@
 // one. It answers each command from one explicit table: a call the computer offers under a scope, a call this device
 // answers itself, or a refusal made here, without a request. Whatever the table leaves out, desktop-only work such as
 // files, windows, settings and updates, is refused (plans/ade-t3-evidence/mobile.md, "Nigdy przez sieć").
-import type { Update } from "./ipc";
+import type { Filed, Listing, Row, Section, Update } from "./ipc";
 import {
   DIAGNOSTICS,
   FILES,
@@ -18,7 +18,15 @@ import {
   PRIVATE_ATTACHMENTS,
   type Transport,
 } from "./mobile-transport";
-import { argsKey, isOfflinePath, offlineName, randomId, type LocalDraft, type Offline } from "./mobile-offline";
+import {
+  argsKey,
+  isOfflinePath,
+  offlineName,
+  randomId,
+  type Filing,
+  type LocalDraft,
+  type Offline,
+} from "./mobile-offline";
 
 type Args = Record<string, unknown>;
 type Options = { headers?: HeadersInit };
@@ -74,6 +82,7 @@ export const REMOTE: Record<string, Remote> = {
   rename_session: { scope: OPERATE },
   file_sessions: { scope: OPERATE },
   restore_sessions: { scope: OPERATE },
+  drop_session: { scope: OPERATE },
   set_unread: { scope: OPERATE },
   link_session: { scope: OPERATE },
   unlink_session: { scope: OPERATE },
@@ -206,6 +215,12 @@ export function createMobileIpc(options: MobileIpcOptions) {
   const privacyWatchers = new Set<() => void>();
   /** Sessions this device knows are not private: only theirs may wait here, in the queue, a draft or a file. */
   const publicSessions = new Set<string>();
+  /** Each listed session's row as the computer last gave it: what an offline filing is made against. */
+  const rows = new Map<string, Row>();
+  /** What the computer answered for a filing that waited here, for an undo pressed after it went. */
+  const landed = new Map<string, Filed[]>();
+  /** How many filings the computer made for this device: a list asked for before the last one may not have it yet. */
+  let filingsMade = 0;
   /** The computer's session list as last asked for privacy, and when; a new connection asks again. */
   let privacyCheck: Promise<void> | null = null;
   let privacyCheckedAt = 0;
@@ -262,6 +277,13 @@ export function createMobileIpc(options: MobileIpcOptions) {
   /** Whether this device may keep data of session `id`: only of one it knows is not private. */
   const mayKeep = (id: string) => publicSessions.has(id) && !privateSessions.has(id);
 
+  /** Learns from a list this device kept: only sessions that are not private were ever written to it. */
+  function learnKept(method: string, value: unknown) {
+    if (method === "sessions") learnSessions(value);
+    if (method === "sidebar")
+      for (const group of (value as Listing).groups) for (const row of group.rows) publicSessions.add(row.id);
+  }
+
   /** Learns from the computer's session list which sessions are private and which are not. */
   function learnSessions(value: unknown) {
     if (!Array.isArray(value)) return;
@@ -298,6 +320,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
     publicSessions.delete(id);
     await store.delete(`records/${hostId}/${id}`);
     for (const item of await offline.queued(hostId)) if (item.session === id) await offline.remove(item.key);
+    if (await offline.filing(hostId, id)) await offline.dropFiling(hostId, id);
     const draft = await offline.draft(hostId, id);
     if (draft) {
       await offline.dropDraft(hostId, id);
@@ -352,13 +375,15 @@ export function createMobileIpc(options: MobileIpcOptions) {
     }
   }
 
-  function privateError(what: "queue" | "attachment" | "unknown") {
+  function privateError(what: "queue" | "attachment" | "filing" | "unknown") {
     return new TransportError("private", PRIVATE_MESSAGES[what]);
   }
 
   /** Keeps a read for offline use once it holds no private session's data; a list waits for fresh privacy. */
   async function keepRead(method: string, args: Args, value: unknown) {
+    const asked = filingsMade;
     if (LISTS.includes(method) && method !== "sessions") await checkPrivacy();
+    if (method === "sidebar" && asked !== filingsMade) return;
     const kept = scrub(method, args, value);
     if (kept !== undefined) keep(method, args, kept);
   }
@@ -408,14 +433,16 @@ export function createMobileIpc(options: MobileIpcOptions) {
         const cached = await offline.cached(host(), method, args);
         if (cached) {
           markStale(key, cached.at);
-          if (method === "sessions") learnSessions(cached.value);
+          learnKept(method, cached.value);
           return cached.value;
         }
         if (transport.connection.state === "offline") throw offlineError();
       }
     }
+    const asked = filingsMade;
     try {
       const value = await transport.call(method, args);
+      if (method === "sidebar" && asked !== filingsMade) return read(method, args, remote);
       if (method === "sessions") {
         learnSessions(value);
         privacyCheckedAt = Date.now();
@@ -431,7 +458,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
       const cached = await offline.cached(host(), method, args);
       if (!cached) throw error;
       markStale(key, cached.at);
-      if (method === "sessions") learnSessions(cached.value);
+      learnKept(method, cached.value);
       return cached.value;
     }
   }
@@ -618,6 +645,136 @@ export function createMobileIpc(options: MobileIpcOptions) {
     }
   }
 
+  /**
+   * Takes in what the computer just filed for this device, before the list is read again: the next change is made
+   * against that, also when the connection goes now and the kept lists are all there is to read.
+   */
+  async function learnFiled(made: (Pick<Filing, "session" | "section" | "archived"> & { version?: string })[]) {
+    filingsMade += 1;
+    // An older computer does not say the version.
+    const known = made.filter((each) => each.version);
+    if (!known.length) return;
+    for (const { session, section, archived, version } of known) {
+      const row = rows.get(session);
+      if (row) rows.set(session, { ...row, section: section ?? row.section, archived, version: version! });
+    }
+    await offline
+      .reviseKept<Listing>(host(), "sidebar", (listing) => filedListing(listing, known))
+      .catch((error: unknown) => console.warn("The kept lists were not changed", error));
+    for (const key of lastKept.keys()) if (key.startsWith("sidebar:")) lastKept.delete(key);
+  }
+
+  async function fileOnComputer(args: {
+    ids: string[];
+    section: Section | null;
+    archived: boolean;
+    key: string;
+    seen?: Record<string, string>;
+  }) {
+    const filed = await transport.call<Filed[]>("file_sessions", args);
+    // Side conversations that went along keep their own section.
+    const section = (was: Filed) => (args.ids.includes(was.id) ? args.section : null);
+    await learnFiled(
+      filed.map((was) => ({ session: was.id, section: section(was), archived: args.archived, version: was.version })),
+    );
+    return filed;
+  }
+
+  async function restoreOnComputer(filed: Filed[]) {
+    const now = await transport.call<Record<string, string> | null>("restore_sessions", { filed });
+    await learnFiled(
+      filed.map(({ id, section, archived }) => ({ session: id, section, archived, version: now?.[id] })),
+    );
+  }
+
+  /** Keeps a filing until the computer answers, and says how the session showed before, for Undo. */
+  async function keepFiling(id: string, section: Section | null, archived: boolean, key?: string) {
+    const row = rows.get(id);
+    const old = await offline.filing(host(), id);
+    // A list kept before the computer said versions tells nothing to compare with.
+    const seen = old?.seen ?? row?.version;
+    const from = old?.from ?? (row && { section: row.section, archived: row.archived });
+    if (!from || !seen) throw offlineError();
+    if (!mayKeep(id)) throw privateError(isPrivate(id) ? "filing" : "unknown");
+    const before = { section: old?.section ?? from.section, archived: old?.archived ?? from.archived };
+    const target = section ?? before.section;
+    const next = { section: target === from.section ? null : target, archived };
+    const sent = old?.sent ?? (key ? { key, ...next } : undefined);
+    // Back where the computer has it, and never sent: nothing is left to say.
+    if (!sent && !next.section && archived === from.archived) await offline.dropFiling(host(), id);
+    else await offline.keepFiling({ host: host(), session: id, ...next, from, seen, at: Date.now(), sent });
+    return { id, ...before, times: null, after: QUEUED, version: seen };
+  }
+
+  /** Files sessions on the computer, or here until it can be reached: the last change of a session waits. */
+  async function fileSessions(args: Args) {
+    const { ids, section, archived } = args as { ids: string[]; section: Section | null; archived: boolean };
+    let key: string | undefined;
+    if (online()) {
+      // What still waits here was made before this.
+      await flush();
+      const waiting = await Promise.all(ids.map((id) => offline.filing(host(), id)));
+      if (online() && !waiting.some(Boolean)) {
+        key = randomId();
+        try {
+          const filed = await fileOnComputer({ ids, section, archived, key });
+          for (const id of ids) landed.delete(id);
+          return filed;
+        } catch (error) {
+          if (!isNetworkError(error)) throw error;
+        }
+      }
+    }
+    const filed: Filed[] = [];
+    for (const id of ids) {
+      landed.delete(id);
+      filed.push(await keepFiling(id, section, archived, key));
+    }
+    return filed;
+  }
+
+  /** Undoes a filing: on this device while it still waits here, otherwise on the computer. */
+  async function restoreSessions(args: Args) {
+    const sent: Filed[] = [];
+    for (const was of args.filed as Filed[]) {
+      if (was.after !== QUEUED) {
+        sent.push(was);
+        continue;
+      }
+      // On its way right now: its answer says how to undo it.
+      if (online()) await flush();
+      if (await offline.filing(host(), was.id)) {
+        await keepFiling(was.id, was.section, was.archived);
+        continue;
+      }
+      const answer = landed.get(was.id);
+      if (!answer) throw new TransportError("refused", "The session changed since. Nothing was undone.");
+      sent.push(...answer);
+    }
+    if (!sent.length) return null;
+    if (!online() && transport.connection.state === "offline") throw offlineError();
+    await restoreOnComputer(sent);
+    return null;
+  }
+
+  /** The list with what waits here already done: the user's change shows at once, marked by the page as pending. */
+  async function withFilings(listing: Listing, archive: boolean) {
+    for (const row of listing.groups.flatMap((group) => group.rows)) rows.set(row.id, row);
+    // An undone change that may have reached the computer shows as undone, whatever the computer has now.
+    const waiting = (await offline.filings(host())).map((each) => ({
+      ...each,
+      section: each.section ?? each.from.section,
+    }));
+    const filed = filedListing(listing, waiting);
+    if (archive) return filed;
+    // Archived by this device since the list was kept: an undo shows it again.
+    const gone = (row: Row) => row.archived && !waiting.some((each) => each.session === row.id);
+    return {
+      ...filed,
+      groups: filed.groups.map((group) => ({ ...group, rows: group.rows.filter((row) => !gone(row)) })),
+    };
+  }
+
   async function saveAttachment(args: unknown, options?: Options) {
     needScope(OPERATE);
     const headers = new Headers(options?.headers);
@@ -706,6 +863,22 @@ export function createMobileIpc(options: MobileIpcOptions) {
         return saveDraft(args);
       case "session_records":
         return records(args);
+      case "sidebar":
+        return withFilings(
+          (await read(command, args, rule)) as Listing,
+          (args.view as { show_archived?: boolean } | undefined)?.show_archived === true,
+        );
+      case "file_sessions":
+        return fileSessions(args);
+      case "restore_sessions":
+        return restoreSessions(args);
+      case "drop_session": {
+        if (!online() && transport.connection.state === "offline") throw offlineError();
+        const now = await transport.call<Record<string, string> | null>(command, args);
+        const session = String(args.dragged);
+        await learnFiled([{ session, section: null, archived: false, version: now?.[session] }]);
+        return null;
+      }
       case "start_session": {
         const id = await transport.call<string>(command, args);
         // The command says whether its server keeps the session; a new one may wait here only if it does.
@@ -807,12 +980,68 @@ export function createMobileIpc(options: MobileIpcOptions) {
   });
   let flushing: Promise<void> | null = null;
   let again = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
-  /** Sends what waits for this computer: messages in order, a busy session's later; then drafts. */
+  /** A call was lost while the stream still stands, so no new connection will send the queue: try again soon. */
+  function retryFlush() {
+    clearTimeout(retry);
+    retry = setTimeout(() => void flush(), FLUSH_RETRY_MS);
+  }
+
+  /**
+   * Tells the computer what was filed here offline. It leaves out a session that changed since it was seen: the newer
+   * change stays, and the waiting one is dropped, as in T3 Code. False once the connection is gone.
+   */
+  async function flushFilings(hostId: string) {
+    for (const { session } of await offline.filings(hostId)) {
+      if (!online()) return false;
+      // Read again: an undo or another tab may have changed or dropped it.
+      const filing = await offline.filing(hostId, session);
+      if (!filing) continue;
+      if (isPrivate(session)) {
+        await offline.dropFiling(hostId, session);
+        continue;
+      }
+      const { section, archived, seen, from } = filing;
+      const sent = filing.sent ?? { key: randomId(), section, archived };
+      if (!filing.sent) await offline.keepFiling({ ...filing, sent });
+      try {
+        let answer = await fileOnComputer({ ids: [session], ...sent, seen: { [session]: seen } });
+        // Changed here after it was sent: undone, or filed elsewhere. The undo is refused after a newer change.
+        if (answer.length && (section !== sent.section || archived !== sent.archived)) {
+          await restoreOnComputer(answer);
+          answer = [];
+          if (section || archived !== from.archived) {
+            // Should the connection go now, this is the only change left to make.
+            const next = { key: randomId(), section, archived };
+            if ((await offline.filing(hostId, session))?.at === filing.at)
+              await offline.keepFiling({ ...filing, sent: next });
+            answer = await fileOnComputer({ ids: [session], ...next, seen: { [session]: seen } });
+          }
+        }
+        if (answer.length) landed.set(session, answer);
+      } catch (error) {
+        if (isNetworkError(error)) {
+          retryFlush();
+          return false;
+        }
+        // Refused, or the session is gone: nothing is left to wait for.
+        console.warn("A queued change was refused", error);
+      }
+      // A change made meanwhile goes in the next round.
+      if ((await offline.filing(hostId, session))?.at === filing.at) await offline.dropFiling(hostId, session);
+      else again = true;
+    }
+    return true;
+  }
+
+  /** Sends what waits for this computer: filings, then messages in order, a busy session's later; then drafts. */
   async function flushOnce() {
     const known = transport.known;
     if (!known || !online() || !known.client.scopes.includes(OPERATE)) return;
     const hostId = known.host.id;
+    // First: a message starts a turn, which would count as a newer change.
+    if (!(await flushFilings(hostId))) return;
     const held = new Set<string>();
     for (const item of await offline.queued(hostId)) {
       if (!online()) return;
@@ -835,6 +1064,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
       } catch (error) {
         if (isNetworkError(error)) {
           await offline.update({ ...item, state: "waiting", problem: "" });
+          retryFlush();
           return;
         }
         if (error instanceof TransportError && error.code === "busy") {
@@ -856,7 +1086,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
       try {
         await flushDraft(draft);
       } catch (error) {
-        if (isNetworkError(error)) return;
+        if (isNetworkError(error)) return retryFlush();
         await offline.keepDraft({ ...draft, conflict: String(error) });
       }
     }
@@ -966,11 +1196,75 @@ export function createMobileIpc(options: MobileIpcOptions) {
 /** The reads that list sessions: a private session's row may be among them. */
 const LISTS = ["sessions", "sidebar", "activity", "widgets_list", "usage_limits"];
 
+export const FLUSH_RETRY_MS = 5_000;
+
+/** What an undo entry carries while its filing waits on this device, instead of the computer's own mark. */
+const QUEUED = "queued";
+
+const RUNS = ["working", "starting", "needs_you"];
+
+/**
+ * `listing` with `filings` done: a session goes to the top of its new section, one that runs stays under Working as
+ * the computer lists it, and an archived one stays in place until the computer takes it off the list.
+ */
+export function filedListing(
+  listing: Listing,
+  filings: (Pick<Filing, "session" | "section" | "archived"> & { version?: string })[],
+): Listing {
+  let { groups } = listing;
+  for (const filing of filings) {
+    const at = groups.findIndex((group) => group.rows.some((row) => row.id === filing.session));
+    const old = groups[at]?.rows.find((row) => row.id === filing.session);
+    if (!old) continue;
+    const row = {
+      ...old,
+      section: filing.section ?? old.section,
+      archived: filing.archived,
+      version: filing.version ?? old.version,
+    };
+    const stays =
+      row.section === old.section ||
+      groups[at]!.kind.kind !== "section" ||
+      old.nested ||
+      (RUNS.includes(row.status) && row.section !== "pinned");
+    if (stays) {
+      groups = groups.map((group, index) =>
+        index === at ? { ...group, rows: group.rows.map((each) => (each === old ? row : each)) } : group,
+      );
+      continue;
+    }
+    const title = row.section[0]!.toUpperCase() + row.section.slice(1);
+    // Its listed child sessions go along.
+    const from = groups[at]!.rows.indexOf(old);
+    let end = from + 1;
+    while (groups[at]!.rows[end]?.nested) end += 1;
+    const moved = [row, ...groups[at]!.rows.slice(from + 1, end)];
+    groups = groups.map((group, index) =>
+      index === at ? { ...group, rows: [...group.rows.slice(0, from), ...group.rows.slice(end)] } : group,
+    );
+    const target = groups.find((group) => group.kind.kind === "section" && group.kind.section === row.section);
+    if (target) {
+      groups = groups.map((group) => (group === target ? { ...group, rows: [...moved, ...group.rows] } : group));
+    } else {
+      const order = (group: Listing["groups"][number]) => SECTIONS.indexOf(group.title);
+      groups = [...groups, { title, kind: { kind: "section" as const, section: row.section }, rows: moved }].sort(
+        (a, b) => order(a) - order(b),
+      );
+    }
+  }
+  return { ...listing, groups: groups.filter((group) => group.rows.length || listing.groups.includes(group)) };
+}
+
+/** The list's groups in the computer's order; Drafts, not a section, stays first. */
+const SECTIONS = ["Drafts", "Pinned", "Working", "Active", "Settled", "Snoozed", "Archived"];
+
 const PRIVATE_MESSAGES = {
   queue:
     "This is a private session: nothing of it is kept on this device, so a message cannot wait for the connection. Send it once the computer is connected.",
   attachment:
     "Attachments are off in this private session: the computer does not promise to keep the file only in memory, and this device keeps nothing of it.",
+  filing:
+    "Nothing of a private session is kept on this device, so this change cannot wait for the connection. Make it once the computer is connected.",
   unknown:
     "This device cannot tell yet whether this session is private, so nothing of it waits here. Send it once the computer is connected.",
 };

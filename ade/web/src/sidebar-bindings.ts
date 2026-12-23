@@ -12,6 +12,8 @@ export type Previous_Deserialize = {
 	order?: number | null,
 	/**  The `sidebar` extension as it was; null when the record had none. */
 	sidebar: Value,
+	/**  How the session was filed right after the change, as `ade_core::sidebar::filed_as` says it. */
+	after?: string,
 };
 
 /**  A session as it was before a change, so one undo puts every changed session back. */
@@ -23,6 +25,8 @@ export type Previous_Serialize = {
 	order: number | null,
 	/**  The `sidebar` extension as it was; null when the record had none. */
 	sidebar: Value,
+	/**  How the session was filed right after the change, as `ade_core::sidebar::filed_as` says it. */
+	after: string,
 };
 
 /**  The sidebar section a session was put in; Working is not stored, it follows the status. */

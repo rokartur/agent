@@ -41,6 +41,7 @@ function row(id: string, patch: Partial<Row> = {}): Row {
     coordinator: false,
     nested: false,
     children: 0,
+    version: "",
     ...patch,
   };
 }

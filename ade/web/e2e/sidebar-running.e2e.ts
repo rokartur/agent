@@ -47,6 +47,40 @@ test("BAR-29 BAR-37 BAR-40 a working turn can be snoozed but not archived, and t
   await expect(replies(page).last()).toContainText("The snoozed turn stays live.");
 });
 
+test("BAR-33 an undo of idle and running threads settled together puts back both or neither", async ({ shared }) => {
+  seedIndex(shared.home, [session(shared.cwd, "idle", 1)]);
+  const { page, id } = await openSource(shared);
+  const row = (each: string) => page.locator(`[data-session="${each}"]`);
+  const notice = page.locator(".sb-undo");
+  const section = (each: string) => lastRecord(shared.home, each)?.section ?? "active";
+  const release = shared.model.pause({ text: "The settled turn stays live." });
+  const toolbar = page.getByRole("toolbar", { name: "Selected sessions" });
+  const settleBoth = async () => {
+    // The open thread joins the selection. Settling it opens the next one, so it is opened again first.
+    await row(id).click();
+    await row("idle").click({ modifiers: ["ControlOrMeta"] });
+    await expect(toolbar).toContainText("2 selected");
+    await toolbar.getByRole("button", { name: "Settle selected", exact: true }).click();
+    await expect(notice).toContainText("Settled 2,");
+    await expect.poll(() => [section("idle"), section(id)]).toEqual(["settled", "settled"]);
+  };
+  try {
+    await submit(page, "Do the next step.");
+    await expect(replies(page).last()).toContainText("The settled turn stays live.");
+    await unfold(page.getByTestId("sidebar-working-shelf-toggle"));
+    await settleBoth();
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect.poll(() => [section("idle"), section(id)]).toEqual(["active", "active"]);
+    await settleBoth();
+    await invoke(page, "file_sessions", { ids: [id], section: "pinned", archived: false });
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(page.getByText("The session changed since. Nothing was undone.")).toBeVisible();
+    expect([section("idle"), section(id)]).toEqual(["settled", "pinned"]);
+  } finally {
+    release();
+  }
+});
+
 test("BAR-36 Never stays checked after both the server and the app restart", async ({ shared }) => {
   const { app, page, id } = await openSource(shared);
   await page.getByRole("button", { name: /^Thread actions for / }).click();

@@ -1573,11 +1573,39 @@ export type FileStatusEntry_Serialize = {
 	unstaged_deletions: number,
 };
 
-/**  A filed session's section and archive flag, as it was before a change, so one undo puts it back. */
-export type Filed = {
+/**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
+export type Filed = Filed_Serialize | Filed_Deserialize;
+
+/**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
+export type Filed_Deserialize = {
 	id: string,
 	section: Section,
 	archived: boolean,
+	/**  The filing times as they were. */
+	times?: Value,
+	/**  `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always. */
+	after?: string,
+	/**
+	 *  `version` right after the change, for a device that files the session again before it reads the list. Only the
+	 *  app's command knows it; empty elsewhere.
+	 */
+	version?: string,
+};
+
+/**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
+export type Filed_Serialize = {
+	id: string,
+	section: Section,
+	archived: boolean,
+	/**  The filing times as they were. */
+	times: Value,
+	/**  `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always. */
+	after: string,
+	/**
+	 *  `version` right after the change, for a device that files the session again before it reads the list. Only the
+	 *  app's command knows it; empty elsewhere.
+	 */
+	version: string,
 };
 
 export type FindResult = {
@@ -4334,6 +4362,8 @@ export type Row_Deserialize = {
 	nested: boolean,
 	/**  The child rows listed under it, folded or not. */
 	children: number,
+	/**  What `version` said of the session: a device sends it back with a change it queued while offline. */
+	version: string,
 };
 
 /**  A row: its project and age, its title, then what the agent does or its status. */
@@ -4356,6 +4386,8 @@ export type Row_Serialize = {
 	nested: boolean,
 	/**  The child rows listed under it, folded or not. */
 	children: number,
+	/**  What `version` said of the session: a device sends it back with a change it queued while offline. */
+	version: string,
 };
 
 export type Rules = Rules_Serialize | Rules_Deserialize;

@@ -214,6 +214,10 @@ Dates include both endpoints in the app’s local time zone. Each omitted date d
 
 `limits` reads cached observations without contacting providers. Check `accessRequests` before using token and cost totals. You can grant access in **Usage access**. The report itself leaves permissions unchanged. A nonzero `unpricedRecords` count means the cost excludes some requests. Check `cacheSavingsStatus` before treating zero savings as a measured value.
 
+## Take back a settle, archive or unpin
+
+After you settle, archive, snooze or unpin a session, **Undo** stays at the bottom of the sidebar for five seconds. Press Cmd+Z on macOS or Ctrl+Z elsewhere to use it, also from the message field until you type again. An undo that comes after a newer change to the session does nothing and says so.
+
 ## Rename a conversation
 
 Focus a conversation in the sidebar and press F2. Enter saves the new title. Escape keeps the old one.
@@ -303,6 +307,12 @@ For local app automation, Agent can use an existing `agent-device` executable on
 Client access starts off. Open **Settings → Sharing & access** and review the address before turning it on. The listener binds to this computer's loopback interface. To use it from another device, you need a route to the listener such as an SSH forward or an HTTPS proxy you control. Adding an address in Settings tells Agent which name to accept. You still need to set up the route.
 
 Choose **Create link**. Review the permissions, select the address the device will use, then scan the QR code on the device. Keep the link and code private. Each link works once and expires in five minutes. Under **Authorized clients**, revoke a device if it is lost or you want to change its permissions.
+
+### Organize sessions from the device
+
+Open a session's actions on the device to pin, settle or archive it, or to move it up or down among pinned or active sessions. The order and the sections belong to the computer, so the app's window and every paired device show the same list. If two devices move sessions at the same moment, both moves apply in turn. A move of a session that someone else filed elsewhere meanwhile is refused.
+
+Without a connection, pin, settle and archive wait on the device. The row shows **Pending** until the computer has the change. If the session changed on the computer in the meantime, through a new turn, a question, a move or another filing of that session, the computer's state stays and the waiting change is dropped. Moving a session up or down needs the connection. Changes to private sessions never wait on the device.
 
 ### Give a browser terminal access
 
