@@ -32,6 +32,7 @@ import {
   linkedHostsRevokeInbound,
   linkedHostsSharePrs,
   linkedHostsWeigh,
+  linkedHostsWithdrawSettings,
   useLinkedHosts,
   useLinkRequests,
   type Access,
@@ -247,7 +248,10 @@ export function LinkedHostsSettings() {
     open(null);
   };
   const invite = async (draft: InviteDraft) => {
-    const ticket = await call(() => linkedHostsInvite(draft.label.trim(), draft.access, draft.pr), setAskedError);
+    const ticket = await call(
+      () => linkedHostsInvite(draft.label.trim(), draft.access, draft.pr, draft.settings),
+      setAskedError,
+    );
     if (ticket) open({ kind: "code", ticket });
   };
   const linkSeveral = async (text: string, access: Access, pr: Pr) => {
@@ -336,6 +340,7 @@ export function LinkedHostsSettings() {
       view={view}
       busy={busy}
       onPr={(pr) => void run(() => linkedHostsInboundPr(inbound.id, pr))}
+      onWithdraw={() => void run(() => linkedHostsWithdrawSettings(inbound.id))}
       onRevoke={() => open({ kind: "revoke", inbound })}
     />
   );
@@ -422,7 +427,9 @@ export function LinkedHostsSettings() {
                     ? undefined
                     : "Turn on client access first: other computers reach this one through it."
                 }
-                onClick={() => open({ kind: "invite", draft: { label: "", access: DEFAULT_ACCESS, pr: "off" } })}
+                onClick={() =>
+                  open({ kind: "invite", draft: { label: "", access: DEFAULT_ACCESS, pr: "off", settings: false } })
+                }
               >
                 Invite…
               </Button>

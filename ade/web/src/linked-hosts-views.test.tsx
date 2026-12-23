@@ -211,12 +211,38 @@ describe("a computer linked to this one, and an invitation", () => {
     const view = linked({ enabled: false, locked: "Managed." });
     const markup = html(
       <ul>
-        <InboundRow inbound={inbound({ access: "auto" })} view={view} busy={false} onPr={noop} onRevoke={noop} />
+        <InboundRow
+          inbound={inbound({ access: "auto" })}
+          view={view}
+          busy={false}
+          onPr={noop}
+          onWithdraw={noop}
+          onRevoke={noop}
+        />
       </ul>,
     );
     expect(button(markup, "Revoke Laptop").disabled).toBe(false);
     expect(markup).toMatch(/<select[^>]*aria-label="Pull request sharing with Laptop"[^>]*disabled=""/);
     expect(text(markup)).toContain("Auto · Linked 1 day ago · ends in 29 days unless used");
+  });
+
+  test("the right to change settings shows only where it was given, and can be taken back", () => {
+    const row = (settings: boolean) =>
+      html(
+        <ul>
+          <InboundRow
+            inbound={inbound({ settings })}
+            view={linked()}
+            busy={false}
+            onPr={noop}
+            onWithdraw={noop}
+            onRevoke={noop}
+          />
+        </ul>,
+      );
+    expect(text(row(false))).not.toContain("settings");
+    expect(text(row(true))).toContain("May change this computer's settings");
+    expect(button(row(true), "Stop Laptop from changing settings").disabled).toBe(false);
   });
 
   test("an invitation shows its time left, never its code, and can be cancelled any time", () => {

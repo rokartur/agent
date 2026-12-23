@@ -18,7 +18,7 @@
 
 mod address;
 mod api;
-mod backend;
+pub(crate) mod backend;
 mod extensions;
 pub(crate) mod http;
 mod hub;

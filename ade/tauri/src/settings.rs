@@ -8,7 +8,7 @@ use ade_core::event::SECRET;
 use ade_core::log::redact;
 use ade_core::settings_page::{Key, Layer, choices, marker, mcp_server, parse, schema, set, text};
 use ade_core::store::{Layers, Settings, Store};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::State;
 
@@ -26,14 +26,14 @@ pub struct SettingsView {
     pub notice: String,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct SettingsGroup {
     pub title: String,
     pub note: Option<String>,
     pub fields: Vec<SettingField>,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct McpEntry {
     pub name: String,
     /// Its http URL, or its command line.
@@ -58,7 +58,7 @@ pub struct Triage {
     pub prompt: String,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldKind {
     Switch,
@@ -70,7 +70,7 @@ pub enum FieldKind {
     Text,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct SettingField {
     pub path: Vec<String>,
     pub label: String,
@@ -162,10 +162,14 @@ pub fn managed_policy(store: State<Mutex<Store>>) -> Option<ManagedPolicy> {
 /// The generated pages for `project`'s override, or for `settings.json` when None.
 #[tauri::command]
 pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> SettingsView {
-    let store = store.lock().unwrap();
+    view(&store.lock().unwrap(), project.as_deref())
+}
+
+/// The pages as this window and a linked computer (`linked_hosts/settings.rs`) read them.
+pub(crate) fn view(store: &Store, project: Option<&str>) -> SettingsView {
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
-    let layers = layers(&store, project.as_deref(), &defaults);
-    let group = |title: String, note: Option<&str>, keys: &[Key]| SettingsGroup { title, note: note.map(str::to_string), fields: keys.iter().map(|key| field(&store, key, &layers)).collect() };
+    let layers = layers(store, project, &defaults);
+    let group = |title: String, note: Option<&str>, keys: &[Key]| SettingsGroup { title, note: note.map(str::to_string), fields: keys.iter().map(|key| field(store, key, &layers)).collect() };
     let mut pages: Vec<SettingsGroup> = schema(&defaults).into_iter().map(|(title, keys)| group(title, None, &keys)).collect();
     if project.is_some() {
         for page in &mut pages {
@@ -195,7 +199,7 @@ pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> Set
     }
     let scripts = Key { path: vec!["defaultProjectScripts".to_string()], default: Value::Array(Vec::new()), choices: Vec::new() };
     if let Some(page) = pages.iter_mut().find(|page| page.title == "Worktree") {
-        page.fields.push(field(&store, &scripts, &layers));
+        page.fields.push(field(store, &scripts, &layers));
     }
     let env = Key { path: vec!["env".to_string()], default: serde_json::json!({}), choices: Vec::new() };
     pages.push(group("Environment".to_string(), Some(ENV_NOTE), &[env]));
@@ -213,7 +217,7 @@ pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> Set
         log: ade_core::log::log_path(&store.root).display().to_string(),
         tail: ade_core::log::tail(&ade_core::log::log_path(&store.root), 40),
     };
-    let notice = match project.as_deref() {
+    let notice = match project {
         Some(project) => format!("Saved for {} only. These win over settings.json and the repo's agent.json.", name_of(project)),
         None => "Saved in settings.json on this device. A project's own settings win over these.".to_string(),
     };
@@ -257,6 +261,21 @@ pub fn reset_project_overrides(store: State<Mutex<Store>>, path: Vec<String>, pr
 /// Sets the key at `path` in `project`'s override, or in `settings.json` when None; null goes back to the layers under.
 #[tauri::command]
 pub fn set_setting(browsers: State<crate::browser::Browsers>, store: State<Mutex<Store>>, project: Option<String>, path: Vec<String>, value: Option<Value>) -> Result<(), String> {
+    let mut store = store.lock().unwrap();
+    write_value(&mut store, project.as_deref(), &path, value)?;
+    stop_unused_forwards(&browsers, &store, &path);
+    Ok(())
+}
+
+/// Ends the forwards of the preview tunnel once a change to `path` turned it off.
+pub(crate) fn stop_unused_forwards(browsers: &crate::browser::Browsers, store: &Store, path: &[String]) {
+    if path == ["enablePreviewTunnel"] && !store.settings(None).enable_preview_tunnel {
+        browsers.stop_forwards();
+    }
+}
+
+/// The one way a key is written by its value, from this window or from a linked computer.
+pub(crate) fn write_value(store: &mut Store, project: Option<&str>, path: &[String], value: Option<Value>) -> Result<(), String> {
     let path: Vec<&str> = path.iter().map(String::as_str).collect();
     if path == ["defaultProjectScripts"]
         && let Some(entries) = &value
@@ -269,17 +288,16 @@ pub fn set_setting(browsers: State<crate::browser::Browsers>, store: State<Mutex
     if path == ["enablePreviewTunnel"] && project.is_some() {
         return Err("Manage preview tunnels in device settings.".into());
     }
-    store.lock().unwrap().set_key(project.as_deref(), &path, value)?;
-    if path == ["enablePreviewTunnel"] && !store.lock().unwrap().settings(None).enable_preview_tunnel {
-        browsers.stop_forwards();
-    }
-    Ok(())
+    store.set_key(project, &path, value)
 }
 
 /// Sets a text field's key from what was typed: a comma list or `KEY=value` pairs when its default is one, else text.
 #[tauri::command]
 pub fn set_setting_text(store: State<Mutex<Store>>, project: Option<String>, path: Vec<String>, typed: String) -> Result<(), String> {
-    let mut store = store.lock().unwrap();
+    write_text(&mut store.lock().unwrap(), project.as_deref(), &path, &typed)
+}
+
+pub(crate) fn write_text(store: &mut Store, project: Option<&str>, path: &[String], typed: &str) -> Result<(), String> {
     if path == ["enablePreviewTunnel"] {
         return Err("Use the preview tunnel switch in device settings.".into());
     }
@@ -290,17 +308,17 @@ pub fn set_setting_text(store: State<Mutex<Store>>, project: Option<String>, pat
             if typed.contains(SECRET) {
                 return Err("Replace any masked values before saving project scripts.".into());
             }
-            let entries: Value = serde_json::from_str(&typed).map_err(|error| format!("Invalid project scripts: {error}"))?;
+            let entries: Value = serde_json::from_str(typed).map_err(|error| format!("Invalid project scripts: {error}"))?;
             validate_project_scripts(&entries)?;
             Some(entries)
         };
-        return store.set_key(project.as_deref(), &["defaultProjectScripts"], value);
+        return store.set_key(project, &["defaultProjectScripts"], value);
     }
     if path == ["env"] {
-        let layers = store.layers(project.as_deref().unwrap_or_default());
+        let layers = store.layers(project.unwrap_or_default());
         let own = if project.is_some() { layers.project } else { layers.user };
-        let value = environment(&typed, &own["env"])?;
-        return store.set_key(project.as_deref(), &["env"], value);
+        let value = environment(typed, &own["env"])?;
+        return store.set_key(project, &["env"], value);
     }
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
     let key = schema(&defaults).into_iter().flat_map(|(_, keys)| keys).find(|key| key.path == path).ok_or_else(|| format!("No setting {}", path.join(".")))?;
@@ -308,7 +326,7 @@ pub fn set_setting_text(store: State<Mutex<Store>>, project: Option<String>, pat
     if typed.contains(SECRET) {
         return Err("Replace the masked value before saving this field, or edit it in settings.json.".into());
     }
-    store.set_key(project.as_deref(), &path, parse(&typed, &key.default))
+    store.set_key(project, &path, parse(typed, &key.default))
 }
 
 /// A mask refers only to the same entry in the same scope. A malformed item cannot
@@ -334,12 +352,15 @@ fn environment(typed: &str, own: &Value) -> Result<Option<Value>, String> {
 /// Adds an MCP server, or replaces the one of the same name: an http server for a URL, else a command line.
 #[tauri::command]
 pub fn add_mcp_server(store: State<Mutex<Store>>, project: Option<String>, name: String, target: String) -> Result<(), String> {
+    add_server(&mut store.lock().unwrap(), project.as_deref(), &name, &target)
+}
+
+pub(crate) fn add_server(store: &mut Store, project: Option<&str>, name: &str, target: &str) -> Result<(), String> {
     let server = mcp_server(name.trim(), target.trim())?;
-    let mut store = store.lock().unwrap();
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
-    let mut servers = mcp_servers_of(&layers(&store, project.as_deref(), &defaults));
+    let mut servers = mcp_servers_of(&layers(store, project, &defaults));
     upsert_server(&mut servers, server)?;
-    store.set_key(project.as_deref(), &["mcp_servers"], Some(Value::Array(servers)))
+    store.set_key(project, &["mcp_servers"], Some(Value::Array(servers)))
 }
 
 fn upsert_server(servers: &mut Vec<Value>, mut server: Value) -> Result<(), String> {
@@ -369,14 +390,17 @@ fn upsert_server(servers: &mut Vec<Value>, mut server: Value) -> Result<(), Stri
 /// Removes the MCP server at `at` in the list the scope sees.
 #[tauri::command]
 pub fn remove_mcp_server(store: State<Mutex<Store>>, project: Option<String>, at: usize) -> Result<(), String> {
-    let mut store = store.lock().unwrap();
+    remove_server(&mut store.lock().unwrap(), project.as_deref(), at)
+}
+
+pub(crate) fn remove_server(store: &mut Store, project: Option<&str>, at: usize) -> Result<(), String> {
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
-    let mut servers = mcp_servers_of(&layers(&store, project.as_deref(), &defaults));
+    let mut servers = mcp_servers_of(&layers(store, project, &defaults));
     if at >= servers.len() {
         return Err("This MCP server is no longer listed. Refresh the settings and try again.".into());
     }
     servers.remove(at);
-    store.set_key(project.as_deref(), &["mcp_servers"], if servers.is_empty() && project.is_none() { None } else { Some(Value::Array(servers)) })
+    store.set_key(project, &["mcp_servers"], if servers.is_empty() && project.is_none() { None } else { Some(Value::Array(servers)) })
 }
 
 /// A scratch session on `command`'s agent, in a folder of its own, that the page then asks to read ADE's log.

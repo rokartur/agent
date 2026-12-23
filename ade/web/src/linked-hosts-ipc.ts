@@ -11,7 +11,9 @@ import type {
   Access,
   Answer_Deserialize,
   BatchReport,
+  Change,
   Forgotten,
+  HostSettings,
   InvitationTicket,
   LinkResult,
   LinkView_Serialize,
@@ -65,6 +67,7 @@ export const LINKED_SESSION_EVENT = "linked-hosts-session";
 export { LINK_REQUEST_EVENT };
 
 export const LINKED_HOSTS_QUERY = ["linked-hosts"] as const;
+export const HOST_SETTINGS_QUERY = ["host-settings"] as const;
 export const linkRequestsQuery = (session: string | null) => ["linked-hosts", "requests", session ?? ""] as const;
 export const linkedRecordsQuery = (link: string, session: string) =>
   ["linked-hosts", "records", link, session] as const;
@@ -102,9 +105,19 @@ export const linkedHostsReorderRoutes = (id: string, routes: string[]) =>
   invoke<LinkedHostsView>("linked_hosts_reorder_routes", { id, routes });
 /** Looks at every linked computer now: which route answers and how busy it is. */
 export const linkedHostsCheck = () => invoke<LinkedHostsView>("linked_hosts_check");
-/** A code another computer links to this one with, for at most `access`, shown once. */
-export const linkedHostsInvite = (label: string, access: Access, pr: Pr) =>
-  invoke<InvitationTicket>("linked_hosts_invite", { label, access, pr });
+/** A code another computer links to this one with, for at most `access`, shown once. With `settings`, that computer may
+ * also change this one's settings, no further than its access. */
+export const linkedHostsInvite = (label: string, access: Access, pr: Pr, settings: boolean) =>
+  invoke<InvitationTicket>("linked_hosts_invite", { label, access, pr, settings });
+/** Takes back a linked computer's right to change this one's settings; it is given only with an invitation. */
+export const linkedHostsWithdrawSettings = (id: string) =>
+  invoke<LinkedHostsView>("linked_hosts_withdraw_settings", { id });
+/** The settings of a linked computer, or of this one for null, that may be changed from another computer. */
+export const linkedHostsSettings = (id: string | null, project: string | null) =>
+  invoke<HostSettings>("linked_hosts_settings", { id, project });
+/** Changes one of them, once: what the computer refused, or that it did not answer, is the error. */
+export const linkedHostsChangeSettings = (id: string | null, change: Change) =>
+  invoke<null>("linked_hosts_change_settings", { id, change });
 export const linkedHostsCancelInvite = (id: string) => invoke<LinkedHostsView>("linked_hosts_cancel_invite", { id });
 /** Revokes a computer's link to this one, and its client access client with it. */
 export const linkedHostsRevokeInbound = (id: string) => invoke<LinkedHostsView>("linked_hosts_revoke_inbound", { id });

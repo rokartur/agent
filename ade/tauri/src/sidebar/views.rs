@@ -486,37 +486,43 @@ pub async fn sidebar_repositories(store: State<'_, Mutex<Store>>) -> Result<Valu
 }
 
 fn repository_hints(root: &Path, sessions: &[SessionMeta]) -> Value {
-    use crate::onboarding::scan;
-    use std::collections::HashMap;
     let mut hints = Map::new();
-    let mut folders = HashMap::new();
-    for session in sessions.iter().filter(|s| !s.private) {
-        if session.remote_host().is_some() {
-            if let Some(identity) = session.extra.get("remote_repository") {
-                hints.insert(session.id.clone(), identity.clone());
-            }
-            continue;
+    let (remote, local): (Vec<_>, Vec<_>) = sessions.iter().filter(|s| !s.private).partition(|s| s.remote_host().is_some());
+    for session in remote {
+        if let Some(identity) = session.extra.get("remote_repository") {
+            hints.insert(session.id.clone(), identity.clone());
         }
-        let folder = Path::new(session.project());
-        if !folder.is_absolute() || folder.starts_with(root) {
-            continue;
-        }
-        folders.entry(folder).or_insert_with(|| folder.ancestors().find(|p| p.join(".git").exists()));
     }
-    let roots: Vec<_> = folders.values().flatten().map(|p| p.to_path_buf()).collect();
-    let exclusions = scan::Exclusions::new(root.parent().unwrap_or(root), &std::env::temp_dir(), root);
-    let projects = scan::resolve_projects(&roots, &exclusions);
-    for session in sessions.iter().filter(|s| !s.private && s.remote_host().is_none()) {
-        let folder = Path::new(session.project());
-        let Some(Some(repo)) = folders.get(folder) else { continue };
-        let Some(git) = projects.get(*repo).and_then(Option::as_ref).and_then(|p| p.git.as_ref()) else { continue };
-        if let (Some(key), Some(_)) = (&git.remote_key, &git.repository)
-            && let Ok(relative) = folder.strip_prefix(repo)
-        {
-            hints.insert(session.id.clone(), serde_json::json!({"key":key,"relative":relative.to_string_lossy().replace('\\', "/")}));
+    let folders: Vec<&str> = local.iter().map(|session| session.project()).collect();
+    let found = repositories(root, &folders);
+    for session in local {
+        if let Some((key, relative)) = found.get(session.project()) {
+            hints.insert(session.id.clone(), serde_json::json!({"key": key, "relative": relative}));
         }
     }
     Value::Object(hints)
+}
+
+/// The repository of each of `folders` that is in one with a known remote: the remote's key, the same for every
+/// checkout of it, and the folder's place in the checkout.
+pub(crate) fn repositories(root: &Path, folders: &[&str]) -> std::collections::HashMap<String, (String, String)> {
+    use crate::onboarding::scan;
+    use std::collections::HashMap;
+    let of: HashMap<&str, &Path> = folders
+        .iter()
+        .filter(|folder| Path::new(folder).is_absolute() && !Path::new(folder).starts_with(root))
+        .filter_map(|folder| Some((*folder, Path::new(*folder).ancestors().find(|p| p.join(".git").exists())?)))
+        .collect();
+    let roots: Vec<_> = of.values().map(|p| p.to_path_buf()).collect();
+    let exclusions = scan::Exclusions::new(root.parent().unwrap_or(root), &std::env::temp_dir(), root);
+    let projects = scan::resolve_projects(&roots, &exclusions);
+    let known = |folder: &str, repo: &Path| {
+        let git = projects.get(repo)?.as_ref()?.git.as_ref()?;
+        git.repository.as_ref()?;
+        let relative = Path::new(folder).strip_prefix(repo).ok()?;
+        Some((folder.to_string(), (git.remote_key.clone()?, relative.to_string_lossy().replace('\\', "/"))))
+    };
+    of.iter().filter_map(|(folder, repo)| known(folder, repo)).collect()
 }
 
 #[tauri::command]

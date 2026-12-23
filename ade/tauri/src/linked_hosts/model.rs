@@ -136,6 +136,10 @@ pub struct Inbound {
     /// Pull request sharing as this computer allows it to that one.
     #[serde(default)]
     pub pr: Pr,
+    /// It may read and change this computer's settings, no further than its access. The owner gives this right with the
+    /// invitation alone: a link made without it, or by a version before it, has none until it is made again.
+    #[serde(default)]
+    pub settings: bool,
     /// The SHA-256 of the link's token.
     pub token_sha256: String,
     pub created: u64,

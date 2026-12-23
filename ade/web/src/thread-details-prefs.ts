@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { forgeSettings } from "./forge-ipc";
-import { settingsView, setSetting } from "./ipc";
+import { settingsView } from "./ipc";
+import { threadDetailsField } from "./settings-start";
+import { devicePreferences, useDevicePreferences } from "./settings-store";
 import { setPref, type ViewsState } from "./sidebar-ipc";
 import { useViews, VIEWS_KEY } from "./sidebar-prefs";
 import { notify } from "./add-project-toasts";
@@ -63,19 +65,13 @@ export function moveItem(order: readonly Item[], id: Item, over: Item): Item[] {
 function failed(error: unknown) {
   notify({ type: "warning", title: "Could not save thread details", description: String(error) });
 }
+/** Whether the card shows beside a chat: this device's choice, else what settings.json or an organization says. */
 export function useThreadDetailsVisibility() {
-  const client = useQueryClient();
   const view = useQuery({ queryKey: ["settings", null], queryFn: () => settingsView(null), staleTime: 30_000 });
-  const field = view.data?.pages
-    .flatMap((page) => page.fields)
-    .find((field) => field.path.length === 1 && field.path[0] === "thread_details");
-  const save = useMutation({
-    scope: { id: "thread-details-visibility" },
-    mutationFn: (open: boolean) => setSetting(null, ["thread_details"], open),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["settings", null] }),
-    onError: failed,
-  });
-  return [field?.value !== false, save.mutate] as const;
+  const field = threadDetailsField(view.data);
+  const { threadDetails } = useDevicePreferences();
+  const shown = field?.locked ? field.value !== false : (threadDetails ?? field?.value !== false);
+  return [shown, (open: boolean) => devicePreferences.set({ threadDetails: open }), !!field?.locked] as const;
 }
 export function useDetailsItems() {
   const client = useQueryClient();

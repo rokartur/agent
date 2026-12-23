@@ -60,6 +60,11 @@ test("inline details follow the available chat area without stealing focus, the 
   await app.quit();
 });
 
+/** Whether the card shows, as this window keeps it (ADR 0010). */
+const shownHere = (page: Page) =>
+  page.evaluate(
+    () => JSON.parse(localStorage.getItem("agent.settings.device.v1") ?? "{}").threadDetails as boolean | undefined,
+  );
 const details = (page: Page) => page.getByRole("region", { name: "Thread details", exact: true });
 const toggleDetails = (page: Page) => page.getByRole("button", { name: "Toggle thread details panel", exact: true });
 async function wide(page: Page) {
@@ -137,14 +142,14 @@ test("CHAT-78 CHAT-79: all seventeen items, drag order, restore defaults and ret
     .toEqual(["scripts", "newer", "environment"]);
   await page.keyboard.press("Escape");
   await details(page).getByRole("button", { name: "Close thread details" }).click({ timeout: 3000 });
-  await expect.poll(() => prefs(home).thread_details).toBe(false);
+  await expect.poll(() => shownHere(page)).toBe(false);
   await app.quit();
   const next = await launch(home);
   await wide(next.page);
   await expect(toggleDetails(next.page)).toHaveAttribute("aria-pressed", "false");
   await expect(details(next.page)).toBeHidden();
   await toggleDetails(next.page).click();
-  await expect.poll(() => prefs(home).thread_details).toBe(true);
+  await expect.poll(() => shownHere(next.page)).toBe(true);
   await expect(details(next.page).getByRole("button", { name: "Open folder" })).toHaveCount(0);
   await details(next.page).getByRole("button", { name: "Customize thread details" }).click();
   await expect(next.page.locator("[data-details-option]").first()).toHaveAttribute("data-details-option", "scripts");

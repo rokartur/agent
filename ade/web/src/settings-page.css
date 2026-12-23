@@ -473,6 +473,27 @@
   display: none;
 }
 
+.settings-scope-select {
+  max-width: 100%;
+}
+/* What the linked computers of a scope hold, and what became of a change on each (settings-hosts-view.tsx). */
+.settings-hosts-note {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  overflow-wrap: anywhere;
+}
+.settings-hosts-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+
 /* Sections, groups and rows */
 .settings-section {
   display: flex;

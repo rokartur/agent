@@ -1082,10 +1082,17 @@ export function isAdvancedField(field: SettingField): boolean {
 }
 
 /**
- * Keys drawn as rows of their own, so their generated rows are left out: the language by General, and the two
- * Background activity keeps, which are saved for this computer and not for a project.
+ * Keys drawn as rows of their own, so their generated rows are left out: the language and the thread details card by
+ * General, which keeps them on this device, and the three Background activity keeps, which are saved for this computer
+ * and not for a project.
  */
-export const REPLACED_FIELDS: readonly string[] = ["language", "keep_awake", "resume_on_start", "run_in_background"];
+export const REPLACED_FIELDS: readonly string[] = [
+  "language",
+  "thread_details",
+  "keep_awake",
+  "resume_on_start",
+  "run_in_background",
+];
 
 export function isReplacedField(field: SettingField): boolean {
   return field.path.length === 1 && REPLACED_FIELDS.includes(field.path[0]!);

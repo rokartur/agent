@@ -83,6 +83,13 @@ fn publish(app: &AppHandle) -> BackgroundState {
     state
 }
 
+/// A switch of `settings.json` was changed from a linked computer: the hold on the computer's wake and every window
+/// follow, as after a change made here.
+pub(crate) fn follow_settings(app: &AppHandle) {
+    app.state::<Mutex<Store>>().lock().unwrap().keep_awake();
+    publish(app);
+}
+
 /// Changes the store, then tells every window the state after the change.
 fn apply(app: &AppHandle, change: impl FnOnce(&mut Store) -> Result<(), String>) -> Result<BackgroundState, String> {
     change(&mut app.state::<Mutex<Store>>().lock().unwrap())?;

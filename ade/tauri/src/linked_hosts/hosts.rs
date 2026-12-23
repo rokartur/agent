@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::access::{self, Access, AccessOption};
 use super::health::{self, Status};
@@ -17,6 +17,7 @@ use super::model::{self, Inbound, Link, Pr, Store};
 use super::place::{self, Candidate, Placement};
 use super::requests::{Request, RequestView};
 use super::secret;
+use super::settings::{self, Change, HostSettings};
 use super::wire::Transport;
 
 /// The icons a computer may have, as the environments page offers them.
@@ -62,6 +63,10 @@ pub trait App: Send + Sync + 'static {
     fn ancestors(&self, session: &str) -> Vec<String>;
     /// Puts a message for the agent of `session`, after its turn.
     fn tell(&self, session: &str, text: &str) -> Result<(), String>;
+    /// This computer's settings as a linked one may read them, before its access limits them.
+    fn settings(&self, project: Option<&str>) -> Result<HostSettings, String>;
+    /// Makes a change to them, once `settings::allowed` let it through.
+    fn change_settings(&self, change: &Change) -> Result<(), String>;
     /// The settings' view changed, or a request or a followed session did: `what` is the window event.
     fn emit(&self, what: &str, payload: Value);
 }
@@ -93,6 +98,8 @@ pub struct Invitation {
     /// The most a link made with it may do here.
     pub access: Access,
     pub pr: Pr,
+    /// It may change this computer's settings (`Inbound::settings`).
+    pub settings: bool,
     pub code_sha256: String,
     pub created: u64,
     pub expires: u64,
@@ -106,6 +113,7 @@ pub struct InvitationTicket {
     pub label: String,
     pub access: Access,
     pub pr: Pr,
+    pub settings: bool,
     /// The addresses to give with it: client access's declared ones.
     pub addresses: Vec<String>,
     pub expires: u64,
@@ -178,6 +186,8 @@ pub struct InboundView {
     pub label: String,
     pub access: Access,
     pub pr: Pr,
+    /// It may change this computer's settings.
+    pub settings: bool,
     pub created: u64,
     pub used: u64,
     pub expires: u64,
@@ -190,6 +200,7 @@ pub struct InvitationView {
     pub label: String,
     pub access: Access,
     pub pr: Pr,
+    pub settings: bool,
     pub expires: u64,
 }
 
@@ -388,6 +399,7 @@ impl Hosts {
                 label: inbound.label.clone(),
                 access: inbound.access,
                 pr: inbound.pr,
+                settings: inbound.settings,
                 created: inbound.created,
                 used: inbound.used,
                 expires: inbound.used.max(inbound.created) + model::LINK_LIFE_MS,
@@ -400,7 +412,14 @@ impl Hosts {
             .unwrap()
             .iter()
             .filter(|invitation| invitation.expires > now)
-            .map(|invitation| InvitationView { id: invitation.id.clone(), label: invitation.label.clone(), access: invitation.access, pr: invitation.pr, expires: invitation.expires })
+            .map(|invitation| InvitationView {
+                id: invitation.id.clone(),
+                label: invitation.label.clone(),
+                access: invitation.access,
+                pr: invitation.pr,
+                settings: invitation.settings,
+                expires: invitation.expires,
+            })
             .collect();
         let requests = self.requests.lock().unwrap().iter().map(Request::view).collect();
         let locked = self.policy.clone().or_else(|| store.broken.clone()).unwrap_or_default();
@@ -582,7 +601,7 @@ impl Hosts {
 
     /// Makes a code another computer links to this one with: a client access pairing that reads only, and what this
     /// computer allows the link, kept here for five minutes. The code is shown once, to the owner.
-    pub fn invite(&self, label: &str, most: Access, pr: Pr) -> Result<InvitationTicket, String> {
+    pub fn invite(&self, label: &str, most: Access, pr: Pr, settings: bool) -> Result<InvitationTicket, String> {
         self.active()?;
         let app = self.app()?.clone();
         let sharing = app.sharing();
@@ -592,10 +611,10 @@ impl Hosts {
         let label = model::plain(label);
         let ticket = app.invite(if label.is_empty() { "Linked environment" } else { &label })?;
         let code_sha256 = secret::code_digest(&ticket.code).ok_or("Client access made a code this version does not read. Nothing was created.")?;
-        let invitation = Invitation { id: secret::id()?, pairing: ticket.id.clone(), label: label.clone(), access: most, pr, code_sha256, created: self.now(), expires: ticket.expires };
+        let invitation = Invitation { id: secret::id()?, pairing: ticket.id.clone(), label: label.clone(), access: most, pr, settings, code_sha256, created: self.now(), expires: ticket.expires };
         self.invitations.lock().unwrap().push(invitation.clone());
         self.changed();
-        Ok(InvitationTicket { id: invitation.id, code: ticket.code, label, access: most, pr, addresses: sharing.addresses, expires: ticket.expires })
+        Ok(InvitationTicket { id: invitation.id, code: ticket.code, label, access: most, pr, settings, addresses: sharing.addresses, expires: ticket.expires })
     }
 
     pub fn cancel_invite(&self, id: &str) {
@@ -709,6 +728,41 @@ impl Hosts {
         })?;
         self.changed();
         Ok(())
+    }
+
+    /// Takes back a linked computer's right to change this one's settings. It is given only with an invitation.
+    pub fn withdraw_settings(&self, id: &str) -> Result<(), String> {
+        if let Some(reason) = self.locked() {
+            return Err(reason);
+        }
+        self.store.lock().unwrap().change(|stored, _| {
+            let inbound = stored.inbound.iter_mut().find(|inbound| inbound.id == id).ok_or("That computer is no longer linked to this one.")?;
+            inbound.settings = false;
+            Ok(())
+        })?;
+        self.changed();
+        Ok(())
+    }
+
+    /// The settings of the linked computer `id`, or of this one, as this window shows them beside each other.
+    pub fn settings_of(&self, id: Option<&str>, project: Option<&str>) -> Result<HostSettings, String> {
+        match id {
+            Some(id) => self.call(id, settings::READ, json!({"project": project})).map(settings::answered),
+            None => self.app()?.settings(project),
+        }
+    }
+
+    /// Changes one setting of the linked computer `id`, or of this one. Sent once: what was not changed is said, and
+    /// not tried again later.
+    pub fn change_settings(&self, id: Option<&str>, change: &Change) -> Result<(), String> {
+        settings::sendable(change)?;
+        match id {
+            Some(id) => self.call(id, settings::CHANGE, serde_json::to_value(change).map_err(|error| error.to_string())?).map(drop),
+            None => {
+                settings::allowed(Access::Full, change).map_err(|refused| refused.message)?;
+                self.app()?.change_settings(change)
+            }
+        }
     }
 
     /// Ends a computer's link to this one: `reason` is what it hears.

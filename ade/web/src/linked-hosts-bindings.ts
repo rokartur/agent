@@ -46,6 +46,20 @@ export type BatchReport = {
 	summary: string,
 };
 
+export type Change = Change_Serialize | Change_Deserialize;
+
+export type Change_Deserialize = {
+	/**  A project's own settings, or the computer's `settings.json`. */
+	project?: string | null,
+	edit: Edit,
+};
+
+export type Change_Serialize = {
+	/**  A project's own settings, or the computer's `settings.json`. */
+	project: string | null,
+	edit: Edit,
+};
+
 export type Considered = {
 	id: string,
 	name: string,
@@ -55,10 +69,52 @@ export type Considered = {
 	skipped: string,
 };
 
+export type Edit = 
+/**  Null goes back to what the layers under the scope say. */
+{ kind: "set"; path: string[]; value: Value } | 
+/**  A text field's key, as it was typed. */
+{ kind: "type"; path: string[]; typed: string } | { kind: "add_server"; name: string; target: string } | { kind: "remove_server"; name: string };
+
+export type FieldKind = "switch" | "number" | 
+/**  A number without a fraction. */
+"whole" | "choice" | 
+/**  A string, a comma list or `KEY=value` pairs, typed as text. */
+"text";
+
 /**  What forgetting a link did. */
 export type Forgotten = {
 	label: string,
 	there: There,
+};
+
+export type HostProject = {
+	path: string,
+	name: string,
+	/**  The same for every checkout of the project, on any computer; empty for a folder without a known remote. */
+	key: string,
+};
+
+/**  A computer's settings for another one: what it may read, and what of that it may change (`SettingField::locked`). */
+export type HostSettings = HostSettings_Serialize | HostSettings_Deserialize;
+
+/**  A computer's settings for another one: what it may read, and what of that it may change (`SettingField::locked`). */
+export type HostSettings_Deserialize = {
+	pages: SettingsGroup_Deserialize[],
+	mcp_servers: McpEntry[],
+	/**  Why the MCP servers cannot be changed; empty when they can. */
+	mcp_locked: string,
+	/**  The projects whose own settings can be read and changed; none when a project's were asked for. */
+	projects: HostProject[],
+};
+
+/**  A computer's settings for another one: what it may read, and what of that it may change (`SettingField::locked`). */
+export type HostSettings_Serialize = {
+	pages: SettingsGroup_Serialize[],
+	mcp_servers: McpEntry[],
+	/**  Why the MCP servers cannot be changed; empty when they can. */
+	mcp_locked: string,
+	/**  The projects whose own settings can be read and changed; none when a project's were asked for. */
+	projects: HostProject[],
 };
 
 /**  A computer that may work on this one. */
@@ -70,6 +126,8 @@ export type InboundView = {
 	label: string,
 	access: Access,
 	pr: Pr,
+	/**  It may change this computer's settings. */
+	settings: boolean,
 	created: number,
 	used: number,
 	expires: number,
@@ -83,6 +141,7 @@ export type InvitationTicket = {
 	label: string,
 	access: Access,
 	pr: Pr,
+	settings: boolean,
 	/**  The addresses to give with it: client access's declared ones. */
 	addresses: string[],
 	expires: number,
@@ -93,6 +152,7 @@ export type InvitationView = {
 	label: string,
 	access: Access,
 	pr: Pr,
+	settings: boolean,
 	expires: number,
 };
 
@@ -223,6 +283,12 @@ export type LinkedHostsView_Serialize = {
 	now: number,
 };
 
+export type McpEntry = {
+	name: string,
+	/**  Its http URL, or its command line. */
+	target: string,
+};
+
 export type Outcome = "linked" | 
 /**  Already linked, left as it is. */
 "kept" | "unreachable" | 
@@ -287,6 +353,36 @@ export type SessionEvent = {
 	data: string,
 };
 
+export type SettingField = {
+	path: string[],
+	label: string,
+	kind: FieldKind,
+	choices: string[],
+	/**  The value in effect: the first layer that sets it, else the default. */
+	value: Value,
+	/**  The scope's own value as text, for a text field; empty when the scope does not set it. */
+	own: string,
+	/**  Whether the scope itself sets the key, so it can go back to the layers under it. */
+	set_here: boolean,
+	/**  Where the value comes from: "Overrides settings.json", "120, from settings.json". */
+	marker: string,
+	locked: boolean,
+};
+
+export type SettingsGroup = SettingsGroup_Serialize | SettingsGroup_Deserialize;
+
+export type SettingsGroup_Deserialize = {
+	title: string,
+	note?: string | null,
+	fields: SettingField[],
+};
+
+export type SettingsGroup_Serialize = {
+	title: string,
+	note: string | null,
+	fields: SettingField[],
+};
+
 export type Sharing = {
 	/**  Client access is on and listening. */
 	on: boolean,
@@ -316,3 +412,5 @@ export type There =
 "not-told" | 
 /**  No route to it answered. */
 "no-answer";
+
+export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

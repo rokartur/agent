@@ -376,6 +376,11 @@ export function WorkspacePage() {
     });
     return () => void unlisten.then((stop) => stop());
   }, [client]);
+  // A linked computer changed this one's settings (`linked_hosts::SETTINGS`).
+  useEffect(() => {
+    const unlisten = listen("settings-changed", () => void client.invalidateQueries({ queryKey: ["settings"] }));
+    return () => void unlisten.then((stop) => stop());
+  }, [client]);
   const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
   const { speech, announce } = useBackgroundSpeech();
   const unread = feed.data?.filter((entry) => entry.unread).length ?? 0;

@@ -32,6 +32,7 @@ use super::access::{self, Access};
 use super::hosts::Hosts;
 use super::model::{self, Inbound, Pr};
 use super::peer::{BASE, PROTOCOL};
+use super::settings::{self, Change};
 use super::{pr, secret};
 
 /// A prompt may be long; nothing else comes near this.
@@ -225,6 +226,13 @@ struct Back {
     access: Access,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(default)]
+    project: Option<String>,
+}
+
 fn yes() -> bool {
     true
 }
@@ -324,6 +332,7 @@ impl Links {
             label,
             access,
             pr: invitation.pr,
+            settings: invitation.settings,
             token_sha256: token.digest(),
             created: now,
             used: now,
@@ -416,6 +425,17 @@ impl Links {
                 let sent: Recording = read(head, body, MAX_RECORDING)?;
                 let wav = base64::engine::general_purpose::STANDARD.decode(&sent.audio).map_err(|_| Response::error(400, "invalid", "The recording does not read."))?;
                 Ok(app.transcribe(&wav, &sent.language, sent.translate, sent.silence_filtering))
+            })),
+            settings::READ => result(self.settings(&inbound).cloned().and_then(|app| {
+                let asked: Settings = read(head, body, MAX_SMALL)?;
+                let shown = app.settings(asked.project.as_deref()).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))?;
+                serde_json::to_value(settings::limited(shown, inbound.access)).map_err(|error| Response::error(500, "failed", &error.to_string()))
+            })),
+            settings::CHANGE => result(self.settings(&inbound).cloned().and_then(|app| {
+                let change: Change = read(head, body, MAX_BODY)?;
+                settings::allowed(inbound.access, &change).map_err(|refused| forbidden(refused.code, &refused.message))?;
+                app.change_settings(&change).map_err(|reason| Response::error(409, "conflict", &ade_core::log::redact(&reason)))?;
+                Ok(json!({}))
             })),
             "connect" => result(read::<Map<String, Value>>(head, body, MAX_SMALL).and_then(|_| self.connect(gate, &inbound))),
             "back" => result(read::<Back>(head, body, MAX_SMALL).and_then(|back| self.back(gate, &inbound, back))),
@@ -661,6 +681,14 @@ impl Links {
     fn voice(&self, inbound: &Inbound) -> Result<&Arc<dyn super::hosts::App>, Response> {
         if !inbound.access.operates() {
             return Err(forbidden("read_only", "This link reads only. It starts and changes nothing on this computer."));
+        }
+        self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))
+    }
+
+    /// The app, for a link whose owner let it change this computer's settings when linking.
+    fn settings(&self, inbound: &Inbound) -> Result<&Arc<dyn super::hosts::App>, Response> {
+        if !inbound.settings {
+            return Err(forbidden("settings_off", &format!("{} does not let this computer change its settings. Its owner can allow it with a new pairing code.", self.hosts.name())));
         }
         self.hosts.app().map_err(|reason| Response::error(503, "unavailable", &reason))
     }

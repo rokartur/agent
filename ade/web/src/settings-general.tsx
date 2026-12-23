@@ -10,14 +10,14 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import "./settings-page.css";
 import { DetailsItems } from "./thread-details-items";
+import { useThreadDetailsVisibility } from "./thread-details-prefs";
 import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
 import { useId, useState, type ReactNode } from "react";
 import { msg, useLocale, useTranslation } from "./internationalization";
-import type { SettingField } from "./ipc";
-import { nativeLanguageName, settingsLanguageFromLocale, SUPPORTED_LOCALES, SYSTEM_LANGUAGE } from "./locale";
+import { nativeLanguageName, SUPPORTED_LOCALES, SYSTEM_LANGUAGE } from "./locale";
 import { SettingsIcon } from "./settings-icons";
 import {
   SettingResetButton,
@@ -56,15 +56,9 @@ const SAMPLE_TIME = new Date(2026, 0, 1, 15, 15);
 
 export function GeneralDeviceSettings({
   readOnly,
-  languageField,
-  writeLanguage,
 }: {
-  /** The page shows a project's scope: these are this device's, so they only show their values. */
+  /** The page shows another scope than this device: these are its own, so they only show their values. */
   readOnly: boolean;
-  /** `language` of settings.json at device scope, which a device without its own choice follows. */
-  languageField: SettingField | undefined;
-  /** Writes `language` in this device's settings.json: a value it has, or null to reset it. */
-  writeLanguage: (value: "english" | "polish" | null) => void;
 }) {
   const t = useTranslation();
   const locale = useLocale();
@@ -75,6 +69,7 @@ export function GeneralDeviceSettings({
   const diffColorSchemeTitle = useId();
   const diffIgnoreWhitespaceTitle = useId();
   const diffFilesCollapsedTitle = useId();
+  const detailsShownTitle = useId();
   const detailsTitle = useId();
   const readerTitle = useId();
   const speechTitle = useId();
@@ -96,13 +91,8 @@ export function GeneralDeviceSettings({
   const language = (SUPPORTED_LOCALES as readonly string[]).includes(locale.language)
     ? locale.language
     : SYSTEM_LANGUAGE;
-  const chooseLanguage = (choice: string) => {
-    devicePreferences.set({ language: choice });
-    // English and Polish are the two languages settings.json names: the CLI and the other windows follow them.
-    const shared = settingsLanguageFromLocale(choice);
-    if (shared && languageField && !languageField.locked && languageField.value !== shared) writeLanguage(shared);
-  };
-  const languageChanged = preferences.language !== null || languageField?.set_here === true;
+  const chooseLanguage = (choice: string) => devicePreferences.set({ language: choice });
+  const [threadDetails, showThreadDetails, threadDetailsLocked] = useThreadDetailsVisibility();
 
   return (
     <>
@@ -205,6 +195,30 @@ export function GeneralDeviceSettings({
               <NavigationEntries
                 hidden={sidebar.hiddenNavigation}
                 onChange={(hidden) => void setSidebar("hiddenNavigation", hidden)}
+              />,
+            )}
+          />
+          <SettingsRow
+            id="thread-details"
+            title={t("Thread details")}
+            titleId={detailsShownTitle}
+            description={t("Show a card with the thread's details beside the chat.")}
+            managed={threadDetailsLocked}
+            reset={
+              preferences.threadDetails !== null && !threadDetailsLocked && !readOnly ? (
+                <SettingResetButton
+                  label={t("Reset thread details to default")}
+                  onReset={() => devicePreferences.reset(["threadDetails"])}
+                />
+              ) : undefined
+            }
+            control={guard(
+              detailsShownTitle,
+              <Switch
+                aria-label={t("Thread details")}
+                checked={threadDetails}
+                disabled={threadDetailsLocked}
+                onCheckedChange={(on) => showThreadDetails(!!on)}
               />,
             )}
           />
@@ -359,13 +373,10 @@ export function GeneralDeviceSettings({
             titleId={languageTitle}
             description={t("System default follows your browser or OS language.")}
             reset={
-              languageChanged && !readOnly ? (
+              preferences.language !== null && !readOnly ? (
                 <SettingResetButton
                   label={t("Reset language to default")}
-                  onReset={() => {
-                    devicePreferences.reset(["language"]);
-                    if (languageField?.set_here && !languageField.locked) writeLanguage(null);
-                  }}
+                  onReset={() => devicePreferences.reset(["language"])}
                 />
               ) : undefined
             }

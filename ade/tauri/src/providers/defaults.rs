@@ -26,6 +26,34 @@ pub(crate) fn valid_accent(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
+/// The modes a session may start in. Full access is confirmed in the session.
+pub(crate) const MODES: [&str; 7] = ["ask", "default", "plan", "code", "acceptEdits", "accept-edits", "auto"];
+
+/// Whether an agent's sessions may start in `mode`; empty leaves it to the agent.
+fn validate_mode(mode: &str, limit: &str) -> Result<(), String> {
+    if mode.is_empty() {
+        return Ok(());
+    }
+    if !MODES.contains(&mode) {
+        return Err("Choose an available starting mode. Full access requires confirmation in the session.".into());
+    }
+    if !limit.is_empty() && !event::mode_within(mode, limit) {
+        return Err(format!("This device limits permission modes to {limit}."));
+    }
+    Ok(())
+}
+
+/// Saves the starting mode of the agent `name` alone, as a linked computer changes it.
+pub(crate) fn save_mode(store: &mut Store, name: &str, mode: Option<Value>) -> Result<(), String> {
+    if store.locked(&["agents"]) || store.locked(&["providers"]) {
+        return Err(store.policy.manages("provider settings"));
+    }
+    if let Some(mode) = &mode {
+        validate_mode(mode.as_str().ok_or("Choose an available starting mode.")?, &store.policy.max_mode)?;
+    }
+    store.set_key(None, &["agents", name, "mode"], mode)
+}
+
 fn validate(defaults: &Defaults, limit: &str) -> Result<(), String> {
     if !defaults.command.iter().chain(&defaults.args).all(|arg| allowed_arg(arg)) {
         return Err("Supply literal program arguments without credentials or control characters.".into());
@@ -33,15 +61,7 @@ fn validate(defaults: &Defaults, limit: &str) -> Result<(), String> {
     if !defaults.accent.is_empty() && !valid_accent(&defaults.accent) {
         return Err("Use a six-digit color such as #9463bd.".into());
     }
-    if !defaults.mode.is_empty() {
-        if !matches!(defaults.mode.as_str(), "ask" | "default" | "plan" | "code" | "acceptEdits" | "accept-edits" | "auto") {
-            return Err("Choose an available starting mode. Full access requires confirmation in the session.".into());
-        }
-        if !limit.is_empty() && !event::mode_within(&defaults.mode, limit) {
-            return Err(format!("This device limits permission modes to {limit}."));
-        }
-    }
-    Ok(())
+    validate_mode(&defaults.mode, limit)
 }
 
 fn read(store: &Store, name: &str) -> Result<Value, String> {

@@ -60,16 +60,9 @@ export function resolveLocaleSelection<Locale extends string>(
   return { catalogLocale: fallback, formattingLocale: fallback };
 }
 
-/** `Settings.language` in settings.json has two values, shared with the CLI and the gpui ADE. */
-export type SettingsLanguage = "english" | "polish";
-
+/** `Settings.language` in settings.json: "english" or "polish", what an organization names for its computers. */
 export function localeFromSettingsLanguage(value: unknown): LocaleCode | null {
   return value === "polish" ? "pl" : value === "english" ? "en" : null;
-}
-
-/** The value settings.json takes for `locale`, or null when it has none: the choice then stays on this device. */
-export function settingsLanguageFromLocale(locale: string): SettingsLanguage | null {
-  return locale === "pl" ? "polish" : locale === "en" ? "english" : null;
 }
 
 export interface ResolvedLanguage {
