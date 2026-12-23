@@ -4,7 +4,7 @@
 
 Wiersz: WIN-20
 Data: 2026-12-23
-Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c63f4497bc84dfa1154b872d9c23de0580ca7a3. ADE 0.1.138.
+Rewizja: kod aplikacji 4fd453a97e46631edc2414ea7fb38465e461bd20, testy 9c6c0f3a6d58793955f04711080e194280900ef8 na macOS i 9c63f4497bc84dfa1154b872d9c23de0580ca7a3 na Linuksie (różni je formatowanie i sprzątanie po teście na macOS). ADE 0.1.138.
 
 - macOS 27.3 ARM64 na Studio, pakiet debug `Agent.app` podpisany ad hoc. SHA-256 programu `ade-tauri`: `a3d5fe39de031cb9468a74d96acffd4b41df306184dd0c890398d389b06e0937`.
 - Ubuntu 24.04 ARM64 w kontenerze bez sieci, pakiet release `ADE-linux-aarch64.tar.gz`. SHA-256: `d6846af6519f442e0db3aed0c43341015657cf26a290caf3818a044db19a3c36`.
@@ -26,7 +26,7 @@ Test uruchamia aplikację, a potem oddaje linki systemowi. Aplikacja działając
 3. `agent://pair` z kodem pokazał pytanie „Link the computer at http://127.0.0.1:9?”. Test wybrał Cancel.
 4. Po zamknięciu aplikacji `agent://threads/b` uruchomił ją i otworzył sesję B, choć ostatnio na wierzchu była A.
 
-Na macOS linki dostarczał `open -a`, 2/2 przebiegi (15,3 s i 11,6 s). Na Linuksie `xdg-open` 1.1.3, 4/4 przebiegi (od 5,9 s do 8,3 s).
+Na macOS linki dostarczał `open -a`, 5/5 przebiegów (od 11,0 s do 17,9 s). Na Linuksie `xdg-open` 1.1.3, 4/4 przebiegi (od 5,9 s do 8,3 s).
 
 macOS oddaje schemat aplikacji, która go deklaruje i była otwarta ostatnio, bez względu na `LSHandlerRank`. Sprawdziła to osobna próba na trzech pustych aplikacjach z własnym schematem. Kopia testowa ma więc własny identyfikator `com.rokartur.agent.e2e-links` i nie deklaruje schematu, a link trafia do niej po ścieżce. Deklarację `agent` test odczytuje z Info.plist właściwego pakietu. Domyślny program dla `agent://` po teście był ten sam co przed nim.
 
@@ -58,4 +58,4 @@ Pliki `desktop-links`, `desktop` i `linked-hosts` przeszły na macOS 27/27. Na L
 
 ### Pozostaje
 
-Windows: `os-links.e2e.ts` w tauri.yml i `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` w ade.yml. Test e2e zapisuje klasę `agent` w rejestrze użytkownika, więc na Windows działa tylko w CI.
+Windows: `os-links.e2e.ts` w tauri.yml i `windows_starts_the_app_with_the_link_and_follows_it_when_it_moves` w ade.yml. Plik `ade/core/src/link.rs` z testem przeszedł `cargo clippy --tests --target x86_64-pc-windows-msvc -- -D warnings` w osobnym małym pakiecie na Studio, bez uruchomienia. Test e2e zapisuje klasę `agent` w rejestrze użytkownika, więc na Windows działa tylko w CI.
