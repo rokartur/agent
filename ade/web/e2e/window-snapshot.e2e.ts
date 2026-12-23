@@ -160,7 +160,7 @@ test("a window snapshot attaches the picture and the note of the chosen window a
   await expect(draft).toHaveValue("Keep this draft");
   // Silent, without the shadow, and of the one window that was chosen.
   expect(tools.asked().filter((line) => line.startsWith("-x"))).toEqual([
-    expect.stringMatching(/^-x -o -l42 \S+\/shot\.png$/),
+    expect.stringMatching(/^-x -o -l42 \S+\/snapshot-\d+\.png$/),
   ]);
   await expect
     .poll(() => storedBlobs(home, ".md").map((path) => readFileSync(path, "utf8")))

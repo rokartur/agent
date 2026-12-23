@@ -4,7 +4,7 @@
 use objc2_core_foundation::CGRect;
 
 #[cfg(target_os = "macos")]
-fn bounds(id: u32) -> Option<CGRect> {
+pub(super) fn bounds(id: u32) -> Option<CGRect> {
     use objc2_core_foundation::{CFDictionary, CFString, CFType};
     use objc2_core_graphics::{CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowBounds};
     let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id)?;

@@ -585,5 +585,6 @@
   "This link's pairing code does not read. Make a new link on that computer.": "이 링크의 페어링 코드를 읽을 수 없습니다. 그 컴퓨터에서 새 링크를 만드세요.",
   "Copy pairing link": "페어링 링크 복사",
   "Open it on the other computer: its Agent links to this one.": "다른 컴퓨터에서 열면 그곳의 Agent가 이 컴퓨터에 연결됩니다.",
-  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Whisper가 듣는 언어입니다. 자동 감지는 약 0.2초 더 걸리고 1~2초 길이의 녹음에서는 언어를 잘못 인식할 수 있습니다."
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Whisper가 듣는 언어입니다. 자동 감지는 약 0.2초 더 걸리고 1~2초 길이의 녹음에서는 언어를 잘못 인식할 수 있습니다.",
+  "Describe the captured window's elements and text in its note.": "캡처한 창의 요소와 텍스트를 메모에 설명합니다."
 }

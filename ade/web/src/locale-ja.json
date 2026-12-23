@@ -585,5 +585,6 @@
   "This link's pairing code does not read. Make a new link on that computer.": "このリンクのペアリングコードを読み取れません。そのコンピューターで新しいリンクを作成してください。",
   "Copy pairing link": "ペアリングリンクをコピー",
   "Open it on the other computer: its Agent links to this one.": "もう一方のコンピューターで開くと、そこの Agent がこのコンピューターにリンクします。",
-  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Whisper が聞き取る言語です。自動検出は約 0.2 秒長くかかり、1〜2 秒の録音では言語を誤ることがあります。"
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Whisper が聞き取る言語です。自動検出は約 0.2 秒長くかかり、1〜2 秒の録音では言語を誤ることがあります。",
+  "Describe the captured window's elements and text in its note.": "キャプチャしたウィンドウの要素とテキストをメモに記述します。"
 }
