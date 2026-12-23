@@ -76,7 +76,11 @@ test("DYN-07: menu filters malformed scripts and executes personal and trusted p
     expect(prompt).toContain("count 31");
     await chat(page).getByRole("button", { name: "Allow once", exact: true }).click({ timeout: 5000 });
     await expect.poll(() => shared.model.received("picked-" + i + "-31")).toBe(true);
-    await expect.poll(() => server.observer.lines.filter((event) => event.turn === "end").length).toBe(i + 2);
+    // The result joins the turn that started the workflow, or opens its own once that one has ended.
+    const answer = shared.model.replies.length ? "Completed " : "Done ";
+    await expect(replies(page).last()).toContainText(answer + name);
+    const turns = (edge: string) => server.observer.lines.filter((event) => event.turn === edge).length;
+    await expect.poll(() => turns("end")).toBe(turns("start"));
     shared.model.replies.length = 0;
   }
 });
