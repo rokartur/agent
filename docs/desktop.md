@@ -206,7 +206,7 @@ Open **Settings → Voice** and pick a place under **Transcribe with**. **Automa
 
 A key you paste or sign in for goes to the system keychain: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. `settings.json` holds only a reference to it.
 
-If the place you chose cannot be reached, dictation ends with an error that names it. Agent does not send the recording anywhere else and does not switch to an engine on this computer. Choose another place yourself, or try again.
+If the place you chose cannot be reached, dictation ends with an error that names it. Agent does not send the recording anywhere else and does not switch to an engine on this computer. Choose another place yourself, or try again. Dictation also ends with an error, and the recording is not sent, when you replace or remove the provider’s key while you speak.
 
 ### Pick a local model
 

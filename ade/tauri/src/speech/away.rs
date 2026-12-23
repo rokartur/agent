@@ -19,6 +19,9 @@ pub(super) const FAILED: &str = "environment-failed";
 pub(super) const ENVIRONMENT: &str = "environment:";
 /// How often a wait for another computer looks whether the user dropped the recording.
 const LOOK: Duration = Duration::from_millis(50);
+/// How often a computer at work on a recording is asked whether it is still there: one that went to sleep never answers,
+/// and one with a large model may take many minutes.
+pub(super) const STILL_THERE: Duration = Duration::from_secs(20);
 
 /// A place that turns a recording into words.
 pub(super) trait Away: Send + Sync {
@@ -35,21 +38,21 @@ pub(super) struct Cloud {
     pub(super) client: Client,
     pub(super) hearing: Hearing,
     pub(super) models: Arc<Models>,
-    /// Where the settings say the key is now.
-    pub(super) reference: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    /// Where the key is now.
+    pub(super) place: Box<dyn Fn() -> Option<keys::Place> + Send + Sync>,
     /// The key and where it was, read once per recording: a locked keychain asks the user once.
-    pub(super) key: Mutex<Option<(String, String)>>,
+    pub(super) key: Mutex<Option<(String, keys::Place)>>,
 }
 
 impl Cloud {
-    fn key(&self) -> Result<(String, String), Failure> {
+    fn key(&self) -> Result<(String, keys::Place), Failure> {
         let mut key = self.key.lock().unwrap();
         if let Some(read) = &*key {
             return Ok(read.clone());
         }
-        let at = (self.reference)();
-        let read = keys::read(self.provider, at.as_deref()).map_err(|why| self.provider.failure(why))?;
-        Ok(key.insert((read, at.unwrap_or_default())).clone())
+        let at = (self.place)().ok_or_else(|| self.provider.failure(Why::MissingKey))?;
+        let read = keys::read(self.provider, Some(&at.reference)).map_err(|why| self.provider.failure(why))?;
+        Ok(key.insert((read, at)).clone())
     }
 }
 
@@ -71,7 +74,7 @@ impl Away for Cloud {
         self.ready()?;
         let (key, at) = self.key()?;
         // Removed or replaced while the user spoke: the recording is not sent with a key they took back.
-        if (self.reference)().as_deref() != Some(&at) {
+        if (self.place)().as_ref() != Some(&at) {
             return Err(self.provider.failure(Why::KeyChanged));
         }
         if cancelled() {
@@ -92,6 +95,8 @@ pub(super) struct Environment {
     pub(super) hearing: Hearing,
     pub(super) translate: bool,
     pub(super) ask: Ask,
+    /// `STILL_THERE`, or less in a test.
+    pub(super) pace: Duration,
 }
 
 impl Environment {
@@ -133,6 +138,20 @@ impl Away for Environment {
         let (answer, waited) = mpsc::channel();
         let ask = self.ask.clone();
         std::thread::spawn(move || answer.send(ask("transcribe", asked)));
+        let (ask, pace) = (self.ask.clone(), self.pace);
+        let (_waiting, left) = mpsc::channel::<()>();
+        let (lost, gone) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut silent = false;
+            while left.recv_timeout(pace) == Err(mpsc::RecvTimeoutError::Timeout) {
+                match ask("voice", json!({})) {
+                    Ok(_) => silent = false,
+                    // Once may be a computer busy with the recording.
+                    Err(_) if !silent => silent = true,
+                    Err(problem) => return drop(lost.send(problem)),
+                }
+            }
+        });
         loop {
             match waited.recv_timeout(LOOK) {
                 Ok(answer) => {
@@ -140,7 +159,11 @@ impl Away for Environment {
                     return answer["text"].as_str().map(|text| Some(text.to_string())).ok_or_else(|| Failure::new(FAILED, format!("{} answered without any text.", self.label)));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if cancelled() => return Ok(None),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Ok(problem) = gone.try_recv() {
+                        return self.answered(Err(problem)).map(|_| None);
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Failure::new(FAILED, format!("{} did not answer.", self.label))),
             }
         }
@@ -171,5 +194,64 @@ impl Places {
             return Some(format!("Sending a recording to {} needs curl, and this device has none.", provider.company()));
         }
         (!self.keyed.contains(&provider)).then(|| provider.failure(Why::MissingKey).message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    fn hearing() -> Hearing {
+        Hearing { language: "auto".into(), words: Vec::new(), silence_filtering: true, model: String::new() }
+    }
+
+    #[test]
+    fn a_key_replaced_or_taken_back_while_the_user_speaks_is_not_used() {
+        let dir = tempfile::Builder::new().prefix("ade-w2-voice-away-").tempdir().unwrap();
+        let now = Arc::new(Mutex::new(keys::Place::test("keychain:agent-voice-openai", 1)));
+        let place = now.clone();
+        let cloud = Cloud {
+            provider: Provider::Openai,
+            // It would leave a trace.
+            client: Client::to(Path::new("/no/curl"), dir.path(), "http://127.0.0.1:1"),
+            hearing: hearing(),
+            models: Arc::default(),
+            place: Box::new(move || place.lock().unwrap().clone()),
+            // As `ready` leaves it.
+            key: Mutex::new(Some(("sk-old".into(), keys::Place::test("keychain:agent-voice-openai", 1).unwrap()))),
+        };
+        let sent = || cloud.transcribe(Path::new("/no/recording.wav"), &mut || true);
+        assert_eq!(sent(), Ok(None), "the same key: the user dropped it only now");
+        for place in [keys::Place::test("keychain:agent-voice-openai", 2), keys::Place::test("op://Work/OpenAI/key", 1), None] {
+            *now.lock().unwrap() = place;
+            assert_eq!(sent(), Err(Provider::Openai.failure(Why::KeyChanged)));
+        }
+    }
+
+    #[test]
+    fn a_computer_that_goes_away_at_work_is_named_and_a_slow_one_is_waited_for() {
+        let dir = tempfile::Builder::new().prefix("ade-w2-voice-away-").tempdir().unwrap();
+        let wav = dir.path().join("one.wav");
+        std::fs::write(&wav, "sound").unwrap();
+        // Silent from the look `from` on, for `looks` of them.
+        let dictate = |from: u32, looks: u32, works: Duration| {
+            let looked = AtomicU32::new(0);
+            let ask: Ask = Arc::new(move |name, _| {
+                if name == "transcribe" {
+                    std::thread::sleep(works);
+                    return Ok(json!({"text": "fix the parser"}));
+                }
+                let look = looked.fetch_add(1, Ordering::Relaxed);
+                if (from..from + looks).contains(&look) { Err("Studio did not answer at http://127.0.0.1:1.".into()) } else { Ok(json!({})) }
+            });
+            let studio = Environment { id: "a".into(), label: "Studio".into(), hearing: hearing(), translate: false, ask, pace: Duration::from_millis(20) };
+            studio.transcribe(&wav, &mut || false)
+        };
+        let text = Ok(Some("fix the parser".to_string()));
+        assert_eq!(dictate(0, 0, Duration::from_millis(400)), text);
+        assert_eq!(dictate(1, 1, Duration::from_millis(400)), text, "one look without an answer is not the end");
+        assert_eq!(dictate(1, 99, Duration::from_secs(5)), Err(Failure::new(FAILED, "Studio did not answer at http://127.0.0.1:1.")));
     }
 }

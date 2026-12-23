@@ -529,9 +529,9 @@ pub struct Speech {
 /// Asks a linked environment: the link's id, the route's name and its parameters.
 type AskLink = Arc<dyn Fn(&str, &str, serde_json::Value) -> Result<serde_json::Value, String> + Send + Sync>;
 
-/// How a recording reaches the places away from this device: the keys' references, and calls to linked environments.
+/// How a recording reaches the places away from this device: where the keys are, and calls to linked environments.
 struct Reach {
-    reference: Arc<dyn Fn(Provider) -> Option<String> + Send + Sync>,
+    key_place: Arc<dyn Fn(Provider) -> Option<keys::Place> + Send + Sync>,
     ask: AskLink,
 }
 
@@ -539,7 +539,7 @@ impl Reach {
     fn of(app: &AppHandle) -> Reach {
         let (store, links) = (app.clone(), app.clone());
         Reach {
-            reference: Arc::new(move |provider| keys::reference(&store.state::<Mutex<Store>>().lock().unwrap(), provider)),
+            key_place: Arc::new(move |provider| keys::place(&store.state::<Mutex<Store>>().lock().unwrap(), provider)),
             ask: Arc::new(move |link, name, params| crate::linked_hosts::ask(&links, link, name, params)),
         }
     }
@@ -586,12 +586,12 @@ impl Speech {
                 let label = setup.places.linked.iter().find(|linked| linked.id == *link).map(|linked| linked.label.clone()).unwrap_or_default();
                 let (ask, id) = (reach.ask.clone(), link.clone());
                 let ask: away::Ask = Arc::new(move |name, params| ask(&id, name, params));
-                Some(Arc::new(away::Environment { id: link.clone(), label, hearing, translate: options.translate.unwrap_or(false), ask }))
+                Some(Arc::new(away::Environment { id: link.clone(), label, hearing, translate: options.translate.unwrap_or(false), ask, pace: away::STILL_THERE }))
             }
             Engine::Cloud(provider) => {
                 let client = setup.client().map_err(|error| Failure::new("start-failed", error))?;
-                let (reference, provider) = (reach.reference.clone(), *provider);
-                Some(Arc::new(away::Cloud { provider, client, hearing, models: self.listed.clone(), reference: Box::new(move || reference(provider)), key: Mutex::new(None) }))
+                let (place, provider) = (reach.key_place.clone(), *provider);
+                Some(Arc::new(away::Cloud { provider, client, hearing, models: self.listed.clone(), place: Box::new(move || place(provider)), key: Mutex::new(None) }))
             }
             _ => None,
         })
@@ -837,6 +837,8 @@ fn signing_in(app: &AppHandle) -> sign_in::Finish {
         let key = sign_in::exchange(&Setup::read().client().map_err(failed)?, code, verifier)?;
         keys::save(&app.state::<Mutex<Store>>(), Provider::Openrouter, &key).map_err(failed)?;
         *app.state::<Speech>().available.lock().unwrap() = None;
+        // A reading that runs goes on with the new key.
+        app.state::<Speech>().reading.forget_key();
         Ok(())
     })
 }
@@ -1042,7 +1044,7 @@ mod tests {
 
     /// For the engines of this device, which reach nobody.
     fn nowhere() -> Reach {
-        Reach { reference: Arc::new(|_| None), ask: Arc::new(|_, _, _| panic!("no linked environment is asked")) }
+        Reach { key_place: Arc::new(|_| None), ask: Arc::new(|_, _, _| panic!("no linked environment is asked")) }
     }
 
     fn wait_for(events: &mpsc::Receiver<DictationEvent>, wanted: impl Fn(&DictationEvent) -> bool) {
@@ -1335,7 +1337,7 @@ mod tests {
         let dictate = |answer: fn(&str) -> Result<serde_json::Value, String>| {
             let kept = asked.clone();
             let reach = Reach {
-                reference: Arc::new(|_| None),
+                key_place: Arc::new(|_| None),
                 ask: Arc::new(move |link, name, _| {
                     kept.lock().unwrap().push((link.into(), name.into()));
                     answer(name)

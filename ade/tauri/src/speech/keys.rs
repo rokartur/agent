@@ -4,6 +4,7 @@
 //! system prompt shown, before a recording needs it.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ade_core::store::Store;
 use serde::Serialize;
@@ -55,6 +56,33 @@ pub(super) fn reference(store: &Store, provider: Provider) -> Option<String> {
     kept.as_str().filter(|reference| is_reference(reference)).map(str::to_string)
 }
 
+/// How often the user gave or took back each provider's key since the app started. A key put in place of another has the
+/// same reference: this tells them apart without opening the keychain again.
+static CHANGES: [AtomicU64; Provider::ALL.len()] = [const { AtomicU64::new(0) }; Provider::ALL.len()];
+
+fn changes(provider: Provider) -> &'static AtomicU64 {
+    &CHANGES[provider as usize]
+}
+
+/// Where a key is, and which of those kept there it is: equal while the key is the same one.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Place {
+    pub(super) reference: String,
+    change: u64,
+}
+
+#[cfg(test)]
+impl Place {
+    pub(super) fn test(reference: &str, change: u64) -> Option<Place> {
+        Some(Place { reference: reference.into(), change })
+    }
+}
+
+pub(super) fn place(store: &Store, provider: Provider) -> Option<Place> {
+    let change = changes(provider).load(Ordering::SeqCst);
+    reference(store, provider).map(|reference| Place { reference, change })
+}
+
 fn is_reference(text: &str) -> bool {
     text.strip_prefix("keychain:").is_some_and(|item| !item.is_empty()) || text.starts_with("op://")
 }
@@ -104,7 +132,10 @@ pub(super) fn save(store: &Mutex<Store>, provider: Provider, given: &str) -> Res
         if !is_key(given) {
             return Err("Enter an API key, not a URL or secret reference.".into());
         }
-        ade_core::keychain::write(&item(provider), given)?;
+        let written = ade_core::keychain::write(&item(provider), given);
+        // Even a write that failed may have taken the one before away.
+        changes(provider).fetch_add(1, Ordering::SeqCst);
+        written?;
         own(provider)
     };
     if before.as_deref() != Some(&kept) {
@@ -165,6 +196,19 @@ mod tests {
         let view = serde_json::to_string(&view(&store.lock().unwrap())).unwrap();
         assert!(!view.contains("sk-plain") && !view.contains("op://") && !view.contains("keychain:"), "{view}");
         assert!(view.starts_with(r#"{"providers":[{"id":"openai","label":"OpenAI","company":"OpenAI","key":"saved"}"#), "{view}");
+    }
+
+    #[test]
+    fn a_key_put_in_place_of_another_is_another_at_the_same_reference() {
+        let (_dir, store) = store();
+        let now = || place(&store.lock().unwrap(), Provider::Elevenlabs);
+        assert_eq!(now(), None);
+        store.lock().unwrap().set_key(None, &[SETTING, "elevenlabs"], Some(json!("keychain:agent-voice-elevenlabs"))).unwrap();
+        let first = now().unwrap();
+        assert_eq!(now().as_ref(), Some(&first));
+        changes(Provider::Elevenlabs).fetch_add(1, Ordering::SeqCst);
+        let second = now().unwrap();
+        assert!(second != first && second.reference == first.reference);
     }
 
     #[test]

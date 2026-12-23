@@ -48,13 +48,18 @@ type Provider = keyof typeof PROVIDERS;
 
 const draftOf = (page: Page) => page.getByRole("textbox", { name: "Message", exact: true });
 
-/** Records the tone and stops once ffmpeg has written it. */
-async function dictate(page: Page, tools: ReturnType<typeof voiceTools>) {
+/** Starts a recording of the tone. */
+async function record(page: Page, tools: ReturnType<typeof voiceTools>) {
   const captured = join(tools.dir, "captured");
   await draftOf(page).fill("");
   writeFileSync(captured, "");
   await page.getByRole("button", { name: "Start voice input", exact: true }).click();
   await expect(page.locator("[data-voice]")).toHaveAttribute("data-voice", "recording");
+}
+
+/** Records the tone and stops. */
+async function dictate(page: Page, tools: ReturnType<typeof voiceTools>) {
+  await record(page, tools);
   await page.getByRole("button", { name: "Stop voice input", exact: true }).click();
 }
 
@@ -119,6 +124,22 @@ test("a cloud provider is used only with a key, which stays in the system keycha
     expect(fields.at(-1)![0], "the file is last").toBe("file");
     expect(body.includes(tone())).toBe(true);
   }
+
+  // A key replaced while the user speaks: the recording is sent with neither, and the next one with the new key.
+  cloud.asked.length = 0;
+  await record(app.page, tools);
+  // Time to read the key of now from the keychain.
+  await app.page.waitForTimeout(2_000);
+  keys.elevenlabs = "eleven-other-key";
+  await invoke(app.page, "voice_cloud_key_set", { provider: "elevenlabs", key: keys.elevenlabs });
+  await app.page.getByRole("button", { name: "Stop voice input", exact: true }).click();
+  await expect(
+    app.page.getByRole("alert").filter({ hasText: "The ElevenLabs key changed before your recording was sent." }),
+  ).toBeVisible();
+  expect(cloud.asked).toEqual([]);
+  await dictate(app.page, tools);
+  await expect(draftOf(app.page)).toHaveValue("elevenlabs heard this");
+  expect(cloud.asked.map(({ headers }) => headers["xi-api-key"])).toEqual([keys.elevenlabs]);
 
   // A refused key ends the recording with a note that names the provider; no other place hears it.
   cloud.answers[PROVIDERS.elevenlabs.path] = [401, { detail: { status: "invalid_api_key", message: "acme secret" } }];
