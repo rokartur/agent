@@ -168,6 +168,7 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 Command::Prompt(text, images, display) => {
                     agent.images = images;
                     agent.prompt_display = display;
+                    agent.mcp.client_settled(crate::acp::MCP_WAIT);
                     let result = agent.pursue(&text, &mut |event| {
                         let _ = events.send(Msg::Agent(event));
                     });

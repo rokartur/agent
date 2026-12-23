@@ -1,5 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { chromium } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 
 test.skip(process.platform === "win32", "Isolated agents use POSIX launchers.");
@@ -50,8 +52,14 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
  }
  if(method==="session/cancel"&&name==="goose")return send({id:pending,result:{stopReason:"cancelled"}});
  if(id===undefined)return;
- fs.appendFileSync(log,JSON.stringify({name,method,choice:params?.modeId,resume:params?.sessionId,home:process.env.CLAUDE_CONFIG_DIR,pid:process.pid,args:process.argv.slice(4),tag:process.env.ORCHARD_TAG})+"\n");
+ fs.appendFileSync(log,JSON.stringify({name,method,choice:params?.modeId,resume:params?.sessionId,home:process.env[name==="codex"?"CODEX_HOME":"CLAUDE_CONFIG_DIR"],cwd:process.cwd(),pid:process.pid,args:process.argv.slice(4),tag:process.env.ORCHARD_TAG})+"\n");
  if(method==="initialize")return send({id,result:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}}}});
+ if(method==="thread/start"||method==="thread/resume")return send({id,result:{thread:{id:params.threadId??sessionId},model:"fixture"}});
+ if(method==="turn/start"){
+  send({id,result:{turn:{id:"turn"}}});
+  send({method:"item/agentMessage/delta",params:{threadId:params.threadId,turnId:"turn",delta:"Reply from "+process.env.CODEX_HOME}});
+  return send({method:"turn/completed",params:{threadId:params.threadId,turn:{id:"turn",status:"completed"}}});
+ }
  if(method==="session/resume")return send({id,result:{sessionId:params.sessionId}});
  if(method==="session/new"){
     const ready=()=>send({id,result:{sessionId,...(["opencode","cursor-agent","claude-agent-acp"].includes(name)?{modes:{currentModeId:"ask",availableModes:[{id:"ask",name:"Ask"},{id:"plan",name:"Plan"}]}}:{})}});
@@ -112,6 +120,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
               choice?: string;
               resume?: string;
               home?: string;
+              cwd?: string;
               pid: number;
               args: string[];
               tag?: string;
@@ -241,6 +250,144 @@ exec /bin/sleep 90
     expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
   } finally {
     await app.quit();
+  }
+});
+
+test("AGT-41: two Codex accounts keep two CODEX_HOME directories, and the default keeps its own", async ({
+  launch,
+}) => {
+  const f = fixture();
+  const accounts = ["red", "green", ""];
+  seedIndex(
+    f.home,
+    accounts.map((account, i) => ({
+      id: account || "own",
+      title: account || "own",
+      cwd: f.home,
+      command: ["codex", "app-server"],
+      account,
+      updated: i + 1,
+    })),
+  );
+  const app = await launch(f.home, f.env, { inheritEnv: false });
+  try {
+    const directory = (account: string) => join(f.home, ".agents", "app", "accounts", "Codex", account);
+    for (const name of ["red", "green"])
+      await invoke(app.page, "provider_change", { change: { type: "add_account", id: "codex", name } });
+    await Promise.all(
+      accounts.map((account) =>
+        invoke(app.page, "send_prompt", { id: account || "own", text: "Inspect fruit.", attachments: [] }),
+      ),
+    );
+    const turns = () => f.calls().filter((call) => call.name === "codex" && call.method === "turn/start");
+    await expect.poll(() => turns().length).toBe(3);
+    expect(
+      turns()
+        .map((call) => call.home ?? "")
+        .sort(),
+    ).toEqual(["", directory("green"), directory("red")]);
+    expect(new Set(turns().map((call) => call.pid)).size).toBe(3);
+    for (const account of ["red", "green"]) {
+      expect(statSync(directory(account)).isDirectory()).toBe(true);
+      await app.page.locator(`[data-session="${account}"]`).click();
+      await expect(app.page.getByTestId("chat").getByText(`Reply from ${directory(account)}`)).toBeVisible();
+    }
+  } finally {
+    await app.quit();
+  }
+});
+
+// `open` hands the app to Launch Services, as a click in Finder does: launchd's environment, and / as its folder.
+test("AGT-41: an app that Launch Services starts takes PATH and variables from the login shell", async () => {
+  test.skip(process.platform !== "darwin", "Launch Services belongs to macOS.");
+  test.setTimeout(120_000);
+  const f = fixture(),
+    copy = join(f.home, "Orchard.app"),
+    plist = join(copy, "Contents", "Info.plist"),
+    said = join(f.home, "stderr");
+  // The copy has a name of its own and claims no links or files: the computer's defaults stay as they are.
+  execFileSync("/bin/cp", ["-cR", join(process.env.ADE_APP!, "..", "..", ".."), copy]);
+  const entitlements = join(f.home, "entitlements.plist");
+  writeFileSync(
+    entitlements,
+    execFileSync("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", copy], {
+      stdio: ["ignore", "pipe", "ignore"],
+    }),
+  );
+  execFileSync("/usr/bin/plutil", [
+    "-replace",
+    "CFBundleIdentifier",
+    "-string",
+    "com.rokartur.agent.e2e-finder",
+    plist,
+  ]);
+  for (const key of ["CFBundleURLTypes", "CFBundleDocumentTypes"])
+    spawnSync("/usr/bin/plutil", ["-remove", key, plist], { stdio: "ignore" });
+  execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", "--entitlements", entitlements, copy], {
+    stdio: "ignore",
+  });
+  const profile = `export PATH="${join(f.home, "bin")}:/usr/bin:/bin"\nexport ORCHARD_TAG="from the login shell"\n`;
+  writeFileSync(join(f.home, ".zshrc"), `echo "a greeting"\n${profile}`);
+  mkdirSync(join(f.home, "tmp"));
+  const port = Number(process.env.ADE_E2E_PORT ?? 9333) + 1;
+  const env = {
+    HOME: f.home,
+    CFFIXED_USER_HOME: f.home,
+    TMPDIR: join(f.home, "tmp"),
+    SHELL: "/bin/zsh",
+    ADE_ONBOARDING: "off",
+    ADE_ALL_PROVIDERS: "on",
+  };
+  const pids = () =>
+    spawnSync("/usr/bin/pgrep", ["-f", join(copy, "Contents", "MacOS")], { encoding: "utf8" })
+      .stdout.split("\n")
+      .filter(Boolean);
+  try {
+    execFileSync(
+      "/usr/bin/open",
+      [
+        "-n",
+        "-g",
+        "--stderr",
+        said,
+        ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
+        copy,
+        "--args",
+        `--remote-debugging-port=${port}`,
+      ],
+      // What this test runs with must not be what the app finds.
+      { env: { HOME: process.env.HOME!, PATH: "/usr/bin:/bin" } },
+    );
+    const announced = () =>
+      existsSync(said) ? /^DevTools listening on (ws:\S+)/m.exec(readFileSync(said, "utf8"))?.[1] : undefined;
+    await expect.poll(announced, { timeout: 40_000 }).toMatch(new RegExp(`^ws://127\\.0\\.0\\.1:${port}/`));
+    const browser = await chromium.connectOverCDP(announced()!);
+    const main = () =>
+      browser
+        .contexts()
+        .flatMap((context) => context.pages())
+        .find((page) => /tauri(\.localhost|:\/\/localhost)\/(index\.html)?([?#]|$)/.test(page.url()));
+    await expect.poll(() => !!main(), { timeout: 30_000 }).toBe(true);
+    const page = main()!;
+    await page.locator('[data-session="first"]').waitFor();
+    // Started by launchd in /, so nothing here comes from the shell that runs the tests.
+    const [pid] = pids();
+    expect(execFileSync("/bin/ps", ["-o", "ppid=", "-p", pid!]).toString().trim()).toBe("1");
+    expect(execFileSync("/usr/sbin/lsof", ["-a", "-p", pid!, "-d", "cwd", "-Fn"]).toString()).toMatch(/^n\/$/m);
+    f.release(".ready");
+    await invoke(page, "send_prompt", { id: "first", text: "Inspect fruit.", attachments: [] });
+    await expect(page.getByTestId("chat").getByText("Reply from gemini")).toBeVisible();
+    // Found on the login shell's PATH, and given its variable.
+    expect(f.calls()).toContainEqual(
+      expect.objectContaining({ name: "gemini", method: "session/prompt", tag: "from the login shell", cwd: f.home }),
+    );
+    await invoke(page, "quit").catch(() => {});
+    await browser.close();
+    await expect.poll(pids, { timeout: 30_000 }).toEqual([]);
+  } finally {
+    for (const pid of pids()) spawnSync("/bin/kill", ["-9", pid]);
+    const support = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support";
+    spawnSync(join(support, "lsregister"), ["-u", copy]);
   }
 });
 

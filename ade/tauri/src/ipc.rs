@@ -344,6 +344,18 @@ impl Sessions {
         received
     }
 
+    /// Hands new records of the session to every window.
+    pub(crate) fn announce(&self, id: &str, records: &[Record]) {
+        let windows: Vec<_> = self.windows.lock().unwrap().values().cloned().collect();
+        for window in windows {
+            for record in records {
+                if window.send_blocking(Update { session: id.to_string(), record: record.clone() }).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
     /// Only inspect the requested session. Opening the sidebar must not load every transcript.
     pub fn can_mark_unread(&self, store: &Store, meta: &SessionMeta) -> bool {
         if store.running().contains(&meta.id) || meta.working {
@@ -1353,6 +1365,7 @@ async fn send(app: AppHandle, id: String, mut text: String, mut attachments: Vec
             return Err("A turn is running. Your draft is unchanged.".into());
         }
         let sessions = app.state::<Sessions>();
+        let meta = crate::providers::follow_codex_login(&mut store, &sessions, meta)?;
         if let Some(ticket) = &ticket {
             let retry = crate::providers::recovery::claim(&store, &sessions, &meta, ticket)?;
             text = retry.text;
@@ -1946,7 +1959,8 @@ impl SessionReply {
                 matches!(task.kind.as_str(), "shell" | "agent" | "job" | "session")
                     && task.id == redact(&task.id)
                     && !task.id.is_empty()
-                    && task.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    // A session on another computer is `<computer>:<id>`.
+                    && task.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || (task.kind == "session" && matches!(b, b':' | b'.')))
             });
         }
         if self.document.as_ref().is_some_and(|doc| redact(&doc.content) != doc.content || redact(&doc.path) != doc.path) {
@@ -2150,9 +2164,10 @@ pub async fn control(app: &AppHandle, id: &str, request: Value) -> Result<Sessio
 
 /// The session, its agent's command line under the settings in effect, and its live state.
 fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>), String> {
-    let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+    let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
     let meta = store.session(id).ok_or_else(|| format!("no session {id}"))?;
     require_unarchived(&meta)?;
+    let meta = crate::providers::follow_codex_login(&mut store, &app.state::<Sessions>(), meta)?;
     let live = live(app, &store, id)?;
     let (command, launch) = launch_for_session(app, &store, &meta, &live)?;
     Ok((SessionMeta { command, ..meta }, launch, live))
@@ -2231,6 +2246,10 @@ fn launch_for_session(app: &AppHandle, store: &Store, meta: &SessionMeta, live: 
     }
     if agents::speaks_codex(&command) {
         launch.codex_mcp_gateways.extend(pull_requests::server(app, live, meta));
+    }
+    // `agent serve` on this machine runs them for as long as this window stays attached.
+    if agents::attaches(&command) && agents::attach::host(&command).is_none() {
+        launch.mcp_servers.extend(pull_requests::server(app, live, meta));
     }
     // Only the ACP adapter on this machine consumes local stdio MCP servers.
     // Never pass a device capability to a remote relay or persist it in settings.
@@ -2353,7 +2372,7 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
     }
     if let Some(known) = agents::known(&original) {
         crate::providers::profile::apply(store, known.name, &meta.account, &mut command, &mut launch.env);
-        launch.codex_chatgpt = known.name == "Codex" && crate::providers::chatgpt::active(store, &meta.account);
+        launch.codex_chatgpt = crate::providers::chatgpt::runs(store, meta);
     }
     if meta.private {
         agents::attach::require_private(&mut command);
@@ -2484,7 +2503,9 @@ pub fn child_approvals(store: State<Mutex<Store>>, sessions: State<Sessions>, pa
 #[tauri::command]
 pub async fn answer_child_approval(store: State<'_, Mutex<Store>>, sessions: State<'_, Sessions>, parent: String, child: String, token: String, option: String) -> Result<(), String> {
     let (live, agent, request, answer) = approvals::reserve(&store.lock().unwrap(), &sessions, &parent, &child, &token, option)?;
-    if let Agent::Attach(attach) = &*agent {
+    if let Agent::Attach(attach) = &*agent
+        && !app_approval::own(&request)
+    {
         let result = attach.answer_confirmed(&request, answer).await;
         if result.is_err() {
             live.state.lock().unwrap().retry(&request);
@@ -2532,7 +2553,8 @@ pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&st
 pub async fn answer(sessions: State<'_, Sessions>, id: String, request: Value, answer: Value) -> Result<(), String> {
     let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The agent that asked has ended.")?;
     let adapter = live.agent.lock().unwrap().clone();
-    if let Some(Agent::Attach(attach)) = adapter.as_deref() {
+    // The session server knows nothing of what Agent itself asked in its session.
+    if let Some(Agent::Attach(attach)) = adapter.as_deref().filter(|_| !app_approval::own(&request)) {
         live.state.lock().unwrap().start_answer(&request, &answer)?;
         let result = attach.answer_confirmed(&request, answer).await;
         if result.is_err() {
@@ -3098,14 +3120,7 @@ fn record_events(app: &AppHandle, id: &str, log: Option<&Log>, mut next: u64, so
             records.push(Record { seq: next, at: store::now_ms(), event: Event::Error { text } });
             next += 1;
         }
-        let windows: Vec<_> = sessions.windows.lock().unwrap().values().cloned().collect();
-        for window in windows {
-            for record in &records {
-                if window.send_blocking(Update { session: id.to_string(), record: record.clone() }).is_err() {
-                    break;
-                }
-            }
-        }
+        sessions.announce(id, &records);
     }
 }
 
@@ -3415,6 +3430,13 @@ mod tests {
         assert!(workflow.phases[0].steps[0].agent.is_none());
         assert_eq!(workflow.phases[0].steps[1].agent.as_deref(), Some("sa-2"));
         assert!(!serde_json::to_string(&reply).unwrap().contains(token));
+    }
+
+    #[test]
+    fn a_task_keeps_its_place_only_with_an_id_a_command_can_name() {
+        let kept = |kind: &str, id: &str| !serde_json::from_value::<SessionReply>(json!({"tasks":[{"kind":kind,"id":id,"summary":"Pears"}]})).unwrap().redacted().tasks.unwrap().is_empty();
+        assert!(kept("session", "cafe1234") && kept("session", "studio.example:cafe1234") && kept("shell", "sh-2"));
+        assert!(!kept("shell", "studio:sh-2") && !kept("session", "cafe1234 /reload") && !kept("session", "") && !kept("other", "a"));
     }
 
     #[test]

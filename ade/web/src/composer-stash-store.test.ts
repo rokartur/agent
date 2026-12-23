@@ -128,3 +128,25 @@ test("uploaded files stay on their original host and expire at 24 hours, leaving
   expect(store.take(entry!.id)).toEqual({ entry, files: null });
   expect(canRestoreStash({ ...restored, files: [] }, "local", "other")).toBe(true);
 });
+
+test("CHAT-36: a prompt that names a saved key stays on the computer that holds the key", () => {
+  const storage = memory();
+  const store = createStashStore(storage);
+  for (const path of ["/home/a/secrets/files/", "C:\\Users\\a\\secrets\\files\\"]) {
+    const text = "Deploy with TOKEN (saved in `" + path + "0123456789abcdef0123456789abcdef`; read it)";
+    store.add({ ...draft(text), environment: "local" });
+    for (const entry of [store.list()[0]!, createStashStore(storage).list()[0]!]) {
+      expect(canRestoreStash(entry, "local", "other")).toBe(true);
+      expect(canRestoreStash(entry, "host:two", "s")).toBe(false);
+      // Stashed before entries named their computer: only the session that wrote it surely has the key.
+      const { environment: _, ...old } = entry;
+      expect([canRestoreStash(old, "local", "other"), canRestoreStash(old, "local", old.session)]).toEqual([
+        false,
+        true,
+      ]);
+    }
+  }
+  store.add({ ...draft("read secrets/files/README"), environment: "local" });
+  expect(store.list()[0]).not.toHaveProperty("environment");
+  expect(canRestoreStash(store.list()[0]!, "host:two", "s")).toBe(true);
+});

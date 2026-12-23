@@ -21,6 +21,7 @@ import { matchesKeyboardEvent, useHotkey } from "@tanstack/react-hotkeys";
 import { ParallelContext, type Parallel } from "./parallel-models";
 import { Fragment, useContext, useEffect, useRef } from "react";
 import { useDevicePreferences } from "./settings-store";
+import { ChatGptPlanItems } from "./chatgpt-plan";
 import { ModelBrowser, useModelMenu } from "./model-picker";
 import { orderedModels, recordModel, useModelPreferences } from "./model-preferences";
 import { Icon } from "./icon";
@@ -42,6 +43,8 @@ type Props = {
   /** The command line of the session's agent. */
   agent: readonly string[];
   config: readonly ConfigOption[];
+  /** Codex runs on the account's ChatGPT connection, which has no speed options. */
+  chatgpt?: boolean;
   onAgent: (command: string) => void;
   /** A choice of one of the agent's pickers. The composer asks before it allows full access. */
   onOption: (option: ConfigOption, value: string) => void;
@@ -189,6 +192,7 @@ function ModelOptions({
   effort,
   onEffort,
   close,
+  chatgpt,
 }: {
   option: ConfigOption;
   models: Models;
@@ -196,6 +200,7 @@ function ModelOptions({
   effort?: ConfigOption;
   onEffort: PickEffort;
   close: () => void;
+  chatgpt?: boolean;
 }) {
   const t = useTranslation();
   const parallel = useContext(ParallelContext);
@@ -338,6 +343,7 @@ function ModelOptions({
           </MenuSubContent>
         </MenuSub>
       )}
+      {chatgpt && <ChatGptPlanItems />}
     </MenuGroup>
   );
 }
@@ -390,12 +396,14 @@ function ModelControl({
   onOption,
   effort,
   onEffort,
+  chatgpt,
 }: {
   option: ConfigOption;
   models: Models;
   onOption: Props["onOption"];
   effort?: ConfigOption;
   onEffort: PickEffort;
+  chatgpt?: boolean;
 }) {
   const { disabled, textareaRef } = usePromptInput("ModelControl");
   const choices = orderedModels(option, models.pref, models.starred);
@@ -427,13 +435,14 @@ function ModelControl({
           effort={effort}
           onEffort={onEffort}
           close={() => menu.onOpenChange(false)}
+          chatgpt={chatgpt}
         />
       </MenuContent>
     </Menu>
   );
 }
 
-function WideControls({ agents, agent, config, onAgent, onOption, onEffort, models, bars }: Controls) {
+function WideControls({ agents, agent, config, chatgpt, onAgent, onOption, onEffort, models, bars }: Controls) {
   return (
     <>
       {agents.length > 0 && (
@@ -454,6 +463,7 @@ function WideControls({ agents, agent, config, onAgent, onOption, onEffort, mode
             onOption={onOption}
             effort={effortOf(config)}
             onEffort={onEffort}
+            chatgpt={chatgpt}
           />
         ) : (
           <PromptInputSelect
@@ -486,7 +496,7 @@ function WideControls({ agents, agent, config, onAgent, onOption, onEffort, mode
   );
 }
 
-function CompactControls({ agents, agent, config, onAgent, onOption, onEffort, models, bars }: Controls) {
+function CompactControls({ agents, agent, config, chatgpt, onAgent, onOption, onEffort, models, bars }: Controls) {
   const { disabled, textareaRef, announce } = usePromptInput("ComposerControls");
   // A picker's key steps it although its button is folded away. One registration per key: the first picker of a
   // category has it, as the first button would.
@@ -545,6 +555,7 @@ function CompactControls({ agents, agent, config, onAgent, onOption, onEffort, m
                 effort={effortOf(config)}
                 onEffort={onEffort}
                 close={() => menu.onOpenChange(false)}
+                chatgpt={chatgpt}
               />
             ) : (
               <MenuGroup>

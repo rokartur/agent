@@ -438,5 +438,10 @@
   "Saving makes a copy of your own; the published theme stays as it is.": "保存すると自分用のコピーが作成され、公開されたテーマはそのまま残ります。",
   "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "公開されたテーマの CSS はそのファイルにあります。色のコピーを保存してから、コピーを編集してください。",
   "Managed by {organization}.": "{organization}が管理しています。",
-  "Get help": "ヘルプ"
+  "Get help": "ヘルプ",
+  "Using ChatGPT plan": "ChatGPT プランを使用中",
+  "Manage usage": "使用量を管理",
+  "ChatGPT shared usage": "ChatGPT の共有使用量",
+  "ChatGPT usage limit reached": "ChatGPT の使用量の上限に達しました",
+  "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.": "この ChatGPT 接続では高速と超高速を利用できません。アカウントで利用できる速度オプションを使うには、既存の Codex CLI ログインを使用してください。"
 }

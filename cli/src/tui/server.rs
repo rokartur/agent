@@ -90,6 +90,8 @@ pub struct Watcher {
     pub question_attachments: bool,
     pub thread_handoff: bool,
     pub limit: Option<Limit>,
+    /// The MCP servers it lends the session, in the shape of an ACP `session/new`.
+    pub tools: Option<Value>,
     mode_guard: Option<String>,
     /// Dropping it ends the connection's writer thread.
     lines: Sender<String>,
@@ -132,6 +134,7 @@ impl Watcher {
                 question_attachments: false,
                 thread_handoff: false,
                 limit: None,
+                tools: None,
                 mode_guard: None,
                 drained: mpsc::channel().1,
             },
@@ -343,6 +346,10 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         let previous_history = controls && wire::offers(&hello, wire::PREVIOUS_HISTORY);
         let question_attachments = controls && wire::offers(&hello, wire::QUESTION_ATTACHMENTS);
         let thread_handoff = controls && wire::offers(&hello, wire::THREAD_HANDOFF);
+        // The tools are processes on this computer. An older relay passes client_tools on but removes plugin_status,
+        // so a hello without it may come from another one.
+        let lends = controls && wire::offers(&hello, wire::CLIENT_TOOLS) && wire::offers(&hello, wire::PLUGIN_STATUS);
+        let tools = lends.then(|| hello["mcp_servers"].clone()).filter(Value::is_array);
         let mode_guard = (controls && wire::offers(&hello, wire::MODE_GUARD)).then(|| crate::api::oauth::random_hex(12));
         let limit = hello["max_mode"].as_str().and_then(Limit::parse);
         let plugin_status = controls && limit.is_none() && wire::offers(&hello, wire::PLUGIN_STATUS);
@@ -390,6 +397,9 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
             if thread_handoff {
                 capabilities.push(wire::THREAD_HANDOFF);
             }
+            if tools.is_some() {
+                capabilities.push(wire::CLIENT_TOOLS);
+            }
         }
         let mut welcome = json!({"server": std::process::id(), "client": id, "capabilities": capabilities});
         if controls {
@@ -419,6 +429,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
                     question_attachments,
                     thread_handoff,
                     limit,
+                    tools,
                     mode_guard,
                     lines: lines_out,
                     drained,

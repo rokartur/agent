@@ -28,6 +28,7 @@ import { ProviderSessions } from "./provider-sessions";
 import { ProviderModelOptions } from "./provider-model-options";
 import { ProviderLaunchOptions } from "./provider-launch-options";
 import { AntigravityAuth } from "./antigravity-auth";
+import { ChatGptUsageButton } from "./chatgpt-plan";
 import { OpenCodeServer } from "./opencode-server";
 import { GrokKey } from "./grok-key";
 import { AntigravityRuntime } from "./antigravity-runtime";
@@ -285,7 +286,7 @@ export function ProvidersPage({
       setSetupBusy(false);
     }
   };
-  const chatGpt = async (action: "connect" | "usage" | "activate" | "existing", name = account) => {
+  const chatGpt = async (action: "connect" | "activate" | "existing", name = account) => {
     setSetupBusy(true);
     setError("");
     try {
@@ -293,14 +294,14 @@ export function ProvidersPage({
       if (action === "connect") {
         const command = await invoke<TerminalCommand>("provider_chatgpt", args);
         setSignIn({ command, id: "codex", account: name, verifyChatGpt: true });
-      } else if (action === "usage") {
-        await invoke("provider_chatgpt", args);
       } else {
         const updated = await invoke<{ active: boolean; locked: boolean }>("provider_chatgpt", args);
         await client.cancelQueries({ queryKey: ["codex-chatgpt", name] });
         client.setQueryData(["codex-chatgpt", name], updated);
         void client.invalidateQueries({ queryKey: ["providers"] });
         void client.invalidateQueries({ queryKey: ["session-limits"] });
+        // The other login's bars must not show again until the new ones come.
+        void client.resetQueries({ queryKey: ["usage-limits"] });
         await check("codex", name);
       }
     } catch (failure) {
@@ -439,7 +440,7 @@ export function ProvidersPage({
                 <p className="text-muted-foreground">
                   {managed
                     ? "ChatGPT manages usage and credits for this account. Switching back keeps the separate ChatGPT sign-in."
-                    : "Sign in with the installed Codex CLI in a separate profile. Changes apply to new connections."}
+                    : "Sign in with the installed Codex CLI in a separate profile. Your threads move to it, with their history, at their next message."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -449,11 +450,7 @@ export function ProvidersPage({
                   >
                     {managed ? "Use existing CLI" : "Connect a ChatGPT account instead"}
                   </Button>
-                  {managed && (
-                    <Button size="sm" variant="ghost" disabled={setupBusy} onClick={() => void chatGpt("usage")}>
-                      Manage usage
-                    </Button>
-                  )}
+                  {managed && <ChatGptUsageButton />}
                 </div>
               </section>
             )}

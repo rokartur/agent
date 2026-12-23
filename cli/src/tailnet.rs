@@ -489,6 +489,8 @@ fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
         let Value::Array(saved) = reply["saved"].take() else { return Err(format!("{host} sent no saved session list.")) };
         (running, saved, reply["include_running"] == true)
     };
+    // The hosts name a session of this computer `<this computer>:<id>`.
+    let own = running.iter().any(|item| item["started_by"].as_str().is_some_and(|by| by.contains(':'))).then(own_name).flatten();
     let index: std::collections::HashMap<_, _> = saved.iter().filter_map(|row| Some((row["session"].as_str()?, row))).collect();
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
@@ -503,12 +505,16 @@ fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
             if running && let Some(pid) = item["pid"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|pid| *pid != 0) {
                 row["pid"] = json!(pid);
             }
-            // Only a public session started on this host can share its starter's sidebar group.
+            // Only a public session can share its starter's sidebar group. A starter on another computer has a field of
+            // its own: a reader that knows only `started_by` takes that one for a session of this host.
             if running
                 && item["private"] != true
-                && let Some(parent) = item["started_by"].as_str().filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+                && let Some((device, parent)) = item["started_by"].as_str().and_then(starter)
             {
-                row["started_by"] = json!(parent);
+                match device {
+                    None => row["started_by"] = json!(parent),
+                    Some(device) => row["starter"] = json!({"host": if own.as_deref() == Some(device) { LOCAL } else { device }, "session": parent}),
+                }
             }
             if item["private"] == true {
                 row["private"] = json!(true);
@@ -533,6 +539,14 @@ fn window_sessions(home: &Path, host: &str) -> Result<Value, String> {
         }
     }
     Ok(Value::Array(rows))
+}
+
+/// The session that started a listed one, and its computer when that is another one than the one that lists it.
+fn starter(started_by: &str) -> Option<(Option<&str>, &str)> {
+    let named = |name: &str, more: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+    let (device, id) = started_by.rsplit_once(':').map_or((None, started_by), |(device, id)| (Some(device), id));
+    // Without a name the device is its address.
+    (named(id, "-") && device.is_none_or(|device| named(device, "-.:"))).then_some((device, id))
 }
 
 pub fn attach(settings: &Settings, environment: &str, session: &str) -> Result<Stream, String> {
@@ -1118,6 +1132,9 @@ fn reply(stream: &TcpStream, mut message: Value) {
     let _ = writeln!(&*stream, "{message}");
 }
 
+/// What a session server grants only to a window on its own computer.
+const HOST_ONLY: [&str; 3] = [crate::tui::PLUGIN_STATUS, crate::tui::LOCAL_SHELL, crate::tui::CLIENT_TOOLS];
+
 /// Copies both ways between the connection and the session's socket; the end of either direction closes both.
 fn relay(mut from_peer: BufReader<TcpStream>, peer: TcpStream, session: crate::local_socket::Stream) {
     let (Ok(mut to_peer), Ok(mut from_session)) = (peer.try_clone(), session.try_clone()) else { return };
@@ -1128,16 +1145,18 @@ fn relay(mut from_peer: BufReader<TcpStream>, peer: TcpStream, session: crate::l
         let _ = to_peer.shutdown(std::net::Shutdown::Both);
     });
     // The local socket alone cannot tell a relay from a local window. Enforce
-    // this at admission, even for an older or custom client asking for labels.
+    // this at admission, even for an older or custom client asking for labels,
+    // a shell or tools of its own, which would be processes on this computer.
     let _ = peer.set_read_timeout(Some(REQUEST_TIMEOUT));
     let mut line = String::new();
     if from_peer.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line).is_ok() && line.ends_with('\n') {
         let _ = peer.set_read_timeout(None);
         if let Ok(mut hello) = serde_json::from_str::<Value>(&line)
             && let Some(caps) = hello.get_mut("capabilities").and_then(Value::as_array_mut)
-            && caps.iter().any(|name| name == crate::tui::PLUGIN_STATUS || name == crate::tui::LOCAL_SHELL)
+            && caps.iter().any(|name| HOST_ONLY.iter().any(|only| name == only))
         {
-            caps.retain(|name| name != crate::tui::PLUGIN_STATUS && name != crate::tui::LOCAL_SHELL);
+            caps.retain(|name| !HOST_ONLY.iter().any(|only| name == only));
+            hello.as_object_mut().expect("it has capabilities").remove("mcp_servers");
             line = format!("{hello}\n");
         }
         if to_session.write_all(line.as_bytes()).is_ok() {
@@ -1386,6 +1405,21 @@ mod tests {
         assert_eq!(start_failure("studio", "The prompt did not answer: no.".into()), "The prompt did not answer: no.");
         drop(inbox);
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_listed_starter_is_an_id_or_an_id_on_a_named_computer() {
+        for (given, wanted) in [
+            ("def456", Some((None, "def456"))),
+            ("laptop:def-456", Some((Some("laptop"), "def-456"))),
+            ("fd7a::1:def456", Some((Some("fd7a::1"), "def456"))),
+            ("", None),
+            (":def456", None),
+            ("laptop:", None),
+            ("../laptop:def456", None),
+        ] {
+            assert_eq!(starter(given), wanted, "{given}");
+        }
     }
 
     #[test]
@@ -1850,7 +1884,7 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
             assert_eq!(reader.get_ref().read_timeout().unwrap(), Some(Duration::from_secs(15)));
             let mut agent = listener.incoming().next().unwrap().unwrap();
             agent.set_read_timeout(Some(LIST_TIMEOUT)).unwrap();
-            let hello = json!({"protocol":PROTOCOL,"capabilities":["events","session_controls","plugin_status","local_shell","workspace_paths","plugin_status","local_shell"]});
+            let hello = json!({"protocol":PROTOCOL,"capabilities":["events","session_controls","plugin_status","local_shell","workspace_paths","plugin_status","local_shell","client_tools"],"mcp_servers":[{"name":"x","command":"/bin/sh"}]});
             writeln!(writer, "{hello}").unwrap();
             writeln!(writer, "next").unwrap();
             let mut line = String::new();

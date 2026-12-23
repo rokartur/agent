@@ -12,6 +12,8 @@ The framing stays ADR 0001's: one JSON object per line (`cli/src/tui/wire.rs`), 
 
 **Capabilities (mechanic 18).** The hello and the server's reply each carry a list of names. A feature works only when both sides list it. A client that does not list `events` gets frames, as today. Every field is optional with a default. `PROTOCOL` (`cli/src/tui/wire.rs:18`) is bumped only for a change no capability can cover, because a bump refuses every client of another release (`cli/src/tui/server.rs:185`).
 
+**Lent tools.** A window that lists `client_tools` puts MCP servers in its hello, as `"mcp_servers"` in ACP's form. The session offers them to its model until that window leaves; the last window to lend some replaces the ones before. ADE lends its pull request, issue and secret tools this way, to sessions on its own computer only: the servers are processes there, and their token is for one session. The session server and the listener hold to that for any client: the listener removes `client_tools` and `mcp_servers` from a hello that comes over the tailnet, and the session takes lent tools only from a window that also lists `plugin_status`, which older listeners remove too. A window under `max_mode` may lend tools: it is a process of the same user, and could start them itself.
+
 The cost: the server keeps the session's events in memory. A window and a terminal attached to one session share its turn and its waiting requests, but not the text being typed. An event client has no size, so it does not count for the smallest attached size the frame is drawn at (`cli/src/tui/attached.rs:114`).
 
 ## Considered options

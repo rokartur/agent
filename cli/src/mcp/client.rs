@@ -16,7 +16,9 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 static NEVER: AtomicBool = AtomicBool::new(false);
 /// `npx -y <package>` downloads the server on its first start.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
-const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
+pub const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
+/// A tool of the client itself can wait on the person there, who has up to an hour for a card.
+pub const CLIENT_TOOL_TIMEOUT: Duration = Duration::from_secs(3660);
 /// ureq's own `read_to_string` limit, applied here to the streamed replies too.
 const REPLY_LIMIT: u64 = 10 * 1024 * 1024;
 
@@ -100,15 +102,15 @@ impl Client {
 
     #[cfg(test)]
     pub fn call(&self, tool: &str, input: &Value, abort: &AtomicBool) -> (String, bool) {
-        self.call_with_progress(tool, input, abort, &mut |_| {})
+        self.call_with_progress(tool, input, abort, TOOL_TIMEOUT, &mut |_| {})
     }
 
-    /// Runs a tool until it answers, `abort` is set or `TOOL_TIMEOUT` ends, streaming live progress updates.
-    pub fn call_with_progress(&self, tool: &str, input: &Value, abort: &AtomicBool, on_progress: &mut dyn FnMut(String)) -> (String, bool) {
+    /// Runs a tool until it answers, `abort` is set or `limit` ends, streaming live progress updates.
+    pub fn call_with_progress(&self, tool: &str, input: &Value, abort: &AtomicBool, limit: Duration, on_progress: &mut dyn FnMut(String)) -> (String, bool) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let token = format!("p-{id}");
         let params = json!({"name": tool, "arguments": input, "_meta": {"progressToken": token}});
-        match self.request_with_id(id, "tools/call", params, TOOL_TIMEOUT, abort, Some(&token), Some(on_progress)) {
+        match self.request_with_id(id, "tools/call", params, limit, abort, Some(&token), Some(on_progress)) {
             Ok(result) => (result_text(&result), result["isError"] == true),
             Err(error) => (error, true),
         }
@@ -599,9 +601,9 @@ for line in sys.stdin:
             stopper.store(true, Ordering::Relaxed);
         });
 
-        assert_eq!(client.call_with_progress("t", &json!({}), &abort, &mut |_| {}), ("The server exited during tools/call.".into(), true));
+        assert_eq!(client.call_with_progress("t", &json!({}), &abort, TOOL_TIMEOUT, &mut |_| {}), ("The server exited during tools/call.".into(), true));
         assert_eq!(exit.recv_timeout(Duration::from_secs(5)).unwrap(), "last words");
-        assert_eq!(client.call_with_progress("t", &json!({}), &abort, &mut |_| {}), ("The server exited before tools/call.".into(), true));
+        assert_eq!(client.call_with_progress("t", &json!({}), &abort, TOOL_TIMEOUT, &mut |_| {}), ("The server exited before tools/call.".into(), true));
     }
 
     #[test]

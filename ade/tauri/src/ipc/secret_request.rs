@@ -174,9 +174,6 @@ fn save(root: &Path, value: &str) -> Result<String, String> {
 }
 
 pub(super) fn call(app: &AppHandle, meta: &SessionMeta, input: Value) -> Result<Value, String> {
-    if !cfg!(unix) {
-        return Err("Agent cannot save secrets privately on Windows yet. Ask the user to set the value themselves; never ask for it in chat.".into());
-    }
     let input = Arc::new(Input::read(input)?);
     let (root, references) = {
         let store = app.state::<Mutex<Store>>();

@@ -55,8 +55,10 @@ fn check_owner(app: &AppHandle, store: &Store, parent: &SessionMeta, mode: &str)
     Ok(())
 }
 
+/// A child whose access this window has to bound. The server of a session that another one started with `agent serve`
+/// does that itself, from the mode its starter had.
 pub(super) fn delegated(meta: &SessionMeta) -> bool {
-    !meta.parent.is_empty() && !meta.side && !meta.extra.contains_key("crew_task")
+    !meta.parent.is_empty() && !meta.side && !meta.extra.contains_key("crew_task") && !agents::attaches(&meta.command)
 }
 
 /// The recorded cap cannot widen. A later change of the parent can narrow it.
@@ -202,5 +204,12 @@ mod tests {
             assert!(!within_parent("ask", current, cap, policy));
         }
         assert!(!within_parent("", "", "", ""));
+    }
+
+    #[test]
+    fn a_child_of_an_agent_server_is_bounded_by_that_server_and_not_by_the_window() {
+        let child = |command: &[&str]| SessionMeta { parent: "root".into(), command: command.iter().map(|part| part.to_string()).collect(), ..SessionMeta::default() };
+        assert!(delegated(&child(&["agent", "acp"])));
+        assert!(!delegated(&child(&["agent", "serve"])) && !delegated(&child(&["agent", "serve", "--on", "studio"])));
     }
 }

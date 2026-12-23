@@ -253,7 +253,10 @@ async fn initialize_and_open(rpc: &Rpc, cwd: &str, method: &str, session: &str, 
         } else {
             selected.as_str()
         };
-        rpc::result(rpc.request("authenticate", json!({"methodId":method}))).await.map_err(|_| "Antigravity could not authenticate this account. Check its connection in Settings → Providers.")?;
+        rpc::result(rpc.request("authenticate", json!({"methodId":method}))).await.map_err(|reason| {
+            // The CLI says why, such as a method this version of it dropped; it must not repeat a key.
+            format!("Antigravity could not authenticate this account. Check its connection in Settings → Providers. {}", crate::log::redact(&reason))
+        })?;
     }
     let mut servers = session_servers(&launch.mcp_templates, &launch.mcp_servers, &info["agentCapabilities"]);
     if let Some(rows) = servers.as_array_mut() {
@@ -1024,6 +1027,20 @@ mod tests {
         let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
         assert!(got.iter().any(|event| matches!(event, Event::AgentText { .. })), "{got:?}");
         assert!(!got.iter().any(|event| matches!(event, Event::User { .. })), "{got:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_refused_antigravity_method_says_why_without_a_key() {
+        let script = r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+read -r line; case "$line" in *'"methodId":"agent-platform"'*) ;; *) exit 1;; esac
+echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Express Mode is not supported (api_key=fixture-value-1234567890)"}}'
+read -r line"#;
+        let launch = Launch { antigravity_auth: Some(Ok("agent-platform".into())), ..Launch::default() };
+        let (events, _received) = async_channel::unbounded();
+        let error = block_on(start(&["sh".into(), "-c".into(), script.into()], &launch, ".", "", events)).err().unwrap();
+        assert!(error.contains("Check its connection in Settings → Providers. Express Mode is not supported"), "{error}");
+        assert!(!error.contains("fixture-value"), "{error}");
     }
 
     #[test]

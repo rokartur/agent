@@ -53,7 +53,7 @@ mod workflow_panels;
 pub use client::{Ending, Fullscreen, Target, attach, confirm, ctrl_c_within, notice};
 pub(crate) use controls::privacy::{conversation_text, transfer_secret};
 pub(crate) use controls::workspace_access;
-pub use wire::{LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE};
+pub use wire::{CLIENT_TOOLS, LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -654,6 +654,8 @@ struct App {
     plugins: crate::plugins::Plugins,
     instructions: Arc<Mutex<crate::agent::prompt::Instructions>>,
     mcp: crate::mcp::Mcp,
+    /// The window whose own MCP servers the session has now; they leave with it.
+    tools_client: Option<u64>,
     steering: crate::agent::Steering,
     /// Slash commands, `!bash` and prompts with pasted images typed while the agent works, with those images; they run one by one once it is idle.
     queued_commands: VecDeque<crate::agent::PendingInput>,
@@ -1134,6 +1136,7 @@ impl App {
             plugins: agent.plugins.clone(),
             instructions: agent.instructions.clone(),
             mcp: agent.mcp.clone(),
+            tools_client: None,
             cwd: agent.cwd.clone(),
             path_matches: Default::default(),
             pull_requests: None,

@@ -93,11 +93,12 @@ pub(crate) fn offer(store: &Store, env: &mut Vec<(String, String)>) {
     }
 }
 
+/// A stalled transfer ends after a minute; a slow one may take as long as its 100 to 300 MB need.
 fn get(url: &str, dest: &Path, max: u64, stopped: &dyn Fn() -> bool) -> Result<(), String> {
     let curl = tools::tool(if cfg!(windows) { "curl.exe" } else { "curl" })?;
     let mut child = curl
         .sealed()
-        .args(["-q", "--fail", "--silent", "--proto", "=https", "--connect-timeout", "10", "--max-time", "300", "--max-filesize", &max.to_string(), "--output"])
+        .args(["-q", "--fail", "--silent", "--proto", "=https", "--connect-timeout", "10", "--speed-limit", "1024", "--speed-time", "60", "--max-filesize", &max.to_string(), "--output"])
         .arg(dest)
         .arg(url)
         .stdin(Stdio::null())
@@ -340,13 +341,15 @@ mod tests {
         assert!(!runtime.exists());
         assert_eq!(fs::read(history).unwrap(), b"kept");
     }
-    #[cfg(unix)]
     #[test]
     fn stages_only_the_verified_file_and_discards_failed_downloads() {
         let Ok((target, asset)) = platform() else { return };
         let tmp = tempfile::tempdir().unwrap();
         let archive = tmp.path().join("archive.tgz");
-        fs::write(tmp.path().join("antigravity"), "fake payload").unwrap();
+        // Windows downloads the program itself, the other systems an archive of it.
+        let program = if cfg!(windows) { archive.clone() } else { tmp.path().join("antigravity") };
+        fs::write(program, "fake payload").unwrap();
+        #[cfg(unix)]
         assert!(tools::tool("tar").unwrap().sealed().current_dir(tmp.path()).arg("-czf").arg(&archive).arg("antigravity").status().unwrap().success());
         let hash = hex(ring::digest::digest(&SHA512, &fs::read(&archive).unwrap()).as_ref());
         let url = format!("https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.22-445/{asset}");

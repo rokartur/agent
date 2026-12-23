@@ -3,10 +3,15 @@
 use super::{AuthAction, Probes, TerminalCommand, accounts, config, profile};
 use ade_core::{
     agents::{Launch, codex},
-    store::Store,
+    store::{SessionMeta, Store},
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
 use tauri::{AppHandle, Manager};
 
 const SETTING: &str = "codexChatGptConnections";
@@ -24,10 +29,36 @@ fn key(account: &str) -> String {
 pub(crate) fn active(store: &Store, account: &str) -> bool {
     check(store, account).is_ok() && store.layers("").user[SETTING][key(account)] == true
 }
-fn directory(store: &Store, account: &str) -> Result<PathBuf, String> {
+/// Whether the next start of `meta`'s agent is Codex on its account's ChatGPT connection.
+pub(crate) fn runs(store: &Store, meta: &SessionMeta) -> bool {
+    codex_here(meta) && active(store, &meta.account)
+}
+pub(super) fn codex_here(meta: &SessionMeta) -> bool {
+    meta.remote_host().is_none() && ade_core::agents::known(&crate::ipc::command_of(meta)).is_some_and(|known| known.name == "Codex")
+}
+/// Whether the conversation of the Codex session `meta` is in its account's ChatGPT home.
+pub(super) fn holds(store: &Store, meta: &SessionMeta) -> bool {
+    fn named(dir: &Path, thread: &str) -> bool {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => named(&entry.path(), thread),
+            kind => kind.is_ok() && entry.file_name().to_string_lossy().contains(thread),
+        })
+    }
+    let home = home(store, &meta.account);
+    !meta.agent_session.is_empty() && ["sessions", "archived_sessions"].iter().any(|dir| named(&home.join(dir), &meta.agent_session))
+}
+/// Every account of Codex on its ChatGPT connection; the default login is the empty name.
+pub(crate) fn connected(store: &Store) -> BTreeSet<String> {
+    let listed = store.settings(None).agents.get("Codex").map(|own| own.accounts.clone()).unwrap_or_default();
+    listed.into_iter().chain([String::new()]).filter(|account| active(store, account)).collect()
+}
+fn home(store: &Store, account: &str) -> PathBuf {
     let hash = ring::digest::digest(&ring::digest::SHA256, account.as_bytes());
     let name = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let path = store.root.join(format!("codex-chatgpt-{name}"));
+    store.root.join(format!("codex-chatgpt-{name}"))
+}
+pub(super) fn directory(store: &Store, account: &str) -> Result<PathBuf, String> {
+    let path = home(store, account);
     if path.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
         return Err(PATH_ERROR.into());
     }
@@ -65,7 +96,7 @@ pub(super) fn terminal(store: &Store, account: &str, action: AuthAction) -> Resu
 #[tauri::command]
 pub async fn provider_chatgpt(app: AppHandle, account: String, action: String) -> Result<Value, String> {
     if action == "usage" {
-        open::that_detached("https://chatgpt.com/#settings/Usage").map_err(|_| "Could not open ChatGPT usage.")?;
+        crate::onboarding::open_url("https://chatgpt.com/#settings/Usage").map_err(|_| "Could not open ChatGPT usage.")?;
         return Ok(Value::Null);
     }
     let state = app.state::<Mutex<Store>>();

@@ -520,7 +520,8 @@ impl Stream {
             if let Some(target) = self.handoff.get("moved") {
                 line["moved"] = target.clone();
             }
-            if let Some(limit) = self.permission_limit() {
+            // Only a moved thread's limit can be lifted in the window. The one a session was started with shows in the modes it offers.
+            if let Some(limit) = self.thread_limit() {
                 line["maxMode"] = json!(limit.label());
             }
             if let Some(host) = self.handoff.get("movePending") {

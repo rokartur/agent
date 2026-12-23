@@ -7,6 +7,8 @@ import { AlertContent, AlertDescription, AlertDismiss, AlertIcon, AlertRoot, Ale
 import { Button } from "@rokartur/ui/button";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { ChatGptUsageButton } from "./chatgpt-plan";
+import { useTranslation } from "./internationalization";
 import { sendPrompt, switchAgent } from "./ipc";
 import { LimitRecovery } from "./limit-recovery";
 import { LimitBars } from "./provider-detail";
@@ -263,6 +265,7 @@ export function LimitBanner({
   onSwitchModel,
   onDismiss,
 }: LimitBannerProps) {
+  const t = useTranslation();
   const reset = formatReset(limits.resets_at, now);
   const who = limits.accounts_supported ? `${limits.agent} · ${accountLabel(limits.account)}` : limits.agent;
   const suggestion = limits.suggestion;
@@ -283,7 +286,7 @@ export function LimitBanner({
     <AlertRoot tone="danger" open onDismiss={onDismiss} aria-label="Usage limit reached">
       <AlertIcon />
       <AlertContent>
-        <AlertTitle>Usage limit reached</AlertTitle>
+        <AlertTitle>{limits.chatgpt ? t("ChatGPT usage limit reached") : "Usage limit reached"}</AlertTitle>
         <AlertDescription>{lines.join(" ")}</AlertDescription>
         {limits.limits && limits.limits.windows.length > 0 && (
           <div className="mt-2 max-w-sm">
@@ -291,11 +294,13 @@ export function LimitBanner({
           </div>
         )}
         {recovery}
-        {(suggestion.type === "switch_account" ||
+        {(limits.chatgpt ||
+          suggestion.type === "switch_account" ||
           suggestion.type === "switch_agent" ||
           suggestion.type === "switch_model" ||
           others.length > 0) && (
           <div className="mt-2 flex flex-wrap gap-2">
+            {limits.chatgpt && <ChatGptUsageButton variant="secondary" />}
             {suggestion.type === "switch_account" && (
               <Button
                 size="sm"

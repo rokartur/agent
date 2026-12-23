@@ -4552,6 +4552,11 @@ export type SessionLimits_Deserialize = {
 	/**  The session runs `agent serve`, so `/account`, `/model` and `/usage` reach its CLI through `session_action`. */
 	slash_commands: boolean,
 	accounts_supported: boolean,
+	/**
+	 *  Codex runs on the account's separate ChatGPT connection: no speed tiers and no limit windows, which only
+	 *  ChatGPT shows.
+	 */
+	chatgpt: boolean,
 	/**  The session's latest limits record and its `seq`. */
 	limits?: Limits_Deserialize | null,
 	seq: number,
@@ -4576,6 +4581,11 @@ export type SessionLimits_Serialize = {
 	/**  The session runs `agent serve`, so `/account`, `/model` and `/usage` reach its CLI through `session_action`. */
 	slash_commands: boolean,
 	accounts_supported: boolean,
+	/**
+	 *  Codex runs on the account's separate ChatGPT connection: no speed tiers and no limit windows, which only
+	 *  ChatGPT shows.
+	 */
+	chatgpt: boolean,
 	/**  The session's latest limits record and its `seq`. */
 	limits: Limits_Serialize | null,
 	seq: number,
@@ -5442,6 +5452,8 @@ export type UsageLimits_Deserialize = {
 	local: UsageLocalRow[],
 	/**  How each source was read, so a limit that is missing can say why. */
 	sources: UsageSource_Deserialize[],
+	/**  A Codex account runs on its ChatGPT connection: only ChatGPT shows its limits. */
+	chatgpt: boolean,
 };
 
 export type UsageLimits_Serialize = {
@@ -5452,6 +5464,8 @@ export type UsageLimits_Serialize = {
 	local: UsageLocalRow[],
 	/**  How each source was read, so a limit that is missing can say why. */
 	sources: UsageSource_Serialize[],
+	/**  A Codex account runs on its ChatGPT connection: only ChatGPT shows its limits. */
+	chatgpt: boolean,
 };
 
 /**

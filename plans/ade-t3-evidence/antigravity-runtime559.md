@@ -12,4 +12,4 @@ Wynik: 1/1 E2E i 39/39 testów interfejsu. E2E odrzuciło operacje bez potwierdz
 
 Zakres: instalacja zarządzana, z pierwszeństwem lokalnego `agy` w PATH. Użyto tymczasowego profilu, lokalnego archiwum i symulatora CLI. Bez pobierania lub uruchamiania rzeczywistych instalatorów i bez kont użytkowników.
 
-AGT-10 pozostaje do sprawdzenia: brakuje ukończonej instalacji prawdziwego środowiska.
+Pełną instalację prawdziwego środowiska dla AGT-10 sprawdza późniejszy przebieg: `plans/ade-t3-evidence/antigravity-w1.md`.

@@ -1,6 +1,7 @@
 // Drafts set aside with mod+S, after T3 Code's `useComposerStash.ts`, `ComposerStashBadge.tsx` and
 // `docs/user/composer.md` at 3f4e5a2. The list is the window's: a draft stashed in one session can be taken out in
 // another. What is stored outlives a restart; the files of a stashed draft live only as long as the window does.
+import { namesSavedKey } from "./pasted-keys";
 import { ATTACHMENT_LIMITS, checkAttachments, largeAttachmentsAllowed, type Sized } from "./media";
 
 export const MAX_STASH_ENTRIES = 100;
@@ -14,7 +15,7 @@ export type StashEntry = {
   files: StashedFile[];
   /** The session the draft was written in. */
   session: string;
-  /** Only attachments are bound to their source host. */
+  /** Only attachments and saved keys are bound to their source host. */
   environment?: string;
   at: number;
 };
@@ -143,8 +144,13 @@ export function parseStash(raw: string | null): StashEntry[] {
     }));
 }
 
+/** Its files, or the keys it names, are on the computer it was written for. */
+export function boundToHost(entry: { text: string; files: readonly unknown[] }) {
+  return entry.files.length > 0 || namesSavedKey(entry.text);
+}
+
 export function canRestoreStash(entry: StashEntry, environment: string, session: string) {
-  if (!entry.files.length) return true;
+  if (!boundToHost(entry)) return true;
   // Old entries predate host labels. Restore those only in the original conversation.
   return entry.environment === undefined ? entry.session === session : entry.environment === environment;
 }

@@ -1201,5 +1201,10 @@
   "Saving makes a copy of your own; the published theme stays as it is.": "Zapis tworzy twoją własną kopię; opublikowany motyw pozostaje bez zmian.",
   "The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.": "CSS opublikowanego motywu jest w jego pliku. Zapisz kopię kolorów, a potem edytuj kopię.",
   "Managed by {organization}.": "Zarządza tym: {organization}.",
-  "Get help": "Uzyskaj pomoc"
+  "Get help": "Uzyskaj pomoc",
+  "Using ChatGPT plan": "Użycie planu ChatGPT",
+  "Manage usage": "Zarządzaj użyciem",
+  "ChatGPT shared usage": "Współdzielone użycie ChatGPT",
+  "ChatGPT usage limit reached": "Osiągnięto limit użycia ChatGPT",
+  "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.": "Opcje Fast i Ultrafast są niedostępne przy tym połączeniu ChatGPT. Użyj istniejącego loginu Codex CLI, aby korzystać z opcji prędkości obsługiwanych przez Twoje konto."
 }
