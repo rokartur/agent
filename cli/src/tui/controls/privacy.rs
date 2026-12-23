@@ -152,7 +152,7 @@ pub(super) fn masked(text: &str) -> String {
 }
 
 /// `masked` for sentences the conversation already shows, such as a goal and its evidence: "No deploy credentials here"
-/// names a credential and holds none. Values still hide.
+/// names a credential and holds none. What `sensitive` knows for a value still hides; "The password is hunter2222" does not.
 pub(super) fn masked_prose(text: &str) -> String {
     mask(text, |line| line.trim_end().ends_with([':', '=', '|', '>']) && mentions_credential(line))
 }

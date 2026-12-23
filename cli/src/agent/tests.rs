@@ -491,6 +491,38 @@ fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
 }
 
 #[test]
+fn the_small_model_summarizes_only_a_session_that_fits_its_window() {
+    let home = std::env::temp_dir().join(format!("agent-summary-model-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(200, &anthropic_reply(None))]);
+    let listed = [("claude-large", 1_000_000), ("claude-small", 200_000)].map(|(id, context_window)| Model {
+        provider: "anthropic".into(),
+        id: id.into(),
+        context_window,
+        max_tokens: 8192,
+        ..Default::default()
+    });
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&listed)).unwrap();
+    assert!(client.load_cached_catalog("claude-large"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    (agent.model, agent.cheap_model) = ("claude-large".into(), "claude-small".into());
+    agent.push(user("one")).unwrap();
+    agent.push(assistant("first")).unwrap();
+    let mut asked = |context_window| {
+        agent.context_window = context_window;
+        agent.handoff_prompt(None).unwrap();
+        requests.recv_timeout(Duration::from_secs(10)).unwrap().2["model"].as_str().unwrap().to_string()
+    };
+    let models = [asked(1_000_000), asked(200_000)];
+    std::fs::remove_dir_all(&home).ok();
+    assert_eq!(models, ["claude-large", "claude-small"]);
+}
+
+#[test]
 fn a_live_session_and_its_resume_hold_the_same_history() {
     let home = std::env::temp_dir().join(format!("agent-live-resume-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
