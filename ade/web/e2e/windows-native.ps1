@@ -19,6 +19,8 @@ Add-Type -Namespace Native -Name User -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text);
 '@
 $ui = [System.Windows.Automation.AutomationElement]
 
@@ -42,10 +44,12 @@ function OnlyChooser {
     $open[0]
 }
 
+# UI Automation in PowerShell sees the chooser's buttons and field as bare windows, with nothing to press or read. A
+# message does that: 0xF5 is a click (BM_CLICK) and 0x0D asks for the text (WM_GETTEXT).
 function Press([string]$id) {
     $button = (Find (OnlyChooser) Children @{ AutomationId = $id; ClassName = 'Button' })[0]
     if (-not $button) { throw "The chooser has no button $id." }
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void][Native.User]::PostMessageW([IntPtr]$button.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)
 }
 
 function ClickMiddle($element) {
@@ -94,15 +98,17 @@ switch ($Command) {
     'cancel' { Press '2' }
     'new-folder' {
         $chooser = OnlyChooser
-        $chooser.SetFocus()
+        # The keys go to the list, which has them after a click.
+        ClickMiddle $chooser
         [System.Windows.Forms.SendKeys]::SendWait('^+n')
         Start-Sleep -Milliseconds 1500
         [System.Windows.Forms.SendKeys]::SendWait($Text + '{ENTER}')
         # The field under the list names the selected folder, which the button then takes.
         $field = (Find $chooser Children @{ AutomationId = '1152' })[0]
         for ($i = 0; $i -lt 50; $i++) {
-            $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-            if ($value -eq $Text) { exit 0 }
+            $value = New-Object System.Text.StringBuilder 512
+            [void][Native.User]::SendMessageW([IntPtr]$field.Current.NativeWindowHandle, 0x0D, [IntPtr]$value.Capacity, $value)
+            if ($value.ToString() -eq $Text) { exit 0 }
             Start-Sleep -Milliseconds 100
         }
         throw "The chooser selected '$value' and not the new folder."
