@@ -210,6 +210,13 @@ describe("the error note (VO-06)", () => {
     expect(buttons(html).map((button) => button.label)).toEqual(["Open settings", "Dismiss"]);
   });
 
+  test("without settings to open, a blocked microphone shows its instruction and no dead button", () => {
+    const error = voiceError("microphone-blocked: Allow Agent to use the microphone in your system sound settings.");
+    const html = renderToStaticMarkup(<VoiceNote error={error} explain onDismiss={noop} />);
+    expect(html).toContain("<span>. Allow Agent to use the microphone in your system sound settings.</span>");
+    expect(buttons(html).map((button) => button.label)).toEqual(["Dismiss"]);
+  });
+
   test("a failed transcription offers Retry, other failures Try again", () => {
     const failed = voiceError("transcription-failed: whisper-server failed: busy");
     const retry = renderToStaticMarkup(<VoiceNote error={failed} onRetry={noop} onSettings={noop} onDismiss={noop} />);
