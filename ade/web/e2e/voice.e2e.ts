@@ -5,8 +5,8 @@
 // so no test reaches the network); the voice that reads aloud is an object in the page that makes no sound. `/voice`
 // is voice-command.e2e.ts, the mic button dictation.e2e.ts, `/voice settings` voice-settings.e2e.ts.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
 import { addMenu, attached, fakeTools, removeFakeTools, storedBlobs } from "./media-fixtures";
@@ -1143,6 +1143,63 @@ dd bs=1 count=1 >/dev/null 2>&1`,
       await expect(mic.getByText(/This is a test of the local speech recognition system/i)).toBeVisible({
         timeout: 30000,
       });
+      await settings.getByRole("button", { name: "Unload now" }).click();
+    } finally {
+      await quit();
+    }
+  });
+
+// Opt-in Studio fixture: the default model, and 16 kHz, mono, signed PCM WAVs of `say -v Zosia` with "Zapisz plik." and
+// with a sentence of a few seconds that has "wszystkie testy" in it. Set TMPDIR=/tmp: a socket's path may be about a
+// hundred bytes. Replaces microphone capture only.
+const [turbo, briefPolish, longPolish] = (process.env.ADE_E2E_LANGUAGE ?? "").split(delimiter);
+if (turbo && briefPolish && longPolish && process.platform === "darwin")
+  test("SET-14: Whisper tells the language of a sentence, and a chosen one holds for a clip of a second", async ({
+    launch,
+  }) => {
+    test.setTimeout(120_000);
+    const home = newHome(),
+      tools = fakeTools();
+    tools.tool(
+      "ffmpeg",
+      `for last; do :; done
+cat "$(dirname "$0")/sample.wav" > "$last"
+touch "$(dirname "$0")/captured"
+dd bs=1 count=1 >/dev/null 2>&1`,
+    );
+    seedIndex(home, [session(home)]);
+    const models = join(agents(home), "models");
+    mkdirSync(models, { recursive: true });
+    copyFileSync(turbo, join(models, "ggml-large-v3-turbo-q5_0.bin"), constants.COPYFILE_FICLONE);
+    const { page, quit } = await launch(home, { PATH: tools.dir + ":/opt/homebrew/bin:/usr/bin:/bin" });
+    try {
+      const settings = await openVoicePage(page);
+      const choose = async (name: string, option: string) => {
+        await settings.getByRole("combobox", { name, exact: true }).click();
+        await page.getByRole("option", { name: option, exact: true }).click();
+      };
+      await choose("Transcribe with", "Whisper (local model)");
+      const mic = settings.getByRole("region", { name: "Microphone tests" });
+      const said = async (clip: string) => {
+        tools.file("sample.wav", readFileSync(clip));
+        rmSync(join(tools.dir, "captured"), { force: true });
+        await mic.getByRole("button", { name: "Test transcription" }).click();
+        await expect.poll(() => existsSync(join(tools.dir, "captured"))).toBe(true);
+        await mic.getByRole("button", { name: "Stop test" }).click();
+        await expect(mic.getByRole("button", { name: "Test transcription" })).toBeEnabled({ timeout: 30_000 });
+        expect(await mic.getByRole("alert").allInnerTexts()).toEqual([]);
+        return mic.getByRole("status").last().innerText({ timeout: 5_000 });
+      };
+      expect(await invoke(page, "voice_status")).toMatchObject({ language: "auto", model: "large-v3-turbo-q5_0" });
+      expect(await said(longPolish)).toContain("wszystkie testy");
+      // A second of speech is little to tell a language by: say which one it was heard as, do not ask for the right one.
+      test.info().annotations.push({ type: "auto, a second", description: await said(briefPolish) });
+      await choose("Language", "Polish");
+      await expect.poll(() => settingsOf(home).voice_language).toBe("pl");
+      expect(await said(briefPolish)).toMatch(/^zapisz plik/i);
+      await choose("Language", "English");
+      await expect.poll(() => settingsOf(home).voice_language).toBe("en");
+      expect(await said(briefPolish)).not.toMatch(/^zapisz plik/i);
       await settings.getByRole("button", { name: "Unload now" }).click();
     } finally {
       await quit();
