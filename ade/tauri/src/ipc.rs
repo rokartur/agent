@@ -1945,6 +1945,17 @@ pub struct SessionReply {
 }
 
 impl SessionReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_sessions: Option<Vec<SavedSession>>,
+}
+
+/// What `/resume` adds to a row of `agent connect --sessions`.
+#[derive(Debug, serde::Deserialize, Serialize, specta::Type)]
+pub struct SavedSession {
+    session: String,
+    branch: String,
+    /// The newest messages as role and first line, only in a preview.
+    messages: Vec<(String, String)>,
     fn redacted(mut self) -> Self {
         use ade_core::log::redact;
         self.text = redact(&self.text);
@@ -1956,6 +1967,9 @@ impl SessionReply {
         }
         if let Some(runs) = self.workflows.as_mut() {
             runs.iter_mut().for_each(SessionWorkflow::redact);
+        }
+        for saved in self.saved_sessions.iter_mut().flatten() {
+            saved.messages.iter_mut().for_each(|(_, text)| *text = redact(text));
         }
         if let Some(tasks) = self.tasks.as_mut() {
             tasks.retain_mut(|task| {

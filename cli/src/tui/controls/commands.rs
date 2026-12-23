@@ -30,6 +30,7 @@ impl App {
             "model" if args == "--cycle" || args.starts_with("--pin ") || args.starts_with("--choose ") => self.window_models(client, args),
             "model" | "effort" | "thinking" => self.option_panel(client, name, args),
             "history" => self.window_history(client, args).map(Reply),
+            "resume" if args.starts_with("--") => self.window_saved(client, args),
             "worktree" => self.window_worktree(client, args),
             "changes" | "context" | "workspace" | "rename-title" | "rename-title-ai" | "export" => {
                 self.ready_for_change()?;

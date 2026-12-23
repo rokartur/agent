@@ -4529,6 +4529,14 @@ export type RunPath =
 /**  An Agent CLI session server the window attaches to. */
 "agent_serve";
 
+/**  What `/resume` adds to a row of `agent connect --sessions`. */
+export type SavedSession = {
+	session: string,
+	branch: string,
+	/**  The newest messages as role and first line, only in a preview. */
+	messages: ([string, string])[],
+};
+
 /**  One action as the form edits it. */
 export type ScriptInput = ScriptInput_Serialize | ScriptInput_Deserialize;
 
@@ -4949,6 +4957,7 @@ export type SessionReply_Serialize = {
 	panel: PluginPanel | null,
 	document: MemoryDocument | null,
 	git?: SessionGit_Serialize,
+	saved_sessions?: SavedSession[] | null,
 	workflows?: SessionWorkflow_Serialize[],
 	tasks?: SessionTask[],
 	session: string | null,
@@ -4975,6 +4984,7 @@ export type SessionWorkflow = SessionWorkflow_Serialize | SessionWorkflow_Deseri
 
 export type SessionWorkflowPhase = SessionWorkflowPhase_Serialize | SessionWorkflowPhase_Deserialize;
 
+	saved_sessions?: SavedSession[],
 export type SessionWorkflowPhase_Deserialize = {
 	title: string,
 	summary: string,

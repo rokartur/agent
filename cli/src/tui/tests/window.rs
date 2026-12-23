@@ -1178,6 +1178,63 @@ fn only_the_first_answer_wins_and_a_late_allow_cannot_approve_the_next_tool() {
 }
 
 #[test]
+fn a_window_previews_renames_and_deletes_saved_sessions_like_the_resume_panel() {
+    with_app("saved-sessions", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        app.git.branch = Some("feat".into());
+        let saved = |text: &str, branch: &str| {
+            let session = Session::start(&app.sessions_dir, true, &app.cwd, "anthropic/claude").unwrap();
+            session.append(&json!({"type": "session", "cwd": app.cwd, "branch": branch})).unwrap();
+            for (role, text) in [("user", text), ("assistant", "Done.\nMore."), ("user", "token=ghp_0123456789abcdefghijABCDEFGHIJ012345")] {
+                session.append(&json!({"type": "message", "message": {"role": role, "content": [{"type": "text", "text": text}]}})).unwrap();
+            }
+            session
+        };
+        let (open, closed) = (saved("Prune the pears", "main"), saved("Water the plums", "feat"));
+        let (open_id, id) = (open.id.clone(), closed.id.clone());
+        drop(closed);
+        let run = |app: &mut App, text: String| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":text}));
+
+        let listed = run(app, "/resume --sessions".into());
+        let rows = listed["result"]["saved_sessions"].as_array().unwrap();
+        assert_eq!((rows[0]["session"].as_str(), rows[0]["branch"].as_str()), (Some(app.session_id.as_str()), Some("feat")));
+        assert_eq!(rows.len(), 3);
+        for (id, branch) in [(&open_id, "main"), (&id, "feat")] {
+            assert!(rows[1..].iter().any(|row| row["session"] == **id && row["branch"] == branch), "{rows:?}");
+        }
+
+        let shown = run(app, format!("/resume --preview {id}"));
+        let messages = &shown["result"]["saved_sessions"][0]["messages"];
+        assert_eq!((&messages[0], &messages[1]), (&json!(["user", "Water the plums"]), &json!(["assistant", "Done."])));
+        assert!(!messages.to_string().contains("ghp_0123456789"), "{messages}");
+
+        assert_eq!(run(app, format!("/resume --rename {id}  Plum trees "))["result"]["text"], "Session renamed.");
+        let name = |app: &App| Session::list(&app.sessions_dir).into_iter().find(|saved| saved.id == id).and_then(|saved| saved.name);
+        assert_eq!(name(app).as_deref(), Some("Plum trees"));
+        assert_eq!(run(app, format!("/resume --rename {id}"))["error"], "Enter a name.");
+
+        let own = app.session_id.clone();
+        for command in
+            [format!("/resume --delete {own}"), "/resume --delete ../other".into(), format!("/resume --preview {}", &id[..6]), format!("/resume --burn {id}"), format!("/resume --delete {open_id}")]
+        {
+            assert!(run(app, command.clone())["error"].is_string(), "{command}");
+        }
+        assert_eq!(run(app, format!("/resume --delete {id}"))["result"]["text"], "Session deleted.");
+        assert!(name(app).is_none() && Session::saved(&app.sessions_dir, &open_id));
+
+        let (mut watcher, limited) = server::Watcher::fake(2);
+        watcher.limit = controls::Limit::parse("ask");
+        watcher.controls = true;
+        app.handle(Msg::Watching(watcher, None));
+        limited.try_iter().for_each(drop);
+        app.handle(server::from_window(2, true, &json!({"control":{"id":3,"method":"command","text":format!("/resume --delete {open_id}")}})).unwrap());
+        assert!(receive(&limited).iter().any(|line| line["control"]["error"].as_str().is_some_and(|error| error.contains("trusted device"))));
+        assert!(Session::saved(&app.sessions_dir, &open_id));
+    });
+}
+
+#[test]
 fn a_window_answers_a_permission_with_a_note_for_the_agent() {
     with_app("answer-note", |app| {
         let lines = watch(app, 1);

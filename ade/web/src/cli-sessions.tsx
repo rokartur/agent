@@ -1,5 +1,7 @@
 import { Button } from "@rokartur/ui/button";
+import { Checkbox } from "@rokartur/ui/checkbox";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Input } from "@rokartur/ui/input";
 import { SearchField } from "@rokartur/ui/search-field";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@rokartur/ui/tabs";
 import { useHotkey } from "@tanstack/react-hotkeys";
@@ -7,8 +9,18 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { waitForStoppedSession } from "./cli-session-stop";
-import { cliHosts, cliSessions, openCliSession, stopCliSession, type CliSession, type SessionInfo } from "./ipc";
+import {
+  cliHosts,
+  cliSessions,
+  openCliSession,
+  sessionAction,
+  stopCliSession,
+  type CliSession,
+  type SessionInfo,
+} from "./ipc";
+import { Icon } from "./icon";
 import { composing } from "./keys";
+import { isMac } from "./browser-keys";
 import { ageLabel } from "./onboarding-model";
 
 const rowHeight = 62;
@@ -35,7 +47,12 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
   const [active, setActive] = useState(0);
   const [scope, setScope] = useState("current");
   const [armed, arm] = useState<CliSession | null>(null);
+  const [branchOnly, setBranchOnly] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [renaming, setRenaming] = useState<{ session: string; name: string } | null>(null);
+  const [deleting, askToDelete] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const listId = useId();
   // Local startup must not enumerate or contact remote machines.
   const hosts = useQuery({ queryKey: ["cli-hosts"], queryFn: cliHosts, enabled: discover, retry: false });
@@ -45,6 +62,28 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
+  });
+  // The attached agent reads the branches and the messages and changes the files: they are on its own disk. An older
+  // agent refuses these, and the list then only opens sessions.
+  const own = mode === "resume" && current !== null && host === sessionHost(source);
+  const saved = useQuery({
+    queryKey: ["cli-sessions", host, current, "saved"],
+    queryFn: async () => {
+      const rows = (await sessionAction(current!, "command", "/resume --sessions")).saved_sessions;
+      if (!rows) throw new Error("The agent did not return its sessions.");
+      return { branch: rows[0]?.branch ?? "", branches: new Map(rows.map((row) => [row.session, row.branch])) };
+    },
+    enabled: own,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  });
+  const manage = own && !!saved.data;
+  const branch = manage ? saved.data!.branch : "";
+  const change = useMutation({
+    retry: false,
+    mutationFn: (command: string) => sessionAction(current!, "command", "/resume " + command),
+    onSuccess: () => Promise.all([sessions.refetch(), saved.refetch()]),
   });
   const pick = useMutation({
     mutationFn: (row: CliSession) => openCliSession(host, row.session),
@@ -63,7 +102,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
       await waitForStoppedSession(row, async () => (await sessions.refetch({ throwOnError: true })).data ?? []);
     },
   });
-  const pending = pick.isPending || stop.isPending;
+  const pending = pick.isPending || stop.isPending || change.isPending;
   const rows = useMemo(() => {
     const terms = query.toLowerCase().trim().split(/\s+/);
     return (sessions.data ?? []).filter((row) => {
@@ -74,12 +113,25 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
         (row.private || !(row.saved ?? !row.running) || (scope === "current" && !row.same_workspace))
       )
         return false;
-      const match = [row.title, row.cwd, row.session, row.running ? "running" : "saved", row.busy ? "working" : ""]
+      const on = manage ? (saved.data!.branches.get(row.session) ?? "") : "";
+      if (branchOnly && branch && on !== branch) return false;
+      const match = [row.title, on, row.cwd, row.session, row.running ? "running" : "saved", row.busy ? "working" : ""]
         .join(" ")
         .toLowerCase();
       return terms.every((term) => match.includes(term));
     });
-  }, [sessions.data, query, mode, scope]);
+  }, [sessions.data, query, mode, scope, manage, saved.data, branch, branchOnly]);
+  const chosen = manage ? rows[active] : undefined;
+  const preview = useQuery({
+    queryKey: ["cli-sessions", host, current, "preview", chosen?.session],
+    queryFn: async () =>
+      (await sessionAction(current!, "command", "/resume --preview " + chosen!.session)).saved_sessions?.[0]
+        ?.messages ?? [],
+    enabled: previewing && !!chosen,
+    retry: false,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+  });
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => list.current,
@@ -94,8 +146,60 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
     },
   });
   const changeActive = (index: number) => {
-    if (index !== active) arm(null);
+    if (index !== active) {
+      arm(null);
+      askToDelete(null);
+      if (renaming) setRenaming(null);
+    }
     setActive(index);
+  };
+  const restart = () => {
+    setActive(0);
+    askToDelete(null);
+    list.current?.scrollTo(0, 0);
+  };
+  const rename = () =>
+    chosen && setRenaming({ session: chosen.session, name: chosen.title === "Untitled session" ? "" : chosen.title });
+  const remove = () => {
+    if (!chosen) return;
+    if (deleting !== chosen.session) return askToDelete(chosen.session);
+    askToDelete(null);
+    change.mutate("--delete " + chosen.session, {
+      onSuccess: () => setActive((at) => Math.max(0, Math.min(at, rows.length - 2))),
+    });
+  };
+  /** The keys of the terminal's panel. True when the key was one of them. */
+  const manageKey = (event: KeyboardEvent) => {
+    if (!manage || event.altKey || event.metaKey || event.shiftKey) return false;
+    const letter = event.key.toLowerCase();
+    if (deleting) {
+      // Only a clear yes deletes; any other key keeps the session and does nothing else.
+      if (event.key === "Escape") return false;
+      if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return true;
+      if (event.key === "Enter" || letter === "d") {
+        if (!event.repeat) remove();
+      } else askToDelete(null);
+      return true;
+    }
+    if (event.key === " " && !event.ctrlKey && event.target === search.current && !query) {
+      if (!event.repeat) setPreviewing((shown) => !shown);
+      return true;
+    }
+    // Outside macOS Ctrl+A selects the typed search, as in every other field.
+    if (!event.ctrlKey || !"abprd".includes(letter) || (letter === "a" && query && !isMac())) return false;
+    if (event.repeat) return true;
+    if (letter === "a") {
+      restart();
+      setScope(scope === "current" ? "all" : "current");
+    } else if (letter === "b") {
+      if (branch) {
+        restart();
+        setBranchOnly((only) => !only);
+      }
+    } else if (letter === "p") setPreviewing((shown) => !shown);
+    else if (letter === "r") rename();
+    else remove();
+    return true;
   };
   const askToStop = (row: CliSession) => {
     if (!current || mode !== "attach" || !row.running || !row.pid || pending || sessions.isFetching) return;
@@ -122,6 +226,12 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
   const keys = (event: KeyboardEvent) => {
     if (composing(event.nativeEvent) || pending) return;
     if (armed && event.key.toLowerCase() !== "x") arm(null);
+    if (renaming) return;
+    if (manageKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (
       mode === "resume" &&
       event.key === "Tab" &&
@@ -160,31 +270,44 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
 
   const results = (
     <div className="grid gap-3">
-      {(pick.isError || sessions.isError || stop.isError) && (
+      {branch && (
+        <Checkbox
+          label={"Only " + branch}
+          checked={branchOnly}
+          disabled={pending}
+          onCheckedChange={(only) => {
+            restart();
+            setBranchOnly(only === true);
+          }}
+        />
+      )}
+      {(pick.isError || sessions.isError || stop.isError || change.isError) && (
         <p role="alert" className="text-sm break-words text-danger">
-          {String(stop.error ?? pick.error ?? sessions.error)}
+          {String(change.error ?? stop.error ?? pick.error ?? sessions.error)}
         </p>
       )}
       <p role="status" className="text-xs text-secondary">
         {stop.isPending
           ? "Stopping session…"
-          : armed && rows.includes(armed)
-            ? "Pressing x again stops it. Any other key keeps it running."
-            : pick.isPending
-              ? "Opening session…"
-              : sessions.isFetching
-                ? "Reading sessions…"
-                : sessions.isError
-                  ? ""
-                  : rows.length
-                    ? rows.length + " " + (rows.length === 1 ? "session" : "sessions")
-                    : query
-                      ? "No matching sessions."
-                      : mode === "resume"
-                        ? "No saved sessions."
-                        : mode === "attach"
-                          ? "No other session is running."
-                          : "No sessions on this computer."}
+          : deleting && chosen?.session === deleting
+            ? "Press d or Enter to delete it. Any other key keeps it."
+            : armed && rows.includes(armed)
+              ? "Pressing x again stops it. Any other key keeps it running."
+              : pick.isPending
+                ? "Opening session…"
+                : sessions.isFetching
+                  ? "Reading sessions…"
+                  : sessions.isError
+                    ? ""
+                    : rows.length
+                      ? rows.length + " " + (rows.length === 1 ? "session" : "sessions")
+                      : query
+                        ? "No matching sessions."
+                        : mode === "resume"
+                          ? "No saved sessions."
+                          : mode === "attach"
+                            ? "No other session is running."
+                            : "No sessions on this computer."}
       </p>
       <div
         ref={list}
@@ -233,8 +356,52 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                   </span>
                   <span className="col-span-2 truncate text-xs text-secondary" title={row.cwd}>
                     {row.session} · {row.cwd}
+                    {manage && saved.data!.branches.get(row.session) && " · " + saved.data!.branches.get(row.session)}
                   </span>
                 </button>
+                {manage && index === active && (
+                  <span className="flex flex-none items-center">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="size-7 p-0"
+                      disabled={pending}
+                      title="Preview"
+                      aria-label={"Preview " + (row.title || "Untitled session")}
+                      aria-pressed={previewing}
+                      aria-keyshortcuts="Control+P"
+                      onClick={() => setPreviewing(!previewing)}
+                    >
+                      <Icon name="eye" className="size-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="size-7 p-0"
+                      disabled={pending}
+                      title="Rename"
+                      aria-label={"Rename " + (row.title || "Untitled session")}
+                      aria-keyshortcuts="Control+R"
+                      onClick={rename}
+                    >
+                      <Icon name="pencil" className="size-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={deleting === row.session ? undefined : "size-7 p-0"}
+                      disabled={pending}
+                      title="Delete"
+                      aria-label={
+                        (deleting === row.session ? "Confirm delete " : "Delete ") + (row.title || "Untitled session")
+                      }
+                      aria-keyshortcuts="Control+D"
+                      onClick={remove}
+                    >
+                      {deleting === row.session ? "Confirm delete" : <Icon name="delete" className="size-4" />}
+                    </Button>
+                  </span>
+                )}
                 {mode === "attach" && !!current && !!row.pid && (
                   <Button
                     size="sm"
@@ -256,20 +423,75 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
           })}
         </div>
       </div>
+      {previewing && chosen && (
+        <section
+          aria-label="Session preview"
+          aria-busy={preview.isFetching}
+          className="grid max-h-40 gap-1 overflow-auto rounded-md border border-border p-2 text-xs"
+        >
+          {preview.isError ? (
+            <p role="alert" className="text-danger">
+              {String(preview.error)}
+            </p>
+          ) : (
+            preview.data?.map(([role, text], index) => (
+              <p key={index} className="break-words">
+                <span className="text-secondary">{role === "user" ? "You: " : "Agent: "}</span>
+                {text}
+              </p>
+            ))
+          )}
+          {preview.data?.length === 0 && <p className="text-secondary">No messages to show.</p>}
+        </section>
+      )}
+      {renaming && (
+        <form
+          className="flex items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const name = renaming.name.trim();
+            setRenaming(null);
+            search.current?.focus();
+            if (name) change.mutate("--rename " + renaming.session + " " + name);
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              autoFocus
+              label="Session name"
+              value={renaming.name}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => setRenaming({ ...renaming, name: event.currentTarget.value })}
+            />
+          </div>
+          <Button size="sm" type="submit" disabled={!renaming.name.trim()}>
+            Rename
+          </Button>
+        </form>
+      )}
     </div>
   );
 
   return (
     <Dialog
       open
-      onOpenChange={(shown) => {
-        if (!shown && !pending) close();
+      onOpenChange={(shown, details) => {
+        if (shown || pending) return;
+        // Esc takes back the last step first, as in the terminal.
+        if (details.reason === "escape-key" && (deleting || renaming || previewing)) {
+          if (deleting) askToDelete(null);
+          else if (renaming) setRenaming(null);
+          else setPreviewing(false);
+          search.current?.focus();
+          return;
+        }
+        close();
       }}
     >
-      <DialogPopup className="w-[36rem] max-w-[94vw]">
+      <DialogPopup className="w-[36rem] max-w-[94vw]" initialFocus={() => search.current}>
         <DialogHeader title="Agent CLI sessions" />
         <DialogBody>
-          <div className="grid gap-3" onKeyDown={keys}>
+          <div className="grid gap-3" onKeyDown={keys} data-saved-sessions={manage ? "" : undefined}>
             <div className="flex items-center gap-2">
               {discover ? (
                 <select
@@ -285,6 +507,10 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                     arm(null);
                     stop.reset();
                     pick.reset();
+                    change.reset();
+                    setPreviewing(false);
+                    setRenaming(null);
+                    askToDelete(null);
                   }}
                 >
                   <option value="">This computer</option>
@@ -308,8 +534,10 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                 onClick={() => {
                   pick.reset();
                   stop.reset();
+                  change.reset();
                   arm(null);
                   select(0);
+                  if (own) void saved.refetch();
                   void sessions.refetch();
                   if (discover) void hosts.refetch();
                 }}
@@ -329,13 +557,16 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
               label="Search CLI sessions"
               hideLabel
               autoFocus
+              ref={search}
               value={query}
-              disabled={pending}
+              // It keeps the focus while a session is renamed or deleted.
+              disabled={pick.isPending || stop.isPending}
               aria-controls={listId}
               onValueChange={(value) => {
                 setQuery(value);
                 setActive(0);
                 arm(null);
+                askToDelete(null);
                 list.current?.scrollTo(0, 0);
               }}
               placeholder="Search title, folder or ID"

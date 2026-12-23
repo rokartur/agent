@@ -158,6 +158,17 @@ export function definitions(
               matchesKeyboardEvent(press, "Control+B")
             )
               return false;
+            // The list of saved sessions has the Control keys of the terminal's `/resume`, over the sidebar's Ctrl+B.
+            if (
+              press &&
+              typeof Element !== "undefined" &&
+              press.target instanceof Element &&
+              press.target.closest("[data-saved-sessions]") &&
+              (["Control+A", "Control+B", "Control+D", "Control+P", "Control+R"] as const).some((key) =>
+                matchesKeyboardEvent(press, key),
+              )
+            )
+              return false;
             // The focused model row owns Mod+D. Let the event reach its star, or a voice model's delete,
             // instead of opening the review tab during the capture phase.
             if (
