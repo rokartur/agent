@@ -556,6 +556,12 @@ test("a bot looks for work on its own once told to, and only offers what it find
   await expect(card).toHaveCount(0);
   await expect(panelOf(page).getByRole("button", { name: "Inbox", exact: true })).toBeVisible();
   expect((await view(page)).jobs, "the next look is an hour away").toHaveLength(2);
+
+  await invoke(page, "environment_remote_only", { enabled: true });
+  await expect(
+    invoke(page, "bots_change", { change: { type: "open", bot: "scout", project: "" } }),
+    "nothing of a bot starts on a computer that is remote only",
+  ).rejects.toThrow("Remote only is on");
   await quit();
 });
 

@@ -193,6 +193,13 @@ pub fn make_session(app: &AppHandle, bot: &Bot, id: &str, place: Place, title: &
         return Err(format!("{project} is not a folder on this computer."));
     }
     let command = if bot.command.is_empty() { super::default_command() } else { bot.command.clone() };
+    {
+        // The bot's model and mode start its agent before a first prompt could be refused.
+        let store = app.state::<Mutex<Store>>();
+        let store = store.lock().unwrap();
+        crate::environments::require_local_host(&store.root)?;
+        crate::providers::require_enabled(&store, &command, project)?;
+    }
     let mut meta = if worktree {
         if project.is_empty() {
             return Err("A worktree needs a project. Choose one for the bot or for this job.".into());
