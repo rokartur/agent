@@ -562,4 +562,6 @@ A setting with `"locked": true` cannot be changed. Settings shows **Managed by O
 | `updates.mode`, `updates.allowNightly`, `updates.feedUrl` | `"off"` stops updates and `"auto"` keeps the user from turning them off. `false` removes the Pre-release channel. An HTTPS folder of yours replaces the public release feed. |
 | `browserCookieImport` | `false` forbids importing cookies from another browser. |
 
+On Windows any managed policy turns WSL off in Agent: distributions are not listed, added, checked or set up. The policy of Windows does not hold for the agent inside a distribution.
+
 The app's executable checks a policy without opening a window: `policy check <file>` reports what is wrong with it, `policy show` prints the installed one, `policy settings` lists the settings it can hold, and `policy templates <dir> --policy <file>` writes an MDM profile and the Group Policy templates. Restart Agent after changing a policy.

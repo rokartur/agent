@@ -318,14 +318,62 @@ test("every hard limit is refused by the app and explained on its page", async (
   });
 });
 
-test("a policy without the pre-release channel and with local browsers alone leaves the rest usable", async ({
+test("HOST-08: a managed computer lists, adds, checks and sets up no WSL distribution", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, []);
+  const app = join(home, ".agents", "app");
+  mkdirSync(app, { recursive: true });
+  // Added before the policy came.
+  const kept = { hosts: { "wsl:Ubuntu": { route: { kind: "wsl", distro: "Ubuntu" } } } };
+  writeFileSync(join(app, "environments.json"), JSON.stringify(kept));
+  // A policy about something else: none of it would hold inside a distribution.
+  const { page, quit } = await launch(home, policyFile(home, policy({})));
+  const why = `${OWNER} turned WSL off on this computer.`;
+  const refused = (command: string, args: Record<string, unknown> = {}) =>
+    invoke(page, command, args).then(
+      () => `${command} was allowed`,
+      (error: unknown) => String(error),
+    );
+  const route = { kind: "wsl", distro: "Debian" };
+  expect(await refused("environment_wsl_distros")).toContain(why);
+  expect(await refused("environment_add_route", { route, label: "" })).toContain(why);
+  expect(await refused("environment_set_route", { id: "studio", route })).toContain(why);
+  for (const kind of ["check", "service_install", "service_restart", "service_uninstall", "agent_update"])
+    expect(await refused("environment_plan", { action: { kind, id: "wsl:Ubuntu" } }), kind).toContain(why);
+  expect(JSON.parse(readFileSync(join(app, "environments.json"), "utf8"))).toMatchObject(kept);
+
+  const shown = await settings(page, "environments");
+  await shown.getByRole("button", { name: "Add environment" }).click();
+  const add = page.getByRole("dialog", { name: "Add environment" });
+  await expect(add.getByRole("tab", { name: "SSH" })).toBeVisible();
+  const tab = add.getByRole("tab", { name: "WSL" });
+  if (WINDOWS) {
+    await tab.click();
+    await expect(add.getByRole("alert")).toContainText(why);
+    await expect(add.getByRole("list", { name: "WSL distributions" }).getByRole("listitem")).toHaveCount(0);
+  } else await expect(tab).toHaveCount(0);
+  await quit();
+});
+
+test("a policy with its own release feed, no pre-release channel and local browsers alone leaves the rest usable", async ({
   launch,
 }) => {
   const home = newHome();
   seedIndex(home, []);
+  // The organization's feed, which hears each connection's first bytes and hangs up.
+  const asked: Buffer[] = [];
+  const feed = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", (data: Buffer) => {
+      asked.push(data);
+      socket.destroy();
+    });
+  });
+  await new Promise<void>((done) => feed.listen(0, "127.0.0.1", done));
+  const feedUrl = `https://127.0.0.1:${(feed.address() as AddressInfo).port}/agent`;
   const env = policyFile(
     home,
-    policy({ limits: { clients: ["desktop", "local-browser"], updates: { allowNightly: false } } }),
+    policy({ limits: { clients: ["desktop", "local-browser"], updates: { allowNightly: false, feedUrl } } }),
   );
   const app = await launch(home, env);
   const { page } = app;
