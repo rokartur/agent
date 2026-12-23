@@ -6,6 +6,7 @@
 // registry value a GPO sets. A developer's computer never gets one.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
@@ -255,6 +256,17 @@ test("every hard limit is refused by the app and explained on its page", async (
     reason: `${OWNER} turned preview tunnels off.`,
   });
 
+  // browserCookieImport: the menu says whose policy it is, and a call past it finds no browser and reads none.
+  const cookies = `${OWNER}'s policy does not allow importing browser cookies.`;
+  shown = await settings(page, "browser");
+  await shown.getByRole("button", { name: "Add profile" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Blank profile", cookies]);
+  await expect(page.getByRole("menuitem", { name: cookies })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  expect(await invoke(page, "browser_import_sources", { only: null })).toEqual({ deniedBy: OWNER, sources: [] });
+  const wanted = { source: "firefox", directory: home, profile: "default" };
+  expect(await refused("browser_import_cookies", wanted)).toContain(cookies);
+
   // worktreeLayoutCommands: approved or not, the project's command does not run.
   await invoke(page, "worktree_approve", { project: repo, kind: "worktreeLayout.create", script: "echo made > made" });
   expect(await refused("start_in_worktree", { project: repo, consent: null, prHead: null })).toContain(
@@ -382,6 +394,13 @@ test("a policy with its own release feed, no pre-release channel and local brows
   );
   let shown = await settings(page, "about");
   await expect(shown).toContainText("Managed by Orchard.");
+  // Where a build updates itself, it asks that feed over TLS (a handshake starts with 22) and says so.
+  const updates = (await invoke(page, "update_state")) as { status: string };
+  if (updates.status !== "disabled") {
+    await shown.getByRole("button", { name: "Check for updates" }).click();
+    await expect(shown.getByTestId("update-status")).toContainText("Cannot reach your organization's release feed");
+    expect(asked[0]![0]).toBe(22);
+  }
   await shown.getByRole("combobox", { name: "Update channel" }).click();
   await expect(page.getByRole("option", { name: "Pre-release" })).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByRole("option", { name: "Off", exact: true })).not.toHaveAttribute("aria-disabled", "true");
@@ -403,6 +422,7 @@ test("a policy with its own release feed, no pre-release channel and local brows
   shown = await settings(page, "access");
   await expect(shown).toContainText("allows client access through this computer's own address only.");
   await app.quit();
+  feed.close();
 });
 
 // An ACP agent and a program in a terminal, each writing down that it ran and what it was asked.
