@@ -8,11 +8,11 @@ Wiersz: OPS-06
 
 Data: 2026-12-23
 
-Rewizja: `9f773847` (doctor i testy), aplikacja z kodu `e00707d9`. Studio, macOS 27, ARM64, Agent.app 0.1.138, build debug z podpisem ad hoc, plik `ade-tauri` SHA-256 `79d4546c57782e8aad59c79f6653a8618a4d0186bb86cd66d97d70095dbd9fb9`.
+Rewizja: `9f773847` (doctor i testy), aplikacja z kodu `1b16620f`. Studio, macOS 27, ARM64, Agent.app 0.1.138, build debug z podpisem ad hoc, plik `ade-tauri` SHA-256 `d00b39f350dc30965d81d6b75279a1947887d2d14cc20d88b03806f67406147d`. Przebieg z indeksem 1 GiB zrobiono na wcześniejszym buildzie `79d4546c…` z `e00707d9`; kod doctora jest w obu ten sam.
 
-Test: `ADE_E2E_PORT=46560 ADE_TEST_FULL_DISK=hfs bunx playwright test doctor.e2e.ts migration.e2e.ts`; `report::tests::reclaim_is_recommended_from_a_gibibyte_or_past_four_records_for_each_listed_one`; jednorazowy skrypt z indeksem 1 GiB.
+Test: `ADE_E2E_PORT=46600 ADE_TEST_FULL_DISK=hfs bunx playwright test environments.e2e.ts provider-maintenance.e2e.ts doctor.e2e.ts migration.e2e.ts`; `report::tests::reclaim_is_recommended_from_a_gibibyte_or_past_four_records_for_each_listed_one`; jednorazowy skrypt z indeksem 1 GiB.
 
-Wynik: potwierdzone. doctor.e2e.ts 5/5, migration.e2e.ts 17/17, ade-tauri 1628/1628, oba przebiegi z indeksem około 1 GiB zgodne z oczekiwaniem.
+Wynik: potwierdzone. doctor.e2e.ts 5/5, migration.e2e.ts 17/17, ade-tauri 1630/1630, oba przebiegi z indeksem około 1 GiB zgodne z oczekiwaniem.
 
 Migracja i `--fix`, test `a GPUI store migrated by the app…`:
 
