@@ -194,6 +194,9 @@ fn main() {
     // The end to end tests drive the window over CDP. A listening port lets any local process drive it, so only on ask.
     let debugging_port = args.iter().find_map(|arg| arg.strip_prefix("--remote-debugging-port=")).and_then(|port| port.parse().ok());
     let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        window.devtools = Some(desktop::DEVTOOLS);
+    }
     // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
     if arg(background::stay::FLAG) {
         for window in &mut context.config_mut().app.windows {

@@ -96,7 +96,7 @@ pub fn pop_out(app: &AppHandle, label: &str, title: String, url: tauri::WebviewU
     let attach = || {
         let parent = xid(&window).ok_or("Could not identify the new X11 window.")?;
         focus::wait_for_host(parent).map_err(|error| error.to_string())?;
-        window.add_child(tauri::webview::WebviewBuilder::new(label, url).auto_resize()).map_err(|error| error.to_string())
+        window.add_child(tauri::webview::WebviewBuilder::new(label, url).devtools(crate::desktop::DEVTOOLS).auto_resize()).map_err(|error| error.to_string())
     };
     if let Err(error) = attach() {
         let _ = window.destroy();

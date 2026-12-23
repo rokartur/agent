@@ -47,9 +47,6 @@ const MIN_ZOOM: f64 = 0.25;
 const MAX_ZOOM: f64 = 5.;
 /// The longest side a page is laid out at: the largest viewport the window offers, at the largest zoom.
 const MAX_VIEWPORT_SIDE: f64 = 3840. * MAX_ZOOM;
-/// Whether this build opens DevTools for a tab's page. CEF refuses them in a release build without Tauri's `devtools`
-/// feature, which this app leaves off.
-const DEV_TOOLS: bool = cfg!(debug_assertions);
 
 /// The window's page hears about its tabs on these events; each payload names its tab.
 pub const STATE_EVENT: &str = "browser-state";
@@ -208,7 +205,7 @@ impl Inner {
                 problem: None,
                 muted: false,
                 audible: false,
-                dev_tools: DEV_TOOLS,
+                dev_tools: true,
             },
             pending: None,
             stopped: false,
@@ -541,7 +538,7 @@ fn builder(label: &str, url: Url, bounds: BrowserBounds, policy: &Policy, profil
         None => made.incognito(true),
     };
     Ok(made
-        .devtools(DEV_TOOLS)
+        .devtools(true)
         // The window zooms the tab itself, so its indicator follows.
         .zoom_hotkeys_enabled(false)
         // The main frame's every navigation, redirects included: another scheme or the app is refused.
@@ -1000,22 +997,10 @@ pub async fn browser_action(webview: Webview, browsers: State<'_, Browsers>, pag
         }
         BrowserAction::ClearCookies => clear_cookies(&tab, &child).await?,
         BrowserAction::ClearCache => clear_cache(&tab, &child).await?,
-        BrowserAction::DevTools => open_devtools(&child)?,
+        BrowserAction::DevTools => child.open_devtools(),
         BrowserAction::Close => {}
     }
     Ok(())
-}
-
-#[cfg(debug_assertions)]
-fn open_devtools(child: &Webview) -> Result<(), String> {
-    child.open_devtools();
-    Ok(())
-}
-
-/// A release build has no DevTools unless Tauri's `devtools` feature is on, which this app leaves off.
-#[cfg(not(debug_assertions))]
-fn open_devtools(_child: &Webview) -> Result<(), String> {
-    Err("DevTools are only in development builds of Agent.".into())
 }
 
 async fn clear_cookies(tab: &Tab, child: &Webview) -> Result<(), String> {
@@ -1448,7 +1433,7 @@ mod tests {
         assert_eq!(state["muted"], false);
         assert_eq!(state["audible"], false);
         // The window offers DevTools only where this build opens them.
-        assert_eq!(state["devTools"], DEV_TOOLS);
+        assert_eq!(state["devTools"], true);
         // Before the page commits: a tab closed now opens again for the same page.
         assert_eq!(state["location"], "https://example.com/");
         // A local file's tab is shown as the file from the start.

@@ -166,6 +166,10 @@ The recording includes visible page content, including text on the page. It has 
 
 Select **Stop recording** to save a WebM video in Downloads. **Copy path** copies its location and **Show in folder** opens the containing folder. Leaving the active tab also stops capture. ADE limits the video to 1920 × 1080 and stops near 60 MiB. Stopping before the first frame creates no file.
 
+## Inspect a page
+
+Choose **More browser actions → Open DevTools** to inspect the page of the current tab in a separate window.
+
 ## Choose a browser profile
 
 In **Settings → Browser → Browser profiles**, choose the default for new tabs. To open another profile, click **New panel tab** in the right panel and open the submenu beside **Browser**. Choose **Incognito** for a temporary session. Duplicating a tab keeps its profile. For a separate sign-in, choose a different profile.

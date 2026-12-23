@@ -207,7 +207,12 @@ pub fn pop_out(app: AppHandle, tab: Tab, title: String, session: Option<String>)
     #[cfg(target_os = "linux")]
     let window = crate::linux_window::pop_out(&app, &label, title, WebviewUrl::App(url.into()))?;
     #[cfg(not(target_os = "linux"))]
-    let window = tauri::WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into())).title(title).inner_size(720., 560.).build().map_err(|error| error.to_string())?;
+    let window = tauri::WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+        .title(title)
+        .inner_size(720., 560.)
+        .devtools(crate::desktop::DEVTOOLS)
+        .build()
+        .map_err(|error| error.to_string())?;
     let main = app.clone();
     let opened = label.clone();
     window.on_window_event(move |event| {

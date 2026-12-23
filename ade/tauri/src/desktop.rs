@@ -59,8 +59,9 @@ const PASTE_GRACE: Duration = Duration::from_millis(400);
 /// time a page may take to leave the key alone. Nobody clicks an item of the menu that soon after a key.
 #[cfg(target_os = "macos")]
 const KEY_TO_MENU: Duration = Duration::from_secs(1);
-/// Tauri compiles developer tools into debug builds only; its `devtools` feature would add them to release builds.
-const DEVTOOLS: bool = cfg!(debug_assertions);
+/// Whether the app's own windows open developer tools. The `devtools` feature compiles them into every build for the
+/// browser tab's pages, so each window of the app is made without them outside a debug build.
+pub(crate) const DEVTOOLS: bool = cfg!(debug_assertions);
 
 /// What only the end-to-end harness may set. It counts in the harness's own mode alone, a launch with
 /// `--remote-debugging-port=` that `main` opens to CDP; any other launch ignores these variables.
@@ -180,7 +181,7 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    /// `args` and `cwd` are this launch's: its `agent://` links wait for the page.
+    /// `args` and `cwd` are this launch's: its links wait for the page.
     pub fn new(env: Env, args: &[String], cwd: &Path) -> Desktop {
         let settings = Arc::new(Settings::open(env.root.join("desktop.json")));
         let handle = Arc::new(OnceLock::<AppHandle>::new());
