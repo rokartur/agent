@@ -1,0 +1,136 @@
+name: win-check
+
+# Throwaway: runs chosen end to end tests on Windows, with the app of an earlier run or one built here. Never merged.
+on:
+  push:
+    branches: ["ade-win-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: win-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.read.outputs.app }}
+      tests: ${{ steps.read.outputs.tests }}
+      repeat: ${{ steps.read.outputs.repeat }}
+      rust: ${{ steps.read.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        run: |
+          for key in APP TESTS REPEAT RUST; do
+            echo "${key,,}=$(sed -n "s/^$key=//p" .github/win-check.env)" >> "$GITHUB_OUTPUT"
+          done
+          cat "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.app == 'build' || needs.plan.outputs.rust != ''
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: ade/web
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: choco install ninja --no-progress
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.1
+          use-cache: false
+      # Never saves: the repository's cache space belongs to the real workflows.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ade
+          key: tauri
+          save-if: false
+      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - run: bun install --frozen-lockfile
+      - run: bun run icons
+      - run: bun run tauri build --no-bundle -- --locked
+      - name: Rust tests
+        if: needs.plan.outputs.rust != ''
+        continue-on-error: true
+        working-directory: ade
+        run: cargo test --release --locked ${{ needs.plan.outputs.rust }}
+      - if: needs.plan.outputs.app == 'build'
+        working-directory: ade
+        run: scripts/package-tauri.sh
+      - if: needs.plan.outputs.app == 'build'
+        working-directory: cli
+        run: cargo build --locked
+      - if: needs.plan.outputs.app == 'build'
+        working-directory: .
+        run: tar -czf e2e-app.tar.gz ade/dist/tauri/ADE cli/target/debug/agent.exe
+      - if: needs.plan.outputs.app == 'build'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-app-windows-latest
+          path: e2e-app.tar.gz
+          compression-level: 0
+          retention-days: 2
+
+  e2e:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.tests != '' && needs.build.result != 'failure' }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: e2e-${{ matrix.shard }}
+    defaults:
+      run:
+        working-directory: ade/web
+        shell: bash
+    steps:
+      - working-directory: .
+        run: git config --system core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: e2e-app-windows-latest
+          run-id: ${{ needs.plan.outputs.app == 'build' && github.run_id || needs.plan.outputs.app }}
+          github-token: ${{ github.token }}
+      - working-directory: .
+        run: tar -xzf e2e-app.tar.gz && rm e2e-app.tar.gz
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
+        env:
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      - run: bun install --frozen-lockfile
+      - run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
+      - name: Chosen end to end tests
+        run: |
+          export ADE_APP=$(cygpath -w "$(cd ../dist/tauri/ADE && pwd)/ade-tauri.exe")
+          bun run e2e ${{ needs.plan.outputs.tests }} --shard=${{ matrix.shard }}/3
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: win-check-results-${{ matrix.shard }}
+          path: ade/web/test-results
+          if-no-files-found: ignore
+          retention-days: 2
