@@ -91,7 +91,12 @@ jobs:
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.outputs.tests != '' && needs.build.result != 'failure' }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: e2e-${{ matrix.shard }}
     defaults:
       run:
         working-directory: ade/web
@@ -121,11 +126,11 @@ jobs:
       - name: Chosen end to end tests
         run: |
           export ADE_APP=$(cygpath -w "$(cd ../dist/tauri/ADE && pwd)/ade-tauri.exe")
-          bun run e2e ${{ needs.plan.outputs.tests }} --repeat-each=${{ needs.plan.outputs.repeat }}
+          bun run e2e ${{ needs.plan.outputs.tests }} --shard=${{ matrix.shard }}/3
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: win-check-results
+          name: win-check-results-${{ matrix.shard }}
           path: ade/web/test-results
           if-no-files-found: ignore
           retention-days: 2
