@@ -39,7 +39,7 @@ pub async fn environment_device_name() -> Option<String> {
     .flatten()
 }
 
-mod config;
+pub(crate) mod config;
 mod jobs;
 mod place;
 pub(crate) mod ssh;

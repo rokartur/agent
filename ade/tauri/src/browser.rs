@@ -10,8 +10,10 @@
 //! several at once, each with its own state, sound and local files.
 
 mod agent_page;
+pub mod automation;
 mod cdp;
 mod history;
+pub(crate) mod page;
 mod pick;
 mod policy;
 pub(crate) mod preview;
@@ -59,6 +61,7 @@ const FOLLOWED: [&str; 3] = ["Runtime.bindingCalled", "Overlay.inspectNodeReques
 /// Every window's browser tabs.
 #[derive(Default)]
 pub struct Browsers {
+    agents: automation::Agents,
     forwards: Mutex<Vec<preview::Forward>>,
     /// By the label of the tab's webview.
     tabs: Mutex<HashMap<String, Arc<Tab>>>,
@@ -85,6 +88,8 @@ struct Tab {
     profile: Profile,
     inner: Mutex<Inner>,
     cdp: Cdp,
+    /// The agent's session that opened the tab, and what it does there.
+    agent: Option<Arc<automation::AgentTab>>,
 }
 
 /// What the window's page shows of a tab.
@@ -184,6 +189,8 @@ struct Inner {
     remember: bool,
     /// The recent page the tab shows, whose title it records.
     remembered: Option<String>,
+    /// How much smaller than laid out the page is drawn: a device's size fitted into the tab's place.
+    drawn: f64,
 }
 
 impl Inner {
@@ -211,6 +218,7 @@ impl Inner {
             stopped: false,
             remember,
             remembered: None,
+            drawn: 1.,
         }
     }
 
@@ -302,7 +310,12 @@ enum TabEvent {
     Popup(Url),
     Blocked(Url),
     Download(Url),
-    Protocol { method: String, params: Vec<u8> },
+    /// A dialog of an agent's page opened or closed.
+    Agent,
+    Protocol {
+        method: String,
+        params: Vec<u8>,
+    },
 }
 
 /// Where a tab goes: a web address, or a local file by its path.
@@ -369,15 +382,16 @@ fn store_root(app: &AppHandle) -> Option<PathBuf> {
 
 /// Opens tab `id` of the calling window at `address`, or sends the open tab there, as `opening` says.
 #[tauri::command]
-pub async fn browser_open(
-    webview: Webview,
-    browsers: State<'_, Browsers>,
-    pages: State<'_, LocalPages>,
-    id: String,
-    address: BrowserAddress,
-    bounds: BrowserBounds,
-    opening: BrowserOpening,
-) -> Result<(), String> {
+pub async fn browser_open(webview: Webview, id: String, address: BrowserAddress, bounds: BrowserBounds, opening: BrowserOpening) -> Result<(), String> {
+    open_tab(webview, id, address, bounds, opening, None).await
+}
+
+/// The page an agent's tab starts at, before it goes anywhere.
+const BLANK: &str = "about:blank";
+
+async fn open_tab(webview: Webview, id: String, address: BrowserAddress, bounds: BrowserBounds, opening: BrowserOpening, agent: Option<Arc<automation::AgentTab>>) -> Result<(), String> {
+    let app = webview.app_handle().clone();
+    let (browsers, pages) = (app.state::<Browsers>(), app.state::<LocalPages>());
     let BrowserOpening { remember, muted, zoom, appearance, profile } = opening;
     let window = own_window(&webview)?;
     let label = policy::tab_label(&window, &id)?;
@@ -385,7 +399,7 @@ pub async fn browser_open(
     let url = match address {
         BrowserAddress::Web { url } => {
             let url = Url::parse(url.trim()).map_err(|_| "This is not a web address.".to_string())?;
-            if !policy.allows(&url) {
+            if !policy.allows(&url) && !(agent.is_some() && url.as_str() == BLANK) {
                 return Err(policy::refusal(&url));
             }
             url
@@ -400,7 +414,6 @@ pub async fn browser_open(
         }
         return child.navigate(url).map_err(|error| error.to_string());
     }
-    let app = webview.app_handle().clone();
     let profile = match Profile::parse(profile.as_deref()).and_then(|profile| load(&app, &browsers, profile)) {
         Ok(profile) => profile,
         Err(error) => {
@@ -412,7 +425,7 @@ pub async fn browser_open(
     let mut inner = Inner::new(&id, &url, shown, remember);
     // The first page takes it when it commits, as every later one does.
     inner.view.zoom = zoom.map_or(1., zoom_of);
-    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default() });
+    let tab = Arc::new(Tab { id: id.clone(), label: label.clone(), window: window.clone(), policy: policy.clone(), profile, inner: Mutex::new(inner), cdp: Cdp::default(), agent });
     browsers.tabs.lock().unwrap().insert(label.clone(), tab.clone());
     let (events, receiver) = async_channel::unbounded();
     let created = builder(&label, url, bounds, &policy, &tab.profile, &events).and_then(|made| webview.window().add_child(made).map_err(|error| error.to_string()));
@@ -531,6 +544,7 @@ async fn locate(app: &AppHandle, tab: &Tab, child: &Webview) {
 fn builder(label: &str, url: Url, bounds: BrowserBounds, policy: &Policy, profile: &Profile, events: &async_channel::Sender<TabEvent>) -> Result<WebviewBuilder<tauri::DynRuntime>, String> {
     let (navigation, popups, downloads, titles, frames) = (events.clone(), events.clone(), events.clone(), events.clone(), events.clone());
     let policy = policy.clone();
+    let blank = url.as_str() == BLANK;
     let made = WebviewBuilder::new(label, WebviewUrl::External(url)).bounds(bounds.rect()?);
     // Beside the app's own in CEF's cache, or nowhere: a page's cookies and storage never meet the app's.
     let made = match profile.directory() {
@@ -543,7 +557,7 @@ fn builder(label: &str, url: Url, bounds: BrowserBounds, policy: &Policy, profil
         .zoom_hotkeys_enabled(false)
         // The main frame's every navigation, redirects included: another scheme or the app is refused.
         .on_navigation(move |url| {
-            let allowed = policy.allows(url);
+            let allowed = policy.allows(url) || (blank && url.as_str() == BLANK);
             if !allowed {
                 let _ = navigation.try_send(TabEvent::Blocked(url.clone()));
             }
@@ -580,6 +594,9 @@ fn observe(tab: &Arc<Tab>, child: &Webview, events: async_channel::Sender<TabEve
             DevToolsProtocol::MethodResult { message_id, success, result } => tab.cdp.resolve(message_id, success, &result),
             DevToolsProtocol::Event { method, params } if FOLLOWED.contains(&method.as_str()) => {
                 let _ = events.try_send(TabEvent::Protocol { method, params });
+            }
+            DevToolsProtocol::Event { method, params } if tab.agent.as_ref().is_some_and(|agent| agent.heard(&method, &params, &tab.cdp)) => {
+                let _ = events.try_send(TabEvent::Agent);
             }
             _ => {}
         })
@@ -678,6 +695,8 @@ async fn follow(app: AppHandle, tab: Arc<Tab>, events: async_channel::Receiver<T
     while let Ok(event) = events.recv().await {
         let Some(child) = app.get_webview(&tab.label) else { break };
         let committed = matches!(event, TabEvent::Frame(FrameEventKind::DocumentCommitted { .. }));
+        // A dialog a page opened while it loaded kept it from taking its keys.
+        let released = matches!(event, TabEvent::Agent) && tab.agent.as_ref().is_some_and(|agent| !agent.held());
         let refresh = committed || matches!(event, TabEvent::Frame(FrameEventKind::AddressChanged { .. } | FrameEventKind::LoadingStateChanged { is_loading: false }));
         if refresh && let Err(error) = history_buttons(&tab, &child, &mut own).await {
             eprintln!("ade: cannot update the browser tab's history: {error}");
@@ -693,12 +712,18 @@ async fn follow(app: AppHandle, tab: Arc<Tab>, events: async_channel::Receiver<T
             }
             TabEvent::Blocked(url) => notice(&tab, BrowserProblem::Blocked { url: url.to_string() }),
             TabEvent::Download(url) => notice(&tab, BrowserProblem::Download { url: url.to_string() }),
+            TabEvent::Agent => {
+                automation::changed(&app);
+                false
+            }
             TabEvent::Protocol { method, params } => protocol(&app, &tab, &child, &method, &params).await,
         };
         if changed || refresh {
             emit_state(&app, &tab);
         }
-        if committed && let Err(error) = bind_keys(&tab, &child).await {
+        if (committed || released)
+            && let Err(error) = bind_keys(&tab, &child).await
+        {
             eprintln!("ade: the page's keys do not reach the browser tab: {error}");
         }
     }
@@ -894,27 +919,34 @@ pub(crate) async fn open_for_bot(app: &AppHandle, id: &str, url: String, profile
     // Beside the window until the page places it: a hidden view draws nothing, and a picture of it would be empty.
     let bounds = BrowserBounds::beside();
     let opening = BrowserOpening { remember: false, muted: Some(true), zoom: None, appearance: None, profile: Some(profile) };
-    browser_open(webview, app.state::<Browsers>(), app.state::<LocalPages>(), id.into(), BrowserAddress::Web { url }, bounds, opening).await
+    browser_open(webview, id.into(), BrowserAddress::Web { url }, bounds, opening).await
 }
 
 pub(crate) fn has_bot_tab(app: &AppHandle, id: &str) -> bool {
     app.get_webview("main").is_some_and(|webview| tab_of(&webview, &app.state::<Browsers>(), id).is_ok())
 }
 
-/// One DevTools call to the page of a bot's tab.
-pub(crate) async fn call_bot_tab(app: &AppHandle, id: &str, method: &str, params: Value) -> Result<Value, String> {
+/// One DevTools call to the page of a tab an agent works in.
+async fn call_page(app: &AppHandle, id: &str, method: &str, params: Value, limit: std::time::Duration) -> Result<Value, String> {
     let webview = app.get_webview("main").ok_or("The main window is closed. The browser needs it.")?;
     let (tab, child) = tab_of(&webview, &app.state::<Browsers>(), id)?;
-    tab.cdp.call(&child, method, params).await
+    tab.cdp.call_within(&child, method, params, limit).await
+}
+
+/// How much smaller than laid out the page of tab `id` is drawn.
+fn drawn(app: &AppHandle, id: &str) -> f64 {
+    let tab = app.get_webview("main").and_then(|webview| tab_of(&webview, &app.state::<Browsers>(), id).ok());
+    tab.map_or(1., |(tab, _)| tab.inner.lock().unwrap().drawn)
 }
 
 /// Shows tab `id` at `bounds`, or hides it while something covers its place.
 #[tauri::command]
-pub async fn browser_place(webview: Webview, id: String, bounds: Option<BrowserBounds>) -> Result<(), String> {
+pub async fn browser_place(webview: Webview, browsers: State<'_, Browsers>, id: String, bounds: Option<BrowserBounds>) -> Result<(), String> {
     let window = own_window(&webview)?;
     let label = policy::tab_label(&window, &id)?;
     let Some(child) = webview.get_webview(&label) else { return Ok(()) };
-    match bounds {
+    let agent = browsers.get(&label).and_then(|tab| tab.agent.clone());
+    match agent.map_or(bounds, |agent| Some(agent.place(bounds))) {
         Some(bounds) => child.set_bounds(bounds.rect()?).and_then(|()| child.show()),
         None => child.hide(),
     }
@@ -990,10 +1022,12 @@ pub async fn browser_action(webview: Webview, browsers: State<'_, Browsers>, pag
         }
         BrowserAction::Mute { muted } => mute(webview.app_handle(), &tab, &child, muted).await?,
         BrowserAction::Viewport { viewport } => {
+            let drawn = viewport.as_ref().map_or(1., |viewport| viewport.scale);
             match viewport {
                 Some(viewport) => tab.cdp.call(&child, "Emulation.setDeviceMetricsOverride", viewport.metrics()?).await?,
                 None => tab.cdp.call(&child, "Emulation.clearDeviceMetricsOverride", json!({})).await?,
             };
+            tab.inner.lock().unwrap().drawn = drawn;
         }
         BrowserAction::ClearCookies => clear_cookies(&tab, &child).await?,
         BrowserAction::ClearCache => clear_cache(&tab, &child).await?,
@@ -1121,6 +1155,7 @@ fn close_tab(webview: &Webview, browsers: &Browsers, pages: &LocalPages, label: 
     if let Some(child) = webview.get_webview(label) {
         let _ = child.close();
     }
+    automation::closed(webview.app_handle(), id);
 }
 
 /// Closes the tabs of a window that closed and stops serving what it asked for. main.rs calls it on the window's
@@ -1128,6 +1163,7 @@ fn close_tab(webview: &Webview, browsers: &Browsers, pages: &LocalPages, label: 
 pub fn forget_window(app: &AppHandle, window: &str) {
     let labels: Vec<String> = match app.try_state::<Browsers>() {
         Some(browsers) => {
+            automation::forget_window(&browsers, window);
             browsers.forwards.lock().unwrap().retain(|forward| forward.window != window);
             let mut tabs = browsers.tabs.lock().unwrap();
             let labels = tabs.values().filter(|tab| tab.window == window).map(|tab| tab.label.clone()).collect::<Vec<_>>();

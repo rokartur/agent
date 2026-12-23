@@ -171,6 +171,9 @@ fn main() {
     if args.get(1).is_some_and(|argument| argument == bots::mcp::FLAG) {
         return bots::mcp::run();
     }
+    if args.get(1).is_some_and(|argument| argument == browser::automation::mcp::FLAG) {
+        return browser::automation::mcp::run();
+    }
     if arg("--fake-agent") {
         return ade_core::fake::run();
     }
@@ -377,6 +380,9 @@ fn main() {
                 }
                 if let Err(error) = bots::start(&handle) {
                     eprintln!("ade: {}", ade_core::log::redact(&error));
+                }
+                if let Err(error) = browser::automation::start(&handle) {
+                    eprintln!("ade: browser tools unavailable: {}", ade_core::log::redact(&error));
                 }
                 background::start(&handle);
                 keybindings::start(&handle);

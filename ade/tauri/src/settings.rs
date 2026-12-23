@@ -149,6 +149,15 @@ pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> Set
             page.fields.retain(|field| project_key(&field.path));
         }
     }
+    let general = pages.iter_mut().find(|page| page.title == "General");
+    let browser = general.and_then(|page| {
+        let index = page.fields.iter().position(|field| field.path == ["enableAgentBrowserAccess"])?;
+        Some(page.fields.remove(index))
+    });
+    if let Some(mut field) = browser {
+        field.label = "Agent browser access".into();
+        pages.push(SettingsGroup { title: "Browser".into(), note: None, fields: vec![field] });
+    }
     if project.is_none()
         && let Some(general) = pages.iter_mut().find(|page| page.title == "General")
         && let Some(index) = general.fields.iter().position(|field| field.path == ["promptSuggestionsEnabled"])
