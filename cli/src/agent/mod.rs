@@ -298,6 +298,10 @@ pub struct Agent {
     pub inbox: Option<peers::Inbox>,
     /// The address of the session that started this one with StartSession: it gets each answer and each wait for the user.
     pub started_by: Option<String>,
+    /// delegate_task started this one: it ends when idle, where a StartSession session stays loaded (ADR 0004).
+    pub delegated: bool,
+    /// The last report did not reach the session that started this one, which the user has been told.
+    orchestrator_missed: bool,
     /// The id this process began with. The sessions it starts report to it, so /clear and /handoff do not lose them.
     pub first_session: String,
     /// The session's `project｜topic` name, shown to other sessions by ListAgents.
@@ -664,6 +668,8 @@ impl Agent {
             parent,
             inbox: None,
             started_by: None,
+            delegated: false,
+            orchestrator_missed: false,
             first_session: session.id.clone(),
             title: String::new(),
             addressed: HashMap::new(),

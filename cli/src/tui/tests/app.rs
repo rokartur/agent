@@ -1082,14 +1082,31 @@ fn reload_restarts_the_same_session_with_its_model_effort_mode_trust_and_starter
 
     let root = crate::agent::prompt::trust_root(cwd);
     for grant in [None, Some(Path::new("/another-repository"))] {
-        assert!(!crate::parse_args(worker::reload_args("abc123", &settings, cwd, grant, None, "")).unwrap().trust);
+        assert!(!crate::parse_args(worker::reload_args("abc123", &settings, cwd, grant, None, false, "")).unwrap().trust);
     }
-    let options = crate::parse_args(worker::reload_args("abc123", &settings, cwd, Some(&root), Some("studio:def456"), "Reloaded v1.2.3")).unwrap();
+    let options = crate::parse_args(worker::reload_args("abc123", &settings, cwd, Some(&root), Some("studio:def456"), false, "Reloaded v1.2.3")).unwrap();
 
     assert!(options.serve && options.trust);
     assert!(matches!(&options.resume, Some(crate::Resume::Id(id)) if id == "abc123"));
     assert_eq!((options.model.as_deref(), options.thinking.as_deref(), options.permission_mode), (Some("claude-opus-5-5"), Some("high"), Some(Mode::FullAccess)));
     assert_eq!((options.started_by.as_deref(), options.placed.as_deref()), (Some("studio:def456"), Some("Reloaded v1.2.3")));
+    let delegated = |delegated| crate::parse_args(worker::reload_args("abc123", &settings, cwd, None, Some("studio:def456"), delegated, "")).unwrap().delegated;
+    assert_eq!((delegated(true), delegated(false)), (true, false));
+}
+
+#[test]
+fn an_idle_session_unloads_unless_start_session_started_it_or_the_setting_is_off() {
+    let home = std::env::temp_dir().join(format!("agent-tui-unload-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let _ = std::fs::remove_dir_all(&home);
+    let half_hour = Some(Duration::from_secs(30 * 60));
+    assert_eq!(app.unload_after(), half_hour);
+    app.started_by = Some("orch1".into());
+    assert_eq!(app.unload_after(), None);
+    app.delegated = true;
+    assert_eq!(app.unload_after(), half_hour);
+    app.settings.unload_idle_sessions_after_minutes = 0;
+    assert_eq!(app.unload_after(), None);
 }
 
 #[test]

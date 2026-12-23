@@ -32,7 +32,7 @@ Simple queries use a separate model request on supported Anthropic and Codex rou
 
 Set `native_web_search` to `false` to keep every search on the local chain. `web_search_max_uses` lowers or raises the eight paid Anthropic searches one call may make.
 
-`delegate_task` starts an interactive child with a `title` and a self-contained `task`. It inherits the current permission mode at launch. Optional `model`, `effort`, `worktree`, `cwd` and `on` select the model, reasoning effort, Git checkout, directory and linked computer. Hosts that cannot honor ask or accept-edits must reject the launch. The child reports back and cannot start another session. Use `agent attach` to answer a pending approval.
+`delegate_task` starts an interactive child with a `title` and a self-contained `task`. It inherits the current permission mode at launch. Optional `model`, `effort`, `worktree`, `cwd` and `on` select the model, reasoning effort, Git checkout, directory and linked computer. Hosts that cannot honor ask or accept-edits must reject the launch. The child reports back and cannot start another session. Use `agent attach` to answer a pending approval. A delegated session unloads once idle like one you opened; one from `StartSession` stays until it is stopped.
 
 ## Line anchors
 

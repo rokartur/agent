@@ -95,7 +95,7 @@ A child agent process a session starts for a piece of parallel work; it reports 
 _Avoid_: Worker, child session
 
 **Managed session**:
-A whole interactive session another session started with `StartSession`, here or on another computer. It reports each answer and each wait for the user to its orchestrator, and keeps running when the orchestrator ends.
+A whole interactive session another session started with `StartSession`, here or on another computer. It reports each answer and each wait for the user to its orchestrator, and keeps running, also while idle, until its orchestrator or the user stops it, even when the orchestrator ends.
 _Avoid_: Child session, worker, subagent
 
 **Orchestrator**:

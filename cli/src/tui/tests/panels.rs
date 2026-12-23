@@ -60,7 +60,8 @@ fn all_settings() -> Vec<Setting> {
 fn settings_rows_keep_their_labels() {
     let home = std::env::temp_dir().join(format!("agent-settings-labels-{}", std::process::id()));
     type Field = fn(&Settings) -> String;
-    let fields: [(&str, Field); 18] = [
+    let fields: [(&str, Field); 19] = [
+        ("Unload idle sessions after", |s| s.unload_idle_sessions_after_minutes.to_string()),
         ("Voice language", |s| s.voice_language.clone()),
         ("Working animation", |s| s.working_animation.to_string()),
         ("Thinking level", |s| s.thinking.to_string()),
@@ -91,6 +92,21 @@ fn settings_rows_keep_their_labels() {
     }
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(unchanged, [""; 0], "these rows change another setting");
+}
+
+#[test]
+fn unload_idle_sessions_offers_off_and_keeps_a_value_written_by_hand() {
+    let home = std::env::temp_dir().join(format!("agent-settings-unload-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let labels = |app: &mut App| app.window_setting_choices(Setting::UnloadIdle, None).unwrap().unwrap();
+    assert_eq!(labels(&mut app), ["15 min", "30 min", "1 h", "4 h", "24 h", "off"]);
+    app.settings.unload_idle_sessions_after_minutes = 45;
+    assert_eq!(labels(&mut app), ["15 min", "30 min", "45 min", "1 h", "4 h", "24 h", "off"]);
+    assert_eq!(text(&app.setting_value(Setting::UnloadIdle)), "45 min ›");
+    app.config_command("unload_idle_sessions_after=off");
+    let saved = crate::settings::load(&home).unwrap().unload_idle_sessions_after_minutes;
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!((app.settings.unload_idle_sessions_after_minutes, saved), (0, 0));
 }
 
 #[test]

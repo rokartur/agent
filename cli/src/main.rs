@@ -160,6 +160,8 @@ struct Options {
     placed: Option<String>,
     /// `agent serve` only: the address of the session that started this one with StartSession and gets its answers.
     started_by: Option<String>,
+    /// `agent serve` only: delegate_task started it, so it unloads when idle like a session the user opened.
+    delegated: bool,
     /// `agent serve` only: the session's name, in place of the one the model would give it.
     title: Option<String>,
 }
@@ -449,6 +451,7 @@ fn parse_args(args: Vec<String>) -> Result<Options, String> {
             "--missing-cwd" => options.missing_cwd = Some(value("--missing-cwd")?.into()),
             "--placed" => options.placed = Some(value("--placed")?),
             "--started-by" => options.started_by = Some(value("--started-by")?),
+            "--delegated" => options.delegated = true,
             "--title" => options.title = Some(value("--title")?),
             "--on" => options.on = Some(value("--on")?),
             "--explore" => options.explore = true,
@@ -857,6 +860,7 @@ fn run(options: Options) -> Result<(), String> {
     // Its card is how `agent attach` finds this session, so a session server without one would be unreachable.
     agent.inbox = Some(agent::peers::open(&home, &agent.follow_ups).map_err(|error| format!("Cannot list this session for agent attach: {error}"))?);
     agent.started_by = options.started_by;
+    agent.delegated = options.delegated;
     if let Err(error) = handover::adopt(&mut agent, &settings) {
         eprintln!("{error}");
     }

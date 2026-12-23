@@ -6,7 +6,7 @@
 //! Each connection sends one request line, `{"list": true}` (with `"cwd"` for `--on auto`), `{"attach": id}`,
 //! `{"start": {"cwd", "args"}}`, `{"reattach": pid}` for the session server a dropped connection showed,
 //! `{"message": {"to", "from", "from_cwd", "text"}}` for a SendMessage, `{"subagent": {"cwd", "args"}}`,
-//! `{"session": {"cwd", "worktree", "title", "model", "thinking", "full_access", "by", "prompt"}}` for a StartSession
+//! `{"session": {"cwd", "worktree", "title", "model", "thinking", "full_access", "by", "delegated", "prompt"}}` for a StartSession
 //! or `{"stop": {"session", "by"}}` for its TaskStop, with `protocol` and `version`. It gets one reply line carrying
 //! the listener's own `protocol` and `version`: the sessions with this computer's `load` (and `has_cwd` when asked),
 //! `{"ok": true}`, `{"ok": true, "sent": ..}` for a message, `{"ok": true, "session", "cwd"}` for a started session, or
@@ -248,6 +248,8 @@ pub fn session(settings: &Settings, environment: &str, managed: &serve::Managed)
         "full_access": managed.mode == Mode::FullAccess,
         "mode": managed.mode.label(),
         "by": managed.started_by,
+        // A listener that does not know it unloads every idle session.
+        "delegated": managed.delegated,
         "prompt": managed.prompt,
     }});
     let (_, _, reply) = request(settings, environment, body, START_REPLY_TIMEOUT).map_err(|refusal| start_failure(environment, refusal))?;
@@ -929,6 +931,7 @@ fn session_here(home: &Path, device: &str, session: &Value, private: bool, restr
         },
         private,
         started_by: &started_by,
+        delegated: restricted || session["delegated"] == true,
         prompt: text("prompt")?,
     };
     // shortcut: takes the orchestrator's computer for the user's, wrong when the orchestrator is itself a remote
@@ -1045,7 +1048,7 @@ fn rename_here(home: &Path, rename: &Value) -> Result<Value, String> {
 fn deliver_here(home: &Path, device: &str, message: &Value) -> Result<String, String> {
     let to = message["to"].as_str().filter(|to| !to.is_empty()).ok_or("The message names no session.")?;
     let text = message["text"].as_str().filter(|text| !text.is_empty()).ok_or("The message is empty.")?;
-    let peer = peers::find(home, to)?.ok_or_else(|| format!("No session {to} runs here."))?;
+    let peer = peers::find(home, to)?.ok_or_else(|| peers::not_running(home, to).unwrap_or_else(|| format!("No session {to} runs here.")))?;
     let from = format!("{device}:{}", message["from"].as_str().unwrap_or("unknown"));
     peers::send(&peer, &from, Path::new(message["from_cwd"].as_str().unwrap_or("unknown")), text, None)
 }
@@ -1629,7 +1632,7 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
         for (kind, mode, flag) in
             [("session", "auto", "--auto"), ("private_session", "auto", "--auto"), ("delegated_session", "ask", "--ask"), ("private_delegated_session", "accept edits", "--accept-edits")]
         {
-            let request = json!({kind:{"mode":mode,"cwd":project,"title":"Project report","prompt":"Describe this project.","thinking":"off","model":"fixture/steady","by":"origin"}});
+            let request = json!({kind:{"mode":mode,"cwd":project,"title":"Project report","prompt":"Describe this project.","thinking":"off","model":"fixture/steady","by":"origin","delegated":kind == "private_session"}});
             let reply = ask(request).2;
             assert_eq!(reply["ok"], true, "{reply}");
             let id = reply["session"].as_str().unwrap();
@@ -1638,6 +1641,8 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
             assert_eq!(peer.private, kind.starts_with("private_"));
             assert_eq!(args(peer.pid).iter().any(|arg| arg == "--no-session"), peer.private);
             assert!(args(peer.pid).iter().any(|arg| arg == flag));
+            // A narrower mode comes only from delegate_task, also from a sender that does not say so.
+            assert_eq!(args(peer.pid).iter().any(|arg| arg == "--delegated"), kind != "session");
             assert_eq!(home.join(format!(".agents/sessions/{id}.jsonl")).exists(), !peer.private);
             assert!(ask(json!({"stop":{"session":id,"by":"other"}})).2["error"].is_string());
             let stopped = ask(json!({"stop":{"session":id,"by":"origin"}})).2;

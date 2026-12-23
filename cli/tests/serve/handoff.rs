@@ -237,10 +237,19 @@ fn the_agent_lists_remote_sessions_and_routes_messages_without_forwarding_local_
         reply(&[tool_use("list", "ListAgents", json!({}))], "tool_use"),
         reply(&[tool_use("empty", "SendMessage", json!({"to":"missing","message":""}))], "tool_use"),
         reply(&[tool_use("unknown", "SendMessage", json!({"to":"missing","message":"hello"}))], "tool_use"),
+        reply(&[tool_use("saved", "SendMessage", json!({"to":"api pagination","message":"hello"}))], "tool_use"),
+        reply(&[tool_use("stop", "TaskStop", json!({"task_id":"5a5ed001"}))], "tool_use"),
         reply(&[tool_use("idle", "SendMessage", json!({"to":"127.0.0.1:abc","message":"not sent","notify_when_idle":true}))], "tool_use"),
         reply(&[tool_use("send", "SendMessage", json!({"to":"127.0.0.1:abc","message":"check the fruit"}))], "tool_use"),
         reply(&[text("Delivery complete.")], "end_turn"),
     ]);
+    let saved = [
+        json!({"type":"session","id":"5a5ed001","cwd":"/repo","model":"m"}),
+        json!({"type":"session_info","name":"api pagination"}),
+        json!({"type":"message","message":{"role":"user","content":[text("Add pages.")]}}),
+    ];
+    std::fs::create_dir_all(home.dir.join(".agents/sessions")).unwrap();
+    std::fs::write(home.dir.join(".agents/sessions/5a5ed001.jsonl"), saved.map(|entry| format!("{entry}\n")).concat()).unwrap();
     let server = start_command(&home, local_agent(&home, &api).env("PATH", &path).args(["serve", "--trust", "--full-access"]));
     let (mut owner, first) = Window::extended(&server.socket, CAPABILITY);
     let id = first[1]["session"].as_str().unwrap().to_string();
@@ -261,11 +270,13 @@ fn the_agent_lists_remote_sessions_and_routes_messages_without_forwarding_local_
     let lines = owner.until(|line| line["turn"] == "end" || line["request"].is_object());
     assert_eq!(lines.last().unwrap()["stopReason"], "end_turn", "{lines:?}");
     remote.join().unwrap();
-    for _ in 1..6 {
+    for _ in 1..8 {
         api.requests.recv_timeout(WAIT).unwrap();
     }
     let sent = api.requests.recv_timeout(WAIT).unwrap();
     let messages = sent["messages"].to_string();
+    let not_running = "is saved but not running, so nothing reached it. `agent --on local --resume 5a5ed001` or /resume on its computer opens it again";
+    assert_eq!(messages.matches(not_running).count(), 2, "SendMessage and TaskStop: {messages}");
     for expected in [
         "127.0.0.1:abc123",
         "working, in /garden, started by you",

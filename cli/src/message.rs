@@ -19,6 +19,6 @@ pub fn command(args: &[String]) -> Result<(), String> {
 }
 
 fn send(home: &Path, cwd: &Path, to: &str, text: &str) -> Result<String, String> {
-    let peer = peers::find(home, to)?.ok_or_else(|| format!("No session {to} runs here."))?;
+    let peer = peers::find(home, to)?.ok_or_else(|| peers::not_running(home, to).unwrap_or_else(|| format!("No session {to} runs here.")))?;
     peers::send(&peer, "agent message", cwd, text, None)
 }
