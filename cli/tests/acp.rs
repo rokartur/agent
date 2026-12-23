@@ -1892,6 +1892,24 @@ fn a_tool_beside_the_agent_wins_over_path() {
     assert_eq!(programs::calls(&other), "", "PATH comes second");
 }
 
+/// Without exec, /reload starts a server of its own that must not open the session file before the old one closed it.
+#[cfg(windows)]
+#[test]
+fn an_agent_started_by_a_reload_waits_until_the_previous_server_is_gone() {
+    let home = Home::new("reloaded-from");
+    // Waits for a line of input, in place of the server that ran before /reload.
+    let mut previous = Command::new("cmd").args(["/c", "set /p line="]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut agent = Command::new(env!("CARGO_BIN_EXE_agent")).arg("--version").current_dir(home.project()).env("AGENT_RELOADED_FROM", previous.id().to_string()).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let waited = agent.try_wait().unwrap().is_none();
+    previous.kill().unwrap();
+    previous.wait().unwrap();
+    let ended = std::time::Instant::now();
+    let status = agent.wait().unwrap();
+    assert!(waited, "it did not wait");
+    assert!(status.success() && ended.elapsed() < Duration::from_secs(6), "{status}, {:?} after the previous server", ended.elapsed());
+}
+
 /// `agent -p` with no HOME, and on Windows the profile at the throwaway home.
 fn print_without_home(home: &Home, api: &FakeApi) -> std::process::Output {
     home.save_key("sk-fake");
