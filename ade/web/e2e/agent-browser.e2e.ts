@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
-import { browserSettings, closedPort, nativePages, serve } from "./browser-helpers";
+import { browserSettings, closedPort, nativePages, openBrowser, serve } from "./browser-helpers";
 import { test as cli } from "./serve-fixture";
 
 const SOON = { timeout: 20_000 };
@@ -45,6 +45,10 @@ const ROUTES = {
   "/": SHOP,
   "/next": `<!doctype html><title>Next</title><h1>Second page</h1>
 <button style="position:absolute;left:1000px;top:600px" onclick="document.title='Far'">Far</button>`,
+  // What a dev server's page does all the time: it logs, polls and throws.
+  "/busy": `<!doctype html><title>Busy</title><h1>Busy page</h1><script>
+setInterval(()=>console.log("tick"),10);setInterval(()=>fetch("/next").catch(()=>0),25);setInterval(()=>{throw new Error("again")},50)</script>`,
+  "/late": `<!doctype html><title>Late</title><h1>Late page</h1>`,
 };
 
 // An ACP agent and a Codex app-server in one: it notes what its session was started with, and answers nothing else.
@@ -159,6 +163,12 @@ async function open(launch: Launch, settings: object = {}) {
 const browserOf = (servers: Server[]) => servers.find((server) => server.name === "ade-browser");
 
 const strip = (page: Page) => page.getByRole("group", { name: "Agent browser" });
+/** Sends the app's browser tab, in the right panel, to `url` as the user does. */
+async function visit(page: Page, url: string) {
+  const address = page.getByTestId("browser").getByRole("textbox", { name: "Address" });
+  await address.fill(url);
+  await address.press("Enter");
+}
 const floating = (page: Page) => page.getByRole("region", { name: "Floating browser preview" });
 
 test("WEB-11: an agent opens, reads, uses, resizes and records a tab the user sees", async ({ launch }) => {
@@ -359,18 +369,198 @@ test("WEB-11: Take control stops the agent until the user releases the tab", asy
     await expect.poll(async () => (await tools.call("preview_status")).title).toBe("Saved");
 
     // Another session has tools of its own, and none of this tab. What it opens waits until the user comes to it.
+    await floating(page).getByRole("button", { name: "Open in right panel" }).click();
+    const docked = (id: string) => page.locator(`[data-tab="browser:agent-${id}"]`);
+    await expect(docked(tabId)).toHaveAttribute("data-active-tab", "true");
     const others = toolsOf(home, browserOf(await start(page, "b", "two"))!);
     expect((await others.call("agent_preview_list")).sessions).toEqual([]);
     expect(await others.refused("preview_snapshot", { tabId })).toContain("belongs to another agent session");
     const theirs = await others.call("preview_open", { url: `${site}next` });
     await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveCount(1);
-    await expect(floating(page).locator(`[data-browser-tab="${theirs.tabId}"]`)).toHaveCount(0);
+    await expect(floating(page)).toHaveCount(0);
+    await expect.poll(async () => (await others.call("preview_status")).title).toBe("Next");
+    await expect(docked(theirs.tabId), "the panel beside this conversation has only its own agent's tabs").toHaveCount(
+      0,
+    );
     await page
       .getByRole("button", { name: /Second/ })
       .first()
       .click();
     await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "b");
     await expect(floating(page).locator(`[data-browser-tab="${theirs.tabId}"]`)).toBeVisible();
+    await expect(docked(tabId)).toHaveCount(0);
+    // The page the user left in front is there when they come back.
+    await page.getByRole("button", { name: /First/ }).first().click();
+    await expect(docked(tabId)).toHaveAttribute("data-active-tab", "true");
+    await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toBeVisible();
+    expect(await tools.call("preview_status")).toMatchObject({ tabId, title: "Saved", tabs: [{ tabId }] });
+  } finally {
+    await native.close();
+    child.kill();
+    await app.quit();
+  }
+});
+
+test("WEB-11: a page that logs, polls and throws all the time leaves the tools and the window answering", async ({
+  launch,
+}) => {
+  const { home, one, app, start } = await open(launch);
+  const { child, port } = await serve(one, ROUTES);
+  const site = `http://127.0.0.1:${port}/`;
+  try {
+    const tools = toolsOf(home, browserOf(await start(app.page, "a"))!);
+    expect(await tools.call("preview_open", { url: `${site}busy` })).toMatchObject({ title: "Busy" });
+    for (let round = 0; round < 10; round++) {
+      expect(await tools.call("preview_status")).toMatchObject({ title: "Busy", viewport: expect.any(Object) });
+      await invoke(app.page, "desktop_state");
+    }
+    const { consoleEntries, networkEntries } = await tools.call("preview_snapshot");
+    expect(consoleEntries).toContainEqual(expect.objectContaining({ text: "tick" }));
+    expect(networkEntries).toContainEqual(expect.objectContaining({ url: `${site}next`, status: 200 }));
+    expect(await tools.call("preview_navigate", { url: site })).toMatchObject({ title: "Shop" });
+  } finally {
+    child.kill();
+    await app.quit();
+  }
+});
+
+test("WEB-11: Take control ends an action that waits for the page, and gets past a dialog", async ({ launch }) => {
+  test.setTimeout(120_000);
+  const { home, one, app, start } = await open(launch);
+  const { page } = app;
+  const { child, port } = await serve(one, ROUTES);
+  const site = `http://127.0.0.1:${port}/`;
+  const native = await nativePages(app.browser);
+  const take = () => strip(page).getByRole("button", { name: "Take control", exact: true }).click();
+  const release = () => strip(page).getByRole("button", { name: "Release control", exact: true }).click();
+  try {
+    const tools = toolsOf(home, browserOf(await start(page, "a"))!);
+    await tools.call("preview_open", { url: `${site}late` });
+    for (const [input, handBack] of [
+      [{ action: "click", selector: "button.late" }, false],
+      [{ action: "type", selector: "input.late", text: "typed by agent" }, false],
+      [{ action: "select", selector: "select.late", values: ["b"] }, false],
+      // Control that came back does not revive it: the agent has to look again.
+      [{ action: "click", selector: "button.late" }, true],
+    ] as const) {
+      await tools.call("preview_navigate", { url: `${site}late` });
+      const waiting = tools.refused("preview_act", input);
+      await page.waitForTimeout(700);
+      await take();
+      await expect(strip(page)).toContainText("You have control");
+      if (handBack) await release();
+      await native.evaluate(
+        `${site}late`,
+        `document.body.insertAdjacentHTML("beforeend", '<button class="late" onclick="document.title=1">Pay</button><input class="late"><select class="late"><option>a<option>b</select>')`,
+      );
+      expect(await waiting, JSON.stringify(input)).toContain("Browser control changed");
+      // Longer than an action takes to notice what it waited for.
+      await page.waitForTimeout(700);
+      const page_ = `document.title + "|" + document.querySelector("input").value + "|" + document.querySelector("select").value`;
+      expect(await native.evaluate(`${site}late`, page_), JSON.stringify(input)).toBe("Late||a");
+      if (!handBack) await release();
+    }
+
+    // The page waits on a question of its own, which answers nothing until someone answers it.
+    await tools.call("preview_navigate", { url: site });
+    expect(await tools.call("preview_act", { action: "click", locator: "text=Greet" })).toHaveProperty("dialog");
+    const dialog = page.getByRole("group", { name: "Browser dialog" });
+    await expect(dialog).toContainText("Take control to respond.");
+    await take();
+    await expect(strip(page)).toContainText("You have control", { timeout: 3_000 });
+    expect(await tools.refused("preview_dialog", { accept: true })).toBe(HUMAN);
+    await dialog.getByRole("textbox", { name: "Dialog response" }).fill("Eva");
+    await dialog.getByRole("button", { name: "Accept" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => native.evaluate(site, "out.textContent")).toBe("hello Eva");
+    await release();
+    // The page's file pickers are the agent's again.
+    await tools.call("preview_act", { action: "click", locator: "text=Attach" });
+    await expect.poll(async () => (await tools.call("preview_status")).fileChooser).toEqual({ multiple: false });
+  } finally {
+    await native.close();
+    child.kill();
+    await app.quit();
+  }
+});
+
+test("WEB-11: an agent reads the tab the user opened beside it, and acts there only once the user lets it", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const { home, one, app, start } = await open(launch);
+  const { page } = app;
+  const { child, port } = await serve(one, ROUTES);
+  const site = `http://127.0.0.1:${port}/`;
+  const native = await nativePages(app.browser);
+  try {
+    const tools = toolsOf(home, browserOf(await start(page, "a"))!);
+    await openBrowser(page);
+    await visit(page, site);
+    await expect.poll(() => native.title(site)).toBe("Shop");
+    // Nothing in the user's tab speaks of agents until one looks.
+    await expect(strip(page)).toHaveCount(0);
+
+    await expect.poll(async () => (await tools.call("preview_status")).title).toBe("Shop");
+    const status = await tools.call("preview_status");
+    expect(status).toMatchObject({
+      url: site,
+      title: "Shop",
+      visible: true,
+      control: { owner: "human", ownedByCaller: false },
+    });
+    expect(status.tabs).toEqual([
+      expect.objectContaining({ tabId: status.tabId, owner: "human", ownedByCaller: false }),
+    ]);
+    const { tabId } = status;
+    await expect(strip(page)).toContainText("You have control");
+    await expect(page.locator(`[data-tab^="browser:agent-"]`)).toHaveCount(0);
+    expect((await tools.call("preview_snapshot")).visibleText).toContain("Shop");
+    for (const [tool, input] of [
+      ["preview_act", { action: "click", locator: 'role=button[name="Save"]' }],
+      ["preview_navigate", { url: `${site}next` }],
+      ["preview_open", { tabId, url: `${site}next` }],
+      ["preview_evaluate", { expression: "document.title = 'taken'" }],
+    ] as const)
+      expect(await tools.refused(tool, input), tool).toBe(HUMAN);
+
+    await strip(page).getByRole("button", { name: "Release control", exact: true }).click();
+    await expect.poll(async () => (await tools.call("preview_status")).control.owner).toBe("unclaimed");
+    await tools.call("preview_act", { action: "type", selector: "#name", text: "tea" });
+    await tools.call("preview_act", { action: "click", locator: 'role=button[name="Save"]' });
+    await expect.poll(() => native.title(site)).toBe("Saved tea");
+    expect(await tools.call("preview_resize", { mode: "freeform", width: 500, height: 400 })).toMatchObject({
+      viewport: { width: 500, height: 400 },
+    });
+    await expect(page.locator(`[data-browser-tab="${tabId}"]`)).toHaveAttribute("data-browser-device", "500x400");
+    expect(await tools.refused("agent_preview_close", { tabId })).toContain("Ask the user to close it");
+    await strip(page).getByRole("button", { name: "Take control", exact: true }).click();
+    await expect(strip(page)).toContainText("You have control");
+    expect(await tools.refused("preview_act", { action: "press", key: "k" })).toBe(HUMAN);
+
+    // What the agent opens is a tab of its own, and from then on the one it means.
+    const own = await tools.call("preview_open", { url: `${site}next`, open: false });
+    expect(own.tabId).not.toBe(tabId);
+    expect((await tools.call("agent_preview_list")).sessions).toHaveLength(2);
+    expect((await tools.call("preview_snapshot")).visibleText).toContain("Second page");
+    // The user's tab goes on out of sight, and the agent still sees it.
+    await page.locator(`[data-tab="browser:agent-${own.tabId}"]`).click();
+    await expect.poll(async () => (await tools.call("preview_status", { tabId })).visible).toBe(false);
+    const hidden = await tools.call("preview_snapshot", { tabId });
+    expect(hidden).toMatchObject({ title: "Saved tea", screenshot: { width: expect.any(Number) } });
+
+    // Beside another conversation the tab is no business of that agent, until the user opens a page there.
+    const others = toolsOf(home, browserOf(await start(page, "b", "two"))!);
+    await page
+      .getByRole("button", { name: /Second/ })
+      .first()
+      .click();
+    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "b");
+    expect(await others.call("preview_status")).toMatchObject({ tabId: null, tabs: [] });
+    expect(await others.refused("preview_snapshot", { tabId })).toContain("belongs to another agent session");
+    await visit(page, `${site}late`);
+    await expect.poll(async () => (await others.call("preview_status")).title).toBe("Late");
+    expect(await tools.refused("preview_snapshot", { tabId })).toContain("belongs to another agent session");
   } finally {
     await native.close();
     child.kill();
