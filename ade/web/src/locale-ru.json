@@ -431,5 +431,6 @@
   "{time} observed CPU time": "{time} наблюдаемого времени CPU",
   "{value}h": "{value} ч",
   "{value}m": "{value} мин",
-  "{value}s": "{value} с"
+  "{value}s": "{value} с",
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Язык, который слушает Whisper. Автоматическое определение занимает примерно на 0,2 с больше и может ошибиться на записи длиной в одну-две секунды."
 }

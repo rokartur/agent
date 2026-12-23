@@ -431,5 +431,6 @@
   "{time} observed CPU time": "{time} beobachtete CPU-Zeit",
   "{value}h": "{value} Std.",
   "{value}m": "{value} Min.",
-  "{value}s": "{value} s"
+  "{value}s": "{value} s",
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Die Sprache, auf die Whisper hört. Die automatische Erkennung dauert etwa 0,2 s länger und kann Aufnahmen von ein bis zwei Sekunden falsch zuordnen."
 }

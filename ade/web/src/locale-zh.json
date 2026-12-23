@@ -431,5 +431,6 @@
   "{time} observed CPU time": "已观测 CPU 时间 {time}",
   "{value}h": "{value} 小时",
   "{value}m": "{value} 分钟",
-  "{value}s": "{value} 秒"
+  "{value}s": "{value} 秒",
+  "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.": "Whisper 聆听的语言。自动检测大约多用 0.2 秒，并且可能误判一两秒长的录音。"
 }
