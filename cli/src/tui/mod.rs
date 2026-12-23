@@ -670,8 +670,8 @@ struct App {
     pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
-    /// The number of the clipboard read an empty paste is waiting for; None once the prompt it was meant for is gone.
-    silent_paste: Option<u64>,
+    /// The number of the clipboard read an empty paste is waiting for and the draft (`Editor::drafts`) it is meant for.
+    silent_paste: Option<(u64, u64)>,
     /// How many of those reads were asked for; the last one's number.
     silent_pastes: u64,
     /// Image blocks pasted into the editor; `[Image #n]` in the text refers to `images[n - 1]`.

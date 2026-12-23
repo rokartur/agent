@@ -481,7 +481,6 @@ impl App {
             return;
         }
         let text = self.editor.take();
-        self.silent_paste = None;
         if let Some(view) = &self.viewed {
             match view.run.message(&text) {
                 Ok(()) => self.hint = Some((format!("Sent to {}", view.run.label), Instant::now())),
@@ -738,8 +737,6 @@ impl App {
     }
 
     pub(super) fn toggle_stash_draft(&mut self) {
-        // The image belongs to the draft it was pasted into.
-        self.silent_paste = None;
         if !self.editor.is_empty() || !self.images.is_empty() {
             let (text, pastes) = self.editor.take_draft();
             let images = std::mem::take(&mut self.images);

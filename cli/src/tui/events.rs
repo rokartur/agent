@@ -3,7 +3,7 @@ use super::*;
 impl App {
     pub(super) fn handle(&mut self, msg: Msg) {
         // Checked before every message, so a panel or `!` that came and went while the clipboard was read cancels too.
-        if self.silent_paste.is_some() && !self.takes_silent_paste() {
+        if self.silent_paste.is_some_and(|(_, draft)| draft != self.editor.drafts || !self.takes_silent_paste()) {
             self.silent_paste = None;
         }
         match msg {
@@ -114,7 +114,7 @@ impl App {
             }
             Msg::SilentImage(number, image) => {
                 // A miss stays quiet: the user pressed the terminal's paste key, not ours.
-                if self.silent_paste.take_if(|waiting| *waiting == number).is_some() && image.is_ok() {
+                if self.silent_paste.take_if(|(waiting, _)| *waiting == number).is_some() && image.is_ok() {
                     self.attach(image);
                 }
             }

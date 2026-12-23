@@ -207,7 +207,6 @@ impl App {
             self.editor.remember(&command);
             self.editor.set(&rest);
             self.save_history(&command);
-            self.silent_paste = None;
             self.submit(command, false);
         } else {
             self.editor.set(&format!("/{name}"));

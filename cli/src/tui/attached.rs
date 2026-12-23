@@ -64,7 +64,7 @@ impl App {
     pub(super) fn paste_silently(&mut self) {
         if self.takes_silent_paste() && self.clients.iter().any(|client| Some(client.id) == self.typing_client && client.silent_paste) {
             self.silent_pastes += 1;
-            self.silent_paste = Some(self.silent_pastes);
+            self.silent_paste = Some((self.silent_pastes, self.editor.drafts));
             self.ask_terminal(json!({"paste_image": true, "silent": self.silent_pastes}));
         }
     }
