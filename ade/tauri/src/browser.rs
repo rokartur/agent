@@ -244,6 +244,14 @@ impl Inner {
     /// The main frame committed the document at `url`, which the address bar shows as `shown`. Says whether the
     /// page joins the recent ones.
     fn committed(&mut self, url: &Url, shown: &str) -> bool {
+        // The page is here, so what fails from now on did not keep it away: its process may end while it still loads,
+        // and Chromium then reports the load as failed before it reports the process.
+        if self.pending.as_deref() == Some(url.as_str()) {
+            self.pending = None;
+        }
+        if matches!(self.view.problem, Some(BrowserProblem::Unreachable { .. })) {
+            self.view.problem = None;
+        }
         self.view.url = url.to_string();
         self.view.shown = shown.to_string();
         self.view.title = String::new();
@@ -1630,6 +1638,23 @@ mod tests {
         inner.started(&page);
         assert!(inner.failed(&page, address.into()));
         assert_eq!(inner.view.problem, Some(BrowserProblem::Unreachable { url: address.into() }));
+    }
+
+    #[test]
+    fn a_page_that_arrived_is_not_unreachable_when_its_process_ends_while_it_loads() {
+        let address = "https://example.com/";
+        let mut inner = opened(address);
+        let page = url(address);
+        inner.started(&page);
+        inner.committed(&page, address);
+        assert!(!inner.failed(&page, address.into()));
+        inner.renderer_terminated();
+        assert_eq!(inner.view.problem, Some(BrowserProblem::Crashed { url: address.into() }));
+        // The failure of the load that a second one for the same address replaced can arrive after the second started.
+        inner.started(&page);
+        assert!(inner.failed(&page, address.into()));
+        inner.committed(&page, address);
+        assert_eq!(inner.view.problem, None);
     }
 
     #[test]
