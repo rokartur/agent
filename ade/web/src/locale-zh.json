@@ -453,5 +453,19 @@
   "Finish signing in on OpenRouter, then come back here.": "在 OpenRouter 上完成登录，然后回到这里。",
   "Code from OpenRouter": "来自 OpenRouter 的代码",
   "Finish": "完成",
-  "or paste an API key": "或粘贴 API 密钥"
+  "or paste an API key": "或粘贴 API 密钥",
+  "Local models": "本地模型",
+  "If acceleration fails, the model runs once more on CPU.": "如果加速失败，模型会在 CPU 上再运行一次。",
+  "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.": "语言和 Whisper 模型与 Agent CLI 中的 /voice 共用。Parakeet、Canary 或 Moonshine 模型仅供此应用使用。模型保存在 ~/.agents/models。",
+  "The language the model listens for.": "模型识别的语言。",
+  "Translation requires a multilingual Whisper model other than Turbo, or a Canary model.": "翻译需要 Turbo 以外的多语言 Whisper 模型，或 Canary 模型。",
+  "Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.": "选择列表中某个模型的文件：Whisper 为 GGML (.bin)，Parakeet、Canary 或 Moonshine 为 GGUF (.gguf)。下载前会先检查 Handy 和 Hugging Face 的缓存。",
+  "English only": "仅英语",
+  "{count} languages": "{count} 种语言",
+  "Installed, used by /voice in Agent CLI": "已安装，Agent CLI 的 /voice 正在使用",
+  "{model} hears English only, so Voice language {language} does not apply.": "{model} 只能识别英语，因此语音语言 {language} 不适用。",
+  "{model} cannot detect the language, so it listens for English.": "{model} 无法检测语言，因此按英语识别。",
+  "{model} does not hear Voice language {language}, so it detects the language.": "{model} 不支持语音语言 {language}，因此会自动检测语言。",
+  "{model} does not hear Voice language {language}, so it listens for English.": "{model} 不支持语音语言 {language}，因此按英语识别。",
+  "Runs the local speech models.": "运行本地语音模型。"
 }

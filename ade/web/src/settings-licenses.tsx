@@ -33,6 +33,7 @@ const NOTICES: readonly Notice[] = [
     file: "t3-code-MIT.txt",
   },
   { name: "lucide-static", license: "ISC", use: msg("Icons."), file: "lucide-static.txt" },
+  { name: "transcribe.cpp", license: "MIT", use: msg("Runs the local speech models."), file: "transcribe-cpp.txt" },
 ];
 
 async function noticeText(file: string): Promise<string> {

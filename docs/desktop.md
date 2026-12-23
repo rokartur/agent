@@ -200,15 +200,21 @@ Under **Device terminals**, end one shell or all of them. Ending a shell can los
 
 Open **Settings → Voice** and pick a place under **Transcribe with**. **Automatic** uses an engine on this computer and never sends a recording away.
 
-- **On-device (Apple)** needs macOS 26 or later. **Whisper (local model)** needs `ffmpeg`, `whisper-server` and a downloaded model.
-- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the Whisper model chosen on that computer transcribes it. The link must allow more than reading sessions, and both computers need this version of Agent or later.
+- **On-device (Apple)** needs macOS 26 or later. **Whisper (local model)** needs `ffmpeg`, a downloaded model and, on macOS and Linux, `whisper-server`. With a Parakeet, Canary or Moonshine model the entry carries that name and needs only `ffmpeg` and the model.
+- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the local model chosen on that computer transcribes it. The link must allow more than reading sessions, and both computers need this version of Agent or later.
 - **OpenAI**, **Grok**, **OpenRouter** and **ElevenLabs** need your own API key, and the provider charges your account. Paste a key, or give a `keychain:` or `op://` reference. For OpenRouter you can choose **Sign in with OpenRouter** instead. Agent offers only the OpenRouter models listed with zero data retention.
 
 A key you paste or sign in for goes to the system keychain: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. `settings.json` holds only a reference to it.
 
 If the place you chose cannot be reached, dictation ends with an error that names it. Agent does not send the recording anywhere else and does not switch to an engine on this computer. Choose another place yourself, or try again.
 
-On Windows, dictation needs `ffmpeg` and transcribes in a linked environment or with a cloud provider. The local engines do not run there yet.
+### Pick a local model
+
+**Settings → Voice → Local models** lists the models Agent can download: Whisper, Parakeet, Canary and Moonshine. **Filter by language** leaves those that hear a language. Each row shows the languages, the license, the size, and marks for speed and accuracy.
+
+Before a download Agent looks for the same file in the caches of Handy and Hugging Face. **Use existing** copies a file you already have: a Whisper GGML `.bin` file, or a Parakeet, Canary or Moonshine `.gguf` file. A file is kept only when its size and SHA-256 are those of a model in the list. Core ML, ONNX and MLX models cannot be imported.
+
+A Whisper model is shared with `/voice` in the CLI. The CLI cannot run the other families, so choosing one of them leaves its `voice_model` as it is. Parakeet, Canary and Moonshine use the GPU on a Mac and the processor on Linux and Windows. On an Intel or AMD computer they need AVX2, and so does Whisper on Windows.
 
 ## Use Agent in another app
 

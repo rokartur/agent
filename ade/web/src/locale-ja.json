@@ -453,5 +453,19 @@
   "Finish signing in on OpenRouter, then come back here.": "OpenRouter でサインインを完了してから、ここに戻ってください。",
   "Code from OpenRouter": "OpenRouter のコード",
   "Finish": "完了",
-  "or paste an API key": "または API キーを貼り付ける"
+  "or paste an API key": "または API キーを貼り付ける",
+  "Local models": "ローカルモデル",
+  "If acceleration fails, the model runs once more on CPU.": "アクセラレーションに失敗した場合、モデルは CPU でもう一度実行されます。",
+  "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.": "言語と Whisper モデルは Agent CLI の /voice と共有されます。Parakeet、Canary、Moonshine のモデルはこのアプリだけが使用します。モデルは ~/.agents/models に保存されます。",
+  "The language the model listens for.": "モデルが聞き取る言語。",
+  "Translation requires a multilingual Whisper model other than Turbo, or a Canary model.": "翻訳には Turbo 以外の多言語 Whisper モデル、または Canary モデルが必要です。",
+  "Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.": "一覧にあるモデルのファイルを選択してください。Whisper は GGML (.bin)、Parakeet、Canary、Moonshine は GGUF (.gguf) です。ダウンロードの前に Handy と Hugging Face のキャッシュを確認します。",
+  "English only": "英語のみ",
+  "{count} languages": "{count} 言語",
+  "Installed, used by /voice in Agent CLI": "インストール済み（Agent CLI の /voice が使用中）",
+  "{model} hears English only, so Voice language {language} does not apply.": "{model} は英語のみ聞き取るため、音声の言語 {language} は適用されません。",
+  "{model} cannot detect the language, so it listens for English.": "{model} は言語を検出できないため、英語として聞き取ります。",
+  "{model} does not hear Voice language {language}, so it detects the language.": "{model} は音声の言語 {language} に対応していないため、言語を自動検出します。",
+  "{model} does not hear Voice language {language}, so it listens for English.": "{model} は音声の言語 {language} に対応していないため、英語として聞き取ります。",
+  "Runs the local speech models.": "ローカルの音声モデルを実行します。"
 }

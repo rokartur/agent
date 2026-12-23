@@ -55,7 +55,7 @@ export function VoiceDestination({ engine, engines }: { engine: string; engines:
   return (
     <p data-voice-destination={engine} className="text-sm text-secondary">
       {t(
-        "After you stop, the recording goes to {environment}, which transcribes it with its own Whisper model and does not keep it. If {environment} does not answer, dictation ends with an error and nothing else is used instead.",
+        "After you stop, the recording goes to {environment}, which transcribes it with its own local model and does not keep it. If {environment} does not answer, dictation ends with an error and nothing else is used instead.",
         { environment: chosen.label },
       )}
     </p>

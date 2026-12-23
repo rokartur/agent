@@ -55,7 +55,7 @@ export function MicrophoneTests({ project, blocked }: { project?: string; blocke
       <h2 className="text-sm font-medium">{t("Microphone priority")}</h2>
       <p className="text-xs text-secondary">
         {t(
-          "Whisper and audio recordings use the first connected microphone, then the system default. Apple Speech uses the system default.",
+          "Local models and audio recordings use the first connected microphone, then the system default. Apple Speech uses the system default.",
         )}
       </p>
       <ol className="flex flex-col gap-1">

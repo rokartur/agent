@@ -453,5 +453,19 @@
   "Finish signing in on OpenRouter, then come back here.": "Conclua o login no OpenRouter e depois volte aqui.",
   "Code from OpenRouter": "Código do OpenRouter",
   "Finish": "Concluir",
-  "or paste an API key": "ou cole uma chave de API"
+  "or paste an API key": "ou cole uma chave de API",
+  "Local models": "Modelos locais",
+  "If acceleration fails, the model runs once more on CPU.": "Se a aceleração falhar, o modelo será executado mais uma vez na CPU.",
+  "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.": "O idioma e um modelo Whisper são compartilhados com o /voice no Agent CLI. Um modelo Parakeet, Canary ou Moonshine é usado somente por este app. Os modelos ficam em ~/.agents/models.",
+  "The language the model listens for.": "O idioma que o modelo escuta.",
+  "Translation requires a multilingual Whisper model other than Turbo, or a Canary model.": "A tradução requer um modelo Whisper multilíngue diferente do Turbo ou um modelo Canary.",
+  "Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.": "Selecione o arquivo de um modelo da lista: Whisper como GGML (.bin), ou Parakeet, Canary ou Moonshine como GGUF (.gguf). Os caches do Handy e do Hugging Face são verificados antes de baixar.",
+  "English only": "Somente inglês",
+  "{count} languages": "{count} idiomas",
+  "Installed, used by /voice in Agent CLI": "Instalado, usado pelo /voice no Agent CLI",
+  "{model} hears English only, so Voice language {language} does not apply.": "{model} entende somente inglês, então o idioma {language} não se aplica.",
+  "{model} cannot detect the language, so it listens for English.": "{model} não consegue detectar o idioma, então escuta em inglês.",
+  "{model} does not hear Voice language {language}, so it detects the language.": "{model} não entende o idioma {language}, então detecta o idioma.",
+  "{model} does not hear Voice language {language}, so it listens for English.": "{model} não entende o idioma {language}, então escuta em inglês.",
+  "Runs the local speech models.": "Executa os modelos de fala locais."
 }

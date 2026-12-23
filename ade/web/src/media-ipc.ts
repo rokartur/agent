@@ -48,12 +48,13 @@ export type VoiceEngine = {
 
 export type VoiceModelState = "installed" | "downloading" | "partial" | "missing";
 
-/** A whisper model of the CLI's `/voice settings`, or one the user put into `~/.agents/models`. */
+/** A whisper model of the CLI's `/voice settings`, a Parakeet, Canary or Moonshine one this app runs, or a whisper
+ * one the user put into `~/.agents/models`. */
 export type VoiceModel = {
   name: string;
   /** Its size when complete; of a model the list does not know, the size of its file. */
   bytes: number;
-  /** The CLI's marks, 1 to 5; 0 for a model the list does not know. */
+  /** Marks from 1 to 5, the CLI's for a whisper model; 0 for a model the list does not know. */
   speed: number;
   accuracy: number;
   /** Whether the list knows it, and so can fetch it. */
@@ -63,6 +64,14 @@ export type VoiceModel = {
   received: number;
   /** Why its last download ended without the model, until the next try. */
   problem: string | null;
+  /** The languages it hears; none stands for every language of whisper. */
+  languages: string[];
+  /** It tells the language by itself. */
+  detects: boolean;
+  /** It can translate what it hears to English. */
+  translates: boolean;
+  /** What it is published under; empty for a model the list does not know. */
+  license: string;
 };
 
 export type VoiceStatus = {
@@ -71,8 +80,10 @@ export type VoiceStatus = {
   engine: string | null;
   /** Why raw audio cannot be recorded; null when it can. */
   recorder: string | null;
-  /** The CLI's `voice_model` and `voice_language`. */
+  /** The model in use. */
   model: string;
+  /** The CLI's `voice_model` and `voice_language`. */
+  cli_model: string;
   language: string;
   models: VoiceModel[];
 };
@@ -137,7 +148,7 @@ export const dictationAvailable = () => invoke<boolean>("dictation_available");
 
 export const voiceStatus = () => invoke<VoiceStatus>("voice_status");
 
-/** Writes the CLI's `voice_language` and `voice_model`; what is left out stays. A model must be on this device. */
+/** Sets the language, shared with the CLI, and the model in use; what is left out stays. A model must be on this device. */
 export const voiceSettingsSet = (change: { language?: string; model?: string }) =>
   invoke<VoiceStatus>("voice_settings_set", { language: change.language ?? null, model: change.model ?? null });
 

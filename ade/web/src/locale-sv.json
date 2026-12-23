@@ -453,5 +453,19 @@
   "Finish signing in on OpenRouter, then come back here.": "Slutför inloggningen hos OpenRouter och kom sedan tillbaka hit.",
   "Code from OpenRouter": "Kod från OpenRouter",
   "Finish": "Slutför",
-  "or paste an API key": "eller klistra in en API-nyckel"
+  "or paste an API key": "eller klistra in en API-nyckel",
+  "Local models": "Lokala modeller",
+  "If acceleration fails, the model runs once more on CPU.": "Om accelerationen misslyckas körs modellen en gång till på processorn.",
+  "The language and a Whisper model are shared with /voice in Agent CLI. A Parakeet, Canary or Moonshine model is used by this app only. Models are kept in ~/.agents/models.": "Språket och en Whisper-modell delas med /voice i Agent CLI. En Parakeet-, Canary- eller Moonshine-modell används bara av den här appen. Modellerna finns i ~/.agents/models.",
+  "The language the model listens for.": "Språket som modellen lyssnar efter.",
+  "Translation requires a multilingual Whisper model other than Turbo, or a Canary model.": "Översättning kräver en flerspråkig Whisper-modell förutom Turbo, eller en Canary-modell.",
+  "Select a file of a model in the list: Whisper as GGML (.bin), or Parakeet, Canary or Moonshine as GGUF (.gguf). Downloads check Handy and Hugging Face caches first.": "Välj filen för en modell i listan: Whisper som GGML (.bin), eller Parakeet, Canary eller Moonshine som GGUF (.gguf). Cacharna för Handy och Hugging Face kontrolleras före en nedladdning.",
+  "English only": "Endast engelska",
+  "{count} languages": "{count} språk",
+  "Installed, used by /voice in Agent CLI": "Installerad, används av /voice i Agent CLI",
+  "{model} hears English only, so Voice language {language} does not apply.": "{model} förstår bara engelska, så språket {language} gäller inte.",
+  "{model} cannot detect the language, so it listens for English.": "{model} kan inte identifiera språket och lyssnar därför efter engelska.",
+  "{model} does not hear Voice language {language}, so it detects the language.": "{model} förstår inte språket {language} och identifierar därför språket.",
+  "{model} does not hear Voice language {language}, so it listens for English.": "{model} förstår inte språket {language} och lyssnar därför efter engelska.",
+  "Runs the local speech models.": "Kör de lokala talmodellerna."
 }

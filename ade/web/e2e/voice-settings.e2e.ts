@@ -32,7 +32,7 @@ test("/voice settings opens the Voice page, and a choice there lands in the CLI'
   await expect(pages.getByRole("button", { name: "Voice", exact: true })).toHaveAttribute("aria-current", "page");
   // Voice is a choice of this device: there is no project scope to pick.
   await expect(settings.getByRole("tablist", { name: "Scope" })).toHaveCount(0);
-  for (const section of ["Voice input", "Whisper", "Read aloud"])
+  for (const section of ["Voice input", "Local models", "Read aloud"])
     await expect(settings.getByRole("region", { name: section, exact: true })).toBeVisible();
   // The command ran in the window: the draft is empty again, no recording started and nothing was sent.
   await expect(input(page)).toHaveValue("");
@@ -41,7 +41,7 @@ test("/voice settings opens the Voice page, and a choice there lands in the CLI'
   expect(shared.model.requests).toHaveLength(1);
 
   // The CLI's two settings are chosen here, and written where the CLI reads them, beside all it keeps there.
-  const whisper = settings.getByRole("region", { name: "Whisper", exact: true });
+  const whisper = settings.getByRole("region", { name: "Local models", exact: true });
   const inUse = whisper.locator("p", { hasText: "Model in use:" });
   await expect(inUse).toHaveText("Model in use: large-v3-turbo-q5_0");
   const tiny = whisper.getByRole("listitem", { name: "tiny", exact: true });
