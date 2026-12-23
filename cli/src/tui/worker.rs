@@ -1,5 +1,111 @@
 use super::*;
 
+/// What the agent thread reads commands from, during a turn too.
+struct Inbox {
+    commands: Receiver<Command>,
+    events: Sender<Msg>,
+    /// Commands that came during a turn and need it to end.
+    held: VecDeque<Command>,
+    /// The account picked in /account, for the session and model it was picked in.
+    picked: Option<(String, String, (String, String))>,
+}
+
+impl Inbox {
+    fn next(&mut self, wait: Duration) -> Result<Command, RecvTimeoutError> {
+        self.held.pop_front().map_or_else(|| self.commands.recv_timeout(wait), Ok)
+    }
+
+    /// Between two requests of a turn: runs what leaves the conversation alone and holds the rest.
+    fn run_waiting(&mut self, agent: &mut Agent) {
+        while let Ok(command) = self.commands.try_recv() {
+            let held = self.run_light(agent, command);
+            self.held.extend(held);
+        }
+    }
+
+    /// Runs a command that is safe in the middle of a turn, or gives it back.
+    fn run_light(&mut self, agent: &mut Agent, command: Command) -> Option<Command> {
+        if self.picked.as_ref().is_some_and(|(session, model, _)| session != &agent.session.id || model != &agent.model) {
+            self.picked = None;
+        }
+        match command {
+            Command::ReloadInstructions(settings) => {
+                agent.reload_instructions(&settings);
+                let _ = self.events.send(Msg::Agent(Event::Notice("Instructions reloaded. Check /memory for import status.".into())));
+            }
+            Command::Apply(mut settings) => {
+                let _ = self.events.send(settle_model(agent, &mut settings, Vec::new()));
+            }
+            Command::Rename(name) => {
+                let result = agent.rename_session(Some(name));
+                let _ = self.events.send(Msg::Agent(result.map_or_else(Event::Notice, Event::Titled)));
+            }
+            Command::RenameTitle => {
+                let (session, events) = (agent.session.id.clone(), self.events.clone());
+                match agent.suggest_title() {
+                    Ok(ask) => {
+                        std::thread::spawn(move || {
+                            let _ = events.send(Msg::TitleSuggested { session, title: ask() });
+                        });
+                    }
+                    Err(error) => _ = self.events.send(Msg::Agent(Event::Notice(error))),
+                }
+            }
+            Command::Context => {
+                let (split, instructions) = agent.context_split();
+                let _ = self.events.send(Msg::Context { split, instructions, session: agent.usage });
+            }
+            Command::Changes => {
+                let _ = self.events.send(Msg::Changes(agent.changes()));
+            }
+            Command::Export(out) => {
+                let notice = match agent.export_session(&out) {
+                    Ok(()) => format!("Exported to {}", out.display()),
+                    Err(error) => error,
+                };
+                let _ = self.events.send(Msg::Agent(Event::Notice(notice)));
+            }
+            Command::Workspace(args) => {
+                let _ = self.events.send(Msg::Agent(Event::Notice(workspace(agent, &args))));
+                let _ = self.events.send(Msg::Workspace(agent.extra_dirs.clone()));
+            }
+            Command::AccountPicked(selection) => {
+                self.picked = selection.map(|account| (agent.session.id.clone(), agent.model.clone(), account));
+                agent.plugins.event(json!({"type": "account_change", "context": agent.plugin_context()}));
+            }
+            Command::AccountReplaced { previous_id, account_id } => {
+                let params = json!({"type": "account_replace", "previousAccountId": previous_id, "accountId": account_id, "context": agent.plugin_context()});
+                agent.plugins.event(params);
+            }
+            Command::PluginEvent(name, mut params) => {
+                params["context"] = agent.plugin_context();
+                agent.plugins.event_to(&name, params, None, crate::plugins::Viewer::Terminal);
+            }
+            Command::Plugin(name, args) => {
+                let target = self.picked.as_ref().map(|(_, _, account)| account);
+                let notice = plugin_command(agent, &name, &args, target, crate::plugins::Viewer::Terminal).unwrap_or_else(|error| error);
+                let _ = self.events.send(Msg::PluginReply(notice));
+            }
+            Command::SaveSpent(_) | Command::SaveGoal => {
+                let saved = match command {
+                    Command::SaveSpent(spent) => agent.save_spent(spent),
+                    _ => agent.save_goal(),
+                };
+                if let Err(error) = saved {
+                    let _ = self.events.send(Msg::Agent(Event::Notice(error)));
+                }
+            }
+            Command::SavePlan => {
+                if let Err(error) = agent.save_plan() {
+                    let _ = self.events.send(Msg::Agent(Event::Notice(error)));
+                }
+            }
+            command => return Some(command),
+        }
+        None
+    }
+}
+
 pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists: JoinHandle<Vec<String>>, resume: ResumeOptions, commands: Receiver<Command>, events: Sender<Msg>) {
     std::thread::spawn(move || {
         let notices = model_lists.join().expect("the model lists thread");
@@ -23,7 +129,9 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
         }
         let _ = events.send(settled);
         agent.announce_session();
-        let mut picked = None;
+        let inbox = Arc::new(Mutex::new(Inbox { commands, events: events.clone(), held: VecDeque::new(), picked: None }));
+        let during_turn = inbox.clone();
+        agent.between_requests = Some(Box::new(move |agent| during_turn.lock().unwrap().run_waiting(agent)));
         loop {
             if let Some(title) = agent.finished_title() {
                 agent.describe_to_peers(false);
@@ -33,7 +141,9 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
             // Poll only while a name is outstanding. A manual rename must never wait for the model.
             let naming = agent.naming();
             let interval = if naming { Duration::from_millis(100) } else { Duration::from_secs(60) };
-            let command = match commands.recv_timeout(interval) {
+            // The guard must not outlive the statement: a turn locks the inbox again between its requests.
+            let next = inbox.lock().unwrap().next(interval);
+            let command = match next {
                 Ok(command) => command,
                 Err(RecvTimeoutError::Timeout) if naming => continue,
                 Err(RecvTimeoutError::Timeout) => {
@@ -46,11 +156,11 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            if picked.as_ref().is_some_and(|(session, model, _)| session != &agent.session.id || model != &agent.model) {
-                picked = None;
-            }
+            let light = inbox.lock().unwrap().run_light(&mut agent, command);
+            let Some(command) = light else { continue };
             let result = match command {
                 Command::Window(request, operation) => {
+                    let picked = inbox.lock().unwrap().picked.clone();
                     let result = operation.run(&mut agent, &events, picked.as_ref().map(|(_, _, account)| account));
                     let _ = events.send(Msg::WindowResult(request, result));
                     continue;
@@ -79,15 +189,6 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     Ok(None) => Err("Nothing to compact yet.".into()),
                     Err(error) => Err(error),
                 },
-                Command::ReloadInstructions(settings) => {
-                    agent.reload_instructions(&settings);
-                    let _ = events.send(Msg::Agent(Event::Notice("Instructions reloaded. Check /memory for import status.".into())));
-                    continue;
-                }
-                Command::Apply(mut settings) => {
-                    let _ = events.send(settle_model(&mut agent, &mut settings, Vec::new()));
-                    continue;
-                }
                 Command::Clear => agent.new_session().map(|()| {
                     let path = agent.session.display_path();
                     let _ = events.send(Msg::Agent(Event::SessionStarted { id: agent.session.id.clone(), path }));
@@ -98,21 +199,6 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     start_fresh(&mut agent, &events, &prompt)
                 }),
                 Command::Fresh(text) => start_fresh(&mut agent, &events, &text),
-                Command::Rename(name) => {
-                    let result = agent.rename_session(Some(name));
-                    let _ = events.send(Msg::Agent(result.map_or_else(Event::Notice, Event::Titled)));
-                    continue;
-                }
-                Command::RenameTitle => {
-                    match agent.rename_session(None) {
-                        Ok(title) => {
-                            let _ = events.send(Msg::Agent(Event::Notice(format!("Renamed to {title}"))));
-                            let _ = events.send(Msg::Agent(Event::Titled(title)));
-                        }
-                        Err(error) => _ = events.send(Msg::Agent(Event::Notice(error))),
-                    }
-                    continue;
-                }
                 Command::Resume(_) | Command::Import(_) => {
                     let opened = match command {
                         Command::Resume(id) => agent.open_session(&id),
@@ -141,15 +227,6 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                         }
                         Err(error) => Err(error),
                     }
-                }
-                Command::Context => {
-                    let (split, instructions) = agent.context_split();
-                    let _ = events.send(Msg::Context { split, instructions, session: agent.usage });
-                    continue;
-                }
-                Command::Changes => {
-                    let _ = events.send(Msg::Changes(agent.changes()));
-                    continue;
                 }
                 Command::RewindPoints => {
                     let _ = events.send(Msg::RewindPoints(agent::rewind_points(&agent.history.messages)));
@@ -201,53 +278,9 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                     }
                     Err(error) => Err(error),
                 },
-                Command::Export(out) => {
-                    let notice = match agent.export_session(&out) {
-                        Ok(()) => format!("Exported to {}", out.display()),
-                        Err(error) => error,
-                    };
-                    let _ = events.send(Msg::Agent(Event::Notice(notice)));
-                    continue;
-                }
-                Command::Workspace(args) => {
-                    let _ = events.send(Msg::Agent(Event::Notice(workspace(&mut agent, &args))));
-                    let _ = events.send(Msg::Workspace(agent.extra_dirs.clone()));
-                    continue;
-                }
-                Command::AccountPicked(selection) => {
-                    picked = selection.map(|account| (agent.session.id.clone(), agent.model.clone(), account));
-                    agent.plugins.event(json!({"type": "account_change", "context": agent.plugin_context()}));
-                    continue;
-                }
-                Command::AccountReplaced { previous_id, account_id } => {
-                    let params = json!({"type": "account_replace", "previousAccountId": previous_id, "accountId": account_id, "context": agent.plugin_context()});
-                    agent.plugins.event(params);
-                    continue;
-                }
-                Command::PluginEvent(name, mut params) => {
-                    params["context"] = agent.plugin_context();
-                    agent.plugins.event_to(&name, params, None, crate::plugins::Viewer::Terminal);
-                    continue;
-                }
-                Command::Plugin(name, args) => {
-                    let target = picked.as_ref().map(|(_, _, account)| account);
-                    let notice = plugin_command(&agent, &name, &args, target, crate::plugins::Viewer::Terminal).unwrap_or_else(|error| error);
-                    let _ = events.send(Msg::PluginReply(notice));
-                    continue;
-                }
                 Command::FollowUps => agent.run_follow_ups(&mut |event| {
                     let _ = events.send(Msg::Agent(event));
                 }),
-                Command::SaveSpent(_) | Command::SaveGoal => {
-                    let saved = match command {
-                        Command::SaveSpent(spent) => agent.save_spent(spent),
-                        _ => agent.save_goal(),
-                    };
-                    if let Err(error) = saved {
-                        let _ = events.send(Msg::Agent(Event::Notice(error)));
-                    }
-                    continue;
-                }
                 Command::Reload { settings, trust_for_run } => {
                     let notice = update_for_reload(&agent.home, &settings.update_channel);
                     match reload_command(&agent, &settings, trust_for_run.as_deref(), &notice) {
@@ -258,12 +291,21 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                         Err(error) => Err(error),
                     }
                 }
-                Command::SavePlan => {
-                    if let Err(error) = agent.save_plan() {
-                        let _ = events.send(Msg::Agent(Event::Notice(error)));
-                    }
-                    continue;
-                }
+                Command::ReloadInstructions(_)
+                | Command::Apply(_)
+                | Command::Rename(_)
+                | Command::RenameTitle
+                | Command::Context
+                | Command::Changes
+                | Command::Export(_)
+                | Command::Workspace(_)
+                | Command::AccountPicked(_)
+                | Command::AccountReplaced { .. }
+                | Command::PluginEvent(..)
+                | Command::Plugin(..)
+                | Command::SaveSpent(_)
+                | Command::SaveGoal
+                | Command::SavePlan => unreachable!("run_light takes it"),
             };
             if events.send(Msg::Done(result)).is_err() {
                 return;

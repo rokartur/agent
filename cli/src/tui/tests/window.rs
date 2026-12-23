@@ -300,6 +300,8 @@ fn plan_cannot_drop_to_a_higher_mode_for_a_handoff_or_a_queued_message() {
         send(app, json!({"prompt":[{"type":"text","text":"read only"}],"id":2}));
         assert!(matches!(sent.try_recv(), Ok(Command::Prompt(..))));
         app.submit("/plan exit".into(), false);
+        assert!(*app.plan.lock().unwrap() == Plan::Drafting && app.queued_commands.is_empty(), "the limit holds mid-turn too");
+        app.queued_commands.push_back(("/plan exit".into(), Vec::new(), None));
         send(app, json!({"control":{"method":"queue","id":3,"text":"still read only"}}));
         assert!(receive(&lines).last().unwrap()["control"]["result"].is_object());
         app.handle(Msg::Done(Ok("done".into())));
@@ -544,6 +546,43 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
     worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(Vec::new), ResumeOptions::default(), work, events);
     app.handle(inbox.recv_timeout(Duration::from_secs(3)).unwrap());
     inbox
+}
+
+#[test]
+fn commands_sent_during_a_turn_run_before_its_next_request_and_the_rest_wait_for_its_end() {
+    with_app("between-requests", |app| {
+        let model = |id: &str| Model { provider: "anthropic".into(), id: id.into(), accounts: vec!["work".into()], context_window: 200_000, max_tokens: 8192, ..Model::default() };
+        std::fs::create_dir_all(app.home.join(".agents/cache")).unwrap();
+        std::fs::write(app.home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[model("claude-a"), model("claude-b")])).unwrap();
+        let (client, requests) = crate::api::images::tests::fake_anthropic_client(&app.home, &[(400, "{}")]);
+        app.settings.model = "claude-a".into();
+        assert!(client.load_cached_catalog("claude-a"));
+        let session = Session::start(&app.sessions_dir, true, &app.cwd, "claude-a").unwrap();
+        let agent = Agent::new(client, &app.settings, app.home.clone(), app.cwd.clone(), session, app.sessions_dir.clone(), None);
+        let mode = agent.permission_mode.clone();
+        *mode.lock().unwrap() = Mode::Ask;
+        let (events, inbox) = mpsc::channel();
+        let (commands, work) = mpsc::channel();
+        let looser = Settings { model: "claude-b".into(), permission_mode: Mode::FullAccess, ..app.settings.clone() };
+        for command in [Command::Prompt("hi".into(), Vec::new(), None), Command::RewindPoints, Command::Apply(Box::new(looser)), Command::Context] {
+            commands.send(command).unwrap();
+        }
+        worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(Vec::new), ResumeOptions::default(), work, events);
+        let mut order = Vec::new();
+        while order.last() != Some(&"rewind") {
+            match inbox.recv_timeout(Duration::from_secs(8)).unwrap() {
+                Msg::ModelSettled { .. } => order.push("settled"),
+                Msg::Context { .. } => order.push("context"),
+                Msg::Done(_) => order.push("done"),
+                Msg::RewindPoints(_) => order.push("rewind"),
+                _ => {}
+            }
+        }
+        assert_eq!(order, ["settled", "settled", "context", "done", "rewind"]);
+        let (_, _, body) = requests.iter().find(|(path, _, _)| path.contains("messages")).unwrap();
+        assert_eq!(body["model"], "claude-b", "a new model starts with the next request");
+        assert_eq!(*mode.lock().unwrap(), Mode::Ask, "late settings must not undo a stricter mode");
+    });
 }
 
 #[cfg(unix)]

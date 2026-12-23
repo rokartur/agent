@@ -57,6 +57,49 @@ fn export_and_import_expand_a_leading_tilde_to_home() {
 }
 
 #[test]
+fn only_commands_that_change_the_conversation_wait_for_the_turn() {
+    let home = std::env::temp_dir().join(format!("agent-tui-mid-turn-commands-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    app.working = Some(Instant::now());
+
+    for command in ["/context", "/changes", "/rename-title-ai"] {
+        app.submit(command.into(), false);
+    }
+    assert!(matches!(sent.try_iter().collect::<Vec<_>>()[..], [Command::Context, Command::Changes, Command::RenameTitle]));
+    app.submit("/plan".into(), false);
+    assert_eq!(*app.plan.lock().unwrap(), Plan::Drafting);
+    app.submit("/plan exit".into(), false);
+    assert_eq!(*app.plan.lock().unwrap(), Plan::Off);
+    app.submit("/mcp".into(), false);
+    assert!(matches!(app.panel.take(), Some(Panel::Mcp { .. })));
+    assert!(app.queued_commands.is_empty());
+
+    for command in ["/plan a refactor", "/clear", "/compact", "/clone"] {
+        app.submit(command.into(), false);
+    }
+    *app.plan.lock().unwrap() = Plan::Ready("Do it.".into());
+    app.submit("/plan".into(), false);
+    assert_eq!(app.queued_commands.len(), 5);
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn a_suggested_title_names_only_the_session_it_was_asked_for() {
+    let home = std::env::temp_dir().join(format!("agent-tui-suggested-title-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    app.handle(Msg::TitleSuggested { session: "another".into(), title: Ok("Wrong".into()) });
+    assert!(sent.try_recv().is_err());
+    app.handle(Msg::TitleSuggested { session: app.session_id.clone(), title: Ok("Right".into()) });
+    assert!(matches!(sent.try_recv(), Ok(Command::Rename(title)) if title == "Right"));
+}
+
+#[test]
 fn claude_and_codex_command_names_reach_the_same_commands() {
     let home = std::env::temp_dir().join(format!("agent-tui-aliases-{}", std::process::id()));
     let mut app = test_app(&home);

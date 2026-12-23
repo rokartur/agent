@@ -154,6 +154,7 @@ pub enum Event {
 /// Terminal prompts and process input have no window owner.
 pub type PendingInput = (String, Vec<Value>, Option<u64>);
 pub type Steering = Arc<Mutex<Vec<PendingInput>>>;
+pub type BetweenRequests = Box<dyn FnMut(&mut Agent) + Send>;
 
 /// Work that finished in the background; it reaches the model after the current tool batch or turn, or starts a turn when idle.
 pub struct FollowUp {
@@ -242,6 +243,8 @@ pub struct Agent {
     pub abort: Arc<AtomicBool>,
     /// Set by Ctrl+B in the TUI to detach a running foreground command or subagent to the background.
     pub background_request: Arc<AtomicBool>,
+    /// Runs before each model request of a turn, so the TUI's commands and settings do not wait for the turn to end.
+    pub between_requests: Option<BetweenRequests>,
     /// Messages typed while the agent works; delivered with the next tool results.
     pub steering: Steering,
     /// Blocks the running call returns after its text: AskUserQuestion's pasted images, or Video's frames and the speech between them.
@@ -629,6 +632,7 @@ impl Agent {
             message_thread: api::MessageThread::default(),
             abort: Arc::default(),
             background_request: Arc::default(),
+            between_requests: None,
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
             late_results: Vec::new(),
@@ -940,6 +944,10 @@ impl Agent {
         self.edited.clear();
         let mut fix_rounds = 0;
         loop {
+            if let Some(mut work) = self.between_requests.take() {
+                work(self);
+                self.between_requests = Some(work);
+            }
             if self.auto_compact && self.last_context_tokens > self.context_window.saturating_sub(self.reserve_tokens) {
                 emit(Event::Notice("Compacting context...".into()));
                 if let Some(summary) = self.compact(None)? {
@@ -1249,7 +1257,6 @@ impl Agent {
         self.reload_instructions(settings);
         self.memory_mode = settings.memory_mode;
         self.tools = self.tool_schemas();
-        *self.permission_mode.lock().unwrap() = settings.permission_mode;
         self.rtk = if settings.rtk { Rtk::ON } else { Rtk::OFF };
         self.modes = modes::prompt(&self.home, &settings.ponytail, &settings.caveman, &settings.output_style);
     }
@@ -1265,7 +1272,8 @@ impl Agent {
         self.system = trace.build(&self.agent_dir, &self.cwd, settings);
     }
 
-    /// Applies `settings`, swapping a model no account lists for one an account lists, then for OpenRouter's public list.
+    /// Applies `settings` except the permission mode, whose owner writes it: a late write here could undo a newer, stricter one.
+    /// Swaps a model no account lists for one an account lists, then for OpenRouter's public list.
     /// Returns the notice for a swapped model.
     pub fn settle_model(&mut self, settings: &mut Settings) -> Result<Option<String>, String> {
         let Some((model, cheap_model)) = settled_models(settings, &self.client.catalog()) else {

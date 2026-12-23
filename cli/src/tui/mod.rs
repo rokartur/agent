@@ -307,6 +307,11 @@ enum Msg {
         entry: Option<usize>,
         scope: RewindScope,
     },
+    /// The model's answer to /rename-title-ai in `session`.
+    TitleSuggested {
+        session: String,
+        title: Result<String, String>,
+    },
     Changes(Result<Option<Vec<FileChange>>, String>),
     Context {
         split: agent::context::PerPart,
@@ -1301,7 +1306,7 @@ impl App {
         (minutes > 0 && !managed).then(|| Duration::from_secs(minutes.saturating_mul(60)))
     }
 
-    /// Changes, saves and applies settings; the agent thread picks them up before its next turn.
+    /// Changes, saves and applies settings; the agent thread picks them up before its next request.
     fn update_settings(&mut self, change: impl FnOnce(&mut Settings)) {
         let old = self.apply_settings(change);
         if let Err(error) = settings::save_change(&self.home, &old, &self.settings) {
@@ -1325,7 +1330,7 @@ impl App {
             self.push(Item::Error(error));
         }
         if self.working.is_some() && (self.settings.model != old.model || self.settings.thinking != old.thinking) {
-            self.system("settings", "Model and thinking changes apply from the next turn.");
+            self.system("settings", "Model and thinking changes apply from the next request to the model.");
         }
         if self.settings.permission_mode != old.permission_mode {
             self.window_sessions.clear_permissions();

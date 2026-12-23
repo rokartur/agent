@@ -115,6 +115,10 @@ impl App {
         // Take one snapshot so a plugin stopping cannot change the classification of an offered name.
         let plugins = self.plugins.commands();
         let mut immediate = BUILTIN_COMMANDS.iter().filter(|(_, when, _)| *when == MidTurn::Runs).map(|(name, _, _)| (*name).to_string()).collect::<HashSet<_>>();
+        // The terminal runs these mid-turn, but a window's request for them is refused until the turn ends (`ready_for_change`).
+        for name in ["changes", "context", "rename-title-ai"] {
+            immediate.remove(name);
+        }
         immediate.insert("exit".into());
         immediate.extend(plugins.iter().map(|(name, _)| name.clone()));
         let commands = self.window_commands(plugins);

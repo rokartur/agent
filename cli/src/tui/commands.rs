@@ -2,10 +2,10 @@ use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum MidTurn {
-    /// Panels, settings and local info leave the turn alone, so they run mid-turn too.
-    /// Settings changes reach the agent through Command::Apply, which the worker takes after the turn.
+    /// Leaves the conversation alone, so it runs mid-turn too. What needs the agent itself, as settings and /context do,
+    /// goes to the worker, which takes it before the next model request (`Inbox::run_waiting`).
     Runs,
-    /// Waits in `queued_commands` and runs when the turn ends.
+    /// Changes the conversation or is a prompt: waits in `queued_commands` and runs when the turn ends.
     Waits,
 }
 
@@ -18,7 +18,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("rename-title", MidTurn::Runs, "Rename the current session"),
     ("rename", MidTurn::Runs, "Alias of /rename-title"),
     ("rewind", MidTurn::Waits, "Go back to an earlier prompt: restore code, conversation or both, or summarize from there"),
-    ("rename-title-ai", MidTurn::Waits, "Name the session again from its first prompt"),
+    ("rename-title-ai", MidTurn::Runs, "Name the session again from its first prompt"),
     ("clone", MidTurn::Waits, "Duplicate the current session at the current position"),
     ("branch", MidTurn::Waits, "Alias of /clone: continue in a copy, the original stays as it was"),
     ("import", MidTurn::Waits, "<file.jsonl>: Resume a session agent's /export wrote; not Claude Code logs, text or settings"),
@@ -43,7 +43,7 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("ponytail", MidTurn::Runs, "<off | lite | full | ultra>: Set the ponytail level"),
     ("caveman", MidTurn::Runs, "<off | full | ultra | wenyan>: Set the caveman level"),
     ("voice", MidTurn::Runs, "[settings]: Dictate in any language with whisper.cpp, Enter to stop; settings picks the model and language"),
-    ("context", MidTurn::Waits, "Show what fills the context window and how well it caches"),
+    ("context", MidTurn::Runs, "Show what fills the context window and how well it caches"),
     ("context-window", MidTurn::Runs, "<100k to 1M | auto>: Set this model's context window"),
     ("copy", MidTurn::Runs, "[n]: Copy the last agent message, or the nth latest, to clipboard"),
     ("copy-session-path", MidTurn::Runs, "Copy this session's file path to clipboard for another session to read"),
@@ -73,13 +73,13 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("untrust", MidTurn::Runs, "Stop loading this project's settings, skills and prompts and running its edit hooks"),
     ("reload", MidTurn::Runs, "Install a newer release if there is one and restart this session in place: skills, settings, plugins, MCP servers, AGENTS.md and CLAUDE.md load again"),
     ("reload-skills", MidTurn::Runs, "Read skills and prompts from disk again, without restarting the session"),
-    ("mcp", MidTurn::Waits, "Manage MCP servers or import from Claude Code and Codex with /mcp import global|project"),
+    ("mcp", MidTurn::Runs, "Manage MCP servers or import from Claude Code and Codex with /mcp import global|project"),
     ("usage", MidTurn::Runs, "Show token usage, cost and subscription limits"),
     ("cost", MidTurn::Runs, "Alias of /usage"),
     ("stats", MidTurn::Runs, "Show sessions and tokens over time"),
     ("release-notes", MidTurn::Runs, "Link the release notes of this version"),
     ("history", MidTurn::Runs, "Search previous prompts"),
-    ("changes", MidTurn::Waits, "List files changed in this session and show their diffs"),
+    ("changes", MidTurn::Runs, "List files changed in this session and show their diffs"),
     ("git", MidTurn::Runs, "Show a sidebar of every repository and worktree here and their uncommitted changes"),
     ("diff", MidTurn::Runs, "Alias of /git: uncommitted changes, untracked files included"),
     ("skill-usage", MidTurn::Runs, "Show how often each skill was used, least used first"),
@@ -175,8 +175,9 @@ impl App {
             self.goal_command(args);
             return;
         }
+        // Only the switch itself runs mid-turn: a task is a prompt, and a ready plan's menu can clear the conversation.
         if let Some(args) = command_args(&text, "/plan")
-            && self.working.is_none()
+            && (self.working.is_none() || matches!(args, "" | "exit") && !matches!(*self.plan.lock().unwrap(), Plan::Ready(_)))
         {
             self.plan_command(args);
             return;
@@ -251,20 +252,18 @@ impl App {
             "rewind" => _ = self.commands.send(Command::RewindPoints),
             "rename-title" if args.is_empty() => self.push(Item::Error("Usage: /rename-title <name>".into())),
             "rename-title" => {
-                let _ = self.commands.send(Command::Rename(args.to_string()));
-                self.set_title(args);
-                self.system("session", format!("Renamed to {args}"));
+                self.rename(args);
             }
-            "rename-title-ai" => _ = self.commands.send(Command::RenameTitle),
+            "rename-title-ai" => self.ask_agent(Command::RenameTitle),
             "clone" => self.start(Command::Clone),
             "import" if args.is_empty() => self.push(Item::Error("Usage: /import <file.jsonl>, a file agent's /export wrote. Its first line is {\"type\":\"session\",\"id\":...}.".into())),
             "import" => self.start(Command::Import(crate::tools::hashline::resolve(&self.cwd, args))),
             "export" => {
                 let out = if args.is_empty() { format!("session-{}.jsonl", self.session_id) } else { args.to_string() };
-                let _ = self.commands.send(Command::Export(crate::tools::hashline::resolve(&self.cwd, &out)));
+                self.ask_agent(Command::Export(crate::tools::hashline::resolve(&self.cwd, &out)));
             }
-            "workspace" => _ = self.commands.send(Command::Workspace(args.to_string())),
-            "add-dir" => _ = self.commands.send(Command::Workspace(format!("add {args}"))),
+            "workspace" => self.ask_agent(Command::Workspace(args.to_string())),
+            "add-dir" => self.ask_agent(Command::Workspace(format!("add {args}"))),
             "pwd" => self.system("pwd", self.cwd.display().to_string()),
             "cd" if args.is_empty() => self.push(Item::Error("Usage: /cd <path>".into())),
             "cd" => match crate::process::canonicalize(crate::tools::hashline::resolve(&self.cwd, args)) {
@@ -374,9 +373,9 @@ impl App {
                 Err(error) => self.push(Item::Error(error)),
             },
             "mcp" => self.panel = Some(Panel::Mcp { index: 0, confirm: false }),
-            "changes" => _ = self.commands.send(Command::Changes),
+            "changes" => self.ask_agent(Command::Changes),
             "git" => self.open_git_sidebar(),
-            "context" => _ = self.commands.send(Command::Context),
+            "context" => self.ask_agent(Command::Context),
             "history" => self.open_history(),
             "usage" => self.open_settings_tab(USAGE_TAB),
             "skill-usage" => self.skill_usage(),
@@ -607,7 +606,7 @@ impl App {
             }
             name if let Some(profile) = name.strip_prefix("profile:") => self.toggle_profile(profile),
             name if self.plugins.commands().iter().any(|(command, _)| command == name) => {
-                let _ = self.commands.send(Command::Plugin(name.to_string(), args.to_string()));
+                self.ask_agent(Command::Plugin(name.to_string(), args.to_string()));
             }
             name if let Some(template) = name.strip_prefix("prompt:").and_then(|name| self.templates.iter().find(|t| t.name == name)) => match crate::agent::prompt::expand_template(template, args) {
                 Ok(expanded) => {
@@ -627,6 +626,20 @@ impl App {
                 self.start_prompt(text, expanded);
             }
         }
+    }
+
+    /// Sends what only the agent thread can answer. During a turn it answers between two requests to the model.
+    fn ask_agent(&mut self, command: Command) {
+        let _ = self.commands.send(command);
+        if self.working.is_some() {
+            self.hint = Some(("Runs after the current step".into(), Instant::now()));
+        }
+    }
+
+    pub(super) fn rename(&mut self, title: &str) {
+        let _ = self.commands.send(Command::Rename(title.to_string()));
+        self.set_title(title);
+        self.system("session", format!("Renamed to {title}"));
     }
 
     /// Grants `auto_denials[index]` once or for the session, by its exact grant key, and asks the model to retry it.

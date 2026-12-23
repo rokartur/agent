@@ -207,6 +207,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                     settings.model = config.model;
                     settings.thinking = config.effort;
                     settings.permission_mode = config.mode;
+                    *agent.permission_mode.lock().unwrap() = config.mode;
                     agent.settle_model(&mut settings).map_err(|error| (INTERNAL_ERROR, error))?;
                 }
                 *session_id = asked.to_string();
