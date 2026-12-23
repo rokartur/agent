@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, readIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
@@ -204,22 +204,20 @@ test("/attach requires two separate X presses on the same live server and refuse
   shared,
 }) => {
   const { page, server, id } = await openSource(shared);
-  const { home } = shared;
   shared.startCLI({ title: "A second process" });
   const target = await shared.attach(server.pid);
-  const socket = (pid: number) => join(home, ".agents", "serve", pid + ".sock");
   const stop = (session: string, pid: number) =>
     invoke(page, "stop_cli_session", { source: id, host: null, session, server: pid });
   await expect(stop(server.session, server.pid)).rejects.toThrow("changed or stopped");
   await expect(stop(target.session, server.pid)).rejects.toThrow("changed or stopped");
-  expect(existsSync(socket(target.pid))).toBe(true);
+  expect(shared.serving(target.pid)).toBe(true);
   server.terminal.prompt("/attach ");
   await expect.poll(server.terminal.screen).toContain("x stop");
   server.terminal.send({ input: { type: "key", char: "x", mods: 0, state: 0, kind: "press" } });
   await expect.poll(server.terminal.screen).toContain("x again stops it");
   server.terminal.key("Up");
   server.terminal.key("Esc");
-  expect(existsSync(socket(target.pid))).toBe(true);
+  expect(shared.serving(target.pid)).toBe(true);
   const { panel, row, search } = await picker(page, "/attach");
   const chosen = row(target.session);
   await expect(chosen).toBeVisible();
@@ -232,7 +230,7 @@ test("/attach requires two separate X presses on the same live server and refuse
   await expect(status).toContainText("x again");
   await chosen.press("ArrowUp");
   await expect(status).not.toContainText("x again");
-  expect(existsSync(socket(target.pid))).toBe(true);
+  expect(shared.serving(target.pid)).toBe(true);
   await chosen.dispatchEvent("keydown", { key: "x", code: "KeyX", isComposing: true });
   await chosen.dispatchEvent("keyup", { key: "x", code: "KeyX" });
   await expect(status).not.toContainText("x again");
@@ -241,14 +239,14 @@ test("/attach requires two separate X presses on the same live server and refuse
   await page.keyboard.down("x");
   await page.keyboard.up("x");
   await expect(status).toContainText("x again");
-  expect(existsSync(socket(target.pid))).toBe(true);
+  expect(shared.serving(target.pid)).toBe(true);
   await capture(page, "attach-stop");
   await chosen.press("x");
-  await expect.poll(() => existsSync(socket(target.pid))).toBe(false);
+  await expect.poll(() => shared.serving(target.pid)).toBe(false);
   await expect(chosen).toHaveCount(0);
   await expect(status).toHaveText("No other session is running.");
   await expect(stop(target.session, target.pid)).rejects.toThrow("changed or stopped");
-  expect(existsSync(socket(server.pid))).toBe(true);
+  expect(shared.serving(server.pid)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(chat(page)).toHaveAttribute("data-thread", id);
   await expect(prompts(page)).toHaveText([/Keep the original conversation/]);

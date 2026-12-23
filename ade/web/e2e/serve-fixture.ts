@@ -412,6 +412,8 @@ async function setup(home: string, launch: Launch, model: Awaited<ReturnType<typ
       server = spawn(agent, options, { cwd: directory, env, stdio: "ignore" });
     },
     stopServer,
+    /** Whether session server `pid` still has its socket. */
+    serving: (pid: number) => sockets().includes(`${pid}.sock`),
     async attach(except?: number) {
       const candidates = () => sockets().filter((file) => file !== `${except}.sock`);
       await expect.poll(candidates, { message: "one matching agent serve in the test home" }).toHaveLength(1);
