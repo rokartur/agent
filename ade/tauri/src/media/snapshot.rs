@@ -62,8 +62,9 @@ pub(super) fn configure(app: AppHandle, pair: Vec<String>) -> Result<(), String>
     }
     let wanted = mask(&pair)?;
     let tools = Tools::read();
-    if let Some(dir) = &tools.fake {
-        // Tests never install a system-wide monitor or consult the actual desktop.
+    // Tests install no system-wide monitor and never consult the actual desktop, except for one that presses the keys
+    // itself: its folder holds `native-shortcut`, and its windows name the process they belong to.
+    if let Some(dir) = tools.fake.as_ref().filter(|dir| !dir.join("native-shortcut").exists()) {
         if std::env::args().any(|a| a.starts_with("--remote-debugging-port=")) && std::fs::remove_file(dir.join("snapshot-trigger")).is_ok() {
             publish(&app, tools.windows().into_iter().next().ok_or_else(|| "The window has closed.".to_string()));
         }
@@ -128,7 +129,7 @@ mod mac {
                 return;
             }
             // A floating utility or a window in a different app must not become the target.
-            let target = ade_core::snap::windows().into_iter().find(|w| w.pid == pid);
+            let target = Tools::read().windows().into_iter().find(|w| w.pid == pid);
             publish(&app, target.ok_or_else(|| "No visible window in the active application.".to_string()));
         });
         // SAFETY: addGlobalMonitor accepts a void handler taking a single NSEvent.
