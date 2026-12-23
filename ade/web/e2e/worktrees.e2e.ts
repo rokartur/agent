@@ -445,6 +445,7 @@ test("PRJ-07: tracked branch, relocation and a diff and cleanup preview in the o
   const path = join(first, "repo", "oldlocation");
   expect(made.outcome.worktree?.path).toEqual(path);
   expect(git(path, "rev-parse", "HEAD")).toEqual(git(repo, "rev-parse", "origin/other"));
+  mkdirSync(second);
   await setPath(second);
   expect(await invoke(app.page, "worktree_plan", { project: repo, pick: newPick, id: "afterchange" })).toMatchObject({
     path: join(second, "repo", "afterchange"),
