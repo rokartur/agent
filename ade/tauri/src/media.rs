@@ -496,8 +496,8 @@ impl Media {
 /// `path` when it is one of the store's own attachments: the page names the file, so it gets no other.
 fn attachment(blobs: &Path, path: &str) -> Result<PathBuf, String> {
     let refused = || "This file is not one of the app's attachments.".to_string();
-    let path = Path::new(path).canonicalize().map_err(|_| refused())?;
-    if !path.is_file() || !path.starts_with(blobs.canonicalize().map_err(|_| refused())?) {
+    let path = ade_core::workspace::canonicalize(path).map_err(|_| refused())?;
+    if !path.is_file() || !path.starts_with(ade_core::workspace::canonicalize(blobs).map_err(|_| refused())?) {
         return Err(refused());
     }
     Ok(path)
@@ -1205,8 +1205,8 @@ mod tests {
         std::fs::write(dir.path().join("secret.txt"), "private").unwrap();
         std::os::unix::fs::symlink(dir.path().join("secret.txt"), blobs.join("ab/link.txt")).unwrap();
         let inside = blobs.join("ab/voice.wav");
-        assert_eq!(attachment(&blobs, &inside.to_string_lossy()), Ok(inside.canonicalize().unwrap()));
-        assert_eq!(attachment(&blobs, &blobs.join("ab/../ab/voice.wav").to_string_lossy()), Ok(inside.canonicalize().unwrap()));
+        assert_eq!(attachment(&blobs, &inside.to_string_lossy()), Ok(ade_core::workspace::canonicalize(&inside).unwrap()));
+        assert_eq!(attachment(&blobs, &blobs.join("ab/../ab/voice.wav").to_string_lossy()), Ok(ade_core::workspace::canonicalize(&inside).unwrap()));
         let refused = Err("This file is not one of the app's attachments.".to_string());
         for path in [
             dir.path().join("secret.txt"),

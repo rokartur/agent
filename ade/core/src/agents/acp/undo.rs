@@ -40,7 +40,7 @@ impl Journal {
         if paths.is_empty() || paths.len() > self.edits.len() {
             return Err(NO_SNAPSHOT.into());
         }
-        let root = root.canonicalize().map_err(|_| NO_SNAPSHOT)?;
+        let root = crate::workspace::canonicalize(root).map_err(|_| NO_SNAPSHOT)?;
         let mut files: BTreeMap<&Path, (Option<&[u8]>, &[u8])> = BTreeMap::new();
         for (path, edit) in paths.iter().zip(&self.edits[self.edits.len() - paths.len()..]) {
             if edit.path.to_str() != Some(*path) || !edit.path.starts_with(&root) {
@@ -84,7 +84,7 @@ impl Journal {
 
 fn check(path: &Path, expected: Option<&[u8]>) -> Result<(), String> {
     let parent = path.parent().ok_or(CHANGED)?;
-    if parent.canonicalize().as_deref().ok() != Some(parent) {
+    if crate::workspace::canonicalize(parent).as_deref().ok() != Some(parent) {
         return Err(CHANGED.into());
     }
     let Some(bytes) = expected else {
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn protects_parallel_edits_and_reverts_exact_bytes_only_after_preflight() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::workspace::canonicalize(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         let mut journal = Journal::default();

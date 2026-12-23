@@ -51,7 +51,7 @@ pub struct Collected {
 pub fn collect(collection: &Collection, root: &Path, exclusions: &Exclusions, home: &Path, now: u64, known: &dyn Fn(&str) -> bool) -> Collected {
     let mut collected = Collected::default();
     let root = scan::lexical(&scan::expand_home(&root.to_string_lossy(), home));
-    let real = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    let real = ade_core::workspace::canonicalize(&root).unwrap_or_else(|_| root.clone());
     if exclusions.excludes(&root) || exclusions.excludes(&real) {
         return collected;
     }

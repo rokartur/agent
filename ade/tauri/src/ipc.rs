@@ -418,7 +418,7 @@ fn create_session(store: &Mutex<Store>, command: Vec<String>, cwd: String, max_m
     if meta.cwd.is_empty() || Path::new(&meta.cwd) == scratch {
         // Git's ceiling protects child processes. Also refuse to allocate a folder
         // inside a checkout, where the parent repository could track its files.
-        let root = store.root.canonicalize().map_err(|error| error.to_string())?;
+        let root = ade_core::workspace::canonicalize(&store.root).map_err(|error| error.to_string())?;
         if root.ancestors().any(|dir| dir.join(".git").exists()) || scratch.join(".git").exists() {
             return Err("Cannot start without a project because the data folder is inside a Git repository. Choose a project instead.".into());
         }
@@ -1632,13 +1632,13 @@ pub fn validate_attachments(store: &Store, paths: &[String]) -> Result<(), Strin
         return Ok(());
     }
     let error = "An attachment is missing or outside Agent storage. Your draft is unchanged. Attach the file again.";
-    let root = store.blobs().canonicalize().map_err(|_| error)?;
+    let root = ade_core::workspace::canonicalize(store.blobs()).map_err(|_| error)?;
     if paths.len() > 100 {
         return Err("Attach up to 100 files per message.".into());
     }
     let mut images = 0;
     for path in paths {
-        let path = Path::new(path).canonicalize().map_err(|_| error)?;
+        let path = ade_core::workspace::canonicalize(path).map_err(|_| error)?;
         if !path.starts_with(&root) || !path.is_file() {
             return Err(error.into());
         }

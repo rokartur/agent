@@ -69,7 +69,7 @@ pub fn lock_path(path: &Path) -> PathBuf {
 /// Writes `text` to `path` through a temp file and a rename. A symlink keeps pointing where it did: the file it points
 /// to is replaced.
 pub fn write(path: &Path, kind: Kind, text: &str) -> Result<(), String> {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let parent = path.parent().ok_or_else(|| format!("{} has no folder.", path.display()))?;
     std::fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}. Nothing was changed.", parent.display()))?;
     let existing = std::fs::metadata(&path).ok().map(|meta| meta.permissions());
@@ -105,18 +105,7 @@ pub fn strings(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(|item| Some(item.as_str()?.to_string())).collect()
 }
 
-/// `path` without Windows' `\\?\` prefix, which `std::fs::canonicalize` adds and the CLI strips.
+/// The real path, or `path` itself while nothing is there.
 pub fn canonical(path: &Path) -> PathBuf {
-    let Ok(real) = std::fs::canonicalize(path) else { return path.to_path_buf() };
-    #[cfg(windows)]
-    {
-        let text = real.to_string_lossy();
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            return PathBuf::from(format!(r"\\{rest}"));
-        }
-        if let Some(rest) = text.strip_prefix(r"\\?\") {
-            return PathBuf::from(rest);
-        }
-    }
-    real
+    ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

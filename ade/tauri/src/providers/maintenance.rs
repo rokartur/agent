@@ -75,7 +75,7 @@ fn due(now: u64, released: Option<u64>, previous: &Value, latest: &str) -> bool 
 
 fn owned(root: &Path, package: &str, cli: &Path) -> Option<String> {
     let dir = root.join(package);
-    if dir.canonicalize().ok()? != dir || !cli.canonicalize().ok()?.starts_with(&dir) {
+    if ade_core::workspace::canonicalize(&dir).ok()? != dir || !ade_core::workspace::canonicalize(cli).ok()?.starts_with(&dir) {
         return None;
     }
     let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("package.json")).ok()?).ok()?;
@@ -133,7 +133,7 @@ fn execute(app: &AppHandle, request: &Value) -> Result<Value, String> {
             if !directory.is_absolute() {
                 return Err(UNSUPPORTED.into());
             }
-            root = Some(directory.canonicalize().map_err(|_| UNSUPPORTED)?);
+            root = Some(ade_core::workspace::canonicalize(&directory).map_err(|_| UNSUPPORTED)?);
         }
         let root = root.as_deref().ok_or(UNSUPPORTED)?;
         let Some(current) = owned(root, package, &cli) else {

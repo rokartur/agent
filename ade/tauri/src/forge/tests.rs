@@ -26,7 +26,7 @@ pub(super) struct Lab {
 impl Lab {
     pub(super) fn new() -> Lab {
         let temp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(temp.path()).unwrap();
+        let base = ade_core::workspace::canonicalize(temp.path()).unwrap();
         let (bin, repo, root) = (base.join("bin"), base.join("repo"), base.join("store"));
         for dir in [&bin, &repo, &root] {
             std::fs::create_dir_all(dir).unwrap();

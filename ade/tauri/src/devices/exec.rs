@@ -153,7 +153,7 @@ pub fn find_sdk(explicit: &[PathBuf], usual: &[PathBuf], path: &[PathBuf]) -> Sd
         if !adb.is_file() {
             continue;
         }
-        let resolved = std::fs::canonicalize(&adb).unwrap_or(adb);
+        let resolved = ade_core::workspace::canonicalize(&adb).unwrap_or(adb);
         if let Some(root) = resolved.parent().and_then(Path::parent) {
             let sdk = inspect(root);
             if sdk.adb || sdk.emulator {

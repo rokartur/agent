@@ -109,7 +109,7 @@ pub fn resolve(store: &Store, target: &Target) -> Result<Resolved, String> {
             let scratch = workspace::scratch_root(&root);
             if Path::new(&meta.project) == scratch {
                 // A session without a project: its own folder under the scratch root, and only that.
-                let (cwd, base) = (Path::new(&meta.cwd).canonicalize(), scratch.canonicalize());
+                let (cwd, base) = (ade_core::workspace::canonicalize(&meta.cwd), ade_core::workspace::canonicalize(&scratch));
                 return match (cwd, base) {
                     (Ok(cwd), Ok(base)) if cwd.parent() == Some(base.as_path()) && cwd.is_dir() => {
                         Ok(Resolved { kind: FolderKind::Scratch, folder: PathBuf::from(&meta.cwd), project: meta.project.clone(), root, layers: store.layers(&meta.project) })

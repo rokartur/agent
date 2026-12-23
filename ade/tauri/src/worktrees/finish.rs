@@ -108,12 +108,15 @@ pub(crate) async fn preview(app: AppHandle, ids: Vec<String>) -> Result<Vec<Remo
             if !workspace::managed_worktree_folder(&root, repo, path) || !seen.insert(path.to_owned()) {
                 continue;
             }
-            let checkout = path.canonicalize().map_err(|e| e.to_string())?;
-            if sessions.iter().any(|s| local(s) && !selected.contains(&s.id) && Path::new(&s.cwd).canonicalize().is_ok_and(|p| p.starts_with(&checkout))) {
+            let checkout = ade_core::workspace::canonicalize(path).map_err(|e| e.to_string())?;
+            if sessions.iter().any(|s| local(s) && !selected.contains(&s.id) && ade_core::workspace::canonicalize(&s.cwd).is_ok_and(|p| p.starts_with(&checkout))) {
                 continue;
             }
             let tree = Worktree::of(path)?;
-            if tree.made_by_ade() && tree.path.canonicalize().is_ok_and(|dir| dir == checkout) && tree.repo.canonicalize().ok() == repo.canonicalize().ok() {
+            if tree.made_by_ade()
+                && ade_core::workspace::canonicalize(&tree.path).is_ok_and(|dir| dir == checkout)
+                && ade_core::workspace::canonicalize(&tree.repo).ok() == ade_core::workspace::canonicalize(repo).ok()
+            {
                 trees.push(m.id.clone());
             }
         }
@@ -181,8 +184,8 @@ async fn finish(app: AppHandle, id: String, merge: bool, confirmed: Option<Confi
         let jobs = app.state::<Worktrees>();
         let meta = current(&state.lock().unwrap(), &id, deleting.is_some())?;
         let tree = Worktree::of(Path::new(&meta.cwd))?;
-        let checkout = tree.path.canonicalize().map_err(|e| e.to_string())?;
-        if !tree.made_by_ade() || Path::new(&meta.cwd).canonicalize().as_ref().ok() != Some(&checkout) {
+        let checkout = ade_core::workspace::canonicalize(&tree.path).map_err(|e| e.to_string())?;
+        if !tree.made_by_ade() || ade_core::workspace::canonicalize(&meta.cwd).as_ref().ok() != Some(&checkout) {
             return Err("Select a worktree created by Agent.".into());
         }
         let paths = workspace::removal_paths(&tree, merge)?;
@@ -195,10 +198,10 @@ async fn finish(app: AppHandle, id: String, merge: bool, confirmed: Option<Confi
             let sessions = store.sessions();
             let busy: Vec<_> = sessions.iter().filter(|m| local(m) && store.running().contains(&m.id)).map(|m| PathBuf::from(&m.cwd)).collect();
             workspace::check_occupancy(&paths, &busy)?;
-            let affected: Vec<_> = sessions.into_iter().filter(|m| local(m) && Path::new(&m.cwd).canonicalize().is_ok_and(|dir| dir.starts_with(&checkout))).collect();
+            let affected: Vec<_> = sessions.into_iter().filter(|m| local(m) && ade_core::workspace::canonicalize(&m.cwd).is_ok_and(|dir| dir.starts_with(&checkout))).collect();
             if let Some(selected) = &deleting
                 && (!workspace::managed_worktree_folder(&store.root, &tree.repo, &tree.path)
-                    || Path::new(meta.project()).canonicalize().ok() != tree.repo.canonicalize().ok()
+                    || ade_core::workspace::canonicalize(meta.project()).ok() != ade_core::workspace::canonicalize(&tree.repo).ok()
                     || affected.iter().any(|m| !selected.contains(&m.id)))
             {
                 return Err("The worktree is shared or changed. Review the selection again.".into());

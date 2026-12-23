@@ -201,7 +201,7 @@ fn all(tools: &dyn Tools, name: &str, key: &str, arguments: &Value) -> Result<Ve
 
 /// `path` as it is on the disk, or as it is spelled when it is not there.
 fn real(path: &Path) -> PathBuf {
-    ade_core::workspace::plain_path(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+    ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn absolute(text: &str, cwd: &Path) -> PathBuf {

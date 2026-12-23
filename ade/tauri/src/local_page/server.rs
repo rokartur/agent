@@ -361,7 +361,7 @@ fn folder_file(root: &Path, id: &str, rest: &str) -> Response {
         let Some(name) = decode_segment(segment) else { return Response::status(404) };
         path.push(name);
     }
-    let Ok(canonical) = path.canonicalize() else { return Response::status(404) };
+    let Ok(canonical) = ade_core::workspace::canonicalize(&path) else { return Response::status(404) };
     // A symbolic link may point anywhere; only what resolves inside the folder, and to no hidden name there, is served.
     let Ok(inside) = canonical.strip_prefix(root) else { return Response::status(404) };
     if inside.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.')) {
@@ -476,7 +476,7 @@ mod tests {
             std::os::unix::fs::symlink(root.join("css/site.css"), root.join("inside.css")).unwrap();
             std::os::unix::fs::symlink(root.join(".env"), root.join("env.txt")).unwrap();
         }
-        (base, root.canonicalize().unwrap())
+        (base, ade_core::workspace::canonicalize(&root).unwrap())
     }
 
     fn routes(root: &Path) -> (Mutex<HashMap<String, Route>>, String) {

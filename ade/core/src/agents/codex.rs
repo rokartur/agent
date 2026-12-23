@@ -1152,7 +1152,7 @@ fn change_content(change: &Value) -> Value {
 fn writes(change: &Value) -> Vec<Event> {
     let path = PathBuf::from(change["kind"]["move_path"].as_str().map_or_else(|| text(&change["path"]), str::to_string));
     // The review's root is canonical (`/private/var` on macOS), so the path must be too.
-    let path = path.canonicalize().unwrap_or(path);
+    let path = crate::workspace::canonicalize(&path).unwrap_or(path);
     let diff = change["diff"].as_str().unwrap_or_default();
     match change["kind"]["type"].as_str() {
         Some("add") => vec![Event::Wrote { path: path.to_string_lossy().into_owned(), first: 0, removed: 0, added: diff.lines().count(), hashes: crate::review::line_hashes(diff.lines()) }],
@@ -2322,7 +2322,7 @@ pump(sys.stdin.buffer, codex.stdin, ">")
     fn save(dir: &Path, work: &Path, name: &str) {
         let raw_text = std::fs::read_to_string(dir.join("raw.jsonl")).unwrap();
         let _ = std::fs::remove_dir_all(dir);
-        let real = work.canonicalize().map_or_else(|_| work.to_string_lossy().into_owned(), |path| path.to_string_lossy().into_owned());
+        let real = crate::workspace::canonicalize(work).map_or_else(|_| work.to_string_lossy().into_owned(), |path| path.to_string_lossy().into_owned());
         let raw_text = raw_text.replace(&real, "/tmp/ade-codex-record").replace(work.to_str().unwrap(), "/tmp/ade-codex-record").replace(&std::env::var("HOME").unwrap(), "/Users/user");
         let mut recorded = String::new();
         for line in raw_text.lines() {

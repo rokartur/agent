@@ -624,7 +624,7 @@ fn a_session_of_a_project_edits_the_main_checkout_even_from_its_worktree() {
     let target = Target::Session("s1".into());
     let snapshot = svc::snapshot(&world.store, &target).unwrap();
     assert_eq!(snapshot.kind, FolderKind::Repository);
-    assert_eq!(Path::new(&snapshot.folder).canonicalize().unwrap(), repo.path().canonicalize().unwrap());
+    assert_eq!(ade_core::workspace::canonicalize(&snapshot.folder).unwrap(), ade_core::workspace::canonicalize(repo.path()).unwrap());
     let preview = review(&world, &target, &add(input("Test", "bun test"))).unwrap();
     let after = svc::apply(&world.store, &target, &preview.token, false).unwrap();
     assert_eq!(read(repo.path(), "t3.json"), T3);

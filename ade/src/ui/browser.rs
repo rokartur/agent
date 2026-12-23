@@ -644,14 +644,14 @@ fn snapshot(page: &WebView, rect: PickedBox, zoom: f64, shot: PathBuf, note: Pat
 /// The canonical folder of the file at a typed or percent-encoded path.
 fn folder_of(path: &str) -> Option<PathBuf> {
     let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned();
-    Path::new(&path).parent()?.canonicalize().ok()
+    ade_core::workspace::canonicalize(Path::new(&path).parent()?).ok()
 }
 
 /// The file at the percent-encoded `path` of an `adefile://localhost` URL, with a content type the page needs. A
 /// 404 outside `folder`, symlinks and `..` resolved first.
 fn serve_local(folder: Option<&Path>, path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned();
-    let inside = folder.is_some_and(|folder| Path::new(&path).canonicalize().is_ok_and(|file| file.starts_with(folder)));
+    let inside = folder.is_some_and(|folder| ade_core::workspace::canonicalize(&path).is_ok_and(|file| file.starts_with(folder)));
     let Some(bytes) = inside.then(|| std::fs::read(&path).ok()).flatten() else {
         return wry::http::Response::builder().status(404).body(format!("Cannot read {path}").into_bytes().into()).expect("a static response");
     };

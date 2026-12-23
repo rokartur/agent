@@ -180,10 +180,10 @@ fn custom_create(project: &Path, folder: &Path, repos: &[PathBuf], base: &str, i
     let names = expected.iter().map(|(rel, _)| rel.as_str()).collect::<Vec<_>>().join("\n");
     let parent = folder.parent().ok_or("Missing parent for layout.")?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let location = parent.canonicalize().map_err(|error| error.to_string())?.join(id);
+    let location = crate::workspace::canonicalize(parent).map_err(|error| error.to_string())?.join(id);
     let result = custom::execute(text, project, folder, &branch, base, &names, Some(control.cancellation()));
     let valid = |(rel, tree): &(String, Worktree)| -> Result<(), String> {
-        if !tree.path.canonicalize().is_ok_and(|path| path == location.join(rel)) {
+        if !crate::workspace::canonicalize(&tree.path).is_ok_and(|path| path == location.join(rel)) {
             return Err(format!("Expected a linked worktree in {}.", tree.path.display()));
         }
         custom::validate(tree)
@@ -228,19 +228,19 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
         let first = layout.repos.first().ok_or("No linked worktrees.")?;
         let names = layout.repos.iter().map(|entry| entry.rel.as_str()).collect::<Vec<_>>().join("\n");
         let folder = Path::new(&layout.root);
-        let original = folder.canonicalize().map_err(|error| error.to_string())?;
+        let original = crate::workspace::canonicalize(folder).map_err(|error| error.to_string())?;
         custom::execute(&text, project, folder, &first.worktree.branch, &first.worktree.start_from, &names, None)?;
         if !folder.exists() {
             return Ok(Discard::Removed(None));
         }
-        if !folder.symlink_metadata().is_ok_and(|info| info.is_dir()) || !folder.canonicalize().is_ok_and(|path| path == original) {
+        if !folder.symlink_metadata().is_ok_and(|info| info.is_dir()) || !crate::workspace::canonicalize(folder).is_ok_and(|path| path == original) {
             return Err("The layout folder changed. Review it before continuing.".into());
         }
         let mut remaining = layout.clone();
         remaining.repos.retain(|entry| Path::new(&entry.worktree.path).exists());
         for entry in &remaining.repos {
             let now = Worktree::of(Path::new(&entry.worktree.path))?;
-            if !now.path.canonicalize().is_ok_and(|path| path == original.join(&entry.rel))
+            if !crate::workspace::canonicalize(&now.path).is_ok_and(|path| path == original.join(&entry.rel))
                 || !now.made_by_ade()
                 || now.branch != entry.worktree.branch
                 || !same_dir(&now.repo, Path::new(&entry.worktree.repo))
@@ -258,7 +258,7 @@ pub fn discard_project_layout(root: &Path, project: &Path, layout: &Layout, conf
 /// chosen or not: a link to a folder with an unchosen one would reach its main checkout. A link whose target leaves
 /// the project, a hidden entry, and the folder the layout itself lives in are left out.
 fn link_the_rest(project: &Path, folder: &Path, repos: &[PathBuf], links: &mut Vec<String>, warnings: &mut Vec<String>) -> Result<(), String> {
-    let inside = project.canonicalize().map_err(|error| format!("Cannot read {}: {error}", project.display()))?;
+    let inside = crate::workspace::canonicalize(project).map_err(|error| format!("Cannot read {}: {error}", project.display()))?;
     let holds_repo = |dir: &Path| repos.iter().any(|repo| repo.starts_with(dir) && repo != dir);
     let mut link_dir = |from: &Path, to: &Path, prefix: &str| -> Result<(), String> {
         for entry in std::fs::read_dir(from).map_err(|error| format!("Cannot read {}: {error}", from.display()))?.flatten() {
@@ -275,7 +275,7 @@ fn link_the_rest(project: &Path, folder: &Path, repos: &[PathBuf], links: &mut V
                 continue;
             }
             let label = format!("{prefix}{}", name.to_string_lossy());
-            if !path.canonicalize().is_ok_and(|real| real.starts_with(&inside)) {
+            if !crate::workspace::canonicalize(&path).is_ok_and(|real| real.starts_with(&inside)) {
                 warnings.push(format!("{label} leads outside the project folder and is not linked."));
                 continue;
             }
@@ -318,17 +318,17 @@ pub fn load_with_layers(root: &Path, project: &Path, folder: &Path, layers: &Lay
     if !managed_worktree_folder(root, project, folder) || folder.components().any(|part| matches!(part, std::path::Component::ParentDir)) || !folder.is_dir() {
         return Err(format!("{} is not a layout folder of {}.", folder.display(), project.display()));
     }
-    let inside = folder.canonicalize().map_err(|error| format!("Cannot read {}: {error}", folder.display()))?;
+    let inside = crate::workspace::canonicalize(folder).map_err(|error| format!("Cannot read {}: {error}", folder.display()))?;
     let mut repos = Vec::new();
     let mut roots: Vec<PathBuf> = project_repos(project, layers)?.into_iter().map(|choice| PathBuf::from(choice.path)).collect();
     for dir in layers.project["previousAttachedFolders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from) {
-        if !roots.contains(&dir) && dir.canonicalize().is_ok_and(|real| real == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
+        if !roots.contains(&dir) && crate::workspace::canonicalize(&dir).is_ok_and(|real| real == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
             roots.push(dir);
         }
     }
     for repo in roots {
         for listed in super::plan::list_worktrees(&repo)? {
-            let Ok(real) = listed.path.canonicalize() else { continue };
+            let Ok(real) = crate::workspace::canonicalize(&listed.path) else { continue };
             let Ok(rel) = real.strip_prefix(&inside) else { continue };
             if let Ok(worktree) = Worktree::of(&listed.path)
                 && worktree.made_by_ade()

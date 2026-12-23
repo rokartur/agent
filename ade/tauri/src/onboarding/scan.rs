@@ -718,7 +718,7 @@ pub fn directory_identity(path: &Path) -> String {
             return format!("inode:{}:{}", meta.dev(), meta.ino());
         }
     }
-    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = ade_core::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     format!("path:{}", comparable(&real))
 }
 
@@ -728,7 +728,7 @@ fn project_dir(dir: &Path, exclusions: &Exclusions) -> bool {
     if exclusions.excludes(dir) || !fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return false;
     }
-    let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let real = ade_core::workspace::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     !exclusions.excludes(&real)
 }
 
@@ -1125,7 +1125,7 @@ pub(super) mod tests {
             let nanos = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
             let dir = std::env::temp_dir().join(format!("ade-onboarding-{name}-{}-{nanos}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
-            Scratch(fs::canonicalize(&dir).unwrap())
+            Scratch(ade_core::workspace::canonicalize(&dir).unwrap())
         }
 
         pub fn write(&self, relative: &str, text: &str) -> PathBuf {

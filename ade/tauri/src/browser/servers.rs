@@ -22,7 +22,7 @@ fn development_server(command: &str) -> bool {
 }
 
 pub(super) fn list(folder: &Path) -> Vec<LocalServer> {
-    let Ok(folder) = folder.canonicalize() else { return vec![] };
+    let Ok(folder) = ade_core::workspace::canonicalize(folder) else { return vec![] };
     let listeners = ade_core::ports::listening(&folder);
     if listeners.is_empty() {
         return vec![];
