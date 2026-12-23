@@ -413,6 +413,18 @@ test("live records fold once: those a refetch already holds are skipped, and a t
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
 });
 
+test("a whole turn that comes at once has the usage limits read again", () => {
+  // The view reads them again when this number or `working` changes, and here nobody sees it work.
+  const turn: Event[] = [{ type: "turn_start" }, { type: "turn_end", stop_reason: "end_turn", tokens: null }];
+  const before = { thread: emptyThread, seq: -1, working: false };
+  const after = foldLive(
+    before,
+    turn.map((event, seq) => ({ seq, at: seq, event })),
+  );
+  expect(after.working).toBe(false);
+  expect(after.thread.limitsRevision).not.toBe(before.thread.limitsRevision);
+});
+
 test("the last usage report is the context window the composer's meter shows", () => {
   const thread = applyRecords(emptyThread, [
     { at: 0, event: { type: "usage", used: 1_000, size: 200_000, cost: 0.5 } },

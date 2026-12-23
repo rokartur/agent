@@ -497,6 +497,8 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     }
     case "turn_end": {
       thread.failed = event.stop_reason === "error";
+      // An answer may lift a limit without a word of it, and a whole turn may come at once, so that nobody saw it work.
+      thread.limitsRevision++;
       thread.prompted = false;
       const ix = openFooter(rows);
       const footer = rows[ix];
