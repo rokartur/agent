@@ -116,7 +116,41 @@ pub(super) fn release_notes() -> String {
     format!("agent {version}: {}/tag/v{version}\nAll releases: {}", crate::update::RELEASES, crate::update::RELEASES)
 }
 
+/// The own subagents `/agents` lists, in the terminal and in the window.
+pub(super) fn agents_report(agents: &[crate::agent::agents::CustomAgent]) -> String {
+    if agents.is_empty() {
+        return "No custom subagents found in ~/.agents/agents, .agents/agents, ~/.claude/agents or .claude/agents. Create one with `/agents new <name>`.".into();
+    }
+    let row = |a: &crate::agent::agents::CustomAgent| {
+        let status = if a.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+        let tools = a.tools.as_ref().map(|t| format!(" tools:[{}]", t.join(","))).unwrap_or_default();
+        let model = a.model.as_ref().map(|m| format!(" model:{m}")).unwrap_or_default();
+        format!("- {} ({}){model}{tools}{status}: {}", a.name, a.source, a.description)
+    };
+    agents.iter().map(row).collect::<Vec<_>>().join("\n")
+}
+
 impl App {
+    /// The lifecycle hooks and before_tool rules of this session, for the terminal's and the window's `/hooks`.
+    pub(super) fn hooks_report(&self) -> String {
+        let trusted = self.settings.trusts(&self.cwd);
+        let hooks = crate::agent::hooks::HookConfig::load(&self.home, &self.cwd, trusted, &self.settings.hooks).entries;
+        let mut lines: Vec<String> = hooks
+            .iter()
+            .map(|entry| {
+                let matcher = if entry.matcher.is_empty() { "*" } else { &entry.matcher };
+                let skipped = if entry.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
+                format!("- {} [{matcher}] ({}){skipped}: {}", entry.event, entry.source, entry.command)
+            })
+            .collect();
+        lines.extend(self.settings.before_tool.iter().map(|rule| format!("- before_tool [{}]: {}", rule.matches, rule.command)));
+        if lines.is_empty() { "No lifecycle hooks configured in settings.json or .claude/settings.json.".into() } else { lines.join("\n") }
+    }
+
+    pub(super) fn custom_agents(&self) -> Vec<crate::agent::agents::CustomAgent> {
+        crate::agent::agents::load(&self.home, &self.cwd, self.settings.trusts(&self.cwd), &self.settings.conflict_priority)
+    }
+
     /// Keep the terminal and window help in registry order. Completions also include aliases,
     /// bundled workflows and each individual skill, template and profile.
     pub(super) fn command_help(&self) -> String {
@@ -399,8 +433,7 @@ impl App {
                 self.system("tasks", "No background tasks yet. The agent starts them with Bash run_in_background, Agent, StartSession, CronCreate or ScheduleWakeup.");
             }
             "agents" => {
-                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
-                let defs = crate::agent::agents::load(&self.home, &self.cwd, trusted, &self.settings.conflict_priority);
+                let defs = self.custom_agents();
                 let mut parts = args.split_whitespace();
                 match (parts.next(), parts.next()) {
                     (Some("new"), Some(name)) => match crate::agent::agents::create_template(&self.home, name) {
@@ -416,20 +449,8 @@ impl App {
                         None => self.push(Item::Error(format!("No custom agent named `{name}`."))),
                     },
                     _ => {
-                        if defs.is_empty() {
-                            self.system("agents", "No custom subagents found in ~/.agents/agents, .agents/agents, ~/.claude/agents or .claude/agents. Create one with `/agents new <name>`.");
-                        } else {
-                            let lines: Vec<String> = defs
-                                .iter()
-                                .map(|a| {
-                                    let status = if a.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
-                                    let tools = a.tools.as_ref().map(|t| format!(" tools:[{}]", t.join(","))).unwrap_or_default();
-                                    let model = a.model.as_ref().map(|m| format!(" model:{m}")).unwrap_or_default();
-                                    format!("- {} ({}){model}{tools}{status}: {}", a.name, a.source, a.description)
-                                })
-                                .collect();
-                            self.system("agents", format!("{}\n\nUse `/agents new <name>` or `/agents edit <name>`.", lines.join("\n")));
-                        }
+                        let hint = if defs.is_empty() { "" } else { "\n\nUse `/agents new <name>` or `/agents edit <name>`." };
+                        self.system("agents", agents_report(&defs) + hint);
                     }
                 }
             }
@@ -509,24 +530,7 @@ impl App {
                 self.editor.set_vim_mode(editor::VimMode::Insert);
                 self.system("vim", if enable { "Vim mode on (Esc enters NORMAL, i/a/o returns to INSERT)." } else { "Vim mode off." });
             }
-            "hooks" => {
-                let trusted = crate::agent::prompt::is_trusted(&self.settings.trusted_projects, &self.cwd);
-                let cfg = crate::agent::hooks::HookConfig::load(&self.home, &self.cwd, trusted, &self.settings.hooks);
-                let mut lines = Vec::new();
-                for entry in &cfg.entries {
-                    let matcher = if entry.matcher.is_empty() { "*" } else { &entry.matcher };
-                    let skipped = if entry.skipped_untrusted { " [skipped: untrusted project]" } else { "" };
-                    lines.push(format!("- {} [{}] ({}){skipped}: {}", entry.event, matcher, entry.source, entry.command));
-                }
-                for bt in &self.settings.before_tool {
-                    lines.push(format!("- before_tool [{}]: {}", bt.matches, bt.command));
-                }
-                if lines.is_empty() {
-                    self.system("hooks", "No lifecycle hooks configured in settings.json or .claude/settings.json.");
-                } else {
-                    self.system("hooks", lines.join("\n"));
-                }
-            }
+            "hooks" => self.system("hooks", self.hooks_report()),
             "statusline" => {
                 let trimmed = args.trim();
                 if let Some(item) = trimmed.strip_prefix("toggle ").map(str::trim) {

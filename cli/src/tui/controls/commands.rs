@@ -18,6 +18,11 @@ impl App {
         self.check_window_mode(client)?;
         match name {
             "help" => Ok(Reply(json!({"text":self.command_help()}))),
+            "status" => Ok(Reply(json!({"text": lines_text(&self.status_rows())}))),
+            "hooks" => Ok(Reply(json!({"text": privacy::masked(&self.hooks_report())}))),
+            "vim" => self.run_mid_turn_command(client, text),
+            "sandbox" => self.window_sandbox(client, args),
+            "agents" => self.window_agents(client, args).map(Reply),
             "hotkeys" => Ok(Reply(json!({"text": lines_text(&hotkeys_lines(&self.keymap))}))),
             "session" => {
                 let info = lines_text(&self.status_rows());
@@ -157,7 +162,7 @@ impl App {
                 }
                 self.run_window_command(client, text, true)
             }
-            "code-review" | "eval-builder" | "goal" | "compact" => self.run_window_command(client, text, true),
+            "init" | "code-review" | "eval-builder" | "goal" | "compact" => self.run_window_command(client, text, true),
             "fast" | "memory" | "code-mode" | "ponytail" | "caveman" | "context-window" | "skill-usage" | "reload-skills" | "untrust" | "rtk" => self.run_window_command(client, text, false),
             // A saved workflow with a reserved name must not dispatch the terminal's /quit, /detach, etc.
             command if command == "exit" || BUILTIN_COMMANDS.iter().any(|(name, _, _)| *name == command) => Err("Use an attached terminal for this operation. The session was left unchanged.".into()),
@@ -450,6 +455,32 @@ impl App {
             return Ok(Reply(json!({"text":"Started a turn.", "started":true})));
         }
         self.window_command_result(before)
+    }
+
+    /// A settings command the terminal also runs during a turn.
+    fn run_mid_turn_command(&mut self, client: u64, text: &str) -> Result<Action, String> {
+        if self.pending_control.is_some() {
+            return Err("The session is busy. Try the command again in a moment.".into());
+        }
+        let before = self.entries.len();
+        self.submit_from_window(client, text.trim().to_owned(), Vec::new());
+        self.window_command_result(before)
+    }
+
+    /// The terminal's sandbox report, with a choice per mode. A window with a managed permission limit may read it only.
+    fn window_sandbox(&mut self, client: u64, args: &str) -> Result<Action, String> {
+        let limited = !self.can_trust_extensions(client);
+        if !args.is_empty() {
+            if limited {
+                return Err("Change the sandbox from an unmanaged terminal.".into());
+            }
+            return self.run_mid_turn_command(client, &format!("/sandbox {args}"));
+        }
+        let config = &self.settings.sandbox;
+        let text = privacy::masked(&crate::tools::sandbox::status_report(config, &self.cwd));
+        let modes = crate::tools::sandbox::MODES.into_iter().filter(|mode| *mode != config.mode.label()).map(|mode| choice(format!("Set to {mode}"), format!("/sandbox {mode}")));
+        let network = if config.network { choice("Block the network", "/sandbox network off") } else { choice("Allow the network", "/sandbox network on") };
+        Ok(Reply(panel(text, if limited { Vec::new() } else { modes.chain([network]).collect() })))
     }
 
     pub(super) fn window_command_result(&self, before: usize) -> Result<Action, String> {

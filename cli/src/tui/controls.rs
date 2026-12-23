@@ -149,6 +149,7 @@ impl App {
             "expand_tools": self.settings.expand_tools,
             "expand_thinking": self.settings.expand_thinking,
             "copy_on_select": self.settings.copy_on_select,
+            "vim": self.settings.editor_mode == "vim",
         });
         json!({"sessionUpdate":"available_commands_update","availableCommands":available,"_meta":{"agent":{"waitCommands":waiting,"transcript":transcript}}})
     }

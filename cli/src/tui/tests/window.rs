@@ -348,6 +348,10 @@ fn commands_return_actionable_panels_without_opening_a_terminal_or_exposing_secr
             "workflows",
             "memory",
             "account",
+            "status",
+            "hooks",
+            "sandbox",
+            "agents",
         ] {
             let result = run(app, &format!("/{name}"));
             assert!(result["result"]["text"].as_str().is_some_and(|text| !text.is_empty()), "/{name} returned {result}");
@@ -897,6 +901,137 @@ fn a_window_reads_the_place_and_the_release_and_moves_only_to_a_folder() {
             app.handle(event);
         }
         assert_eq!(app.cwd, crate::process::canonicalize(start.join("other")).unwrap());
+    });
+}
+
+#[test]
+fn a_window_starts_init_with_the_users_own_prompt_once_the_turn_ends() {
+    with_app("init", |app| {
+        load_models(app);
+        let (commands, sent) = mpsc::channel();
+        app.commands = commands;
+        let lines = watch(app, 1);
+        let run = |app: &mut App| {
+            send(app, json!({"control":{"id":8,"method":"command","text":"/init the API folder"}}));
+            receive(&lines).into_iter().find(|line| line["control"]["id"] == 8).unwrap()["control"].clone()
+        };
+        app.working = Some(Instant::now());
+        assert!(run(app)["error"].as_str().unwrap().contains("busy"));
+        app.working = None;
+        assert_eq!(run(app)["result"]["started"], true);
+        let prompt = |sent: &Receiver<Command>| sent.try_iter().find_map(|command| if let Command::Prompt(text, ..) = command { Some(text) } else { None }).unwrap();
+        let built_in = prompt(&sent);
+        assert!(built_in.contains("AGENTS.md") && built_in.contains("the API folder"), "{built_in}");
+        app.working = None;
+        std::fs::create_dir_all(app.home.join(".agents/prompts")).unwrap();
+        std::fs::write(app.home.join(".agents/prompts/init.md"), "Write AGENTS.md my way: $ARGUMENTS").unwrap();
+        app.load_skills_and_prompts();
+        assert_eq!(run(app)["result"]["started"], true);
+        assert_eq!(prompt(&sent), "Write AGENTS.md my way: the API folder");
+    });
+}
+
+#[test]
+fn a_window_reads_status_and_hooks_and_switches_vim_and_the_sandbox_during_a_turn() {
+    with_app("shell-settings", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        let run = |app: &mut App, command: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":command}));
+        app.working = Some(Instant::now());
+        app.editor.insert("typing");
+        let status = run(app, "/status")["result"]["text"].as_str().unwrap().to_string();
+        for row in ["Version", "Session ID", "Model", "Account", "Permissions", "MCP servers", "Context"] {
+            assert!(status.contains(row), "{row} is missing from {status}");
+        }
+        assert!(status.contains(env!("CARGO_PKG_VERSION")));
+
+        assert!(run(app, "/hooks")["result"]["text"].as_str().unwrap().contains("No lifecycle hooks"));
+        app.settings.hooks =
+            json!({"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"./check.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"curl -H token=example-private"}]}]});
+        app.settings.before_tool = vec![crate::settings::ToolHook { matches: "Edit".into(), command: "./lint.sh".into() }];
+        let hooks = run(app, "/hooks")["result"]["text"].as_str().unwrap().to_string();
+        assert!(hooks.contains("- PreToolUse [Bash] (settings): ./check.sh") && hooks.contains("- before_tool [Edit]: ./lint.sh"), "{hooks}");
+        assert!(!hooks.contains("example-private"), "{hooks}");
+
+        let saved = |app: &App| crate::settings::load(&app.home).unwrap();
+        for (mode, on) in [("vim", true), ("normal", false)] {
+            let _ = receive(&lines);
+            send(app, json!({"control":{"id":9,"method":"command","text":"/vim"}}));
+            let sent = receive(&lines);
+            assert!(sent.iter().any(|line| line["control"]["result"]["text"].as_str().is_some_and(|text| text.starts_with("Vim mode"))), "{sent:?}");
+            assert!(sent.iter().any(|line| line["update"]["_meta"]["agent"]["transcript"]["vim"] == on), "the window's composer follows: {sent:?}");
+            assert_eq!(saved(app).editor_mode, mode);
+        }
+
+        let report = run(app, "/sandbox");
+        assert!(report["result"]["text"].as_str().unwrap().starts_with("mode: off"));
+        let choices = report["result"]["choices"].as_array().unwrap().iter().map(|row| row["command"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(choices, ["/sandbox workspace-write", "/sandbox read-only", "/sandbox network on"]);
+        assert!(run(app, "/sandbox read-only")["result"]["text"].as_str().unwrap().starts_with("mode: read-only"));
+        assert!(run(app, "/sandbox network on")["result"]["text"].as_str().unwrap().contains("network: allowed"));
+        assert!(run(app, "/sandbox everything")["error"].as_str().unwrap().contains("Unknown sandbox mode"));
+        assert_eq!((saved(app).sandbox.mode, saved(app).sandbox.network), (crate::tools::sandbox::Mode::ReadOnly, true));
+        assert_eq!(app.editor.text(), "typing");
+
+        let (mut limited, limited_lines) = server::Watcher::fake(2);
+        limited.controls = true;
+        limited.limit = controls::Limit::parse("ask");
+        app.handle(Msg::Watching(limited, None));
+        let _ = receive(&limited_lines);
+        app.settings.permission_mode = Mode::Ask;
+        app.handle(server::from_window(2, true, &json!({"control":{"id":9,"method":"command","text":"/sandbox off"}})).unwrap());
+        let refused = receive(&limited_lines);
+        assert!(refused.iter().any(|line| line["control"]["error"].as_str().is_some_and(|error| error.contains("unmanaged terminal"))), "{refused:?}");
+        assert_eq!(saved(app).sandbox.mode, crate::tools::sandbox::Mode::ReadOnly);
+    });
+}
+
+#[test]
+fn a_window_lists_creates_and_edits_subagents_but_only_reads_an_untrusted_projects() {
+    with_app("agents", |app| {
+        let inbox = start_worker(app, vec![]);
+        let (mut viewer, lines) = server::Watcher::fake(1);
+        viewer.controls = true;
+        viewer.documents = true;
+        app.handle(Msg::Watching(viewer, None));
+        let run = |app: &mut App, command: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":command}));
+        let save = |app: &mut App, ticket: &Value, text: &str| reply(app, &inbox, &lines, json!({"method":"save_memory","id":11,"ticket":ticket,"text":text}));
+        assert!(run(app, "/agents")["result"]["text"].as_str().unwrap().starts_with("No custom subagents found"));
+        assert_eq!(run(app, "/agents new")["result"]["draft"], "/agents new ");
+        assert!(run(app, "/agents new ../..")["error"].is_string());
+
+        let created = run(app, "/agents new reviewer");
+        let file = app.home.join(".agents/agents/reviewer.md");
+        let document = &created["result"]["document"];
+        assert_eq!(document["title"], "Edit subagent", "{created}");
+        assert_eq!(document["content"], std::fs::read_to_string(&file).unwrap());
+        let edited = "---\nname: reviewer\ndescription: Reads diffs\ntools: Read\n---\nReview.\n";
+        assert_eq!(save(app, &document["ticket"], edited)["result"]["text"], "Saved the subagent.");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        assert!(save(app, &document["ticket"], "again")["error"].is_string(), "a ticket saves once");
+
+        // A definition under a name in use opens that one, and a file changed meanwhile is never overwritten.
+        let again = run(app, "/agents new Reviewer")["result"]["document"].clone();
+        assert_eq!(again["content"], edited);
+        std::fs::write(&file, "changed elsewhere").unwrap();
+        assert!(save(app, &again["ticket"], "mine")["error"].as_str().unwrap().contains("changed on disk"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed elsewhere");
+
+        let project = app.cwd.join(".claude/agents");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("tester.md"), "---\nname: tester\ndescription: Runs tests\n---\nTest.\n").unwrap();
+        let list = run(app, "/agents");
+        assert!(list["result"]["text"].as_str().unwrap().contains("tester (claude-project) [skipped: untrusted project]"), "{list}");
+        let labels = list["result"]["choices"].as_array().unwrap().iter().map(|row| row["label"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(labels, ["Edit reviewer · global", "Create a subagent", "Review project trust"]);
+        assert!(run(app, "/agents edit tester")["error"].as_str().unwrap().contains("not trusted"));
+        app.settings.trusted_projects.push(crate::agent::prompt::trust_root(&app.cwd).display().to_string());
+        assert!(run(app, "/agents edit tester")["result"]["document"]["ticket"].is_u64());
+        assert!(run(app, "/agents edit nobody")["error"].as_str().unwrap().contains("nobody"));
+        *app.plan.lock().unwrap() = Plan::Drafting;
+        assert!(run(app, "/agents edit tester")["result"].get("document").is_none(), "plan mode only reads");
+        assert!(run(app, "/agents new other")["error"].is_string());
+        assert!(!app.home.join(".agents/agents/other.md").exists());
     });
 }
 
