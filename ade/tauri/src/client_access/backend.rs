@@ -9,7 +9,7 @@
 //! which the commands check themselves. And a private session (`agent --no-session`) is not there at all: `private`
 //! says so before a call is made, and the lists leave it out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -77,11 +77,32 @@ const GUIDE_LIMIT: Duration = Duration::from_secs(600);
 pub struct App {
     app: AppHandle,
     name: std::sync::OnceLock<String>,
+    filed: Mutex<Answered>,
+}
+
+/// The answers of the last changes sent under a key. A device that lost an answer sends the change again: it is not
+/// made twice, and the device learns how to undo it.
+#[derive(Default)]
+struct Answered(std::collections::VecDeque<(String, Value)>);
+
+impl Answered {
+    const KEPT: usize = 256;
+
+    fn once(&mut self, key: Option<String>, change: impl FnOnce() -> Result<Value, Failure>) -> Result<Value, Failure> {
+        let Some(key) = key else { return change() };
+        if let Some((_, answer)) = self.0.iter().find(|(known, _)| *known == key) {
+            return Ok(answer.clone());
+        }
+        let answer = change()?;
+        self.0.truncate(Self::KEPT - 1);
+        self.0.push_front((key, answer.clone()));
+        Ok(answer)
+    }
 }
 
 impl App {
     pub fn new(app: &AppHandle) -> App {
-        App { app: app.clone(), name: std::sync::OnceLock::new() }
+        App { app: app.clone(), name: std::sync::OnceLock::new(), filed: Mutex::default() }
     }
 }
 
@@ -265,6 +286,22 @@ struct File {
     ids: Vec<String>,
     section: Option<Section>,
     archived: bool,
+    /// Each row's `version` as the device last saw it, for a change it made offline.
+    seen: Option<HashMap<String, String>>,
+    /// The device's own name for this change, the same each time it is sent.
+    key: Option<String>,
+}
+
+/// A place in Pinned or Active. A list grouped by project, and a drop into another section, stay the window's.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Move {
+    dragged: String,
+    target: String,
+    #[serde(default)]
+    after: bool,
+    /// The section the device shows the session in.
+    from: Section,
 }
 
 #[derive(Deserialize)]
@@ -459,6 +496,15 @@ fn asked_action(params: Value) -> Result<Action, Failure> {
     let asked: Action = read(params)?;
     if !matches!(asked.action, crate::ipc::SessionAction::Queue | crate::ipc::SessionAction::Steer) {
         return Err(Failure::Refused(AT_THE_COMPUTER.into()));
+    }
+    Ok(asked)
+}
+
+/// A new place for a session, in the two sections that keep one.
+fn asked_move(params: Value) -> Result<Move, Failure> {
+    let asked: Move = read(params)?;
+    if !matches!(asked.from, Section::Pinned | Section::Active) {
+        return Err(Failure::Params("Only Pinned and Active keep an order.".into()));
     }
     Ok(asked)
 }
@@ -673,12 +719,21 @@ impl Backend for App {
                 written(crate::thread::rename_session(self.store(), id, super::model::plain(&title, 200)))
             }
             "file_sessions" => {
-                let File { ids, section, archived } = read(params)?;
-                written(crate::sidebar::file_sessions(self.store(), ids, section, archived))
+                let File { ids, section, archived, seen, key } = read(params)?;
+                // Held through the change, so the same one sent again meanwhile waits for its answer.
+                let answer = self.filed.lock().unwrap().once(key, || {
+                    let filed = crate::sidebar::file_sessions(app, self.store(), self.sessions(), ids, section, archived, seen);
+                    serde_json::to_value(filed.map_err(Failure::Refused)?).map_err(|error| Failure::Refused(error.to_string()))
+                })?;
+                Ok(Reply::Json(answer))
             }
             "restore_sessions" => {
                 let Restore { filed } = read(params)?;
-                written(crate::sidebar::restore_sessions(self.store(), filed))
+                written(crate::sidebar::restore_sessions(app, self.store(), filed))
+            }
+            "drop_session" => {
+                let Move { dragged, target, after, from } = asked_move(params)?;
+                written(crate::sidebar::drop_session(app, self.store(), dragged, target, None, false, Some(after), Some(from)))
             }
             "set_unread" => {
                 let Unread { ids, unread } = read(params)?;
@@ -768,6 +823,25 @@ mod tests {
         store.save_session(SessionMeta { private: true, ..session("hidden-child", &project, "open", 20) }).unwrap();
         store.save_session(SessionMeta { command: words(&["agent", "serve", "--no-session"]), ..session("secret", &private_project, "", 10) }).unwrap();
         (store, project, private_project)
+    }
+
+    #[test]
+    fn a_change_sent_again_under_its_key_is_answered_and_not_made_again() {
+        let mut answered = Answered::default();
+        let mut made = 0;
+        let mut change = |key: Option<&str>| {
+            answered.once(key.map(str::to_string), || {
+                made += 1;
+                Ok(json!(made))
+            })
+        };
+        assert_eq!([change(Some("one")), change(Some("one")), change(Some("two")), change(None), change(None)], [1, 1, 2, 3, 4].map(|n| Ok(json!(n))));
+        assert!(answered.once(Some("three".into()), || Err(Failure::Refused("no".into()))).is_err());
+        assert_eq!(answered.once(Some("three".into()), || Ok(json!("yes"))), Ok(json!("yes")), "a refused change may be tried again");
+        for n in 0..Answered::KEPT {
+            answered.once(Some(format!("more {n}")), || Ok(json!(n))).unwrap();
+        }
+        assert_eq!(answered.0.len(), Answered::KEPT);
     }
 
     #[test]

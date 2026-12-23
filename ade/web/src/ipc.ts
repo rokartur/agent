@@ -28,7 +28,7 @@ import type {
   PreviousHistory_Serialize as PreviousHistory,
   SessionRecord_Serialize as SessionRecord,
   Tokens_Serialize as Tokens,
-  Filed,
+  Filed_Serialize as Filed,
   Group_Serialize,
   LaunchInfo_Serialize as LaunchInfo,
   Listing_Serialize as Listing,
@@ -475,9 +475,21 @@ export const activity = () => invoke<ActivityEntry[]>("activity");
 /** The unread count on the app's icon. */
 export const setBadge = (count: number) => invoke("set_badge", { count });
 
-/** Puts `dragged` just above `target`, filed into `section` when the drop names one. */
-export const dropSession = (dragged: string, target: string, section: Section | null, byProject: boolean) =>
-  invoke("drop_session", { dragged, target, section, byProject });
+/**
+ * Puts `dragged` just above `target`, filed into `section` when the drop names one. `from` is the section it was shown
+ * in: a session filed elsewhere meanwhile stays there.
+ */
+export const dropSession = (
+  dragged: string,
+  target: string,
+  section: Section | null,
+  byProject: boolean,
+  from: Section | null = null,
+) => invoke("drop_session", { dragged, target, section, byProject, from });
+
+/** Puts `dragged` just above `target`, or just below it with `after`, in the section both are in. */
+export const moveBeside = (dragged: string, target: string, after: boolean, from: Section) =>
+  invoke("drop_session", { dragged, target, after, from });
 
 export const sleepProject = (path: string) => invoke<number>("sleep_project", { path });
 

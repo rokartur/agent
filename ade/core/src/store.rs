@@ -428,6 +428,9 @@ pub struct SessionMeta {
     /// Drafts put aside with the stash, newest last.
     #[serde(default)]
     pub stash: Vec<String>,
+    /// When its last turn started or ended. `updated` moves with less, such as an agent that wakes for a visit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub worked: u64,
     /// Place in its sidebar section after a drag; sessions without one sort by `updated`.
     #[serde(default)]
     pub order: Option<i64>,

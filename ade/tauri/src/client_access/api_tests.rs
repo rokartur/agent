@@ -354,6 +354,7 @@ fn params_for(method: &Method, session: &str) -> Value {
         (_, Names::Id) => json!({"id": session}),
         (_, Names::Ids) => json!({"ids": ["open", session]}),
         (_, Names::Filed) => json!({"filed": [{"id": "open", "section": null, "archived": false}, {"id": session, "section": null, "archived": false}]}),
+        (_, Names::Moved) => json!({"dragged": "open", "target": session, "from": "active"}),
         (_, Names::Scope) => json!({"scope": {"session": session}}),
     }
 }
@@ -693,6 +694,11 @@ fn a_private_session_does_not_exist_for_a_client() {
         let (status, _) = lab.call(&token, "restore_sessions", params);
         assert_eq!(status, 400);
     }
+    for (dragged, target, expected) in [("secret", "open", 404), ("open", "nosuch", 404)] {
+        let (status, _) = lab.call(&token, "drop_session", json!({"dragged": dragged, "target": target, "from": "pinned"}));
+        assert_eq!(status, expected);
+    }
+    assert_eq!(lab.call(&token, "drop_session", json!({"dragged": "open", "from": "pinned"})).0, 400);
     // A pull request list is asked for a session or for a project, and only for one a client may see.
     for (scope, expected) in [
         (json!({"session": "secret"}), 404),

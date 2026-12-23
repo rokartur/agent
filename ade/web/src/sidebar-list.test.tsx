@@ -52,6 +52,7 @@ function thread(id: string, patch: Partial<ThreadRow> = {}, info: Partial<Sessio
     archived: false,
     coordinator: false,
     nested: false,
+    version: "",
   };
   return {
     ...row,

@@ -4,15 +4,15 @@ pub mod layout;
 /// T3 Code's sidebar views: device preferences and each session's sidebar state (`sidebar_views_*`).
 pub mod views;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use ade_core::activity::{Entry, Feed};
-use ade_core::sidebar::{self, Card, Filed, Group, View};
+use ade_core::sidebar::{self, Card, Filed, Group, Landing, View};
 use ade_core::store::{Section, Store};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 /// The sessions whose folder was gone at start: the callout names them until they are opened.
 pub struct Missing(pub HashSet<String>);
@@ -56,11 +56,30 @@ pub async fn activity(store: State<'_, Mutex<Store>>, sessions: State<'_, crate:
     tauri::async_runtime::spawn_blocking(move || feed.read()).await.map_err(|error| error.to_string())
 }
 
+/// Tells the app's windows and the paired devices to read the list again.
+fn listed(app: &AppHandle) {
+    let _ = app.emit("session-progress", "");
+}
+
 /// Files sessions into `section`, or each keeps its own on none, and in or out of the archive; returns how they were.
+/// `seen` holds each row's `version` as an offline device last read it: a session that changed since is left alone,
+/// and missing from the answer.
 #[tauri::command]
-pub fn file_sessions(store: State<Mutex<Store>>, ids: Vec<String>, section: Option<Section>, archived: bool) -> Result<Vec<Filed>, String> {
+pub fn file_sessions(
+    app: AppHandle,
+    store: State<Mutex<Store>>,
+    sessions: State<crate::ipc::Sessions>,
+    ids: Vec<String>,
+    section: Option<Section>,
+    archived: bool,
+    seen: Option<HashMap<String, String>>,
+) -> Result<Vec<Filed>, String> {
     let (root, before) = {
         let mut store = store.lock().unwrap();
+        let ids = match seen {
+            Some(seen) => sidebar::unchanged(&store, &sessions.statuses(store.running()), ids, &seen),
+            None => ids,
+        };
         let before = sidebar::file(&mut store, &ids, section, archived)?;
         (store.root.clone(), before)
     };
@@ -69,12 +88,15 @@ pub fn file_sessions(store: State<Mutex<Store>>, ids: Vec<String>, section: Opti
             crate::forge::stop_watches(&root, &filed.id);
         }
     }
+    listed(&app);
     Ok(before)
 }
 
 #[tauri::command]
-pub fn restore_sessions(store: State<Mutex<Store>>, filed: Vec<Filed>) -> Result<(), String> {
-    sidebar::restore(&mut store.lock().unwrap(), &filed)
+pub fn restore_sessions(app: AppHandle, store: State<Mutex<Store>>, filed: Vec<Filed>) -> Result<(), String> {
+    sidebar::restore(&mut store.lock().unwrap(), &filed)?;
+    listed(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -111,16 +133,28 @@ pub fn set_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessio
     Ok(())
 }
 
+/// Puts `dragged` just above `target`, or with `after` just below it. `from` is the section the row was shown in.
 #[tauri::command]
-pub fn drop_session(store: State<Mutex<Store>>, dragged: String, target: String, section: Option<Section>, by_project: bool) -> Result<(), String> {
+#[allow(clippy::too_many_arguments, reason = "each is one argument of the page's call")]
+pub fn drop_session(
+    app: AppHandle,
+    store: State<Mutex<Store>>,
+    dragged: String,
+    target: String,
+    section: Option<Section>,
+    by_project: bool,
+    after: Option<bool>,
+    from: Option<Section>,
+) -> Result<(), String> {
     let stopped = {
         let mut store = store.lock().unwrap();
-        sidebar::drop_on(&mut store, &dragged, &target, section, by_project)?;
+        sidebar::drop_on(&mut store, &dragged, &target, Landing { section, by_project, after: after == Some(true), from })?;
         store.session(&dragged).filter(|session| session.section == Section::Settled).map(|_| store.root.clone())
     };
     if let Some(root) = stopped {
         crate::forge::stop_watches(&root, &dragged);
     }
+    listed(&app);
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 //! The sidebar's list as data: which sessions show, in which groups and order, each with its status and state line.
 //! The window draws it; the gpui ADE keeps its own copy in `ade/src/ui/sidebar.rs` until the cutover (#517).
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -144,6 +145,8 @@ pub struct Row {
     pub nested: bool,
     /// The child rows listed under it, folded or not.
     pub children: u32,
+    /// What `version` said of the session: a device sends it back with a change it queued while offline.
+    pub version: String,
 }
 
 /// The rows of a group before they are folded, each with its status.
@@ -206,10 +209,12 @@ pub fn groups(store: &Store, live: &HashMap<String, Status>, view: &View) -> Vec
                 })
                 .cloned()
                 .collect();
-            // What needs the user floats up; the rest keeps the order a drag gave it.
+            // What needs the user floats up, newest first, as the window lists it; the rest keeps the order a drag gave
+            // it, and Pinned always does.
             group.sort_by_key(|(meta, status)| {
-                let attention = wanted.is_none() || matches!(status, Status::NeedsYou | Status::Failed | Status::Done);
-                (!attention, attention.then_some(*status), place(meta))
+                let attention = wanted.is_none() || (wanted != Some(Section::Pinned) && matches!(status, Status::NeedsYou | Status::Failed | Status::Done));
+                let within = if attention && wanted == Some(Section::Active) { -(meta.updated as i64) } else { place(meta) };
+                (!attention, wanted.is_none().then_some(*status), within)
             });
             if !group.is_empty() {
                 groups.push((title.into(), Kind::Section { section: wanted }, group));
@@ -265,6 +270,7 @@ fn unfolded(rows: Rows, view: &View, root: &Path) -> Vec<Row> {
             section: meta.section,
             archived: meta.archived,
             coordinator: meta.coordinator,
+            version: version(&meta, status),
             id: meta.id,
             cwd: meta.cwd,
         });
@@ -328,25 +334,149 @@ fn projects(rows: Rows, added: &[String], settings: &Settings, root: &Path) -> V
     groups
 }
 
-/// Puts the dragged session just above `target`; a drop in a section of the attention list files it there too. A
-/// drop into another project, when the list is grouped by project, does nothing.
-pub fn drop_on(store: &mut Store, dragged: &str, target: &str, section: Option<Section>, by_project: bool) -> Result<(), String> {
+/// How a dragged session lands beside its target.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Landing {
+    /// The section of the attention list the drop files it in; none leaves it in its own.
+    pub section: Option<Section>,
+    /// The list is grouped by project: a drop into another project does nothing.
+    pub by_project: bool,
+    /// Just below the target, not just above it.
+    pub after: bool,
+    /// The section the user saw the dragged session in: once it has left it, the drop is refused.
+    pub from: Option<Section>,
+}
+
+/// Puts the dragged session beside `target`. When the places there touch, the rows above move up to make room, so
+/// the drop lands exactly where it was made. A session filed or archived meanwhile, by another window or a paired
+/// device, stays where that change put it, as T3 Code refuses a late reorder.
+pub fn drop_on(store: &mut Store, dragged: &str, target: &str, landing: Landing) -> Result<(), String> {
     let (Some(mut moved), Some(target)) = (store.session(dragged), store.session(target)) else { return Ok(()) };
-    if moved.id == target.id || (by_project && moved.project() != target.project()) {
+    if moved.id == target.id || (landing.by_project && moved.project() != target.project()) {
         return Ok(());
     }
-    moved.order = Some(place(&target).saturating_sub(1));
-    moved.section = section.unwrap_or(moved.section);
+    if moved.archived || target.archived || landing.from.is_some_and(|from| from != moved.section) {
+        return Err("This session was moved meanwhile. The list shows where it is now.".into());
+    }
+    let mut rows: Vec<SessionMeta> = store.sessions().into_iter().filter(|row| !row.archived && row.id != moved.id).collect();
+    rows.sort_by_key(|row| (place(row), Reverse(row.updated)));
+    let at = rows.iter().position(|row| row.id == target.id).unwrap_or(0) + usize::from(landing.after);
+    let mut free = rows.get(at).map_or_else(|| place(&target).saturating_add(1), |below| place(below).saturating_sub(1));
+    moved.order = Some(free);
+    if let Some(section) = landing.section.filter(|section| *section != moved.section) {
+        refile(&mut moved, section, false);
+    }
+    let mut pushed = Vec::new();
+    for mut row in rows.drain(..at).rev() {
+        if place(&row) < free {
+            break;
+        }
+        free = free.saturating_sub(1);
+        row.order = Some(free);
+        pushed.push(row);
+    }
+    // The topmost first: a write that fails leaves the others in order.
+    for row in pushed.into_iter().rev() {
+        store.save_session(row)?;
+    }
     store.save_session(moved)
 }
 
-/// A filed session's section and archive flag, as it was before a change, so one undo puts it back.
+/// The keys of a session's `sidebar` state that say when and how it was filed.
+const FILING: [&str; 6] = ["settledAt", "settledRunning", "autoSettled", "snoozedUntil", "snoozedAt", "wokeAt"];
+
+fn filing_of(meta: &SessionMeta) -> serde_json::Map<String, serde_json::Value> {
+    let state = meta.extra.get("sidebar").and_then(|state| state.as_object());
+    FILING.iter().filter_map(|key| Some((key.to_string(), state?.get(*key)?.clone()))).collect()
+}
+
+fn set_filing(meta: &mut SessionMeta, filing: &serde_json::Map<String, serde_json::Value>) {
+    let mut state = meta.extra.get("sidebar").and_then(|state| state.as_object()).cloned().unwrap_or_default();
+    state.retain(|key, _| !FILING.contains(&key.as_str()));
+    state.extend(filing.iter().filter(|(key, _)| FILING.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())));
+    if !state.is_empty() || meta.extra.contains_key("sidebar") {
+        meta.extra.insert("sidebar".into(), state.into());
+    }
+}
+
+/// Moves `meta` to `section` with the times the window keeps for it: a settled session says since when, and that its
+/// turn still ran, so that turn does not reopen it.
+fn refile(meta: &mut SessionMeta, section: Section, running: bool) {
+    meta.section = section;
+    let mut filing = serde_json::Map::new();
+    match section {
+        Section::Settled => {
+            let now = jiff::Timestamp::from_millisecond(now_ms() as i64).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+            filing.insert("settledAt".into(), now.to_string().into());
+            if running {
+                filing.insert("settledRunning".into(), true.into());
+            }
+        }
+        // Its wake time comes with the snooze, through the window's own command.
+        Section::Snoozed => return,
+        Section::Pinned | Section::Active => {}
+    }
+    set_filing(meta, &filing);
+}
+
+/// Where and since when the session is filed, as text to compare: two answers differ once someone filed it between.
+pub fn filed_as(meta: &SessionMeta) -> String {
+    let mut filing = filing_of(meta);
+    // Opening a session that woke clears its mark: a visit, not a change.
+    filing.remove("wokeAt");
+    serde_json::json!([meta.section, meta.archived, filing]).to_string()
+}
+
+/// `filed_as`, the session's place, its last turn, and whether that turn runs or asks: what a change queued on an
+/// offline device was made against. A visit, a rename or a tag leaves it as it was, as in T3 Code.
+pub fn version(meta: &SessionMeta, status: Status) -> String {
+    let turn = match status {
+        Status::NeedsYou => "asks",
+        Status::Working => "runs",
+        _ => "",
+    };
+    serde_json::json!([filed_as(meta), meta.order, meta.worked, turn]).to_string()
+}
+
+/// Those of `ids` that are still as the device saw them; the others changed since, and that newer change stays.
+pub fn unchanged(store: &Store, live: &HashMap<String, Status>, ids: Vec<String>, seen: &HashMap<String, String>) -> Vec<String> {
+    let current = |id: &String| {
+        let meta = store.session(id)?;
+        let status = live.get(id).copied().unwrap_or_else(|| Status::of(&meta));
+        Some(version(&meta, status))
+    };
+    ids.into_iter().filter(|id| seen.get(id).is_some_and(|seen| current(id).as_ref() == Some(seen))).collect()
+}
+
+/// A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Filed {
     pub id: String,
     pub section: Section,
     pub archived: bool,
+    /// The filing times as they were.
+    #[serde(default)]
+    pub times: serde_json::Value,
+    /// `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always.
+    #[serde(default)]
+    pub after: String,
+}
+
+impl Filed {
+    fn of(meta: &SessionMeta) -> Filed {
+        Filed { id: meta.id.clone(), section: meta.section, archived: meta.archived, times: filing_of(meta).into(), after: String::new() }
+    }
+}
+
+/// Refuses an undo when one of its sessions was filed again after the change it undoes. `changes` holds each
+/// session and `filed_as` right after that change.
+pub fn require_undoable<'a>(store: &Store, changes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<(), String> {
+    let newer = |(id, after): (&str, &str)| !after.is_empty() && store.session(id).is_some_and(|meta| filed_as(&meta) != after);
+    if changes.into_iter().any(newer) {
+        return Err("The session changed since. Nothing was undone.".into());
+    }
+    Ok(())
 }
 
 /// Only side conversations follow their parent. A fork remains a thread in its own right.
@@ -397,24 +527,34 @@ pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archive
     let mut before = Vec::new();
     for id in ids {
         let Some(mut meta) = store.session(id) else { continue };
-        before.push(Filed { id: meta.id.clone(), section: meta.section, archived: meta.archived });
-        (meta.section, meta.archived) = (section.unwrap_or(meta.section), archived);
+        before.push(Filed::of(&meta));
+        if let Some(section) = section.filter(|section| *section != meta.section) {
+            refile(&mut meta, section, store.running().contains(id));
+        }
+        meta.archived = archived;
         store.save_session(meta)?;
     }
     for mut child in side_chats_of(store, ids) {
         if child.archived != archived {
-            before.push(Filed { id: child.id.clone(), section: child.section, archived: child.archived });
+            before.push(Filed::of(&child));
             child.archived = archived;
             store.save_session(child)?;
         }
+    }
+    for filed in &mut before {
+        filed.after = store.session(&filed.id).map(|meta| filed_as(&meta)).unwrap_or_default();
     }
     Ok(before)
 }
 
 pub fn restore(store: &mut Store, filed: &[Filed]) -> Result<(), String> {
+    require_undoable(store, filed.iter().map(|was| (was.id.as_str(), was.after.as_str())))?;
     require_idle_children(store, &filed.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
     for was in filed {
         let Some(mut meta) = store.session(&was.id) else { continue };
+        if let Some(times) = was.times.as_object() {
+            set_filing(&mut meta, times);
+        }
         (meta.section, meta.archived) = (was.section, was.archived);
         store.save_session(meta)?;
     }
@@ -748,13 +888,100 @@ mod tests {
         let view = View { by_project: true, ..View::default() };
         let order = |store: &Store| order(store, &HashMap::new(), &view);
         assert_eq!(order(&store), ["e", "d", "c", "b", "a"]);
-        drop_on(&mut store, "a", "c", None, true).unwrap();
+        drop_on(&mut store, "a", "c", Landing { by_project: true, ..Landing::default() }).unwrap();
         assert_eq!(order(&store), ["e", "d", "a", "c", "b"]);
-        drop_on(&mut store, "d", "c", None, true).unwrap();
+        drop_on(&mut store, "d", "c", Landing { by_project: true, ..Landing::default() }).unwrap();
         assert_eq!(order(&store), ["e", "d", "a", "c", "b"], "a drop into another project does nothing");
         store.change_settings(None, |settings| settings.hidden_projects.push("/q".into())).unwrap();
         assert_eq!(order(&store), ["e", "a", "c", "b"]);
         assert_eq!(order_of(&store, View { show_hidden: true, ..view.clone() }), ["e", "a", "c", "b", "d"]);
+    }
+
+    #[test]
+    fn drops_on_one_target_each_land_just_beside_it_and_a_late_one_is_refused() {
+        let pinned = |id, updated| SessionMeta { section: Section::Pinned, ..meta(id, "/p", updated) };
+        let mut store = store("drops", [pinned("a", 4), pinned("b", 3), pinned("c", 2), pinned("d", 1), meta("loose", "/p", 9)]);
+        let order = |store: &Store| order(store, &HashMap::new(), &View::default());
+        let on = |after| Landing { section: Some(Section::Pinned), from: Some(Section::Pinned), after, ..Landing::default() };
+        assert_eq!(order(&store), ["a", "b", "c", "d", "loose"]);
+        // Two devices drop above the same row: both land above it, the later one nearer.
+        drop_on(&mut store, "a", "d", on(false)).unwrap();
+        assert_eq!(order(&store), ["b", "c", "a", "d", "loose"]);
+        drop_on(&mut store, "b", "d", on(false)).unwrap();
+        assert_eq!(order(&store), ["c", "a", "b", "d", "loose"]);
+        drop_on(&mut store, "c", "d", on(false)).unwrap();
+        assert_eq!(order(&store), ["a", "b", "c", "d", "loose"]);
+        drop_on(&mut store, "a", "b", on(true)).unwrap();
+        assert_eq!(order(&store), ["b", "a", "c", "d", "loose"]);
+        drop_on(&mut store, "b", "d", on(true)).unwrap();
+        assert_eq!(order(&store), ["a", "c", "d", "b", "loose"]);
+        // Older builds could leave two rows on one place: the drop still lands between them and what is above.
+        for id in ["c", "d"] {
+            let row = SessionMeta { order: Some(-50), ..store.session(id).unwrap() };
+            store.save_session(row).unwrap();
+        }
+        drop_on(&mut store, "b", "d", on(false)).unwrap();
+        let shown = order(&store);
+        let at = |id: &str| shown.iter().position(|row| row == id).unwrap();
+        assert!(at("c") < at("b") && at("b") + 1 == at("d"), "{shown:?}");
+        // From Active into Pinned files it there.
+        drop_on(&mut store, "loose", "b", Landing { from: Some(Section::Active), ..on(false) }).unwrap();
+        assert_eq!(store.session("loose").unwrap().section, Section::Pinned);
+        // Unpinned, or archived, by another device meanwhile: that change stays.
+        file(&mut store, &["a".into()], Some(Section::Active), false).unwrap();
+        file(&mut store, &["c".into()], None, true).unwrap();
+        let before = [store.session("a").unwrap(), store.session("c").unwrap()];
+        for id in ["a", "c"] {
+            assert!(drop_on(&mut store, id, "d", on(false)).unwrap_err().contains("moved meanwhile"));
+        }
+        assert!(drop_on(&mut store, "d", "c", on(false)).is_err(), "nothing lands beside an archived row");
+        assert_eq!([store.session("a").unwrap(), store.session("c").unwrap()], before);
+        assert_eq!(order_of(&Store::open(&store.root).unwrap(), View::default()), order(&store), "after a restart too");
+    }
+
+    #[test]
+    fn a_finished_turn_does_not_reorder_pinned_and_leads_active_newest_first() {
+        let done = |id, updated| SessionMeta { unread: true, ..meta(id, "/p", updated) };
+        let pinned = |row| SessionMeta { section: Section::Pinned, ..row };
+        let store = store("attention", [pinned(meta("p1", "/p", 9)), pinned(done("p2", 8)), meta("a", "/p", 7), done("old", 1), SessionMeta { failed: true, ..meta("new", "/p", 2) }]);
+        assert_eq!(order(&store, &HashMap::new(), &View::default()), ["p1", "p2", "new", "old", "a"]);
+    }
+
+    #[test]
+    fn a_queued_change_loses_to_a_newer_one_and_a_late_undo_does_nothing() {
+        let mut store = store("versions", [meta("s", "/p", 1), meta("other", "/p", 2)]);
+        let ids = || vec!["s".to_string()];
+        let live = HashMap::new();
+        let seen = |store: &Store| HashMap::from([("s".to_string(), version(&store.session("s").unwrap(), Status::Idle))]);
+        let before = seen(&store);
+        assert_eq!(unchanged(&store, &live, ids(), &before), ["s"]);
+        // A rename, a visit and an agent that woke are no newer change.
+        store.save_session(SessionMeta { title: "Renamed".into(), seen: Some(4), updated: 50, unread: true, ..store.session("s").unwrap() }).unwrap();
+        assert_eq!(unchanged(&store, &live, ids(), &before), ["s"]);
+        // A turn, a question, a new place and another filing are.
+        for turn in [Status::Working, Status::NeedsYou] {
+            assert!(unchanged(&store, &HashMap::from([("s".to_string(), turn)]), ids(), &before).is_empty());
+        }
+        let same = store.session("s").unwrap();
+        store.save_session(SessionMeta { worked: 7, ..same.clone() }).unwrap();
+        assert!(unchanged(&store, &live, ids(), &before).is_empty());
+        store.save_session(same).unwrap();
+        drop_on(&mut store, "s", "other", Landing::default()).unwrap();
+        assert!(unchanged(&store, &live, ids(), &before).is_empty());
+        let placed = seen(&store);
+        let settled = file(&mut store, &ids(), Some(Section::Settled), false).unwrap();
+        assert!(unchanged(&store, &live, ids(), &placed).is_empty());
+        assert!(unchanged(&store, &live, vec!["gone".into()], &placed).is_empty());
+        let state = |store: &Store| store.session("s").unwrap().extra["sidebar"].clone();
+        assert!(state(&store)["settledAt"].as_str().unwrap().ends_with('Z'));
+
+        // Its undo puts it back; after someone pinned it, the same undo does not.
+        restore(&mut store, &settled).unwrap();
+        assert_eq!((store.session("s").unwrap().section, state(&store)), (Section::Active, serde_json::json!({})));
+        let settled = file(&mut store, &ids(), Some(Section::Settled), false).unwrap();
+        file(&mut store, &ids(), Some(Section::Pinned), false).unwrap();
+        assert!(restore(&mut store, &settled).unwrap_err().contains("Nothing was undone"));
+        assert_eq!((store.session("s").unwrap().section, state(&store)), (Section::Pinned, serde_json::json!({})));
     }
 
     fn order_of(store: &Store, view: View) -> Vec<String> {
