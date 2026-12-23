@@ -1525,7 +1525,7 @@ for (const inline of [true, false]) {
     await diff.getByRole("button", { name: /^\+\d+ lines$/ }).click();
     await expect(diff).toHaveCount(0);
     await expect(tools).toHaveAttribute("aria-expanded", "true");
-    await expect(chat(page).getByText(/pear 19/)).toHaveCount(1);
+    await expect(chat(page).getByText(/│pear 19/)).toHaveCount(1);
   });
 }
 
