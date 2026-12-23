@@ -194,6 +194,27 @@ jobs:
           # Mesa writes its libEGL warnings to stdout on Linux, so only the JSON line counts.
           "${display[@]}" "$exe" --bench-start | tee first-paint.json
           jq -rR 'fromjson? | .user_agent | capture("Chrome/(?<v>[0-9.]+)").v | "chromium \(.)"' first-paint.json | tee -a "$GITHUB_STEP_SUMMARY"
+      # No other test on Windows hears speech with a real model. Whisper has no whisper-server there, so it runs in the
+      # app's own engine as Moonshine does. The files are pinned: a changed one fails its checksum.
+      - name: Speech models of the packaged app
+        if: runner.os == 'Windows'
+        working-directory: ade
+        run: |
+          speech=$(mktemp -d)
+          cd "$speech"
+          curl -fsSL --retry 3 -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.2/samples/jfk.wav
+          curl -fsSL --retry 3 -o moonshine-tiny-Q8_0.gguf https://huggingface.co/handy-computer/moonshine-tiny-gguf/resolve/f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0/moonshine-tiny-Q8_0.gguf
+          curl -fsSL --retry 3 -o ggml-tiny-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin
+          sha256sum -c <<'EOF'
+          59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  jfk.wav
+          2fd348d7b38f97d309cc3ec6848f3f57f537b80244950f07d2637e463f95a3a1  moonshine-tiny-Q8_0.gguf
+          818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7  ggml-tiny-q5_1.bin
+          EOF
+          cd "$OLDPWD"
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          export ADE_TEST_SPEECH_MODELS="$(cygpath -w "$speech/moonshine-tiny-Q8_0.gguf");$(cygpath -w "$speech/ggml-tiny-q5_1.bin")"
+          export ADE_TEST_SPEECH_WAV=$(cygpath -w "$speech/jfk.wav")
+          cargo test -p ade-tauri --release --locked a_built_app_transcribes_speech_with_real_models -- --ignored
       # The end to end jobs below run this package and CLI. tar keeps the links and modes an artifact's zip drops.
       - name: Pack the app for the end to end tests
         working-directory: .
