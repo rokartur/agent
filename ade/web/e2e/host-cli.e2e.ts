@@ -287,3 +287,65 @@ served("EXT-04: without a provider the default agent replies, asks and is answer
     .toMatch(/You:\nAnd then\n\nAgent:\nThen this\.\n$/);
   await app.quit();
 });
+
+served("EXT-04: after a restart a thread no window opened still asks, answers and changes", async ({ shared }) => {
+  served.setTimeout(180_000);
+  const { home, cwd, env, model } = shared;
+  const asks = questionAgent(home, { size: SIZE });
+  script(join(home, "bin", "gemini"), `exec ${asks.map((part) => `"${part}"`).join(" ")}`);
+  seedIndex(home, [{ id: "other", title: "Other", cwd, updated: 1, command: [] }]);
+  const app = await shared.open();
+  const cli = cliOf(home, { PATH: env.PATH! });
+  expect((await cli(["project", "add", cwd])).code).toBe(0);
+  const start = async (message: string) => {
+    const ran = await cli(["thread", "start", cwd, message, "--wait", "--json"]);
+    return { code: ran.code, id: (JSON.parse(ran.out) as { threadId: string }).threadId };
+  };
+  model.replies.push({ text: "Planted." });
+  const idle = await start("Plant pears");
+  expect(idle.code).toBe(0);
+  const options = [
+    { label: "Red", description: "warm" },
+    { label: "Blue", description: "cold" },
+  ];
+  model.replies.push(
+    {
+      tool: {
+        id: "colour",
+        name: "AskUserQuestion",
+        input: { questions: [{ question: "Which colour?", header: "Colour", options }] },
+      },
+    },
+    { text: "Blue it is." },
+  );
+  const asking = await start("Pick a colour");
+  expect(asking.code).toBe(2);
+  await app.page.locator('[data-session="other"]').first().click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
+  await app.quit();
+
+  // Its session server goes on without the window, with the question open.
+  const again = await shared.open();
+  await expect(again.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
+  await expect
+    .poll(async () => (await cli(["thread", "list"])).out)
+    .toContain(`${asking.id}  needs input  Pick a colour`);
+  const answered = await cli(["thread", "send", asking.id, "Blue", "--wait"]);
+  expect([answered.code, answered.out], answered.err).toEqual([0, "Blue it is.\n"]);
+  expect((await cli(["thread", "show", asking.id])).out, "an answer is no message").not.toContain("You:\nBlue");
+
+  // The other one: its options are read, and its agent changes with the conversation it had.
+  const read = await cli(["thread", "configure", idle.id, "--json"]);
+  expect(read.code, read.err).toBe(0);
+  const { model: named, options: offered, unavailable } = JSON.parse(read.out) as Record<string, unknown>;
+  expect(String(named)).toContain("first");
+  expect([(offered as unknown[]).length > 0, unavailable]).toEqual([true, null]);
+  const changed = await cli(["thread", "configure", idle.id, "--provider", "gemini cli"]);
+  expect(changed.code, changed.err).toBe(0);
+  expect(changed.out.toLowerCase()).toContain("gemini");
+  const next = await cli(["thread", "send", idle.id, "size please", "--wait"]);
+  expect(next.code, next.err).toBe(2);
+  const history = (await cli(["thread", "show", idle.id])).out;
+  expect(history).toMatch(/You:\nPlant pears\n\nAgent:\nPlanted\.\n\nYou:\nsize please/);
+  await again.quit();
+});

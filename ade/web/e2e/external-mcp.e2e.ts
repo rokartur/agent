@@ -1500,6 +1500,84 @@ served("EXT-06: an app answers a question, sends a file and finds the thread aga
   await again.quit();
 });
 
+served("EXT-06: the default agent gets what an app sends again after a restart once", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { home, cwd, model } = shared;
+  seedIndex(home, [{ id: "other", title: "Other", cwd, updated: 1, command: [] }]);
+  const app = await shared.open();
+  const { on, token } = await operator(app.page, "E2E Again", "ask");
+  const start = { title: "Orchard", scratch: true, message: "Plant pears", clientRequestId: "launch-1" };
+  model.replies.push({ text: "Planted." });
+  const launched = await tool(on.port, token, "agent_thread_launch", start);
+  expect(launched.refused, JSON.stringify(launched.value)).toBe(false);
+  const { threadId, runId } = launched.value as { threadId: string; runId: string };
+  await settled(on.port, token, threadId, runId);
+  const water = { threadId, message: "Water them", clientRequestId: "send-1" };
+  model.replies.push({ text: "Watered." });
+  const sent = await tool(on.port, token, "agent_thread_send", water);
+  await settled(on.port, token, threadId, sent.value.runId);
+  const asked = model.requests.length;
+  await app.page.locator('[data-session="other"]').first().click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
+  await app.quit();
+
+  const again = await shared.open();
+  await expect.poll(async () => (await access(again.page)).running).toBe(true);
+  const { port } = await access(again.page);
+  // The window shows another thread, so nothing has attached to this one.
+  await expect(again.page.getByTestId("chat")).toHaveAttribute("data-thread", "other");
+  const repeated = await tool(port, token, "agent_thread_launch", start);
+  expect(repeated.value, JSON.stringify(repeated.value)).toMatchObject({ threadId, runId, status: "idle" });
+  const resent = await tool(port, token, "agent_thread_send", water);
+  expect(resent.value).toMatchObject({ threadId, runId: sent.value.runId });
+  const queued = await tool(port, token, "agent_thread_send", { ...water, mode: "queue" });
+  expect(queued.value).toMatchObject({ threadId, runId: sent.value.runId });
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  expect(model.requests.length, "the model heard nothing twice").toBe(asked);
+  expect(await messagesOf(port, token, threadId)).toEqual(["Plant pears", "Water them"]);
+  const listed = await tool(port, token, "agent_thread_list", { clientRequestId: "launch-1" });
+  expect(listed.value).toMatchObject({ total: 1, threads: [{ threadId }] });
+  // A new id is a new message.
+  model.replies.push({ text: "Picked." });
+  const next = await tool(port, token, "agent_thread_send", { ...water, message: "Pick", clientRequestId: "send-2" });
+  await settled(port, token, threadId, next.value.runId);
+  expect(await messagesOf(port, token, threadId)).toEqual(["Plant pears", "Water them", "Pick"]);
+  await again.quit();
+});
+
+served("EXT-06: what an app queued stays when client access is turned off", async ({ shared }) => {
+  served.setTimeout(120_000);
+  const { model } = shared;
+  const app = await shared.open();
+  const { on, token } = await operator(app.page, "E2E Leaves", "ask");
+  const release = model.pause({ text: "Slow." });
+  const launched = await tool(on.port, token, "agent_thread_launch", { title: "Slow", scratch: true, message: "Go" });
+  const threadId = launched.value.threadId as string;
+  const later = await tool(on.port, token, "agent_thread_send", { threadId, message: "Later", mode: "queue" });
+  expect(later.value.delivery).toBe("queued");
+  // A thread at work is filed under Working, which starts closed.
+  await app.page.getByRole("button", { name: /^Working \d/ }).click();
+  await app.page.locator(`[data-session="${threadId}"]`).first().click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", threadId);
+  const waiting = app.page.getByRole("region", { name: /waiting from outside$/ });
+  await expect(waiting).toContainText("Later");
+  await expect(waiting).not.toContainText("Paused");
+  await invoke(app.page, "client_access_enable", { enabled: false });
+  await expect(waiting).toContainText("Paused");
+  await expect.poll(() => model.requests.length).toBe(1);
+  release();
+  await expect(app.page.getByTestId("chat")).toContainText("Slow.");
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  expect(model.requests.length, "the turn's end sends nothing of the app's").toBe(1);
+  await expect(waiting).toContainText("Later");
+  // The person may still send it on, by hand.
+  model.replies.push({ text: "By hand." });
+  await waiting.getByRole("button", { name: /^Send the message/ }).click();
+  await expect(app.page.getByTestId("chat")).toContainText("By hand.");
+  await expect(waiting).toHaveCount(0);
+  await app.quit();
+});
+
 type Paired = { token: string; thread: string; title: string; id: string };
 
 test("BAR-65: agent default, device edit and reload keep distinct layouts", async ({ launch }) => {
