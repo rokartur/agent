@@ -750,6 +750,44 @@ fn session_actions_create_independent_threads_and_confirmations_belong_to_one_co
 }
 
 #[test]
+fn a_terminals_clone_asks_again_and_hears_from_the_jobs_the_original_started() {
+    let home = temporary_repository("clone");
+    let api = fake_api(vec![
+        reply(&[tool_use("toolu_job", "Bash", json!({"command":"while [ ! -e ready ]; do sleep 0.1; done; echo pears-sorted","run_in_background":true}))], "tool_use"),
+        reply(&[tool_use("toolu_touch", "Bash", json!({"command":"touch one"}))], "tool_use"),
+        reply(&[tool_use("toolu_again", "Bash", json!({"command":"touch one"}))], "tool_use"),
+        reply(&[text("The job runs.")], "end_turn"),
+        reply(&[tool_use("toolu_cloned", "Bash", json!({"command":"touch one"}))], "tool_use"),
+        reply(&[text("The job ended.")], "end_turn"),
+    ]);
+    let server = start(&home, &api, &["--ask", "--model", "claude-sonnet-9"]);
+    let (mut owner, opening) = Window::managed(&server.socket, None);
+    let original = opening[1]["session"].as_str().unwrap().to_owned();
+    let mut terminal = Window::terminal(&server.socket);
+    let answer = |window: &mut Window, option: &str| {
+        let line = window.until(|line| line["request"].is_object()).pop().unwrap();
+        window.send(&json!({"answer":{"id":line["request"]["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}}}));
+        line.to_string()
+    };
+    owner.send(&json!({"id":2,"prompt":[text("Sort the pears.")]}));
+    answer(&mut owner, "allow_once");
+    assert!(answer(&mut owner, "allow_always").contains("touch one"));
+    let turn = owner.until(|line| line["turn"] == "end" || line["request"].is_object());
+    assert_eq!(turn.last().unwrap()["turn"], "end", "the session remembers the answer: {turn:?}");
+
+    terminal.type_command("/clone");
+    let cloned = owner.until(|line| line["session"].is_string()).pop().unwrap()["session"].as_str().unwrap().to_owned();
+    assert_ne!(cloned, original);
+    let read = |id: &str| std::fs::read_to_string(home.dir.join(format!(".agents/sessions/{id}.jsonl"))).unwrap();
+    let before = read(&original);
+    std::fs::write(home.project().join("ready"), "").unwrap();
+    assert!(answer(&mut owner, "allow_once").contains("touch one"), "the copy asks again");
+    owner.until(|line| line["turn"] == "end");
+    assert!(read(&cloned).contains("pears-sorted"));
+    assert_eq!(read(&original), before);
+}
+
+#[test]
 fn a_window_asks_for_the_next_prompt_after_its_turn_and_nobody_else_sees_it() {
     for on in [true, false] {
         let home = temporary_repository("suggest");
