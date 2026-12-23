@@ -7,7 +7,7 @@ use ade_core::store::{NotificationMode, Notifications, Store};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Window};
 
-use crate::notice;
+use crate::notice::{self, About};
 
 /// Turns off AppKit's window restoration: ADE restores its own layout, and after a crash or a kill AppKit holds the
 /// next launch on a modal "reopen windows?" alert, before any window, which no test and no user expects.
@@ -105,7 +105,7 @@ pub(crate) fn push_notification(app: &AppHandle, id: &str, text: &str) {
         }
         ade_core::sidebar::title(&meta)
     };
-    if let Err(error) = notice::show(app, &Opened::Session { session: id.into() }, &title, text) {
+    if let Err(error) = notice::show(app, &Opened::Session { session: id.into() }, About::Message, &title, text) {
         eprintln!("Could not post a model notification: {error}");
     }
 }
@@ -137,7 +137,7 @@ pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, 
             "Finished"
         };
         let title = ade_core::sidebar::title(&meta);
-        if let Err(error) = notice::show(&app, &Opened::Session { session }, &title, body) {
+        if let Err(error) = notice::show(&app, &Opened::Session { session }, About::State, &title, body) {
             eprintln!("Could not post a session notification: {error}");
         }
     }
@@ -164,7 +164,7 @@ pub(crate) fn in_front(app: &AppHandle) -> bool {
 
 /// Posts a system notification of a bot. A click opens `session`.
 pub fn notify_bot(app: &AppHandle, session: &str, title: &str, body: &str) -> Result<(), String> {
-    notice::show(app, &Opened::Thread { id: session.into() }, title, body)
+    notice::show(app, &Opened::Thread { id: session.into() }, About::Message, title, body)
 }
 
 /// The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one

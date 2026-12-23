@@ -34,9 +34,18 @@ pub fn start(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     imp::start(app)
 }
 
+/// What a notice says of its session.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum About {
+    /// How it stands: finished, failed or waiting for the user.
+    State,
+    /// What its agent wrote to the user.
+    Message,
+}
+
 /// Posts a notice whose click opens `target`.
-pub fn show(app: &AppHandle, target: &Opened, title: &str, body: &str) -> Result<(), String> {
-    imp::show(app, key(target).ok_or("Only a session has notifications.")?, title, body)
+pub fn show(app: &AppHandle, target: &Opened, about: About, title: &str, body: &str) -> Result<(), String> {
+    imp::show(app, key(target).ok_or("Only a session has notifications.")?, about, title, body)
 }
 
 #[cfg(windows)]
@@ -58,7 +67,7 @@ mod imp {
         Ok(())
     }
 
-    pub fn show(app: &AppHandle, key: String, title: &str, body: &str) -> Result<(), String> {
+    pub fn show(app: &AppHandle, key: String, _: super::About, title: &str, body: &str) -> Result<(), String> {
         app.notification().builder().title(title).body(body).extra("open", key).show().map_err(|error| error.to_string())
     }
 }
@@ -66,7 +75,8 @@ mod imp {
 /// Toasts of our own: the plugin's leave the screen after a few seconds, and Windows drops a click on one that did. One
 /// posted while the user is away stays until it is answered or the user comes back to a window of Agent, as in T3 Code's
 /// `ThreadNotificationCoordinator` at 3f4e5a2. T3 Code posts none while its window is in front; ours, which people who turned
-/// the in-app notices off rely on, then leaves on its own. A session has one at a time, and reading it takes that away.
+/// the in-app notices off rely on, then leaves on its own. A session has one of each `About` at a time: its turn
+/// that ends right after a message must not take the message away. Reading the session takes both away.
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
@@ -82,7 +92,9 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{EVENT_SYSTEM_FOREGROUND, SPI_GETMESSAGEDURATION, SystemParametersInfoW, WINEVENT_OUTOFCONTEXT};
     use windows::core::HSTRING;
 
-    static SHOWN: Mutex<BTreeMap<String, (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
+    use super::About;
+
+    static SHOWN: Mutex<BTreeMap<(String, About), (ToastNotifier, ToastNotification)>> = Mutex::new(BTreeMap::new());
 
     pub fn start(_app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         unsafe extern "system" fn came_back(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
@@ -98,7 +110,7 @@ mod imp {
         Ok(())
     }
 
-    pub fn show(app: &AppHandle, key: String, title: &str, body: &str) -> Result<(), String> {
+    pub fn show(app: &AppHandle, key: String, about: About, title: &str, body: &str) -> Result<(), String> {
         let config = app.config();
         let id = &config.identifier;
         // Windows shows no toast of a program without a shortcut in the Start menu until this names it.
@@ -113,7 +125,7 @@ mod imp {
         if !away {
             leave(app, toast.clone());
         }
-        let old = SHOWN.lock().unwrap().insert(key, toast);
+        let old = SHOWN.lock().unwrap().insert((key, about), toast);
         hide(old);
         // The user came back before `clear` could know this toast.
         if away && crate::os::in_front(app) {
@@ -165,8 +177,9 @@ mod imp {
 
     /// A window shows session `id`.
     pub fn close(id: &str) {
-        let toasts = ["session", "thread"].map(|kind| SHOWN.lock().unwrap().remove(&format!("{kind}:{id}")));
-        hide(toasts.into_iter().flatten());
+        let keys = ["session", "thread"].map(|kind| format!("{kind}:{id}"));
+        let toasts: Vec<_> = SHOWN.lock().unwrap().extract_if(.., |(key, _), _| keys.contains(key)).collect();
+        hide(toasts.into_iter().map(|(_, toast)| toast));
     }
 
     /// The user came back to Agent, or it quits: a click counts only while it runs.
