@@ -176,6 +176,9 @@ fn execute(run: &Arc<Run>, line: &str, redact: fn(&str) -> String, limit: Durati
             Ok(Some(status)) => {
                 // The output a process wrote just before it ended may still be on its way.
                 std::thread::sleep(TICK);
+                // An installer adds its folder to the saved PATH, which this app read when it started.
+                #[cfg(windows)]
+                ade_core::windows::refresh_path();
                 return match status.code() {
                     Some(0) => finish(run, InstallPhase::Succeeded, Some(0), String::new()),
                     code => {

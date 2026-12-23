@@ -1,14 +1,17 @@
 //! The Win32 calls behind ADE's Windows branches.
 
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::path::PathBuf;
 use std::process::Child;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
+use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
     TerminateJobObject,
@@ -24,6 +27,39 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// FILETIME counts 100 ns ticks from 1601; the Unix epoch is this many seconds later.
 const EPOCH_GAP: u64 = 11_644_473_600;
+
+/// Adds to the app's `PATH` the folders the user's and the computer's saved one gained since the app started, as a new
+/// terminal would see them. What the app already has stays first.
+pub fn refresh_path() {
+    let saved = [saved_path(windows_registry::CURRENT_USER, "Environment"), saved_path(windows_registry::LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")];
+    let path = saved.into_iter().flatten().fold(crate::agents::path(), |path, saved| joined(&path, &saved));
+    // SAFETY: Windows takes a lock of its own around every read and write of the environment.
+    unsafe { std::env::set_var("PATH", path) };
+}
+
+/// The `Path` under `key`, with its `%VARS%` filled in.
+fn saved_path(root: &windows_registry::Key, key: &str) -> Option<OsString> {
+    let text = root.open(key).ok()?.get_string("Path").ok()?;
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // SAFETY: a null buffer of length 0 asks for the length, the terminator included.
+    let length = unsafe { ExpandEnvironmentStringsW(text.as_ptr(), std::ptr::null_mut(), 0) };
+    let mut expanded = vec![0u16; length as usize];
+    // SAFETY: the buffer has `length` units, and `text` ends with a zero.
+    let written = unsafe { ExpandEnvironmentStringsW(text.as_ptr(), expanded.as_mut_ptr(), length) } as usize;
+    expanded.get(..written.checked_sub(1)?).map(std::os::windows::ffi::OsStringExt::from_wide)
+}
+
+/// `path` with the folders of `more` it lacks at its end. Windows compares names without case.
+fn joined(path: &OsStr, more: &OsStr) -> OsString {
+    let same = |folder: &PathBuf| folder.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    let mut folders: Vec<PathBuf> = std::env::split_paths(path).collect();
+    for folder in std::env::split_paths(more) {
+        if !folder.as_os_str().is_empty() && !folders.iter().any(|known| same(known) == same(&folder)) {
+            folders.push(folder);
+        }
+    }
+    std::env::join_paths(folders).unwrap_or_else(|_| path.into())
+}
 
 /// A job object: the processes assigned to it and every process they start, which a kill of one pid would miss.
 pub struct Job(OwnedHandle);
@@ -233,6 +269,21 @@ mod tests {
 
     fn size(path: &Path) -> u64 {
         std::fs::metadata(path).map_or(0, |meta| meta.len())
+    }
+
+    #[test]
+    fn a_folder_an_installer_saved_joins_the_path_once() {
+        let key = format!(r"Software\ade-test-path-{}", std::process::id());
+        let saved = windows_registry::CURRENT_USER.create(&key).unwrap();
+        saved.set_expand_string("Path", r"C:\tools\;%SystemRoot%\ade-test;;C:\new").unwrap();
+        let read = saved_path(windows_registry::CURRENT_USER, &key);
+        windows_registry::CURRENT_USER.remove_tree(&key).unwrap();
+        let root = std::env::var("SystemRoot").unwrap();
+        assert_eq!(read.as_deref(), Some(OsStr::new(&format!(r"C:\tools\;{root}\ade-test;;C:\new"))));
+        let path = joined(OsStr::new(r"C:\first;c:\Tools"), &read.unwrap());
+        assert_eq!(path, OsStr::new(&format!(r"C:\first;c:\Tools;{root}\ade-test;C:\new")));
+        assert_eq!(joined(&path, OsStr::new(r"C:\new\")), path);
+        assert_eq!(saved_path(windows_registry::CURRENT_USER, &key), None);
     }
 
     #[test]
