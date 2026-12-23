@@ -132,6 +132,7 @@ async function xWindow(...search: string[]) {
     expect(id).not.toBe("");
   }).toPass({ timeout: 15000 });
   return {
+    name: () => execFileSync("xdotool", ["getwindowname", id], { encoding: "utf8" }).trim(),
     async focus() {
       execFileSync("xdotool", ["windowactivate", "--sync", id]);
       await expect.poll(() => execFileSync("xdotool", ["getactivewindow"], { encoding: "utf8" }).trim()).toBe(id);
@@ -174,6 +175,7 @@ test("EVT-08 a real terminal shows the system notification only while it is in t
   const terminal = await xWindow("--class", "agent-terminal");
   server.terminal.prompt("Keep the original conversation.");
   await expect.poll(() => server.observer.lines.some((line) => line.turn === "end"), { timeout: 15000 }).toBe(true);
+  await expect.poll(terminal.name).toBe(server.terminal.title());
   // A terminal reports a change of its focus, not the focus it starts with.
   await elsewhere.focus();
   await terminal.focus();
