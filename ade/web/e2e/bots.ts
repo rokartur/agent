@@ -2,9 +2,10 @@
 // host is a recorded gh that keeps its calls.
 import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { expect, invoke, newHome, seedIndex } from "./app";
+import { standIn } from "./stand-in";
 
 export const NOW = Date.now();
 export const HOUR = 3_600_000;
@@ -34,9 +35,7 @@ export function botsHome(file: Record<string, unknown> = {}, sessions: Record<st
   const home = newHome();
   const bin = join(home, "bin");
   mkdirSync(bin, { recursive: true });
-  const agent = join(bin, "agent");
-  writeFileSync(agent, `#!/bin/sh\nexec "${process.execPath}" "${resolve("e2e/fixtures/bot-agent.cjs")}" "$@"\n`);
-  chmodSync(agent, 0o755);
+  standIn(bin, "agent", [process.execPath, resolve("e2e/fixtures/bot-agent.cjs")]);
   const root = join(home, ".agents", "app");
   mkdirSync(join(root, "bots"), { recursive: true });
   writeFileSync(join(root, "bots", "bots.json"), JSON.stringify(file));
