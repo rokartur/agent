@@ -192,13 +192,14 @@ async function service(known: Record<string, string>) {
   return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, close: () => server.close() };
 }
 
-/** Stand-ins for the Keychain and 1Password, which hold the keys of three accounts. */
+/** Stand-ins for the Keychain, the system keyring of Linux and 1Password, which hold the keys of three accounts. */
 function keyTools() {
   const tools = join(newHome(), "tools");
   mkdirSync(tools);
   const tool = (name: string, body: string) =>
     writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   tool("security", `case "$3" in red|vertex) echo "raw-$3";; *) exit 44;; esac`);
+  tool("secret-tool", `case "$3" in red|vertex) echo "raw-$3";; *) exit 1;; esac`);
   tool("op", `for last; do :; done; [ "$last" = op://orchard/blue/key ] || exit 1; printf raw-blue`);
   return tools;
 }
