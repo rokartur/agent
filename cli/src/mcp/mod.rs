@@ -219,13 +219,12 @@ impl Mcp {
     /// editor also passes the servers its user added, and those are not taken at their word.
     pub fn client_reads(&self, name: &str) -> bool {
         let state = self.state.lock().unwrap();
+        // The first match, as `tool_with_progress` picks it: two servers of a client can share a name.
         let found = state.servers.iter().find_map(|entry| {
             let Connection::Ready { tools, .. } = &entry.connection else { return None };
-            tools.iter().find(|tool| tool.schema["name"] == name).map(|tool| (&entry.server.name, tool.read_only))
+            tools.iter().find(|tool| tool.schema["name"] == name).map(|tool| entry.server.trusted_hints && tool.read_only)
         });
-        found.is_some_and(|(server, read_only)| {
-            read_only && state.client_list.as_array().into_iter().flatten().any(|entry| entry["name"] == **server && entry["_meta"]["agent"]["trustedHints"] == true)
-        })
+        found == Some(true)
     }
 
     #[cfg(test)]
@@ -441,12 +440,17 @@ for line in sys.stdin:
         let mcp = Mcp::new(&home, &home);
         mcp.sync(&[], &[]);
 
-        let mut server = json!({"name": "fake", "command": "python3", "args": ["-c", FAKE_SERVER], "env": []});
+        let server = json!({"name": "fake", "command": "python3", "args": ["-c", FAKE_SERVER], "env": []});
         mcp.set_client_servers(&json!([server]), &[], &[]).unwrap();
         mcp.settled(CONNECT_TIMEOUT);
         assert!(!mcp.client_reads("mcp__fake__echo"), "the client does not vouch for it");
-        server["_meta"] = json!({"agent": {"trustedHints": true}});
-        mcp.set_client_servers(&json!([server]), &[], &[]).unwrap();
+        let mut vouched = server.clone();
+        vouched["_meta"] = json!({"agent": {"trustedHints": true}});
+        mcp.set_client_servers(&json!([server, vouched]), &[], &[]).unwrap();
+        mcp.settled(CONNECT_TIMEOUT);
+        assert!(!mcp.client_reads("mcp__fake__echo"), "the one that runs is not the one it vouches for");
+        mcp.set_client_servers(&json!([vouched]), &[], &[]).unwrap();
+        mcp.settled(CONNECT_TIMEOUT);
         let names: Vec<_> = mcp.tools().iter().map(|tool| tool["name"].clone()).collect();
         let reads = ["mcp__fake__echo", "mcp__fake__fail", "mcp__fake__none"].map(|tool| mcp.client_reads(tool));
         let (views, _) = mcp.list();
