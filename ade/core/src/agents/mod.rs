@@ -279,10 +279,15 @@ pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
     if given.components().count() > 1 {
         return if runnable(given) { Some(given.to_path_buf()) } else { None };
     }
-    // Windows runs `codex.cmd` for `codex`, as npm installs it.
-    let names: Vec<String> =
-        if cfg!(windows) && given.extension().is_none() { ["", ".exe", ".cmd", ".bat"].iter().map(|extension| format!("{program}{extension}")).collect() } else { vec![program.to_string()] };
-    std::env::split_paths(path).flat_map(|dir| names.iter().map(move |name| dir.join(name))).find(|candidate| runnable(candidate))
+    // Windows runs `codex.cmd` for `codex`: the `codex` npm puts beside it is a script for a Unix shell.
+    if cfg!(windows) && given.extension().is_none() {
+        let names = [".exe", ".cmd", ".bat"].map(|extension| format!("{program}{extension}"));
+        let found = std::env::split_paths(path).flat_map(|dir| names.each_ref().map(|name| dir.join(name))).find(|candidate| runnable(candidate));
+        if found.is_some() {
+            return found;
+        }
+    }
+    std::env::split_paths(path).map(|dir| dir.join(program)).find(|candidate| runnable(candidate))
 }
 
 fn runnable(path: &Path) -> bool {
@@ -758,11 +763,25 @@ cat > /dev/null
         let _ = std::fs::remove_dir_all(&bin);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn an_agent_npm_installed_on_windows_starts() {
+        use std::io::BufRead as _;
+        let bin = std::env::temp_dir().join(format!("ade npm {}", std::process::id()));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("fixture-agent"), "#!/bin/sh\n").unwrap();
+        std::fs::write(bin.join("fixture-agent.cmd"), "@echo started %1\r\n").unwrap();
+        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&path()))).unwrap().into_string().unwrap();
+        let (_rpc, stdout) = rpc::Rpc::spawn(&["fixture-agent".into(), "app-server".into()], ".", &[("PATH".into(), path)]).unwrap();
+        assert_eq!(std::io::BufReader::new(stdout).lines().next().unwrap().unwrap(), "started app-server");
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+
     #[test]
     fn an_agent_started_from_its_settings_gets_their_command_arguments_and_variables() {
         let out = std::env::temp_dir().join(format!("ade-m12-launch-{}", std::process::id()));
         let _ = std::fs::remove_file(&out);
-        let record = format!(r#"printf '%s\n' "$@" "$ADE_AGENT_ONLY" "$ADE_EVERY_AGENT" > {}.tmp; mv {0}.tmp {0}"#, out.display());
+        let record = format!(r#"printf '%s\n' "$@" "$ADE_AGENT_ONLY" "$ADE_EVERY_AGENT" > '{}.tmp'; mv '{0}.tmp' '{0}'"#, out.display());
         let mut settings = Settings::default();
         settings.env.insert("ADE_EVERY_AGENT".into(), "from-settings".into());
         let own = crate::store::AgentSettings {

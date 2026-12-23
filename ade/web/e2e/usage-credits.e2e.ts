@@ -1,6 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
+
+// Windows starts its own curl before one on PATH. Only a program in the app's folder comes before that.
+const WINDOWS_CURL = join(dirname(process.env.ADE_APP ?? ""), "curl.exe");
+test.afterEach(() => rmSync(WINDOWS_CURL, { force: true }));
 
 // Only the two local executables are on PATH. Neither fixture reads a provider profile.
 async function open(launch: Launch, enabled = true) {
@@ -52,10 +57,19 @@ if(process.argv[2]==="codex"){
 }
 `;
   writeFileSync(join(home, "fixture.cjs"), script);
+  // npm puts the script for a Unix shell on Windows too, beside the one Windows runs.
   for (const tool of ["curl", "codex"])
     writeFileSync(join(bin, tool), `#!/bin/sh\nexec "${process.execPath}" "${home}/fixture.cjs" "${tool}" "$@"\n`, {
       mode: 0o755,
     });
+  if (process.platform === "win32") {
+    writeFileSync(join(bin, "codex.cmd"), `@"${process.execPath}" "${home}\\fixture.cjs" codex %*\r\n`);
+    const curl = `fn main() {
+    let ran = std::process::Command::new(r"${process.execPath}").arg(r"${home}\\fixture.cjs").arg("curl").status().unwrap();
+    std::process::exit(ran.code().unwrap());
+}`;
+    execFileSync("rustc", ["--crate-name", "curl", "-C", "debuginfo=0", "-o", WINDOWS_CURL, "-"], { input: curl });
+  }
   const app = await launch(
     home,
     {
@@ -63,6 +77,8 @@ if(process.argv[2]==="codex"){
       SHELL: "/bin/sh",
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      // Keeps a real curl on this computer, should one run after all.
+      HTTPS_PROXY: "http://127.0.0.1:9",
     },
     { inheritEnv: false },
   );
