@@ -215,6 +215,16 @@ jobs:
           export ADE_TEST_SPEECH_MODELS="$(cygpath -w "$speech/moonshine-tiny-Q8_0.gguf");$(cygpath -w "$speech/ggml-tiny-q5_1.bin")"
           export ADE_TEST_SPEECH_WAV=$(cygpath -w "$speech/jfk.wav")
           cargo test -p ade-tauri --release --locked a_built_app_transcribes_speech_with_real_models -- --ignored
+      # Nor does another test there load audio.cpp. This downloads it and the smallest voices, as Settings does, each
+      # checked against its pinned SHA-256, and has the app's own process read a sentence with them.
+      - name: Voices of the packaged app
+        if: runner.os == 'Windows'
+        working-directory: ade
+        run: |
+          export ADE_TEST_APP=$(cygpath -w "$PWD/dist/tauri/ADE/ade-tauri.exe")
+          export ADE_TEST_VOICES_HOME=$(cygpath -w "$(mktemp -d)")
+          export ADE_TEST_VOICES="piper-lessac pocket-tts-small"
+          cargo test -p ade-tauri --release --locked a_built_app_reads_with_real_voices -- --ignored --nocapture
       # The end to end jobs below run this package and CLI. tar keeps the links and modes an artifact's zip drops.
       - name: Pack the app for the end to end tests
         working-directory: .
