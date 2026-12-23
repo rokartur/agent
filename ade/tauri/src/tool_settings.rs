@@ -27,6 +27,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 pub use device_accounts::{DeviceAccountEdit, DeviceAccounts};
+pub(crate) use files::canonical;
 pub use found::FoundServer;
 pub use hooks::{HooksView, LspInput, LspRow, ToolHookInput};
 pub use mcp::{McpFile, McpSaveInput, McpScope, McpServerRow};
