@@ -3556,6 +3556,8 @@ mod tests {
                 .register::<crate::browser::LocalServer>()
                 .register::<crate::browser::BrowserBounds>()
                 .register::<crate::browser::RecentPage>()
+                .register::<crate::browser::import::BrowserImportSources>()
+                .register::<crate::browser::import::BrowserImportOutcome>()
                 .register::<crate::local_page::McpAppDocument>()
                 .register::<crate::local_page::McpAppCsp>()
                 .register::<crate::media::CaptureSource>()

@@ -306,6 +306,8 @@ macro_rules! all {
             browser::browser_recent,
             browser::browser_forget,
             browser::browser_profile_clear,
+            browser::import::browser_import_sources,
+            browser::import::browser_import_cookies,
             local_page::mcp_app_document,
             local_page::mcp_app_release,
             mcp_apps::mcp_app_stored,

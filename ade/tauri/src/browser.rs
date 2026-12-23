@@ -12,6 +12,7 @@
 mod agent_page;
 mod cdp;
 mod history;
+pub mod import;
 mod pick;
 mod policy;
 pub(crate) mod preview;
@@ -68,6 +69,8 @@ pub struct Browsers {
     /// The user's profiles a tab opened in during this run of the app: Chromium may hold their directories until it
     /// ends. Held while a profile is opened or removed, so neither happens in the middle of the other.
     loaded: Mutex<HashSet<String>>,
+    /// The label of the hidden view that keeps a profile cookies were imported into open.
+    imported: Mutex<HashMap<Profile, String>>,
 }
 
 impl Browsers {
@@ -431,7 +434,7 @@ pub async fn browser_open(
         close_tab(&webview, &browsers, &pages, &label, &window, &id);
         return Err(error);
     }
-    locate(&app, &tab, &child).await;
+    locate(&app, &tab.profile, &child).await;
     // First of all, while the page is still on its way: a tab that is to be silent never sounds, so one that cannot
     // be made silent does not open. A new browser plays until it is told otherwise, which leaves nothing to do for
     // the rest.
@@ -510,9 +513,9 @@ fn load(app: &AppHandle, browsers: &Browsers, profile: Profile) -> Result<Profil
     Ok(profile)
 }
 
-/// Notes where CEF keeps the profile `tab` opened in, so that clearing or removing the profile finds it without a tab.
-async fn locate(app: &AppHandle, tab: &Tab, child: &Webview) {
-    let Some(root) = store_root(app).filter(|_| tab.profile != Profile::Incognito) else { return };
+/// Notes where CEF keeps `profile`, which `child` opened in, so that clearing or removing it finds it without a tab.
+async fn locate(app: &AppHandle, profile: &Profile, child: &Webview) {
+    let Some(root) = store_root(app).filter(|_| *profile != Profile::Incognito) else { return };
     let (reply, answer) = async_channel::bounded(1);
     let asked = child.with_cef_webview(move |view| {
         let directory = view.browser().host().and_then(|host| host.request_context()).map(|context| CefString::from(&context.cache_path()).to_string());
@@ -523,7 +526,7 @@ async fn locate(app: &AppHandle, tab: &Tab, child: &Webview) {
         Err(_) => None,
     };
     let noted = match directory {
-        Some(directory) => profile::located(&root, &tab.profile, Path::new(&directory)),
+        Some(directory) => profile::located(&root, profile, Path::new(&directory)),
         None => Err("CEF did not say where the browser profile is kept.".into()),
     };
     if let Err(error) = noted {
@@ -1026,12 +1029,12 @@ async fn clear_cache(tab: &Tab, child: &Webview) -> Result<(), String> {
     tab.cdp.call(child, "Network.clearBrowserCache", json!({})).await.map(drop)
 }
 
-/// Use the same browser-backed CDP operations as an open tab. A standalone CEF context can
-/// still be initializing when asked to clear storage. Wait for both replies before closing.
-async fn clear_closed_profile(owner: &Webview, profile: &Profile) -> Result<(), String> {
+/// An empty page in `profile` that nobody sees: what reaches a profile no tab is open in. A standalone CEF context can
+/// still be initializing when it is asked for something. It stays until it is closed.
+fn hidden_view(owner: &Webview, profile: &Profile) -> Result<Webview, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let label = format!("browser-clear-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let label = format!("browser-hidden-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let directory = profile.directory().ok_or("An incognito tab keeps nothing once it is closed.")?;
     let bounds = tauri::Rect { position: tauri::LogicalPosition::new(-2., -2.).into(), size: tauri::LogicalSize::new(1., 1.).into() };
     let builder = WebviewBuilder::new(label, WebviewUrl::External(Url::parse("about:blank").unwrap()))
@@ -1040,8 +1043,17 @@ async fn clear_closed_profile(owner: &Webview, profile: &Profile) -> Result<(), 
         .on_navigation(|url| url.as_str() == "about:blank")
         .on_permission_request(|_, _| PermissionResponse::Deny);
     let child = owner.window().add_child(builder).map_err(|error| error.to_string())?;
+    if let Err(error) = child.hide() {
+        let _ = child.close();
+        return Err(error.to_string());
+    }
+    Ok(child)
+}
+
+/// The same browser-backed CDP operations as an open tab uses. Both replies come before the view closes.
+async fn clear_closed_profile(owner: &Webview, profile: &Profile) -> Result<(), String> {
+    let child = hidden_view(owner, profile)?;
     let result = async {
-        child.hide().map_err(|error| error.to_string())?;
         let cdp = Arc::new(Cdp::default());
         let observer = cdp.clone();
         child
@@ -1105,6 +1117,10 @@ pub async fn browser_profile_clear(webview: Webview, browsers: State<'_, Browser
         // Removed, and Chromium does not hold it: its directory goes whole.
         _ => {}
     }
+    let kept = if remove { browsers.imported.lock().unwrap().remove(&profile) } else { None };
+    if let Some(view) = kept.and_then(|label| app.get_webview(&label)) {
+        let _ = view.close();
+    }
     swept(&root, &browsers)
 }
 
@@ -1128,6 +1144,7 @@ pub fn sweep_profiles(app: &AppHandle) {
     if let Err(error) = swept(&root, &browsers) {
         eprintln!("ade: {error}");
     }
+    import::forget_copies(&root);
 }
 
 fn close_tab(webview: &Webview, browsers: &Browsers, pages: &LocalPages, label: &str, window: &str, id: &str) {
@@ -1299,6 +1316,8 @@ mod tests {
                 .register::<BrowserCapture>()
                 .register::<LocalServer>()
                 .register::<RecentPage>()
+                .register::<import::BrowserImportSources>()
+                .register::<import::BrowserImportOutcome>()
                 .register::<crate::local_page::McpAppCsp>()
                 .register::<crate::local_page::McpAppDocument>(),
         );
@@ -1321,6 +1340,12 @@ mod tests {
             "BrowserCapture",
             "LocalServer",
             "RecentPage",
+            "BrowserImportSourceId",
+            "BrowserImportFailure",
+            "BrowserImportSourceProfile",
+            "BrowserImportSource",
+            "BrowserImportSources",
+            "BrowserImportOutcome",
             "McpAppCsp",
             "McpAppDocument",
         ];

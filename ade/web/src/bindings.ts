@@ -313,6 +313,71 @@ export type BrowserCapture = {
 	url: string,
 };
 
+/**  Why nothing can be, or was, imported. */
+export type BrowserImportFailure = "browserRunning" | "needsFullDiskAccess" | "needsKeychainApproval" | "keychainItemMissing" | "keychainUnavailable" | "unsupportedPlatform" | "unknownSourceProfile" | "sessionUnavailable" | "readFailed";
+
+export type BrowserImportOutcome = { kind: "imported"; imported: number; 
+/**  The cookies left behind: partitioned ones, those of a container, and those no key opened or Chromium refused. */
+skipped: number; 
+/**  The sites of the skipped ones, the first few. */
+skippedDomains: string[] } | { kind: "blocked"; reason: BrowserImportFailure };
+
+/**  A browser this computer has. */
+export type BrowserImportSource = BrowserImportSource_Serialize | BrowserImportSource_Deserialize;
+
+/**  A browser cookies are imported from. */
+export type BrowserImportSourceId = "chrome" | "safari" | "firefox" | "zen" | "helium";
+
+export type BrowserImportSourceProfile = BrowserImportSourceProfile_Serialize | BrowserImportSourceProfile_Deserialize;
+
+export type BrowserImportSourceProfile_Deserialize = {
+	/**  What names the profile to `browser_import_cookies`: its folder. */
+	directory: string,
+	name: string,
+	/**  How many cookies it holds, when they can be counted without its key. */
+	cookies?: number | null,
+};
+
+export type BrowserImportSourceProfile_Serialize = {
+	/**  What names the profile to `browser_import_cookies`: its folder. */
+	directory: string,
+	name: string,
+	/**  How many cookies it holds, when they can be counted without its key. */
+	cookies: number | null,
+};
+
+/**  A browser this computer has. */
+export type BrowserImportSource_Deserialize = {
+	id: BrowserImportSourceId,
+	name: string,
+	profiles: BrowserImportSourceProfile_Deserialize[],
+	/**  What stands in the way now; its profiles are not listed until then. */
+	unavailable?: BrowserImportFailure | null,
+};
+
+/**  A browser this computer has. */
+export type BrowserImportSource_Serialize = {
+	id: BrowserImportSourceId,
+	name: string,
+	profiles: BrowserImportSourceProfile_Serialize[],
+	/**  What stands in the way now; its profiles are not listed until then. */
+	unavailable: BrowserImportFailure | null,
+};
+
+export type BrowserImportSources = BrowserImportSources_Serialize | BrowserImportSources_Deserialize;
+
+export type BrowserImportSources_Deserialize = {
+	/**  Who forbids the import with a managed policy; no browser is looked for then. */
+	deniedBy?: string | null,
+	sources: BrowserImportSource_Deserialize[],
+};
+
+export type BrowserImportSources_Serialize = {
+	/**  Who forbids the import with a managed policy; no browser is looked for then. */
+	deniedBy: string | null,
+	sources: BrowserImportSource_Serialize[],
+};
+
 /**  A command the page's keys ask of the window's tab, as `browser-key` names it. */
 export type BrowserKey = "find" | "address" | 
 /**  The window's key that shows or hides the browser. */
