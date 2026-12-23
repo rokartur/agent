@@ -1,10 +1,11 @@
 //! Client access: the owner's other devices reach this computer's sessions (HOST-01, HOST-03, HOST-04, and the
 //! transport of MOB-01 to MOB-08 in `plans/ade-t3-parity.md`), without T3 Connect and without a relay.
 //!
-//! It is off until the owner turns it on in the settings. On, it listens on 127.0.0.1 alone (`server`): this module
-//! opens nothing to the network, starts no tunnel and no service, and runs no command for the owner. A device arrives
-//! through a route the owner made themselves, such as Tailscale HTTPS or an `ssh -L` forward to the port, and under
-//! an address the owner declared here; a request under any other name is refused (`address`). A device pairs with a
+//! It is off until the owner turns it on in the settings. On, it listens on 127.0.0.1 (`server`): this module starts
+//! no tunnel and no service, and runs no command for the owner. A device arrives through a route the owner made
+//! themselves, such as Tailscale HTTPS or an `ssh -L` forward to the port, and under an address the owner declared
+//! here; a request under any other name is refused (`address`). Network access, a second switch that is off as well,
+//! adds listeners on this computer's addresses of the local networks the owner allowed (`network`). A device pairs with a
 //! one-time code, shown as a code, a link and a QR code, for the scopes the owner chose (`scope`); the owner sees
 //! every paired device and revokes one with a call that also ends what it has open (`model`, `hub`). A device unused
 //! for 30 days pairs again.
@@ -22,6 +23,7 @@ mod extensions;
 pub(crate) mod http;
 mod hub;
 mod model;
+mod network;
 mod outside;
 mod page;
 mod qr;
@@ -76,10 +78,13 @@ pub struct ClientAccess {
     running: Mutex<Option<Running>>,
     /// Why client access is on and not running.
     problem: Mutex<String>,
+    interfaces: network::Read,
 }
 
 struct Running {
     server: server::Server,
+    /// None while network access is off.
+    network: Option<network::Network>,
     progress: tauri::EventId,
 }
 
@@ -102,6 +107,7 @@ pub struct ClientAccessView {
     pub locked: bool,
     /// Which connections the managed policy refuses, and who set it. Empty when it refuses none or `locked` is set.
     pub restricted: String,
+    pub network: NetworkView,
     pub addresses: Vec<AddressView>,
     pub clients: Vec<ClientView>,
     pub pairings: Vec<PairingView>,
@@ -115,6 +121,33 @@ pub struct ClientAccessView {
     pub pairing_minutes: u32,
     /// The time on this computer, for "expires in".
     pub now: u64,
+}
+
+/// Network access: devices on this computer's local networks reach it without a route of the owner's.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct NetworkView {
+    /// The owner allowed a local network. `addresses` says whether this computer is on it now.
+    pub enabled: bool,
+    /// Why an address on an allowed network has no listener. Empty when nothing is wrong.
+    pub problem: String,
+    /// This computer's addresses on private networks now.
+    pub addresses: Vec<NetworkAddressView>,
+}
+
+/// One of this computer's addresses on a private network.
+#[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
+pub struct NetworkAddressView {
+    pub address: String,
+    /// What a device opens, `http://<address>:<port>`.
+    pub origin: String,
+    /// The network as `192.168.1.0/24`: what the owner allows.
+    pub network: String,
+    /// What the system calls it, such as `en0`.
+    pub interface: String,
+    /// The network is inside this computer, for its virtual machines or containers.
+    pub internal: bool,
+    pub allowed: bool,
+    pub listening: bool,
 }
 
 /// An address the owner declared.
@@ -190,7 +223,7 @@ pub struct QrCode {
 impl ClientAccess {
     /// Reads the settings under `root`, the app's own folder. Nothing listens and nothing is written.
     pub fn open(root: &Path) -> ClientAccess {
-        ClientAccess { context: api::Context::new(root), running: Mutex::default(), problem: Mutex::default() }
+        ClientAccess { context: api::Context::new(root), running: Mutex::default(), problem: Mutex::default(), interfaces: Arc::new(network::interfaces) }
     }
 
     pub fn apply_policy(&self, policy: &ade_core::policy::Policy) -> Result<(), String> {
@@ -199,7 +232,11 @@ impl ClientAccess {
     }
 
     fn view(&self) -> ClientAccessView {
-        let running = self.running.lock().unwrap().is_some();
+        let (running, network_problem) = {
+            let running = self.running.lock().unwrap();
+            (running.is_some(), running.as_ref().and_then(|running| running.network.as_ref()).map(network::Network::problem).unwrap_or_default())
+        };
+        let interfaces = (self.interfaces)();
         let connected = self.context.hub.connected();
         let now = self.context.now();
         let mobile = self.context.asset("mobile.html").is_some();
@@ -218,6 +255,25 @@ impl ClientAccess {
             problem,
             locked: access.locked().is_some(),
             restricted: access.restricted().unwrap_or_default().into(),
+            network: NetworkView {
+                enabled: !access.networks().is_empty(),
+                problem: network_problem,
+                addresses: interfaces
+                    .into_iter()
+                    .map(|found| {
+                        let (network, origin) = (found.lan.network(), network::origin(found.lan.ip, access.port()));
+                        NetworkAddressView {
+                            address: found.lan.ip.to_string(),
+                            allowed: access.networks().contains(&network),
+                            listening: access.open_at(&origin),
+                            origin,
+                            network,
+                            interface: found.name,
+                            internal: found.internal,
+                        }
+                    })
+                    .collect(),
+            },
             addresses: access.addresses().iter().map(|address| AddressView { origin: address.origin(), https: address.https }).collect(),
             clients: access
                 .clients()
@@ -294,8 +350,59 @@ impl ClientAccess {
         };
         self.problem.lock().unwrap().clear();
         self.context.uploads.load(self.context.now());
-        *running = Some(Running { server, progress: follow(app, &self.context) });
+        *running = Some(Running { network: self.join_networks(server.port()), server, progress: follow(app, &self.context) });
         Ok(())
+    }
+
+    /// Listens on the local networks the owner allowed, if any.
+    fn join_networks(&self, port: u16) -> Option<network::Network> {
+        let on = !self.context.access.lock().unwrap().networks().is_empty();
+        on.then(|| network::Network::start(self.context.clone(), port, self.interfaces.clone()))
+    }
+
+    /// Allows exactly `networks` and brings the listeners in line.
+    fn allow_networks(&self, running: &mut Running, networks: Vec<String>) -> Result<(), String> {
+        self.context.access.lock().unwrap().set_networks(networks)?;
+        match &running.network {
+            Some(network) if !self.context.access.lock().unwrap().networks().is_empty() => network.follow(),
+            _ => {
+                running.network = None;
+                running.network = self.join_networks(running.server.port());
+            }
+        }
+        Ok(())
+    }
+
+    /// Opens the listeners on `networks`, beside those already allowed, or closes them all when there are none. The
+    /// connections open now end either way. When none of the new ones can be listened on, nothing changes.
+    fn set_networks(&self, networks: &[String]) -> Result<(), String> {
+        let mut running = self.running.lock().unwrap();
+        let before = self.context.access.lock().unwrap().networks().to_vec();
+        let Some(running) = running.as_mut() else {
+            if networks.is_empty() {
+                return self.context.access.lock().unwrap().set_networks(Vec::new());
+            }
+            return Err("Turn client access on first. Nothing was changed.".into());
+        };
+        let here = (self.interfaces)();
+        // The owner agreed to the networks the question named. One this computer left meanwhile is not opened later.
+        if networks.iter().any(|network| !here.iter().any(|found| found.lan.network() == *network)) {
+            return Err("This computer's network changed. Look at its addresses again. Nothing was changed.".into());
+        }
+        let mut wanted = if networks.is_empty() { Vec::new() } else { before.clone() };
+        wanted.extend(networks.iter().filter(|network| !before.contains(network)).cloned());
+        self.allow_networks(running, wanted)?;
+        let problem = running.network.as_ref().map(network::Network::problem).unwrap_or_default();
+        let opened = || {
+            let access = self.context.access.lock().unwrap();
+            here.iter().any(|found| networks.contains(&found.lan.network()) && access.open_at(&network::origin(found.lan.ip, access.port())))
+        };
+        let failed = !networks.is_empty() && !opened();
+        if failed {
+            self.allow_networks(running, before)?;
+        }
+        self.context.reconfigured();
+        if failed { Err(format!("{problem} Nothing was changed.").trim_start().into()) } else { Ok(()) }
     }
 
     /// Closes the port and ends what was open. Returns once nothing listens.
@@ -303,6 +410,7 @@ impl ClientAccess {
         let Some(running) = self.running.lock().unwrap().take() else { return };
         app.unlisten(running.progress);
         app.state::<crate::ipc::Sessions>().forget_window(TAP);
+        drop(running.network);
         drop(running.server);
         self.context.stopped();
     }
@@ -503,11 +611,21 @@ pub async fn client_access_set_port(app: AppHandle, state: State<'_, ClientAcces
                 let server = server::Server::start(state.context.clone(), port).map_err(|problem| format!("{problem} It still runs on port {old}."))?;
                 state.context.access.lock().unwrap().set_port(port)?;
                 drop(std::mem::replace(&mut running.server, server));
+                running.network = None;
+                running.network = state.join_networks(port);
                 state.context.reconfigured();
             }
         }
     }
     drop(running);
+    Ok(changed(&app, &state))
+}
+
+/// Lets the devices of the local networks `networks` reach client access, as `NetworkAddressView::network` names them,
+/// or turns network access off when there are none: the port closes there with the call and what is open ends.
+#[tauri::command]
+pub async fn client_access_set_networks(app: AppHandle, state: State<'_, ClientAccess>, networks: Vec<String>) -> Result<ClientAccessView, String> {
+    state.set_networks(&networks)?;
     Ok(changed(&app, &state))
 }
 
@@ -646,7 +764,7 @@ impl PairReview {
             return Err("Turn on client access in Sharing & access first.".into());
         }
         let address = self.address.unwrap_or_default();
-        if !address.is_empty() && !view.addresses.iter().any(|a| a.origin == address) {
+        if !address.is_empty() && !view.addresses.iter().any(|a| a.origin == address) && !view.network.addresses.iter().any(|a| a.listening && a.origin == address) {
             return Err("Choose an address already listed in Sharing & access.".into());
         }
         let request = serde_json::json!({"label":self.label,"scopes":scopes,"address":address});

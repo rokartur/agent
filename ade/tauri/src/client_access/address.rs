@@ -1,9 +1,10 @@
-//! The addresses a client may use. The listener is on 127.0.0.1 alone, so a device reaches it only through a route the
-//! owner made: Tailscale HTTPS to the port, an `ssh -L` forward, a proxy of their own. The owner declares each such
-//! address; a request under any other name is refused, which is what stops a web page that points its own name at
-//! 127.0.0.1 (DNS rebinding), and a request from another site's page is refused by its `Origin`.
+//! The addresses a client may use. A device reaches the listener on 127.0.0.1 only through a route the owner made:
+//! Tailscale HTTPS to the port, an `ssh -L` forward, a proxy of their own. The owner declares each such address; a
+//! request under any other name is refused, which is what stops a web page that points its own name at 127.0.0.1 (DNS
+//! rebinding), and a request from another site's page is refused by its `Origin`. A listener on a local network
+//! (`network`) answers under the address it is bound to and no other name.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use tauri::Url;
 
@@ -91,6 +92,39 @@ fn is_private(host: &str) -> bool {
     !host.contains('.') || [".local", ".lan", ".internal", ".home.arpa", ".ts.net"].iter().any(|suffix| host.ends_with(suffix))
 }
 
+/// An address this computer has on a private network, with that network's prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lan {
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+}
+
+impl Lan {
+    fn part(&self, ip: Ipv4Addr) -> u32 {
+        ip.to_bits() & u32::MAX.checked_shl(32 - u32::from(self.prefix)).unwrap_or(0)
+    }
+
+    /// The network as `192.168.1.0/24`, which is what the owner allows.
+    pub fn network(&self) -> String {
+        format!("{}/{}", Ipv4Addr::from_bits(self.part(self.ip)), self.prefix)
+    }
+
+    /// Whether `peer` is this computer itself or a private address of this very network. What a router forwards from
+    /// elsewhere is neither.
+    pub fn holds(&self, peer: IpAddr) -> bool {
+        matches!(peer, IpAddr::V4(peer) if peer == self.ip || (peer.is_private() && self.part(peer) == self.part(self.ip)))
+    }
+}
+
+/// The listener a request arrived at. What the request says of itself does not change it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    /// The one on 127.0.0.1.
+    Loopback,
+    /// One on an address of a local network, at `port`.
+    Network { lan: Lan, port: u16 },
+}
+
 /// How a request arrived, for the client's row in the settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -98,12 +132,18 @@ pub enum Via {
     Loopback,
     /// Under a declared address, given as its origin.
     Declared(String),
+    /// At the listener on a local network, given as its origin: plain HTTP that others on that network can read.
+    Network(String),
 }
 
 impl Via {
     /// Only the local listener and declared Tailscale addresses support large resumable uploads.
     pub fn large_uploads(&self) -> bool {
-        let Self::Declared(origin) = self else { return true };
+        let origin = match self {
+            Self::Loopback => return true,
+            Self::Network(_) => return false,
+            Self::Declared(origin) => origin,
+        };
         let Ok(address) = Address::parse(origin) else { return false };
         address.host.ends_with(".ts.net")
             || match ip_of(&address.host) {
@@ -117,10 +157,14 @@ impl Via {
         matches!(self, Self::Loopback) || matches!(self, Self::Declared(origin) if origin.starts_with("https://"))
     }
 
+    pub fn network(&self) -> bool {
+        matches!(self, Self::Network(_))
+    }
+
     pub fn shown(&self) -> String {
         match self {
             Via::Loopback => "this computer".into(),
-            Via::Declared(origin) => origin.clone(),
+            Via::Declared(origin) | Via::Network(origin) => origin.clone(),
         }
     }
 }
@@ -134,10 +178,23 @@ pub enum Refused {
     Origin,
 }
 
+/// Admits a request at `door`. At the listener on a local network `Host` is that listener's own address and port, and
+/// `Origin`, when there is one, the same: a name that points here, this computer's own name for itself and a declared
+/// address are all refused.
+pub fn admit_at(door: Door, hosts: &[&str], origin: Option<&str>, declared: &[Address]) -> Result<Via, Refused> {
+    let Door::Network { lan, port } = door else { return admit(hosts, origin, declared) };
+    let own = format!("{}:{port}", lan.ip);
+    if hosts != [own.as_str()] {
+        return Err(Refused::Host);
+    }
+    let own = format!("http://{own}");
+    if origin.is_some_and(|origin| !origin.eq_ignore_ascii_case(&own)) { Err(Refused::Origin) } else { Ok(Via::Network(own)) }
+}
+
 /// Admits a request by its `Host` headers and its `Origin`, if it has one. `Host` is a loopback literal with any port
 /// (a forward may listen on another) or a declared address. `Origin` is the page the request came from: the same
 /// authority as `Host`, or a declared address when a proxy rewrote `Host`.
-pub fn admit(hosts: &[&str], origin: Option<&str>, declared: &[Address]) -> Result<Via, Refused> {
+fn admit(hosts: &[&str], origin: Option<&str>, declared: &[Address]) -> Result<Via, Refused> {
     let [host] = hosts else { return Err(Refused::Host) };
     let host = host.to_ascii_lowercase();
     let by_host = if is_loopback(host_of(&host)) {
@@ -225,6 +282,57 @@ mod tests {
         assert_eq!(admit(&["192.168.1.20:8080"], Some("http://192.168.1.20:8080"), &known), Ok(Via::Declared("http://192.168.1.20:8080".into())));
         // A proxy that rewrites Host to its upstream: the page's origin is still a declared one.
         assert_eq!(admit(&["127.0.0.1:4000"], Some("https://my-mac.example.ts.net"), &known), Ok(tailnet));
+    }
+
+    #[test]
+    fn a_listener_on_the_network_answers_under_its_own_address_alone() {
+        let known = declared(&["https://my-mac.example.ts.net", "http://studio.local:4000", "http://192.168.1.21:4000"]);
+        let door = Door::Network { lan: Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 24 }, port: 4000 };
+        let own = Via::Network("http://192.168.1.20:4000".into());
+        assert_eq!(admit_at(door, &["192.168.1.20:4000"], None, &known), Ok(own.clone()));
+        assert_eq!(admit_at(door, &["192.168.1.20:4000"], Some("http://192.168.1.20:4000"), &known), Ok(own.clone()));
+        assert!(!own.sealed() && !own.large_uploads() && own.network());
+        // A device on the network may write any `Host`: neither this computer's own name nor a declared address lets
+        // it pass for a request that came the other way.
+        for host in [
+            "127.0.0.1:4000",
+            "localhost:4000",
+            "[::1]:4000",
+            "my-mac.example.ts.net",
+            "studio.local:4000",
+            "192.168.1.21:4000",
+            "192.168.1.20",
+            "192.168.1.20:4001",
+            "203.0.113.7:4000",
+            "evil.example:4000",
+            "",
+        ] {
+            assert_eq!(admit_at(door, &[host], None, &known), Err(Refused::Host), "{host}");
+        }
+        assert_eq!(admit_at(door, &[], None, &known), Err(Refused::Host));
+        assert_eq!(admit_at(door, &["192.168.1.20:4000", "192.168.1.20:4000"], None, &known), Err(Refused::Host), "two Host headers");
+        for origin in ["https://my-mac.example.ts.net", "http://studio.local:4000", "https://192.168.1.20:4000", "http://192.168.1.20:8080", "http://127.0.0.1:4000", "http://evil.example", "null"] {
+            assert_eq!(admit_at(door, &["192.168.1.20:4000"], Some(origin), &known), Err(Refused::Origin), "{origin}");
+        }
+        // The other way round, the listener on 127.0.0.1 does not answer under the network address.
+        assert_eq!(admit_at(Door::Loopback, &["192.168.1.20:4000"], None, &known), Err(Refused::Host));
+        assert_eq!(admit_at(Door::Loopback, &["127.0.0.1:4000"], None, &known), Ok(Via::Loopback));
+    }
+
+    #[test]
+    fn a_network_holds_its_own_private_addresses_only() {
+        let lan = Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 24 };
+        assert_eq!(lan.network(), "192.168.1.0/24");
+        assert!(lan.holds(Ipv4Addr::new(192, 168, 1, 255).into()) && lan.holds(lan.ip.into()));
+        for peer in ["192.168.2.20", "10.0.0.1", "203.0.113.7", "100.64.0.1", "::1", "::ffff:192.168.1.21"] {
+            assert!(!lan.holds(peer.parse().unwrap()), "{peer}");
+        }
+        let wide = Lan { ip: Ipv4Addr::new(10, 20, 30, 40), prefix: 8 };
+        assert_eq!(wide.network(), "10.0.0.0/8");
+        assert!(wide.holds(Ipv4Addr::new(10, 255, 0, 1).into()));
+        // A mask wider than the private range does not let the rest of the internet in.
+        assert!(!Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 8 }.holds(Ipv4Addr::new(192, 0, 78, 9).into()));
+        assert!(!Lan { ip: Ipv4Addr::new(203, 0, 113, 7), prefix: 24 }.holds(Ipv4Addr::new(203, 0, 113, 8).into()), "a public network is no local one");
     }
 
     #[test]

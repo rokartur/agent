@@ -7,7 +7,14 @@ import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
-import type { ClientAccessView, ClientView, PairingTicket, PairingView, Scope } from "./client-access-ipc";
+import type {
+  ClientAccessView,
+  ClientView,
+  NetworkAddressView,
+  PairingTicket,
+  PairingView,
+  Scope,
+} from "./client-access-ipc";
 import {
   clientName,
   clientStatus,
@@ -44,7 +51,7 @@ export function AccessSwitch({
       <p className="text-sm text-secondary">
         Lets devices you pair reach this computer's sessions. The server listens on this computer only (127.0.0.1):
         nothing on your network connects to it until you route an address to it yourself, such as Tailscale HTTPS or an
-        SSH forward. Off, nothing listens.
+        SSH forward, or turn on network access. Off, nothing listens.
       </p>
       {view.problem && (
         <AlertRoot tone="danger">
@@ -81,6 +88,94 @@ export function AccessSwitch({
         </p>
       )}
     </div>
+  );
+}
+
+/** Network access: the switch, this computer's addresses on its networks, and what each does now. */
+export function NetworkAccess({
+  view,
+  busy,
+  onToggle,
+  onAllow,
+  onCopy,
+}: {
+  view: ClientAccessView;
+  busy: boolean;
+  onToggle: (enabled: boolean) => void;
+  /** Lets one more network in while the switch is on. */
+  onAllow: (address: NetworkAddressView) => void;
+  onCopy: (text: string) => void;
+}) {
+  const { enabled, addresses, problem } = view.network;
+  const away = enabled && view.running && !addresses.some((address) => address.allowed);
+  return (
+    <section aria-label="Network access" className="flex flex-col gap-2">
+      <Switch
+        label="Network access"
+        checked={enabled}
+        disabled={busy || view.locked || (!enabled && (!view.running || addresses.length === 0))}
+        onCheckedChange={(on) => onToggle(on)}
+      />
+      <p className="text-sm text-secondary">
+        Lets devices on this computer's local network open Agent without a route of yours, over plain HTTP that others
+        on the network can read. Off, the port is closed to the network.
+      </p>
+      {!enabled && view.running && addresses.length === 0 && (
+        <p className="text-sm text-secondary">
+          This computer has no address on a private network now. Agent never listens on a public address, a VPN or your
+          tailnet.
+        </p>
+      )}
+      {problem && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {problem}
+        </p>
+      )}
+      {away && (
+        <p role="status" className="text-sm text-secondary">
+          This computer is not on a network you allowed, so the port is closed to every network. It opens again by
+          itself when the computer is back.
+        </p>
+      )}
+      {enabled && addresses.length > 0 && (
+        <ul
+          aria-label="Network addresses"
+          className="flex flex-col divide-y divide-border rounded-lg border border-border"
+        >
+          {addresses.map((address) => (
+            <li key={address.origin} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <code className="min-w-0 flex-1 text-sm break-all select-all">
+                {address.listening ? address.origin : address.address}
+              </code>
+              <span className="text-sm text-secondary">{address.interface}</span>
+              {address.listening ? (
+                <>
+                  <Badge tone="warning" title="Others on this network can read what passes.">
+                    Not encrypted
+                  </Badge>
+                  <Button size="sm" variant="ghost" onClick={() => onCopy(address.origin)}>
+                    Copy
+                  </Button>
+                </>
+              ) : (
+                <Badge tone="neutral">Closed</Badge>
+              )}
+              {!address.allowed && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || view.locked || !view.running}
+                  aria-label={`Allow the network of ${address.address}`}
+                  onClick={() => onAllow(address)}
+                >
+                  Allow this network
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -154,11 +249,15 @@ export function Addresses({
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Reachable at</h3>
       <p className="text-sm text-secondary">
-        Agent answers only under this computer's own name and the addresses listed here. Route an address you control to
-        the port, then add it. Agent runs no command and starts no tunnel for you.
+        Agent answers only under this computer's own name, the addresses listed here and, with network access on, its
+        address on your network. Route an address you control to the port, then add it. Agent runs no command and starts
+        no tunnel for you.
       </p>
       {view.addresses.length === 0 ? (
-        <p className="text-sm text-secondary">No address yet: only this computer itself can open the server.</p>
+        <p className="text-sm text-secondary">
+          No address yet: only this computer itself{view.network.enabled ? " and your local network" : ""} can open the
+          server.
+        </p>
       ) : (
         <ul aria-label="Addresses" className="flex flex-col divide-y divide-border rounded-lg border border-border">
           {view.addresses.map((address) => (
@@ -521,7 +620,7 @@ export function PairingForm({
             </button>
           ))}
         </div>
-        {view.addresses.length === 0 && (
+        {choices.length === 1 && (
           <p className="text-sm text-secondary">
             With no address added, the link opens only on this computer or through an SSH forward to it.
           </p>
@@ -669,7 +768,7 @@ export function Confirm({
 }) {
   return (
     <div className="grid gap-4">
-      <p className="text-sm">{note}</p>
+      <p className="text-sm whitespace-pre-line">{note}</p>
       {error && (
         <p role="alert" className="text-sm break-words text-danger">
           {error}

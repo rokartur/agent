@@ -283,7 +283,7 @@ fn revocation_during_a_slow_body_prevents_a_late_terminal_open() {
         }
     }
     let mut read = Revoke { lab: &lab, before: Some(id), body };
-    let Outcome::Answer(reply) = handle(&lab.context, &mut head, &mut read) else { panic!("expected refusal") };
+    let Outcome::Answer(reply) = handle(&lab.context, Door::Loopback, &mut head, &mut read) else { panic!("expected refusal") };
     assert_eq!(reply.status, 401);
     assert!(read.before.is_none());
     assert!(module.calls.lock().unwrap().is_empty());

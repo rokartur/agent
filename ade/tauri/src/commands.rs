@@ -550,6 +550,7 @@ macro_rules! all {
             client_access::client_access_view,
             client_access::client_access_enable,
             client_access::client_access_set_port,
+            client_access::client_access_set_networks,
             client_access::client_access_add_address,
             client_access::client_access_remove_address,
             client_access::client_access_pair,

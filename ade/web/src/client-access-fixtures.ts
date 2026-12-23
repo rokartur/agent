@@ -1,6 +1,13 @@
 // What the client access tests draw and count: a view as `ade/tauri/src/client_access.rs` sends it, with made-up
 // devices and addresses. No real device, address or code is in here.
-import type { ClientAccessView, ClientView, PairingTicket, PairingView, ScopeOption } from "./client-access-ipc";
+import type {
+  ClientAccessView,
+  ClientView,
+  NetworkAddressView,
+  PairingTicket,
+  PairingView,
+  ScopeOption,
+} from "./client-access-ipc";
 
 export const MINUTE = 60 * 1000;
 export const DAY = 24 * 60 * MINUTE;
@@ -54,6 +61,17 @@ export const device = (over: Partial<ClientView> = {}): ClientView => ({
   ...over,
 });
 
+export const lan = (over: Partial<NetworkAddressView> = {}): NetworkAddressView => ({
+  address: "192.168.1.20",
+  origin: "http://192.168.1.20:41234",
+  network: "192.168.1.0/24",
+  interface: "en0",
+  internal: false,
+  allowed: false,
+  listening: false,
+  ...over,
+});
+
 export const access = (over: Partial<ClientAccessView> = {}): ClientAccessView => ({
   enabled: true,
   running: true,
@@ -63,6 +81,7 @@ export const access = (over: Partial<ClientAccessView> = {}): ClientAccessView =
   locked: false,
   restricted: "",
   terminals: false,
+  network: { enabled: false, problem: "", addresses: [] },
   addresses: [],
   clients: [],
   pairings: [],

@@ -34,7 +34,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::address::{self, Refused, Via};
+use super::address::{self, Door, Refused, Via};
 use super::backend::{Backend, Failure, Reply};
 use super::extensions::{Caller, Lost, Methods, Registry};
 use super::http::{self, Head, Response};
@@ -577,18 +577,21 @@ fn mounted(context: &Context, path: &str) -> Option<Arc<dyn Routes>> {
 /// The origin a request used, for the links a mounted module writes.
 fn origin_of(via: &Via, head: &Head) -> String {
     match via {
-        Via::Declared(origin) => origin.clone(),
+        Via::Declared(origin) | Via::Network(origin) => origin.clone(),
         Via::Loopback => format!("http://{}", head.header("host").unwrap_or_default().to_ascii_lowercase()),
     }
 }
 
-/// Answers one request. `body` is the connection past the request's head.
-pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> Outcome {
+/// Answers one request that arrived at `door`. `body` is the connection past the request's head.
+pub fn handle(context: &Arc<Context>, door: Door, head: &mut Head, body: &mut dyn Read) -> Outcome {
     let generation = context.generation.load(Ordering::Acquire);
     let declared = context.access.lock().unwrap().addresses();
-    let via = match address::admit(&head.all("host"), head.header("origin"), &declared) {
+    let via = match address::admit_at(door, &head.all("host"), head.header("origin"), &declared) {
+        // A request read while its listener closed, or while the owner turned network access off, is not answered.
+        Ok(Via::Network(origin)) if !context.access.lock().unwrap().open_at(&origin) => return answer(misdirected("Network access is off on this computer.")),
         Ok(via) => via,
-        Err(Refused::Host) => return answer(Response::error(421, "misdirected", "Agent does not answer under this address. Add it to the addresses in Agent's client access settings.")),
+        Err(Refused::Host) if door != Door::Loopback => return answer(misdirected("Open this computer under the address Agent shows for this network.")),
+        Err(Refused::Host) => return answer(misdirected("Agent does not answer under this address. Add it to the addresses in Agent's client access settings.")),
         Err(Refused::Origin) => return answer(other_site()),
     };
     if context.access.lock().unwrap().denies(&via) {
@@ -599,8 +602,7 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
         if !page::is_built_in(&path)
             && let Some(routes) = mounted(context, &path)
         {
-            let origin = origin_of(&via, head);
-            return routes.handle(&Gate { context, via: &via, origin, kind: routes.kind(), generation, owner: false }, head, body);
+            return to_module(context, &via, generation, &*routes, head, body);
         }
         return answer(page::serve(context, head));
     };
@@ -610,8 +612,7 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
     }
     if rest.starts_with("x/") {
         let Some(routes) = mounted(context, &path) else { return answer(not_found()) };
-        let origin = origin_of(&via, head);
-        return routes.handle(&Gate { context, via: &via, origin, kind: routes.kind(), generation, owner: false }, head, body);
+        return to_module(context, &via, generation, &*routes, head, body);
     }
     let method = head.method.clone();
     match (method.as_str(), rest) {
@@ -633,7 +634,14 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
         (_, "me") => not_allowed("GET"),
         ("POST", "unpair") => answer(unpair(context, &client, &via)),
         (_, "unpair") => not_allowed("POST"),
-        ("GET", "events") => events(context, head, &client),
+        ("GET", "events") => {
+            let stream = events(context, head, &client);
+            // Network access turned off since the request was admitted ended the streams there were, not this one.
+            match &via {
+                Via::Network(origin) if !context.access.lock().unwrap().open_at(origin) => answer(misdirected("Network access is off on this computer.")),
+                _ => stream,
+            }
+        }
         (_, "events") => not_allowed("GET"),
         ("POST", "attachments") => answer(attach(context, head, body, &client)),
         (_, "attachments") => not_allowed("POST"),
@@ -649,6 +657,20 @@ pub fn handle(context: &Arc<Context>, head: &mut Head, body: &mut dyn Read) -> O
             answer(not_found())
         }
     }
+}
+
+fn misdirected(message: &str) -> Response {
+    Response::error(421, "misdirected", message)
+}
+
+/// Hands a request to the module that owns its path. Outside apps and linked computers hold tokens that would cross a
+/// local network in the clear, so their modules answer nothing there.
+fn to_module(context: &Arc<Context>, via: &Via, generation: u64, routes: &dyn Routes, head: &mut Head, body: &mut dyn Read) -> Outcome {
+    if via.network() && !routes.kind().is_empty() {
+        return answer(Response::error(403, "insecure_transport", "This answers over https://, or on the computer itself. A token is not accepted over plain http on a network."));
+    }
+    let origin = origin_of(via, head);
+    routes.handle(&Gate { context, via, origin, kind: routes.kind(), generation, owner: false }, head, body)
 }
 
 fn unauthorized(code: &str, message: &str) -> Response {
@@ -1709,6 +1731,9 @@ impl Gate<'_> {
 
     fn accepts(&self, client: &Client, cookie: bool) -> bool {
         client.kind == self.kind
+            // A token that crossed a local network in the clear works at that listener and nowhere else, and none that
+            // was given out elsewhere works there.
+            && client.network == self.via.network()
             && match self.kind {
                 "" => !client.terminal_grant || (cookie && self.via.sealed()),
                 "agent" => !cookie && self.via.sealed(),
@@ -1719,7 +1744,7 @@ impl Gate<'_> {
 
     fn credential(&self, head: &Head, upload: bool) -> Result<(Client, bool), Response> {
         if let Some(token) = head.bearer() {
-            return authenticate(self.context, token, |client| self.accepts(client, false) || (upload && client.kind == "agent" && self.via.sealed())).map(|client| (client, false));
+            return authenticate(self.context, token, |client| self.accepts(client, false) || (upload && client.kind == "agent" && self.via.sealed() && !client.network)).map(|client| (client, false));
         }
         let name = self.context.cookie();
         let Some(token) = head.cookie(&name) else { return Err(unpaired()) };

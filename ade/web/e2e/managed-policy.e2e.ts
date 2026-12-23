@@ -343,6 +343,11 @@ test("a policy without the pre-release channel and with local browsers alone lea
   expect(view.running).toBe(true);
   expect(view.restricted).toBe(`${OWNER} allows client access through this computer's own address only.`);
   await expect(invoke(page, "client_access_add_address", { url: "https://orchard.ts.net" })).rejects.toThrow(/Orchard/);
+  if (view.network.addresses.length > 0) {
+    const networks = view.network.addresses.map((address) => address.network);
+    await expect(invoke(page, "client_access_set_networks", { networks })).rejects.toThrow(/Orchard/);
+    expect(((await invoke(page, "client_access_view")) as ClientAccessView).network.enabled).toBe(false);
+  }
   expect(
     await invoke(page, "client_access_pair", { label: "Browser", scopes: ["orchestration:read"], address: null }),
   ).toMatchObject({ address: view.local });

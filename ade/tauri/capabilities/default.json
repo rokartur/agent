@@ -553,6 +553,7 @@
     "allow-client-access-view",
     "allow-client-access-enable",
     "allow-client-access-set-port",
+    "allow-client-access-set-networks",
     "allow-client-access-add-address",
     "allow-client-access-remove-address",
     "allow-client-access-pair",

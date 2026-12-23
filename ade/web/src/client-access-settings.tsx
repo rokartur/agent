@@ -20,19 +20,32 @@ import {
   clientAccessRename,
   clientAccessRevoke,
   clientAccessRevokeAll,
+  clientAccessSetNetworks,
   clientAccessSetPort,
   clientAccessTicket,
   useClientAccess,
   type ClientAccessView,
+  type NetworkAddressView,
   type PairingTicket,
   type Scope,
 } from "./client-access-ipc";
-import { parsePort, portNote, presetScopes, removeAddressNote, switchNote, toggleScope } from "./client-access-model";
+import {
+  networkNote,
+  networkOffNote,
+  offeredAddresses,
+  parsePort,
+  portNote,
+  presetScopes,
+  removeAddressNote,
+  switchNote,
+  toggleScope,
+} from "./client-access-model";
 import {
   AccessSwitch,
   Addresses,
   ClientRow,
   Confirm,
+  NetworkAccess,
   PairingForm,
   PairingRow,
   PortField,
@@ -44,6 +57,8 @@ type Asked =
   | { kind: "terminals"; enabled: boolean }
   | { kind: "on" }
   | { kind: "off" }
+  /** The addresses the question names; only their networks are let in. None turns network access off. */
+  | { kind: "network"; addresses: NetworkAddressView[] }
   | { kind: "port"; port: number }
   | { kind: "remove"; origin: string }
   | { kind: "revoke-all" };
@@ -83,6 +98,15 @@ function asked(
       return { title: "Turn on client access?", note: switchNote(view, true), action: "Turn on", danger: false };
     case "off":
       return { title: "Turn off client access?", note: switchNote(view, false), action: "Turn off", danger: true };
+    case "network":
+      return change.addresses.length > 0
+        ? {
+            title: view.network.enabled ? "Allow this network?" : "Turn on network access?",
+            note: networkNote(view, change.addresses),
+            action: view.network.enabled ? "Allow this network" : "Turn on",
+            danger: true,
+          }
+        : { title: "Turn off network access?", note: networkOffNote(view), action: "Turn off", danger: true };
     case "port":
       return {
         title: "Change the port?",
@@ -209,6 +233,8 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
           return clientAccessEnable(true);
         case "off":
           return clientAccessEnable(false);
+        case "network":
+          return clientAccessSetNetworks(asking.addresses.map((address) => address.network));
         case "port":
           return clientAccessSetPort(asking.port);
         case "remove":
@@ -347,6 +373,19 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
         onToggle={(enabled) => {
           setChangeError("");
           setChange({ kind: enabled ? "on" : "off" });
+        }}
+        onCopy={(text) => void copy(text)}
+      />
+      <NetworkAccess
+        view={view}
+        busy={busy}
+        onToggle={(enabled) => {
+          setChangeError("");
+          setChange({ kind: "network", addresses: enabled ? offeredAddresses(view) : [] });
+        }}
+        onAllow={(address) => {
+          setChangeError("");
+          setChange({ kind: "network", addresses: [address] });
         }}
         onCopy={(text) => void copy(text)}
       />

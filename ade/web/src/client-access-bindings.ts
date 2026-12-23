@@ -36,6 +36,7 @@ export type ClientAccessView_Deserialize = {
 	locked: boolean,
 	/**  Which connections the managed policy refuses, and who set it. Empty when it refuses none or `locked` is set. */
 	restricted: string,
+	network: NetworkView,
 	addresses: AddressView[],
 	clients: ClientView_Deserialize[],
 	pairings: PairingView_Deserialize[],
@@ -69,6 +70,7 @@ export type ClientAccessView_Serialize = {
 	locked: boolean,
 	/**  Which connections the managed policy refuses, and who set it. Empty when it refuses none or `locked` is set. */
 	restricted: string,
+	network: NetworkView,
 	addresses: AddressView[],
 	clients: ClientView_Serialize[],
 	pairings: PairingView_Serialize[],
@@ -129,6 +131,31 @@ export type ClientView_Serialize = {
 	via: string,
 	/**  Its live connections now. */
 	connected: number,
+};
+
+/**  One of this computer's addresses on a private network. */
+export type NetworkAddressView = {
+	address: string,
+	/**  What a device opens, `http://<address>:<port>`. */
+	origin: string,
+	/**  The network as `192.168.1.0/24`: what the owner allows. */
+	network: string,
+	/**  What the system calls it, such as `en0`. */
+	interface: string,
+	/**  The network is inside this computer, for its virtual machines or containers. */
+	internal: boolean,
+	allowed: boolean,
+	listening: boolean,
+};
+
+/**  Network access: devices on this computer's local networks reach it without a route of the owner's. */
+export type NetworkView = {
+	/**  The owner allowed a local network. `addresses` says whether this computer is on it now. */
+	enabled: boolean,
+	/**  Why an address on an allowed network has no listener. Empty when nothing is wrong. */
+	problem: string,
+	/**  This computer's addresses on private networks now. */
+	addresses: NetworkAddressView[],
 };
 
 /**

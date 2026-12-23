@@ -1,7 +1,7 @@
-//! The listener of client access. It binds 127.0.0.1 and no other address: nothing on the network reaches it unless
-//! the owner routes something to this port themselves. It runs only while the owner has client access turned on, and
-//! dropping it closes the port. Each connection carries one request and gets one thread; an event stream keeps its
-//! thread until it ends.
+//! A listener of client access. The one that always runs while the owner has client access turned on binds 127.0.0.1:
+//! nothing on the network reaches it unless the owner routes something to this port themselves. `network` starts more
+//! of them, each on one address of a local network the owner allowed, and never on `0.0.0.0`. Dropping one closes its
+//! port. Each connection carries one request and gets one thread; an event stream keeps its thread until it ends.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -11,6 +11,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::address::Door;
 use super::api::{self, Context, Outcome};
 use super::http::{self, Response};
 
@@ -28,7 +29,8 @@ const LINGER: Duration = Duration::from_secs(1);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 pub struct Server {
-    port: u16,
+    /// Where it is bound, on its port.
+    at: SocketAddr,
     stop: Arc<AtomicBool>,
     /// Dropped to end the sweeping thread.
     sweeping: Option<Sender<()>>,
@@ -53,25 +55,15 @@ impl Server {
 
     /// `start` with the interval at which a quiet stream is written to, which a test shortens.
     pub fn start_with(context: Arc<Context>, port: u16, ping: Duration) -> Result<Server, String> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| match error.kind() {
+        let mut server = Server::listen(context.clone(), Door::Loopback, SocketAddr::from((Ipv4Addr::LOCALHOST, port)), ping).map_err(|error| match error.kind() {
             std::io::ErrorKind::AddrInUse => {
                 format!("Port {port} on this computer is in use by another program. Choose another port for client access, or stop that program. Client access is not running.")
             }
             _ => format!("Client access cannot listen on this computer ({error}). It is not running."),
         })?;
-        let port = listener.local_addr().map_err(|error| format!("Client access cannot listen on this computer ({error}). It is not running."))?.port();
-        let stop = Arc::new(AtomicBool::new(false));
-        let open = Arc::new(AtomicUsize::new(0));
-        let accepting = {
-            let (context, stop) = (context.clone(), stop.clone());
-            std::thread::Builder::new()
-                .name("client-access".into())
-                .spawn(move || accept(&listener, &context, &stop, &open, ping))
-                .map_err(|error| format!("Client access cannot start ({error}). It is not running."))?
-        };
         let (sweeping, ended) = channel::<()>();
         // Without this thread nothing is swept until the next start; a request still checks its client's 30 days.
-        let swept = std::thread::Builder::new()
+        server.swept = std::thread::Builder::new()
             .name("client-access-sweep".into())
             .spawn(move || {
                 while ended.recv_timeout(SWEEP_EVERY) == Err(RecvTimeoutError::Timeout) {
@@ -79,11 +71,30 @@ impl Server {
                 }
             })
             .ok();
-        Ok(Server { port, stop, sweeping: Some(sweeping), accepting: Some(accepting), swept })
+        server.sweeping = Some(sweeping);
+        Ok(server)
+    }
+
+    /// Binds `at` and answers there as `door`. Each listener has `MAX_CONNECTIONS` places of its own, so connections
+    /// from the network take none of those of 127.0.0.1.
+    pub fn listen(context: Arc<Context>, door: Door, at: SocketAddr, ping: Duration) -> std::io::Result<Server> {
+        let listener = TcpListener::bind(at)?;
+        let at = listener.local_addr()?;
+        #[cfg(unix)]
+        if door != Door::Loopback {
+            listener.set_nonblocking(true)?;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let open = Arc::new(AtomicUsize::new(0));
+        let accepting = {
+            let stop = stop.clone();
+            std::thread::Builder::new().name("client-access".into()).spawn(move || accept(&listener, door, &context, &stop, &open, ping))?
+        };
+        Ok(Server { at, stop, sweeping: None, accepting: Some(accepting), swept: None })
     }
 
     pub fn port(&self) -> u16 {
-        self.port
+        self.at.port()
     }
 }
 
@@ -96,8 +107,9 @@ impl Drop for Server {
             let _ = swept.join();
         }
         // The accepting thread waits in `accept`: a connection of our own wakes it to see the flag. Should that
-        // connection fail, the thread is left to end with the next one rather than waited for.
-        let woken = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, self.port)), Duration::from_secs(1)).is_ok();
+        // connection fail, the thread is left to end with the next one rather than waited for. An address that left
+        // this computer takes no connection, so there the thread looks at the flag by itself (`next`).
+        let woken = TcpStream::connect_timeout(&self.at, Duration::from_secs(1)).is_ok() || (cfg!(unix) && !self.at.ip().is_loopback());
         if let Some(accepting) = self.accepting.take()
             && woken
         {
@@ -106,19 +118,43 @@ impl Drop for Server {
     }
 }
 
-fn accept(listener: &TcpListener, context: &Arc<Context>, stop: &Arc<AtomicBool>, open: &Arc<AtomicUsize>, ping: Duration) {
-    for connection in listener.incoming() {
+/// The next connection. On a network address it is waited for a second at a time: `WouldBlock` when none came.
+fn next(listener: &TcpListener, door: Door) -> std::io::Result<TcpStream> {
+    #[cfg(unix)]
+    if door != Door::Loopback {
+        use std::os::fd::AsRawFd;
+        let mut ready = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one `pollfd` on this stack, and a listener that outlives the call.
+        unsafe { libc::poll(&mut ready, 1, 1000) };
+        let (stream, _) = listener.accept()?;
+        stream.set_nonblocking(false)?;
+        return Ok(stream);
+    }
+    let _ = door;
+    listener.accept().map(|(stream, _)| stream)
+}
+
+fn accept(listener: &TcpListener, door: Door, context: &Arc<Context>, stop: &Arc<AtomicBool>, open: &Arc<AtomicUsize>, ping: Duration) {
+    loop {
+        let connection = next(listener, door);
         if stop.load(Ordering::Acquire) {
             return;
+        }
+        if connection.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock) {
+            continue;
         }
         let Ok(stream) = connection else {
             // Out of file descriptors, most likely: wait for some to come back rather than spin.
             std::thread::sleep(Duration::from_millis(50));
             continue;
         };
-        // The socket is bound to 127.0.0.1, so nothing else can connect; a peer that is not this computer is
-        // dropped all the same.
-        if !stream.peer_addr().is_ok_and(|peer| peer.ip().is_loopback()) {
+        // A socket bound to 127.0.0.1 takes nothing else; a peer that is not this computer is dropped all the same.
+        // One on a local network takes the devices of that network: what a router forwards from elsewhere is dropped.
+        let known = |peer: SocketAddr| match door {
+            Door::Loopback => peer.ip().is_loopback(),
+            Door::Network { lan, .. } => lan.holds(peer.ip()),
+        };
+        if !stream.peer_addr().is_ok_and(known) {
             continue;
         }
         let slot = Slot(open.clone());
@@ -133,11 +169,11 @@ fn accept(listener: &TcpListener, context: &Arc<Context>, stop: &Arc<AtomicBool>
             finish(&stream, 64 * 1024, Duration::from_millis(200));
             continue;
         }
-        let context = context.clone();
+        let (context, stop) = (context.clone(), stop.clone());
         // A thread that cannot start drops the connection and its slot.
         let _ = std::thread::Builder::new().name("client-access-request".into()).spawn(move || {
             let _slot = slot;
-            serve(&context, &stream, ping);
+            serve(&context, door, &stream, &stop, ping);
             finish(&stream, LINGER_BYTES, LINGER);
         });
     }
@@ -181,7 +217,23 @@ impl Read for Until<'_> {
     }
 }
 
-fn serve(context: &Arc<Context>, stream: &TcpStream, ping: Duration) {
+/// A request's body, until the listener on a local network that took it closes: nothing is stored from there after
+/// the owner turned network access off. The listener on 127.0.0.1 lets what it began finish.
+struct Body<'a> {
+    stream: &'a TcpStream,
+    door: Door,
+    stop: &'a AtomicBool,
+}
+
+impl Read for Body<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let mut stream = self.stream;
+        let read = stream.read(buffer)?;
+        if self.door != Door::Loopback && self.stop.load(Ordering::Acquire) { Err(std::io::ErrorKind::ConnectionAborted.into()) } else { Ok(read) }
+    }
+}
+
+fn serve(context: &Arc<Context>, door: Door, stream: &TcpStream, stop: &AtomicBool, ping: Duration) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(IDLE_LIMIT));
     let mut head = match http::read_head(&mut Until { stream, deadline: Instant::now() + HEAD_LIMIT }) {
@@ -193,9 +245,9 @@ fn serve(context: &Arc<Context>, stream: &TcpStream, ping: Duration) {
     };
     let _ = stream.set_read_timeout(Some(IDLE_LIMIT));
     let head_only = head.method == "HEAD";
-    let mut body: &TcpStream = stream;
+    let mut body = Body { stream, door, stop };
     let mut out: &TcpStream = stream;
-    match api::handle(context, &mut head, &mut body) {
+    match api::handle(context, door, &mut head, &mut body) {
         Outcome::Answer(response) => {
             let _ = http::write_response(&mut out, &response, head_only);
         }

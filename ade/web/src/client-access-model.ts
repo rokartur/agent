@@ -1,6 +1,6 @@
 // What the client access page says, apart from how it draws it: scopes as the pairing dialog offers them, the port
 // and the times in words, and what a change that ends live connections tells the owner before it is made.
-import type { ClientAccessView, ClientView, QrCode, Scope, ScopeOption } from "./client-access-ipc";
+import type { ClientAccessView, ClientView, NetworkAddressView, QrCode, Scope, ScopeOption } from "./client-access-ipc";
 
 export const MIN_PORT = 1024;
 export const MAX_PORT = 65535;
@@ -88,13 +88,40 @@ export function switchNote(view: ClientAccessView, enable: boolean): string {
     const where = view.port ? ` on port ${view.port}` : "";
     return `Agent starts a server on this computer only (127.0.0.1)${where}. Nothing on your network reaches it until you route an address to it. Devices connect only after you pair them.`;
   }
-  return `The server stops and its port closes. ${disconnectNote(view)} Paired devices stay paired and connect again when you turn client access back on.`;
+  const network = view.network.enabled ? " Network access is turned off with it." : "";
+  return `The server stops and its port closes.${network} ${disconnectNote(view)} Paired devices stay paired and connect again when you turn client access back on.`;
+}
+
+/** The addresses the network access switch asks about: those of the networks this computer is on. A network inside
+ * it, for its virtual machines or containers, is offered there only when there is no other. */
+export function offeredAddresses(view: ClientAccessView): NetworkAddressView[] {
+  const outside = view.network.addresses.filter((address) => !address.internal);
+  return outside.length > 0 ? outside : view.network.addresses;
+}
+
+/** What letting the devices of these networks in means, in the order the owner has to weigh it. */
+export function networkNote(view: ClientAccessView, addresses: NetworkAddressView[]): string {
+  const where = addresses.map((address) => `${address.address} (${address.interface})`).join(" and ");
+  const internal = addresses.every((address) => address.internal);
+  const who = internal
+    ? "Every virtual machine and container on that network can then reach the port and its pairing page."
+    : "Every device on the same network can then reach the port and its pairing page, also those of guests and strangers. Only a device you pair gets further.";
+  return [
+    `Agent opens port ${view.port} on ${where}. ${who}`,
+    "It is plain HTTP. Others on the network can read what passes: your sessions, your prompts and the key that keeps the device paired, which lets them act as that device there until you revoke it. Do this only on a network you trust. Elsewhere, use Tailscale HTTPS or an SSH forward.",
+    `The server restarts. ${disconnectNote(view)}`,
+  ].join("\n\n");
+}
+
+/** What closing the port on the local network does. */
+export function networkOffNote(view: ClientAccessView): string {
+  return `The port closes on the network and what devices have open there ends at once. The server restarts on this computer only. ${disconnectNote(view)}\n\nDevices paired over the network stay in the list, but cannot connect while this is off.`;
 }
 
 /** What moving the listener to `port` does. */
 export function portNote(view: ClientAccessView, port: number): string {
   if (!view.running) return `Client access will listen on port ${port} when you turn it on.`;
-  return `The server restarts on port ${port}. ${disconnectNote(view)} A forward or proxy that points at port ${view.port} has to point at ${port} afterwards.`;
+  return `The server restarts on port ${port}. ${disconnectNote(view)} A forward or proxy that points at port ${view.port} has to point at ${port} afterwards.${view.network.enabled ? " Devices on your network open the new port too." : ""}`;
 }
 
 /** What removing a declared address does. */
@@ -114,11 +141,14 @@ export function sshForward(port: number): string {
   return `ssh -N -L ${port}:127.0.0.1:${port} <user>@<this-computer>`;
 }
 
-/** The addresses a pairing link may open: this computer's own first, then the declared ones. */
+/** The addresses a pairing link may open: this computer's own first, the declared ones, then the local network's. */
 export function linkAddresses(view: ClientAccessView): { value: string; label: string }[] {
   return [
     { value: "", label: `This computer only (${view.local})` },
     ...view.addresses.map((address) => ({ value: address.origin, label: address.origin })),
+    ...view.network.addresses
+      .filter((address) => address.listening)
+      .map((address) => ({ value: address.origin, label: `${address.origin} (local network, not encrypted)` })),
   ];
 }
 
