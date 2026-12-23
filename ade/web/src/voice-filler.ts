@@ -11,6 +11,12 @@ export function withoutFillers(text: string, language: string, cue: string) {
     .trim();
 }
 
+/** Whether `engine` is a place away from this device: a linked environment or a cloud provider. */
+export const awayEngine = (engine: string | null) =>
+  !!engine && (engine.startsWith("environment:") || cloudEngine(engine));
+export const cloudEngine = (engine: string | null) =>
+  engine === "openai" || engine === "xai" || engine === "openrouter" || engine === "elevenlabs";
+
 /** Apple Speech owns silence detection and word selection. Apply dictionary
  * aliases to that transcript only when a cleanup pass has been requested. */
 export function transcriptWords(
@@ -23,6 +29,6 @@ export function transcriptWords(
   spell: (words: string) => string,
 ) {
   if (engine === "apple") return withCleanup ? spell(raw) : raw;
-  if (engine !== "whisper" && engine !== "fake") return raw;
+  if (engine !== "whisper" && engine !== "fake" && !awayEngine(engine)) return raw;
   return spell(removeFillers ? withoutFillers(raw, language, cue) : raw);
 }

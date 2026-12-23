@@ -32,6 +32,7 @@ import {
   type VoiceStatus,
 } from "./media-ipc";
 import { savePrefs, useMediaPrefs, unloadTimes, type MediaPrefs } from "./media-prefs";
+import { VoiceDestination } from "./voice-settings-destination";
 import { SpeechDictionary } from "./settings-speech-dictionary";
 import { MicrophoneTests } from "./microphone-tests";
 import { useTranslation } from "./internationalization";
@@ -293,6 +294,7 @@ export function VoiceSettingsView({
   problem,
   privacy,
   microphone,
+  destination,
   actions,
 }: {
   status: VoiceStatus;
@@ -303,6 +305,8 @@ export function VoiceSettingsView({
   /** Whether this system has privacy pages to open for the microphone and for speech recognition. */
   privacy: boolean;
   microphone?: React.ReactNode;
+  /** What the chosen place away from this device needs. */
+  destination?: React.ReactNode;
   actions: VoiceSettingsActions;
 }) {
   const [query, setQuery] = useState("");
@@ -341,6 +345,7 @@ export function VoiceSettingsView({
           value={prefs.voiceEngine}
           onChange={actions.engine}
         />
+        {destination}
         <ul aria-label="Voice engines" className="flex flex-col gap-1 text-sm">
           {status.engines.map((engine) => (
             <li key={engine.id} data-available={engine.available}>
@@ -651,7 +656,7 @@ export function VoiceSettingsPanel({ project }: { project?: string }) {
     translate: (speechTranslateToEnglish) => void savePrefs({ speechTranslateToEnglish }),
     engine: (id) => {
       savePrefs({ voiceEngine: id });
-      if (id === "off" || id === "apple") unload();
+      if (id !== "auto" && id !== "whisper") unload();
     },
     language: (language) => void apply(voiceSettingsSet({ language })),
     model: (action, name) => {
@@ -690,6 +695,7 @@ export function VoiceSettingsPanel({ project }: { project?: string }) {
           <Cleanup apple={(prefs.voiceEngine === "auto" ? status.data.engine : prefs.voiceEngine) === "apple"} />
         </>
       }
+      destination={<VoiceDestination engine={prefs.voiceEngine} engines={status.data.engines} />}
       prefs={prefs}
       problem={problem}
       privacy={/Mac/.test(navigator.userAgent)}

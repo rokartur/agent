@@ -219,6 +219,14 @@ describe("the error note (VO-06)", () => {
     expect(buttons(again).map((button) => button.label)).toEqual(["Try again", "Dismiss"]);
   });
 
+  test("a place away from this device that failed is named in sight (VOX-01)", () => {
+    const away = voiceError("environment-failed: Studio did not answer at http://127.0.0.1:4000.");
+    const named = renderToStaticMarkup(<VoiceNote error={away} onRetry={noop} onDismiss={noop} />);
+    // Which computer did not take the recording is on the page, not only in a tooltip.
+    expect(named).toContain("<span>. Studio did not answer at http://127.0.0.1:4000.</span>");
+    expect(named).toContain(">Try again</button>");
+  });
+
   test("no speech is a note with nothing to press but Dismiss", () => {
     const silent = voiceError({ code: "no-speech", message: "Heard nothing." });
     const html = renderToStaticMarkup(<VoiceNote error={silent} onRetry={noop} onSettings={noop} onDismiss={noop} />);

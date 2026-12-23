@@ -3,7 +3,7 @@
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
-import type { VoiceModel, VoiceStatus } from "./media-ipc";
+import type { VoiceEngine, VoiceModel, VoiceStatus } from "./media-ipc";
 import {
   SPEED_CHOICES,
   VOICE_LANGUAGES,
@@ -37,9 +37,10 @@ const STOPPED = "The download of base stopped: (18) transfer closed. Download it
 
 const STATUS: VoiceStatus = {
   engines: [
-    { id: "apple", label: "On-device (Apple)", available: true, live: true, reason: null },
+    { id: "apple", kind: "local", label: "On-device (Apple)", available: true, live: true, reason: null },
     {
       id: "whisper",
+      kind: "local",
       label: "Whisper (local model)",
       available: false,
       live: false,
@@ -111,6 +112,17 @@ describe("the choices of the Voice page (SET-14, SET-15)", () => {
     expect(engineChoices({ engines: [], engine: null }, "auto")).toEqual([{ value: "auto", label: "Automatic" }]);
     expect(engineChoices(STATUS, "cloud").at(-1)).toEqual({ value: "cloud", label: "cloud (not on this device)" });
     expect(engineChoices(STATUS, "whisper")).toHaveLength(3);
+    const away: VoiceEngine[] = [
+      { id: "environment:up", kind: "environment", label: "Studio", available: true, live: false, reason: null },
+      { id: "xai", kind: "cloud", label: "Grok", available: false, live: false, reason: "Add your xAI API key." },
+    ];
+    // Named with this device's own: chosen by the user alone, never by "Automatic".
+    expect(engineChoices({ engines: away, engine: null }, "environment:gone")).toEqual([
+      { value: "auto", label: "Automatic" },
+      { value: "environment:up", label: "Studio" },
+      { value: "xai", label: "Grok (not set up)" },
+      { value: "environment:gone", label: "Environment no longer linked" },
+    ]);
   });
 
   test("an engine's line says how it hears, or why it cannot", () => {

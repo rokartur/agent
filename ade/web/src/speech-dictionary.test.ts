@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { correctSpeech, parseDictionary, vocabulary, dictionaryKey } from "./speech-dictionary";
+import { expect, test, vi } from "vitest";
+import { correctSpeech, parseDictionary, speechHints, vocabulary, dictionaryKey } from "./speech-dictionary";
 const words = Array.from({ length: 100 }, (_, i) => ({ term: "word " + i, aliases: [] }));
 test("the 101st entry, ninth alias, duplicate or invalid term is rejected before saving", () => {
   expect(parseDictionary(words)).toEqual(words);
@@ -31,4 +31,16 @@ test("project spellings win, self-contained words only and no cascades or regex 
   expect(dictionaryKey()).not.toBe(dictionaryKey("one"));
   expect(vocabulary(words, project).has("word 98")).toBe(false);
   expect(vocabulary(words, project).has("word 97")).toBe(true);
+});
+
+test("a cloud provider hears the project's name and each term once, not the aliases", () => {
+  const kept = new Map([
+    [dictionaryKey(), JSON.stringify([{ term: "Pi", aliases: ["pie"] }])],
+    [dictionaryKey("/work/agent"), JSON.stringify([{ term: "Świerk", aliases: ["shweerk"] }])],
+  ]);
+  vi.stubGlobal("localStorage", { getItem: (key: string) => kept.get(key) ?? null });
+  expect(speechHints("/work/agent")).toEqual(["agent", "Świerk", "Pi"]);
+  expect(speechHints("C:\\work\\agent\\")).toEqual(["agent", "Pi"]);
+  expect(speechHints()).toEqual(["Pi"]);
+  vi.unstubAllGlobals();
 });

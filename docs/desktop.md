@@ -196,6 +196,20 @@ A terminal can run programs and change files with your operating system privileg
 
 Under **Device terminals**, end one shell or all of them. Ending a shell can lose unsaved work. **Turn off terminal access** also cancels unused terminal links and revokes devices paired for terminal access. Ordinary device pairings stay in place.
 
+## Choose where dictation is transcribed
+
+Open **Settings → Voice** and pick a place under **Transcribe with**. **Automatic** uses an engine on this computer and never sends a recording away.
+
+- **On-device (Apple)** needs macOS 26 or later. **Whisper (local model)** needs `ffmpeg`, `whisper-server` and a downloaded model.
+- A linked environment is listed by its name. Agent records here and sends the finished recording there, where the Whisper model chosen on that computer transcribes it. The link must allow more than reading sessions, and both computers need this version of Agent or later.
+- **OpenAI**, **Grok**, **OpenRouter** and **ElevenLabs** need your own API key, and the provider charges your account. Paste a key, or give a `keychain:` or `op://` reference. For OpenRouter you can choose **Sign in with OpenRouter** instead. Agent offers only the OpenRouter models listed with zero data retention.
+
+A key you paste or sign in for goes to the system keychain: the login keychain on macOS, Credential Manager on Windows, or the desktop keyring on Linux, which needs `secret-tool`. `settings.json` holds only a reference to it.
+
+If the place you chose cannot be reached, dictation ends with an error that names it. Agent does not send the recording anywhere else and does not switch to an engine on this computer. Choose another place yourself, or try again.
+
+On Windows, dictation needs `ffmpeg` and transcribes in a linked environment or with a cloud provider. The local engines do not run there yet.
+
 ## Use Agent in another app
 
 Choose **Use Agent in another app (MCP)** from the command palette. Select the app and the access it needs. Review any sign-in request in **Sharing & access**. If the app or requested permissions are unfamiliar, deny the request. You can revoke a connected app later from **Authorized clients**.

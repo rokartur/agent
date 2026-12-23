@@ -13,6 +13,10 @@ export type DictationOptions = {
   streaming?: boolean;
   microphones?: string[];
   silence_filtering?: boolean;
+  /** The words of the user's dictionaries, for a cloud provider that takes hints. */
+  words?: string[];
+  /** The OpenRouter model that transcribes. */
+  cloud_model?: string;
   /** An engine of `voiceStatus`; null lets the app choose. */
   engine: string | null;
   /** A language code for the whisper engine; null uses `voice_language`. */
@@ -30,7 +34,10 @@ export type DictationEvent =
   | { kind: "stopped" };
 
 export type VoiceEngine = {
+  /** `apple`, `whisper`, `environment:<link>`, or a cloud provider's id. */
   id: string;
+  /** Where it hears the user; the app itself only ever picks a local one. */
+  kind: "local" | "environment" | "cloud";
   label: string;
   available: boolean;
   /** It reports words while the user still speaks. */
@@ -95,6 +102,35 @@ export type PrivacyPane =
   | "microphone"
   | "speech_recognition"
   | "full_disk_access";
+
+export type CloudProviderId = "openai" | "xai" | "openrouter" | "elevenlabs";
+/** The cloud speech providers and where each one's key is; never the key. */
+export type CloudVoice = {
+  providers: { id: CloudProviderId; label: string; company: string; key: "none" | "saved" | "reference" }[];
+  /** Why the keys cannot be changed here; null when they can. */
+  locked: string | null;
+  onepassword: boolean;
+};
+export type CloudModel = { id: string; name: string };
+export type OpenRouterSignIn = { id: string; paste_code: boolean };
+export type OpenRouterSignInStatus = "pending" | "signed-in" | "rejected" | "unavailable" | "expired";
+
+export const voiceCloud = () => invoke<CloudVoice>("voice_cloud");
+/** Keeps a key in the system's keychain, or a `keychain:` or `op://` reference as it is. */
+export const voiceCloudKeySet = (provider: CloudProviderId, key: string) =>
+  invoke<CloudVoice>("voice_cloud_key_set", { provider, key });
+export const voiceCloudKeyRemove = (provider: CloudProviderId) =>
+  invoke<CloudVoice>("voice_cloud_key_remove", { provider });
+/** OpenRouter's transcription models that run with zero data retention. */
+export const voiceCloudModels = () => invoke<CloudModel[]>("voice_cloud_models");
+/** Opens OpenRouter's sign-in page; with `paste` it shows a code for `voiceOpenrouterFinish`. */
+export const voiceOpenrouterSignIn = (paste: boolean) =>
+  invoke<OpenRouterSignIn>("voice_openrouter_sign_in", { paste });
+export const voiceOpenrouterStatus = (id: string) =>
+  invoke<[OpenRouterSignInStatus, string | null]>("voice_openrouter_status", { id });
+export const voiceOpenrouterFinish = (id: string, code: string) =>
+  invoke<void>("voice_openrouter_finish", { id, code });
+export const voiceOpenrouterCancel = (id: string) => invoke<void>("voice_openrouter_cancel", { id });
 
 /** Whether any dictation engine can run now. Asking never opens a system prompt. */
 export const dictationAvailable = () => invoke<boolean>("dictation_available");

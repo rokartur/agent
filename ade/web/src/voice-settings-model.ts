@@ -38,12 +38,15 @@ export function engineChoices(status: Pick<VoiceStatus, "engines" | "engine">, c
     { value: "auto", label: pick ? `Automatic (${pick.label})` : "Automatic" },
     ...status.engines.map((engine) => ({
       value: engine.id,
-      label: engine.available ? engine.label : `${engine.label} (not available)`,
+      label: engine.available
+        ? engine.label
+        : `${engine.label} (${engine.kind === "cloud" ? "not set up" : "not available"})`,
     })),
   ];
   // One chosen in another build of the app stays visible: it is why voice input does not start here.
   if (choices.some((choice) => choice.value === chosen)) return choices;
-  return [...choices, { value: chosen, label: `${chosen} (not on this device)` }];
+  const label = chosen.startsWith("environment:") ? "Environment no longer linked" : `${chosen} (not on this device)`;
+  return [...choices, { value: chosen, label }];
 }
 
 /** One line per engine: that it is ready and how it hears, or why it cannot run. */

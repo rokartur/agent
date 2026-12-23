@@ -15,6 +15,8 @@ export type MediaPrefs = {
   voiceMicrophones?: string[];
   /** A dictation engine of `voiceStatus`, or "auto" for the app's choice. */
   voiceEngine: string;
+  /** The OpenRouter model that transcribes, when it is not the default. */
+  voiceOpenRouterModel?: string;
   rawAudio: boolean;
   speechTranslateToEnglish: boolean;
   voiceShortcutMode: "auto" | "hold" | "toggle";
@@ -26,6 +28,8 @@ export type MediaPrefs = {
 
 export type PrefsStorage = Pick<Storage, "getItem" | "setItem">;
 
+/** T3 Code's first choice of an OpenRouter model. */
+export const DEFAULT_OPENROUTER_MODEL = "openai/whisper-large-v3-turbo";
 export const PREFS_KEY = "agent.media.prefs.v1";
 export const DEFAULT_PREFS: MediaPrefs = {
   speechAcceleration: "auto",
@@ -72,6 +76,11 @@ export function loadPrefs(storage: PrefsStorage | null = deviceStorage()): Media
     cleanup.speechCorrectionWord = own.speechCorrectionWord.slice(0, 64);
   return {
     ...cleanup,
+    ...(typeof own.voiceOpenRouterModel === "string" &&
+    own.voiceOpenRouterModel &&
+    own.voiceOpenRouterModel.length <= 160
+      ? { voiceOpenRouterModel: own.voiceOpenRouterModel }
+      : {}),
     ...(typeof own.readAloudVoice === "string" && own.readAloudVoice && own.readAloudVoice.length <= 2048
       ? { readAloudVoice: own.readAloudVoice }
       : {}),

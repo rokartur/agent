@@ -400,7 +400,7 @@ test("the voice commands answer for the test's home and refuse what is not a lan
 
   const status = (await invoke(page, "voice_status")) as Status;
   expect(status).toMatchObject({
-    engines: [{ id: "fake", label: "Test voice", available: true, live: true, reason: null }],
+    engines: [{ id: "fake", label: "Test voice", available: true, live: true, reason: null, kind: "local" }],
     engine: "fake",
     recorder: null,
     model: "tiny",
