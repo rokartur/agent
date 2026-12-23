@@ -1325,6 +1325,12 @@ pub(crate) fn running_agent(app: &AppHandle, id: &str) -> Result<Arc<Agent>, Str
     live.and_then(|live| live.agent.lock().unwrap().clone()).ok_or_else(|| "The app's thread is not running. Send a message in this thread to use the app again.".into())
 }
 
+/// Whether the agent of session `id` still listens to the app of call `call`; an error says why not.
+pub(crate) fn app_heard(app: &AppHandle, id: &str, call: &str) -> Result<(), String> {
+    let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned().ok_or("The app's thread is not running. Send a message in this thread to use the app again.")?;
+    live.state.lock().unwrap().app_heard(call)
+}
+
 /// A prediction is ephemeral. It can only come from the already running adapter, once per turn.
 /// This command never invokes a tool or starts a conversation.
 #[tauri::command]

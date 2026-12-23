@@ -1059,7 +1059,7 @@ impl Session {
             blocks.insert(0, json!({"type": "text", "text": format!("Since your last turn:\n{}", notes.join("\n"))}));
         }
         if std::mem::take(&mut self.meta.handoff) {
-            let history = event::history(self.records.iter().map(|record| &record.event), self.settings().handoff_budget());
+            let history = event::history(event::since_fresh(&self.records).iter().map(|record| &record.event), self.settings().handoff_budget());
             if !history.is_empty() {
                 blocks.insert(0, json!({"type": "text", "text": history}));
             }
