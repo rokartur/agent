@@ -1,9 +1,9 @@
 # Dowód: /help i /hotkeys w prawdziwym TUI na testowym HOME
 
-- Data: 2026-12-22 15:16 UTC
-- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `a8fd78a2bf0230f0…`)
-- Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
-- HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-23 11:29 UTC
+- Program: `/Volumes/Kingston/offload.noindex/developer/agent/.agents/worktrees/ade-int/cli/target/debug/agent` (sha256 `d171856a8a4dcdb2…`)
+- Rewizja niedostępna w kopii bez metadanych Git.
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-0305799j/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Terminal: tmux 200×150, `TERM=xterm-256color`, macOS (etykiety skrótów w wariancie macOS)
 - Kroki: start `agent` → `/help` → `/clear` → `/hotkeys` → `/quit`
 - Procesy z tym HOME po `/quit`: 0
@@ -12,8 +12,8 @@
 
 ```text
  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.159                                                                                                                                       ╭────────────────────────────────╮
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/v9/cn3/T/par/work │
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/v9/cn3/T/par/work                                                                                                                       │ loading models                 │
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/mn/xzb/T/par/work │
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/mn/xzb/T/par/work                                                                                                                       │ loading models                 │
                                                                                                                                                                     │ ● high                         │
 ℹ skills: 0 loaded                                                                                                                                                  │ ctx 0%                         │
 ℹ ponytail: loaded, level full                                                                                                                                      │ permission: ask                │
@@ -122,55 +122,56 @@
 ```text
 ℹ hotkeys
   Send & Prompts
-    !                       shell mode (run a bash command)
-    /                       commands and skills menu
-    @                       file path completion
-    /btw                    ask a side question without saving to the session
-    Enter                   send; while working, steers the turn or queues it per Messages while working
-    Option+Enter            while working, send the other way; otherwise a new line
-    Shift+Enter, Ctrl+J     new line
-    Tab                     complete a /command, /skill, @path, or accept ghost suggestion
-    Up, Down                prompt history and menu selection
-    Ctrl+P, Ctrl+N          previous / next history entry
-    Ctrl+R                  search previous prompts
-    Option+Up               edit queued and steering messages
+    !                           shell mode (run a bash command)
+    /                           commands and skills menu
+    @                           file path completion
+    /btw                        ask a side question without saving to the session
+    Enter                       send; while working, steers the turn or queues it per Messages while working
+    Option+Enter                while working, send the other way; otherwise a new line
+    Ctrl+Enter, Ctrl+X Ctrl+S   while working, send the draft and everything waiting now
+    Shift+Enter, Ctrl+J         new line
+    Tab                         complete a /command, /skill, @path, or accept ghost suggestion
+    Up, Down                    prompt history and menu selection
+    Ctrl+P, Ctrl+N              previous / next history entry
+    Ctrl+R                      search previous prompts
+    Option+Up                   edit queued and steering messages
   Edit & Clipboard
-    Cmd+Z, Ctrl+_           undo the last edit
-    Ctrl+A E U K W          line editing (kills push to kill ring)
-    Ctrl+Y, Option+Y        yank killed text, cycle kill ring
-    Option+D, Ctrl+Delete   delete word forward
-    Ctrl+G, Ctrl+X Ctrl+E   open the prompt in $VISUAL / $EDITOR
-    Ctrl+S                  stash or restore the current draft
-    Ctrl+V                  paste image from clipboard
-    Cmd+C                   copy selected text
-    Ctrl+C                  clear the editor
+    Cmd+Z, Ctrl+_               undo the last edit
+    Ctrl+A E U K W              line editing (kills push to kill ring)
+    Ctrl+Y, Option+Y            yank killed text, cycle kill ring
+    Option+D, Ctrl+Delete       delete word forward
+    Ctrl+G, Ctrl+X Ctrl+E       open the prompt in $VISUAL / $EDITOR
+    Ctrl+S                      stash or restore the current draft
+    Ctrl+V                      paste image from clipboard
+    Cmd+C                       copy selected text
+    Ctrl+C                      clear the editor
   View & Modes
-    ?                       toggle inline shortcuts sheet (empty editor)
-    Ctrl+O                  expand or collapse tool output and thinking
-    Ctrl+L                  redraw the screen
-    Shift+Tab               cycle ask, accept edits, plan and auto (also Alt+M)
-    Option+T                cycle thinking / effort level
-    Option+P                open the model picker
-    Option+Shift+P          cycle models pinned with Tab in /model
-    Option+O                step speed, as /fast
-    PageUp, PageDown        scroll the transcript
-    Option+Down             jump to the latest message
-    Down                    walk shells, agents, sessions and workflows below the prompt (empty editor)
-    Cmd+Shift+B             switch branch or move session to another worktree
+    ?                           toggle inline shortcuts sheet (empty editor)
+    Ctrl+O                      expand or collapse tool output and thinking
+    Ctrl+L                      redraw the screen
+    Shift+Tab                   cycle ask, accept edits, plan and auto (also Alt+M)
+    Option+T                    cycle thinking / effort level
+    Option+P                    open the model picker
+    Option+Shift+P              cycle models pinned with Tab in /model
+    Option+O                    step speed, as /fast
+    PageUp, PageDown            scroll the transcript
+    Option+Down                 jump to the latest message
+    Down                        walk shells, agents, sessions and workflows below the prompt (empty editor)
+    Cmd+Shift+B                 switch branch or move session to another worktree
   Panels
-    /effort                 Left/Right adjust · s session only · Tab toggle Ultracode
-    /model                  Tab pin · Left/Right adjust effort
-    /config                 Up/Down across tabs, search and settings · Left/Right tabs
-    /git                    Enter open diff · Left/Right fold checkout · q close sidebar
-    /voice                  Enter stop and transcribe · Esc or Ctrl+C cancel
-    Ctrl+X O / Y            inspect or approve last auto-mode denial
+    /effort                     Left/Right adjust · s session only · Tab toggle Ultracode
+    /model                      Tab pin · Left/Right adjust effort
+    /config                     Up/Down across tabs, search and settings · Left/Right tabs
+    /git                        Enter open diff · Left/Right fold checkout · q close sidebar
+    /voice                      Enter stop and transcribe · Esc or Ctrl+C cancel
+    Ctrl+X O / Y                inspect or approve last auto-mode denial
   Stop
-    Esc                     close shortcuts / panel, or abort the running turn (before any answer, retracts the prompt)
-    Ctrl+B                  move a running foreground command or subagent to the background
-    Esc Esc                 rewind to an earlier prompt, its files or both (idle)
-    Ctrl+Z                  suspend to the shell (fg resumes; the session server keeps running)
-    Ctrl+C Ctrl+C           quit
-    Ctrl+D                  quit on an empty editor
+    Esc                         close shortcuts / panel, or abort the running turn (before any answer, retracts the prompt)
+    Ctrl+B                      move a running foreground command or subagent to the background
+    Esc Esc                     rewind to an earlier prompt, its files or both (idle)
+    Ctrl+Z                      suspend to the shell (fg resumes; the session server keeps running)
+    Ctrl+C Ctrl+C               quit
+    Ctrl+D                      quit on an empty editor
 ```
 
 ## Pliki w HOME po /quit
@@ -183,10 +184,10 @@
 .agents/modes
 .agents/modes/ponytail.md
 .agents/peers
-.agents/peers/65997.json
-.agents/peers/65997.sock
+.agents/peers/75328.json
+.agents/peers/75328.sock
 .agents/serve
 .agents/sessions
-.agents/sessions/882af544.jsonl
-.agents/sessions/be425e00.jsonl
+.agents/sessions/c277be30.jsonl
+.agents/sessions/fa721108.jsonl
 ```

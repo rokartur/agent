@@ -1861,7 +1861,7 @@ mod tests {
         assert_eq!(user_input(&link), json!({"type": "text", "text": "/w/blob.bin"}));
     }
 
-    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.179.0, the bundle of every type; the weekly
+    /// `codex app-server generate-json-schema --experimental` of codex-cli 0.180.0, the bundle of every type; the weekly
     /// `codex-schema` workflow fails when the newest Codex prints another. The transcripts were recorded on 0.174.0 to
     /// 0.177.0, so their messages are checked against the newer schema too; what changed from 0.177.0, and why the
     /// adapter needs none of it, is in `plans/ade-t3-evidence/providers.md`.

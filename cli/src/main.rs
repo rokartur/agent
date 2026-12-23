@@ -264,7 +264,7 @@ fn update_command(args: &[String]) -> Result<(), String> {
         ),
         None => println!("\n{} {} is up to date.", paint(styled, spinner::BOLD, "agent"), paint(styled, spinner::GREEN, &format!("v{current}"))),
     }
-    if let Some(version) = target.filter(|version| settings.auto_update && channel != "off" && update::is_newer(current, version)) {
+    if let Some(version) = target.filter(|version| settings.auto_update && update::follows(&channel) && update::is_newer(current, version)) {
         println!("The next start installs a newer release again. To stay on v{version}, set auto_update to false in ~/.agents/settings.json.");
     }
     if behind && !restart {

@@ -96,9 +96,14 @@ fn releases() -> String {
     test_releases().unwrap_or_else(|| RELEASES.into())
 }
 
+/// Whether a start looks for a newer release on `channel`.
+pub fn follows(channel: &str) -> bool {
+    channel != "off"
+}
+
 /// Replaces the running binary with the newest release on `channel`. Returns the installed version.
 pub fn install_latest(channel: &str) -> Result<Option<String>, String> {
-    if channel == "off" {
+    if !follows(channel) {
         return Ok(None);
     }
     // The next start checks again, so a failed check stays quiet here; `agent update` reports it.

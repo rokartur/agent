@@ -1419,7 +1419,7 @@ fn task_stop_ends_a_session_and_its_command_and_keeps_its_transcript_and_worktre
     let sent = api.requests.try_iter().last().unwrap()["messages"].to_string();
     let answer = format!("Stopped session {id}. It stays saved, with its worktree and branch; `agent attach {id}` opens it again.");
     assert!(sent.contains(&answer), "{sent}");
-    assert!(sent.contains(&format!("No session {id} runs here.")), "{sent}");
+    assert!(sent.contains(&format!("Session {id} \\\"Orchard\\\" is saved but not running")), "{sent}");
     let sockets = std::fs::read_dir(home.dir.join(".agents/serve")).unwrap().filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|ext| ext == "sock")).count();
     assert_eq!(sockets, 1, "only the parent still serves");
     assert!(silent(&beat), "a command of the stopped session still runs");

@@ -474,7 +474,7 @@ class Env(Repo):
         self.assertUnassigned([("cli/src/agent/prompt.rs", anchor, 'let _ = env("REX_FROB");\n    ' + anchor)], "env:REX_FROB")
 
     def test_array(self):
-        self.assertUnassigned([("cli/src/update.rs", '["GH_TOKEN", "GITHUB_TOKEN"]', '["GH_TOKEN", "GITHUB_TOKEN", "FROB_TOKEN"]')], "env:FROB_TOKEN")
+        self.assertUnassigned([("cli/src/tui/client.rs", '["VISUAL", "EDITOR"]', '["VISUAL", "EDITOR", "FROB_EDITOR"]')], "env:FROB_EDITOR")
 
     def test_env_readers(self):
         code = """

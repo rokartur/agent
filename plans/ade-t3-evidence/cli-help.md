@@ -1,11 +1,10 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
-- Data: 2026-12-22 15:16 UTC
-- Program: `/private/tmp/ade-prs-1222/cli/target/debug/agent` (sha256 `a8fd78a2bf0230f0…`)
-- Rewizja: `44df77bfb7828c3e83edb6316b5f7b0cffe46d4d` + 2 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
-- HOME testowy: `/var/folders/v9/cn3kpgj53gg90zf8bdhj6n4h0000gn/T/parity-capture-rrhyb3d1/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-23 11:29 UTC
+- Program: `/Volumes/Kingston/offload.noindex/developer/agent/.agents/worktrees/ade-int/cli/target/debug/agent` (sha256 `d171856a8a4dcdb2…`)
+- Rewizja niedostępna w kopii bez metadanych Git.
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-0305799j/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
-- Opis `update` w sekcji `agent --help` odnowiony 2026-12-23 z agent 0.1.159, sha256 `c49574cce5defd74…`, rewizja `5d5bdaa2`.
 
 ## agent --help
 
@@ -566,8 +565,8 @@ error: Usage: agent service install [--on <host>]|status|restart|uninstall|prote
 .agents/modes
 .agents/modes/ponytail.md
 .agents/sessions
-.agents/sessions/3500e1e5.jsonl
-.agents/sessions/3959eabf.jsonl
-.agents/sessions/b42db3f2.jsonl
-.agents/sessions/b4f8a1fd.jsonl
+.agents/sessions/51f016b8.jsonl
+.agents/sessions/5238f1c4.jsonl
+.agents/sessions/ca135a43.jsonl
+.agents/sessions/d215b942.jsonl
 ```

@@ -281,6 +281,22 @@ shasum -a 256 /tmp/ade-t3-6517-providers-studio-schema/codex_app_server_protocol
 # oczekiwane 895d72fb172077ddbc34df6d64b662844b59ca22e1e7440978e83d53958cbf5b dla codex-cli 0.179.0
 ```
 
+### Schemat 0.179.0 → 0.180.0 (23 grudnia 2026)
+
+`ade/tests/codex-schema.json` to teraz wynik `codex app-server generate-json-schema --experimental` z
+`codex-cli 0.180.0` na Studio w pustym `HOME`, SHA-256
+`361f85af12e3e9bc0f4246f1cc59ce05f2fad11f6b37f0c232eeb77f485ca4a0`. Przejrzane różnice, wszystkie bez
+zmiany adaptera:
+
+- Nowa metoda klienta `account/organizationMessages/dismiss` z dwoma typami i pole `gateway` w odpowiedzi
+  `GetWorkspaceMessagesResponse`: ADE nie pokazuje wiadomości organizacji i metody nie wysyła.
+- Nowe pola opcjonalne w żądaniach: `ConfigReadParams.excludeOrigins`, `ExperimentalFeatureListParams.compact`
+  i `names`, `FeedbackUploadParams.modelRequestShare`, `TurnToolOutput.kind`. Pominięte zachowują działanie 0.179.0.
+- Nowe pola w odpowiedziach: `fileEnvironment` w wiadomości agenta, `kind` i `isSteer` w `functionCallOutput`,
+  `states` listy funkcji (tylko gdy klient prosi o `compact`), `OtelRequirements.resource_attributes`. Adapter
+  czyta pola po nazwie, więc nieznane pomija.
+- `daybreakProgramPropagationEnrolled`: zmienił się tylko opis.
+
 ## Otwarte
 
 - T3 Connect, rejestr ACP pobierany z sieci i generatory tekstu (T3-093): poza zakresem z założenia.

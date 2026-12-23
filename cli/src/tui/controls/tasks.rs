@@ -124,8 +124,9 @@ impl App {
                         let settings = settings::load(&home)?;
                         crate::tailnet::check(&settings, &host)?;
                         // The host stops it only for the session that started it.
-                        crate::tailnet::stop(&settings, &host, &session, &by)?;
-                        Ok(panel(format!("Stopped session {host}:{session}."), vec![choice("Back to tasks", "/tasks")]))
+                        let ended = crate::tailnet::stop(&settings, &host, &session, &by, &AtomicBool::new(false))?;
+                        let state = if ended { "Stopped" } else { "Asked to stop, still running:" };
+                        Ok(panel(format!("{state} session {host}:{session}."), vec![choice("Back to tasks", "/tasks")]))
                     })));
                 }
                 _ => return Err("Select a session to stop.".into()),

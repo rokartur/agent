@@ -796,13 +796,13 @@ fn a_review_sends_its_drafted_line_comments_for_the_head_it_read() {
     assert!(alone("request-changes", "oid7").unwrap_err().contains("Write the review's text first"));
     assert!(lab.stdin("gh").is_empty(), "nothing is sent for an older head or without a word");
     assert_eq!(review("oid7").unwrap().message, "Sent the review with 2 line comments.");
-    let sent: Value = serde_json::from_str(&lab.stdin("gh")).unwrap();
+    let sent = || serde_json::Deserializer::from_str(&lab.stdin("gh")).into_iter::<Value>().map(Result::unwrap).last().unwrap();
     assert_eq!(
-        sent,
+        sent(),
         json!({"event": "REQUEST_CHANGES", "body": "See lines", "commit_id": "oid7", "comments": [{"path": "src/a.rs", "line": 3, "side": "RIGHT", "body": "Why?"}, {"path": "src/a.rs", "line": 1, "side": "LEFT", "body": "Gone"}]})
     );
     assert_eq!(alone("approve", "oid7").unwrap().message, "Sent the review.");
-    assert!(lab.stdin("gh").ends_with(r#"{"body":"","comments":[],"commit_id":"oid7","event":"APPROVE"}"#), "{}", lab.stdin("gh"));
+    assert_eq!(sent(), json!({"event": "APPROVE", "body": "", "commit_id": "oid7", "comments": []}));
 }
 
 #[test]
