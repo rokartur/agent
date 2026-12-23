@@ -322,7 +322,7 @@ pub fn load_with_layers(root: &Path, project: &Path, folder: &Path, layers: &Lay
     let mut repos = Vec::new();
     let mut roots: Vec<PathBuf> = project_repos(project, layers)?.into_iter().map(|choice| PathBuf::from(choice.path)).collect();
     for dir in layers.project["previousAttachedFolders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from) {
-        if !roots.contains(&dir) && dir.canonicalize().is_ok_and(|real| real == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
+        if !roots.contains(&dir) && dir.canonicalize().is_ok_and(|real| plain_path(real) == dir) && dir.join(".git").symlink_metadata().is_ok_and(|info| info.is_dir()) {
             roots.push(dir);
         }
     }

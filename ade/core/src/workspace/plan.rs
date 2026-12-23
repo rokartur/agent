@@ -661,7 +661,7 @@ fn submodule_paths(repo: &Path) -> Vec<String> {
 /// Only locally attached, canonical directories can extend the project.
 /// A repository file or a swapped symlink cannot add a folder.
 pub(super) fn attached_folders(project: &Path, layers: &Layers) -> Vec<PathBuf> {
-    let root = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
+    let root = plain_path(project.canonicalize().unwrap_or_else(|_| project.to_path_buf()));
     layers.project["attachedFolders"]
         .as_array()
         .into_iter()
@@ -669,7 +669,9 @@ pub(super) fn attached_folders(project: &Path, layers: &Layers) -> Vec<PathBuf> 
         .take(REPOS_SHOWN)
         .filter_map(Value::as_str)
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.parent().is_some() && !root.starts_with(path) && path.is_dir() && path.canonicalize().is_ok_and(|real| real == *path) && !path.join(".git").is_file())
+        .filter(|path| {
+            path.is_absolute() && path.parent().is_some() && !root.starts_with(path) && path.is_dir() && path.canonicalize().is_ok_and(|real| plain_path(real) == *path) && !path.join(".git").is_file()
+        })
         .collect()
 }
 
