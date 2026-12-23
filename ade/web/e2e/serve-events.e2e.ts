@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freeCliKeys } from "./app";
 import { browserSettings, nativePages } from "./browser-helpers";
-import { chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
+import { capture, chat, dialog, input, openSource, replies, submit } from "./serve-command-fixture";
 import { test, expect } from "./serve-fixture";
 
 test("EVT-01 EVT-03 streaming Markdown, a thinking preview, refusal and activity errors", async ({ shared }) => {
@@ -140,6 +142,108 @@ test("EVT-02 Code nests its tools and keeps success and failure details", async 
   await expect(replies(reopened.page).last()).toContainText("Checked the transcript.");
   await expect(chat(reopened.page).getByRole("button", { name: /^Code / })).toHaveCount(1);
   await expect(chat(reopened.page).locator("[data-tool-progress], [data-script]")).toHaveCount(0);
+});
+
+test("TOOL-25 WebSearch filters, lists its linked results and keeps the full reply for GetSearchContent", async ({
+  shared,
+}) => {
+  const asked: URL[] = [];
+  const searxng = createServer((req, res) => {
+    asked.push(new URL(req.url!, "http://searxng"));
+    const hit = (title: string, url: string, content: string) => ({ title, url, content });
+    const results = [
+      hit("Other orchard", "https://example.com/pears", "Outside the filter."),
+      hit("Pear harvest", "https://example.org/harvest", "Snippet 418 about the harvest."),
+      hit("Pear storage", "https://docs.example.org/storage", "Snippet 732 about storage."),
+      hit("Pear prices", "https://example.org/prices", "Snippet 905 about prices."),
+    ];
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results }));
+  });
+  searxng.listen(0, "127.0.0.1");
+  await once(searxng, "listening");
+  const port = (searxng.address() as AddressInfo).port;
+  const configure = (config: object) =>
+    writeFileSync(join(shared.home, ".agents", "web-search.json"), JSON.stringify(config));
+  configure({ searxngUrl: `http://127.0.0.1:${port}` });
+  const settings = join(shared.home, ".agents", "settings.json");
+  writeFileSync(settings, JSON.stringify({ ...JSON.parse(readFileSync(settings, "utf8")), expand_tools: true }));
+  try {
+    const { page } = await openSource(shared, { trustProject: true });
+    const { model } = shared;
+    // A search answers in the background, so the turn may already end when its results start the next one.
+    const allowUntil = async (answer: string) => {
+      const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
+      await expect(async () => {
+        if (await allow.isVisible()) await allow.click();
+        await expect(replies(page).last()).toContainText(answer, { timeout: 500 });
+      }).toPass({ timeout: 20000 });
+    };
+    const reports = chat(page).locator('[data-row="trigger"]');
+    const filters = {
+      provider: "searxng",
+      numResults: 2,
+      recencyFilter: "week",
+      domainFilter: ["example.org"],
+      category: "news",
+    };
+    model.replies.push(
+      { tool: { id: "pears", name: "WebSearch", input: { query: "pear harvest", ...filters } } },
+      { text: "The search is running." },
+      { text: "Two sources arrived." },
+    );
+    await submit(page, "Search for the pear harvest.");
+    await allowUntil("Two sources arrived.");
+    expect(asked).toHaveLength(1);
+    expect(Object.fromEntries(asked[0]!.searchParams)).toEqual({
+      q: "pear harvest site:example.org",
+      format: "json",
+      time_range: "week",
+      categories: "news",
+    });
+    const card = reports.last();
+    await expect(card.getByRole("button", { name: "web-pears" })).toBeVisible();
+    if ((await card.getByRole("button", { name: "web-pears" }).getAttribute("aria-expanded")) === "false")
+      await card.getByRole("button", { name: "web-pears" }).click();
+    for (const text of ["Pear harvest", "https://example.org/harvest", "https://docs.example.org/storage"])
+      await expect(card).toContainText(text);
+    await expect(card).not.toContainText("Other orchard");
+    await expect(card).not.toContainText("Pear prices");
+    const link = card.getByRole("link", { name: "https://example.org/harvest", exact: true });
+    await link.click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Open in integrated browser" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await capture(page, "web-search");
+
+    const sent = JSON.stringify(model.requests.at(-1)?.messages);
+    expect(sent).not.toContain("Snippet 418");
+    const responseId = sent.match(/stored as responseId \\+"([^"\\]+)/)![1]!;
+    model.replies.push(
+      { tool: { id: "full", name: "GetSearchContent", input: { responseId, queryIndex: 0 } } },
+      { text: "Read both snippets." },
+    );
+    await submit(page, "Read the snippets.");
+    await allowUntil("Read both snippets.");
+    expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain("Snippet 418 about the harvest.");
+    await expect(chat(page)).toContainText("Snippet 732 about storage.");
+
+    configure({ searxngUrl: "http://127.0.0.1:1", ddgBaseUrl: "http://127.0.0.1:1" });
+    model.replies.push(
+      { tool: { id: "down", name: "WebSearch", input: { query: "plum harvest", numResults: 2 } } },
+      { text: "The second search is running." },
+      { text: "No provider answered." },
+    );
+    await submit(page, "Search for plums.");
+    await allowUntil("No provider answered.");
+    const failure = reports.last();
+    const name = failure.getByRole("button", { name: "web-down" });
+    if ((await name.getAttribute("aria-expanded")) === "false") await name.click();
+    await expect(failure).toContainText("Search failed");
+    await expect(failure).toContainText("SearXNG request failed");
+    await expect(failure).toContainText("DuckDuckGo request failed");
+  } finally {
+    searxng.close();
+    searxng.closeAllConnections();
+  }
 });
 
 test("EVT-07 a Bash result is folded by sender and returns to the model", async ({ shared }) => {

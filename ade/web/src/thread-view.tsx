@@ -30,6 +30,7 @@ import { useFeedbackRequests, type FeedbackRequest } from "./diagnostics-ipc";
 import { FEEDBACK_TRACKER_URL } from "./diagnostics-model";
 import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
+import { PanelText } from "./panel-text";
 import { pushHooks } from "./push-hooks";
 import { PushHooks } from "./push-hooks-view";
 import { secretOutcome, secretRequest } from "./secret-request";
@@ -1347,7 +1348,11 @@ const RowView = memo(function RowView({
     return (
       <div>
         <Disclosure open={isOpen()} icon="inbox" label={sender} onClick={() => flip()} />
-        {isOpen() && <p className="ps-5 text-[13px] break-words whitespace-pre-wrap text-secondary">{row.text}</p>}
+        {isOpen() && (
+          <p className="ps-5 text-[13px] break-words whitespace-pre-wrap text-secondary">
+            <PanelText text={row.text} />
+          </p>
+        )}
       </div>
     );
   switch (row.kind) {
