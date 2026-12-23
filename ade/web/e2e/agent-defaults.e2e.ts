@@ -120,6 +120,18 @@ test("SET-09, SET-10 and SET-11: permission defaults, reviewer and rule edits pr
   await page.getByRole("button", { name: "Remove allow Bash(cargo test*)" }).click();
   await page.getByRole("button", { name: "Remove rule", exact: true }).click();
   await expect.poll(() => read().permissions).toEqual({ deny: ["Read(.env*)"], ask: ["Bash(cargo *)"], allow: [] });
+  for (const [action, kept] of [
+    ["ask", "Bash(cargo *)"],
+    ["deny", "Read(.env*)"],
+  ] as const) {
+    await choose("Rule action", action);
+    await field.fill("Edit(secrets/**)");
+    await page.getByRole("button", { name: `Add ${action} rule` }).click();
+    await expect.poll(() => read().permissions[action]).toEqual([kept, "Edit(secrets/**)"]);
+    await page.getByRole("button", { name: `Remove ${action} Edit(secrets/**)` }).click();
+    await page.getByRole("button", { name: "Remove rule", exact: true }).click();
+    await expect.poll(() => read().permissions[action]).toEqual([kept]);
+  }
   expect(read().future).toEqual({ keep: true });
   await app.quit();
 });
