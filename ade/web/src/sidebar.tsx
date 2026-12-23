@@ -12,7 +12,7 @@ import { useProbeInterval } from "./background-probe";
 import { forgeLinks } from "./forge-ipc";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 import type { ToolbarIcon } from "../icons";
 import { KeepAwakeToggle } from "./background-awake";
@@ -1602,7 +1602,8 @@ export function Sidebar(props: Props) {
     let gone = false;
     let listening: Promise<() => void>;
     try {
-      listening = getCurrentWebview().onDragDropEvent((event) => {
+      // As the window: once it holds a browser tab too, Tauri tells only the window of a drop, not its page.
+      listening = getCurrentWebviewWindow().onDragDropEvent((event) => {
         if (gone || event.payload.type !== "drop" || !event.payload.paths.length) return;
         const scale = window.devicePixelRatio || 1;
         const at = document.elementFromPoint(event.payload.position.x / scale, event.payload.position.y / scale);

@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { usePromptInput } from "@rokartur/ui/prompt-input";
 import { useEffect, useRef } from "react";
 import { browse, pickFolder } from "./project-sources-ipc";
@@ -35,7 +35,8 @@ export function useComposerFolder(session: string | undefined, remote: boolean, 
       }, 500);
     };
     wrap?.addEventListener("drop", drop, true);
-    const stop = getCurrentWebview()
+    // As the window: once it holds a browser tab too, Tauri tells only the window of a drop, not its page.
+    const stop = getCurrentWebviewWindow()
       .listen<{ paths: string[]; position: { x: number; y: number } }>("tauri://drag-drop", async ({ payload }) => {
         const { x, y } = payload.position;
         const at = document.elementFromPoint(x / window.devicePixelRatio, y / window.devicePixelRatio);

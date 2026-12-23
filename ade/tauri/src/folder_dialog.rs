@@ -4,8 +4,10 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::WebviewWindow;
+use tauri::Webview;
 use tauri_runtime_cef::cef::*;
+
+use crate::local_page::own_window;
 
 /// One chooser at a time: CEF answers a second request while one is open with nothing at all.
 static PICKING: AtomicBool = AtomicBool::new(false);
@@ -38,12 +40,13 @@ wrap_run_file_dialog_callback! {
 /// The folder the user chose, or None when they cancelled. `initial_path` (or the nearest folder above it that is
 /// there) is where the chooser opens.
 #[tauri::command]
-pub async fn project_pick_folder(window: WebviewWindow, initial_path: Option<String>) -> Result<Option<String>, String> {
+pub async fn project_pick_folder(webview: Webview, initial_path: Option<String>) -> Result<Option<String>, String> {
+    own_window(&webview)?;
     if let Some(answer) = harness_pick(std::env::args().skip(1), std::env::var_os("ADE_FAKE_PICKED_FOLDER")) {
         return Ok(answer);
     }
     let Some(_picking) = Picking::begin() else { return Ok(None) };
-    pick(&window, initial_path.as_deref().and_then(existing_folder), true).await
+    pick(&webview, initial_path.as_deref().and_then(existing_folder), true).await
 }
 
 /// The end-to-end harness's answer in place of the chooser: `ADE_FAKE_PICKED_FOLDER`, a path, or empty for a cancel.
@@ -64,17 +67,18 @@ fn existing_folder(path: &str) -> Option<String> {
     Path::new(path).ancestors().find(|folder| folder.is_dir()).map(|folder| folder.to_string_lossy().into_owned())
 }
 
-pub(crate) async fn pick_model(window: &WebviewWindow) -> Result<Option<String>, String> {
+pub(crate) async fn pick_model(webview: &Webview) -> Result<Option<String>, String> {
+    own_window(webview)?;
     if let Some(answer) = harness_pick(std::env::args().skip(1), std::env::var_os("ADE_FAKE_PICKED_VOICE_MODEL")) {
         return Ok(answer);
     }
     let Some(_picking) = Picking::begin() else { return Ok(None) };
-    pick(window, None, false).await
+    pick(webview, None, false).await
 }
 
-async fn pick(window: &WebviewWindow, start: Option<String>, folder: bool) -> Result<Option<String>, String> {
+async fn pick(webview: &Webview, start: Option<String>, folder: bool) -> Result<Option<String>, String> {
     let (result, picked) = async_channel::bounded(1);
-    window
+    webview
         .with_webview(move |webview| {
             if let Some(host) = webview.downcast_ref::<tauri_runtime_cef::Webview>().and_then(|view| view.browser().host()) {
                 let start = start.map(|start| CefString::from(start.as_str()));
