@@ -69,8 +69,7 @@ test("/workflows shows phase progress, pauses with P, stops with X and resumes u
     await begin(page, shared);
     await expect.poll(() => calls(shared, firstPrompt)).toBe(1);
     await submit(page, "/reload ");
-    const reason = process.platform === "win32" ? "needs Unix exec" : "Stop them in /workflows";
-    await expect(chat(page).getByRole("alert")).toContainText(reason);
+    await expect(chat(page).getByRole("alert")).toContainText("Stop them in /workflows");
     await expect(dialog(page, "/reload")).toHaveCount(0);
     await submit(page, "/workflows ");
     const run = panel.getByRole("region", { name: "pear-harvest wf-1", exact: true });

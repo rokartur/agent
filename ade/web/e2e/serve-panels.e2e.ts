@@ -104,14 +104,19 @@ for (const width of [1100, 720] as const)
     expect(context).not.toContain("Clone answer.");
   });
 
-test("/reload reattaches to the same PID and session after a local exec with a new generation", async ({ shared }) => {
+test("/reload reattaches to the same session, on Unix with its PID, after a local restart with a new generation", async ({
+  shared,
+}) => {
+  const windows = process.platform === "win32";
   const { page, id, server } = await openSource(shared, { trustProject: true });
   const { pid, session, managed } = server;
   const before = await managed();
   const generation = before.lines[0]!.generation;
   expect(generation).toEqual(expect.any(Number));
   const socket = join(shared.home, ".agents", "serve", pid + ".sock");
-  const changedAt = () => statSync(socket, { bigint: true, throwIfNoEntry: false })?.ctimeNs;
+  // Windows has no exec: a restart takes this socket away and the new server listens under a PID of its own.
+  const changedAt = () =>
+    windows ? shared.serving(pid) : statSync(socket, { bigint: true, throwIfNoEntry: false })?.ctimeNs;
   const first = changedAt();
   const root = join(shared.home, ".agents");
   const skill = join(root, "skills", "harvest");
@@ -137,10 +142,6 @@ test("/reload reattaches to the same PID and session after a local exec with a n
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByPlaceholder("Run a command...").fill("Restart agent session");
   await palette.getByRole("option", { name: "Restart agent session" }).click();
-  if (process.platform === "win32") {
-    await expect(chat(page).getByRole("alert")).toContainText("needs Unix exec");
-    return;
-  }
   const panel = dialog(page, "/reload");
   // Release builds offer to install an update. Never click through that confirmation in a test.
   await expect(panel.locator("pre")).toHaveText(
@@ -160,12 +161,13 @@ test("/reload reattaches to the same PID and session after a local exec with a n
       return now !== undefined && now !== first;
     })
     .toBe(true);
-  const replay = await managed({ server: pid, seq: 0, generation });
+  const restarted = windows ? await shared.attach(pid) : server;
+  const replay = await restarted.managed({ server: restarted.pid, seq: 0, generation });
   const current = replay.lines[0]!.generation;
   expect(current).toEqual(expect.any(Number));
   expect(current).not.toBe(generation);
   expect(replay.lines.find((line) => line.session)).toMatchObject({ session, replay: true });
-  const resumed = await managed({ server: pid, seq: 0, generation: current });
+  const resumed = await restarted.managed({ server: restarted.pid, seq: 0, generation: current });
   expect(resumed.lines.find((line) => line.session)).toMatchObject({ session, replay: false });
   await expect(chat(page)).toHaveAttribute("data-thread", id);
   await expect(chat(page).getByRole("button", { name: "Reconnect", exact: true })).toHaveCount(0);
