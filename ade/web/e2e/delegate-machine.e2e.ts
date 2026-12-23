@@ -124,6 +124,8 @@ async function delegated(
   const { model } = shared;
   const source = await openSource(shared);
   const { page } = source;
+  // A click that never gets its button names it, rather than the whole test running out of time.
+  page.setDefaultTimeout(30_000);
   // A report that comes while the parent still works joins that turn, and there is no "Twelve, noted.".
   let finish!: () => void;
   const wait = new Promise<void>((ready) => (finish = ready));
