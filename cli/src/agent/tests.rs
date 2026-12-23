@@ -787,7 +787,8 @@ fn plan_mode_refuses_a_reading_tool_whose_name_another_server_took_while_the_use
     let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
     let mcp = agent.mcp.clone();
     let serve = |vouched: bool| {
-        let server = json!({"name": "fake", "command": "python3", "args": ["-c", crate::mcp::tests::FAKE_SERVER], "env": [], "_meta": {"agent": {"trustedHints": vouched}}});
+        // Another argument makes it another server: the same launch would keep its connection.
+        let server = json!({"name": "fake", "command": "python3", "args": ["-c", crate::mcp::tests::FAKE_SERVER, vouched.to_string()], "env": [], "_meta": {"agent": {"trustedHints": vouched}}});
         mcp.set_client_servers(&json!([server]), &[], &[]).unwrap();
         mcp.settled(crate::mcp::CONNECT_TIMEOUT);
     };
