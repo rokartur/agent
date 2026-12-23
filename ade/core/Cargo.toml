@@ -47,8 +47,8 @@ async-io = "2"
 # Compare an open log with its current path even when a replacement inherits its predecessor's creation time.
 same-file = "1.0.6"
 windows-registry = "0.101"
-# Job objects, process times, the time zone, the animation setting and stderr; already in the tree through notify and rustix.
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+# Job objects, process times, the time zone, the animation setting, stderr and Credential Manager; already in the tree through notify and rustix.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Time", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [target."cfg(unix)".dependencies]
 close_fds = "0.3.2"

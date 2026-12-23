@@ -12,6 +12,7 @@ pub mod file_watch;
 pub mod files;
 pub mod forge;
 pub mod instance;
+pub mod keychain;
 pub mod layout;
 pub mod link;
 pub mod local_socket;

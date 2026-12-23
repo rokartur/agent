@@ -188,12 +188,16 @@ pub fn launch(settings: &Settings, command: &[String], account: Option<&str>, ac
     (line, launch)
 }
 
-/// `env` with each secret reference read: `keychain:<service>` from the login Keychain, `op://...` from 1Password.
+/// `env` with each secret reference read: `keychain:<service>` from the system's keychain, `op://...` from 1Password.
 /// An error names the variable, never a value.
 pub fn secrets(env: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     read_secrets(env, |program, args| {
         if program == "op" {
             return onepassword::read(std::process::Command::new("op"), args[2]);
+        }
+        #[cfg(not(target_os = "macos"))]
+        if program == "security" {
+            return crate::keychain::read(args[2]);
         }
         let output = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().map_err(|error| format!("cannot run {program}: {error}"))?;
         if !output.status.success() {
