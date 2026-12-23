@@ -49,7 +49,7 @@ mod workflow_panels;
 pub use client::{Ending, Fullscreen, Target, attach, confirm, ctrl_c_within, notice};
 pub(crate) use controls::privacy::{conversation_text, transfer_secret};
 pub(crate) use controls::workspace_access;
-pub use wire::{LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE};
+pub use wire::{CLIENT_TOOLS, LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,

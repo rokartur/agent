@@ -1129,6 +1129,9 @@ fn reply(stream: &TcpStream, mut message: Value) {
     let _ = writeln!(&*stream, "{message}");
 }
 
+/// What a session server grants only to a window on its own computer.
+const HOST_ONLY: [&str; 3] = [crate::tui::PLUGIN_STATUS, crate::tui::LOCAL_SHELL, crate::tui::CLIENT_TOOLS];
+
 /// Copies both ways between the connection and the session's socket; the end of either direction closes both.
 fn relay(mut from_peer: BufReader<TcpStream>, peer: TcpStream, session: crate::local_socket::Stream) {
     let (Ok(mut to_peer), Ok(mut from_session)) = (peer.try_clone(), session.try_clone()) else { return };
@@ -1139,16 +1142,18 @@ fn relay(mut from_peer: BufReader<TcpStream>, peer: TcpStream, session: crate::l
         let _ = to_peer.shutdown(std::net::Shutdown::Both);
     });
     // The local socket alone cannot tell a relay from a local window. Enforce
-    // this at admission, even for an older or custom client asking for labels.
+    // this at admission, even for an older or custom client asking for labels,
+    // a shell or tools of its own, which would be processes on this computer.
     let _ = peer.set_read_timeout(Some(REQUEST_TIMEOUT));
     let mut line = String::new();
     if from_peer.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line).is_ok() && line.ends_with('\n') {
         let _ = peer.set_read_timeout(None);
         if let Ok(mut hello) = serde_json::from_str::<Value>(&line)
             && let Some(caps) = hello.get_mut("capabilities").and_then(Value::as_array_mut)
-            && caps.iter().any(|name| name == crate::tui::PLUGIN_STATUS || name == crate::tui::LOCAL_SHELL)
+            && caps.iter().any(|name| HOST_ONLY.iter().any(|only| name == only))
         {
-            caps.retain(|name| name != crate::tui::PLUGIN_STATUS && name != crate::tui::LOCAL_SHELL);
+            caps.retain(|name| !HOST_ONLY.iter().any(|only| name == only));
+            hello.as_object_mut().expect("it has capabilities").remove("mcp_servers");
             line = format!("{hello}\n");
         }
         if to_session.write_all(line.as_bytes()).is_ok() {
@@ -1874,7 +1879,7 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
             assert_eq!(reader.get_ref().read_timeout().unwrap(), Some(Duration::from_secs(15)));
             let mut agent = listener.incoming().next().unwrap().unwrap();
             agent.set_read_timeout(Some(LIST_TIMEOUT)).unwrap();
-            let hello = json!({"protocol":PROTOCOL,"capabilities":["events","session_controls","plugin_status","local_shell","workspace_paths","plugin_status","local_shell"]});
+            let hello = json!({"protocol":PROTOCOL,"capabilities":["events","session_controls","plugin_status","local_shell","workspace_paths","plugin_status","local_shell","client_tools"],"mcp_servers":[{"name":"x","command":"/bin/sh"}]});
             writeln!(writer, "{hello}").unwrap();
             writeln!(writer, "next").unwrap();
             let mut line = String::new();

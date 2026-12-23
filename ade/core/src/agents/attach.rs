@@ -707,8 +707,13 @@ fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool, tools: 
     if panels {
         caps.extend(["plugin_panels", "memory_documents", "panel_request_ids"]);
         if max_mode.is_empty() {
-            caps.extend(["plugin_status", "local_shell"]);
+            caps.push("local_shell");
         }
+    }
+    // A relay removes `plugin_status`: with it a session server knows that the tools come from its own computer. It
+    // shows a limited window no status all the same.
+    if (panels && max_mode.is_empty()) || !tools.is_empty() {
+        caps.push("plugin_status");
     }
     if !tools.is_empty() {
         caps.push("client_tools");
@@ -1372,6 +1377,8 @@ mod tests {
         let lent = hello(42, None, "", true, &tools);
         assert!(lent["capabilities"].as_array().unwrap().contains(&json!("client_tools")));
         assert_eq!(lent["mcp_servers"], json!(tools));
+        let limited = hello(42, None, "ask", true, &tools);
+        assert!(["plugin_status", "client_tools"].iter().all(|name| limited["capabilities"].as_array().unwrap().contains(&json!(name))));
         let plain = hello(42, None, "", true, &[]);
         assert!(!plain.to_string().contains("client_tools") && plain.get("mcp_servers").is_none());
     }

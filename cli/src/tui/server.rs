@@ -319,7 +319,10 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         let previous_history = controls && wire::offers(&hello, wire::PREVIOUS_HISTORY);
         let question_attachments = controls && wire::offers(&hello, wire::QUESTION_ATTACHMENTS);
         let thread_handoff = controls && wire::offers(&hello, wire::THREAD_HANDOFF);
-        let tools = (controls && wire::offers(&hello, wire::CLIENT_TOOLS)).then(|| hello["mcp_servers"].clone()).filter(Value::is_array);
+        // The tools are processes on this computer. An older relay passes client_tools on but removes plugin_status,
+        // so a hello without it may come from another one.
+        let lends = controls && wire::offers(&hello, wire::CLIENT_TOOLS) && wire::offers(&hello, wire::PLUGIN_STATUS);
+        let tools = lends.then(|| hello["mcp_servers"].clone()).filter(Value::is_array);
         let mode_guard = (controls && wire::offers(&hello, wire::MODE_GUARD)).then(|| crate::api::oauth::random_hex(12));
         let limit = hello["max_mode"].as_str().and_then(Limit::parse);
         let plugin_status = controls && limit.is_none() && wire::offers(&hello, wire::PLUGIN_STATUS);
