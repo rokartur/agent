@@ -117,7 +117,7 @@ pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from
     let mut target = meta.clone();
     target.account = account.to_string();
     let chatgpt = super::chatgpt::runs(&store, &target);
-    let shared = !chatgpt && !on_chatgpt(&meta) && super::profile::same_history(&store, known.name, &meta.account, account)?;
+    let shared = !chatgpt && !on_chatgpt(&store, &meta) && super::profile::same_history(&store, known.name, &meta.account, account)?;
     if known.name == "Claude Code" && !shared && (prompted || !meta.agent_session.is_empty()) {
         return Err("This Claude session belongs to another CLAUDE_CONFIG_DIR. Choose an account with the same home or start a new session.".into());
     }
@@ -155,21 +155,24 @@ fn leave_history(store: &Store, sessions: &crate::ipc::Sessions, meta: &mut Sess
 /// Whether the session's agent last started on the ChatGPT connection, whose home keeps conversations of its own.
 const CHATGPT: &str = "codex_chatgpt";
 
-fn on_chatgpt(meta: &SessionMeta) -> bool {
-    meta.extra.get(CHATGPT) == Some(&serde_json::Value::Bool(true))
+/// A thread without the mark is older than it, or has never been on the connection: the connection's home tells. A
+/// thread that another agent took over may still carry the mark.
+fn on_chatgpt(store: &Store, meta: &SessionMeta) -> bool {
+    super::chatgpt::codex_here(meta) && meta.extra.get(CHATGPT).map_or_else(|| super::chatgpt::holds(store, meta), |on| on == true)
 }
 
 fn mark_chatgpt(meta: &mut SessionMeta, on: bool) {
-    if on != on_chatgpt(meta) {
+    if on || meta.extra.contains_key(CHATGPT) {
         meta.extra.insert(CHATGPT.into(), on.into());
     }
 }
 
 /// Moves a Codex session to the login its account uses now, once that changed between the CLI's own and the ChatGPT
-/// connection. Without it Codex would look for the conversation in a home that never had it.
+/// connection. Without it Codex would look for the conversation in a home that never had it. Another agent or account
+/// already left that conversation behind, and said so.
 pub(crate) fn follow_codex_login(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: SessionMeta) -> Result<SessionMeta, String> {
     let chatgpt = super::chatgpt::runs(store, &meta);
-    if chatgpt == on_chatgpt(&meta) || store.running().contains(&meta.id) {
+    if chatgpt == on_chatgpt(store, &meta) || store.running().contains(&meta.id) {
         return Ok(meta);
     }
     let records = sessions.records(store, &meta)?;
@@ -177,7 +180,9 @@ pub(crate) fn follow_codex_login(store: &mut Store, sessions: &crate::ipc::Sessi
     remember_prior_limit(&mut meta, &records);
     let (cli, plan) = ("the Codex CLI login".to_string(), "the ChatGPT connection".to_string());
     let (from, to) = if chatgpt { (cli, plan) } else { (plan, cli) };
-    leave_history(store, sessions, &mut meta, prompted, from, to)?;
+    if !meta.agent_session.is_empty() {
+        leave_history(store, sessions, &mut meta, prompted, from, to)?;
+    }
     mark_chatgpt(&mut meta, chatgpt);
     store.save_session(meta.clone())?;
     sessions.forget(&meta.id);
@@ -223,7 +228,7 @@ pub(super) fn read(store: &Store, probes: &Probes, meta: &SessionMeta, records: 
     let agent_cli = known.is_some_and(|known| known.program() == "agent");
     let chatgpt = super::chatgpt::runs(store, meta);
     // A limit from before the login changed says nothing about the one the next turn runs on.
-    let current = current_limits(meta, records).filter(|_| chatgpt == on_chatgpt(meta));
+    let current = current_limits(meta, records).filter(|_| chatgpt == on_chatgpt(store, meta));
     let current = if chatgpt {
         current.filter(|(seq, _, limits)| limits.reached && !answered_since(records, *seq)).map(|(seq, at, _)| (seq, at, Limits { reached: true, ..Limits::default() }))
     } else {
@@ -532,6 +537,8 @@ mod tests {
         assert!(shown_live.session == "chat" && matches!(shown_live.record.event, Event::Handoff { .. }), "an open thread shows the move at once");
         assert!(follow(&mut store, "chat").handoff);
         assert_eq!(handoffs(&store), 1, "it moves once");
+        store.save_session(SessionMeta { agent_session: "plan-thread".into(), handoff: false, ..store.session("chat").unwrap() }).unwrap();
+        assert_eq!(follow(&mut store, "chat").agent_session, "plan-thread");
         let draft = follow(&mut store, "draft");
         assert!(draft.agent_session.is_empty() && !draft.handoff, "a thread without a prompt has no history to carry");
         assert!(sessions.records(&store, &draft).unwrap().is_empty());
@@ -547,6 +554,48 @@ mod tests {
         let back = follow(&mut store, "chat");
         assert!(back.agent_session.is_empty() && back.handoff);
         assert_eq!(handoffs(&store), 2);
+    }
+
+    /// As `change_agent` leaves a thread: the other agent's handoff is told, and no conversation is open.
+    #[test]
+    fn a_switch_of_the_agent_is_no_change_of_the_codex_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let sessions = crate::ipc::Sessions::default();
+        store.set_key(None, &["codexChatGptConnections", "account:"], Some(serde_json::json!(true))).unwrap();
+        let codex = || vec!["codex".to_string(), "app-server".to_string()];
+        let claude = || vec!["claude-agent-acp".to_string()];
+        for (id, command, was) in [("to-codex", codex(), false), ("to-claude", claude(), true)] {
+            let mut meta = SessionMeta { id: id.into(), command, handoff: true, ..SessionMeta::default() };
+            mark_chatgpt(&mut meta, was);
+            store.save_session(meta.clone()).unwrap();
+            let (mut log, _) = store.open_session(id).unwrap();
+            log.append(&[record(0, user("one")), record(1, Event::Handoff { from: "Claude Code".into(), to: "Codex".into() })]).unwrap();
+            let moved = follow_codex_login(&mut store, &sessions, meta).unwrap();
+            assert_eq!(sessions.records(&store, &moved).unwrap().len(), 2, "{id}: only the agent changed");
+            assert!(moved.handoff, "{id}: its history still goes along");
+            assert_eq!(on_chatgpt(&store, &store.session(id).unwrap()), !was, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_thread_from_before_the_mark_stays_on_the_login_that_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        let sessions = crate::ipc::Sessions::default();
+        store.set_key(None, &["codexChatGptConnections", "account:"], Some(serde_json::json!(true))).unwrap();
+        let day = super::super::chatgpt::directory(&store, "").unwrap().join("sessions/2026/12/20");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-2026-12-20T10-00-00-plan-thread.jsonl"), "").unwrap();
+        for (thread, kept) in [("plan-thread", "plan-thread"), ("cli-thread", "")] {
+            let meta = SessionMeta { id: thread.into(), command: vec!["codex".into(), "app-server".into()], agent_session: thread.into(), ..SessionMeta::default() };
+            store.save_session(meta.clone()).unwrap();
+            assert_eq!(follow_codex_login(&mut store, &sessions, meta).unwrap().agent_session, kept);
+        }
+        // Back on the CLI's login, the thread the connection holds moves there.
+        store.set_key(None, &["codexChatGptConnections", "account:"], None).unwrap();
+        let meta = store.session("plan-thread").unwrap();
+        assert!(follow_codex_login(&mut store, &sessions, meta).unwrap().agent_session.is_empty());
     }
 
     fn record(seq: u64, event: Event) -> Record {
