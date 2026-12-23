@@ -37,6 +37,7 @@ Cztery przypadki przeszły po razie, od 6,8 s do 9,0 s.
 Powiadomienia wysyła własny kod w `ade/tauri/src/notice.rs`, bo według T3 Code system gubi kliknięcie powiadomienia, które zeszło już z ekranu.
 
 - Gdy użytkownik jest poza Agentem, powiadomienie zostaje na ekranie do odpowiedzi albo do powrotu do dowolnego okna Agenta. Powrót zdejmuje wszystkie, jak w T3 Code.
+- Sesja ma naraz jedno powiadomienie o stanie i jedno z wiadomością od modelu. Koniec tury zastępuje wcześniejszy stan, ale nie zdejmuje wiadomości, którą model wysłał tuż przed nim.
 - Gdy okno Agenta jest z przodu, powiadomienie znika samo. T3 Code nie wysyła wtedy żadnego. W Agencie zostaje, bo wyłączenie komunikatów w oknie nie może wyłączyć powiadomień systemowych (NTF-04).
 - Zostają też powiadomienia o prośbie o uwagę. T3 Code trzyma na ekranie tylko te o końcu pracy, ale kliknięcie prośby byłoby gubione tak samo.
 - Przycisk „Open session” jest w języku okna, w każdym z dziesięciu katalogów.
