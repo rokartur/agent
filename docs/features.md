@@ -80,7 +80,7 @@ For a known name that needs a key, an API key saved in `/login` does the same wi
 Rerun the install command to fill in missing tools. Set `AGENT_INSTALL_DEPS` in the environment of the installer to choose what it installs.
 
 - `all` (default) includes the core tools plus Poppler (`pdftotext`), FFmpeg (`ffmpeg` and `ffprobe`), yt-dlp and ImageMagick (macOS uses its built-in `sips`). On macOS and Linux it also checks for SSH and rsync. With Homebrew it installs whisper-cpp for transcription.
-- `core` checks for Bun, Git, Bash, grep, ripgrep and fd.
+- `core` checks for Bun, ripgrep and fd. On macOS and Linux it also checks for Git, Bash and grep. On Windows these three are optional and the installer leaves them alone.
 - `none` installs only the agent.
 
 Both `core` and `all` try to install Blood on Apple Silicon and glibc Linux (arm64 and x86_64). Agent checks each archive against a pinned SHA-256 and runs the tool before enabling it. Set `AGENT_INSTALL_BLOOD=0` to skip this step. Intel Macs and musl Linux keep the regular tools. Windows uses ripgrep, fd and the usual shell commands.
