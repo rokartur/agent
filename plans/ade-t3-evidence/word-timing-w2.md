@@ -1,0 +1,76 @@
+# Word timing: słowo zaznaczone, gdy je słychać
+
+## VOX-11
+
+Wiersz: VOX-11
+
+Data: 2026-12-23
+
+Rewizja: gałąź `ade-w2-voice`, commity `3fb9c511`, `84cb9d5e` i `9cfab54c` (ostatni zmienia tylko CI). Aplikacja 0.1.138.
+
+- macOS arm64 (Mac Studio), podpisana paczka debug, program `ade-tauri` SHA-256 `c79ad89f90dab81354a24d2c6d29947df22101d41aa3566f781eca76d0cb003c`.
+- Linux arm64 (Docker, bez sieci w fazie testu), paczka release `ADE-linux-aarch64.tar.gz` SHA-256 `ea5f322173de55a41bcd6cad65accfb510c768ba95545c52b160a37065ccead5`, program `ade-tauri` SHA-256 `e8137cd849cd92cdf30f5221935409c87eb739226c3fee383ac684fe52217a18`, zbudowana z tych samych źródeł przed commitem.
+
+Wynik: spełnione na macOS arm64, razem z przypadkiem brzegowym. Na Linuksie arm64 stronę i estymację sprawdzono w aplikacji, a prawdziwy model w silniku paczki. Windows czeka na CI.
+
+Test: [`read-aloud-voices.e2e.ts`](../../ade/web/e2e/read-aloud-voices.e2e.ts) (dwa testy „word timing”), [`read-aloud-words.test.ts`](../../ade/web/src/read-aloud-words.test.ts), [`read-aloud-sound.test.ts`](../../ade/web/src/read-aloud-sound.test.ts), testy Rust `speech::reading`, `speech::speaker` i `speech::voices` w `ade-tauri`.
+
+### Kroki i to, co pokazały
+
+1. Wiersz „Word timing” jest w Ustawieniach → Głos przy głosie lokalnym i chmurowym: licencja CC BY-NC 4.0, 222 MB razem z silnikiem (sam model 205 MB), opis i „Download”. Przy głosach systemowych go nie ma, bo nie dają aplikacji dźwięku i same zgłaszają słowa.
+2. Pobranie (macOS). Aplikacja sama pobrała prawdziwy model, pokazała procent i „Installed”. Nieudane pobranie pokazuje powód w wierszu.
+3. Zaznaczanie. Kokoro przeczytał „The build passes now. 設定 was read from 25 files, and then привет ends the line.” trzy razy, z tego samego zapamiętanego dźwięku. Chwile zaznaczenia w sekundach od początku każdego z dwóch kawałków:
+
+| Słowo | Bez modułu | Z modułem |
+|---|---|---|
+| passes | 0,99 | 0,80 |
+| now | 1,64 | 1,23 |
+| 設定 | 0,02 | 0,02 |
+| was | 0,38 | 1,65 |
+| read | 0,86 | 1,88 |
+| 25 | 2,06 | 2,24 |
+| files | 2,43 | 2,90 |
+| привет | 4,52 | 4,04 |
+| ends | 5,35 | 5,78 |
+
+4. Przypadek brzegowy. 設定, 25 i привет nie mają zapisu łacińskiego, więc model o nie nie jest pytany. Aplikacja szacuje ich czas między znalezionymi sąsiadami i każde z nich zostało zaznaczone po kolei. Gdy moduł nie działa (plik o dobrym rozmiarze, ale pusty), wszystkie słowa dostają estymację, a czytanie idzie dalej. Osobny test w `voice.e2e.ts` pokazuje to samo dla arabskiego i głosu systemowego bez zdarzeń słów.
+5. Kliknięcie słowa. Kliknięcie „files” w trakcie czytania przeniosło dźwięk na miejsce znalezione przez model, z różnicą poniżej 0,12 s.
+6. Usunięcie wymaga drugiego naciśnięcia, zabiera plik modelu i zostawia głos.
+7. Sprawdzenie samego silnika paczki: dwa zdania prawdziwego głosu połączone dwiema sekundami ciszy. Osiem słów wróciło w kolejności, a drugie zdanie zaczęło się po ciszy. Pierwsze słowo drugiego zdania:
+
+| Głos | macOS: koniec ciszy → słowo | Linux: koniec ciszy → słowo |
+|---|---|---|
+| Piper | 3,23 → 3,32 s | 3,28 → 3,40 s |
+| Pocket TTS Small | 3,68 → 3,82 s | 3,68 → 3,82 s |
+| Kokoro | 3,90 → 4,28 s | 3,90 → 4,28 s |
+| Kitten TTS Mini | 4,89 → 5,46 s | nie sprawdzano |
+
+Test macOS z tej tabeli szedł na wcześniejszej paczce `8a5e8b7de73a2654770097a4749966acd8b1d500d4e6576973e39448eb4c30f9` z tym samym kodem Rust.
+
+### Szybkość
+
+- Mac Studio, Metal: znalezienie słów w kilku sekundach dźwięku trwa 0,07–0,11 s, a na samym procesorze 0,8–1,0 s. Pierwsze wczytanie modelu na danym komputerze trwało ponad 10 s, następne około 0,2 s. Pierwsze czytanie po instalacji może więc iść z estymacją.
+- Linux arm64 w kontenerze, 4 rdzenie obciążonej maszyny, bez karty graficznej: 11–20 s na około 5 s dźwięku. To wolniej niż mowa, więc na takim komputerze słowa zwykle zostają przy estymacji. `docs/desktop.md` o tym pisze.
+
+### Model i licencja
+
+`mms-forced-aligner-q4_k.gguf` z `yashsingh1/mms-forced-aligner-gguf`, rewizja `27a009eb567352da0f88adc3e4c02184dd8fe9fe`, 205171744 bajty, SHA-256 `fe9fddf7040a98e3ed5d8792663556b1d35d58f82790917ed600367a6ec1e9c3`. Licencja CC BY-NC 4.0, tylko do użytku niekomercyjnego. Mówi o tym wiersz w ustawieniach, dokumentacja i strona licencji. Aplikacja nie zawiera modelu, użytkownik pobiera go sam.
+
+### Wyniki uruchomień
+
+- macOS: `read-aloud-voices.e2e.ts` z prawdziwymi modelami 6/6; `voice`, `voice-destinations` i `voice-settings` 24/24.
+- Linux arm64: `dictation`, `read-aloud-voices`, `voice-destinations` i `voice` 33/33.
+- Rust i web: te same uruchomienia co w [VOX-10](read-aloud-engines-w2.md#vox-10), razem z dwoma niezwiązanymi błędami opisanymi tam.
+- Wcześniej wykryte i poprawione: kliknięcie słowa w chwili, gdy moduł szukał czasów, czekało na anulowane zapytanie.
+
+### Co było symulowane
+
+- Systemowe okno wyboru pliku z modelem Kokoro.
+- W teście niedziałającego modułu: serwer xAI, który zwracał ton, oraz puste pliki modelu i silnika.
+- Strona była wyciszona. Czas słów porównano z ciszą między zdaniami i z estymacją, nie ze słuchem.
+
+### Czego nie sprawdzono
+
+- Windows: testy są przygotowane, ale nie zostały uruchomione. Krok „Voices of the packaged app” w `tauri.yml` szuka prawdziwym modelem słów Pipera i Pocket TTS, a `read-aloud-voices.e2e.ts` sprawdza stronę i estymację.
+- Prawdziwego dźwięku z chmury. Moduł dostaje go tą samą drogą co dźwięk lokalny.
+- Procesorów x86-64 i karty graficznej na Linuksie.
