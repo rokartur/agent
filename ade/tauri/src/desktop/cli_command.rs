@@ -44,7 +44,7 @@ pub struct PathSetup {
 
 #[cfg(not(unix))]
 pub fn unsupported() -> CliCommandState {
-    let reason = "Agent cannot install the agent command on this system yet. Install the CLI with install.sh from the README, or add its folder to your PATH yourself.";
+    let reason = "Agent cannot install the agent command on this system yet. Install the CLI with install.ps1 from the README, or add its folder to your PATH yourself.";
     CliCommandState { reason: Some(reason.into()), ..CliCommandState::default() }
 }
 

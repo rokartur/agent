@@ -162,7 +162,7 @@ impl CliJob {
         let Some(program) = program else {
             return job.replace(CliUpdate {
                 status: CliStatus::Missing,
-                message: Some("Agent cannot find the agent CLI on its PATH, so there is nothing to update. Install it with install.sh, then try again.".into()),
+                message: Some("Agent cannot find the agent CLI on its PATH, so there is nothing to update. Install it with the command in the README, then try again.".into()),
                 ..CliUpdate::idle()
             });
         };

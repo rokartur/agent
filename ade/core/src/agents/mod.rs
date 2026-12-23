@@ -28,12 +28,16 @@ pub struct Known {
     pub home: &'static str,
 }
 
+/// The README's install line for this system. cmd runs it on Windows, so it starts PowerShell itself.
+const INSTALL_AGENT: &str =
+    if cfg!(windows) { "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://agent.rokartur.com/install.ps1 | iex\"" } else { "curl -fsSL https://agent.rokartur.com/install.sh | sh" };
+
 /// ACP agents, Codex, and agent CLIs that run in their own TUI through the `terminal` adapter. The ACP Registry's
 /// agents (cdn.agentclientprotocol.com, read 2026-12-11) that install a program on `PATH` are listed too.
 pub const KIRO: [&str; 4] = ["kiro-cli", "acp", "--agent-engine=v3", "--auth-method=cli"];
 pub const KNOWN: [Known; 21] = [
-    Known { name: "agent", command: &["agent", "acp"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
-    Known { name: "agent serve", command: &["agent", "serve"], install: "curl -fsSL https://agent.rokartur.com/install.sh | sh", login: &["agent"], home: "" },
+    Known { name: "agent", command: &["agent", "acp"], install: INSTALL_AGENT, login: &["agent"], home: "" },
+    Known { name: "agent serve", command: &["agent", "serve"], install: INSTALL_AGENT, login: &["agent"], home: "" },
     Known { name: "Codex", command: &["codex", "app-server"], install: "npm install -g @openai/codex", login: &["codex", "login"], home: "CODEX_HOME" },
     Known { name: "Gemini CLI", command: &["gemini", "--experimental-acp"], install: "npm install -g @google/gemini-cli", login: &["gemini"], home: "" },
     Known { name: "OpenCode", command: &["opencode", "acp"], install: "npm install -g opencode-ai", login: &["opencode", "auth", "login"], home: "" },

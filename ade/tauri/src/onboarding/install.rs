@@ -107,8 +107,10 @@ fn now_ms() -> u64 {
 fn shell(line: &str) -> Command {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // As typed: `args` would escape the line's own quotes, which cmd does not undo. /S drops only the outer pair.
         let mut command = Command::new("cmd");
-        command.args(["/C", line]);
+        command.raw_arg(format!("/D /S /C \"{line}\""));
         command
     }
     #[cfg(not(windows))]
@@ -288,5 +290,23 @@ mod tests {
         let state = settled(&installs, "hung");
         assert_eq!(state.phase, InstallPhase::Failed);
         assert!(state.message.contains("did not finish"), "{}", state.message);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_with_quotes_and_a_pipe_runs_as_typed() {
+        let installs = Installs::default();
+        // The shape of Agent's own install line: PowerShell gets the pipe, not cmd.
+        installs.start("agent", "powershell -NoProfile -ExecutionPolicy Bypass -Command \"'one two' | ForEach-Object { $_.ToUpper() }; exit 3\"", |text| text.to_string());
+        let started = Instant::now();
+        while installs.state("agent").unwrap().phase == InstallPhase::Running && started.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let state = installs.state("agent").unwrap();
+        assert_eq!((state.phase, state.exit_code, state.output), (InstallPhase::Failed, Some(3), vec!["ONE TWO".to_string()]));
     }
 }

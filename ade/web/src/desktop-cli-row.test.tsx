@@ -55,7 +55,7 @@ describe("the row's words", () => {
       "The agent command is already installed at /usr/local/bin/agent (version 0.1.149). Agent leaves it in place and adds no second one.",
     );
     expect(cliDescription({ ...base, bundled: false })).toMatch(
-      /does not include the CLI.*install\.sh from the README/,
+      /does not include the CLI.*install command in the README/,
     );
     expect(
       cliDescription({
