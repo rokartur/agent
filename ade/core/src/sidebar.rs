@@ -363,6 +363,7 @@ pub fn drop_on(store: &mut Store, dragged: &str, target: &str, landing: Landing)
     let at = rows.iter().position(|row| row.id == target.id).unwrap_or(0) + usize::from(landing.after);
     let mut free = rows.get(at).map_or_else(|| place(&target).saturating_add(1), |below| place(below).saturating_sub(1));
     moved.order = Some(free);
+    moved.placed = now_ms().max(moved.placed + 1);
     if let Some(section) = landing.section.filter(|section| *section != moved.section) {
         refile(&mut moved, section, false);
     }
@@ -427,25 +428,32 @@ pub fn filed_as(meta: &SessionMeta) -> String {
     serde_json::json!([meta.section, meta.archived, filing]).to_string()
 }
 
-/// `filed_as`, the session's place, its last turn, and whether that turn runs or asks: what a change queued on an
-/// offline device was made against. A visit, a rename or a tag leaves it as it was, as in T3 Code.
+/// `filed_as`, when the session was last moved, its last turn, and whether that turn runs or asks: what a change queued
+/// on an offline device was made against. A visit, a rename, a tag or a move of another session leaves it as it was,
+/// as in T3 Code.
 pub fn version(meta: &SessionMeta, status: Status) -> String {
     let turn = match status {
         Status::NeedsYou => "asks",
         Status::Working => "runs",
         _ => "",
     };
-    serde_json::json!([filed_as(meta), meta.order, meta.worked, turn]).to_string()
+    serde_json::json!([filed_as(meta), meta.placed, meta.worked, turn]).to_string()
+}
+
+/// The `version` of each of `ids` the store has.
+pub fn versions<'a>(store: &Store, live: &HashMap<String, Status>, ids: impl IntoIterator<Item = &'a String>) -> HashMap<String, String> {
+    let current = |id: &String| {
+        let meta = store.session(id)?;
+        let status = live.get(id).copied().unwrap_or_else(|| Status::of(&meta));
+        Some((id.clone(), version(&meta, status)))
+    };
+    ids.into_iter().filter_map(current).collect()
 }
 
 /// Those of `ids` that are still as the device saw them; the others changed since, and that newer change stays.
 pub fn unchanged(store: &Store, live: &HashMap<String, Status>, ids: Vec<String>, seen: &HashMap<String, String>) -> Vec<String> {
-    let current = |id: &String| {
-        let meta = store.session(id)?;
-        let status = live.get(id).copied().unwrap_or_else(|| Status::of(&meta));
-        Some(version(&meta, status))
-    };
-    ids.into_iter().filter(|id| seen.get(id).is_some_and(|seen| current(id).as_ref() == Some(seen))).collect()
+    let now = versions(store, live, &ids);
+    ids.into_iter().filter(|id| seen.get(id).is_some_and(|seen| now.get(id) == Some(seen))).collect()
 }
 
 /// A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back.
@@ -461,11 +469,15 @@ pub struct Filed {
     /// `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always.
     #[serde(default)]
     pub after: String,
+    /// `version` right after the change, for a device that files the session again before it reads the list. Only the
+    /// app's command knows it; empty elsewhere.
+    #[serde(default)]
+    pub version: String,
 }
 
 impl Filed {
     fn of(meta: &SessionMeta) -> Filed {
-        Filed { id: meta.id.clone(), section: meta.section, archived: meta.archived, times: filing_of(meta).into(), after: String::new() }
+        Filed { id: meta.id.clone(), section: meta.section, archived: meta.archived, times: filing_of(meta).into(), after: String::new(), version: String::new() }
     }
 }
 
@@ -969,6 +981,12 @@ mod tests {
         drop_on(&mut store, "s", "other", Landing::default()).unwrap();
         assert!(unchanged(&store, &live, ids(), &before).is_empty());
         let placed = seen(&store);
+        // Another session that lands above `other` pushes this one up, which is no change of its own.
+        store.save_session(meta("third", "/p", 3)).unwrap();
+        let order = store.session("s").unwrap().order;
+        drop_on(&mut store, "third", "other", Landing::default()).unwrap();
+        assert_ne!(store.session("s").unwrap().order, order);
+        assert_eq!(unchanged(&store, &live, ids(), &placed), ["s"]);
         let settled = file(&mut store, &ids(), Some(Section::Settled), false).unwrap();
         assert!(unchanged(&store, &live, ids(), &placed).is_empty());
         assert!(unchanged(&store, &live, vec!["gone".into()], &placed).is_empty());

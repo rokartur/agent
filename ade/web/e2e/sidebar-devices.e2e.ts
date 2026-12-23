@@ -61,6 +61,19 @@ const sheet = async ({ page }: Paired, id: string) => {
 const act = async (phone: Paired, id: string, action: string) =>
   (await sheet(phone, id)).getByRole("button", { name: action, exact: true }).click();
 
+/** Waits for the notice of a change made on the phone: the computer has the change a moment before. */
+const noticed = ({ page }: Paired, id: string, done: string) =>
+  expect(
+    page
+      .locator("section[aria-live=polite] li", { hasText: done })
+      .filter({ has: page.getByText(id.toUpperCase(), { exact: true }) })
+      .first(),
+  ).toBeVisible();
+const undoByKey = async (phone: Paired, id: string, done: string) => {
+  await noticed(phone, id, done);
+  await phone.page.keyboard.press("ControlOrMeta+z");
+};
+
 /** A call as the phone's page makes it, with its own pairing. */
 const call = ({ page }: Paired, command: string, args: Record<string, unknown>) =>
   page.evaluate(
@@ -190,7 +203,7 @@ test("a change made offline waits as Pending, goes out later, and loses to a new
       section: lastRecord(home, id)?.section ?? "active",
     });
     await expect.poll(now).not.toEqual(was);
-    await page.keyboard.press("ControlOrMeta+z");
+    await undoByKey(phone, id, action === "Archive" ? "Archived" : "Unpinned");
     await expect.poll(now).toEqual(was);
   }
 
@@ -204,19 +217,34 @@ test("a change made offline waits as Pending, goes out later, and loses to a new
   await act(phone, "d", "Settle");
   await expect.poll(() => lastRecord(home, "d")).toMatchObject({ section: "settled" });
   await expect(pending).toHaveCount(1);
-  await page.keyboard.press("ControlOrMeta+z");
+  await undoByKey(phone, "d", "Settled");
   await expect.poll(() => onPhone(phone, "Active")).toContain("d");
   await context.unroute(lossy);
   await expect(pending).toHaveCount(0, { timeout: 15_000 });
   expect(lastRecord(home, "d")?.section ?? "active").toBe("active");
   await expect.poll(() => onPhone(phone, "Active")).toEqual(["a", "b", "c", "d"]);
 
+  // B stands just above C, so a later drop between them moves B up in the index.
+  await invoke(app.page, "drop_session", { dragged: "b", target: "c", section: null, byProject: false });
+  await expect.poll(() => lastRecord(home, "b")?.order).toBeDefined();
+  // P is pinned again from the phone, whose connection goes before it reads the list again: what it does next
+  // offline is made against its own change.
+  await act(phone, "p", "Unpin");
+  await expect.poll(() => onPhone(phone, "Active")).toContain("p");
+  await expect.poll(() => lastRecord(home, "p")?.section ?? "active").toBe("active");
+  const lists = "**/call/sidebar";
+  await context.route(lists, (route) => route.abort());
+  await act(phone, "p", "Pin");
+  await expect.poll(() => lastRecord(home, "p")).toMatchObject({ section: "pinned" });
+  await noticed(phone, "p", "Pinned");
   await context.setOffline(true);
   await expect(page.getByText(/^Offline since/)).toBeVisible();
+  await context.unroute(lists);
+  await expect.poll(() => onPhone(phone, "Pinned")).toEqual(["p"]);
   // Cancelled before it ever left: nothing waits.
   await act(phone, "d", "Settle");
   await expect(pending).toHaveCount(1);
-  await page.keyboard.press("ControlOrMeta+z");
+  await undoByKey(phone, "d", "Settled");
   await expect(pending).toHaveCount(0);
   await expect.poll(() => onPhone(phone, "Active")).toEqual(["a", "b", "c", "d"]);
 
@@ -241,7 +269,11 @@ test("a change made offline waits as Pending, goes out later, and loses to a new
   expect(lastRecord(home, "a")?.section ?? "active").toBe("active");
   await page.screenshot({ path: test.info().outputPath("pending.png") });
 
-  // Meanwhile the owner pins A in the window.
+  // Meanwhile the owner drops D between B and C. B's place in the index changes, but B itself was not moved.
+  const order = lastRecord(home, "b")?.order;
+  await invoke(app.page, "drop_session", { dragged: "d", target: "c", section: null, byProject: false });
+  await expect.poll(() => lastRecord(home, "b")?.order).not.toBe(order);
+  // And pins A in the window.
   await invoke(app.page, "file_sessions", { ids: ["a"], section: "pinned", archived: false });
   await context.setOffline(false);
   await expect(pending).toHaveCount(0, { timeout: 30_000 });
@@ -259,4 +291,29 @@ test("a change made offline waits as Pending, goes out later, and loses to a new
   await expect(app.page.locator('[data-session="a"]')).toHaveAttribute("data-section", "pinned");
   await expect(app.page.locator('[data-session="c"]')).toHaveCount(0);
   await app.quit();
+});
+
+test("an undo pressed after a lost answer still counts once the app has started again (BAR-33)", async ({ launch }) => {
+  const { home, app } = await start(launch, (cwd) => [session(cwd, "a", 2), session(cwd, "b", 1)]);
+  const phone = await pairPhone(app.page, "Phone");
+  const { page, context } = phone;
+  const pending = page.getByTestId("pending-filing");
+  const lossy = "**/call/file_sessions";
+  await context.route(lossy, async (route) => {
+    await route.fetch().catch(() => {});
+    await route.abort();
+  });
+  await act(phone, "b", "Settle");
+  await expect.poll(() => lastRecord(home, "b")).toMatchObject({ section: "settled" });
+  await undoByKey(phone, "b", "Settled");
+  await expect.poll(() => onPhone(phone, "Active")).toContain("b");
+  await expect(pending).toHaveCount(1);
+  await app.quit();
+  await context.unroute(lossy);
+  expect(lastRecord(home, "b")).toMatchObject({ section: "settled" });
+  const again = await launch(home);
+  await expect(pending).toHaveCount(0, { timeout: 40_000 });
+  await expect.poll(() => lastRecord(home, "b")?.section ?? "active").toBe("active");
+  await expect.poll(() => onPhone(phone, "Active")).toEqual(["a", "b"]);
+  await again.quit();
 });

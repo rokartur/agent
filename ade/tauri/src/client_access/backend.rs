@@ -745,11 +745,11 @@ impl Backend for App {
             }
             "restore_sessions" => {
                 let Restore { filed } = read(params)?;
-                written(crate::sidebar::restore_sessions(app, self.store(), filed))
+                written(crate::sidebar::restore_sessions(app, self.store(), self.sessions(), filed))
             }
             "drop_session" => {
                 let Move { dragged, target, after, from } = asked_move(params)?;
-                written(crate::sidebar::drop_session(app, self.store(), dragged, target, None, false, Some(after), Some(from)))
+                written(crate::sidebar::drop_session(app, self.store(), self.sessions(), dragged, target, None, false, Some(after), Some(from)))
             }
             "set_unread" => {
                 let Unread { ids, unread } = read(params)?;

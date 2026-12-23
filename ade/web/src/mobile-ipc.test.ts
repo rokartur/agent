@@ -553,6 +553,116 @@ describe("the paired device's IPC", () => {
     }
   });
 
+  /** A computer that files the one session, says its version after each change, and refuses an outdated one. */
+  function computer() {
+    const state = { section: "active", archived: false, version: "v1" };
+    const change = (next: Partial<typeof state>) =>
+      Object.assign(state, next, { version: `v${Number(state.version.slice(1)) + 1}` });
+    const listed = () => listing({ ...state });
+    return {
+      state,
+      change,
+      answers: {
+        ...answers,
+        sidebar: (args) =>
+          state.archived && !(args.view as { show_archived?: boolean }).show_archived
+            ? { ...listed(), groups: listed().groups.slice(0, 1) }
+            : listed(),
+        file_sessions: ({ section, archived, seen }) => {
+          if (seen && (seen as Record<string, string>)[PUBLIC] !== state.version) return [];
+          const was = { id: PUBLIC, section: state.section, archived: state.archived, times: {} };
+          change({ section: (section as string | null) ?? state.section, archived: archived as boolean });
+          return [{ ...was, after: state.version, version: state.version }];
+        },
+        restore_sessions: ({ filed }) => {
+          const [was] = filed as { section: string; archived: boolean }[];
+          change({ section: was!.section, archived: was!.archived });
+          return { [PUBLIC]: state.version };
+        },
+        drop_session: () => {
+          change({});
+          return { [PUBLIC]: state.version };
+        },
+      } satisfies Answers,
+    };
+  }
+
+  it.each(["pinned", "undone", "moved", "sent from the queue"])(
+    "BAR-33: an offline change right after this device's own (%s) is made against that one",
+    async (own) => {
+      const { state, answers } = computer();
+      const { ipc, offline, store, transport, ...fake } = setup(answers);
+      await ipc.invoke("sessions");
+      await shown(ipc);
+      await settle();
+      const pin = { ids: [PUBLIC], section: "pinned", archived: false };
+      if (own === "moved") {
+        await ipc.invoke("drop_session", { dragged: PUBLIC, target: "top", after: true, from: "active" });
+      } else if (own === "sent from the queue") {
+        fake.disconnect();
+        await ipc.invoke("file_sessions", pin);
+        fake.reconnect();
+        await ipc.flush();
+      } else {
+        const filed = await ipc.invoke("file_sessions", pin);
+        if (own === "undone") await ipc.invoke("restore_sessions", { filed });
+      }
+      const { section, version } = { ...state };
+      expect(version).not.toBe("v1");
+      // The connection goes before the list is read again, and the page starts anew from what the device kept.
+      fake.disconnect();
+      const again = createMobileIpc({ transport, offline, openUrl: () => {} });
+      for (const each of [ipc, again]) {
+        const there = section === "pinned" ? "Pinned" : "Active";
+        expect((await shown(each)).find(([, rows]) => rows!.includes(PUBLIC))?.[0]).toBe(there);
+        await each.invoke("file_sessions", {
+          ids: [PUBLIC],
+          section: section === "pinned" ? "active" : "pinned",
+          archived: false,
+        });
+        expect(await offline.filings(HOST)).toMatchObject([{ seen: version, from: { section } }]);
+        await offline.dropFiling(HOST, PUBLIC);
+      }
+      await again.invoke("file_sessions", { ids: [PUBLIC], section: "settled", archived: false });
+      fake.reconnect();
+      await again.flush();
+      expect(state).toMatchObject({ section: "settled" });
+      expect(await offline.filings(HOST)).toEqual([]);
+      expect(await store.keys("filing/")).toEqual([]);
+    },
+  );
+
+  it("BAR-33: a list asked for before this device's change is read again, and an archived session leaves the kept one", async () => {
+    const { answers } = computer();
+    let release = () => {};
+    let slow = false;
+    const { ipc, ...fake } = setup({
+      ...answers,
+      sidebar: (args) => {
+        const early = answers.sidebar(args);
+        if (!slow) return early;
+        slow = false;
+        return new Promise((resolve) => (release = () => resolve(early)));
+      },
+    });
+    await ipc.invoke("sessions");
+    await shown(ipc);
+    await settle();
+    slow = true;
+    const asked = shown(ipc);
+    await settle();
+    await ipc.invoke("file_sessions", { ids: [PUBLIC], section: "pinned", archived: false });
+    release();
+    expect((await asked).at(-1)).toEqual(["Pinned", [PUBLIC]]);
+    const filed = await ipc.invoke("file_sessions", { ids: [PUBLIC], section: null, archived: true });
+    fake.disconnect();
+    expect((await shown(ipc)).flatMap(([, rows]) => rows)).not.toContain(PUBLIC);
+    fake.reconnect();
+    await ipc.invoke("restore_sessions", { filed });
+    fake.disconnect();
+    expect((await shown(ipc)).at(-1)).toEqual(["Pinned", [PUBLIC]]);
+  });
+
   it("BAR-33: a private session's change never waits on the device", async () => {
     const { ipc, store, ...fake } = setup({
       ...answers,

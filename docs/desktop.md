@@ -194,7 +194,7 @@ Choose **Create link**. Review the permissions, select the address the device wi
 
 Open a session's actions on the device to pin, settle or archive it, or to move it up or down among pinned or active sessions. The order and the sections belong to the computer, so the app's window and every paired device show the same list. If two devices move sessions at the same moment, both moves apply in turn. A move of a session that someone else filed elsewhere meanwhile is refused.
 
-Without a connection, pin, settle and archive wait on the device. The row shows **Pending** until the computer has the change. If the session changed on the computer in the meantime, through a new turn, a question or another filing, the computer's state stays and the waiting change is dropped. Moving a session up or down needs the connection. Changes to private sessions never wait on the device.
+Without a connection, pin, settle and archive wait on the device. The row shows **Pending** until the computer has the change. If the session changed on the computer in the meantime, through a new turn, a question, a move or another filing of that session, the computer's state stays and the waiting change is dropped. Moving a session up or down needs the connection. Changes to private sessions never wait on the device.
 
 ### Give a browser terminal access
 

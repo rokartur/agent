@@ -431,6 +431,9 @@ pub struct SessionMeta {
     /// When its last turn started or ended. `updated` moves with less, such as an agent that wakes for a visit.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub worked: u64,
+    /// When it was last moved by hand. `order` also shifts when another session lands beside it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub placed: u64,
     /// Place in its sidebar section after a drag; sessions without one sort by `updated`.
     #[serde(default)]
     pub order: Option<i64>,

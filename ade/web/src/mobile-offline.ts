@@ -262,6 +262,13 @@ export function createOffline(store: MobileStore, now: () => number = Date.now) 
       dated.sort((a, b) => a.at - b.at);
       for (const { key } of dated.slice(0, dated.length - RECORDS_KEPT)) await store.delete(key);
     },
+    /** Changes every saved answer to `method`, whatever arguments it was asked with; it stays as old as it was. */
+    async reviseKept<T>(host: string, method: string, change: (value: T) => T) {
+      for (const key of await store.keys(`cache/${host}/${method}/`)) {
+        const kept = await store.get<T>(key);
+        if (kept) await store.set(key, change(kept.value), kept.at);
+      }
+    },
     /** Forgets the saved reads (and with `everything` the queue, drafts and kept files too). */
     async clearCache(everything = false) {
       if (everything) await store.clear("");

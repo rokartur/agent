@@ -1488,6 +1488,11 @@ export type Filed_Deserialize = {
 	times?: Value,
 	/**  `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always. */
 	after?: string,
+	/**
+	 *  `version` right after the change, for a device that files the session again before it reads the list. Only the
+	 *  app's command knows it; empty elsewhere.
+	 */
+	version?: string,
 };
 
 /**  A filed session's section, archive flag and filing times, as they were before a change, so one undo puts it back. */
@@ -1499,6 +1504,11 @@ export type Filed_Serialize = {
 	times: Value,
 	/**  `filed_as` right after the change: an undo that comes after a newer change does nothing. Empty undoes always. */
 	after: string,
+	/**
+	 *  `version` right after the change, for a device that files the session again before it reads the list. Only the
+	 *  app's command knows it; empty elsewhere.
+	 */
+	version: string,
 };
 
 export type FindResult = {
