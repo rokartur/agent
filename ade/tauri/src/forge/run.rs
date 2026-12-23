@@ -97,6 +97,11 @@ impl Cli {
                 command.env_remove(key);
             }
         }
+        // Windows starts a program of its own, as its curl, before one on `PATH`, unless the call names `PATH` itself.
+        #[cfg(windows)]
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
         command.current_dir(dir).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
         command.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("GLAB_NO_PROMPT", "1");
         // The account chosen for a host applies to gh alone. Git and its
