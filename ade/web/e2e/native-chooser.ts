@@ -22,8 +22,7 @@ export const chooserReady =
 type Chooser = { folder?: string; buttons: string[] };
 
 const xdotool = (...args: string[]) => spawnSync("xdotool", args, { encoding: "utf8", timeout: 20_000 }).stdout;
-const gtkChoosers = () =>
-  xdotool("search", "--onlyvisible", "--name", "^Select a Folder$").split("\n").filter(Boolean);
+const gtkChoosers = () => xdotool("search", "--onlyvisible", "--name", "^Select a Folder$").split("\n").filter(Boolean);
 /** Clicks in GTK's chooser, `right` from its right edge and `y` from its top, or from its bottom below zero. */
 function clickGtk(right: number, y: number) {
   const [window] = gtkChoosers();

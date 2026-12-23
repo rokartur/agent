@@ -104,7 +104,10 @@ test("PRJ-01: a local folder starts at the base folder, becomes a project withou
 test("PRJ-22: the system's chooser opens at the typed folder, one at a time, and adds only what it returns", async ({
   launch,
 }) => {
-  test.skip(!chooserReady, "needs macOS Accessibility and desktop-native.swift, Windows, or xdotool on its own display");
+  test.skip(
+    !chooserReady,
+    "needs macOS Accessibility and desktop-native.swift, Windows, or xdotool on its own display",
+  );
   test.setTimeout(180_000);
   const home = newHome();
   const [code, other] = [join(home, "code"), join(home, "other")];

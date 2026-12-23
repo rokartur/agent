@@ -279,8 +279,9 @@ jobs:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       - run: bun install --frozen-lockfile
       # folder-chooser.e2e.ts picks a folder of a WSL distribution. WSL 1 needs no virtual machine, which a runner may
-      # not start. Without the distribution only that test is skipped.
+      # not start. Without the distribution only that test is skipped, which the run's page then says.
       - name: WSL distribution for the end to end tests
+        id: wsl
         if: runner.os == 'Windows'
         continue-on-error: true
         working-directory: .
@@ -298,6 +299,8 @@ jobs:
           wsl.exe --list --verbose
           wsl.exe --distribution ade-e2e --exec uname -a
           echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
+      - if: steps.wsl.outcome == 'failure'
+        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder, so this run does not prove it."
       - name: End to end tests
         working-directory: ade
         run: |
