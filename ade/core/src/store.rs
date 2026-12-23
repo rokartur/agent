@@ -34,7 +34,7 @@ fn create_sibling(path: &Path, suffix: &str) -> io::Result<(PathBuf, File)> {
     let mut candidate = PathBuf::from(&base);
     let mut number = 0;
     loop {
-        match private_file().read(true).append(true).create_new(true).open(&candidate) {
+        match private_file().read(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 number += 1;
@@ -139,7 +139,10 @@ impl LogFile {
     /// can then roll back just this append without discarding another writer's work.
     fn append_with(&self, bytes: &[u8], commit: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         let _guard = self.lock()?;
-        let append = (&self.file).write_all(bytes).map_err(|error| format!("Cannot append to {}: {error}. Check disk space and permissions before retrying.", self.path.display()));
+        let mut file = &self.file;
+        let end = io::SeekFrom::Start(self.length.load(Ordering::Relaxed));
+        let append =
+            file.seek(end).and_then(|_| file.write_all(bytes)).map_err(|error| format!("Cannot append to {}: {error}. Check disk space and permissions before retrying.", self.path.display()));
         if let Err(error) = append.and_then(|_| commit()) {
             let prefix = self.length.load(Ordering::Relaxed);
             if let Err(rollback) = self.file.set_len(prefix) {
@@ -194,7 +197,8 @@ impl Log {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
         }
-        let file = private_file().read(true).append(true).create(true).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+        // Not for appending: Windows lets such a handle add bytes but never cut a torn record off.
+        let file = private_file().read(true).create(true).truncate(false).open(path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
         let guard = exclusive(&file, path)?;
         let mut bytes = Vec::new();
         (&file).read_to_end(&mut bytes).map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
