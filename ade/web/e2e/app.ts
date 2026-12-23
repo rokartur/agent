@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -308,6 +308,14 @@ export function launchAgain(home: string, args: string[]) {
     env: sandboxEnv(home, {}),
   });
   return new Promise<number | null>((resolve) => launch.on("exit", resolve));
+}
+
+/** How many windows of process `pid` are on the screen. Asks macOS. */
+export function windowsOf(pid: number) {
+  const script = `ObjC.import("CoreGraphics");
+    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)));
+    all.filter((one) => one.kCGWindowOwnerPID === ${pid} && one.kCGWindowLayer === 0 && one.kCGWindowBounds.Width > 300).length`;
+  return Number(execFileSync("osascript", ["-l", "JavaScript", "-e", script], { encoding: "utf8" }));
 }
 
 /** Calls an app command from the page, as `ade/web/src/ipc.ts` does. */
