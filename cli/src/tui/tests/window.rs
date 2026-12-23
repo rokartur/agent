@@ -835,7 +835,9 @@ fn a_rewind_validates_its_target_and_replays_before_returning_the_private_draft(
         let lines = watch(app, 1);
         let other = watch(app, 2);
         let rewind = |nth: u64, files: bool, expected: &str| json!({"id":42,"method":"rewind","nth":nth,"files":files,"expected":expected});
-        for bad in [rewind(2, false, "three"), rewind(0, true, "wrong"), json!({"id":42,"method":"rewind","nth":0,"files":"false"})] {
+        for bad in
+            [rewind(2, false, "three"), rewind(0, true, "wrong"), json!({"id":42,"method":"rewind","nth":0,"files":"false"}), json!({"id":42,"method":"rewind","nth":0,"files":true,"scope":"all"})]
+        {
             assert!(reply(app, &inbox, &lines, bad)["error"].is_string());
         }
         assert!(receive(&other).is_empty());
@@ -850,6 +852,101 @@ fn a_rewind_validates_its_target_and_replays_before_returning_the_private_draft(
             assert_eq!(replay.last().unwrap()["update"]["sessionUpdate"], "config_option_update");
             assert!(replay.iter().all(|line| line.get("control").is_none()));
         }
+    });
+}
+
+#[test]
+fn a_window_restores_only_the_code_or_replaces_the_tail_with_a_summary() {
+    with_app("rewind-scope", |app| {
+        let messages = ["one", "two"].map(|text| json!({"role":"user","content":[{"type":"text","text":text}]}));
+        let inbox = start_worker(app, messages.to_vec());
+        let lines = watch(app, 1);
+        let code = json!({"id":42,"method":"rewind","nth":1,"scope":"code","expected":"two"});
+        let result = reply(app, &inbox, &lines, code);
+        assert_eq!(result["result"], json!({"text":"Kept the conversation. Files are not tracked outside a git repo.","draft":null}));
+        let prompts = |app: &App| app.entries.iter().filter(|entry| matches!(entry.item, Item::User(_))).count();
+        app.push(Item::User("one".into()));
+        let before = prompts(app);
+        // The model of this test answers nothing, so the conversation must survive a summary that never came.
+        let summary = json!({"id":43,"method":"rewind","nth":1,"scope":"summary","expected":"two"});
+        assert!(reply(app, &inbox, &lines, summary)["error"].is_string());
+        assert_eq!(prompts(app), before);
+    });
+}
+
+#[test]
+fn a_window_reads_the_place_and_the_release_and_moves_only_to_a_folder() {
+    with_app("cd", |app| {
+        let inbox = start_worker(app, vec![]);
+        let lines = watch(app, 1);
+        let run = |app: &mut App, command: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":command}));
+        assert_eq!(run(app, "/pwd")["result"]["text"], app.cwd.display().to_string());
+        assert!(run(app, "/release-notes")["result"]["text"].as_str().unwrap().contains(&format!("/releases/tag/v{}", env!("CARGO_PKG_VERSION"))));
+        std::fs::write(app.cwd.join("file.txt"), "").unwrap();
+        std::fs::create_dir(app.cwd.join("other")).unwrap();
+        for (command, error) in [("/cd", "Usage: /cd <path>"), ("/cd missing", "Cannot open missing"), ("/cd file.txt", "is not a directory.")] {
+            assert!(run(app, command)["error"].as_str().unwrap().contains(error), "{command}");
+        }
+        let start = app.cwd.clone();
+        app.working = Some(Instant::now());
+        assert!(run(app, "/cd other")["error"].is_string(), "a move waits for the turn");
+        app.working = None;
+        let moved = run(app, "/cd other");
+        assert_eq!(moved["result"]["cwd"], crate::process::canonicalize(start.join("other")).unwrap().display().to_string(), "{moved}");
+        while let Ok(event) = inbox.recv_timeout(Duration::from_millis(100)) {
+            app.handle(event);
+        }
+        assert_eq!(app.cwd, crate::process::canonicalize(start.join("other")).unwrap());
+    });
+}
+
+#[test]
+fn a_window_allows_a_denied_call_by_number_or_choice_and_removes_a_session_approval() {
+    with_app("auto-review", |app| {
+        load_models(app);
+        let (commands, sent) = mpsc::channel();
+        app.commands = commands;
+        let lines = watch(app, 1);
+        let run = |app: &mut App, command: &str| {
+            send(app, json!({"control":{"id":8,"method":"command","text":command}}));
+            receive(&lines).into_iter().find(|line| line["control"]["id"] == 8).unwrap()["control"].clone()
+        };
+        let bash = |command: &str| crate::agent::permissions::request_for("Bash", &json!({"command": command}), &[]).unwrap();
+        let deny = |app: &mut App, command: &str| app.agent_event(Event::Reviewed { allowed: false, reason: "no".into(), request: bash(command) });
+        assert!(run(app, "/auto-review")["result"]["text"].as_str().unwrap().contains("denied no calls"));
+        deny(app, "npm publish");
+        deny(app, "rm -rf dist");
+        let list = run(app, "/auto-review");
+        let rows = list["result"]["choices"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 4, "{list}");
+        assert_eq!(rows[0]["label"], "Allow once · Command: rm -rf dist");
+        for command in ["/auto-review 0", "/auto-review 3", "/auto-review 1 always", "/auto-review call-0"] {
+            assert_eq!(run(app, command)["error"], "Usage: /auto-review <1-2> [once|session]", "{command}");
+        }
+        // A newer denial renumbers the list. The choice still names the call it was drawn for.
+        deny(app, "git push --force");
+        app.working = Some(Instant::now());
+        app.accepts_follow_ups = true;
+        assert_eq!(run(app, rows[3]["command"].as_str().unwrap())["result"]["text"], "Allowed. The agent was asked to retry the call.");
+        assert!(app.steering.lock().unwrap().iter().any(|(text, _, _)| text.contains("for this session")));
+        assert!(app.grants.lock().unwrap().allows(&bash("npm publish")) && !app.grants.lock().unwrap().allows(&bash("rm -rf dist")));
+        app.steering.lock().unwrap().clear();
+        app.working = None;
+        assert_eq!(run(app, "/auto-review 1")["result"]["started"], true);
+        assert!(matches!(sent.try_iter().last(), Some(Command::Prompt(text, ..)) if text.contains("once") && !text.contains("git push")));
+        app.working = None;
+        let mut grants = app.grants.lock().unwrap();
+        assert!(grants.allows(&bash("git push --force")));
+        grants.spend_once(&bash("git push --force"));
+        assert!(!grants.allows(&bash("git push --force")), "a number allows the call once");
+        drop(grants);
+        let modes = run(app, "/permissions");
+        let approval = modes["result"]["choices"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(approval["label"], "Remove session approval · bash:npm publish", "{modes}");
+        let revoke = approval["command"].as_str().unwrap();
+        assert!(run(app, revoke)["result"]["text"].as_str().unwrap().contains("removed"));
+        assert!(!app.grants.lock().unwrap().allows(&bash("npm publish")));
+        assert!(run(app, revoke)["error"].as_str().unwrap().contains("no longer active"));
     });
 }
 

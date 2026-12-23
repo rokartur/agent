@@ -102,6 +102,20 @@ pub(super) const BUILTIN_COMMANDS: &[(&str, MidTurn, &str)] = &[
     ("quit", MidTurn::Runs, "Quit agent"),
 ];
 
+/// Where `/cd <args>` goes from `cwd`.
+pub(super) fn cd_target(cwd: &Path, args: &str) -> Result<PathBuf, String> {
+    match crate::process::canonicalize(crate::tools::hashline::resolve(cwd, args)) {
+        Ok(path) if path.is_dir() => Ok(path),
+        Ok(path) => Err(format!("{} is not a directory.", path.display())),
+        Err(error) => Err(format!("Cannot open {args}: {error}")),
+    }
+}
+
+pub(super) fn release_notes() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!("agent {version}: {}/tag/v{version}\nAll releases: {}", crate::update::RELEASES, crate::update::RELEASES)
+}
+
 impl App {
     /// Keep the terminal and window help in registry order. Completions also include aliases,
     /// bundled workflows and each individual skill, template and profile.
@@ -266,17 +280,13 @@ impl App {
             "add-dir" => self.ask_agent(Command::Workspace(format!("add {args}"))),
             "pwd" => self.system("pwd", self.cwd.display().to_string()),
             "cd" if args.is_empty() => self.push(Item::Error("Usage: /cd <path>".into())),
-            "cd" => match crate::process::canonicalize(crate::tools::hashline::resolve(&self.cwd, args)) {
-                Ok(path) if path.is_dir() => self.start(Command::Worktree(path)),
-                Ok(path) => self.push(Item::Error(format!("{} is not a directory.", path.display()))),
-                Err(error) => self.push(Item::Error(format!("Cannot open {args}: {error}"))),
+            "cd" => match cd_target(&self.cwd, args) {
+                Ok(path) => self.start(Command::Worktree(path)),
+                Err(error) => self.push(Item::Error(error)),
             },
             "status" => self.open_settings_tab(0),
             "stats" => self.open_settings_tab(3),
-            "release-notes" => {
-                let version = env!("CARGO_PKG_VERSION");
-                self.system("release-notes", format!("agent {version}: {}/tag/v{version}\nAll releases: {}", crate::update::RELEASES, crate::update::RELEASES));
-            }
+            "release-notes" => self.system("release-notes", release_notes()),
             "model" => self.open_models(Setting::Model, args, ModelsBack::Close),
             "thinking" => self.effort_command(args),
             "fast" => {

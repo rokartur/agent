@@ -40,6 +40,8 @@ Esc Esc on an idle session, or `/rewind`, lists `RewindPoint`s: every user promp
 - Summarize from here (`summarize_from`): summarizes the chosen prompt and everything after it with the compaction prompt, drops those messages and sends the summary with the next prompt. Earlier messages stay as they were, and files stay.
 - Never mind closes the panel. Esc goes back to the list of prompts.
 
+An attached window sends the same choice as the `rewind` control (`tui/controls.rs`): `nth`, `expected` and either `files` (the first two) or `scope`, `code` or `summary` (the last two).
+
 ## State transfer guarantees and `/branch` vs `/fork`
 
 | Operation | Messages | Working-tree files & index | Untracked files | Session permissions & grants | Running jobs (shells/subagents) | Session ID |

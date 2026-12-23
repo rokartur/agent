@@ -76,14 +76,15 @@ fn only_commands_that_change_the_conversation_wait_for_the_turn() {
     app.submit("/mcp".into(), false);
     assert!(matches!(app.panel.take(), Some(Panel::Mcp { .. })));
     assert!(app.queued_commands.is_empty());
+    while sent.try_recv().is_ok() {}
 
-    for command in ["/plan a refactor", "/clear", "/compact", "/clone"] {
+    for command in ["/plan a refactor", "/clear", "/new", "/compact", "/clone", "/branch", "/rewind", "/cd /"] {
         app.submit(command.into(), false);
     }
     *app.plan.lock().unwrap() = Plan::Ready("Do it.".into());
     app.submit("/plan".into(), false);
-    assert_eq!(app.queued_commands.len(), 5);
-    assert!(app.panel.is_none());
+    assert_eq!(app.queued_commands.len(), 9);
+    assert!(app.panel.is_none() && sent.try_recv().is_err(), "none of them reaches the agent before the turn ends");
 }
 
 #[test]
@@ -119,6 +120,20 @@ fn claude_and_codex_command_names_reach_the_same_commands() {
     app.working = None;
     app.submit("/cd missing-dir".into(), false);
     assert!(last(&app).starts_with("error: Cannot open missing-dir"));
+    app.submit("/new".into(), false);
+    assert!(sent.try_iter().any(|command| matches!(command, Command::Clear)));
+    app.working = None;
+    app.submit("/branch".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Clone)));
+    app.working = None;
+    app.submit("/rename Budget".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::Rename(title)) if title == "Budget"));
+    app.submit("/rename".into(), false);
+    assert_eq!(last(&app), "error: Usage: /rename-title <name>");
+    app.submit("/rewind".into(), false);
+    assert!(matches!(sent.try_recv(), Ok(Command::RewindPoints)));
+    app.submit("/release-notes".into(), false);
+    assert!(last(&app).contains(&format!("/releases/tag/v{}", env!("CARGO_PKG_VERSION"))), "{}", last(&app));
     app.submit("/add-dir ../x".into(), false);
     assert!(matches!(sent.try_recv(), Ok(Command::Workspace(args)) if args == "add ../x"));
     app.submit("/pwd".into(), false);
@@ -236,6 +251,11 @@ fn a_denied_call_is_granted_once_or_for_the_session_and_only_that_call() {
     assert!(grants.allows(&bash("npm publish")) && !grants.allows(&bash("rm -rf dist")));
     drop(grants);
     assert_eq!(app.auto_denials, [bash("rm -rf dist")]);
+    app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::from(KeyCode::Char('y')));
+    let mut grants = app.grants.lock().unwrap();
+    grants.spend_once(&bash("rm -rf dist"));
+    assert!(grants.allows(&bash("rm -rf dist")), "Ctrl+X Y allows the newest denial for the session");
 }
 
 #[test]

@@ -1,5 +1,10 @@
 use super::*;
 
+/// Names a grant in a choice without repeating the call, which can hold private values. Never reads as a number.
+fn grant_id(grant: &str) -> String {
+    format!("call-{}", &crate::process::hash(grant)["sha256:".len()..][..16])
+}
+
 impl App {
     /// Only commands that explicitly produce window results run here. In particular a command that
     /// carries credentials can never fall through to a model prompt, terminal input or a session log.
@@ -31,6 +36,16 @@ impl App {
             "model" | "effort" | "thinking" => self.option_panel(client, name, args),
             "history" => self.window_history(client, args).map(Reply),
             "worktree" => self.window_worktree(client, args),
+            "pwd" => Ok(Reply(json!({"text":privacy::masked(&self.cwd.display().to_string())}))),
+            "release-notes" => Ok(Reply(json!({"text":release_notes()}))),
+            "auto-review" => self.window_auto_review(client, args),
+            "cd" => {
+                self.ready_for_change()?;
+                if args.is_empty() {
+                    return Err("Usage: /cd <path>".into());
+                }
+                Ok(Worker(Work::Worktree(workspace::Operation::Cd(args.into()))))
+            }
             "changes" | "context" | "workspace" | "rename-title" | "rename-title-ai" | "export" => {
                 self.ready_for_change()?;
                 let work = match name {
@@ -187,6 +202,12 @@ impl App {
         if args.is_empty() {
             return self.option_panel(client, "permissions", "");
         }
+        if let Some(id) = args.strip_prefix("revoke ") {
+            let mut grants = self.grants.lock().unwrap();
+            let grant = grants.list().into_iter().find(|grant| grant_id(grant) == id).ok_or("That approval is no longer active. Open /permissions again.")?;
+            grants.remove(&grant);
+            return Ok(Reply(json!({"text":"Approval removed. The agent asks before that call again."})));
+        }
         if let Some((action @ ("confirm" | "cancel"), ticket)) = args.split_once(' ') {
             let sessions::Pending::Permissions { mode, plan } = self.confirmed(client, "permissions", ticket)? else {
                 return Err("Review the permission mode again.".into());
@@ -213,6 +234,47 @@ impl App {
         let plan = self.plan.lock().unwrap().clone();
         let title = "Allow full access for this session? The agent can run every tool without asking, including commands and file changes.".into();
         Ok(Reply(self.confirmation(client, "permissions", title, "Allow full access", sessions::Pending::Permissions { mode, plan })))
+    }
+
+    /// The denials the terminal lists, with a choice per grant. A choice names the call itself: another denial
+    /// renumbers the list, and a click must not allow a different call than the one shown.
+    fn window_auto_review(&mut self, client: u64, args: &str) -> Result<Action, String> {
+        if self.auto_denials.is_empty() {
+            return Ok(Reply(json!({"text":"The auto-mode reviewer has denied no calls in this session."})));
+        }
+        if args.is_empty() {
+            let mut rows = Vec::new();
+            for request in self.auto_denials.iter().rev() {
+                let (call, id) = (privacy::masked(&request.brief()), grant_id(&request.grant));
+                rows.push(choice(format!("Allow once · {}: {call}", request.kind.label()), format!("/auto-review {id} once")));
+                rows.push(choice(format!("Allow for this session · {}: {call}", request.kind.label()), format!("/auto-review {id} session")));
+            }
+            return Ok(Reply(panel(format!("Denied by the auto-mode reviewer: {}", self.auto_denials.len()), rows)));
+        }
+        let (call, scope) = args.split_once(' ').map_or((args, ""), |(call, scope)| (call, scope.trim()));
+        let count = self.auto_denials.len();
+        let index = match call.parse::<usize>() {
+            Ok(n) => count.checked_sub(n).filter(|index| *index < count),
+            Err(_) => self.auto_denials.iter().position(|request| grant_id(&request.grant) == call),
+        };
+        let Some(index) = index.filter(|_| matches!(scope, "" | "once" | "session")) else {
+            return Err(format!("Usage: /auto-review <1-{count}> [once|session]"));
+        };
+        // A denial comes in the middle of a turn, so the request to retry steers the running turn, as in the terminal.
+        let steers = self.working.is_some() && self.accepts_follow_ups;
+        if !steers {
+            self.ready_for_prompt()?;
+        }
+        let before = self.entries.len();
+        self.limit_turn(client);
+        self.submit_from_window(client, format!("/auto-review {} {scope}", count - index), Vec::new());
+        if steers {
+            return Ok(Reply(json!({"text":"Allowed. The agent was asked to retry the call."})));
+        }
+        if self.working.is_none() {
+            return self.window_command_result(before);
+        }
+        Ok(Reply(json!({"text":"Started a turn.", "started":true})))
     }
 
     fn window_effort(&self, client: u64, args: &str) -> Result<Action, String> {
@@ -345,6 +407,13 @@ impl App {
                 }
                 Some(choice(label, format!("/{command} {id}")))
             })
+            .chain(
+                (option == "mode")
+                    .then(|| self.grants.lock().unwrap().list())
+                    .into_iter()
+                    .flatten()
+                    .map(|grant| choice(format!("Remove session approval · {}", privacy::masked(&grant)), format!("/permissions revoke {}", grant_id(&grant)))),
+            )
             .collect::<Vec<_>>();
         let text = if choices.is_empty() { "No matching models.".into() } else { format!("{}: {current}", option_row["name"].as_str().unwrap_or(name)) };
         let text = if option == "effort" { format!("{text} · Ultracode: {}", if self.ultracode { "on" } else { "off" }) } else { text };
