@@ -641,7 +641,8 @@ pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply
                         None
                     };
                     let ctx = context(&app, &project);
-                    let mut owners = ctx.sessions.iter().filter(|s| Path::new(&s.cwd).canonicalize().is_ok_and(|p| p.starts_with(&tree.path)));
+                    let checkout = tree.path.canonicalize().map_err(|error| error.to_string())?;
+                    let mut owners = ctx.sessions.iter().filter(|s| Path::new(&s.cwd).canonicalize().is_ok_and(|p| p.starts_with(&checkout)));
                     if cleanup::effective(&ctx.layers) != config {
                         return Err("Cleanup rules changed. Review the list again.".into());
                     }
