@@ -648,7 +648,7 @@ impl Drop for Removing {
 /// Whether the folder `cwd` is `folder`, a canonical path, or below it.
 #[cfg(windows)]
 pub fn inside(cwd: &str, folder: &Path) -> bool {
-    Path::new(cwd).canonicalize().is_ok_and(|dir| dir.starts_with(folder))
+    canonicalize(cwd).is_ok_and(|dir| dir.starts_with(folder))
 }
 
 /// A checkout being removed cannot take new threads, even in a subfolder.

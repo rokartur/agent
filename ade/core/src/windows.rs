@@ -475,7 +475,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ade-unused-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         // The temporary folder can be named in its short form, as in `RUNNER~1`.
-        let root = crate::workspace::plain_path(root.canonicalize().unwrap());
+        let root = crate::workspace::canonicalize(&root).unwrap();
         let deep = root.join("src").join("deep");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(root.join("a.txt"), "").unwrap();
@@ -483,7 +483,7 @@ mod tests {
         let mut child = Command::new("ping").args(["-n", "120", "127.0.0.1"]).current_dir(&deep).stdout(Stdio::piped()).spawn().unwrap();
         // The child opens its folder as it starts: later than `spawn` returns, before it prints.
         child.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
-        let error = wait_unused(&root.canonicalize().unwrap(), Duration::from_millis(200)).unwrap_err();
+        let error = wait_unused(&crate::workspace::canonicalize(&root).unwrap(), Duration::from_millis(200)).unwrap_err();
         assert!(error.contains(&format!("uses {}, so", deep.display())), "{error}");
         let stop = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));

@@ -39,7 +39,7 @@ fn working_in(dir: &Path) -> Vec<Server> {
     for (port, pid) in listeners {
         let Some(process) = system.process(Pid::from_u32(pid)) else { continue };
         // Windows writes a folder in several ways, and `dir` is canonical.
-        if process.cwd().and_then(|cwd| cwd.canonicalize().ok()).is_some_and(|cwd| cwd.starts_with(dir)) {
+        if process.cwd().and_then(|cwd| crate::workspace::canonicalize(cwd).ok()).is_some_and(|cwd| cwd.starts_with(dir)) {
             let name = process.name().to_string_lossy();
             by_port.entry(port).or_insert_with(|| Server { port, pid, command: name.strip_suffix(".exe").unwrap_or(&name).to_string() });
         }
