@@ -30,7 +30,17 @@ You can comment, react to a comment, close an issue or reopen it. If someone upd
 
 ## Link issues from a session
 
-In a trusted local ACP session, an agent can use `link_issue` with a GitHub, GitLab or Forgejo issue URL or a numeric key from the session’s repository. `list_thread_issues` shows linked issues and distinguishes links added by hand from those added by the agent. `unlink_issue` removes the link without changing the issue. These tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+In a trusted session on this computer, an agent can use `link_issue` with a GitHub, GitLab or Forgejo issue URL or a numeric key from the session’s repository. `list_thread_issues` shows linked issues and distinguishes links added by hand from those added by the agent. `unlink_issue` removes the link without changing the issue. These tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+
+## Let an agent open a pull request
+
+In a trusted session on this computer, an agent can push its branch and open the pull request with `pull_request_create`. When Git would run hooks for that push (`pre-push`, `reference-transaction` or a hook from Git's configuration), a card names the branch, the hook files and the commands first. This applies to every mode below **Full access**, Plan included. **Deny** cancels the push, and Agent asks again at the next one. An agent that calls the tool while no turn runs has nowhere to ask: its branch is pushed with the hooks off, and the result tells it so.
+
+## Give an agent a secret
+
+When an agent needs a password or a token, it opens a card in the session. Type the value, paste it, or name a 1Password field when 1Password is connected in **Settings → Secrets**, then choose **Save securely**. The value goes to a file that only your user can read and that is deleted after 24 hours. The agent, the conversation and the logs get only the file's name. **Decline** gives the agent nothing.
+
+A key you paste into a message can be saved the same way. The file stays on this computer, so a stashed prompt that names one cannot be restored in a session on another computer: secure the key again there.
 
 ## Watch a pull request
 

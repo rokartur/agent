@@ -2,7 +2,7 @@
 // is a checkout of `me/api` with a fake gh and a bare repository to push to.
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expect, invoke, newHome, seedIndex, type Launch } from "./app";
 
 export const SOON = { timeout: 15_000 };
@@ -34,22 +34,30 @@ const ANSWERS: [string, unknown][] = [
   ["pr merge 9", ""],
   ["pr diff", ""],
   ["api user", "me"],
+  ["read --no-newline -- op://Work/Agent/field", "pw-e2e-from-1password"],
   ["api graphql", { data: { repository: { pullRequest: { reviewThreads: { nodes: [] }, files: { nodes: [] } } } } }],
 ];
 
+/** Trusts `folder` in the settings of `home`: Agent gives its tools only to sessions of trusted projects. */
+export function trust(home: string, folder: string) {
+  const file = join(home, ".agents", "settings.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), trusted_projects: [folder] }));
+}
+
+const exe = process.platform === "win32" ? ".exe" : "";
 let compiledGh: string | undefined;
 
 /** A home whose folder is a checkout of `me/api` on `topic`, one commit ahead, with two hooks a push would run. */
-export function repository() {
-  const home = newHome();
-  const [bin, repo, bare] = ["bin", "repo", "origin.git"].map((name) => join(home, name)) as [string, string, string];
-  mkdirSync(bin);
-  mkdirSync(repo);
+export function repository(home = newHome(), folder = "repo") {
+  const [bin, repo, bare] = ["bin", folder, "origin.git"].map((name) => join(home, name)) as [string, string, string];
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(repo, { recursive: true });
   if (!compiledGh) {
-    compiledGh = join(newHome(), "gh");
+    compiledGh = join(newHome(), "gh" + exe);
     execFileSync("rustc", ["e2e/fixtures/forge-gh.rs", "-o", compiledGh]);
   }
-  copyFileSync(compiledGh, join(bin, "gh"));
+  // 1Password's CLI answers from the same list.
+  for (const tool of ["gh", "op"]) copyFileSync(compiledGh, join(bin, tool + exe));
   writeFileSync(join(bin, "calls"), "");
   writeFileSync(join(bin, "commands"), ANSWERS.map(([prefix]) => prefix).join("\n"));
   ANSWERS.forEach(([, reply], index) => {
@@ -84,7 +92,7 @@ export function repository() {
 const AGENT = String.raw`
 const [log,mode]=process.argv.slice(2);
 const send=message=>process.stdout.write(JSON.stringify({jsonrpc:"2.0",...message})+"\n");
-const configOptions=[{id:"mode",name:"Mode",category:"mode",type:"select",currentValue:mode,options:[{value:"default",name:"Ask"},{value:"bypassPermissions",name:"Full access"}]}];
+const configOptions=[{id:"mode",name:"Mode",category:"mode",type:"select",currentValue:mode,options:[{value:"default",name:"Ask"},{value:"plan",name:"Plan"},{value:"bypassPermissions",name:"Full access"}]}];
 let turn;
 require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
   const {id,method,params}=JSON.parse(line);
@@ -100,14 +108,14 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
 type Result = { isError?: boolean; content: { text: string }[]; structuredContent?: Record<string, unknown> };
 
 /** The open session of an agent in `mode`, in a running turn, and its bridge. */
-export async function session(launch: Launch, mode: string) {
+export async function session(launch: Launch, mode: string, more: Record<string, string> = {}) {
   const place = repository();
   const [driver, log] = [join(place.home, "agent.cjs"), join(place.home, "session.json")];
   writeFileSync(driver, AGENT);
   const command = [process.execPath, driver, log, mode];
   seedIndex(place.home, [{ id: "a", title: "A", cwd: place.repo, updated: 1, command }]);
   writeFileSync(join(place.home, ".agents", "settings.json"), JSON.stringify({ trusted_projects: [place.repo] }));
-  const env = { PATH: `${place.bin}:${process.env.PATH}` };
+  const env = { PATH: place.bin + delimiter + process.env.PATH, ...more };
   const app = await launch(place.home, env);
   const { page } = app;
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
@@ -130,6 +138,7 @@ export async function session(launch: Launch, mode: string) {
           ...process.env,
           ...env,
           HOME: place.home,
+          USERPROFILE: place.home,
           ...Object.fromEntries(server.env.map((each: { name: string; value: string }) => [each.name, each.value])),
         },
       });

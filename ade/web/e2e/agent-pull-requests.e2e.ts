@@ -4,10 +4,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { repository, session, SOON, URL } from "./agent-bridge";
+import { repository, session, SOON, trust, URL } from "./agent-bridge";
 import { expect, invoke, seedIndex, seedSession, test } from "./app";
+import { chat, openSource, replies, submit } from "./serve-command-fixture";
+import { test as serveTest } from "./serve-fixture";
 
-test.skip(process.platform === "win32", "the hooks and the fake agent use a POSIX shell");
 const TITLE = "Run this repository's push hooks?";
 
 const OPEN = { title: "Add API", body: "Why" };
@@ -90,6 +91,66 @@ test("CHAT-42: full access runs the hooks without a card", async ({ launch }) =>
   } finally {
     await app.quit();
   }
+});
+
+test("CHAT-42: Plan asks before the hooks too, and pushes nothing until Allow", async ({ launch }) => {
+  const { app, page, call, calls, pushed, ran } = await session(launch, "plan");
+  const card = page.getByRole("group", { name: TITLE });
+  try {
+    const waiting = call("pull_request_create", OPEN);
+    await expect(card.locator("dd")).toHaveText(["topic", ".git/hooks/pre-push", /^audit\s*true$/], SOON);
+    await expect(card.getByRole("button", { name: /always/i })).toHaveCount(0);
+    expect([pushed(), ran(), calls().includes("pr create")]).toEqual(["", false, false]);
+    await card.getByRole("button", { name: "Allow", exact: true }).click();
+    expect((await waiting).structuredContent).toMatchObject({ number: 9, created: true });
+    expect([pushed(), ran()]).toEqual(["topic", true]);
+  } finally {
+    await app.quit();
+  }
+});
+
+test("CHAT-42: with no turn to ask in, the push runs no hook and the agent is told", async ({ launch }) => {
+  const { app, page, call, pushed, ran } = await session(launch, "default");
+  try {
+    // The agent goes on by itself after its turn, as with a command in the background.
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    const opened = await call("pull_request_create", OPEN);
+    expect(opened.structuredContent).toMatchObject({ number: 9, created: true, headBranch: "topic" });
+    expect(opened.structuredContent!.note).toContain("push hooks were not run");
+    expect(JSON.stringify(opened.content)).toContain("push hooks were not run");
+    await expect(page.getByRole("group", { name: TITLE })).toHaveCount(0);
+    expect([pushed(), ran()]).toEqual(["topic", false]);
+  } finally {
+    await app.quit();
+  }
+});
+
+serveTest("CHAT-42: an Agent session has the tools, and its push waits on the same card", async ({ shared }) => {
+  const { pushed, ran, calls } = repository(shared.home, "project");
+  trust(shared.home, shared.cwd);
+  const { page, server } = await openSource(shared);
+  const { model } = shared;
+  model.replies.push(
+    { tool: { id: "open-pr", name: "mcp__ade-pull-requests__pull_request_create", input: OPEN } },
+    { text: "Opened it." },
+  );
+  await submit(page, "Open a pull request.");
+  // Agent asks about the tool by its own mode first; the push hooks are the app's question.
+  const own = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(own).toBeVisible(SOON);
+  expect(model.requests.at(-1)!.tools).toContainEqual(
+    expect.objectContaining({ name: "mcp__ade-pull-requests__pull_request_create" }),
+  );
+  await own.click();
+  const card = page.getByRole("group", { name: TITLE });
+  await expect(card.locator("dd")).toHaveText(["topic", ".git/hooks/pre-push", /^audit\s*true$/], SOON);
+  expect([pushed(), ran(), calls().includes("pr create")]).toEqual(["", false, false]);
+  await card.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(replies(page).last()).toContainText("Opened it.", SOON);
+  expect([pushed(), ran()]).toEqual(["topic", true]);
+  expect(JSON.stringify(server.history())).toContain(URL);
 });
 
 // An installed Codex calls the same tool; only the model is a script, so no account is used:

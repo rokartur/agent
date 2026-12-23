@@ -1,16 +1,27 @@
 // CHAT-36: the agent asks for a secret in a card. What is typed goes to one private file; the agent, the transcript and
 // everything else the app keeps on disk hold only that file's name.
-import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { session, SOON } from "./agent-bridge";
-import { expect, test } from "./app";
-
-test.skip(process.platform === "win32", "the card saves private files on macOS and Linux only");
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { session, SOON, trust } from "./agent-bridge";
+import { expect, invoke, test } from "./app";
+import { chat, openSource, replies, submit } from "./serve-command-fixture";
+import { test as serveTest } from "./serve-fixture";
 
 const SECRET = "pw-e2e-7f3c91-correct-horse";
-/** The files under `home` that hold `text`, the browser's profile and session logs included. */
-const holding = (home: string, text: string) =>
-  spawnSync("grep", ["-rlaF", "--", text, home], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+const KEPT = /[\\/]secrets[\\/]files[\\/][0-9a-f]{32}$/;
+/** The files under `home` that hold `text`, the browser's profile and session logs included; its databases use UTF-16. */
+function holding(home: string, text: string): string[] {
+  const forms = [Buffer.from(text), Buffer.from(text, "utf16le")];
+  return readdirSync(home, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(home, entry.name);
+    if (entry.isDirectory()) return holding(path, text);
+    if (!entry.isFile()) return [];
+    const bytes = readFileSync(path);
+    return forms.some((form) => bytes.includes(form)) ? [path] : [];
+  });
+}
+/** Windows has no mode: `pasted_keys.rs` checks the file's access list there. */
+const ownerOnly = (file: string) => process.platform === "win32" || (statSync(file).mode & 0o777) === 0o600;
 
 test("CHAT-36: typed values go to private files and nowhere else", async ({ launch }) => {
   const { app, home, page, request, call } = await session(launch, "default");
@@ -46,7 +57,7 @@ test("CHAT-36: typed values go to private files and nowhere else", async ({ laun
     expect(structuredContent.status).toBe("saved");
     expect(Object.keys(structuredContent.files).sort()).toEqual(["email", "password"]);
     const file = structuredContent.files.password!;
-    expect([readFileSync(file, "utf8"), statSync(file).mode & 0o777]).toEqual([SECRET, 0o600]);
+    expect([readFileSync(file, "utf8"), ownerOnly(file)]).toEqual([SECRET, true]);
     expect(JSON.stringify(await asked)).not.toContain(SECRET);
     await expect(card).toHaveCount(0);
     await expect(page.getByRole("log", { name: "Thread" })).toContainText("Staging login · Saved securely");
@@ -55,7 +66,7 @@ test("CHAT-36: typed values go to private files and nowhere else", async ({ laun
   }
   const kept = holding(home, SECRET);
   expect(kept).toHaveLength(1);
-  expect(kept[0]).toMatch(/\/secrets\/files\/[0-9a-f]{32}$/);
+  expect(kept[0]).toMatch(KEPT);
   expect(holding(home, "ann@staging.example")).toHaveLength(1);
 });
 
@@ -100,4 +111,63 @@ test("CHAT-36: a card can be declined, filled by a pasted key, left to time out 
   } finally {
     await app.quit();
   }
+});
+
+test("CHAT-36: a 1Password reference is read on this computer and only the file's name comes back", async ({
+  launch,
+}) => {
+  const value = "pw-e2e-from-1password";
+  const { app, home, page, call } = await session(launch, "default", { T3CODE_FEATURE_FLAGS: "secret_providers" });
+  let file = "";
+  try {
+    await invoke(page, "secret_provider", { request: { action: "save", mode: "desktop" } });
+    const asked = call("request_secret", { label: "API token", reason: "To deploy." });
+    const card = page.getByRole("form", { name: "API token" });
+    await card.getByRole("button", { name: "Use 1Password" }).click(SOON);
+    const field = card.getByLabel("API token", { exact: true });
+    await expect(field).toHaveAttribute("placeholder", "op://vault/item/field");
+    // What 1Password does not have keeps the card open, with the reference to correct.
+    await field.fill("op://Work/Agent/missing");
+    await card.getByRole("button", { name: "Save securely" }).click();
+    await expect(card.getByRole("alert")).toContainText("Unlock 1Password");
+    await expect(field).toHaveValue("op://Work/Agent/missing");
+    await field.fill("op://Work/Agent/field");
+    await card.getByRole("button", { name: "Save securely" }).click();
+    const answer = await asked;
+    file = (answer.structuredContent as { file: string }).file;
+    expect([readFileSync(file, "utf8"), ownerOnly(file)]).toEqual([value, true]);
+    expect(JSON.stringify(answer)).not.toContain(value);
+    await expect(card).toHaveCount(0);
+  } finally {
+    await app.quit();
+  }
+  // `bin` holds what the fake 1Password answers with.
+  expect(holding(home, value).filter((path) => !path.startsWith(join(home, "bin")))).toEqual([file]);
+});
+
+serveTest("CHAT-36: an Agent session asks for a secret in the same card", async ({ shared }) => {
+  trust(shared.home, shared.cwd);
+  const { page, server } = await openSource(shared);
+  const { model } = shared;
+  const name = "mcp__ade-pull-requests__request_secret";
+  model.replies.push(
+    { tool: { id: "ask-secret", name, input: { label: "Deploy token", reason: "To deploy." } } },
+    { text: "Saved it." },
+  );
+  await submit(page, "Deploy this.");
+  const card = page.getByRole("form", { name: "Deploy token" });
+  const own = chat(page).getByRole("button", { name: "Allow once", exact: true });
+  await expect(own.or(card)).toBeVisible(SOON);
+  expect(model.requests.at(-1)!.tools).toContainEqual(expect.objectContaining({ name }));
+  if (await own.isVisible()) await own.click();
+  await card.getByLabel("Deploy token", { exact: true }).fill(SECRET, SOON);
+  await card.getByRole("button", { name: "Save securely" }).click();
+  await expect(replies(page).last()).toContainText("Saved it.", SOON);
+  await expect(card).toHaveCount(0);
+  expect(JSON.stringify(server.history())).toContain("Read it only inside a command");
+  expect(model.received(SECRET)).toBe(false);
+  await shared.stop();
+  const kept = holding(shared.home, SECRET);
+  expect(kept).toHaveLength(1);
+  expect(kept[0]).toMatch(KEPT);
 });
