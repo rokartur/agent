@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView, PairingTicket_Serialize } from "../src/client-access-bindings";
 import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
+import { expectPrivate } from "./private-file";
 
 /** The page's entry in the settings navigation, where T3 Code lists it (`settings-sections.ts`, id `access`). */
 const PAGE = "Sharing & access";
@@ -178,7 +179,7 @@ test("it is off until the owner turns it on, says what that does first, and list
   expect(on.port).toBeGreaterThanOrEqual(1024);
   expect(on.local).toBe(`http://${LOCAL}:${on.port}`);
   await expect(page.getByRole("status")).toContainText(`Listening on ${on.local}`);
-  expect(statSync(settingsFile).mode & 0o777, "the settings file is the owner's alone").toBe(0o600);
+  expectPrivate(settingsFile);
 
   // It answers on 127.0.0.1, and on no address of this computer's networks.
   expect((await send(on.port, "GET", "/client/v1/ping")).status).toBe(204);

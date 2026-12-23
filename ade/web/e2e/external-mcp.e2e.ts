@@ -17,6 +17,7 @@ import type { ClientAccessView, PairingTicket_Serialize } from "../src/client-ac
 import type { Access, ExternalMcpView } from "../src/external-mcp-bindings";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
 import { test as served } from "./serve-fixture";
+import { expectPrivate } from "./private-file";
 import { standIn } from "./stand-in";
 
 /** The page's entry in the settings navigation (`settings-sections.ts`, id `access`). */
@@ -614,7 +615,7 @@ test("an app signs in with the owner's answer in the window, reads what it was g
   await expect(section).toContainText("No app is connected.");
 
   // Neither the token nor the authorization code was written anywhere under the app's folder.
-  expect(statSync(join(store, "external-mcp.json")).mode & 0o777, "the settings file is the owner's alone").toBe(0o600);
+  expectPrivate(join(store, "external-mcp.json"));
   expectNowhere(store, { "the token": token, "the authorization code": signedIn.code });
   await app.quit();
 });

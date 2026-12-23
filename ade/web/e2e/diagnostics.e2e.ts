@@ -4,12 +4,13 @@
 // Nothing here reads the real ~/.agents or sends anything off the machine.
 import { QUIET } from "./diagnostics-env";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expectPrivate } from "./private-file";
 
 /** A key that opens nothing, in the shape of a real one. */
 const FAKE_KEY = "sk-fake-0123456789abcdefghijklmnopqrstuv";
@@ -21,9 +22,6 @@ const settingsOf = (home: string): Record<string, unknown> => {
   const file = join(storeOf(home), "settings.json");
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
 };
-/** The permission bits of a file or folder. */
-const mode = (path: string) => statSync(path).mode & 0o777;
-
 /** The app run with words, as a terminal runs it: its exit code and what it printed. */
 function agent(home: string, args: string[], env: Record<string, string> = {}) {
   const run = spawnSync(process.env.ADE_APP!, args, {
@@ -334,7 +332,7 @@ test("the export form tests an address with one empty export, saves it for the n
     expect(summary.out).toMatch(/NAME\s+COUNT\s+\/MIN/);
     const traceFile = join(storeOf(home), "traces", "ade.trace.ndjson");
     expect(readFileSync(traceFile, "utf8")).not.toContain(FAKE_KEY);
-    expect(mode(traceFile)).toBe(0o600);
+    expectPrivate(traceFile);
     const log = join(storeOf(home), "ade.log");
     if (existsSync(log)) expect(readFileSync(log, "utf8")).not.toContain(FAKE_KEY);
     // Only the address the user typed was contacted: every request came to this receiver's two paths.
@@ -393,10 +391,10 @@ test("triage from Settings opens a session on the playbook and keeps the environ
   expect(line).toEqual({ inside: true, oneLine: true });
 
   // The files are the user's alone, and hold the machine's facts without a value of its environment.
-  expect(mode(dir)).toBe(0o700);
+  expectPrivate(dir);
   for (const name of ["triage-playbook.md", "context.md"]) {
     const file = join(dir, name);
-    expect(mode(file), name).toBe(0o600);
+    expectPrivate(file);
     expect(readFileSync(file, "utf8"), name).not.toContain(FAKE_KEY);
   }
   expect(readFileSync(join(dir, "context.md"), "utf8")).toContain(storeOf(home));
