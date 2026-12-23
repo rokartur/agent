@@ -891,7 +891,7 @@ pub fn snapshot(dir: &Path, scope: &DiffScope, records: &[Record], ignore_whites
         mode: scope.mode(),
         scope: scope.clone(),
         repo_root: repo_root_path.to_string_lossy().into_owned(),
-        checkout_path: checkout_canon.to_string_lossy().into_owned(),
+        checkout_path: workspace::plain_path(checkout_canon).to_string_lossy().into_owned(),
         branch,
         detached,
         protected_branch,
