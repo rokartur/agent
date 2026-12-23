@@ -676,16 +676,17 @@ impl App {
     /// /reload starts the binary on disk as this session's server (`reload_server` in main.rs); `handover` keeps its
     /// scheduled tasks, on Unix also its terminals and subagents, but a workflow's script runs in this process and would end.
     pub(super) fn check_reload(&self) -> Result<(), String> {
-        // Windows has no exec: the new server gets a pid of its own, and this one's job ends every child it started.
-        if cfg!(windows) && self.terminals.lock().unwrap().running() + self.subagents.lock().unwrap().running() > 0 {
-            return Err("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into());
-        }
         if self.session_path.is_none() {
             return Err("This session is not saved, so a restart could not reopen it.".into());
         }
         let running = self.workflows.lock().unwrap().iter().filter(|run| run.is_running()).count();
         if running > 0 {
             return Err(format!("{running} workflows still run and a restart would end them. Stop them in /workflows, or wait, then /reload."));
+        }
+        // Windows has no exec: the new server gets a pid of its own, and this one's job ends every child it started.
+        // After the workflows, whose agents are subagents too: only /workflows stops those.
+        if cfg!(windows) && self.terminals.lock().unwrap().running() + self.subagents.lock().unwrap().running() > 0 {
+            return Err("Background terminals or subagents still run, and on Windows a restart would end them. Stop them, or wait, then /reload.".into());
         }
         // The restarted server would not have them, and Msg::Reload refuses then anyway, after the turn was already cut.
         if !self.queued_commands.is_empty() || !self.steering.lock().unwrap().is_empty() {
