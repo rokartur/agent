@@ -375,6 +375,11 @@ fn main() {
             let handle = app.handle().clone();
             #[cfg(target_os = "linux")]
             linux_window::start(&handle);
+            #[cfg(windows)]
+            {
+                let handle = handle.clone();
+                let _ = ade_core::workspace::VACATE.set(Box::new(move |folder| worktrees::vacate(&handle, folder)));
+            }
             app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
             notice::start(&handle)?;

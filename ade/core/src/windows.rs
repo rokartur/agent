@@ -1,17 +1,18 @@
 //! The Win32 calls behind ADE's Windows branches.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _};
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle};
 use std::os::windows::process::CommandExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
-use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SHARING_VIOLATION, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SYSTEMTIME, WAIT_TIMEOUT, WPARAM};
+use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType};
 use windows_sys::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleCP, GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetStdHandle,
 };
@@ -144,6 +145,27 @@ pub fn terminate(pid: u32) {
             CloseHandle(process);
         }
     }
+}
+
+/// Waits until no program holds the folder `root` or one inside it, as a program holds its working directory. Windows
+/// does not delete such a folder, and git finds that out only after it deleted everything in it.
+pub fn wait_unused(root: &Path, limit: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + limit;
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        // A link is opened itself, never what it leads to.
+        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+        let held = || OpenOptions::new().access_mode(DELETE).custom_flags(flags).open(&folder).is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32));
+        while held() {
+            if Instant::now() >= deadline {
+                let folder = crate::workspace::plain_path(folder.clone());
+                return Err(format!("Another program uses {}, so Windows cannot delete it. Nothing was removed. Close the terminals and editors open there and try again.", folder.display()));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        folders.extend(std::fs::read_dir(&folder).into_iter().flatten().flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()));
+    }
+    Ok(())
 }
 
 fn ticks(time: FILETIME) -> u64 {
@@ -446,6 +468,31 @@ mod tests {
         terminate(grandchild);
         child.wait().unwrap();
         assert!(kept, "a job without the limit ends nothing");
+    }
+
+    #[test]
+    fn a_folder_is_unused_once_the_program_that_runs_in_it_ends() {
+        let root = std::env::temp_dir().join(format!("ade-unused-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // The temporary folder can be named in its short form, as in `RUNNER~1`.
+        let root = crate::workspace::plain_path(root.canonicalize().unwrap());
+        let deep = root.join("src").join("deep");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(root.join("a.txt"), "").unwrap();
+        wait_unused(&root, Duration::ZERO).unwrap();
+        let mut child = Command::new("ping").args(["-n", "120", "127.0.0.1"]).current_dir(&deep).stdout(Stdio::piped()).spawn().unwrap();
+        // The child opens its folder as it starts: later than `spawn` returns, before it prints.
+        child.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
+        let error = wait_unused(&root.canonicalize().unwrap(), Duration::from_millis(200)).unwrap_err();
+        assert!(error.contains(&format!("uses {}, so", deep.display())), "{error}");
+        let stop = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            child.kill().unwrap();
+            child.wait().unwrap();
+        });
+        wait_unused(&root, Duration::from_secs(10)).unwrap();
+        stop.join().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

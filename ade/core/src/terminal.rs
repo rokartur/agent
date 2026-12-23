@@ -369,6 +369,15 @@ pub fn in_dir(cwd: &str) -> Vec<Arc<Terminal>> {
     TERMINALS.lock().unwrap().iter().filter(|terminal| terminal.cwd == cwd).cloned().collect()
 }
 
+/// Ends the terminals that run in `folder` or below it.
+#[cfg(windows)]
+pub fn close_in(folder: &Path) {
+    let held: Vec<_> = TERMINALS.lock().unwrap().iter().filter(|terminal| crate::workspace::inside(&terminal.cwd, folder)).cloned().collect();
+    for terminal in held {
+        terminal.remove(false);
+    }
+}
+
 pub fn find(id: &str) -> Option<Arc<Terminal>> {
     TERMINALS.lock().unwrap().iter().find(|terminal| terminal.id == id).cloned()
 }

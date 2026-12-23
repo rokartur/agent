@@ -712,6 +712,32 @@ test("PRJ-13: a warmed Agent CLI opens the first turn in the new checkout", asyn
   expect(history).toContain(JSON.stringify(moved.cwd));
 });
 
+test("DIFF-15: a worktree is discarded while its Agent CLI session and a terminal are open in it", async ({
+  shared,
+}) => {
+  const git = repository(shared);
+  const { home, cwd, model } = shared;
+  writeFileSync(join(cwd, "t3.json"), JSON.stringify({ defaultThreadEnvMode: "worktree" }));
+  const { page } = await shared.open();
+  const id = String(await invoke(page, "start_session", { command: ["agent", "serve"], cwd }));
+  model.replies.push({ text: "Ready to be thrown away." });
+  await invoke(page, "send_prompt", { id, text: "Look around.", attachments: [] });
+  const tree = String(readIndex(home).findLast((row) => row.id === id)?.cwd);
+  expect(tree).not.toBe(cwd);
+  await page.locator(`[data-session="${id}"]`).first().click();
+  await expect(replies(page).last()).toContainText("Ready to be thrown away.");
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await page.locator("[data-terminal]").click();
+  await page.keyboard.type("echo open> ignored.tmp\n");
+  await expect.poll(() => existsSync(join(tree, "ignored.tmp"))).toBe(true);
+  const finish = (confirmed: unknown) =>
+    invoke(page, "worktree_finish", { id, merge: false, confirmed }) as Promise<{ removed: boolean }>;
+  expect(await finish(await finish(null))).toMatchObject({ removed: true });
+  expect(existsSync(tree)).toBe(false);
+  expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  expect(git("branch", "--list", "ade/*")).toBe("");
+});
+
 for (const width of [560, 1920])
   test(`CHAT-87: Shift-click builds a reversible list and starts a distinct worktree per model on send at ${width}`, async ({
     shared,

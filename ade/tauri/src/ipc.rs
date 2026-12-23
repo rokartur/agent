@@ -307,6 +307,16 @@ impl Sessions {
         }
     }
 
+    /// `forget`, and waits until the agent's process is gone.
+    #[cfg(windows)]
+    pub fn end(&self, id: &str) {
+        let agent = self.live.lock().unwrap().get(id).and_then(|live| live.agent.lock().unwrap().clone());
+        self.forget(id);
+        if let Some(agent) = agent {
+            let _ = agent.close().join();
+        }
+    }
+
     /// Whether something the session's agent said, such as the end of its turn, may not be in the log yet.
     pub fn writes(&self, id: &str) -> bool {
         self.live.lock().unwrap().get(id).is_some_and(|live| live.ends.waiting() || !live.events.is_empty() || live.state.lock().unwrap().turn.open)
