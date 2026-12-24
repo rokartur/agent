@@ -66,7 +66,7 @@ Wiersz: CMD-78
 Data: 2026-12-24
 Rewizja: 3a7c5774, ADE 0.1.138, Agent CLI 0.1.160
 Test: `serve-commands.e2e.ts` „/status, /hooks and /sandbox answer during a turn…”; `agent-defaults.e2e.ts` „CMD-75 and CMD-78: …”; CLI `a_sandboxed_command_writes_only_where_its_mode_allows_and_reaches_the_network_only_when_told` (Seatbelt na macOS, bubblewrap na Linuksie), `status_report_shows_mode_and_backend`.
-Wynik: Zaliczone na macOS i, w części CLI, na Linuksie, poza `allow_domains`. W trybie `workspace-write` polecenie agenta zapisało plik w projekcie, a zapis poza nim nie powstał. W `read-only` nie powstał też plik w projekcie, a po `/sandbox off` zapis poza projektem przeszedł. Sieć działała tylko po włączeniu `network` (połączenie z lokalnym portem). `/sandbox everything` podało błąd. Ustawienia → Tools zapisały tryb, sieć i `allow_write` do pliku CLI i zostawiły nieznane pola. `allow_domains` nie filtruje niczego: sieć jest otwarta albo zamknięta w całości, co `/sandbox` i opis ustawienia teraz mówią (`836e0cec`). Na Windows CLI nie ma izolacji, więc polecenie przy włączonym trybie powinno zostać odrzucone; tego przebieg nie sprawdzał.
+Wynik: Zaliczone na macOS i, w części CLI, na Linuksie, poza `allow_domains`. W trybie `workspace-write` polecenie agenta zapisało plik w projekcie, a zapis poza nim nie powstał. W `read-only` nie powstał też plik w projekcie, a po `/sandbox off` zapis poza projektem przeszedł. Sieć działała tylko po włączeniu `network` (połączenie z lokalnym portem). `/sandbox everything` podało błąd. Ustawienia → Tools zapisały tryb, sieć i `allow_write` do pliku CLI i zostawiły nieznane pola. `allow_domains` nie filtruje niczego: sieć jest otwarta albo zamknięta w całości, co `/sandbox` i opis ustawienia teraz mówią (`836e0cec`). Na Windows CLI nie ma izolacji, więc polecenie przy włączonym trybie zostaje odrzucone: `without_a_backend_an_enabled_sandbox_refuses_the_command` przeszedł w przebiegu 51495962497 (`cli.yml`, `windows-latest`, `a63fd238`).
 
 ## Skróty terminala: /keybindings
 
@@ -74,7 +74,7 @@ Wiersz: CMD-79
 Data: 2026-12-24
 Rewizja: 3a7c5774, Agent CLI 0.1.160
 Test: CLI `keybindings_opens_the_file_and_reads_it_back_with_warnings_once_the_editor_closes` (macOS i Linux); prawdziwy TUI w tmux z podstawionym edytorem.
-Wynik: Zaliczone poza Windows. `/keybindings` otworzyło `~/.agents/keybindings.json` w edytorze, a po jego zamknięciu plik został wczytany: nowy skrót zadziałał, a nieznana akcja dała ostrzeżenie. Na macOS i Linuksie nie ma ostrzeżenia o skrótach zajętych przez Windows Terminal; ten sam test na `windows-latest` wymaga go dla `ctrl+shift+t`.
+Wynik: Zaliczone na macOS, Linuksie i Windows. `/keybindings` otworzyło `~/.agents/keybindings.json` w edytorze, a po jego zamknięciu plik został wczytany: nowy skrót zadziałał, a nieznana akcja dała ostrzeżenie. Na macOS i Linuksie nie ma ostrzeżenia o skrótach zajętych przez Windows Terminal; ten sam test na Windows wymaga go dla `ctrl+shift+t` i przeszedł w przebiegu 51495962497 (`cli.yml`, `windows-latest`, `a63fd238`).
 
 ## Ustawienia terminala: /terminal-setup
 
@@ -82,7 +82,7 @@ Wiersz: CMD-80
 Data: 2026-12-24
 Rewizja: 3a7c5774, Agent CLI 0.1.160
 Test: CLI `terminal_setup_reads_the_attached_terminal_and_writes_only_after_apply`, `detects_known_terminals_from_env`, `vscode_setup_preserves_comments_writes_backup_and_is_idempotent`; prawdziwy TUI w tmux ze zmiennymi każdego terminala. Samych Zed, Alacritty ani VS Code nie uruchamiano.
-Wynik: Zaliczone poza ścieżką `APPDATA`. Z `ALACRITTY_LOG`, `ALACRITTY_SOCKET`, `ZED_TERM` i `VSCODE_IPC_HOOK_CLI` komenda rozpoznała właściwy terminal. Bez `apply` niczego nie zapisała, z `apply` dopisała Shift+Enter, a powtórzona zgłosiła, że ustawienie już jest. Dla Apple Terminal podała, gdzie włączyć Option jako Meta, bo sama tego nie zmienia. Wcześniej czytała zmienne serwera zamiast podłączonego terminala; poprawia to `67d747d9`. Ścieżki pod `APPDATA` sprawdza `windows_keeps_editor_and_alacritty_settings_under_appdata` na `windows-latest`.
+Wynik: Zaliczone. Z `ALACRITTY_LOG`, `ALACRITTY_SOCKET`, `ZED_TERM` i `VSCODE_IPC_HOOK_CLI` komenda rozpoznała właściwy terminal. Bez `apply` niczego nie zapisała, z `apply` dopisała Shift+Enter, a powtórzona zgłosiła, że ustawienie już jest. Dla Apple Terminal podała, gdzie włączyć Option jako Meta, bo sama tego nie zmienia. Wcześniej czytała zmienne serwera zamiast podłączonego terminala; poprawia to `67d747d9`. Ścieżki pod `APPDATA` sprawdził `windows_keeps_editor_and_alacritty_settings_under_appdata` w przebiegu 51495962497 (`cli.yml`, `windows-latest`, `a63fd238`).
 
 ## Subagenci: /agents
 

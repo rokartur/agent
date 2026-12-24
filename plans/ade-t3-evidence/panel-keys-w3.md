@@ -113,7 +113,7 @@ Test: `serve-model-keys.e2e.ts` „KEY-08 EVT-15…”; CLI `an_image_with_a_hid
 Wiersz: PKEY-28
 Data: 2026-12-23
 Rewizja: gałąź `ade-w3-composer`, baza `32d7a042`.
-Wynik: Każda nazwa, którą CLI pokazuje, wczytuje się jako ten sam klawisz. Na macOS przeszło, ostrzeżenie Windows Terminal czeka na CI.
+Wynik: Każda nazwa, którą CLI pokazuje, wczytuje się jako ten sam klawisz. Przeszło na macOS i na Windows, a tam także ostrzeżenie Windows Terminal (przebieg 51495962497 (`cli.yml`, `windows-latest`, `a63fd238`)).
 Test: CLI `a_key_is_read_back_from_the_name_it_is_shown_with`, `a_key_windows_terminal_keeps_for_itself_gives_a_warning_there`.
 
 - Sprawdzono 25 klawiszy z siedmioma zestawami klawiszy pomocniczych, także małymi literami.
@@ -124,7 +124,7 @@ Test: CLI `a_key_is_read_back_from_the_name_it_is_shown_with`, `a_key_windows_te
 Wiersze: PKEY-34, MOUSE-04
 Data: 2026-12-23
 Rewizja: gałąź `ade-w3-composer`, baza `32d7a042`.
-Wynik: Dekoder przeszedł testy na macOS, a kod Windows clippy dla `x86_64-pc-windows-msvc`. Przebieg na prawdziwej konsoli Windows czeka na CI.
+Wynik: Dekoder przeszedł testy na macOS, a kod Windows clippy dla `x86_64-pc-windows-msvc`. Na prawdziwej konsoli Windows przeszły wszystkie cztery testy (przebieg 51495962497 (`cli.yml`, `windows-latest`, `a63fd238`)).
 Test: CLI `every_named_key_is_the_same_key_from_a_sequence_and_from_a_key_record`, `every_mouse_button_and_wheel_direction_is_a_mouse_event`, `a_mouse_report_cut_short_types_nothing`, na Windows także `a_raw_console_gives_an_empty_paste_and_the_keys_around_it`.
 
 - 24 sekwencje nazwanych klawiszy z sześcioma zestawami klawiszy pomocniczych dały to samo naciśnięcie z sekwencji i z natywnego zapisu klawisza. Samotny Esc po ciszy jest klawiszem Esc.

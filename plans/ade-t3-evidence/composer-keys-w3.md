@@ -93,7 +93,7 @@ Test: `thread.e2e.ts` „KEY-33 KEY-34 KEY-35 KEY-36 KEY-42…”, `composer-lin
 Wiersz: KEY-37
 Data: 2026-12-23
 Rewizja: gałąź `ade-w3-composer`, baza `32d7a042`.
-Wynik: Na macOS Ctrl+Z zatrzymuje tylko terminal, a `fg` go wznawia. Cofanie na Windows czeka na `cli.yml`.
+Wynik: Na macOS Ctrl+Z zatrzymuje tylko terminal, a `fg` go wznawia. Na Windows Ctrl+Z cofa edycję: test przeszedł w przebiegu 51495962497 (`cli.yml`, `windows-latest`, `a63fd238`).
 Test: przebieg w tmux; CLI `ctrl_z_suspends_the_terminal_and_on_windows_undoes`.
 
 - `agent` uruchomiony z powłoki bash. W trakcie tury Ctrl+Z zatrzymało proces terminala (stan `T`), a serwer sesji działał dalej i zapisał koniec odpowiedzi do dziennika. `fg` pokazało całą odpowiedź i zaczęty szkic.

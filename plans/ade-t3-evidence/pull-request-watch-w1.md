@@ -2,7 +2,7 @@
 
 Uzupełnia [forgejo559.md](forgejo559.md) o Stop na sesji i próby w działającej aplikacji.
 
-## FORGE-12: watch_pull_request
+## FORGE-12: obserwowany pull request
 
 Wiersz: FORGE-12
 
