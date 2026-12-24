@@ -1685,7 +1685,8 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
             assert!(ask(json!({"stop_session":wrong})).2["error"].is_string());
             assert_eq!(serve::find(home, &peer.session).unwrap().unwrap().pid, pid);
             let selected = json!({"session":peer.session,"pid":pid});
-            assert_eq!(ask(json!({"stop_session":selected})).2["stopped"], selected);
+            let reply = ask(json!({"stop_session":selected})).2;
+            assert_eq!(reply["stopped"], selected, "{reply}");
         }
         for (kind, mode, flag) in
             [("session", "auto", "--auto"), ("private_session", "auto", "--auto"), ("delegated_session", "ask", "--ask"), ("private_delegated_session", "accept edits", "--accept-edits")]

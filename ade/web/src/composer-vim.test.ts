@@ -94,9 +94,10 @@ describe("the composer's Vim keys", () => {
       vimOnTags(pastes, vim, text, caret, (vim, text, caret) => vimKey(vim, key, text, caret))!;
     expect(press("l", 4).edit!.start).toBe(4 + tag.length);
     expect(press("h", 4 + tag.length).edit!.start).toBe(4);
-    const cut = press("x", 4);
-    expect(cut.edit).toEqual({ text: "see  now", start: 4, end: 4 });
-    expect(cut.vim.register).toBe("a\nb\nc\nd");
+    expect(press("x", 4).edit).toEqual({ text: "see  now", start: 4, end: 4 });
+    const cut = press("D", 4);
+    expect(cut.edit).toEqual({ text: "see ", start: 4, end: 4 });
+    expect(cut.vim.register).toBe("a\nb\nc\nd now");
     expect(press("p", 0, { ...VIM_START, mode: "normal", register: "+" }).edit!.text).toContain(tag);
     // Esc after a tag at the end stands on the tag, not in it.
     expect(vimOnTags(pastes, VIM_START, `see ${tag}`, 4 + tag.length, vimNormal).edit!.start).toBe(4);
