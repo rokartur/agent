@@ -359,7 +359,10 @@ pub fn at_risk_of(layout: &Layout) -> Result<Vec<String>, String> {
 
 /// Refuses when a repository's own cleanup script or remove command does, before a removal ends or changes anything.
 fn check_removal(root: &Path, layout: &Layout, layers: &Layers) -> Result<(), String> {
-    layout.repos.iter().try_for_each(|repo| removal_commands(&Worktree::of(Path::new(&repo.worktree.path))?, None, root, layers).map(drop))
+    layout.repos.iter().try_for_each(|repo| {
+        let checked = Worktree::of(Path::new(&repo.worktree.path)).and_then(|worktree| removal_commands(&worktree, None, root, layers));
+        checked.map(drop).map_err(|error| format!("{}: {error}", repo.rel))
+    })
 }
 
 /// Removes the layout like `discard` does one worktree: with its risks unconfirmed it removes nothing and returns them.
@@ -472,7 +475,8 @@ done"#;
         std::fs::write(folder.join("web/t3.json"), remove("echo own")).unwrap();
         assert!(!vacated(&crate::workspace::canonicalize(&layout.root).unwrap()));
         let discard = || discard_project_layout(&root, &folder, &layout, &[], &Layers::default());
-        assert!(discard().unwrap_err().contains("Review and approve worktreeLayout.remove"));
+        let refused = discard().unwrap_err();
+        assert!(refused.starts_with("web: ") && refused.contains("Review and approve worktreeLayout.remove"), "{refused}");
         assert!(!folder.join("removed").exists() && !vacated(&crate::workspace::canonicalize(&layout.root).unwrap()));
         std::fs::remove_file(folder.join("web/t3.json")).unwrap();
         assert_eq!(discard().unwrap(), Discard::Removed(None));
