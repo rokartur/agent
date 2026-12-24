@@ -61,7 +61,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",(line)
   if(method==="session/new"||method==="session/resume"||method==="thread/start"){
     const config=params.config||{};
     const servers=params.mcpServers||Object.keys(config).filter((key)=>key.startsWith("mcp_servers.")).map((key)=>({name:key.slice(12),...config[key]}));
-    require("node:fs").appendFileSync(__dirname+"/sessions",JSON.stringify({folder:require("node:path").basename(params.cwd),servers})+"\n");
+    require("node:fs").appendFileSync(__dirname+"/sessions",JSON.stringify({folder:require("node:path").basename(params.cwd),servers,extraArgs:params._meta?.claudeCode?.options?.extraArgs})+"\n");
   }
   const result=method==="initialize"?{userAgent:"ade/0.165.0",protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}}}:
     method==="session/new"?{sessionId:"sid"}:
@@ -618,6 +618,47 @@ test("WEB-11: access turned off keeps a running session's browser and gives the 
     expect((await toolsOf(home, server).list()).toSorted()).toEqual(TOOLS.toSorted());
   } finally {
     child.kill();
+    await app.quit();
+  }
+});
+
+test("WEB-11: with access off a found Claude in Chrome is not the agent's, and the user's own --chrome still is", async ({
+  launch,
+}) => {
+  test.setTimeout(120_000);
+  const chrome =
+    process.platform === "darwin"
+      ? ["Library", "Application Support", "Google", "Chrome"]
+      : process.platform === "win32"
+        ? ["Local", "Google", "Chrome", "User Data"]
+        : [".config", "google-chrome"];
+  for (const { access, launchArgs, extraArgs } of [
+    { access: true, launchArgs: [], extraArgs: { chrome: null } },
+    { access: false, launchArgs: [], extraArgs: undefined },
+    { access: false, launchArgs: ["--chrome"], extraArgs: { chrome: null } },
+  ]) {
+    const home = newHome();
+    const driver = join(home, "agent.cjs");
+    writeFileSync(driver, AGENT);
+    mkdirSync(join(home, ...chrome, "Default", "Extensions", "fcoeoabgfenejglbffodgkkbkcdhcgfn"), { recursive: true });
+    seedIndex(home, [{ id: "a", title: "Claude", cwd: home, updated: 1, command: ["claude-agent-acp"] }]);
+    writeFileSync(
+      join(home, ".agents", "app", "settings.json"),
+      JSON.stringify({
+        promptSuggestionsEnabled: false,
+        enableAgentBrowserAccess: access,
+        agents: { "Claude Code": { command: [process.execPath, driver, "acp"] } },
+        providers: { profiles: { claudeAgent: { "account:": { detectChrome: true, launchArgs } } } },
+      }),
+    );
+    const app = await launch(home, { LOCALAPPDATA: join(home, "Local"), XDG_CONFIG_HOME: join(home, ".config") });
+    await invoke(app.page, "warm_session", { id: "a" });
+    const log = join(home, "sessions");
+    await expect.poll(() => existsSync(log) && readFileSync(log, "utf8").endsWith("\n"), SOON).toBe(true);
+    const [started] = readFileSync(log, "utf8").split("\n");
+    const session = JSON.parse(started!) as { servers: Server[]; extraArgs?: object };
+    expect(session.extraArgs).toEqual(extraArgs);
+    expect(!!browserOf(session.servers)).toBe(access);
     await app.quit();
   }
 });
