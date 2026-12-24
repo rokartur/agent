@@ -479,6 +479,7 @@ fn main() {
             tauri::RunEvent::Exit => {
                 #[cfg(windows)]
                 notice::clear();
+                app.state::<browser::Browsers>().release_profiles();
                 desktop::stop(app);
                 linked_hosts::stop(app);
                 external_mcp::stop(app);

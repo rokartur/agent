@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, Url, Webview, WebviewUrl};
-use tauri_runtime_cef::cef::{CefString, ImplBrowser, ImplBrowserHost, ImplRequestContext};
+use tauri_runtime_cef::cef::{CefString, ImplBrowser, ImplBrowserHost, ImplRequestContext, RequestContext};
 use tauri_runtime_cef::{DevToolsProtocol, FrameEventKind, WebviewBuilderCefExt, WebviewCefExt};
 
 use crate::local_page::{LocalPages, own_window};
@@ -69,13 +69,19 @@ pub struct Browsers {
     /// The user's profiles a tab opened in during this run of the app: Chromium may hold their directories until it
     /// ends. Held while a profile is opened or removed, so neither happens in the middle of the other.
     loaded: Mutex<HashSet<String>>,
-    /// The label of the hidden view that keeps a profile cookies were imported into open.
-    imported: Mutex<HashMap<Profile, String>>,
+    /// Keeps opened profiles loaded, session cookies included. Chromium unloads one with its last view, and on Windows a
+    /// tab opened while that still writes `Preferences` cannot read them: an error dialog then blocks the whole app.
+    contexts: Mutex<HashMap<Profile, RequestContext>>,
 }
 
 impl Browsers {
     pub(crate) fn stop_forwards(&self) {
         self.forwards.lock().unwrap().clear();
+    }
+
+    /// CEF shuts down only once nothing holds a context. main.rs calls it on `RunEvent::Exit`.
+    pub(crate) fn release_profiles(&self) {
+        self.contexts.lock().unwrap().clear();
     }
 
     fn get(&self, label: &str) -> Option<Arc<Tab>> {
@@ -547,12 +553,18 @@ fn load(app: &AppHandle, browsers: &Browsers, profile: Profile) -> Result<Profil
     Ok(profile)
 }
 
-/// Notes where CEF keeps `profile`, which `child` opened in, so that clearing or removing it finds it without a tab.
+/// Keeps `profile`, which `child` opened in, loaded, and notes where CEF keeps it, so that clearing or removing it finds
+/// it without a tab.
 async fn locate(app: &AppHandle, profile: &Profile, child: &Webview) {
     let Some(root) = store_root(app).filter(|_| *profile != Profile::Incognito) else { return };
     let (reply, answer) = async_channel::bounded(1);
+    let (holder, held) = (app.clone(), profile.clone());
     let asked = child.with_cef_webview(move |view| {
-        let directory = view.browser().host().and_then(|host| host.request_context()).map(|context| CefString::from(&context.cache_path()).to_string());
+        let context = view.browser().host().and_then(|host| host.request_context());
+        let directory = context.as_ref().map(|context| CefString::from(&context.cache_path()).to_string());
+        if let Some(context) = context {
+            holder.state::<Browsers>().contexts.lock().unwrap().insert(held, context);
+        }
         let _ = reply.try_send(directory);
     });
     let directory = match asked {
@@ -1099,6 +1111,7 @@ fn hidden_view(owner: &Webview, profile: &Profile) -> Result<Webview, String> {
 /// The same browser-backed CDP operations as an open tab uses. Both replies come before the view closes.
 async fn clear_closed_profile(owner: &Webview, profile: &Profile) -> Result<(), String> {
     let child = hidden_view(owner, profile)?;
+    locate(owner.app_handle(), profile, &child).await;
     let result = async {
         let cdp = Arc::new(Cdp::default());
         let observer = cdp.clone();
@@ -1163,9 +1176,8 @@ pub async fn browser_profile_clear(webview: Webview, browsers: State<'_, Browser
         // Removed, and Chromium does not hold it: its directory goes whole.
         _ => {}
     }
-    let kept = if remove { browsers.imported.lock().unwrap().remove(&profile) } else { None };
-    if let Some(view) = kept.and_then(|label| app.get_webview(&label)) {
-        let _ = view.close();
+    if remove {
+        browsers.contexts.lock().unwrap().remove(&profile);
     }
     swept(&root, &browsers)
 }

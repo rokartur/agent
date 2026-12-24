@@ -500,9 +500,12 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       await expect.poll(() => pages.title(url)).toBe("Profiles");
       await expect(tab).toHaveAttribute("data-browser-profile", "default");
       await keep("ade_default");
+      await pages.evaluate(url, 'document.cookie = "ade_session=1; path=/"');
       await expect.poll(cookies).toContain("ade_default");
       await choose(app.page, "Start page");
       await expect.poll(async () => (await pages.find(url)) === undefined).toBe(true);
+      // Chromium unloads a profile nothing holds 3 to 7 s after its last page, and its session cookies with it.
+      await app.page.waitForTimeout(8_000);
 
       // A profile of the user's own, made the one new tabs open in.
       let settings = await browserSettings(app.page);
@@ -547,6 +550,7 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       await expect.poll(() => pages.title(url)).toBe("Profiles");
       await expect(tab).toHaveAttribute("data-browser-profile", "default");
       await expect.poll(cookies).toContain("ade_default");
+      expect(await cookies()).toContain("ade_session");
       expect(await cookies()).not.toContain("ade_work");
       await choose(app.page, "Start page");
       await expect.poll(async () => (await pages.find(url)) === undefined).toBe(true);
@@ -562,6 +566,7 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       await open(app.page, url);
       await expect.poll(() => pages.title(url)).toBe("Profiles");
       await expect.poll(cookies).not.toContain("ade_default");
+      expect(await cookies()).not.toContain("ade_session");
       await choose(app.page, "Start page");
       await expect.poll(async () => (await pages.find(url)) === undefined).toBe(true);
 

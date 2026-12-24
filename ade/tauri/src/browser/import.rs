@@ -373,7 +373,7 @@ pub async fn browser_import_cookies(
     // Nothing to store opens no profile: the wizard's new one would be made for nothing.
     if found > 0 {
         let stored = match load(&app, &browsers, profile) {
-            Ok(profile) => write(&webview, &browsers, &profile, jar.cookies).await,
+            Ok(profile) => write(&webview, &profile, jar.cookies).await,
             Err(error) => Err(error),
         };
         match stored {
@@ -401,22 +401,15 @@ fn imported_as(imported: usize, skipped: &[String]) -> BrowserImportOutcome {
     BrowserImportOutcome::Imported { imported: count(imported), skipped: count(skipped.len()), skipped_domains: sites }
 }
 
-/// Stores `cookies` in `profile`, through a view nobody sees, and answers with the host of each one Chromium refused. The
-/// view stays until the app ends: Chromium drops the cookies of a session with the last view of their profile, so the
-/// user would find some sites signed out. An error is of the profile, never of a cookie.
-async fn write(owner: &Webview, browsers: &Browsers, profile: &Profile, cookies: Vec<Cookie>) -> Result<Vec<String>, String> {
-    let kept = browsers.imported.lock().unwrap().get(profile).and_then(|label| owner.get_webview(label));
-    let child = match kept {
-        Some(child) => child,
-        None => {
-            let child = hidden_view(owner, profile)?;
-            // So that the profile is cleared and removed like one a tab opened in.
-            locate(owner.app_handle(), profile, &child).await;
-            browsers.imported.lock().unwrap().insert(profile.clone(), child.label().into());
-            child
-        }
-    };
-    store_in(&child, cookies).await
+/// Stores `cookies` in `profile`, through a view nobody sees, and answers with the host of each one Chromium refused. An
+/// error is of the profile, never of a cookie.
+async fn write(owner: &Webview, profile: &Profile, cookies: Vec<Cookie>) -> Result<Vec<String>, String> {
+    let child = hidden_view(owner, profile)?;
+    // The profile stays loaded, so the cookies of a session outlive the view, and is cleared and removed like a tab's.
+    locate(owner.app_handle(), profile, &child).await;
+    let refused = store_in(&child, cookies).await;
+    let _ = child.close();
+    refused
 }
 
 wrap_completion_callback! {
