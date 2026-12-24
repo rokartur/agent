@@ -566,30 +566,48 @@ test("a bot looks for work on its own once told to, and only offers what it find
   await expect(card).toHaveCount(0);
   await expect(panelOf(page).getByRole("button", { name: "Inbox", exact: true })).toBeVisible();
   expect((await view(page)).jobs, "the next look is an hour away").toHaveLength(2);
+
+  await invoke(page, "environment_remote_only", { enabled: true });
+  await expect(
+    invoke(page, "bots_change", { change: { type: "open", bot: "scout", project: "" } }),
+    "nothing of a bot starts on a computer that is remote only",
+  ).rejects.toThrow("Remote only is on");
   await quit();
 });
 
 test("a bot that may start what it finds does so in a session of its own, with its own permissions", async ({
   launch,
 }) => {
-  const { home, env, said } = botsHome({
-    bots: [
-      {
-        id: "scout",
-        name: "Scout",
-        mode: "full-access",
-        look_every: 24,
-        look_starts: true,
-        instructions: '%%work_suggest {"title":"Fix the flaky test","prompt":"%%say Fixed."}',
-      },
-    ],
-  });
+  const { home, env, said } = botsHome();
+  const project = repo(home, "lighthouse");
+  writeFileSync(
+    join(home, ".agents", "app", "bots", "bots.json"),
+    JSON.stringify({
+      bots: [
+        {
+          id: "scout",
+          name: "Scout",
+          mode: "full-access",
+          project,
+          worktree: true,
+          look_every: 24,
+          look_starts: true,
+          instructions: '%%work_suggest {"title":"Fix the flaky test","prompt":"%%say Fixed."}',
+        },
+      ],
+    }),
+  );
   const { page, quit } = await launch(home, env);
   await showBots(page);
   const job = async (look: boolean) => (await view(page)).jobs.find((one) => one.look === look);
   await expect.poll(async () => (await job(false))?.session, { timeout: 30_000 }).toBeTruthy();
   await expect.poll(async () => (await job(false))?.report).toContain("Fixed.");
-  expect((await job(false))!.session).not.toBe((await job(true))!.session);
+  const folder = async (look: boolean) => {
+    const { session } = (await job(look))!;
+    return readIndex(home).findLast((record) => record.id === session)!.cwd;
+  };
+  expect(await folder(true), "a look makes no worktree").toBe(project);
+  expect(await folder(false), "the job it started has one of its own").not.toBe(project);
   expect(
     said()
       .filter((entry) => entry.option === "mode")
@@ -809,6 +827,14 @@ test("an issue is given to a bot from its page, leads to the session and back, a
 test("a bot asked with @name in a session reads it, works beside it and answers there", async ({ launch }) => {
   const { home, env, said } = botsHome();
   const project = repo(home, "lighthouse");
+  const worktree = join(home, "lighthouse-worktree");
+  mkdirSync(worktree);
+  // Off everywhere but in this project, which the worktree's session belongs to.
+  const custom = { name: "Bots", command: ["agent", "acp"], instance: { projects: { [project]: true } } };
+  writeFileSync(
+    join(home, ".agents", "app", "settings.json"),
+    JSON.stringify({ providers: { custom: [custom], disabled: ["custom:Bots"] } }),
+  );
   writeFileSync(
     join(home, ".agents", "app", "bots", "bots.json"),
     JSON.stringify({
@@ -827,7 +853,14 @@ test("a bot asked with @name in a session reads it, works beside it and answers 
     }),
   );
   seedIndex(home, [
-    { id: "a", title: "Mine", cwd: project, updated: NOW, command: [process.env.ADE_APP!, "--fake-agent"] },
+    {
+      id: "a",
+      title: "Mine",
+      cwd: worktree,
+      project,
+      updated: NOW,
+      command: [process.env.ADE_APP!, "--fake-agent"],
+    },
     { id: "b", title: "Private notes", cwd: home, updated: NOW, command: [process.env.ADE_APP!, "--fake-agent"] },
   ]);
   const { page, quit } = await launch(home, env);
@@ -860,7 +893,7 @@ test("a bot asked with @name in a session reads it, works beside it and answers 
   const first = (await view(page)).jobs[0]!;
   expect(first).toMatchObject({ bot: "ana", about: "a", state: "done" });
   const made = readIndex(home).findLast((record) => record.id === first.session)!;
-  expect(made.cwd, "it works where the session does, not in a worktree").toBe(project);
+  expect(made.cwd, "it works where the session does, not in a worktree of its own").toBe(worktree);
   const entries = said();
   expect(
     entries.filter((entry) => entry.tool).map((entry) => entry.failed),

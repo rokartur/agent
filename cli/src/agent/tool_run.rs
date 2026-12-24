@@ -200,10 +200,11 @@ impl Agent {
             // A private session has no id a widget could link to, and leaves nothing behind.
             "WidgetSet" | "WidgetList" | "WidgetDelete" => tools::widgets::run(name, input, &self.home, self.session.path.is_some().then_some(self.session.id.as_str())),
             _ => {
+                let plan = *self.plan.lock().unwrap() != Plan::Off;
                 return self
                     .plugins
                     .tool(name, input, &self.plugin_context(), &self.abort)
-                    .or_else(|| self.mcp.tool_with_progress(name, input, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
+                    .or_else(|| self.mcp.tool_with_progress(name, input, plan, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
                     .unwrap_or_else(|| self.run_file_tool(id, name, input, emit));
             }
         };
