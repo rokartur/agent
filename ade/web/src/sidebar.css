@@ -61,7 +61,7 @@
   scrollbar-gutter: stable;
 }
 /* The virtualizer writes their height and offset every frame: none of it may transition, not even for the 0.01 ms
-   that reduced motion leaves on every property (appearance.css, @rokartur/ui), or the list never stops moving. */
+   of reduced motion (appearance.css, @rokartur/ui), or the list never stops moving. */
 .sb-list-inner {
   position: relative;
   width: 100%;

@@ -70,6 +70,24 @@
   --radius-2xl: 1rem;
 }
 
+/* Reduced motion gives every element a transition of 0.01 ms (@rokartur/ui, appearance.css), and an element that names
+   no property has it on all of them: a change of the theme started 25 000 transitions with a diff open and held the
+   window for over a second. Only what names its own property keeps one: any rule outside this layer wins over it. */
+@layer base {
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-property: none;
+    }
+  }
+  :root[data-reduced-motion="true"] *,
+  :root[data-reduced-motion="true"] *::before,
+  :root[data-reduced-motion="true"] *::after {
+    transition-property: none;
+  }
+}
+
 /* The OS accent tints the text selection, as in the gpui ADE (assets/theme.json, ACCENT at 0x5c alpha); theme.ts sets
    --system-accent. */
 :root {
