@@ -764,6 +764,9 @@ test("DIFF-15: a session started outside the app keeps its worktree and everythi
   await expect(finish(await finish(null))).rejects.toThrow(
     '"Mine" is open in this folder, and this app does not end it',
   );
+  // Asked with nothing confirmed yet: a merge would be done before the removal could refuse.
+  const merge = invoke(page, "worktree_finish", { id, merge: true, confirmed: null });
+  await expect(merge).rejects.toThrow('"Mine" is open in this folder');
   expect([shared.serving(own), shared.serving(outside.pid)]).toEqual([true, true]);
   unlinkSync(join(tree, "ignored.tmp"));
   await page.locator("[data-terminal]").click();

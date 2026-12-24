@@ -613,10 +613,24 @@ pub enum Progress {
 // Git still reports the old branch, but the folder cannot take a new session.
 static REMOVING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-/// What the app does right before a worktree is removed, once every check has passed: Windows keeps a folder a program
-/// runs in, so the app ends what it started there. An error stops the removal.
-#[cfg(windows)]
-pub static VACATE: std::sync::OnceLock<Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>> = std::sync::OnceLock::new();
+/// How the app ends what it started in a worktree: Windows keeps a folder a program runs in, and only there the
+/// app sets it. An error stops the removal.
+pub struct Vacate {
+    /// Whether what runs in the folder may end. Asked before anything of a removal happens, and ends nothing.
+    pub ask: VacateStep,
+    /// Asks again and ends it, right before the removal, once every check has passed.
+    pub end: VacateStep,
+}
+pub type VacateStep = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+pub static VACATE: std::sync::OnceLock<Vacate> = std::sync::OnceLock::new();
+
+/// Refuses while something runs in the worktree that a removal must not end, before the removal does anything.
+fn may_vacate(path: &Path) -> Result<(), String> {
+    match VACATE.get() {
+        Some(vacate) => (vacate.ask)(&canonicalize(path).map_err(|error| error.to_string())?),
+        None => Ok(()),
+    }
+}
 
 struct Removing(PathBuf);
 
@@ -633,11 +647,9 @@ impl Removing {
 
     /// Ends what runs in the folder. Called once nothing but Windows can refuse the removal any more.
     fn vacate(&self) -> Result<(), String> {
+        VACATE.get().map_or(Ok(()), |vacate| (vacate.end)(&self.0))?;
         #[cfg(windows)]
-        {
-            VACATE.get().map_or(Ok(()), |vacate| vacate(&self.0))?;
-            crate::windows::wait_unused(&self.0, Duration::from_secs(10))?;
-        }
+        crate::windows::wait_unused(&self.0, Duration::from_secs(10))?;
         Ok(())
     }
 }
@@ -649,7 +661,6 @@ impl Drop for Removing {
 }
 
 /// Whether the folder `cwd` is `folder`, a path of `canonicalize`, or below it.
-#[cfg(any(windows, test))]
 pub fn inside(cwd: &str, folder: &Path) -> bool {
     canonicalize(cwd).is_ok_and(|dir| dir.starts_with(folder))
 }
@@ -1024,7 +1035,8 @@ fn removal_commands(worktree: &Worktree, consent: Option<&str>, root: &Path, lay
     Ok((cleanup, run_cleanup, custom::preflight_remove(root, worktree, layers)?))
 }
 
-/// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json.
+/// Refuses a merge before anything changes: not ADE's worktree, no branch, uncommitted files, a broken agent.json, a
+/// session in it that the removal after the merge must not end.
 pub fn merge_check(worktree: &Worktree, layers: &Layers) -> Result<(), String> {
     if !worktree.made_by_ade() || worktree.branch.is_empty() {
         return Err("Only a worktree Agent created on a branch can be merged.".into());
@@ -1032,7 +1044,8 @@ pub fn merge_check(worktree: &Worktree, layers: &Layers) -> Result<(), String> {
     if !uncommitted(&worktree.path)?.is_empty() {
         return Err("The worktree has uncommitted changes; commit or discard them first.".into());
     }
-    ProjectFile::read(&worktree.repo, layers).map(drop)
+    ProjectFile::read(&worktree.repo, layers)?;
+    may_vacate(&worktree.path)
 }
 
 /// Merges the worktree's branch into the branch it started from, then removes worktree and branch; returns the
@@ -1160,6 +1173,7 @@ pub fn sweep_clean(worktree: &Worktree, head: &str, root: &Path, layers: &Layers
     check()?;
     let cleanup = ProjectFile::read(&worktree.repo, layers)?.scripts.cleanup;
     if will_run(root, &worktree.repo, &cleanup, None)? {
+        may_vacate(&worktree.path)?;
         run_script(&cleanup, &worktree.repo, &worktree.path, &mut |_| {})?;
         check()?;
     }
@@ -1460,17 +1474,25 @@ pub mod test_support {
         }
     }
 
-    /// Whether a removal asked the app to end what runs in `folder`. The first call starts the record.
-    #[cfg(windows)]
+    static ENDED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    static REFUSED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    fn record() {
+        let ask = |folder: &Path| if REFUSED.lock().unwrap().iter().any(|refused| refused == folder) { Err("Somebody works here.".into()) } else { Ok(()) };
+        let end = move |folder: &Path| ask(folder).map(|()| ENDED.lock().unwrap().push(folder.to_path_buf()));
+        VACATE.get_or_init(|| Vacate { ask: Box::new(ask), end: Box::new(end) });
+    }
+
+    /// Whether a removal told the app to end what runs in `folder`. The first call starts the record.
     pub fn vacated(folder: &Path) -> bool {
-        static ASKED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-        VACATE.get_or_init(|| {
-            Box::new(|folder| {
-                ASKED.lock().unwrap().push(folder.to_path_buf());
-                Ok(())
-            })
-        });
-        ASKED.lock().unwrap().iter().any(|asked| asked == folder)
+        record();
+        ENDED.lock().unwrap().iter().any(|ended| ended == folder)
+    }
+
+    /// From now on something runs in `folder`, a canonical path, that the app must not end.
+    pub fn occupy(folder: &Path) {
+        record();
+        REFUSED.lock().unwrap().push(folder.to_path_buf());
     }
 
     impl Creation {
@@ -1595,7 +1617,30 @@ mod tests {
         assert!(git(&repo, &["rev-parse", "--verify", &format!("refs/heads/{}", tree.branch)]).is_err());
     }
 
-    #[cfg(windows)]
+    #[test]
+    fn a_session_that_must_not_end_stops_a_sweep_before_its_script_and_a_merge_before_it_merges() {
+        let repo = repo("vacate-first");
+        let root = app_root(&repo);
+        let tree = new_worktree(&repo, "s1");
+        let ran = repo.parent().unwrap().join("ran");
+        let script = format!("echo ran > '{}'", ran.to_string_lossy().replace('\\', "/"));
+        project(&repo, serde_json::json!({"scripts": {"cleanup": script}}));
+        approve(&root, &repo, &script).unwrap();
+        let head = |dir: &Path| git(dir, &["rev-parse", "HEAD"]).unwrap();
+        let before = head(&repo);
+        occupy(&canonicalize(&tree.path).unwrap());
+        assert_eq!(sweep_clean(&tree, &before, &root, &Layers::default()).unwrap_err(), "Somebody works here.");
+        std::fs::write(tree.path.join("new.txt"), "x").unwrap();
+        commit_all(&tree.path, "work");
+        for refused in
+            [merge_check(&tree, &Layers::default()), merge(&tree, None, &root, &Layers::default()).map(drop), discard(&tree, &at_risk(&tree).unwrap(), None, &root, &Layers::default()).map(drop)]
+        {
+            assert_eq!(refused.unwrap_err(), "Somebody works here.");
+        }
+        assert!(!ran.exists() && tree.path.join("new.txt").exists() && !vacated(&canonicalize(&tree.path).unwrap()));
+        assert_eq!(head(&repo), before);
+    }
+
     #[test]
     fn a_refused_sweep_ends_nothing_that_runs_in_the_worktree() {
         let repo = repo("sweep-vacate");
