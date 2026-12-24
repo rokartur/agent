@@ -399,6 +399,12 @@ pub fn holds_pull_request(root: &Path) -> bool {
     pull_request_mark(root).is_some_and(|mark| mark.is_dir())
 }
 
+/// The empty folder that is the mark of the pull request's worktree `cwd` is in: a program started there takes nothing
+/// from the pull request's files.
+pub fn outside_pull_request(cwd: &Path) -> Option<PathBuf> {
+    pull_request_mark(&project_root(cwd)).filter(|mark| mark.is_dir())
+}
+
 /// Marks the linked worktree at `root` as the desktop app does.
 pub fn mark_pull_request(root: &Path) -> Result<(), String> {
     let mark = pull_request_mark(root).ok_or("Git made no linked worktree.")?;

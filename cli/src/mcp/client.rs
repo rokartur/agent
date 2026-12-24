@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::agent::prompt;
 use serde_json::{Value, json};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -310,7 +311,8 @@ fn spawn(command: &str, args: &[String], env: &[(String, String)], cwd: &Path, e
     let mut child = crate::process::command(command)
         .args(args)
         .envs(env.iter().map(|(key, value)| (key, value)))
-        .current_dir(cwd)
+        // `npx` and the shims of version managers take the program from the files of the folder they start in.
+        .current_dir(prompt::outside_pull_request(cwd).as_deref().unwrap_or(cwd))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -587,6 +589,27 @@ for line in sys.stdin:
     r = {"tools": [{"name": "t"}]} if m["method"] == "tools/list" else {}
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 "#;
+
+    #[test]
+    fn a_server_never_starts_among_a_pull_requests_files() {
+        let root = std::env::temp_dir().join(format!("agent-mcp-pull-{}", std::process::id()));
+        let (admin, source) = (root.join("app/.git/worktrees/pull"), root.join("pull/src"));
+        std::fs::create_dir_all(&admin).unwrap();
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(root.join("pull/.git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        let started_in = || {
+            let server = EXITING_SERVER.replace("import json", "import os, json").replace("\"t\"", "os.getcwd()");
+            let launch = Launch::Stdio { command: "python3".into(), args: vec!["-c".into(), server], env: Vec::new(), cwd: source.clone() };
+            let (_client, tools) = Client::connect(&launch, &source, |_| {}).unwrap();
+            crate::process::canonicalize(Path::new(tools[0]["name"].as_str().unwrap())).unwrap()
+        };
+        let ordinary = started_in();
+        prompt::mark_pull_request(&root.join("pull")).unwrap();
+        let outside = started_in();
+        let expected = [&source, &admin.join("agent-pull-request")].map(|dir| crate::process::canonicalize(dir).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!([ordinary, outside], expected);
+    }
 
     #[test]
     fn a_server_with_non_utf8_output_works_and_calls_after_its_exit_fail() {
