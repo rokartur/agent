@@ -189,8 +189,9 @@ impl Hosts {
             return Err(Failure::Code("That is not a pairing code. A code reads like ABCD-EFGH-JKMN.".into()));
         }
         let body = json!({"code": code.trim(), "environment": mine, "name": self.name(), "access": access});
-        // Sent once: a code works once, and a second try after a lost answer would only be refused.
-        let answer = self.net.send(&origin, &Call::post(&path("redeem"), body), origin.timeout()).map_err(|fault| Failure::Unreachable(fault.message().to_string()))?;
+        // Sent once: a code works once, and a second try after a lost answer would only be refused. Even over loopback it
+        // gets the longer wait: the computer there writes its files to disk before it answers.
+        let answer = self.net.send(&origin, &Call::post(&path("redeem"), body), address::REMOTE_TIMEOUT).map_err(|fault| Failure::Unreachable(fault.message().to_string()))?;
         let redeemed = match answer.status {
             200 => serde_json::from_value::<Redeemed>(answer.result()).map_err(|_| Failure::Failed(format!("{} answered, but not with a link.", origin.origin())))?,
             403 | 429 => return Err(Failure::Code(format!("{} refused the code: {}", origin.origin(), refusal(&origin, &answer)))),

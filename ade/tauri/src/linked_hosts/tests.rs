@@ -145,6 +145,8 @@ struct Switchboard {
     down: Mutex<HashSet<String>>,
     /// Every request: the address it went to, its path, and whether it carried a token.
     heard: Mutex<Vec<(String, String, bool)>>,
+    /// How long a computer takes to use a pairing code.
+    redeeming: Mutex<Duration>,
 }
 
 impl Switchboard {
@@ -175,9 +177,13 @@ impl Switchboard {
 }
 
 impl Transport for Switchboard {
-    fn send(&self, origin: &Origin, call: &Call, _: Duration) -> Result<Answer, Fault> {
+    fn send(&self, origin: &Origin, call: &Call, timeout: Duration) -> Result<Answer, Fault> {
         let lab = self.lab(origin, call)?;
-        match Switchboard::outcome(&lab, origin, call) {
+        let outcome = Switchboard::outcome(&lab, origin, call);
+        if call.path.ends_with("/redeem") && timeout < *self.redeeming.lock().unwrap() {
+            return Err(Fault::Unreachable(format!("{} did not answer (timed out).", origin.origin())));
+        }
+        match outcome {
             Outcome::Answer(response) => Ok(Answer { status: response.status, body: response.body }),
             _ => Err(Fault::Unreachable("A stream came where an answer was asked for.".into())),
         }
@@ -600,6 +606,15 @@ fn forgetting_a_link_that_ended_there_or_while_off_here_sends_nothing_and_says_w
     assert_eq!(a.hosts.forget(&id).unwrap().there, There::NotTold);
     assert!(a.hosts.view().links.is_empty());
     assert_eq!(b.hosts.view().inbound.len(), 1, "nothing was sent from a computer that is off");
+}
+
+#[test]
+fn a_computer_slow_to_use_a_code_is_still_linked() {
+    let world = World::new();
+    let (a, b) = (world.computer("Laptop", None), world.computer("Studio", Some(B)));
+    *world.net.redeeming.lock().unwrap() = Duration::from_secs(8);
+    link(&a, &b, Access::Ask, Pr::Off);
+    assert_eq!((a.hosts.view().links.len(), b.hosts.view().inbound.len()), (1, 1));
 }
 
 #[test]
