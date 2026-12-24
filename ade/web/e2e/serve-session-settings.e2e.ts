@@ -10,6 +10,8 @@ function configure(home: string, values: Record<string, unknown>) {
 }
 
 test("SET-27–29, SET-34: active style rules and only included instructions reach the provider", async ({ shared }) => {
+  // Every start refreshes the rules from the network, and the real ones would take the place of these.
+  shared.env.HTTPS_PROXY = "http://127.0.0.1:9";
   const modes = join(shared.home, ".agents", "modes");
   mkdirSync(modes, { recursive: true });
   writeFileSync(join(modes, "ponytail.md"), "Ponytail fixture 137");
