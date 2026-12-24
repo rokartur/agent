@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
@@ -89,6 +90,20 @@ answer({});
 if(method==="turn/interrupt")send({method:"turn/completed",params:{threadId,turn:{id:params.turnId,status:"interrupted"}}});
 });`;
 
+/**
+ * Clicks `button` of an app. While the thread still moves, a click can land beside the frame, and Playwright does not
+ * hear of it from there. So the pointer is over the button first, as a user's is.
+ */
+async function click(button: Locator) {
+  await expect
+    .poll(async () => {
+      await button.hover();
+      return button.evaluate((element) => element.matches(":hover"));
+    })
+    .toBe(true);
+  await button.click();
+}
+
 test("CHAT-76: a Codex server's app is read whole, works with its server and asks before it changes or saves", async ({
   launch,
 }) => {
@@ -123,18 +138,7 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
     const input = page.getByTestId("chat").getByRole("textbox", { name: "Message" });
     const inside = page.frameLocator('iframe[title="demo app"]');
     const state = inside.locator("#state");
-    const press = async (id: string) => {
-      const button = inside.locator(`#${id}`);
-      // While the thread still moves, a click can land beside the frame, and Playwright does not hear of it from there.
-      // So the pointer is over the button first, as a user's is.
-      await expect
-        .poll(async () => {
-          await button.hover();
-          return button.evaluate((element) => element.matches(":hover"));
-        })
-        .toBe(true);
-      await button.click();
-    };
+    const press = (id: string) => click(inside.locator(`#${id}`));
     await input.fill("Show it");
     await input.press("Enter");
 
@@ -233,7 +237,10 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
     await expect(inside.locator("#state")).toHaveText("ready", { timeout: 15_000 });
     await expect(inside.locator("#result")).toContainText('"structuredContent":{"degrees":3}');
     expect(calls("mcpServer/resource/read")).toHaveLength(reads);
-    await inside.locator("#look").click();
+    // The thread keeps its end in view, below the app, until the user scrolls.
+    await app.page.getByRole("log", { name: "Thread" }).hover();
+    await app.page.mouse.wheel(0, -200);
+    await click(inside.locator("#look"));
     await expect(inside.locator("#state")).toHaveText(/^(The app's thread is not running\.|\{.*ran look)/);
 
     // The agent of the new window resumes the thread and still hears what the app told the one before it.
