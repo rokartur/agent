@@ -15,6 +15,7 @@ import {
   promptComments,
   singleChoice,
   storedThread,
+  type LiveThread,
   type Row,
 } from "./thread";
 import { finishedBlocks, splitBlocks } from "./thread-view";
@@ -427,7 +428,7 @@ test("a prompt from diff comments reads back as its comments, a typed one as non
 test("live records fold once: those a refetch already holds are skipped, and a turn's bounds set working", () => {
   const record = (seq: number, event: Event) => ({ seq, at: seq, event });
   const stored = storedThread([record(0, { type: "user", text: "go", attachments: [] })], null);
-  let live = { thread: stored, seq: 0, working: false };
+  let live: LiveThread = { thread: stored, seq: 0, working: false };
   live = foldLive(live, [record(0, { type: "user", text: "go", attachments: [] }), record(1, { type: "turn_start" })]);
   expect(live.working).toBe(true);
   live = foldLive(live, [record(2, { type: "agent_text", text: "done" })]);
@@ -435,7 +436,11 @@ test("live records fold once: those a refetch already holds are skipped, and a t
     record(2, { type: "agent_text", text: "done" }),
     record(3, { type: "turn_end", stop_reason: "end_turn", tokens: null }),
   ]);
-  expect(live.working).toBe(false);
+  expect(live).toMatchObject({ working: false, ended: 1 });
+  // The turns of a replay ended before; one that ends in a later batch may still be of them.
+  const end: Event = { type: "turn_end", stop_reason: "end_turn", tokens: null };
+  const again = foldLive(live, [record(4, { type: "replay" }), record(5, { type: "turn_start" }), record(6, end)]);
+  expect(foldLive(again, [record(7, { type: "turn_start" }), record(8, end)]).ended).toBe(1);
   expect(shown(live.thread.rows).filter((row) => !row.startsWith("footer"))).toEqual(["user: go", "text: done"]);
 });
 

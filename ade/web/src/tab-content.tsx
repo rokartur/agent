@@ -769,6 +769,7 @@ function SessionThread({
   const detail = useTurnDetail(id, screenReaderAnnouncements);
   const said = useAnnouncement(
     request?.kind ?? (current.working ? "working" : current.thread.failed ? "failed" : "idle"),
+    current.ended ?? 0,
   );
   const missingAgent = !!(warm.isError && records.data?.served && String(warm.error).includes("not found on PATH"));
   const { shown: appearance } = useAppearance();
@@ -1299,10 +1300,22 @@ export function announcement(before: TurnStatus, after: TurnStatus) {
   return before === "working" ? "Agent done" : null;
 }
 
+type Said = { status: TurnStatus; ended: number; text: string };
+
+/** What the live region says after `said`, once `ended` turns have ended. A turn that came at once, so that nobody saw it
+ * work, says its start first and its end next. */
+export function nextSaid(said: Said, status: TurnStatus, ended: number): Said {
+  const missed = ended > said.ended && (said.status === "idle" || said.status === "failed");
+  const next = missed ? "working" : status;
+  if (next === said.status && ended === said.ended) return said;
+  return { status: next, ended, text: announcement(said.status, next) ?? said.text };
+}
+
 /** The last announcement; it changes only on a change of status worth saying, so the live region speaks once. */
-function useAnnouncement(status: TurnStatus) {
-  const [said, setSaid] = useState({ status, text: "" });
-  if (said.status !== status) setSaid({ status, text: announcement(said.status, status) ?? said.text });
+function useAnnouncement(status: TurnStatus, ended: number) {
+  const [said, setSaid] = useState<Said>({ status, ended, text: "" });
+  // One step per draw, so the region holds each text for a while.
+  useEffect(() => setSaid(nextSaid(said, status, ended)), [said, status, ended]);
   return said.text;
 }
 

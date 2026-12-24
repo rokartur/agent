@@ -168,20 +168,23 @@ export function openRequest(rows: Row[]) {
   );
 }
 
-/** A shown session: its thread, the last record's seq in it, and whether its turn runs. */
-export type LiveThread = { thread: Thread; seq: number; working: boolean };
+/** A shown session: its thread, the last record's seq in it, whether its turn runs, and how many turns ended while it
+ * was shown. A replay brings back turns that ended before, so none counts from there on. */
+export type LiveThread = { thread: Thread; seq: number; working: boolean; ended?: number; replayed?: boolean };
 
 /** `live` with the records it has not seen yet: a refetch of the stored records may already hold some of them. */
 export function foldLive(live: LiveThread, records: SessionRecord[]): LiveThread {
   const fresh = records.filter((record) => record.seq > live.seq);
   if (fresh.length === 0) return live;
-  let { seq, working } = live;
+  let { seq, working, ended = 0, replayed } = live;
   for (const record of fresh) {
     seq = record.seq;
     if (record.event.type === "turn_start") working = true;
+    if (record.event.type === "replay") replayed = true;
+    if (record.event.type === "turn_end" && !replayed) ended++;
     if (record.event.type === "turn_end" || record.event.type === "replay") working = false;
   }
-  return { thread: applyRecords(live.thread, fresh), seq, working };
+  return { thread: applyRecords(live.thread, fresh), seq, working, ended, replayed };
 }
 
 /** `thread` with `records` applied. Rows a record changes are new objects; the others are the same ones. */

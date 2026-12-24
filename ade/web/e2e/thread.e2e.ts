@@ -391,9 +391,21 @@ test("a turn's start and end are announced through the chat's live region", asyn
   const composer = thread.getByRole("textbox", { name: "Message" });
   await composer.fill("hello");
   await composer.press("Enter");
-  await expect
-    .poll(() => app.page.evaluate(() => (window as unknown as { said: string[] }).said))
-    .toEqual(["Agent working", "Agent done"]);
+  const said = () => app.page.evaluate(() => (window as unknown as { said: string[] }).said);
+  await expect.poll(said).toEqual(["Agent working", "Agent done"]);
+
+  // A busy window gets a whole turn at once and never draws it at work.
+  await app.page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = ((...request: Parameters<typeof fetch>) => {
+      const answer = send(...request);
+      if (String(request[0]).includes("send_prompt")) for (const end = Date.now() + 1000; Date.now() < end;);
+      return answer;
+    }) as typeof fetch;
+  });
+  await composer.fill("hello again");
+  await composer.press("Enter");
+  await expect.poll(said).toEqual(["Agent working", "Agent done", "Agent working", "Agent done"]);
   await app.quit();
 });
 
