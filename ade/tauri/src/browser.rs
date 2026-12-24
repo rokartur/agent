@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, Url, Webview, WebviewUrl};
-use tauri_runtime_cef::cef::{CefString, ImplBrowser, ImplBrowserHost, ImplRequestContext, RequestContext};
+use tauri_runtime_cef::cef::{CefString, ImplBrowser, ImplBrowserHost, ImplPreferenceManager, ImplRequestContext, ImplValue, RequestContext, value_create};
 use tauri_runtime_cef::{DevToolsProtocol, FrameEventKind, WebviewBuilderCefExt, WebviewCefExt};
 
 use crate::local_page::{LocalPages, own_window};
@@ -81,7 +81,9 @@ impl Browsers {
 
     /// CEF shuts down only once nothing holds a context. main.rs calls it on `RunEvent::Exit`.
     pub(crate) fn release_profiles(&self) {
-        self.contexts.lock().unwrap().clear();
+        for (_, context) in self.contexts.lock().unwrap().drain() {
+            keep_session_cookies(&context, false);
+        }
     }
 
     fn get(&self, label: &str) -> Option<Arc<Tab>> {
@@ -563,6 +565,7 @@ async fn locate(app: &AppHandle, profile: &Profile, child: &Webview) {
         let context = view.browser().host().and_then(|host| host.request_context());
         let directory = context.as_ref().map(|context| CefString::from(&context.cache_path()).to_string());
         if let Some(context) = context {
+            keep_session_cookies(&context, true);
             holder.state::<Browsers>().contexts.lock().unwrap().insert(held, context);
         }
         let _ = reply.try_send(directory);
@@ -577,6 +580,18 @@ async fn locate(app: &AppHandle, profile: &Profile, child: &Webview) {
     };
     if let Err(error) = noted {
         eprintln!("ade: {error}");
+    }
+}
+
+/// Linux and Windows delete a profile's session cookies with its last view unless it restores its last session. Restoring
+/// would also reopen its old tabs, but the runtime sets 5 again right before it creates each view.
+fn keep_session_cookies(context: &RequestContext, keep: bool) {
+    let Some(mut value) = value_create() else { return };
+    value.set_int(if keep { 1 } else { 5 });
+    // CEF refuses the call without a place for its error.
+    let mut error = CefString::from("");
+    if context.set_preference(Some(&"session.restore_on_startup".into()), Some(&mut value), Some(&mut error)) != 1 {
+        eprintln!("ade: the browser's session cookies: {error}");
     }
 }
 

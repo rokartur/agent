@@ -567,6 +567,9 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       await expect.poll(() => pages.title(url)).toBe("Profiles");
       await expect.poll(cookies).not.toContain("ade_default");
       expect(await cookies()).not.toContain("ade_session");
+      await keep("ade_kept");
+      await pages.evaluate(url, 'document.cookie = "ade_session=1; path=/"');
+      await expect.poll(cookies).toContain("ade_session");
       await choose(app.page, "Start page");
       await expect.poll(async () => (await pages.find(url)) === undefined).toBe(true);
 
@@ -595,6 +598,21 @@ test("profiles keep their cookies apart; one is cleared from Settings, and one r
       await expect.poll(() => keeps(home, `browser-profile-${removed}`)).toBe(false);
       // The default profile's is not one to delete.
       expect(keeps(home, "browser")).toBe(true);
+
+      // A cookie of the session goes with the app, and the tabs it was open in do not come back.
+      const url = `http://localhost:${server.port}`;
+      const next = await nativePages(app.browser);
+      try {
+        await openBrowser(app.page);
+        await open(app.page, url);
+        await expect.poll(() => next.title(url)).toBe("Profiles");
+        const kept = await next.evaluate(url, "document.cookie");
+        expect(kept).toContain("ade_kept");
+        expect(kept).not.toContain("ade_session");
+        expect((await next.targets()).filter((target) => target.url.startsWith(url))).toHaveLength(1);
+      } finally {
+        await next.close().catch(() => undefined);
+      }
     } finally {
       await app.quit();
     }
