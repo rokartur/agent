@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::client_access::uploads;
+use crate::worktrees::Checkout;
 use ade_core::agents::{self, Agent, Launch};
 use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::prompt::prompt_blocks;
@@ -746,13 +747,13 @@ pub fn setup_to_ask(store: State<Mutex<Store>>, project: String) -> Result<Optio
 #[tauri::command]
 pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>, pr_head: Option<String>, pr_branch: Option<String>) -> Result<String, String> {
     crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
-    let review_only = pr_head.is_some();
+    let checkout = if pr_head.is_some() { Checkout::PullRequest } else { Checkout::Project };
     let start_from = match pr_head {
         Some(head) => crate::forge::prepare_pr_head(&app.state::<Mutex<Store>>(), &project, head, pr_branch.unwrap_or_default()).await?,
         None => String::new(),
     };
     let pick = Pick::New { start_from, prefix: None, repositories: Vec::new() };
-    new_workspace(&app, None, project, new_id(), pick, consent, review_only).await
+    new_workspace(&app, None, project, new_id(), pick, consent, checkout).await
 }
 
 /// A new thread starts in the selected checkout. Its transcript is independent,
@@ -767,7 +768,7 @@ pub async fn workspace_session(app: AppHandle, source: String, id: String, pick:
         }
         meta.project().to_owned()
     };
-    new_workspace(&app, Some(WorkspaceSource::Draft(source)), project, id, pick, consent, false).await
+    new_workspace(&app, Some(WorkspaceSource::Draft(source)), project, id, pick, consent, Checkout::Project).await
 }
 
 /// Remote clients and the scheduler cannot approve a project's commands. Respect a
@@ -806,7 +807,7 @@ pub(crate) async fn start_unattended(app: AppHandle, command: Vec<String>, proje
         None if worktree => default_worktree(&app, &project).await?,
         None => return create_session(app.state::<Mutex<Store>>().inner(), command, project, max_mode),
     };
-    new_workspace(&app, Some(WorkspaceSource::Unattended(command, max_mode)), project, new_id(), pick, None, false).await
+    new_workspace(&app, Some(WorkspaceSource::Unattended(command, max_mode)), project, new_id(), pick, None, Checkout::Project).await
 }
 
 async fn default_worktree(app: &AppHandle, project: &str) -> Result<Pick, String> {
@@ -835,7 +836,7 @@ async fn place_first_prompt(app: &AppHandle, id: &str, attachments: &[String]) -
         (meta.cwd, meta.command)
     };
     let pick = default_worktree(app, &project).await?;
-    new_workspace(app, Some(WorkspaceSource::FirstPrompt(command)), project, id.to_owned(), pick, None, false).await.map(drop)
+    new_workspace(app, Some(WorkspaceSource::FirstPrompt(command)), project, id.to_owned(), pick, None, Checkout::Project).await.map(drop)
 }
 
 /// A model chosen for a parallel first turn. Never take a command or a working
@@ -881,7 +882,7 @@ pub async fn send_to_model(app: AppHandle, id: String, option: ConfigOption, val
         (meta.project().to_owned(), ParallelModel { source: id, command: meta.command, account: meta.account, mode })
     };
     let pick = default_worktree(&app, &project).await?;
-    let target = new_workspace(&app, Some(WorkspaceSource::Parallel(source)), project, new_id(), pick, None, false).await?;
+    let target = new_workspace(&app, Some(WorkspaceSource::Parallel(source)), project, new_id(), pick, None, Checkout::Project).await?;
     let _ = app.emit("session-progress", &target);
     let (meta, launch, live) = prepare(&app, &target)?;
     let adapter = agent(&live, &meta, &launch).await?;
@@ -940,15 +941,15 @@ enum WorkspaceSource {
 /// from the start: preparing the worktree opens the session, and one opened for a session server keeps no log here.
 pub(crate) async fn worktree_session(app: &AppHandle, project: String, id: String, command: Vec<String>) -> Result<String, String> {
     let pick = Pick::New { start_from: String::new(), prefix: None, repositories: Vec::new() };
-    new_workspace(app, Some(WorkspaceSource::Unattended(command, String::new())), project, id, pick, None, false).await
+    new_workspace(app, Some(WorkspaceSource::Unattended(command, String::new())), project, id, pick, None, Checkout::Project).await
 }
 
-async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project: String, id: String, pick: Pick, consent: Option<String>, review_only: bool) -> Result<String, String> {
+async fn new_workspace(app: &AppHandle, source: Option<WorkspaceSource>, project: String, id: String, pick: Pick, consent: Option<String>, checkout: Checkout) -> Result<String, String> {
     if !matches!(&source, Some(WorkspaceSource::FirstPrompt(_))) {
         crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
     }
     require_cloned(&app.state::<Mutex<Store>>().lock().unwrap().root, &project)?;
-    let mut prepared = crate::worktrees::prepare(app, &project, pick, &id, consent, review_only).await?;
+    let mut prepared = crate::worktrees::prepare(app, &project, pick, &id, consent, checkout).await?;
     let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
     let first = matches!(&source, Some(WorkspaceSource::FirstPrompt(_)));
     let mut meta = if let Some(WorkspaceSource::FirstPrompt(command)) = &source {

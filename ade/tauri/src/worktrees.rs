@@ -273,7 +273,28 @@ impl Prepared {
     }
 }
 
-pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str, consent: Option<String>, review_only: bool) -> Result<Prepared, String> {
+/// What a new worktree gets beside the files of its commit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Checkout {
+    /// The project's setup, shared files and layout.
+    Project,
+    /// Nothing.
+    Isolated,
+    /// Nothing, and nobody has read the files yet: they never choose what the app starts there.
+    PullRequest,
+}
+
+impl Checkout {
+    fn control(self, control: &Control) -> Control {
+        match self {
+            Self::Project => control.clone(),
+            Self::Isolated => control.for_review(),
+            Self::PullRequest => control.for_pull_request(),
+        }
+    }
+}
+
+pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str, consent: Option<String>, checkout: Checkout) -> Result<Prepared, String> {
     valid_id(id)?;
     let dir = project_dir(project)?;
     let context = context(app, project);
@@ -298,7 +319,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
         };
         // Reject before the session writer persists a new thread. The worker checks
         // the current command and its approval again immediately before execution.
-        if !review_only {
+        if checkout == Checkout::Project {
             let project = if view.repo.is_empty() { dir.as_path() } else { Path::new(&view.repo) };
             prepared.custom_layout = workspace::custom::checked(&root, project, &layers, workspace::custom::CREATE)?.is_some();
         }
@@ -308,8 +329,11 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
             return Err("The setup script changed. No worktree was created. Review the current script and try again.".into());
         }
         if view.repo.is_empty() {
-            if review_only {
+            if checkout == Checkout::PullRequest {
                 return Err("Select the pull request’s repository first.".into());
+            }
+            if checkout == Checkout::Isolated {
+                return Err("Select one repository first.".into());
             }
             prepared.multi = true;
             let selected: Vec<_> = repositories.into_iter().map(PathBuf::from).collect();
@@ -323,14 +347,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
         } else {
             let creation = Creation { repo: PathBuf::from(view.repo), path, name: id, start_from: view.start_from };
             prepared.work = Some(Box::new(move |control, log, emit| {
-                let review;
-                let control = if review_only {
-                    review = control.for_pull_request();
-                    &review
-                } else {
-                    control
-                };
-                job::finish(job::run(&creation, &root, &layers, consent.as_deref(), control, log, emit), log)
+                job::finish(job::run(&creation, &root, &layers, consent.as_deref(), &checkout.control(control), log, emit), log)
             }));
         }
         Ok(prepared)
@@ -341,7 +358,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
 /// Starts the same recorded job when no conversation is requested.
 #[tauri::command]
 pub async fn worktree_job_start(app: AppHandle, project: String, pick: Pick, id: String, consent: Option<String>) -> Result<JobInfo, String> {
-    prepare(&app, &project, pick, &id, consent, false).await?.start(&app, &project, &id, None)
+    prepare(&app, &project, pick, &id, consent, Checkout::Project).await?.start(&app, &project, &id, None)
 }
 
 type Work = Box<dyn FnOnce(&Control, &mut Log, &mut dyn FnMut(Event)) -> Outcome + Send>;
@@ -856,6 +873,18 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(answers, [true, true, false]);
+    }
+
+    #[test]
+    fn only_a_pull_requests_checkout_is_marked_as_one() {
+        let repo = workspace::test_support::repo("checkout-kinds");
+        for (checkout, marked) in [(Checkout::Project, false), (Checkout::Isolated, false), (Checkout::PullRequest, true)] {
+            let id = format!("{checkout:?}");
+            let creation = Creation::new(&repo, &repo.with_file_name(&id), &id, "main");
+            let control = checkout.control(&Control::default());
+            job::run(&creation, &workspace::test_support::app_root(&repo), &Layers::default(), None, &control, &mut Log::none(), &mut |_| {}).unwrap();
+            assert_eq!(workspace::pull_request::of(&creation.path).is_some(), marked, "{id}");
+        }
     }
 
     fn job(id: &str) -> Job {

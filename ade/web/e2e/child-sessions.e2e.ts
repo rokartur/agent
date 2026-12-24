@@ -143,6 +143,8 @@ test("AUTO-01 isolates a selected model and stops it when the parent narrows per
     expect(child).toMatchObject({ text: "hold here", mode: "ask", model: "smart", provider: "wharf" });
     expect(child.cwd).not.toBe(realpathSync(repo));
     expect(git(child.cwd, "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "HEAD"));
+    // In its files: only a pull request's agent starts outside them.
+    expect(existsSync(join(child.cwd, "agent.json"))).toBe(true);
     for (const name of ["setup.out", "untracked"]) expect(existsSync(join(child.cwd, name))).toBe(false);
     const children = () => invoke(page, "child_sessions", { id: "a" }) as Promise<[string, string, boolean][]>;
     const [[id]] = await children();

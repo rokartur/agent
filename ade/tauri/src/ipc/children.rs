@@ -166,7 +166,7 @@ pub async fn start_child(app: AppHandle, id: String, provider: Option<String>, m
     let id = child.id.clone();
     let pick = default_worktree(&app, &project).await?;
     // Use the isolated checkout path. Never inherit setup scripts, custom commands or shared files.
-    new_workspace(&app, Some(WorkspaceSource::Child(Box::new(child))), project, id, pick, None, true).await
+    new_workspace(&app, Some(WorkspaceSource::Child(Box::new(child))), project, id, pick, None, Checkout::Isolated).await
 }
 
 pub(super) fn report(app: &AppHandle, store: &Store, child: &SessionMeta, target: &Arc<Live>) -> Result<(), String> {
