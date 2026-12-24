@@ -1047,7 +1047,7 @@ mod tests {
         std::fs::write(pull.repo.join("agent.json"), r#"{"scripts":{"setup":"echo ready"}}"#).unwrap();
         let asks = |cwd: &Path| plan(&store.root, cwd, &pull.repo, &Layers::default(), false).unwrap().setup.is_some();
         assert_eq!([asks(&pull.open.path), asks(&pull.worktree.path)], [true, false]);
-        assert_eq!([&pull.open.path, &pull.worktree.path].map(|cwd| Checkout::after(cwd)), [Checkout::Project, Checkout::PullRequest]);
+        assert_eq!([&pull.open.path, &pull.worktree.path].map(|cwd| Checkout::after(cwd)), [Checkout::Project, Checkout::AfterPullRequest]);
     }
 
     #[test]

@@ -234,6 +234,21 @@ fn default_start(repo: &Path, configured: Option<&str>, current: &str) -> String
     git(repo, &["rev-parse", "--short", "HEAD"]).unwrap_or_default()
 }
 
+/// Whether the project's own default branch has every commit of `start`, so none of a pull request that nobody merged.
+/// The default branch is what a new worktree starts from by default, or the one `origin` names, here or there. Of
+/// another branch that is fetched first nobody knows yet what comes, so the answer is no.
+pub fn on_default_branch(repo: &Path, start: &str, layers: &Layers) -> Result<bool, String> {
+    let start = check_start_ref(repo, &preferred_base(repo, layout::base_ref(repo, start)?, layers))?;
+    let file = ProjectFile::read(repo, layers)?;
+    let current = git(repo, &["branch", "--show-current"]).unwrap_or_default();
+    let mut own = vec![preferred_base(repo, default_start(repo, file.worktree.start_from.as_deref(), &current), layers)];
+    let named = git(repo, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).unwrap_or_default();
+    let names = named.strip_prefix("origin/").map_or_else(|| vec!["main", "master"], |name| vec![name]);
+    own.extend(names.iter().flat_map(|name| [name.to_string(), format!("origin/{name}")]));
+    let holds = |branch: &String| git(repo, &["merge-base", "--is-ancestor", "--end-of-options", &start.commit, branch]).is_ok();
+    Ok(own.contains(&start.name) || start.remote.is_none() && own.iter().any(holds))
+}
+
 /// Keep tags, SHAs and explicitly remote refs intact. A tracked upstream can
 /// point at a differently named branch, including one on another remote.
 pub(super) fn preferred_base(repo: &Path, base: String, layers: &Layers) -> String {

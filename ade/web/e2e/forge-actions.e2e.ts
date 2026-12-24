@@ -285,6 +285,21 @@ for (const work of [true, false])
       expect(git(cwd, "rev-parse", "HEAD")).toBe(revision);
       expect(git(repo, "rev-parse", "branch-7")).not.toBe(revision);
       expect(existsSync(join(cwd, "ran.txt"))).toBe(false);
+      // From the project's own branch a next session is an ordinary one; from the pull request's commit it is not.
+      for (const [next, start_from, ordinary] of [
+        ["fromproject", "", true],
+        ["frompull", revision, false],
+      ] as const) {
+        const pick = { mode: "new", start_from, prefix: null, repositories: [] };
+        await invoke(page, "workspace_session", { source: id, id: next, pick, consent: null });
+        const made = () => readIndex(home).findLast((entry) => entry.id === next && entry.kind === undefined);
+        await expect.poll(() => made()?.setup_status).toBe("ready");
+        const dir = String(made()?.cwd);
+        expect(existsSync(join(dir, "feature.txt"))).toBe(!ordinary);
+        expect(existsSync(join(dir, "ran.txt"))).toBe(ordinary);
+        const mark = git(dir, "rev-parse", "--path-format=absolute", "--git-path", "agent-pull-request");
+        expect(existsSync(mark)).toBe(!ordinary);
+      }
       // Nothing keeps this agent from the pull request's own settings, so it waits for the user, once.
       await invoke(page, "switch_agent", { id, command: [process.env.ADE_APP!, "--fake-agent"] });
       await page.reload();

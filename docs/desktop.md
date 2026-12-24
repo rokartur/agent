@@ -192,7 +192,7 @@ Each host offers what its own tools allow:
 - The MCP servers from your settings, from Codex and from Claude Code's user configuration start outside the worktree, so `npx` does not find the pull request's copy of a program.
 - `agent`, Codex, Claude Code, OpenCode and Gemini CLI (0.57 or later) leave out the pull request's own settings. Pi, Muse Code and agents in a terminal do not start there. For every other agent, and an OpenCode server you run yourself, the session asks once before the agent starts.
 
-A fork of the session is protected the same way. A subagent in a worktree of its own from the project's branch is an ordinary session.
+A fork of the session is protected the same way. A subagent in a worktree of its own from the project's branch is an ordinary session, and so is a new session you start from the project's default branch.
 
 Agent does not control everything. The MCP servers in your own OpenCode configuration or in a Claude Code plugin still start in the worktree, and so do the hooks you set up in an agent. What the agent itself runs there, such as the tests, is the pull request's code: choose a permission mode that asks first.
 

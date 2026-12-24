@@ -282,19 +282,35 @@ pub(crate) enum Checkout {
     Isolated,
     /// Nothing, and nobody has read the files yet: they never choose what the app starts there.
     PullRequest,
+    /// For a session that continues one on a pull request: `Project` from the project's own default branch, else
+    /// `PullRequest`.
+    AfterPullRequest,
 }
 
 impl Checkout {
     /// That of a session that continues the work done in `dir`.
     pub fn after(dir: &Path) -> Self {
-        if workspace::pull_request::of(dir).is_some() { Self::PullRequest } else { Self::Project }
+        if workspace::pull_request::of(dir).is_some() { Self::AfterPullRequest } else { Self::Project }
+    }
+
+    /// What it is for a worktree of each of `repos` that starts from `start`.
+    fn settled(self, repos: &[PathBuf], start: &str, layers: &Layers) -> Result<Self, String> {
+        if self != Self::AfterPullRequest {
+            return Ok(self);
+        }
+        for repo in repos {
+            if !plan::on_default_branch(repo, start, layers)? {
+                return Ok(Self::PullRequest);
+            }
+        }
+        Ok(Self::Project)
     }
 
     fn control(self, control: &Control) -> Control {
         match self {
             Self::Project => control.clone(),
             Self::Isolated => control.for_review(),
-            Self::PullRequest => control.for_pull_request(),
+            Self::PullRequest | Self::AfterPullRequest => control.for_pull_request(),
         }
     }
 }
@@ -355,6 +371,8 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
             }
             return Ok(prepared);
         };
+        let selected: Vec<_> = if view.repo.is_empty() { repositories.into_iter().map(PathBuf::from).collect() } else { vec![PathBuf::from(&view.repo)] };
+        let checkout = checkout.settled(&selected, &view.start_from, &layers)?;
         // Reject before the session writer persists a new thread. The worker checks
         // the current command and its approval again immediately before execution.
         if checkout == Checkout::Project {
@@ -374,7 +392,6 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
                 return Err("Select one repository first.".into());
             }
             prepared.multi = true;
-            let selected: Vec<_> = repositories.into_iter().map(PathBuf::from).collect();
             prepared.work = Some(Box::new(move |control, log, emit| {
                 let selection = layout::Selection { project: &dir, selected: &selected, base: &view.start_from, id: &id };
                 match layout::create(&root, selection, &layers, control, log, emit) {
@@ -921,6 +938,40 @@ mod tests {
             job::run(&creation, &workspace::test_support::app_root(&repo), &Layers::default(), None, &control, &mut Log::none(), &mut |_| {}).unwrap();
             assert_eq!(workspace::pull_request::of(&creation.path).is_some(), marked, "{id}");
         }
+    }
+
+    #[test]
+    fn a_session_after_a_pull_requests_is_ordinary_only_from_the_projects_own_default_branch() {
+        let pull = workspace::test_support::HostilePull::new("pr-picker");
+        let git = |args: &[&str]| workspace::git(&pull.repo, args).unwrap();
+        std::fs::write(pull.worktree.path.join("more.txt"), "more\n").unwrap();
+        workspace::commit(&pull.worktree, "more").unwrap();
+        git(&["tag", "v1", "main"]);
+        git(&["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&["update-ref", "refs/remotes/origin/topic", "main"]);
+        git(&["remote", "add", "origin", "https://remote.invalid/app"]);
+        let head = workspace::git(&pull.worktree.path, &["rev-parse", "HEAD"]).unwrap();
+        let after = Checkout::after(&pull.worktree.path);
+        let settled = |start: &str, layers: &Layers| after.settled(std::slice::from_ref(&pull.repo), start, layers).unwrap();
+        for (start, expected) in [
+            ("main", Checkout::Project),
+            ("v1", Checkout::Project),
+            ("origin/main", Checkout::Project),
+            ("topic", Checkout::PullRequest),
+            (pull.worktree.branch.as_str(), Checkout::PullRequest),
+            (head.as_str(), Checkout::PullRequest),
+            // It is fetched first, and may bring anything.
+            ("origin/topic", Checkout::PullRequest),
+        ] {
+            assert_eq!(settled(start, &Layers::default()), expected, "{start}");
+        }
+        // The branch the project's settings start from.
+        git(&["branch", "next", "main"]);
+        git(&["update-ref", "refs/heads/next", &git(&["commit-tree", "-m", "next", "main^{tree}"])]);
+        assert_eq!(settled("next", &Layers::default()), Checkout::PullRequest);
+        let layers = Layers { project: serde_json::json!({"worktree": {"startFrom": "next"}}), ..Layers::default() };
+        assert_eq!(settled("next", &layers), Checkout::Project);
+        assert_eq!(Checkout::after(&pull.open.path).settled(&[], "topic", &Layers::default()).unwrap(), Checkout::Project);
     }
 
     #[test]
