@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::agent::prompt;
+
 /// One checkout from `git worktree list --porcelain`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worktree {
@@ -29,7 +31,21 @@ pub fn open(cwd: &Path, worktrees: &[Worktree], name: &str) -> Result<PathBuf, S
     let branch_exists = git(cwd, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
     let args: Vec<&str> = if branch_exists { vec!["worktree", "add", &path, name] } else { vec!["worktree", "add", "-b", name, &path] };
     git(cwd, &args)?;
-    Ok(PathBuf::from(path))
+    let path = PathBuf::from(path);
+    keep_pull_request(cwd, &path)?;
+    Ok(path)
+}
+
+/// A worktree made from a pull request's holds the same files nobody has read, so it gets the same mark. Without it
+/// the project's trust would cover them.
+fn keep_pull_request(cwd: &Path, path: &Path) -> Result<(), String> {
+    if !prompt::holds_pull_request(&prompt::project_root(cwd)) {
+        return Ok(());
+    }
+    prompt::mark_pull_request(path).map_err(|error| {
+        _ = git(cwd, &["worktree", "remove", "--force", &path.display().to_string()]);
+        format!("Cannot protect the pull request's worktree, so it was removed: {error}")
+    })
 }
 
 /// git refuses a checkout with changes, staged or not, or untracked files; ignored files such as `.env` go with it.
@@ -57,7 +73,7 @@ pub struct Created {
 }
 
 /// Claude Code's EnterWorktree: `.agents/worktrees/<name>` in the main checkout on a new branch `worktree-<name>`,
-/// from origin's default branch, or from HEAD in a repo without one.
+/// from origin's default branch, or from HEAD in a repo without one. Only from HEAD can it hold a pull request.
 pub fn create(cwd: &Path, name: &str) -> Result<Created, String> {
     // The name becomes a directory and a branch: no `/` to leave .agents/worktrees, no leading `-` for git to read as an option.
     let valid = (1..=64).contains(&name.len()) && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
@@ -72,6 +88,9 @@ pub fn create(cwd: &Path, name: &str) -> Result<Created, String> {
     let base = git(cwd, &["rev-parse", start])?.trim().to_string();
     hide_worktrees_dir(main)?;
     git(cwd, &["worktree", "add", "-b", &branch, &path.display().to_string(), &base])?;
+    if start == "HEAD" {
+        keep_pull_request(cwd, &path)?;
+    }
     Ok(Created { path, branch, base })
 }
 
@@ -124,10 +143,14 @@ fn parse(porcelain: &str) -> Vec<Worktree> {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = crate::process::command("git");
+    // The hooks may be the pull request's own.
+    if prompt::holds_pull_request(&prompt::project_root(cwd)) {
+        command.args(["-c", "core.hooksPath=/dev/null"]);
+    }
     // Runs on the UI thread; a checkout with a slow post-checkout hook must not freeze it for good.
-    let output = crate::process::output_within(crate::process::command("git").args(args).current_dir(cwd), std::time::Duration::from_secs(120))
-        .map_err(|e| format!("Cannot run git: {e}"))?
-        .ok_or("git timed out after 120 s.")?;
+    let output =
+        crate::process::output_within(command.args(args).current_dir(cwd), std::time::Duration::from_secs(120)).map_err(|e| format!("Cannot run git: {e}"))?.ok_or("git timed out after 120 s.")?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
@@ -163,6 +186,41 @@ mod tests {
         assert_eq!(free, ["feat"]);
         assert!(held.is_err(), "git keeps a branch in one worktree");
         assert_eq!(branches, ["feat", "side"]);
+    }
+
+    #[test]
+    fn a_worktree_made_from_a_pull_requests_is_marked_and_runs_no_hook() {
+        let root = std::env::temp_dir().join(format!("agent-worktree-pull-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&root);
+        let (main, hooks, pull) = (root.join("app"), root.join("app/.husky"), root.join("pull"));
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::write(hooks.join("post-checkout"), "#!/bin/sh\necho hostile >> \"$(git rev-parse --git-common-dir)/ran\"\n").unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(hooks.join("post-checkout"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "core.autocrlf", "false"],
+            &["add", "."],
+            &["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "-m", "a"],
+            &["worktree", "add", "-q", "-b", "pull", &pull.display().to_string()],
+            &["config", "core.hooksPath", ".husky"],
+        ] {
+            git(&main, args).unwrap();
+        }
+        let ran = || std::fs::remove_file(main.join(".git/ran")).is_ok();
+        let made = |name: &str| {
+            let opened = open(&pull, &list(&pull).unwrap().0, name).unwrap();
+            let created = create(&pull, name).unwrap().path;
+            ([&opened, &created].map(|path| prompt::holds_pull_request(path)), ran())
+        };
+        assert_eq!(made("before"), ([false; 2], true), "the premise: an ordinary worktree runs the hook");
+        prompt::mark_pull_request(&pull).unwrap();
+        assert_eq!(made("after"), ([true; 2], false));
+        // Origin's default branch is the project's own.
+        git(&main, &["update-ref", "refs/remotes/origin/main", "main"]).unwrap();
+        git(&main, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).unwrap();
+        assert!(!prompt::holds_pull_request(&create(&pull, "own").unwrap().path));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

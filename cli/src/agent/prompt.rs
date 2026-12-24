@@ -395,9 +395,19 @@ pub fn trust_root(cwd: &Path) -> PathBuf {
 
 /// The desktop app marks the worktree it makes for a pull request with this folder in the worktree's Git data, where no
 /// commit can write.
-fn holds_pull_request(root: &Path) -> bool {
-    let link = std::fs::read_to_string(root.join(".git")).unwrap_or_default();
-    link.trim().strip_prefix("gitdir:").is_some_and(|admin| root.join(admin.trim()).join("agent-pull-request").is_dir())
+pub fn holds_pull_request(root: &Path) -> bool {
+    pull_request_mark(root).is_some_and(|mark| mark.is_dir())
+}
+
+/// Marks the linked worktree at `root` as the desktop app does.
+pub fn mark_pull_request(root: &Path) -> Result<(), String> {
+    let mark = pull_request_mark(root).ok_or("Git made no linked worktree.")?;
+    std::fs::create_dir(&mark).map_err(|e| format!("Cannot create {}: {e}", mark.display()))
+}
+
+fn pull_request_mark(root: &Path) -> Option<PathBuf> {
+    let link = std::fs::read_to_string(root.join(".git")).ok()?;
+    Some(root.join(link.trim().strip_prefix("gitdir:")?.trim()).join("agent-pull-request"))
 }
 
 /// The main checkout of the linked worktree at `root`, read from the `gitdir:` line of its `.git` file.

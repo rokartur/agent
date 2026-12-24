@@ -2,10 +2,13 @@
 //! own `/clone`: cut back to the chosen reply with its `rewind` and, for a fork, moved to a worktree of its own with
 //! its `/worktree`. Nothing of the conversation is written here; the window only keeps which session the copy is of.
 
+use std::path::Path;
 use std::sync::Mutex;
 
+use ade_core::agents;
 use ade_core::event::{self, Event, Record};
 use ade_core::store::{SessionMeta, Store};
+use ade_core::workspace::pull_request;
 use serde_json::json;
 use tauri::{AppHandle, Manager};
 
@@ -86,7 +89,16 @@ pub(super) async fn branch(app: &AppHandle, source: &SessionMeta, kind: BranchKi
     let mut worktree = false;
     if kind == BranchKind::Fork {
         match control(app, &id, json!({"method": "command", "text": format!("/worktree fork-{id}")})).await {
-            Ok(reply) if reply.cwd.is_some() => worktree = true,
+            Ok(SessionReply { cwd: Some(cwd), .. }) => {
+                worktree = true;
+                // A server that has run since before the update leaves the mark to the window.
+                if agents::attach::host(&source.command).is_none()
+                    && pull_request::of(Path::new(&source.cwd)).is_some()
+                    && let Err(error) = pull_request::mark(Path::new(&cwd))
+                {
+                    notes.push(format!("Do not send to the fork: it holds a pull request, and its worktree could not be protected. {error}"));
+                }
+            }
             Ok(reply) => notes.push(format!("The fork works in its source's folder. The session server said: {}", reply.text)),
             Err(error) => notes.push(format!("The fork works in its source's folder: {error}")),
         }

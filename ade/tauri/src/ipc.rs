@@ -760,15 +760,15 @@ pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<
 /// and the original draft and attachments remain accessible on Back.
 #[tauri::command]
 pub async fn workspace_session(app: AppHandle, source: String, id: String, pick: Pick, consent: Option<String>) -> Result<String, String> {
-    let project = {
+    let (project, checkout) = {
         let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
         let meta = store.session(&source).ok_or("The source conversation was closed. Reopen it and try again.")?;
         if agents::attach::host(&meta.command).is_some() {
             return Err("Choose a local conversation to create a worktree on this computer.".into());
         }
-        meta.project().to_owned()
+        (meta.project().to_owned(), Checkout::after(Path::new(&meta.cwd)))
     };
-    new_workspace(&app, Some(WorkspaceSource::Draft(source)), project, id, pick, consent, Checkout::Project).await
+    new_workspace(&app, Some(WorkspaceSource::Draft(source)), project, id, pick, consent, checkout).await
 }
 
 /// Remote clients and the scheduler cannot approve a project's commands. Respect a

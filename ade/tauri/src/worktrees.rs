@@ -285,6 +285,11 @@ pub(crate) enum Checkout {
 }
 
 impl Checkout {
+    /// That of a session that continues the work done in `dir`.
+    pub fn after(dir: &Path) -> Self {
+        if workspace::pull_request::of(dir).is_some() { Self::PullRequest } else { Self::Project }
+    }
+
     fn control(self, control: &Control) -> Control {
         match self {
             Self::Project => control.clone(),

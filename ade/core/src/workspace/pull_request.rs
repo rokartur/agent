@@ -26,9 +26,10 @@ fn data(worktree: &Path) -> Option<PathBuf> {
     Some(worktree.join(link.trim().strip_prefix("gitdir:")?.trim()))
 }
 
-pub(super) fn mark(worktree: &Path) -> Result<(), String> {
+/// Marks the linked worktree at `worktree`; one marked already stays so.
+pub fn mark(worktree: &Path) -> Result<(), String> {
     let start = data(worktree).ok_or("Git made no linked worktree.")?.join(START);
-    std::fs::create_dir(&start).map_err(|error| format!("Cannot create {}: {error}", start.display()))
+    std::fs::create_dir_all(&start).map_err(|error| format!("Cannot create {}: {error}", start.display()))
 }
 
 /// The pull request's worktree that holds `dir`.

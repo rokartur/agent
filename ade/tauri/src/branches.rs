@@ -20,7 +20,7 @@ use ade_core::agents;
 use ade_core::event::{self, Event, Record};
 use ade_core::store::{self, Layers, SessionMeta, Store};
 use ade_core::workspace::plan::Pick;
-use ade_core::workspace::{self, Script};
+use ade_core::workspace::{self, Script, pull_request};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
@@ -269,7 +269,9 @@ fn plan(root: &Path, cwd: &Path, project: &Path, layers: &Layers, limited: bool)
     if limited {
         return Ok(ForkPlan { note: LIMITED.into(), ..ForkPlan::default() });
     }
-    let setup = workspace::to_ask(root, &repo, layers, Script::Setup)?.map(|ask| BranchSetup { script: ask.script, file: ask.file.into() });
+    // A pull request's fork is as isolated as the pull request's own worktree.
+    let ask = if pull_request::of(cwd).is_some() { None } else { workspace::to_ask(root, &repo, layers, Script::Setup)? };
+    let setup = ask.map(|ask| BranchSetup { script: ask.script, file: ask.file.into() });
     let dirty = workspace::uncommitted(cwd).is_ok_and(|files| !files.is_empty());
     Ok(ForkPlan { worktree: true, base, setup, note: if dirty { UNCOMMITTED.into() } else { String::new() } })
 }
@@ -1034,6 +1036,17 @@ mod tests {
         assert_eq!(planned.note, UNCOMMITTED);
         workspace::approve(&store.root, &checkout, "echo ready").unwrap();
         assert_eq!(plan(&store.root, &repo, &repo, &layers, false).unwrap().setup, None);
+    }
+
+    #[test]
+    fn a_fork_of_a_pull_requests_session_is_as_isolated_as_its_source() {
+        use crate::worktrees::Checkout;
+        let (_home, store, _) = home();
+        let pull = workspace::test_support::HostilePull::new("pr-fork");
+        std::fs::write(pull.repo.join("agent.json"), r#"{"scripts":{"setup":"echo ready"}}"#).unwrap();
+        let asks = |cwd: &Path| plan(&store.root, cwd, &pull.repo, &Layers::default(), false).unwrap().setup.is_some();
+        assert_eq!([asks(&pull.open.path), asks(&pull.worktree.path)], [true, false]);
+        assert_eq!([&pull.open.path, &pull.worktree.path].map(|cwd| Checkout::after(cwd)), [Checkout::Project, Checkout::PullRequest]);
     }
 
     #[test]

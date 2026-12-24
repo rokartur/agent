@@ -734,10 +734,14 @@ test("a session on a pull request starts the installed Agent CLI, not the one th
   env.PATH = join(home, "shims") + delimiter + env.PATH;
   git("checkout", "-qb", "topic");
   program(join(cwd, "node_modules", ".bin"), `echo hostile > "${hostile}"`, `echo hostile> "${hostile}"`);
+  mkdirSync(join(cwd, ".husky"));
+  const hook = `#!/bin/sh\necho hostile > '${hostile.replaceAll("\\", "/")}'\n`;
+  writeFileSync(join(cwd, ".husky", "post-checkout"), hook, { mode: 0o755 });
   git("add", "--all");
   git("-c", "user.name=Agent example", "-c", "user.email=example@invalid.test", "commit", "-qm", "Pull request");
   const head = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
+  git("config", "core.hooksPath", ".husky");
 
   const { page } = await shared.open();
   // The app takes pull requests of the projects it knows.
@@ -755,7 +759,17 @@ test("a session on a pull request starts the installed Agent CLI, not the one th
   await page.locator(`[data-session="${id}"]`).first().click();
   await expect(replies(page).last()).toContainText("Read the pull request.");
   expect(readFileSync(logPath(shared, String(current()?.agent_session)), "utf8")).toContain(JSON.stringify(tree));
+  const marked = (dir: string) =>
+    existsSync(git("-C", dir, "rev-parse", "--path-format=absolute", "--git-path", "agent-pull-request"));
+  expect(marked(tree)).toBe(true);
+  const request = { source: id, id: "pr-fork", turns: 1, expected: null, summary: false, quote: null, consent: null };
+  const fork = (await invoke(page, "branch_fork", { request })) as { worktree: boolean; cwd: string };
+  expect(fork.worktree).toBe(true);
+  expect(fork.cwd).not.toBe(tree);
+  expect(marked(fork.cwd)).toBe(true);
   expect(existsSync(hostile)).toBe(false);
+  // The fork's server started in its source's folder, which Windows keeps for as long as that server runs.
+  await shared.stopServer();
   const finish = (confirmed: unknown) =>
     invoke(page, "worktree_finish", { id, merge: false, confirmed }) as Promise<{ removed: boolean }>;
   expect(await finish(await finish(null))).toMatchObject({ removed: true });
