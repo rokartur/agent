@@ -226,8 +226,8 @@ export function AddEnvironmentDialog({
                   {distros.data?.map((distro) => (
                     <li key={distro.name} className="flex items-center gap-2 text-sm">
                       <span className="min-w-0 flex-1 truncate">
-                        {distro.name}
-                        <span className="ml-2 text-xs text-secondary">
+                        {distro.name}{" "}
+                        <span className="ml-1 text-xs text-secondary">
                           WSL {distro.version} · {distro.state}
                           {distro.default ? " · default" : ""}
                         </span>

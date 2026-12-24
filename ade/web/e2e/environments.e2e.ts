@@ -185,7 +185,7 @@ esac
       const entry = add
         .getByRole("list", { name: "WSL distributions" })
         .getByRole("listitem")
-        .filter({ has: page.getByText(distro, { exact: true }) });
+        .filter({ hasText: new RegExp(`^${distro}\\s*WSL`) });
       await expect(entry).toContainText(
         variable === "ADE_TEST_WSL" ? /WSL [12] · (Running|Stopped) · default/ : /WSL 2 · /,
         {
