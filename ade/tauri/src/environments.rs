@@ -1122,7 +1122,8 @@ fn handoff(view: &EnvironmentsView, session: Option<&store::SessionMeta>, runnin
         "Only an Agent CLI session moves to another computer: it carries the conversation and the checkout. This session runs another agent and stays here."
     } else if meta.private {
         "Private conversations cannot move between computers."
-    } else if meta.agent_session.is_empty() {
+    } else if meta.agent_session.is_empty() || (meta.worked == 0 && meta.title.is_empty()) {
+        // The agent names its session as it starts. A turn sets `worked`, and a session opened from the CLI has a title.
         "This session has no saved conversation yet. Send a message first, then move it."
     } else if running || meta.working {
         "The session is working. Wait for the turn to end or stop it, then move it."
@@ -1330,6 +1331,7 @@ mod tests {
             id: "s".into(),
             command: command.iter().map(|word| word.to_string()).collect(),
             agent_session: session.into(),
+            title: "Asked something".into(),
             working,
             ..Default::default()
         };
@@ -1343,6 +1345,10 @@ mod tests {
         assert!(!remote.targets.iter().any(|target| target.name == "studio"));
         assert!(handoff(&shown, Some(&meta(&["claude-code-acp"], "abc-1", false)), false).blocked.contains("Only an Agent CLI session"));
         assert!(handoff(&shown, Some(&meta(&["agent", "serve"], "", false)), false).blocked.contains("no saved conversation"));
+        // The agent has started and named its session, but nobody has asked it anything.
+        let unasked = store::SessionMeta { title: String::new(), ..cli.clone() };
+        assert!(handoff(&shown, Some(&unasked), false).blocked.contains("no saved conversation"));
+        assert_eq!(handoff(&shown, Some(&store::SessionMeta { worked: 5, ..unasked }), false).blocked, "");
         let private = store::SessionMeta { private: true, ..cli.clone() };
         assert!(handoff(&shown, Some(&private), false).blocked.contains("Private"));
         assert!(handoff(&shown, Some(&cli), true).blocked.contains("is working"));
