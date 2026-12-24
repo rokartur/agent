@@ -349,8 +349,8 @@ mod tests {
         let hunk0 = build_single_hunk_patch(&files[0], 0).unwrap();
         apply_hunk(&repo, &hunk0, HunkAction::Discard).unwrap();
         let disk = std::fs::read_to_string(&file).unwrap();
-        assert!(disk.contains("line 2\n") && !disk.contains("line 2 edited"));
-        assert!(disk.contains("line 18 edited\n"));
+        // By line: git writes the file with the line ends of `core.autocrlf`, which Git for Windows turns on.
+        assert!(disk.lines().eq(edited.replace("line 2 edited\n", "line 2\n").lines()), "{disk:?}");
     }
 
     #[test]

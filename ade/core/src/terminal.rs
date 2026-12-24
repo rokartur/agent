@@ -1345,7 +1345,8 @@ mod tests {
         let cwd = std::env::temp_dir().join("echo-wait").to_string_lossy().into_owned();
         let echoing = spawn(&cwd, "echoing", Some(&["cat".to_string()]), &[], false).unwrap();
         let quiet = spawn(&cwd, "quiet", Some(&["sh".into(), "-c".into(), "stty -echo; echo ready; exec cat > /dev/null".into()]), &[], false).unwrap();
-        until("the shell to turn echo off", || quiet.ingested() > 0);
+        // Not the first output: a Windows console sends its own before the shell has started.
+        until("the shell to turn echo off", || quiet.text().contains("ready"));
         std::thread::sleep(Duration::from_millis(100));
         let limit = Duration::from_millis(200);
 

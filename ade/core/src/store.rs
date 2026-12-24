@@ -2899,11 +2899,20 @@ mod tests {
     #[test]
     fn a_missing_directory_rejects_an_edit_without_detaching_saved_data() {
         let dir = temp_dir("lost-directory");
-        let root = dir.join("app");
+        let (root, disk) = (dir.join("app"), dir.join("disk"));
+        fs::create_dir_all(&disk).unwrap();
+        // Windows moves no folder that holds an open file, so a link to the folder goes, as a disk that is taken out does.
+        let attach = || {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&disk, &root).unwrap();
+            #[cfg(windows)]
+            assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).args([&root, &disk]).output().unwrap().status.success());
+        };
+        let detach = || if cfg!(windows) { fs::remove_dir(&root) } else { fs::remove_file(&root) }.unwrap();
+        attach();
         let mut store = Store::open(&root).unwrap();
         store.save_session(SessionMeta { id: "s1".into(), title: "before".into(), ..SessionMeta::default() }).unwrap();
-        let moved = dir.join("offline");
-        fs::rename(&root, &moved).unwrap();
+        detach();
         let mut edit = store.session("s1").unwrap();
         edit.title = "after".into();
         assert!(store.save_session(edit.clone()).is_err());
@@ -2911,7 +2920,7 @@ mod tests {
         assert!(store.open_session("s1").is_err());
         assert_eq!(store.session("s1").unwrap().title, "before");
         assert!(!root.exists());
-        fs::rename(moved, &root).unwrap();
+        attach();
         assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "before");
         store.save_session(edit).unwrap();
         assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "after");

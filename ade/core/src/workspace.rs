@@ -1685,7 +1685,8 @@ mod tests {
         assert!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap_err().contains("uncommitted"));
         commit_all(&worktree.path, "feature");
         assert_eq!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap(), None);
-        assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap(), "done\n");
+        // Git for Windows checks files out with CRLF.
+        assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap().replace("\r\n", "\n"), "done\n");
         assert!(!worktree.path.exists() && !branches(&repo).contains("ade/s1"));
     }
 
@@ -1758,13 +1759,17 @@ mod tests {
     fn uncommitted_lists_every_untracked_file_by_its_plain_name_and_a_rename_by_its_new_one() {
         let repo = repo("status");
         git(&repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
+        // Windows has no name with a double quote or a space at its end.
+        let (quoted, spaced) = if cfg!(windows) { ("dir/zażółć 'q'.txt", " leading") } else { ("dir/zażółć \"q\".txt", "trailing ") };
         std::fs::create_dir_all(repo.join("dir")).unwrap();
-        std::fs::write(repo.join("dir/zażółć \"q\".txt"), "x").unwrap();
-        std::fs::write(repo.join("trailing "), "x").unwrap();
+        std::fs::write(repo.join(quoted), "x").unwrap();
+        std::fs::write(repo.join(spaced), "x").unwrap();
         git(&repo, &["mv", "README.md", "READ ME.md"]).unwrap();
         let mut files = uncommitted(&repo).unwrap();
         files.sort();
-        assert_eq!(files, ["READ ME.md", "dir/zażółć \"q\".txt", "trailing "]);
+        let mut expected = ["READ ME.md", quoted, spaced];
+        expected.sort();
+        assert_eq!(files, expected);
     }
 
     #[test]
